@@ -74,7 +74,9 @@ impl WorkerLaunch {
             self.runtime.clone(),
             self.policy.clone(),
         );
-        let environment = if declaration["env"]
+        let environment = if declaration
+            .pointer("/permissions/env")
+            .unwrap_or(&Value::Null)
             .as_array()
             .is_some_and(|names| !names.is_empty())
         {

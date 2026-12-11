@@ -23,8 +23,14 @@ pub(in super::super) fn is_root(path: &str) -> bool {
     ROOTS.contains(&path)
 }
 
+/// The file permissions of the extension worker itself.
 pub(in super::super) fn rows(declaration: &Value) -> io::Result<&[Value]> {
-    let Some(value) = declaration.get("grants") else {
+    list(declaration.get("permissions").and_then(|p| p.get("files")))
+}
+
+/// Check a list of file permission rows: path, mode and reason.
+pub(in crate::host::extensions) fn list(value: Option<&Value>) -> io::Result<&[Value]> {
+    let Some(value) = value else {
         return Ok(&[]);
     };
     let rows = value
@@ -100,7 +106,7 @@ pub(super) fn check_bound(
         let rooted = path
             .and_then(Value::as_str)
             .is_some_and(|path| root_tail(Path::new(path)).is_none());
-        if !host_paths || !rooted || rows(&serde_json::json!({ "grants": [&row] })).is_err() {
+        if !host_paths || !rooted || list(Some(&serde_json::json!([&row]))).is_err() {
             return Err(undeclared());
         }
         host.push(row);
@@ -228,8 +234,7 @@ mod tests {
 
     #[test]
     fn a_bind_can_only_repeat_reviewed_permissions() {
-        let decl =
-            json!({"grants":[{"path":"${root}/note.txt","mode":"read","reason":"Read the note."}]});
+        let decl = json!({"permissions":{"files":[{"path":"${root}/note.txt","mode":"read","reason":"Read the note."}]}});
         let mut request =
             json!({"path":"${root}/note.txt","mode":"read","reason":"Read a note for the report."})
                 .as_object()
@@ -246,7 +251,7 @@ mod tests {
 
     #[test]
     fn an_approved_package_can_grant_a_host_toolchain_path() {
-        let decl = json!({"grants":[{"path":"${root}","mode":"read_write","reason":"Fix files."}]});
+        let decl = json!({"permissions":{"files":[{"path":"${root}","mode":"read_write","reason":"Fix files."}]}});
         let tool = json!({"path":"/opt/homebrew/bin/uv","mode":"read","reason":"Run uv."})
             .as_object()
             .unwrap()
@@ -307,9 +312,9 @@ mod tests {
         }
         let _scratch = super::super::super::Scratch(base);
         let (user, home) = (user.canonical().unwrap(), home.canonical().unwrap());
-        let declaration = json!({"grants":[
+        let declaration = json!({"permissions":{"files":[
             {"path":"${workspace}","mode":"read_write","reason":"Fix files."},
-            {"path":"${workspace}/notes","mode":"read","reason":"Read notes."}]});
+            {"path":"${workspace}/notes","mode":"read","reason":"Read notes."}]}});
         let rows = rows(&declaration).unwrap();
         let policy = policy_of(rows, &project, &user, &home);
         let project = project.canonical().unwrap();
@@ -372,8 +377,7 @@ mod tests {
         }
         let _scratch = super::super::super::Scratch(base);
         let grant = |path, mode| json!({"path":path,"mode":mode,"reason":"Read the example data."});
-        let declaration =
-            json!({"grants":[grant("~/cache", "read_write"), grant("${root}/data", "read")]});
+        let declaration = json!({"permissions":{"files":[grant("~/cache", "read_write"), grant("${root}/data", "read")]}});
         let checked = rows(&declaration).unwrap();
         for row in checked {
             assert_schema("extension", "grant", row);
@@ -418,6 +422,9 @@ mod tests {
         let bare = policy(checked, None, &user, &home).unwrap();
         assert_eq!(bare.read_write.len(), 1);
         assert!(bare.read_only.is_empty());
-        assert!(rows(&json!({"grants":[{"path":"/tmp","mode":"read","reason":""}]})).is_err());
+        assert!(
+            rows(&json!({"permissions":{"files":[{"path":"/tmp","mode":"read","reason":""}]}}))
+                .is_err()
+        );
     }
 }

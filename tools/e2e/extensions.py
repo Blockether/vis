@@ -329,7 +329,7 @@ def main():
         manifest_path = source / "vis-extension.json"
         manifest = json.loads(manifest_path.read_text())
         manifest["implementations"] = {runtime_id: manifest["implementations"].pop("fixture-runtime")}
-        manifest["executables"] = [{"name": "true", "reason": "Check host executable review."}]
+        manifest["permissions"] = {"executables": {"true": {"reason": "Check host executable review."}}}
         manifest_path.write_text(json.dumps(manifest))
 
         def run(*command, code=0):
@@ -360,9 +360,10 @@ def main():
         assert data["snapshot_digest"] == digest(snapshot)
         assert data["trust"] and data["bind_grants"] == "reviewed_code"
         executable, = data["executables"]
-        assert executable["reason"] == manifest["executables"][0]["reason"]
+        assert executable["reason"] == manifest["permissions"]["executables"]["true"]["reason"]
+        assert executable["name"] == "true" and executable["jail"] is True
         assert executable["sha256"] == hashlib.sha256(Path(executable["path"]).read_bytes()).hexdigest()
-        assert "Approved host executable:" in output
+        assert "Approved host program true:" in output
         def check_worker(*, denied=False):
             if worker_test:
                 subprocess.run([worker_test, "released_extension_worker", "--ignored"],

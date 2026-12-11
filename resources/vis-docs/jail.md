@@ -270,6 +270,20 @@ Vis refuses to start a child if enforcement fails or its session policy is unkno
 On Linux, filtered proxy policy uses a private network namespace without routes. A proxy failure
 cuts network access.
 
+### Extension host programs
+
+A host program in an extension's `permissions.executables` runs in its own jail by default, even when
+the session jail is off. Its profile comes only from that entry: private home and temporary
+directory, its `files`, its `network` and its `display` flag.
+[Run a host program](extension-packages.md#run-a-host-program)
+
+| Host | Program jail |
+| --- | --- |
+| macOS | Seatbelt. Adds shared memory, Mach service registration, IOKit, system preferences and a short list of system services that browsers need. `display: true` allows every Mach service. |
+| Linux | Landlock program mode: like the shell mode, plus Unix sockets, `setsid` and writes to `/dev/shm`. Landlock does not stop a connection to an existing Unix socket by path. |
+
+A program with `jail: false` is not sandboxed.
+
 ## Run Vis inside your own sandbox
 
 Vis puts temp files and Python control sockets in system temp, usually `/tmp`. Set

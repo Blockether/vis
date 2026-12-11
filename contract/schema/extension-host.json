@@ -453,7 +453,7 @@
           "additionalProperties": false,
           "required": ["name"],
           "properties": {
-            "name": {"$ref": "extension.json#/$defs/executable/properties/name"},
+            "name": {"$ref": "extension.json#/$defs/executable_name"},
             "args": {"type": "array", "maxItems": 256, "items": {"type": "string", "maxLength": 16384}},
             "cwd": {"type": "string", "minLength": 1, "maxLength": 4096},
             "env": {"type": "object", "maxProperties": 32, "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "maxLength": 128}, "additionalProperties": {"type": "string", "maxLength": 16384}},
@@ -464,10 +464,11 @@
         "result": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["path", "home_mode", "exit_code", "stdout", "stderr", "duration_ms"],
+          "required": ["path", "home_mode", "jailed", "exit_code", "stdout", "stderr", "duration_ms"],
           "properties": {
             "path": {"type": "string", "minLength": 1},
             "home_mode": {"$ref": "extension.json#/$defs/host_home_mode"},
+            "jailed": {"type": "boolean", "description": "The program ran in the Vis jail."},
             "exit_code": {"type": ["integer", "null"]},
             "stdout": {"type": "string", "maxLength": 524288},
             "stderr": {"type": "string", "maxLength": 524288},
@@ -621,7 +622,7 @@
     },
     "call_reply": {"anyOf": [{"$ref": "#/$defs/reply"}, {"$ref": "#/$defs/error"}]},
     "service_reply": {"anyOf": [{"$ref": "#/$defs/reply"}, {"$ref": "#/$defs/error"}]},
-    "grant_list": {"$ref": "extension.json#/properties/grants"},
+    "grant_list": {"$ref": "extension.json#/$defs/permissions/properties/files"},
     "shell_snapshot": {
       "type": "object",
       "properties": {

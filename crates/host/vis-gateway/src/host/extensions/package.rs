@@ -273,7 +273,7 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
                     }),
                     save: saved.as_ref(),
                     action: (op == "update").then_some("Selected"),
-                    review_unjailed: op == "install",
+                    explicit_review: op == "install",
                     ..InstallOptions::default()
                 },
             )
@@ -298,7 +298,7 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
                     &archive.root,
                     InstallOptions {
                         archive: Some(&archive),
-                        review_unjailed: true,
+                        explicit_review: true,
                         ..InstallOptions::default()
                     },
                 );
@@ -308,7 +308,7 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
                 &source(args, &user)?,
                 InstallOptions {
                     save: saved.as_ref(),
-                    review_unjailed: true,
+                    explicit_review: true,
                     ..InstallOptions::default()
                 },
             )
@@ -1218,7 +1218,7 @@ struct InstallOptions<'a> {
     legacy: Option<legacy::Cutover<'a>>,
     /// A rebuild for a new runtime version: the reviewed files must have this digest.
     kept_review: Option<&'a str>,
-    review_unjailed: bool,
+    explicit_review: bool,
 }
 
 impl InstallHost<'_> {
@@ -1248,7 +1248,7 @@ impl InstallHost<'_> {
             action,
             legacy,
             kept_review,
-            review_unjailed,
+            explicit_review,
         } = options;
         let action = action.unwrap_or("Installed");
         let managed = managed || save.is_some();
@@ -1258,7 +1258,7 @@ impl InstallHost<'_> {
         let version_runtime = &interpreter::approval_version(runtime);
         let runtime_digest = runtime.review(&self.home.join("runtimes"))?;
         let declaration = document(&source.join("vis-extension.json"), 128 * 1024)?;
-        let unjailed = review_unjailed_programs(&declaration, review_unjailed)?;
+        approval::check_moved(&declaration)?;
         let name = declaration["name"]
             .as_str()
             .filter(|s| name_ok(s))
@@ -1349,7 +1349,7 @@ impl InstallHost<'_> {
         }
         let snapshot = container.join(version);
         let identity = approval::identity(&snapshot, id, version_runtime, &runtime_digest)?;
-        let executables = approval::review_executables(&declaration)?;
+        let executables = review_programs(&declaration, explicit_review)?;
         session::grants::rows(&declaration)?;
         let next_owner = if managed || owner.is_some() && owner == previous {
             Some(version)
@@ -1369,9 +1369,6 @@ impl InstallHost<'_> {
                 ));
             }
             receipt["executables"] = json!(executables);
-            if let Some(receipt) = receipt.as_object_mut() {
-                receipt.insert("unjailed".to_owned(), json!(unjailed));
-            }
             approval::verify_executables(&declaration, &receipt)?;
             save_source()?;
             write(&approval::receipt_path(self.catalog, &identity), &receipt)?;
@@ -1387,7 +1384,7 @@ impl InstallHost<'_> {
                 )?;
                 finish(&container, &txn, self.catalog, id, None, next_owner)?;
             }
-            return installed_message(
+            return Ok(installed_message(
                 action,
                 name,
                 version,
@@ -1395,7 +1392,7 @@ impl InstallHost<'_> {
                 git.as_ref(),
                 &executables,
                 None,
-            );
+            ));
         }
         let existing = snapshot.symlink_metadata().is_ok();
         let carried = existing
@@ -1617,7 +1614,7 @@ impl InstallHost<'_> {
             let mut receipt = identity;
             for (key, value) in json!({"trust":true,"bind_grants":"reviewed_code","approved_by":approved_by,
                 "revision":payload["revision"],"reviewed_digest":reviewed_digest,"snapshot_digest":digest,
-                "grants":declaration["grants"].as_array().cloned().unwrap_or_default(), "executables":executables,"unjailed":unjailed})
+                "grants":session::grants::rows(&declaration)?, "executables":executables})
                 .as_object().into_iter().flatten() {
                 if let Some(fields) = receipt.as_object_mut() {
                     fields.insert(key.clone(), value.clone());
@@ -1656,7 +1653,7 @@ impl InstallHost<'_> {
             previous.as_deref().filter(|v| *v != version),
             next_owner,
         )?;
-        installed_message(
+        Ok(installed_message(
             action,
             name,
             version,
@@ -1664,29 +1661,17 @@ impl InstallHost<'_> {
             git.as_ref(),
             &executables,
             artifact,
-        )
+        ))
     }
 }
 
-fn review_unjailed_programs(declaration: &Value, explicit: bool) -> io::Result<Vec<Value>> {
-    if declaration
-        .get("unjailed")
-        .and_then(Value::as_array)
-        .is_some_and(|rows| !rows.is_empty())
-        && !explicit
-    {
+/// Pin the host programs. A program outside the jail needs an explicit install.
+fn review_programs(declaration: &Value, explicit: bool) -> io::Result<Vec<Value>> {
+    let rows = approval::review_executables(declaration)?;
+    if !explicit && rows.iter().any(|row| row["jail"] == false) {
         return Err(bad(
-            "Review unjailed programs with an explicit extension install.",
+            "Review host programs that run outside the jail with an explicit extension install.",
         ));
-    }
-    let rows = approval::review_unjailed(declaration)?;
-    if !rows.is_empty() {
-        use std::io::Write as _;
-        writeln!(
-            io::stderr(),
-            "Approved unjailed host executables: {}",
-            json!(rows)
-        )?;
     }
     Ok(rows)
 }
@@ -1704,7 +1689,7 @@ fn installed_message(
     git: Option<&GitOrigin<'_>>,
     executables: &[Value],
     artifact: Option<PreparedArtifact>,
-) -> io::Result<String> {
+) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
     if let Some(artifact) = artifact {
@@ -1720,12 +1705,10 @@ fn installed_message(
         "{action} {name}@{version} ({mode}). Start Vis or reload to load the extension."
     );
     for executable in executables {
-        out.push_str(&format!(
-            "Approved host executable: {}\n",
-            serde_json::to_string(executable)?
-        ));
+        out.push_str("Approved ");
+        out.push_str(&approval::describe(executable));
     }
-    Ok(out)
+    out
 }
 
 #[cfg(test)]

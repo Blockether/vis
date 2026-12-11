@@ -265,11 +265,17 @@ impl Policy {
             exec_root: None,
             exec_files: Vec::new(),
             landlock_shell: false,
+            program: false,
+            display: false,
         })
     }
 }
 
 #[derive(Clone, Debug, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag selects one independent jail rule set"
+)]
 pub struct Profile {
     pub read_write: Vec<PathBuf>,
     pub read_only: Vec<PathBuf>,
@@ -287,6 +293,10 @@ pub struct Profile {
     pub keychain: bool,
     /// Use the interactive work profile in the namespace-free Linux jail.
     pub landlock_shell: bool,
+    /// Run an approved host program: shared memory, Mach or Unix sockets, own sessions.
+    pub program: bool,
+    /// Let a host program open windows. Only meaningful with `program`.
+    pub display: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

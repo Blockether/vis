@@ -24,17 +24,14 @@ pub(in crate::jail) fn compile(
     temp: &Path,
     command: &mut Command,
 ) -> io::Result<LaunchPolicy> {
-    let mode = match (&profile.egress, profile.landlock_shell) {
-        (Egress::Off, false) => b"landlock:off\n".as_slice(),
-        (Egress::Open, false) => b"landlock:open\n".as_slice(),
-        (Egress::Off, true) => b"landlock:shell-off\n".as_slice(),
-        (Egress::Open, true) => b"landlock:shell-open\n".as_slice(),
-        (Egress::Proxy { .. }, _) => return Err(unsupported("network proxy ports")),
-    };
+    let mode = mode(profile)?;
     if !profile.inbound.is_empty() {
         return Err(unsupported("inbound network ports"));
     }
-    check_sockets(profile)?;
+    // Program mode lets the jailed program use Unix sockets; Landlock still limits its files.
+    if !profile.program {
+        check_sockets(profile)?;
+    }
     if profile.keychain {
         return Err(unsupported("keychain socket access"));
     }
@@ -53,6 +50,20 @@ pub(in crate::jail) fn compile(
         profile: Some(encode(mode, grants)?),
         ..LaunchPolicy::default()
     })
+}
+
+fn mode(profile: &Profile) -> io::Result<&'static [u8]> {
+    Ok(
+        match (&profile.egress, profile.program, profile.landlock_shell) {
+            (Egress::Proxy { .. }, _, _) => return Err(unsupported("network proxy ports")),
+            (Egress::Off, true, _) => b"landlock:program-off\n",
+            (Egress::Open, true, _) => b"landlock:program-open\n",
+            (Egress::Off, false, false) => b"landlock:off\n",
+            (Egress::Open, false, false) => b"landlock:open\n",
+            (Egress::Off, false, true) => b"landlock:shell-off\n",
+            (Egress::Open, false, true) => b"landlock:shell-open\n",
+        },
+    )
 }
 
 fn check_sockets(profile: &Profile) -> io::Result<()> {
@@ -105,6 +116,9 @@ fn grants(profile: &Profile, home: &Path, temp: &Path) -> io::Result<Grants> {
         "/dev/urandom",
     ] {
         grant(&mut grants, Path::new(path), WRITE)?;
+    }
+    if profile.program {
+        grant(&mut grants, Path::new("/dev/shm"), WRITE)?;
     }
     if profile.landlock_shell {
         grant(&mut grants, Path::new("/dev/shm"), WRITE)?;
@@ -280,6 +294,39 @@ mod tests {
             assert_eq!(grants.get(&shm), Some(&WRITE));
         }
         assert!(!grants.contains_key(Path::new("/proc")));
+    }
+
+    #[test]
+    fn program_profiles_pick_program_modes_and_allow_sockets() {
+        let program = Profile {
+            program: true,
+            ..Profile::default()
+        };
+        assert_eq!(mode(&program).unwrap(), b"landlock:program-off\n");
+        let open = Profile {
+            egress: Egress::Open,
+            ..program.clone()
+        };
+        assert_eq!(mode(&open).unwrap(), b"landlock:program-open\n");
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let socket = home.join("agent.sock");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let with_socket = Profile {
+            read_write: vec![home.clone()],
+            ..program
+        };
+        let mut command = Command::new("/bin/sh");
+        let policy = compile(&with_socket, &home, &home, &mut command).unwrap();
+        let text =
+            String::from_utf8_lossy(policy.profile.as_ref().unwrap().to_bytes()).into_owned();
+        assert!(text.starts_with("landlock:program-off\n"), "{text}");
+        if let Ok(shm) = Path::new("/dev/shm").canonicalize() {
+            assert_eq!(
+                grants(&with_socket, &home, &home).unwrap().get(&shm),
+                Some(&WRITE)
+            );
+        }
     }
 
     #[test]

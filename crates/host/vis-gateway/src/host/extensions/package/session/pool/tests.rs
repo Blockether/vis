@@ -60,7 +60,7 @@ async def proof():
         ),
         vis_home: Some(home.to_owned()),
         programs,
-        unjailed: BTreeMap::new(),
+        host_programs: BTreeMap::new(),
     }
 }
 

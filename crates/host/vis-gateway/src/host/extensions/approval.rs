@@ -369,40 +369,6 @@ pub(super) fn executable_pin(path: &Path) -> io::Result<(PathBuf, String, u64)> 
     Ok((path, hash.finish(), meta.len()))
 }
 
-fn requested<'a>(declaration: &'a Value, key: &str) -> io::Result<BTreeMap<&'a str, &'a str>> {
-    let mut names = BTreeMap::new();
-    if let Some(value) = declaration.get(key) {
-        let rows = value
-            .as_array()
-            .filter(|rows| rows.len() <= 64)
-            .ok_or_else(invalid)?;
-        for row in rows {
-            let name = row["name"]
-                .as_str()
-                .filter(|s| {
-                    !s.is_empty()
-                        && s.len() <= 100
-                        && !matches!(*s, "." | "..")
-                        && s.bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
-                })
-                .ok_or_else(invalid)?;
-            let reason = row["reason"]
-                .as_str()
-                .filter(|s| !s.trim().is_empty())
-                .ok_or_else(invalid)?;
-            if names.insert(name, reason).is_some() {
-                return Err(invalid());
-            }
-        }
-    }
-    Ok(names)
-}
-
-pub(super) fn review_executables(declaration: &Value) -> io::Result<Vec<Value>> {
-    review_programs(requested(declaration, "executables")?)
-}
-
 pub(super) fn review_programs(names: BTreeMap<&str, &str>) -> io::Result<Vec<Value>> {
     let path = env::var_os("PATH").unwrap_or_default();
     names.into_iter().map(|(name, reason)| {
@@ -418,9 +384,10 @@ pub(super) fn resolve_program(name: &str, path: &std::ffi::OsStr) -> io::Result<
         .ok_or_else(|| missing_program(name, path))
 }
 
-mod unjailed;
-pub(super) use unjailed::{
-    HomeMode, UnjailedProgram, allowed_host_env, review_unjailed, unjailed_receipt,
+mod programs;
+pub(super) use programs::{
+    HomeMode, Program, allowed_host_env, check_moved, describe, review_executables,
+    verify_executables, worker_programs,
 };
 
 /// The package asks for a program that no `PATH` folder of the gateway has. A
@@ -433,13 +400,6 @@ fn missing_program(name: &str, path: &std::ffi::OsStr) -> io::Error {
             path.to_string_lossy()
         ),
     )
-}
-
-pub(super) fn verify_executables(
-    declaration: &Value,
-    receipt: &Value,
-) -> io::Result<BTreeMap<String, PathBuf>> {
-    verify_programs(requested(declaration, "executables")?, receipt)
 }
 
 pub(super) fn verify_programs(
@@ -686,16 +646,15 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn cannot_replace_an_approved_executable_with_an_unknown_name() {
-        let declaration = json!({"executables": [{"name": "true", "reason": "Check review."}]});
-        let path = Path::new("/usr/bin/true");
-        let (path, hash) = executable(path).unwrap();
+        let names = BTreeMap::from([("true", "Check review.")]);
+        let (path, hash) = executable(Path::new("/usr/bin/true")).unwrap();
         let mut receipt = json!({"executables": [{"name":"true", "reason":"Check review.",
             "path":path,"sha256":hash}]});
-        assert!(verify_executables(&declaration, &receipt).is_ok());
+        assert!(verify_programs(names.clone(), &receipt).is_ok());
         receipt["executables"][0]["sha256"] = "changed".into();
-        assert!(verify_executables(&declaration, &receipt).is_err());
+        assert!(verify_programs(names.clone(), &receipt).is_err());
         receipt["executables"][0] = json!({"name":"false","path":path,"sha256":hash});
-        assert!(verify_executables(&declaration, &receipt).is_err());
+        assert!(verify_programs(names, &receipt).is_err());
     }
 
     #[cfg(unix)]

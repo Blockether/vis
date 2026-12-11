@@ -65,47 +65,92 @@ or gzip-compressed tar archive always needs `--sha256 DIGEST`. An unattended ins
 Prefer a digest from a source you already trust. A digest supplied by the release itself checks
 integrity, not who published it.
 
-Review the source, release, target, archive and tree digests, filesystem grants, host executables,
-unjailed programs, and environment names. The default answer is No. Run `/reload` to use the
+Review the source, release, target, archive and tree digests and the `permissions` of the package.
+The default answer is No. Run `/reload` to use the
 package. A project package wins over a global one. In the same scope, a native package wins over
 a runtime package with the same name. `vis-agent extension list` shows both kinds. Run
 `vis-agent extension remove NAME` to unlink a global install, or add `--project` for a project
 install. If both kinds match in that scope, Vis reports both and removes neither.
 
-### Run a program outside the worker jail
+### Permissions
 
-On macOS and Linux, an installed extension can request host execution in `vis-extension.json`:
+`vis-extension.json` asks for access in one `permissions` object. A missing field grants nothing.
 
 ```json
-{"unjailed": [{"name": "spel", "reason": "Spel runs its own browser daemon."}]}
+{
+  "permissions": {
+    "files": [{"path": "${root}", "mode": "read", "reason": "Read project reports."}],
+    "env": ["GITHUB_TOKEN"],
+    "executables": {
+      "spel": {
+        "reason": "Spel runs its own browser daemon.",
+        "network": ["*"],
+        "background": true
+      }
+    }
+  }
+}
 ```
 
-Install review shows each program's reason, absolute path, byte count and SHA-256. Vis finds the
-program on `PATH` at install, then uses only the approved path. It checks size and SHA-256 before
-each run. Reinstall if the program moves or changes, or if you approved it before Vis recorded size
-and environment policy. Loose extensions cannot request this access.
+| Field | What it grants |
+| --- | --- |
+| `files` | Paths for the extension worker. Each row has `path`, `mode` (`read` or `read_write`) and `reason`. A path is absolute, or starts with `~`, `${root}` or `${workspace}`. |
+| `env` | Names of gateway variables that the worker gets. Vis records names, not values. |
+| `executables` | Host programs, by name. See below. |
 
-This is not a sandbox. The worker stays jailed, but the approved program can still read any file or
-use the network as the gateway user. Approve only packages and programs you trust.
+The old top-level keys `grants`, `env`, `executables` and `unjailed` are refused. Move them into
+`permissions` as `files`, `env` and `executables`. `network_filters` is not a permission and stays
+at the top level.
+
+### Run a host program
+
+Each entry of `permissions.executables` names a program on `PATH`:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `reason` | required | Shown at install review. |
+| `jail` | `true` | `false` runs the program without a sandbox. |
+| `home` | `"private"` | `"user"` gives the program your real home. |
+| `env` | `[]` | Gateway variables the program gets. |
+| `files` | `[]` | More paths, as rows like `permissions.files`. |
+| `network` | none | `["*"]` for every host, or a host list such as `["api.github.com", "*.example.com"]`. |
+| `display` | `false` | The program may open windows. |
+| `background` | `false` | Processes the program leaves running live until the session ends. |
+
+Install review shows each program's reason, absolute path, byte count, SHA-256 and every permission.
+`jail: false` and `home: "user"` are shown as warnings. Vis finds the program on `PATH` at install, then uses only the approved path.
+It checks size and SHA-256 before each run. Reinstall if the program moves or changes. Loose
+extensions cannot request host programs.
+
+With `jail: true`, the program runs in its own [process jail](jail.md), built only from its entry.
+It can write its private home and private temporary directory, and the `read_write` rows of `files`.
+It can read the `read` rows, and the directory of the program unless that directory holds your home.
+It has no network unless `network` allows it. A host list goes through a proxy that dials only those
+hosts. On Linux without user namespaces, a host list is refused: use `["*"]`. A jailed program may
+also start Unix sockets and shared memory in its private directories. On macOS it can reach the
+system services that browsers need; `display: true` allows every system service, for windows. The
+extension worker can also start a jailed program directly, under the worker's own jail.
+
+With `jail: false`, the program is not sandboxed. The worker stays jailed, but the program can read
+any file and use the network as the gateway user. Approve only packages and programs you trust.
 
 By default, the program has a private persistent `HOME` under `host/NAME/home` in the package state
-directory. Its XDG config, cache, data and state directories are under that home. `TMPDIR` is the
-private `host/NAME/tmp` directory. `PATH` contains the approved binary's directory, `/usr/bin`, `/bin`,
-`/usr/sbin` and `/sbin`. Vis copies `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`, `USER` and `LOGNAME`, not the
-rest of the gateway environment. This avoids passing secrets by default and keeps program state out
-of your home.
-
-A program can ask for more at install review. Add `"env": ["DISPLAY"]` to copy named variables when
-it runs. Vis records names, not values. Set `"home": "user"` to use your real home and the standard
-XDG paths under it. The review shows both requests and defaults to No.
+directory. Its XDG config, cache, data and state directories are under that home. `TMPDIR` is a
+private `0700` directory `/tmp/vis-<12 hex>`, kept across calls. It is short, so Unix socket paths fit
+the 104-byte limit of macOS. `PATH` contains the approved binary's directory, `/usr/bin`, `/bin`,
+`/usr/sbin` and `/sbin`. Vis copies `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`, `USER` and `LOGNAME`, and the
+names in the entry's `env`, not the rest of the gateway environment. With `home: "user"`, the
+program uses your real home and the standard XDG paths under it.
 
 The Rust SDK's `CallContext::host_exec` starts the approved program with an argument list, not shell
-text. `ExecOutput` includes the resolved `path` and `home_mode`. A call can set environment values,
-but cannot override protected names such as `PATH`, `HOME`, `TMPDIR`, `XDG_*`, `LD_*`, `DYLD_*` or
-`NODE_OPTIONS`. The working directory must be inside the session root, package state directory or
-private host directory. It defaults to the session root, or the private host directory if there is
-no session root. The timeout defaults to 300 seconds and can be set up to 910 seconds. Each output
-stream is limited to 512 KiB. Vis does not retry the command.
+text. `ExecOutput` includes the resolved `path`, `home_mode` and `jailed`. A call can set environment
+values, but cannot override protected names such as `PATH`, `HOME`, `TMPDIR`, `XDG_*`, `LD_*`, `DYLD_*`
+or `NODE_OPTIONS`. The working directory must be inside the session root, package state directory or
+the program's private directories. It defaults to the private home for a jailed program, and to the
+session root, or the private host directory if there is no session root, for `jail: false`. The
+timeout defaults to 300 seconds and can be set up to 910 seconds. Each output stream is limited to
+512 KiB. Vis does not retry the command. When the call ends, Vis stops every process the program
+started, unless `background` is `true`. A timeout or cancel always stops them all.
 
 ### Publish native packages
 

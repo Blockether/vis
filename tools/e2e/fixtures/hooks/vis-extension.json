@@ -6,7 +6,7 @@
   "category": "tools",
   "alias": "probe",
   "implementations": {"fixture-runtime": "extension.py"},
-  "executables": [{"name": "sh", "reason": "Show that an approved program reaches the worker."}],
+  "permissions": {"executables": {"sh": {"reason": "Show that an approved program reaches the worker."}}},
   "hooks": [
     {"id": "before_block", "handler": "before_block", "phase": "before", "ops": ["py3"]},
     {"id": "after_block", "handler": "after_block", "phase": "after", "ops": ["py3"]}

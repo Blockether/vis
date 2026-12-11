@@ -301,12 +301,13 @@ impl Services {
 
     pub(super) fn with_host_exec(
         mut self,
-        allowed: BTreeMap<String, super::approval::UnjailedProgram>,
+        allowed: BTreeMap<String, super::approval::Program>,
         home: std::path::PathBuf,
         session_root: Option<std::path::PathBuf>,
+        vis_home: Option<std::path::PathBuf>,
     ) -> Self {
         let state = self.state_directory.as_ref().map(std::path::PathBuf::from);
-        self.host_exec = host_exec::Approved::new(allowed, home, session_root, state);
+        self.host_exec = host_exec::Approved::new(allowed, home, session_root, state, vis_home);
         self
     }
 

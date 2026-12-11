@@ -22,7 +22,9 @@ use vis_policy::Policy;
 const REQUESTS_PER_SECOND: u8 = 64;
 
 fn declared_env(declaration: &Value) -> impl Iterator<Item = &str> + Clone {
-    declaration["env"]
+    declaration
+        .pointer("/permissions/env")
+        .unwrap_or(&Value::Null)
         .as_array()
         .into_iter()
         .flatten()
@@ -38,14 +40,18 @@ fn declared_requests<'a>(
     declared_env(declaration)
         .map(|name| ("env", name))
         .chain(
-            declaration["executables"]
-                .as_array()
+            declaration
+                .pointer("/permissions/executables")
+                .unwrap_or(&Value::Null)
+                .as_object()
                 .into_iter()
                 .flatten()
-                .filter_map(|row| row["name"].as_str().map(|name| ("exec", name))),
+                .map(|(name, _)| ("exec", name.as_str())),
         )
         .chain(
-            declaration["grants"]
+            declaration
+                .pointer("/permissions/files")
+                .unwrap_or(&Value::Null)
                 .as_array()
                 .into_iter()
                 .flatten()

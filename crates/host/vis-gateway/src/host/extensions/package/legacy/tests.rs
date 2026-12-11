@@ -244,7 +244,7 @@ fn a_failed_check_keeps_the_old_package() {
 
     declare(
         &f.source,
-        json!({"executables":[{"name":"git","reason":"Read history."}]}),
+        json!({"permissions":{"executables":{"git":{"reason":"Read history."}}}}),
     );
     kept(
         &f,

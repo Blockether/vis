@@ -161,7 +161,8 @@ fn review_tree(source: &Path, version: &str, target: Target) -> native::Review {
     ))
     .unwrap();
     declaration["version"] = json!(version);
-    declaration["unjailed"] = json!([{"name":"true", "reason":"Verify a host executable pin."}]);
+    declaration["permissions"]["executables"] =
+        json!({"true": {"reason":"Verify a host executable pin.", "jail": false}});
     fs::create_dir_all(source.join("bin")).unwrap();
     fs::write(source.join("vis-extension.json"), declaration.to_string()).unwrap();
     let worker = source.join("bin/greet");
@@ -218,7 +219,7 @@ fn native_selection_prefers_project_and_refuses_a_changed_tree() {
     assert!(reviewed.failed.is_empty());
     assert_eq!(reviewed.snapshots.len(), 1);
     assert!(reviewed.snapshots[0].project);
-    let pin = &reviewed.snapshots[0].unjailed["true"];
+    let pin = &reviewed.snapshots[0].host_programs["true"];
     assert_eq!(approval::executable(&pin.path).unwrap().1, pin.sha256);
     assert!(reviewed.snapshots[0].programs.is_empty());
     fs::write(

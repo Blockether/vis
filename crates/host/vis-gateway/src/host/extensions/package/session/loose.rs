@@ -153,7 +153,7 @@ fn staged(source: scan::Source, session_root: Option<&Path>) -> io::Result<Snaps
         state_directory: None,
         vis_home: None,
         programs: BTreeMap::new(),
-        unjailed: BTreeMap::new(),
+        host_programs: BTreeMap::new(),
     })
 }
 

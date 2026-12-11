@@ -5,9 +5,9 @@
   "description": "Start a Bash process from an extension package.",
   "category": "tools",
   "implementations": {"fixture-runtime": "extension.py"},
-  "grants": [
-    {"path": "~/sdk-bash-grant", "mode": "read_write", "reason": "The fixture writes one file here."}
-  ],
+  "permissions": {
+    "files": [{"path": "~/sdk-bash-grant", "mode": "read_write", "reason": "The fixture writes one file here."}]
+  },
   "tools": [],
   "groups": [
     {

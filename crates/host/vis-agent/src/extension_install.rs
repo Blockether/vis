@@ -150,7 +150,7 @@ pub(crate) fn command(ctx: &Ctx, args: &[String]) -> Option<io::Result<()>> {
         review_options(&args, options, trust, is_catalog)?;
         if !trust {
             review::confirm(&package, insecure)?;
-        } else if !package.unjailed.is_empty() {
+        } else if package.executables.iter().any(|row| row["jail"] == false) {
             review::summary(io::stderr(), &package, insecure)?;
         }
         ctx.say(&native_extension::publish(

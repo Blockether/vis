@@ -5,11 +5,18 @@ use serde_json::json;
 fn reviewed() -> (Scratch, Approved, Vec<Value>) {
     let (_, root) = crate::host::runtime::scratch::create("vis-host-exec-").unwrap();
     let scratch = Scratch(root.clone());
-    let declaration = json!({"unjailed":[{"name":"cat","reason":"Read the fixture."}]});
-    let rows = approval::review_unjailed(&declaration).unwrap();
-    let allowed = approval::unjailed_receipt(&declaration, &json!({"unjailed":rows})).unwrap();
-    let approved = Approved::new(allowed, root.clone(), Some(root.clone()), Some(root)).unwrap();
+    let (rows, allowed) = review(json!({"cat":{"reason":"Read the fixture.","jail":false}}));
+    let approved =
+        Approved::new(allowed, root.clone(), Some(root.clone()), Some(root), None).unwrap();
     (scratch, approved, rows)
+}
+
+/// Review `programs` as `permissions.executables` and verify the receipt.
+fn review(programs: Value) -> (Vec<Value>, BTreeMap<String, Program>) {
+    let declaration = json!({"permissions":{"executables":programs}});
+    let rows = approval::review_executables(&declaration).unwrap();
+    let allowed = approval::verify_executables(&declaration, &json!({"executables":rows})).unwrap();
+    (rows, allowed)
 }
 
 #[test]
@@ -45,6 +52,7 @@ fn runs_an_approved_executable_outside_the_worker() {
     assert_eq!(value["exit_code"], 0);
     assert_eq!(value["path"], rows[0]["path"]);
     assert_eq!(value["home_mode"], "private");
+    assert_eq!(value["jailed"], false);
 }
 
 #[test]
@@ -52,7 +60,7 @@ fn refuses_changed_digest_undeclared_name_and_unreviewed_worker() {
     let (_scratch, mut approved, _) = reviewed();
     for (authority, name, text) in [
         (None, "cat", "Only installed"),
-        (Some(&approved), "echo", "not declared and approved"),
+        (Some(&approved), "echo", "not declared"),
     ] {
         let answer = call(authority, json!({"name":name}), &CallbackCancel::default());
         assert!(matches!(answer, HostResult::Error { error, .. } if error.contains(text)));
@@ -80,12 +88,7 @@ fn refuses_changed_digest_undeclared_name_and_unreviewed_worker() {
 #[test]
 fn times_out_and_cancels_a_running_host_program() {
     let (_scratch, mut approved, _) = reviewed();
-    let declaration = json!({"unjailed":[{"name":"sleep","reason":"Check process cleanup."}]});
-    approved.programs = approval::unjailed_receipt(
-        &declaration,
-        &json!({"unjailed":approval::review_unjailed(&declaration).unwrap()}),
-    )
-    .unwrap();
+    approved.programs = review(json!({"sleep":{"reason":"Check process cleanup.","jail":false}})).1;
     let answer = call(
         Some(&approved),
         json!({"name":"sleep","args":["30"],"timeout_ms":20}),
@@ -233,7 +236,7 @@ fn host_exec_spawns_with_exact_environment_and_reviewed_home() {
         assert_eq!(value["path"], rows[0]["path"]);
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(
-            std::fs::metadata(host.join("tmp"))
+            std::fs::metadata(unix::private_tmp(&host).unwrap())
                 .unwrap()
                 .permissions()
                 .mode()
@@ -251,14 +254,15 @@ fn host_exec_spawns_with_exact_environment_and_reviewed_home() {
     }
 }
 
-fn printenv_review(mode: &str, declared: &str) -> (Vec<Value>, BTreeMap<String, UnjailedProgram>) {
-    let declaration = json!({"unjailed":[{"name":"printenv","reason":"Print the child environment.","env":[declared],"home":mode}]});
-    let rows = approval::review_unjailed(&declaration).unwrap();
-    let receipt = json!({"unjailed":rows});
+fn printenv_review(mode: &str, declared: &str) -> (Vec<Value>, BTreeMap<String, Program>) {
+    let declaration = json!({"permissions":{"executables":{"printenv":{
+        "reason":"Print the child environment.","env":[declared],"home":mode,"jail":false}}}});
+    let rows = approval::review_executables(&declaration).unwrap();
+    let receipt = json!({"executables":rows});
     let mut changed = receipt.clone();
-    changed["unjailed"][0]["env"] = json!([]);
-    assert!(approval::unjailed_receipt(&declaration, &changed).is_err());
-    let programs = approval::unjailed_receipt(&declaration, &receipt).unwrap();
+    changed["executables"][0]["env"] = json!([]);
+    assert!(approval::verify_executables(&declaration, &changed).is_err());
+    let programs = approval::verify_executables(&declaration, &receipt).unwrap();
     (rows, programs)
 }
 
@@ -276,7 +280,7 @@ fn expected_env(
     .collect();
     for (key, value) in [
         ("HOME", home.to_owned()),
-        ("TMPDIR", host.join("tmp")),
+        ("TMPDIR", unix::private_tmp(host).unwrap()),
         ("XDG_CONFIG_HOME", home.join(".config")),
         ("XDG_CACHE_HOME", home.join(".cache")),
         ("XDG_DATA_HOME", home.join(".local/share")),
@@ -291,4 +295,103 @@ fn expected_env(
     expected.insert("PATH".into(), path);
     expected.insert("VIS_TEST_CALL".into(), "explicit".into());
     expected
+}
+
+fn alive(pid: i32) -> bool {
+    // SAFETY: signal 0 only checks that the process exists.
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+fn pid_of(value: &Value) -> i32 {
+    value["stdout"].as_str().unwrap().trim().parse().unwrap()
+}
+
+fn wait_dead(pid: i32) -> bool {
+    (0..200).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        !alive(pid)
+    })
+}
+
+#[test]
+fn a_background_program_keeps_its_daemon_until_the_session_ends() {
+    let (_scratch, mut approved, _) = reviewed();
+    approved.programs =
+        review(json!({"sh":{"reason":"Start a daemon.","jail":false,"background":true}})).1;
+    let start = json!({"name":"sh","args":["-c","sleep 30 >/dev/null 2>&1 & echo $!"]});
+    let answer = call(Some(&approved), start.clone(), &CallbackCancel::default());
+    let HostResult::Value { value } = answer else {
+        panic!("{answer:?}")
+    };
+    let daemon = pid_of(&value);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert!(alive(daemon), "the daemon outlives the call");
+    drop(approved);
+    assert!(wait_dead(daemon), "the session end stops the daemon");
+
+    let (_scratch, mut approved, _) = reviewed();
+    approved.programs = review(json!({"sh":{"reason":"Start a daemon.","jail":false}})).1;
+    let answer = call(Some(&approved), start, &CallbackCancel::default());
+    let HostResult::Value { value } = answer else {
+        panic!("{answer:?}")
+    };
+    assert!(
+        wait_dead(pid_of(&value)),
+        "a call without background stops its group"
+    );
+}
+
+#[test]
+fn a_program_profile_has_only_its_reviewed_permissions() {
+    let (scratch, mut approved, _) = reviewed();
+    approved.user_home = std::env::temp_dir().join("vis-host-exec-user");
+    approved.programs = review(json!({"sh":{"reason":"Check the profile.",
+        "files":[{"path":"${root}","mode":"read","reason":"Read the project."}],
+        "network":["api.example.com"],"display":true}}))
+    .1;
+    let pin = &approved.programs["sh"];
+    let dirs = unix::Dirs::open(&approved, pin).unwrap();
+    assert!(dirs.tmp.as_os_str().len() <= 30, "{}", dirs.tmp.display());
+    let profile = unix::profile(&approved, pin, &dirs, vis_policy::Egress::Off).unwrap();
+    assert_eq!(profile.read_write, [dirs.home.clone(), dirs.tmp.clone()]);
+    let root = std::fs::canonicalize(&scratch.0).unwrap();
+    assert!(profile.read_only.contains(&root));
+    assert!(profile.program && profile.display);
+    assert!(
+        !profile
+            .read_only
+            .iter()
+            .chain(&profile.read_write)
+            .any(|path| path == &approved.user_home)
+    );
+}
+
+/// Needs the pinned jail: `VIS_GATEWAY_RESOURCES=<repo>/resources`.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "needs VIS_GATEWAY_RESOURCES with the pinned native jail"]
+fn a_jailed_program_sees_only_its_private_directories() {
+    let (scratch, mut approved, _) = reviewed();
+    let user = std::fs::canonicalize(&scratch.0).unwrap().join("user");
+    std::fs::create_dir_all(&user).unwrap();
+    std::fs::write(user.join("secret"), "user secret").unwrap();
+    approved.user_home = user.clone();
+    approved.session_root = None;
+    approved.programs = review(json!({"sh":{"reason":"Check the jail."}})).1;
+    let script = format!(
+        "cat {secret} 2>/dev/null && echo READ; echo home > \"$HOME/h\" && echo HOME_OK; echo tmp > \"$TMPDIR/t\" && echo TMP_OK; /usr/bin/curl -sS -m 3 https://example.com >/dev/null 2>&1 && echo NET",
+        secret = user.join("secret").display()
+    );
+    let answer = call(
+        Some(&approved),
+        json!({"name":"sh","args":["-c", script]}),
+        &CallbackCancel::default(),
+    );
+    let HostResult::Value { value } = answer else {
+        panic!("{answer:?}")
+    };
+    let out = value["stdout"].as_str().unwrap();
+    assert_eq!(value["jailed"], true);
+    assert!(out.contains("HOME_OK") && out.contains("TMP_OK"), "{value}");
+    assert!(!out.contains("READ") && !out.contains("NET"), "{value}");
 }

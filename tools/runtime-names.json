@@ -426,7 +426,7 @@
     "crates/host/vis-cli/src/lib.rs": 1,
     "crates/host/vis-cli/src/specs.rs": 3,
     "crates/host/vis-cli/tests/cli.rs": 6,
-    "crates/host/vis-gateway/src/host/extensions/approval/unjailed.rs": 2,
+    "crates/host/vis-gateway/src/host/extensions/approval/programs.rs": 2,
     "crates/host/vis-gateway/src/host/extensions/loose_review.rs": 5,
     "crates/host/vis-gateway/src/host/extensions/loose_review/cli.rs": 2,
     "crates/host/vis-gateway/src/host/extensions/loose_review/tests.rs": 4,

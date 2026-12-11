@@ -48,12 +48,12 @@ pub struct Review {
     pub archive: ArchiveReview,
     pub grants: Vec<Value>,
     pub executables: Vec<Value>,
-    pub unjailed: Vec<Value>,
     pub env: Value,
 }
 
 fn artifact(root: &Path) -> io::Result<(Value, Implementation)> {
     let declaration = document(&root.join(DECLARATION), 128 * 1024)?;
+    approval::check_moved(&declaration)?;
     if declaration.get("runtime").is_some() || !session::loose::rules::accepts(&declaration) {
         return Err(bad(
             "Use a valid publication declaration in vis-extension.json.",
@@ -214,8 +214,7 @@ pub fn inspect(
         archive,
         grants,
         executables,
-        unjailed: approval::review_unjailed(&declaration)?,
-        env: declaration.get("env").cloned().unwrap_or_default(),
+        env: declared_env(&declaration).clone(),
     })
 }
 
@@ -239,6 +238,18 @@ pub fn inspect_directory(source: &Path, root: &Path, target: Target) -> io::Resu
         },
         None,
     )
+}
+
+/// The install review of one host program row, with its warnings.
+pub fn describe_program(row: &Value) -> String {
+    approval::describe(row)
+}
+
+/// The environment names that the worker itself may read.
+fn declared_env(declaration: &Value) -> &Value {
+    declaration
+        .pointer("/permissions/env")
+        .unwrap_or(&Value::Null)
 }
 
 pub(super) fn base(directory: &Path, target: Target) -> PathBuf {
@@ -320,7 +331,7 @@ pub(super) fn publish_in(home: &Path, directory: &Path, reviewed: &Review) -> io
     let key = identity(&snapshot, target)?;
     let path = approval::receipt_path(&catalog, &key);
     let receipt = json!({"identity":key,"archive":reviewed.archive,"tree_sha256":reviewed.tree_sha256,
-                         "grants":reviewed.grants,"executables":reviewed.executables,"unjailed":reviewed.unjailed,"env":reviewed.env});
+                         "grants":reviewed.grants,"executables":reviewed.executables,"env":reviewed.env});
     commit(&container, &snapshot, &path, &receipt, reviewed)?;
     Ok(format!(
         "Installed {}@{} (native, {}). Reload extensions to use it.",
@@ -364,10 +375,11 @@ fn commit(
     };
     if exists {
         let mut previous_receipt = document(path, 256 * 1024)?;
+        // A program on the host can change between installs; the new pins replace the old.
         if let (Some(previous), Some(pins)) =
-            (previous_receipt.as_object_mut(), receipt.get("unjailed"))
+            (previous_receipt.as_object_mut(), receipt.get("executables"))
         {
-            previous.insert("unjailed".to_owned(), pins.clone());
+            previous.insert("executables".to_owned(), pins.clone());
         }
         // The same bytes can come from another source, such as a release link and
         // then an Extension Center ID: only the provenance changes.
@@ -431,7 +443,7 @@ pub(super) fn read(
         .get("grants")
         .and_then(Value::as_array)
         .is_none_or(|rows| rows.as_slice() != grants)
-        || receipt.get("env") != Some(declaration.get("env").unwrap_or(&Value::Null))
+        || receipt.get("env") != Some(declared_env(&declaration))
     {
         return Err(bad("The native package grants do not match its approval."));
     }

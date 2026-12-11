@@ -38,32 +38,7 @@
     "slash_commands": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/slash_command"}},
     "keybindings": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/keybinding"}},
     "settings": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/setting"}},
-    "env": {
-      "type": "array",
-      "maxItems": 128,
-      "items": {"type": "string", "maxLength": 128, "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
-      "uniqueItems": true
-    },
-    "grants": {
-      "type": "array",
-      "maxItems": 128,
-      "uniqueItems": true,
-      "items": {"$ref": "#/$defs/grant"}
-    },
-    "unjailed": {
-      "description": "Host programs this installed extension may start outside the jail after install review. Each name must be distinct.",
-      "type": "array",
-      "maxItems": 16,
-      "uniqueItems": true,
-      "items": {"$ref": "#/$defs/unjailed_program"}
-    },
-    "executables": {
-      "description": "Host programs that the extension worker needs. Each name must be distinct.",
-      "type": "array",
-      "maxItems": 16,
-      "uniqueItems": true,
-      "items": {"$ref": "#/$defs/executable"}
-    },
+    "permissions": {"$ref": "#/$defs/permissions"},
     "skills": {
       "type": "array",
       "maxItems": 64,
@@ -113,29 +88,80 @@
         "protocol": {"$ref": "extension-release.json#/$defs/protocol_range"}
       }
     },
-    "host_home_mode": {"type": "string", "enum": ["private", "user"]},
-    "unjailed_program": {
+    "permissions": {
+      "description": "What the extension may use. An absent field grants nothing. The person reviews every permission at install.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "reason"],
       "properties": {
-        "name": {"$ref": "#/$defs/executable/properties/name"},
-        "reason": {"$ref": "#/$defs/executable/properties/reason"},
-        "env": {
-          "description": "Reviewed gateway environment names to copy at call time.",
-          "type": "array", "maxItems": 32, "uniqueItems": true,
-          "items": {"$ref": "#/properties/env/items"}, "default": []
+        "files": {
+          "description": "Files that the extension worker may read or write.",
+          "type": "array",
+          "maxItems": 128,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/grant"}
         },
-        "home": {"$ref": "#/$defs/host_home_mode", "default": "private"}
+        "env": {
+          "description": "Gateway environment names that the extension worker may read.",
+          "type": "array",
+          "maxItems": 128,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/env_name"}
+        },
+        "executables": {
+          "description": "Host programs that the extension may start, by program name.",
+          "type": "object",
+          "maxProperties": 16,
+          "propertyNames": {"$ref": "#/$defs/executable_name"},
+          "additionalProperties": {"$ref": "#/$defs/executable"}
+        }
       }
     },
+    "env_name": {"type": "string", "maxLength": 128, "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+    "executable_name": {"type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*(?![\\s\\S])"},
+    "host_home_mode": {"type": "string", "enum": ["private", "user"]},
     "executable": {
+      "description": "One host program and what it may use. Absent fields grant nothing.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "reason"],
+      "required": ["reason"],
       "properties": {
-        "name": {"type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*(?![\\s\\S])"},
-        "reason": {"type": "string", "maxLength": 512, "pattern": "\\S"}
+        "reason": {"type": "string", "maxLength": 512, "pattern": "\\S"},
+        "jail": {
+          "description": "Run the program in the Vis jail. false runs it outside the jail, with the files and network of the user.",
+          "type": "boolean",
+          "default": true
+        },
+        "home": {"$ref": "#/$defs/host_home_mode", "default": "private"},
+        "env": {
+          "description": "Gateway environment names to copy at call time.",
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/env_name"},
+          "default": []
+        },
+        "files": {
+          "description": "Files that the jailed program may read or write. Its private home and temporary folder are always writable.",
+          "type": "array",
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/grant"},
+          "default": []
+        },
+        "network": {
+          "description": "Hosts that the jailed program may reach: [\"*\"] for every host, or host names. Absent means no network.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^(?:\\*|(?:\\*\\.)?[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*)$"}
+        },
+        "display": {"description": "The program may open windows.", "type": "boolean", "default": false},
+        "background": {
+          "description": "Processes that the program starts may keep running after the call, until the extension stops.",
+          "type": "boolean",
+          "default": false
+        }
       }
     },
     "callback": {

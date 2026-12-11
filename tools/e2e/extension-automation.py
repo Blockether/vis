@@ -57,7 +57,7 @@ def check(args, root):
                 ("refuse", "Fixture refusal", "Try to ask the user.", "temporary"),
             ]
         ],
-        "grants": [{"path": str(project_dir), "mode": "read_write", "reason": "Store the callback receipt."}],
+        "permissions": {"files": [{"path": str(project_dir), "mode": "read_write", "reason": "Store the callback receipt."}]},
     }))
     shutil.copytree(args.runtime, state / "runtimes" / runtime["id"] / runtime["version"], symlinks=True)
     args.text_only = True

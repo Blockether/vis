@@ -19,8 +19,8 @@ use std::{
 };
 use crate::native::blocked_env;
 
-pub const RELEASE_TAG: &str = "v0.2.6";
-pub const RELEASE_COMMIT: &str = "5630e895f32148d6b48306875c901f3c619ae693";
+pub const RELEASE_TAG: &str = "v0.2.7";
+pub const RELEASE_COMMIT: &str = "61bad3edc5167b78307bdc51622aa7b230892cc0";
 #[cfg(target_os = "macos")]
 const LIBRARY: &str = "libvisjail.dylib";
 #[cfg(target_os = "linux")]

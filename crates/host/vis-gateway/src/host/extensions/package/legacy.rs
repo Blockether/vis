@@ -552,9 +552,9 @@ impl Scope<'_> {
                 "The legacy name or version does not match the declaration.",
             ));
         }
-        if field(&declaration, "executables")
-            .as_array()
-            .is_some_and(|rows| !rows.is_empty())
+        if field(field(&declaration, "permissions"), "executables")
+            .as_object()
+            .is_some_and(|programs| !programs.is_empty())
         {
             return Err(bad(
                 "Review executables with an explicit package install before switching.",

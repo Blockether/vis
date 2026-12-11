@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{CallContext, Result};
 
-/// Start a program listed in the extension's install-reviewed `unjailed` declaration.
+/// Start a program listed in `permissions.executables` of `vis-extension.json`.
+/// The install review pins it. It runs in its own jail unless the review approved `jail: false`.
 #[derive(Debug, Serialize)]
 pub struct HostExec {
     name: String,
@@ -76,6 +77,8 @@ pub enum HomeMode {
 pub struct ExecOutput {
     pub path: PathBuf,
     pub home_mode: HomeMode,
+    /// False when the review approved `jail: false`: the program ran without a sandbox.
+    pub jailed: bool,
     pub exit_code: Option<i32>,
     pub stdout: String,
     pub stderr: String,

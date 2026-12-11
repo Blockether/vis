@@ -65,7 +65,7 @@ fn local_manifest_reviews_without_running_the_worker() {
     review::summary(&mut out, &checked, false).unwrap();
     let out = String::from_utf8(out).unwrap();
     assert!(out.contains(&checked.tree_sha256));
-    assert!(out.contains("Filesystem grants: []"));
+    assert!(out.contains("Extension files: []") && out.contains("Host programs: none"));
 }
 
 #[test]

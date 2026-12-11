@@ -48,6 +48,41 @@ const METADATA: &[&str] = &[
     "/Applications",
 ];
 const MARK: &str = "com.blockether.vis.jail";
+/// System services a headless host program such as Chromium looks up.
+const PROGRAM_SERVICES: &[&str] = &[
+    "com.apple.cfprefsd.daemon",
+    "com.apple.cfprefsd.agent",
+    "com.apple.system.opendirectoryd.libinfo",
+    "com.apple.system.opendirectoryd.membership",
+    "com.apple.fonts",
+    "com.apple.FontObjectsServer",
+    "com.apple.logd",
+    "com.apple.system.logger",
+    "com.apple.diagnosticd",
+    "com.apple.system.notification_center",
+    "com.apple.distributed_notifications@Uv3",
+    "com.apple.lsd.mapdb",
+    "com.apple.CoreServices.coreservicesd",
+    "com.apple.coreservices.launchservicesd",
+    "com.apple.SecurityServer",
+    "com.apple.trustd",
+    "com.apple.trustd.agent",
+    "com.apple.ocspd",
+    "com.apple.dnssd.service",
+    "com.apple.SystemConfiguration.configd",
+    "com.apple.SystemConfiguration.DNSConfiguration",
+    "com.apple.networkd",
+    "com.apple.symptomsd",
+    "com.apple.usymptomsd",
+    "com.apple.analyticsd",
+    "com.apple.powerlog.plxpclogger.xpc",
+    "com.apple.system.DirectoryService.libinfo_v1",
+    "com.apple.bsd.dirhelper",
+    "com.apple.containermanagerd",
+    "com.apple.CoreDisplay.master",
+    "com.apple.audio.audiohald",
+    "com.apple.audio.coreaudiod",
+];
 
 pub(crate) fn compile(
     profile: &Profile,
@@ -82,7 +117,13 @@ pub(crate) fn compile(
     sb.push_str(
         r#"(allow file-read* file-write* (regex #"^/private/var/folders/[^/]+/[^/]+/T/xcrun_db"))"#,
     );
+    if profile.program {
+        program(&mut sb, profile.display);
+    }
     let mut metadata: BTreeSet<String> = METADATA.iter().map(|p| (*p).to_owned()).collect();
+    if profile.program {
+        metadata.insert("/private/tmp".to_owned());
+    }
     metadata.extend([text(home)?.to_owned(), text(temp)?.to_owned()]);
     let (mut ro, mut rw, mut leaves) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
     for path in &profile.read_write {
@@ -158,6 +199,20 @@ pub(crate) fn compile(
         write!(sb, "(allow network-bind (local unix-socket (subpath {escaped})))(allow network-outbound (remote unix-socket (subpath {escaped})))").unwrap();
     }
     CString::new(sb).map_err(|_| invalid("Jail profile contains a zero byte"))
+}
+
+/// Rules a host program needs on top of its file grants: shared memory, Mach services, IOKit.
+fn program(sb: &mut String, display: bool) {
+    sb.push_str("(allow user-preference-read)(allow ipc-posix-shm*)(allow mach-register)(allow iokit-open)(allow iokit-get-properties)");
+    if display {
+        sb.push_str("(allow mach-lookup)");
+        return;
+    }
+    sb.push_str("(allow mach-lookup");
+    for name in PROGRAM_SERVICES {
+        sb.push_str(&format!("(global-name \"{name}\")"));
+    }
+    sb.push_str(r#"(global-name-regex #"^org\.chromium\."))"#);
 }
 
 fn text(path: &Path) -> io::Result<&str> {
@@ -387,7 +442,40 @@ fn network(sb: &mut String, profile: &Profile) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::glob;
+    use super::{compile, glob};
+    use vis_policy::Profile;
+
+    #[test]
+    fn program_profiles_add_services_and_display_opens_every_service() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let owner = c"com.blockether.vis.jail.test";
+        let plain = compile(&Profile::default(), owner, &home, &home).unwrap();
+        let plain = plain.to_str().unwrap();
+        assert!(!plain.contains("ipc-posix-shm") && !plain.contains("org\\.chromium"));
+        let program = Profile {
+            program: true,
+            ..Profile::default()
+        };
+        let headless = compile(&program, owner, &home, &home).unwrap();
+        let headless = headless.to_str().unwrap();
+        for rule in [
+            "(allow ipc-posix-shm*)",
+            "(allow mach-register)",
+            "(global-name \"com.apple.trustd\")",
+            r#"(global-name-regex #"^org\.chromium\.")"#,
+            "(literal \"/private/tmp\")",
+        ] {
+            assert!(headless.contains(rule), "{rule}");
+        }
+        assert!(!headless.contains("(allow mach-lookup)"));
+        let display = Profile {
+            display: true,
+            ..program
+        };
+        let windows = compile(&display, owner, &home, &home).unwrap();
+        assert!(windows.to_str().unwrap().contains("(allow mach-lookup)"));
+    }
 
     #[test]
     fn a_double_star_slash_matches_zero_or_more_directories() {

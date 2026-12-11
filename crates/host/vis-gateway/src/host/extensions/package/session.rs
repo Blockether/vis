@@ -1,7 +1,7 @@
 //! Bind approved packages for the selected session runtime.
 
 mod automation;
-pub(super) mod grants;
+pub(in crate::host::extensions) mod grants;
 pub(in crate::host) mod loose;
 mod native_packages;
 mod nested;
@@ -64,7 +64,8 @@ struct Snapshot {
     vis_home: Option<PathBuf>,
     /// The programs that the review of an installed package approved.
     programs: BTreeMap<String, PathBuf>,
-    unjailed: BTreeMap<String, approval::UnjailedProgram>,
+    /// Every approved host program, for host calls. Jailed ones run under their own profile.
+    host_programs: BTreeMap<String, approval::Program>,
 }
 
 impl Snapshot {
@@ -578,8 +579,8 @@ fn select_runtime(
                 return Err(bad("The package was disabled during review."));
             }
             let declaration = document(&frozen.join("vis-extension.json"), 128 * 1024)?;
-            let programs = approval::verify_executables(&declaration, &receipt)?;
-            let unjailed = approval::unjailed_receipt(&declaration, &receipt)?;
+            let host_programs = approval::verify_executables(&declaration, &receipt)?;
+            let programs = approval::worker_programs(&host_programs);
             let grants = grants::rows(&declaration)?;
             if receipt["grants"]
                 .as_array()
@@ -621,7 +622,7 @@ fn select_runtime(
                 )?),
                 vis_home: Some(home.to_owned()),
                 programs,
-                unjailed,
+                host_programs,
             })
         })();
         match loaded {
@@ -1287,7 +1288,7 @@ fn prepare(
         state_directory,
         vis_home,
         programs,
-        unjailed,
+        host_programs,
         ..
     } = snapshot;
     let discovered = source_dir.is_some();
@@ -1360,7 +1361,9 @@ fn prepare(
     let env = if discovered {
         &Value::Null
     } else {
-        &declaration["env"]
+        declaration
+            .pointer("/permissions/env")
+            .unwrap_or(&Value::Null)
     };
     let state_directory = state_directory
         .map(|directory| directory.open())
@@ -1374,7 +1377,12 @@ fn prepare(
         .with_settings(settings)
         .with_scratch(run.clone(), scratch)
         .with_host_env(env)
-        .with_host_exec(unjailed, user.clone(), relay_root.clone())
+        .with_host_exec(
+            host_programs,
+            user.clone(),
+            relay_root.clone(),
+            vis_home.clone(),
+        )
         .with_nested(nested)
         .with_provider(provider.clone());
     let bind = Bind {
@@ -2370,11 +2378,11 @@ mod tests {
 
     #[test]
     fn an_extension_shell_gets_the_declared_grants_without_the_session_root() {
-        let declaration = json!({"grants":[
+        let declaration = json!({"permissions":{"files":[
             {"path":"~/cache","mode":"read_write","reason":"Cache."},
             {"path":"/opt/jdk","mode":"read","reason":"Toolchain."},
             {"path":"${root}","mode":"read_write","reason":"Edit files."}
-        ]});
+        ]}});
         let shell = extension_shell(
             "pack",
             &declaration,

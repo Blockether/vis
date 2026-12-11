@@ -64,7 +64,7 @@ def check(args, root):
             {"id": "fixture_preference", "label": "Fixture preference", "type": "string", "default": "default",
              "scopes": ["project"], "read": "read", "write": "write"},
         ],
-        "grants": [{"path": str(project_dir), "mode": "read_write", "reason": "Store the test setting."}],
+        "permissions": {"files": [{"path": str(project_dir), "mode": "read_write", "reason": "Store the test setting."}]},
     }))
     shutil.copytree(args.runtime, state / "runtimes" / runtime["id"] / runtime["version"], symlinks=True)
     args.text_only = True

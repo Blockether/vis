@@ -353,6 +353,7 @@ async fn host_exec_round_trip() {
                 &vis_extension::ExecOutput {
                     path: "/bin/spel".into(),
                     home_mode: vis_extension::HomeMode::Private,
+                    jailed: true,
                     exit_code: Some(5),
                     stdout: "answer".into(),
                     stderr: String::new(),

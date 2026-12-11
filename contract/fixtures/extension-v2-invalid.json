@@ -170,7 +170,7 @@
     "description": "Return a greeting.",
     "tools": [],
     "implementations": {"toy": "entry.ex"},
-    "executables": [{"name": "../probe", "reason": "Check the input file."}]
+    "permissions": {"executables": {"../probe": {"reason": "Check the input file."}}}
   },
   "executable is missing a reason": {
     "contract_version": 2,
@@ -179,7 +179,34 @@
     "description": "Return a greeting.",
     "tools": [],
     "implementations": {"toy": "entry.ex"},
-    "executables": [{"name": "probe"}]
+    "permissions": {"executables": {"probe": {}}}
+  },
+  "top-level executables moved into permissions": {
+    "contract_version": 2,
+    "name": "vis-fixture",
+    "version": "1.0.0",
+    "description": "Return a greeting.",
+    "tools": [],
+    "implementations": {"toy": "entry.ex"},
+    "executables": [{"name": "probe", "reason": "Check the input file."}]
+  },
+  "top-level grants moved into permissions": {
+    "contract_version": 2,
+    "name": "vis-fixture",
+    "version": "1.0.0",
+    "description": "Return a greeting.",
+    "tools": [],
+    "implementations": {"toy": "entry.ex"},
+    "grants": [{"path": "${root}", "mode": "read", "reason": "Read files."}]
+  },
+  "program network is empty": {
+    "contract_version": 2,
+    "name": "vis-fixture",
+    "version": "1.0.0",
+    "description": "Return a greeting.",
+    "tools": [],
+    "implementations": {"toy": "entry.ex"},
+    "permissions": {"executables": {"probe": {"reason": "Check.", "network": []}}}
   },
   "runtime-specific prompt map": {
     "contract_version": 2,

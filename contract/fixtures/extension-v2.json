@@ -5,7 +5,7 @@
   "description": "Return a greeting.",
   "category": "tools",
   "alias": "fixture",
-  "executables": [{"name": "probe", "reason": "Check the input file."}],
+  "permissions": {"executables": {"probe": {"reason": "Check the input file."}}},
   "tools": [
     {
       "id": "echo",
