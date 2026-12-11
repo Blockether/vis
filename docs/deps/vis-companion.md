@@ -11,3 +11,15 @@ The rows are the npm packages that the shadcn/ui component registry
 | `@radix-ui/react-slot` | `asChild`: a component gives its props and classes to its child element. | About 1 KB. |
 | `@radix-ui/react-switch` | `Switch`: the switch role, keyboard and form value. | About 2 KB, with Radix parts that the other Radix packages share. |
 | `@radix-ui/react-checkbox` | `Checkbox`: the checkbox role, the mixed state, keyboard and form value. | About 2 KB, with shared Radix parts. |
+
+The markdown renderer (`apps/vis-companion/src/lib/markdown-render.ts`) uses the parts of
+`react-markdown` by name. They were already in the bundle through `react-markdown`, so they add nothing.
+
+| Name | Reason | Size cost |
+| --- | --- | --- |
+| `unified` | One frozen processor for each kind of markdown, made once. | None: same version as `react-markdown`'s. |
+| `remark-parse` | Parses markdown into a syntax tree. | None: same version as `react-markdown`'s. |
+| `remark-rehype` | Turns the syntax tree into an HTML tree, which the renderer keeps. | None: same version as `react-markdown`'s. |
+| `hast-util-to-jsx-runtime` | Builds React elements from a kept HTML tree with the components of each render. | None: same version as `react-markdown`'s. |
+| `html-url-attributes` | The attributes that hold URLs, for the same URL check as `react-markdown`. | None: same version as `react-markdown`'s. |
+| `unist-util-visit` | Walks the HTML tree once before it is kept. | None: same version as `react-markdown`'s. |
