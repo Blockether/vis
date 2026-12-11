@@ -138,6 +138,10 @@ impl RuntimeWorker for SharedPackage {
         self.live.abort_package();
     }
 
+    fn process_key(&self) -> usize {
+        Arc::as_ptr(&self.owner.0).cast::<()>().addr()
+    }
+
     fn is_active(&self) -> bool {
         self.owner.is_active()
             && !self.live.aborting.load(Ordering::Acquire)

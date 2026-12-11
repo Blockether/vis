@@ -12627,6 +12627,10 @@
           "type": "integer",
           "description": "Live extension workers in the kept scopes. Each lane of a shared process counts as one."
         },
+        "extension_processes": {
+          "type": "integer",
+          "description": "Live extension worker processes in the kept scopes. A shared process counts once."
+        },
         "heap_used_bytes": {
           "type": "integer"
         },
@@ -12753,6 +12757,7 @@
         "env_cache_size",
         "extension_scopes",
         "extension_workers",
+        "extension_processes",
         "heap_used_bytes",
         "process_rss_bytes",
         "heap_committed_bytes",

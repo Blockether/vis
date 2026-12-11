@@ -113,6 +113,16 @@ impl Extensions {
             .count()
     }
 
+    /// Live worker processes. A shared process counts once.
+    pub(in crate::host) fn live_processes(&self) -> usize {
+        self.workers
+            .iter()
+            .filter(|worker| worker.peer.is_active())
+            .map(|worker| worker.peer.process_key())
+            .collect::<BTreeSet<_>>()
+            .len()
+    }
+
     pub(in crate::host) fn is_busy(&self) -> bool {
         self.workers.iter().any(|worker| worker.peer.is_busy())
     }

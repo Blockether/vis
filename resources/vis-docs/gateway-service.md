@@ -251,8 +251,9 @@ open while it runs. Setting either idle time or its check interval to `0` disabl
 expiry for that resource, not the cache limit.
 
 `GET /metrics` shows what is live now: `extension_scopes` (sessions and projects with
-extension workers), `extension_workers` (each extension in a shared process counts once) and
-`env_cache_size` (idle Python sandboxes). A subagent gives back its workers when it finishes.
+extension workers), `extension_workers` (each extension counts once, also in a shared process),
+`extension_processes` (worker processes; a shared process counts once) and `env_cache_size`
+(idle Python sandboxes). A subagent gives back its workers when it finishes.
 
 ## Troubleshoot a connection
 

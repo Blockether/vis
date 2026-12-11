@@ -140,6 +140,58 @@ mod tests {
         }
     }
 
+    /// A lane of a shared process: lanes with the same process give one key.
+    struct Lane(usize);
+    impl vis_guest::runtime::RuntimeWorker for Lane {
+        fn abort(&self) {}
+        fn request(&self, _: Frame) -> RuntimeFuture<'_, Value> {
+            Box::pin(async { Ok(Value::Null) })
+        }
+        fn process_key(&self) -> usize {
+            self.0
+        }
+    }
+
+    #[test]
+    fn a_shared_process_counts_once_and_each_lane_counts_as_a_worker() {
+        let mut installed = Extensions::default();
+        let mut tools = std::collections::BTreeMap::new();
+        let wires: [Box<dyn vis_guest::runtime::RuntimeWorker>; 4] = [
+            Box::new(Lane(7)),
+            Box::new(Lane(7)),
+            Box::new(Fake("own")),
+            Box::new(Fake("own")),
+        ];
+        for (index, wire) in wires.into_iter().enumerate() {
+            let owner = format!("ext{index}");
+            installed.add(
+                &mut tools,
+                Worker {
+                    peer: services::WorkerPeer::new(wire, None, String::new()),
+                    discovered: false,
+                    owner: owner.clone(),
+                    views: None,
+                    provider: Default::default(),
+                    activity: services::activity::Activity::new(
+                        Default::default(),
+                        Default::default(),
+                        String::new(),
+                    ),
+                },
+                Bound {
+                    bound: Vec::new(),
+                    prompt: None,
+                    grants: None,
+                },
+                &json!({}),
+            );
+        }
+        assert_eq!(installed.live_workers(), 4);
+        assert_eq!(installed.live_processes(), 3);
+        installed.workers[2].peer.abort();
+        assert_eq!(installed.live_processes(), 2);
+    }
+
     #[tokio::test]
     async fn dispatches_only_bound_callbacks_to_the_reviewed_worker() {
         let decl = json!({"providers":[{"id":"fixture","label":"Fixture",

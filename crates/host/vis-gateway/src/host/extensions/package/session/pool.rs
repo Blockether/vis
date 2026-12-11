@@ -307,6 +307,10 @@ mod unix {
             !self.closed.get() && self.live.borrow().is_active()
         }
 
+        fn process_key(&self) -> usize {
+            self.live.borrow().process_key()
+        }
+
         fn is_busy(&self) -> bool {
             self.live.borrow().is_busy()
         }

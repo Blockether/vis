@@ -94,13 +94,17 @@ impl Scopes {
     }
 
     /// Kept scopes and their live workers.
-    pub(super) fn counts(&self) -> (usize, usize) {
+    /// Scopes, worker lanes and worker processes.
+    pub(super) fn counts(&self) -> (usize, usize, usize) {
         let rows = self.rows.borrow();
-        let workers = rows
-            .iter()
-            .map(|row| row.catalog.workers.live_workers())
-            .sum();
-        (rows.len(), workers)
+        let (workers, processes) = rows.iter().fold((0_usize, 0_usize), |(lanes, procs), row| {
+            let workers = &row.catalog.workers;
+            (
+                lanes.saturating_add(workers.live_workers()),
+                procs.saturating_add(workers.live_processes()),
+            )
+        });
+        (rows.len(), workers, processes)
     }
 
     fn discard(&self, retain: impl FnMut(&ScopeRow) -> bool) {

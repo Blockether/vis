@@ -37,6 +37,7 @@ const GAUGES: &[&str] = &[
     "env_memory_pressure",
     "extension_scopes",
     "extension_workers",
+    "extension_processes",
     "heap_used_bytes",
     "process_rss_bytes",
     "heap_committed_bytes",

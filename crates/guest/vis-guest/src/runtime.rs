@@ -277,6 +277,12 @@ pub trait RuntimeWorker {
         true
     }
 
+    /// Identity of the OS process behind this worker. Lanes of one shared
+    /// process give the same key.
+    fn process_key(&self) -> usize {
+        std::ptr::from_ref(self).cast::<()>().addr()
+    }
+
     fn is_busy(&self) -> bool {
         false
     }

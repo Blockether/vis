@@ -112,6 +112,9 @@ impl RuntimeWorker for WorkerPeer {
     fn is_active(&self) -> bool {
         self.identity.borrow().is_some() && self.wire.is_active()
     }
+    fn process_key(&self) -> usize {
+        self.wire.process_key()
+    }
     fn is_busy(&self) -> bool {
         self.wire.is_busy()
     }

@@ -227,6 +227,8 @@ async fn prove(runtime: Arc<Package>, resources: &Path, jailed: bool, shared: bo
     catalog.tools = Rc::new(tools);
     let [alpha, beta, gamma] = proof_pids(&catalog).await;
     assert_eq!(alpha[0] == beta[0], shared, "{alpha}, {beta}");
+    assert_eq!(catalog.live_workers(), 3);
+    assert_eq!(catalog.live_processes(), if shared { 1 } else { 3 });
     // A loose file joins the same process when the jail is off.
     assert_eq!(alpha[0] == gamma[0], shared, "{alpha}, {gamma}");
     // The loose lane keeps its own scratch and an empty set of reviewed programs.
@@ -273,6 +275,7 @@ async fn recover(catalog: &Extensions, prior: [&Value; 3]) {
     assert_eq!(alpha[0], beta[0]);
     assert_eq!(alpha[0], gamma[0]);
     assert!(catalog.workers.iter().all(|worker| worker.peer.is_active()));
+    assert_eq!(catalog.live_processes(), 1);
     for (next, old) in [alpha, beta, gamma].iter().zip(prior) {
         assert_eq!(next.as_array().unwrap()[1..], old.as_array().unwrap()[1..]);
     }

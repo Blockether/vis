@@ -164,11 +164,12 @@ impl Installed {
 
     /// Live resources for `/metrics`.
     pub(crate) fn gauges(&self) -> Vec<(&'static str, usize)> {
-        let (scopes, workers) = self.extension_scopes.counts();
+        let (scopes, workers, processes) = self.extension_scopes.counts();
         vec![
             ("env_cache_size", self.retained.idle()),
             ("extension_scopes", scopes),
             ("extension_workers", workers),
+            ("extension_processes", processes),
         ]
     }
 
