@@ -146,8 +146,8 @@ impl Handles {
 
     pub(super) fn resolve_specs(&self, args: &mut Value) -> Result<(), ApiError> {
         let child = |value: &mut Value| -> Result<(), ApiError> {
-            if let Some(handle) = value.get("__vis_handle__") {
-                let row = self.resolve(handle).ok_or_else(missing)?;
+            if value.is_object() {
+                let row = self.resolve(value).ok_or_else(missing)?;
                 *value = row.get("child_session_id").cloned().ok_or_else(missing)?;
             }
             Ok(())
@@ -311,12 +311,10 @@ mod tests {
                 "restore_key":"owned-token", "child_session_id":"owned-child"
             }),
         )])));
-        let mut foreign = json!({"tasks":[{"after":[{"__vis_handle__":{
-            "id":"council:t1", "token":"other-token", "child_session_id":"other-child"
-        }}]}]});
+        let mut foreign = json!({"tasks":[{"after":[{"id":"council:t1", "token":"other-token"}]}]});
         assert!(handles.resolve_specs(&mut foreign).is_err());
         let mut owned = foreign;
-        owned["tasks"][0]["after"][0]["__vis_handle__"]["token"] = "owned-token".into();
+        owned["tasks"][0]["after"][0]["token"] = "owned-token".into();
         handles.resolve_specs(&mut owned).unwrap();
         assert_eq!(owned["tasks"][0]["after"][0], "owned-child");
     }

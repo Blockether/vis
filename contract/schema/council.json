@@ -336,10 +336,32 @@
           "$ref": "#/$defs/entry_id"
         },
         "tasks": {
-          "description": "Only in a publish result: one task for each own child that this ping continued.",
+          "description": "Only in a publish result: one task for each own child that this ping continued. A session block gets each as a Task handle, as from council.run.",
           "type": "array",
           "maxItems": 256,
           "items": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "token": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "id",
+                  "token"
+                ],
+                "additionalProperties": false
+              },
+              {
             "type": "object",
             "properties": {
               "task_id": {
@@ -362,6 +384,8 @@
               "session_id"
             ],
             "additionalProperties": false
+              }
+            ]
           }
         }
       },

@@ -115,7 +115,7 @@ impl Services {
         self.native_call(&request, tool, args).await
     }
 
-    async fn gateway_call(&self, request: &Request<'_>, tool: &str, mut args: Object) -> Answer {
+    async fn gateway_call(&self, request: &Request<'_>, tool: &str, args: Object) -> Answer {
         let Dispatch {
             sid,
             activation,
@@ -134,12 +134,7 @@ impl Services {
             None
         };
         self.scope.get(request.scope.ticket)?;
-        if tool == "council.run"
-            && let Some(tasks) = args.get_mut("tasks")
-        {
-            wrap_child_handles(tasks);
-        }
-        let response = dispatch(
+        dispatch(
             request.gw,
             sid,
             activation,
@@ -151,8 +146,7 @@ impl Services {
                 waiting: &|waiting| request.reply.waiting(waiting),
             },
         )
-        .await?;
-        task_reply(tool, response)
+        .await
     }
 
     async fn native_call(&self, request: &Request<'_>, tool: &str, args: Object) -> Answer {
@@ -342,49 +336,6 @@ struct Request<'a> {
     id: u64,
     cancel: &'a Cancellation,
     reply: &'a dyn Reply,
-}
-
-// Reuse the legacy ownership check without exposing its wrapper markers.
-fn wrap_child_handles(tasks: &mut Value) {
-    fn wrap(value: &mut Value) {
-        if matches!(shape("handle", value), Ok(true)) {
-            *value = json!({"__vis_handle__":value.take()});
-        }
-    }
-    let one = |spec: &mut Value| {
-        if let Some(child) = spec.get_mut("child") {
-            wrap(child);
-        }
-        if let Some(after) = spec.get_mut("after").and_then(Value::as_array_mut) {
-            after.iter_mut().for_each(wrap);
-        }
-    };
-    if let Some(rows) = tasks.as_array_mut() {
-        rows.iter_mut().for_each(one);
-    } else {
-        one(tasks);
-    }
-}
-
-fn task_reply(tool: &str, result: Value) -> Answer {
-    let handle = |row: &Value| {
-        response_shape(
-            "handle",
-            json!({"id":row.get("id"),"token":row.get("restore_key")}),
-        )
-    };
-    match tool {
-        "council.run" => result
-            .get("__vis_subagent_tasks__")
-            .and_then(Value::as_array)
-            .ok_or_else(failed)?
-            .iter()
-            .map(handle)
-            .collect::<Result<Vec<_>, _>>()
-            .map(Value::Array),
-        "council.changed" => handle(result.get("__vis_host_task__").ok_or_else(failed)?),
-        _ => Ok(result),
-    }
 }
 
 fn object(value: Value) -> Result<Object, ApiError> {

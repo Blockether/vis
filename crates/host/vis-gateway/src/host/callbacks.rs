@@ -97,7 +97,7 @@ const CALLS: &[(&str, &[&str], &str)] = &[
     (
         "council.publish",
         &["content"],
-        "Publish a message or reply in a Council thread. A ping to your finished, failed or stopped child continues it with its context; tasks in the result name its new task.",
+        "Publish a message or reply in a Council thread. A ping to your finished, failed or stopped child continues it with its context; tasks in the result are its new Task handles, as from council.run.",
     ),
     (
         "council.read",
@@ -566,48 +566,103 @@ async fn dispatch(
         source["scope"]["next_form"] = form.into();
         source["tool_call_id"] = tool_call.into();
         source["operation_id"] = operation.into();
-        return council::publish_from_host(
+        let mut entry = council::publish_from_host(
             gw,
             sid,
             activation,
             args.as_object().cloned().unwrap_or_default(),
             source,
         )
-        .await;
+        .await?;
+        if bindings.task_door
+            && let Some(tasks) = entry.get_mut("tasks").and_then(Value::as_array_mut)
+        {
+            for row in tasks {
+                *row = owned(gw, bindings, child_task(row)?)?;
+            }
+        }
+        return Ok(entry);
     }
     let response =
         agents::host_call_observed(gw, sid, activation, name, args, control.waiting).await?;
-    if name == "council.run" {
-        let mut handles = Vec::new();
-        for row in response.as_array().into_iter().flatten() {
-            if let Some(id) = row["task_id"].as_str() {
-                let handle = json!({"id":format!("{TASK}{id}"),"kind":"subagent","name":format!("Council {id}"),
-                    "child_id":row["id"],"child_session_id":row["session_id"],"cancel_on_await":false});
-                handles.push(if bindings.task_door {
-                    bindings.handles.issue(gw, handle)?
-                } else {
-                    handle
-                });
-            }
+    match name {
+        "council.run" => response
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|row| owned(gw, bindings, child_task(row)?))
+            .collect::<Result<_, _>>()
+            .map(Value::Array),
+        "council.changed" => {
+            let mut handle = response;
+            let id = handle["id"].as_str().unwrap_or_default();
+            handle["id"] = format!("{TASK}{id}").into();
+            owned(gw, bindings, handle)
         }
-        Ok(json!({"__vis_subagent_tasks__":handles}))
-    } else if name == "council.changed" {
-        let mut handle = response;
-        let id = handle["id"].as_str().unwrap_or_default();
-        handle["id"] = format!("{TASK}{id}").into();
-        handle["cancel_on_await"] = false.into();
-        if bindings.task_door {
-            handle = bindings.handles.issue(gw, handle)?;
-        }
-        Ok(json!({"__vis_host_task__":handle}))
-    } else {
-        Ok(response)
+        _ => Ok(response),
     }
+}
+
+/// The handle row of one child attempt, from a run or publish result.
+fn child_task(row: &Value) -> Result<Value, ApiError> {
+    let failed = || ApiError::new(500, "tool-failed", "A Council result has no task id.");
+    let id = row["task_id"].as_str().ok_or_else(failed)?;
+    let handle = json!({"id":format!("{TASK}{id}"),"kind":"subagent","name":format!("Council {id}"),
+        "child_id":row["id"],"child_session_id":row["session_id"]});
+    Ok(handle)
+}
+
+/// Register a Task with this guest and return its `{id, token}` handle.
+fn owned(gw: &Gateway, bindings: &Bindings, row: Value) -> Result<Value, ApiError> {
+    if !bindings.task_door {
+        return Err(ApiError::new(
+            403,
+            "permission-denied",
+            "Council Tasks need subagents in this session.",
+        ));
+    }
+    let row = bindings.handles.issue(gw, row)?;
+    Ok(json!({"id":row.get("id"),"token":row.get("restore_key")}))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn child_tasks_become_owned_handles() {
+        use vis_core::{
+            Config, Ports,
+            ports::Readiness,
+            services::Services,
+            testing::{CountedIds, InlineSpawner, ManualClock},
+        };
+        let gw = Gateway::with_services(
+            Config::default(),
+            Ports {
+                clock: Rc::new(ManualClock::default()),
+                random: Rc::new(CountedIds::default()),
+                spawner: Rc::new(InlineSpawner),
+            },
+            Readiness::Ready,
+            Services::default(),
+        );
+        let row = json!({"task_id":"t2","id":"a1","session_id":"child"});
+        let denied = Bindings::default();
+        assert!(owned(&gw, &denied, child_task(&row).unwrap()).is_err());
+        let bindings = Bindings {
+            task_door: true,
+            ..Default::default()
+        };
+        let handle = owned(&gw, &bindings, child_task(&row).unwrap()).unwrap();
+        assert_eq!(handle["id"], "council:t2");
+        assert_eq!(handle.as_object().unwrap().len(), 2, "{handle}");
+        let saved = bindings.handles.resolve(&handle).unwrap();
+        assert_eq!(saved["child_session_id"], "child");
+        let mut forged = handle;
+        forged["token"] = "forged".into();
+        assert!(bindings.handles.resolve(&forged).is_none());
+    }
 
     #[test]
     fn package_exports_the_owned_council_task_door() {
