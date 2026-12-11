@@ -13,6 +13,7 @@
     "aarch64-apple-darwin": ["osx-arm64", "osx-arm64-shared-lib", "ae77050cdae565496059d96f5ab33d77b397a0864282a4e4a26e3b3b3effb948"],
     "aarch64-unknown-linux-gnu": ["linux-arm64", "linux-aarch64-shared-cpu-lib", "fb98b80628a383909bf83626daca2e0d0ffc93bf1f7d222eaaa4282b388f072f"],
     "x86_64-unknown-linux-gnu": ["linux-x64", "linux-x64-shared-lib", "3892d184be41027e18165e67f549cd4e4cdd8dcd73ac5579e97afd55e14e30b6"],
+    "aarch64-pc-windows-msvc": ["win-arm64", "win-arm64-shared-MD-MinSizeRel-lib", "8bd5b563cdaf65c24e57e1efdb1fe0594f79b504072a2e8bf6d537612da57e43"],
     "x86_64-pc-windows-msvc": ["win-x64", "win-x64-shared-MD-MinSizeRel-lib", "3d3afa1da26239d51e9efcd4831537897d8a6a50cefa980461bfa93e24b2b0a3"]
   }
 }
