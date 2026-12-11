@@ -1019,6 +1019,37 @@ fn a_released_session_answers_turn_retries_from_durable_receipts() {
 }
 
 #[test]
+fn cancel_ends_a_turn_that_its_run_left_running() {
+    run(async {
+        let home = Home::new();
+        let h = Harness::start(
+            &home,
+            "vis.db",
+            Scripted {
+                script: Rc::new(Script::default()),
+                titles: false,
+            },
+            "{}",
+        )
+        .await;
+        let sid = h.session(Some("Lost")).await;
+        // The run stopped on a full disk, so its end was never saved.
+        let tid = h
+            .store
+            .running_turn(sid.clone(), i64::from(std::process::id()))
+            .await
+            .unwrap();
+        assert_eq!(status(&h, &sid, &tid).await, "streaming");
+        let path = format!("/v1/sessions/{sid}/turns/{tid}/cancel");
+        let (code, answer) = h.call("POST", &path, Value::Null).await;
+        assert_eq!(code, 200, "{answer}");
+        assert_eq!(answer["status"], "cancelled", "{answer}");
+        assert_eq!(status(&h, &sid, &tid).await, "cancelled");
+        h.stop().await;
+    });
+}
+
+#[test]
 fn retention_never_reaps_an_unwatched_running_turn() {
     run(async {
         let home = Home::new();

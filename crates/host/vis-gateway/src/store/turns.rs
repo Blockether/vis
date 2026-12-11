@@ -643,6 +643,62 @@ impl NativeStore {
         Ok(alive)
     }
 
+    /// The running state of a turn that no live process owns: its launch receipt
+    /// names this process or a gone one. The caller checks that no run task here
+    /// holds the turn.
+    pub(crate) fn lost_run(&self, tid: String) -> StoreFuture<'_, Option<String>> {
+        self.call(move |w| {
+            let Some(state) =
+                w.db.turn_states(&tid)?
+                    .pop()
+                    .filter(|last| last.status == db::TurnStatus::Running)
+            else {
+                return Ok(None);
+            };
+            let this = i64::from(std::process::id());
+            let receipts = w.db.extension_aggregate_list(&db::AggregateFilter {
+                extension_id: Some(RECEIPT_OWNER.into()),
+                kind: Some(json!(LAUNCHED)),
+                aggregate_key: Some(json!(tid)),
+                limit: Some(-1),
+                ..Default::default()
+            })?;
+            let owned_elsewhere = receipts.into_iter().filter_map(launched).any(|(pid, run)| {
+                run.1 == tid
+                    && run.2 == state.state_id
+                    && pid != this
+                    && crate::discovery::pid_alive(pid)
+            });
+            Ok((!owned_elsewhere).then_some(state.state_id))
+        })
+    }
+
+    /// A running turn of `sid` whose launch receipt names `owner`, as a run left it.
+    #[cfg(test)]
+    pub(crate) fn running_turn(&self, sid: String, owner: i64) -> StoreFuture<'_, String> {
+        self.call(move |w| {
+            let tid = w.db.turn_create(&db::NewTurn {
+                session_id: sid.clone(),
+                status: Some(db::TurnStatus::Running),
+                ..Default::default()
+            })?;
+            let state = w.db.turn_states(&tid)?.remove(0).state_id;
+            w.db.extension_aggregate_put(&db::NewAggregate {
+                extension_id: RECEIPT_OWNER.into(),
+                aggregate_key: json!(tid),
+                kind: json!(LAUNCHED),
+                index_data: Some(json!({"owner_pid": owner})),
+                content: None,
+                scope: db::AggregateScope {
+                    session_soul_id: Some(sid),
+                    session_turn_state_id: Some(state),
+                    ..Default::default()
+                },
+            })?;
+            Ok(tid)
+        })
+    }
+
     pub(crate) fn load_queue(&self, sid: String) -> StoreFuture<'_, (Vec<Turn>, Option<Hold>)> {
         self.call(move |w| {
             let rows = w.db.list_pending_turns()?;
@@ -832,12 +888,14 @@ impl NativeStore {
                 };
                 let steps =
                     w.db.turns_iteration_usage(std::slice::from_ref(&run.turn_id))?;
-                let (tokens, mut cost) = accounting(
-                    steps
-                        .get(&run.turn_id)
-                        .map(Vec::as_slice)
-                        .unwrap_or_default(),
-                );
+                let saved = steps
+                    .get(&run.turn_id)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                // A run that stopped on an error does not know its saved step count.
+                let iteration_count = integer(outcome.iteration_count)
+                    .max(i64::try_from(saved.len()).unwrap_or(i64::MAX));
+                let (tokens, mut cost) = accounting(saved);
                 // A cancelled first call can have a route but no iteration or usage.
                 if let Some(route) = selected {
                     let cost = cost.get_or_insert_with(Default::default);
@@ -861,7 +919,7 @@ impl NativeStore {
                     tokens,
                     cost,
                     prior_outcome: prior,
-                    iteration_count: Some(integer(outcome.iteration_count)),
+                    iteration_count: Some(iteration_count),
                     content: Some(Value::Array(outcome.content)),
                     error: outcome.error.map(|m| json!({"message":m})),
                     ..Default::default()
@@ -1092,6 +1150,43 @@ mod tests {
             status(&store, &tid).await.unwrap(),
             db::TurnStatus::Interrupted
         );
+        drop(store);
+        worker.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_turn_of_a_live_gateway_is_not_lost() {
+        let home = super::super::tests::Shadow::new();
+        let (store, opened, worker) =
+            NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+        assert_eq!(opened.await.unwrap(), Ok(()));
+        let mut other = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let sid = store
+            .call(|w| {
+                w.db.session_create(&db::NewSession {
+                    root: "/tmp".into(),
+                    ..Default::default()
+                })
+            })
+            .await
+            .unwrap();
+        let held = store
+            .running_turn(sid.clone(), i64::from(other.id()))
+            .await
+            .unwrap();
+        let mine = store
+            .running_turn(sid, i64::from(std::process::id()))
+            .await
+            .unwrap();
+        let held_run = store.lost_run(held).await.unwrap();
+        let mine_run = store.lost_run(mine).await.unwrap();
+        other.kill().unwrap();
+        other.wait().unwrap();
+        assert_eq!(held_run, None);
+        assert!(mine_run.is_some());
         drop(store);
         worker.join().unwrap();
     }

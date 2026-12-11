@@ -841,32 +841,16 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 }
                 Err(error) => {
                     glog!(session = sid; "Turn {id} stopped: {error:?}");
-                    if let Ok((_, Some(finish), _)) = this
-                        .0
-                        .store
-                        .turn_record(
-                            Run {
-                                session_id: sid.clone(),
-                                turn_id: id.clone(),
-                                run_id,
-                            },
-                            Record::End {
-                                outcome: vis_engine::reducer::Outcome {
-                                    status: Status::Failed,
-                                    content: vec![],
-                                    error: Some("Cannot complete turn.".into()),
-                                    iteration_count: 0,
-                                },
-                                completed_at: this.wall_ms(),
-                            },
-                            None,
-                            None,
-                            None,
-                        )
-                        .await
-                    {
-                        this.0.events.record_turn(&sid, &finish);
-                    }
+                    // A cancel settles the turn later when the store refuses this end.
+                    this.settle_lost_turn(
+                        Run {
+                            session_id: sid.clone(),
+                            turn_id: id.clone(),
+                            run_id,
+                        },
+                        Status::Failed,
+                    )
+                    .await;
                     (Landing::Failed, 0, vec![])
                 }
             };
@@ -1630,6 +1614,23 @@ impl NativeTurns {
                             .stored_turn_status(&sid, &tid)
                             .await?
                             .ok_or_else(|| QueueError::Missing.api_error(&actual))?;
+                        // No run task here holds the turn. A turn that its run left
+                        // running, as after a full disk, ends now.
+                        if status == Status::Streaming
+                            && let Some(run_id) = self.0.store.lost_run(tid.clone()).await?
+                        {
+                            let run = Run {
+                                session_id: sid.clone(),
+                                turn_id: tid.clone(),
+                                run_id,
+                            };
+                            if self.settle_lost_turn(run, Status::Cancelled).await {
+                                return Ok(Response::json(
+                                    200,
+                                    &json!({"status":"cancelled","turn_id":tid}),
+                                ));
+                            }
+                        }
                         return Ok(Response::json(
                             200,
                             &json!({"accepted":false,"reason":"not_running","turn_id":tid,"turn_status":status}),
@@ -1955,6 +1956,53 @@ impl driver::Clock for NativeTurns {
     }
 }
 impl NativeTurns {
+    /// End a turn that no run task holds: save its end and tell the clients.
+    /// False when the store refuses the end.
+    async fn settle_lost_turn(&self, run: Run, status: Status) -> bool {
+        let error = (status == Status::Failed).then(|| "Cannot complete turn.".to_owned());
+        let record = Record::End {
+            outcome: vis_engine::reducer::Outcome {
+                status,
+                content: vec![],
+                error: error.clone(),
+                iteration_count: 0,
+            },
+            completed_at: self.wall_ms(),
+        };
+        let finish = match self
+            .0
+            .store
+            .turn_record(run.clone(), record, None, None, None)
+            .await
+        {
+            Ok((_, Some(finish), _)) => finish,
+            Ok(_) => return false,
+            Err(store) => {
+                glog!(session = run.session_id; "Cannot end turn {}: {store:?}", run.turn_id);
+                return false;
+            }
+        };
+        self.0.events.record_turn(&run.session_id, &finish);
+        let kind = if status == Status::Cancelled {
+            "turn.cancelled"
+        } else {
+            "turn.failed"
+        };
+        let payload = match error {
+            Some(error) => {
+                json!({"turn_id":run.turn_id,"status":status,"subagent":false,"error":error})
+            }
+            None => json!({"turn_id":run.turn_id,"status":status,"subagent":false}),
+        };
+        if let Err(error) = self
+            .publish(&run.session_id, Event::new(kind, payload))
+            .await
+        {
+            glog!(session = run.session_id; "Cannot publish the end of turn {}: {error:?}", run.turn_id);
+        }
+        true
+    }
+
     fn is_suspended(&self, sid: &str, tid: &str) -> bool {
         self.0
             .suspended
