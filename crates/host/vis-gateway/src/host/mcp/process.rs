@@ -113,14 +113,7 @@ fn spawn(
     spec: &Value,
 ) -> io::Result<(Option<Scratch>, ProcessPipe)> {
     let bad = || io::Error::other("Invalid MCP launch configuration.");
-    let resources = env::var_os("VIS_GATEWAY_RESOURCES")
-        .map(PathBuf::from)
-        .or_else(|| {
-            env::current_exe()
-                .ok()
-                .and_then(|path| path.parent().map(|p| p.join("resources")))
-        })
-        .ok_or_else(bad)?;
+    let resources = super::super::runtime::gateway_resources()?;
     let name = Path::new(spec["command"].as_str().ok_or_else(bad)?);
     let executable = if name.is_absolute() {
         name.canonicalize()?

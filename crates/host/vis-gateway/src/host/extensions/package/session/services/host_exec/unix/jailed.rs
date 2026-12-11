@@ -2,7 +2,7 @@
 
 use super::{Approved, Dirs, Io, Program};
 use crate::host::extensions::{Gate, Proxy, Verdict, gateway_ports};
-use std::{collections::BTreeMap, fs, io, path::PathBuf, process::Command, sync::Arc};
+use std::{collections::BTreeMap, fs, io, process::Command, sync::Arc};
 use vis_guest::{
     jail::{Jail, Launcher},
     native::{LaunchPurpose, LaunchStdio, WorkerProcess},
@@ -146,19 +146,9 @@ pub(in super::super) fn profile(
     })
 }
 
-fn resources() -> io::Result<PathBuf> {
-    std::env::var_os("VIS_GATEWAY_RESOURCES")
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::current_exe()
-                .ok()
-                .and_then(|path| path.parent().map(|parent| parent.join("resources")))
-        })
-        .ok_or_else(|| io::Error::other("The gateway resources with the process jail are missing."))
-}
-
 fn launcher(approved: &Approved, pin: &Program, dirs: &Dirs) -> io::Result<Launcher> {
     let mut launchers = approved
+        .live
         .launchers
         .lock()
         .map_err(|_| io::Error::other("The program launchers are unavailable."))?;
@@ -166,12 +156,13 @@ fn launcher(approved: &Approved, pin: &Program, dirs: &Dirs) -> io::Result<Launc
         return Ok(launcher.clone());
     }
     // The jail library is staged in the host-only directory: the program cannot change it.
-    let jail = Jail::load(&resources()?, &dirs.io).map_err(|error| {
-        io::Error::other(format!(
-            "The process jail for host program {:?} is unavailable: {error}",
-            pin.name
-        ))
-    })?;
+    let jail =
+        Jail::load(&crate::host::runtime::gateway_resources()?, &dirs.io).map_err(|error| {
+            io::Error::other(format!(
+                "The process jail for host program {:?} is unavailable: {error}",
+                pin.name
+            ))
+        })?;
     let launcher = Launcher::new(
         jail,
         |_: &LaunchPurpose| -> io::Result<Profile> {

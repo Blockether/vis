@@ -339,6 +339,20 @@ fn a_background_program_keeps_its_daemon_until_the_session_ends() {
         wait_dead(pid_of(&value)),
         "a call without background stops its group"
     );
+
+    // A gateway that exits while a session still holds its programs stops them too.
+    let (_scratch, mut approved, _) = reviewed();
+    approved.programs =
+        review(json!({"sh":{"reason":"Start a daemon.","jail":false,"background":true}})).1;
+    let start = json!({"name":"sh","args":["-c","sleep 30 >/dev/null 2>&1 & echo $!"]});
+    let answer = call(Some(&approved), start, &CallbackCancel::default());
+    let HostResult::Value { value } = answer else {
+        panic!("{answer:?}")
+    };
+    let daemon = pid_of(&value);
+    end_all();
+    assert!(wait_dead(daemon), "the gateway exit stops the daemon");
+    drop(approved);
 }
 
 #[test]

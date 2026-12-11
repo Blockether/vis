@@ -18,12 +18,61 @@ pub(super) struct Approved {
     state: PathBuf,
     #[cfg(unix)]
     vis_home: Option<PathBuf>,
-    /// One jail launcher per program. It ends retired background trees on drop.
+    /// Background programs of this session.
     #[cfg(unix)]
+    live: std::sync::Arc<Live>,
+}
+
+/// Background programs of one session. They end with the session or the gateway.
+#[cfg(unix)]
+#[derive(Default)]
+struct Live {
+    /// One jail launcher per program. It ends retired background trees.
     launchers: std::sync::Mutex<BTreeMap<String, vis_guest::jail::Launcher>>,
-    /// Process groups of unjailed background programs, killed when the session ends.
-    #[cfg(unix)]
+    /// Process groups of unjailed background programs.
     groups: std::sync::Mutex<Vec<i32>>,
+}
+
+/// Each session's background programs, for the gateway exit. A session can outlive it.
+#[cfg(unix)]
+static LIVE: std::sync::Mutex<Vec<std::sync::Weak<Live>>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(unix)]
+impl Live {
+    fn end(&self) {
+        let groups = self.groups.lock().map(|mut g| std::mem::take(&mut *g));
+        for group in groups.unwrap_or_default() {
+            // SAFETY: each group was started by this session with its own process group.
+            unsafe { libc::killpg(group, libc::SIGKILL) };
+        }
+        let launchers = self.launchers.lock().map(|mut l| std::mem::take(&mut *l));
+        for launcher in launchers.unwrap_or_default().into_values() {
+            if let Err(error) = launcher.end_retired() {
+                glog!("Cannot stop the background programs of a session: {error}");
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Live {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+/// Stop the background programs of every session. The gateway calls it before it exits.
+pub(in crate::host) fn end_all() {
+    #[cfg(unix)]
+    for live in LIVE
+        .lock()
+        .map(|mut all| std::mem::take(&mut *all))
+        .unwrap_or_default()
+        .iter()
+        .filter_map(std::sync::Weak::upgrade)
+    {
+        live.end();
+    }
 }
 
 impl Approved {
@@ -35,43 +84,25 @@ impl Approved {
         vis_home: Option<PathBuf>,
     ) -> Option<Self> {
         #[cfg(unix)]
-        return (!programs.is_empty()).then_some(Self {
-            programs,
-            user_home,
-            session_root,
-            state: state?,
-            vis_home,
-            launchers: std::sync::Mutex::default(),
-            groups: std::sync::Mutex::default(),
+        return state.filter(|_| !programs.is_empty()).map(|state| {
+            let live = std::sync::Arc::<Live>::default();
+            if let Ok(mut all) = LIVE.lock() {
+                all.retain(|weak| weak.strong_count() > 0);
+                all.push(std::sync::Arc::downgrade(&live));
+            }
+            Self {
+                programs,
+                user_home,
+                session_root,
+                state,
+                vis_home,
+                live,
+            }
         });
         #[cfg(not(unix))]
         {
             let _ = (programs, user_home, session_root, state, vis_home);
             None
-        }
-    }
-}
-
-#[cfg(unix)]
-impl Drop for Approved {
-    fn drop(&mut self) {
-        for group in self
-            .groups
-            .get_mut()
-            .map(std::mem::take)
-            .unwrap_or_default()
-        {
-            // SAFETY: each group was started by this session with its own process group.
-            unsafe { libc::killpg(group, libc::SIGKILL) };
-        }
-        for launcher in self
-            .launchers
-            .get_mut()
-            .map(std::mem::take)
-            .unwrap_or_default()
-            .into_values()
-        {
-            launcher.end_retired().map(drop).unwrap_or_default();
         }
     }
 }

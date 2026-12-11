@@ -232,7 +232,7 @@ impl Running {
                 }
             }
             Self::Host { group, .. } if background => {
-                if let Ok(mut groups) = approved.groups.lock() {
+                if let Ok(mut groups) = approved.live.groups.lock() {
                     groups.push(group);
                 }
             }

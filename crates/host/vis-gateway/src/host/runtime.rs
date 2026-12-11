@@ -804,6 +804,12 @@ fn package_tool(desc: &Descriptor) -> Option<(ToolDefinition, String, String, pr
     Some((definition, key, desc.language.clone(), prompt))
 }
 
+/// The jail resources of the running gateway bundle.
+pub(crate) fn gateway_resources() -> io::Result<PathBuf> {
+    let exe = env::current_exe()?;
+    bundle_resources(exe.parent().unwrap_or(&exe))
+}
+
 pub(super) fn bundle_resources(bundle: &Path) -> io::Result<PathBuf> {
     let path = env::var_os("VIS_GATEWAY_RESOURCES")
         .map(PathBuf::from)

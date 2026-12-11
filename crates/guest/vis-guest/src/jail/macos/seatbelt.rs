@@ -118,7 +118,7 @@ pub(crate) fn compile(
         r#"(allow file-read* file-write* (regex #"^/private/var/folders/[^/]+/[^/]+/T/xcrun_db"))"#,
     );
     if profile.program {
-        program(&mut sb, profile.display);
+        program(&mut sb, profile.display, owner)?;
     }
     let mut metadata: BTreeSet<String> = METADATA.iter().map(|p| (*p).to_owned()).collect();
     if profile.program {
@@ -202,17 +202,22 @@ pub(crate) fn compile(
 }
 
 /// Rules a host program needs on top of its file grants: shared memory, Mach services, IOKit.
-fn program(sb: &mut String, display: bool) {
+fn program(sb: &mut String, display: bool, owner: &CStr) -> io::Result<()> {
     sb.push_str("(allow user-preference-read)(allow ipc-posix-shm*)(allow mach-register)(allow iokit-open)(allow iokit-get-properties)");
     if display {
-        sb.push_str("(allow mach-lookup)");
-        return;
+        // The jail ends its processes by owner: it must keep the control name denied.
+        let control = format!("{}.control", owner.to_str().map_err(io::Error::other)?);
+        sb.push_str("(allow mach-lookup)(deny mach-lookup (global-name ");
+        sb.push_str(&quote(&control)?);
+        sb.push_str("))");
+        return Ok(());
     }
     sb.push_str("(allow mach-lookup");
     for name in PROGRAM_SERVICES {
         sb.push_str(&format!("(global-name \"{name}\")"));
     }
     sb.push_str(r#"(global-name-regex #"^org\.chromium\."))"#);
+    Ok(())
 }
 
 fn text(path: &Path) -> io::Result<&str> {
@@ -474,7 +479,14 @@ mod tests {
             ..program
         };
         let windows = compile(&display, owner, &home, &home).unwrap();
-        assert!(windows.to_str().unwrap().contains("(allow mach-lookup)"));
+        let windows = windows.to_str().unwrap();
+        // The jail finds its processes by this denied name, so every service but it opens.
+        let opened = windows.find("(allow mach-lookup)").unwrap();
+        let control = r#"(deny mach-lookup (global-name "com.blockether.vis.jail.test.control"))"#;
+        assert!(
+            windows.find(control).is_some_and(|at| at > opened),
+            "{windows}"
+        );
     }
 
     #[test]

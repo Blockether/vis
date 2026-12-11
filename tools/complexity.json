@@ -61,13 +61,13 @@
   },
   "vis-gateway": {
     "files": 177,
-    "loc": 56609,
-    "branches": 10503
+    "loc": 56633,
+    "branches": 10506
   },
   "vis-guest": {
     "files": 54,
-    "loc": 12402,
-    "branches": 2333
+    "loc": 12406,
+    "branches": 2335
   },
   "vis-inference": {
     "files": 20,

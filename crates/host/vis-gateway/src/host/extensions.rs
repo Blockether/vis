@@ -35,6 +35,18 @@ pub(crate) mod package;
 ))]
 pub(crate) use package::{command, rebuild};
 
+/// Stop the background host programs of every session before the gateway exits.
+pub(crate) fn end_host_programs() {
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+    ))]
+    package::session::services::end_host_programs();
+}
+
 #[cfg(any(
     all(
         any(target_os = "macos", target_os = "linux"),
