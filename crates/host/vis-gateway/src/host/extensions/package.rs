@@ -74,7 +74,7 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
             .canonical()?;
         let home = env::var_os("VIS_HOME")
             .filter(|p| !p.is_empty())
-            .map(|p| expand(p.as_ref(), &user))
+            .map(|p| resolved(&expand(p.as_ref(), &user)))
             .unwrap_or_else(|| user.join(".vis"));
         if matches!(op, "requests" | "approve") {
             return super::loose_review::cli::command(&home, &user, op, args);
@@ -82,7 +82,7 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
         let cwd = env::current_dir()?.canonical()?;
         let global = env::var_os("VIS_EXTENSIONS_DIR")
             .filter(|p| !p.is_empty())
-            .map(|p| expand(p.as_ref(), &user))
+            .map(|p| resolved(&expand(p.as_ref(), &user)))
             .unwrap_or_else(|| home.join("extensions"));
         let project = cwd.join(".vis/extensions");
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -466,6 +466,29 @@ fn expand(input: &Path, home: &Path) -> PathBuf {
     input
         .strip_prefix("~")
         .map_or_else(|_| input.to_owned(), |tail| home.join(tail))
+}
+
+/// Resolve the links in a store path that the person chose, such as `/tmp` on
+/// macOS. The store checks refuse links inside it, not above it. Missing parts
+/// stay as given, so the path can name a store that does not exist yet.
+pub(crate) fn resolved(path: &Path) -> PathBuf {
+    let Ok(absolute) = std::path::absolute(path) else {
+        return path.to_owned();
+    };
+    let mut existing = absolute.as_path();
+    let mut rest = Vec::new();
+    loop {
+        if let Ok(real) = existing.canonical() {
+            return rest.iter().rev().fold(real, |path, part| path.join(part));
+        }
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name.to_owned());
+                existing = parent;
+            }
+            _ => return absolute,
+        }
+    }
 }
 
 fn name_ok(name: &str) -> bool {

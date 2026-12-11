@@ -217,7 +217,10 @@ pub fn publish(globals: &Globals, project: bool, reviewed: &Review) -> io::Resul
         .canonical()?;
     let home = env::var_os("VIS_HOME")
         .filter(|p| !p.is_empty())
-        .map_or_else(|| user.join(".vis"), |p| expand(p.as_ref(), &user));
+        .map_or_else(
+            || user.join(".vis"),
+            |p| resolved(&expand(p.as_ref(), &user)),
+        );
     let home = create_dir(&home)?;
     let root = env::current_dir()?.canonical()?;
     let scope = if project { "project" } else { "global" };

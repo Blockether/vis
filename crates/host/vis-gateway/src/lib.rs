@@ -86,13 +86,15 @@ impl Options {
                 Ok(path)
             }
         };
-        let home = std::path::absolute(match nonblank("VIS_HOME") {
+        // A linked home, such as one under /tmp on macOS, must resolve here:
+        // the extension stores refuse a path that is not canonical.
+        let home = host::extensions::package::resolved(&match nonblank("VIS_HOME") {
             Some(path) => expand(path.into())?,
             None => user_home
                 .as_ref()
                 .ok_or_else(|| argument("Set HOME or VIS_HOME"))?
                 .join(".vis"),
-        })?;
+        });
         let given = args
             .value("db")
             .map(str::to_owned)

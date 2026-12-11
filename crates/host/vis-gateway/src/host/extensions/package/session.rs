@@ -436,7 +436,10 @@ pub(in crate::host) fn directories(
 ) -> impl Iterator<Item = (&'static str, PathBuf)> {
     let global = env::var_os("VIS_EXTENSIONS_DIR")
         .filter(|p| !p.is_empty())
-        .map_or_else(|| home.join("extensions"), |p| expand(p.as_ref(), user));
+        .map_or_else(
+            || home.join("extensions"),
+            |p| resolved(&expand(p.as_ref(), user)),
+        );
     // As in Vis, a session root whose `.vis` is the Vis home has no project scope.
     let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let project = session_root

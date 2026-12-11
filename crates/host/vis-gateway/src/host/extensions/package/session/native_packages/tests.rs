@@ -231,6 +231,24 @@ fn native_selection_prefers_project_and_refuses_a_changed_tree() {
     assert_eq!(reviewed.snapshots[0].declaration["version"], "1.0.0");
 }
 
+#[test]
+fn a_linked_vis_home_takes_native_packages() {
+    // User report: with VIS_HOME under /tmp on macOS, a link to /private/tmp,
+    // install said "The extension snapshot changed or exceeds its limits."
+    let real = workspace();
+    let link = workspace();
+    let source = workspace();
+    let linked = link.0.join("home");
+    std::os::unix::fs::symlink(&real.0, &linked).unwrap();
+    let target = Target::host().unwrap();
+    let review = review_tree(&source.0, "1.0.0", target);
+    let given = linked.join(".vis");
+    assert!(native::publish_in(&given, &given.join("extensions"), &review).is_err());
+    let home = crate::host::extensions::package::resolved(&given);
+    assert_eq!(home, real.0.join(".vis"));
+    native::publish_in(&home, &home.join("extensions"), &review).unwrap();
+}
+
 #[tokio::test]
 #[ignore = "needs the built SDK greet example, vis-agent, a language runtime and jail resources"]
 async fn install_native_greet_for_language_and_session_only_runtimes() {
