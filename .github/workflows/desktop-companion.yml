@@ -1,6 +1,6 @@
 name: Desktop companion
 
-# Packages Vis Companion for universal macOS, Linux x64/ARM64 and Windows x64
+# Packages Vis Companion for universal macOS, Linux x64/ARM64 and Windows x64/ARM64
 # with Pake — the same web bundle the phones get, wrapped in a Tauri window
 # (see apps/vis-companion/scripts/desktop-package.mjs for the flags and asset names).
 # A build for a vX.Y.Z tag names the installers with the tag version.
@@ -39,7 +39,7 @@ jobs:
   package:
     name: Package ${{ matrix.label }}
     runs-on: ${{ matrix.runner }}
-    environment: ${{ matrix.asset == 'windows-x64' && 'windows-signing' || 'desktop-build' }}
+    environment: ${{ startsWith(matrix.asset, 'windows-') && 'windows-signing' || 'desktop-build' }}
     strategy:
       fail-fast: false
       matrix:
@@ -56,6 +56,9 @@ jobs:
           - runner: windows-2022
             label: Windows x64
             asset: windows-x64
+          - runner: windows-11-arm
+            label: Windows ARM64
+            asset: windows-arm64
     defaults:
       run:
         working-directory: apps/vis-companion
@@ -247,7 +250,7 @@ jobs:
           WINDOWS_SIGNING_PUBLISHER: ${{ vars.WINDOWS_SIGNING_PUBLISHER }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $installers = @(Get-ChildItem build/desktop/*-windows-x64.msi)
+          $installers = @(Get-ChildItem build/desktop/*-${{ matrix.asset }}.msi)
           if ($installers.Count -ne 1) { throw 'Expected exactly one Windows MSI' }
           ./scripts/windows-sign.ps1 -FilePath $installers[0].FullName -VerifyOnly
           $destination = Join-Path $env:RUNNER_TEMP 'vis-windows-smoke'

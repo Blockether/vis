@@ -84,6 +84,11 @@ pub(crate) fn platform(track: Track) -> Option<Platform> {
             extension: "msi",
             executable: WINDOWS_APP,
         }),
+        ("windows", "aarch64") => Some(Platform {
+            name: "windows-arm64",
+            extension: "msi",
+            executable: WINDOWS_APP,
+        }),
         _ => None,
     }
 }

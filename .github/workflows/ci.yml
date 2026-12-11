@@ -378,7 +378,7 @@ jobs:
           bin/test-env e2e shell-work.py --binary "target/debug/vis" \
             --packages "$store" --resources "$VIS_GATEWAY_RESOURCES"
 
-  # The Windows host builds on x64 and Arm. Release installation on Arm uses x64.
+  # The Windows host builds on x64 and Arm.
   windows-portable:
     strategy:
       fail-fast: false

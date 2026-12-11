@@ -15,7 +15,7 @@ $ProgressPreference = 'SilentlyContinue'
 
 switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
     'X64' { $target = 'x86_64-pc-windows-msvc' }
-    'Arm64' { $target = 'x86_64-pc-windows-msvc' }
+    'Arm64' { $target = 'aarch64-pc-windows-msvc' }
     default { throw "install.ps1: no Vis release for Windows $_" }
 }
 $asset = "vis-agent-$target.exe"

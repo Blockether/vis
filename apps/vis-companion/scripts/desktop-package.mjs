@@ -13,7 +13,7 @@
  *   macOS    vis-companion-<v>-macos-universal.dmg     (Apple silicon + Intel)
  *   Linux    vis-companion-<v>-linux-x64.deb / .AppImage
  *   Linux    vis-companion-<v>-linux-arm64.deb / .AppImage
- *   Windows  vis-companion-<v>-windows-x64.msi
+ *   Windows  vis-companion-<v>-windows-x64.msi / windows-arm64.msi
  *
  * A release tag runs this on each OS runner (.github/workflows/desktop-companion.yml)
  * and attaches the files to the GitHub Release. Locally:
@@ -51,8 +51,8 @@ export const LIVE_URL = 'http://127.0.0.1:5273';
 
 /** Release installers, or a single host-native dev installer; refuse other hosts. */
 export function desktopTargets(platform, arch, dev = false) {
-  if (platform === 'win32' && arch === 'x64')
-    return [{ targets: 'x64', ext: 'msi', asset: 'windows-x64' }];
+  if (platform === 'win32' && ['x64', 'arm64'].includes(arch))
+    return [{ targets: arch, ext: 'msi', asset: `windows-${arch}` }];
   if (!['darwin', 'linux'].includes(platform) || !['x64', 'arm64'].includes(arch)) {
     throw new Error(`no desktop target for platform ${platform}/${arch}`);
   }

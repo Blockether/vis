@@ -27,6 +27,7 @@ Run `bin/test-release` without arguments to test the packer without builds or do
 | `aarch64-unknown-linux-gnu` | Linux arm64 | `tar.gz` |
 | `x86_64-unknown-linux-gnu` | Linux x86-64 | `tar.gz` |
 | `x86_64-pc-windows-msvc` | Windows x86-64 | `zip` |
+| `aarch64-pc-windows-msvc` | Windows arm64 | `zip` |
 
 Archives start with `vis-<version>-`. On Intel Macs, `install.sh` stops with an unsupported host error. Linux GNU bundles need a case-sensitive output volume. The pinned jail and native packages load glibc. Ubuntu 22.04 release builds check every ELF file against glibc 2.35. The Ubuntu 24.04 CI smoke test skips the release ABI check.
 
@@ -131,7 +132,7 @@ An update copies the new engine to the command path. Windows first moves the run
 | Setting | Behavior |
 | --- | --- |
 | Source | `VIS_DESKTOP_REPO_SLUG` (default `Blockether/vis`) or `VIS_DESKTOP_RELEASES=<dir>` with the same local layout. The asset must match its release's `SHA256SUMS`. |
-| Asset | `vis-companion-<version>-<platform>.<ext>`. Suffixes are `macos-universal.dmg`, `linux-x64.AppImage`, `linux-arm64.AppImage` and `windows-x64.msi`. |
+| Asset | `vis-companion-<version>-<platform>.<ext>`. Suffixes are `macos-universal.dmg`, `linux-x64.AppImage`, `linux-arm64.AppImage`, `windows-x64.msi` and `windows-arm64.msi`. |
 | Install | `$VIS_HOME/install/desktop/[beta/\|dev/]<platform>/<version>`. `current` selects the version. Installs without admin access. `hdiutil` and `ditto` copy `Vis.app`. `msiexec /a` unpacks the MSI into an administrative image. |
 | macOS copy | `/Applications` by default. Override with `VIS_APPLICATIONS_DIR` or leave it empty to skip. |
 | Run | `gateway desktop --` keeps the local gateway up while the app runs. |
@@ -141,7 +142,7 @@ An update copies the new engine to the command path. Windows first moves the run
 
 | Job | Behavior |
 | --- | --- |
-| Build | Manual dispatch or `v*` tag. Uses the same standard library selector as `bin/release` and uploads artifacts for four targets. Windows on Arm uses the x64 bundle. Bundles `apps/vis-tui` via `--tui` or `VIS_RELEASE_TUI`. |
+| Build | Manual dispatch or `v*` tag. Uses the same standard library selector as `bin/release` and uploads artifacts for five targets. Bundles `apps/vis-tui` via `--tui` or `VIS_RELEASE_TUI`. |
 | Version | `vX.Y.Z` supplies `X.Y.Z`. Other Actions builds need the `version` input (`VIS_RELEASE_VERSION`) to avoid the `Cargo.toml` placeholder. |
 | Install | Stages a local release folder and runs `install.sh` or `install.ps1` on each OS, including both Windows targets. Linux install does not ask for elevated privileges or change host security settings. Test Linux with and without unprivileged namespaces. When neither namespaces nor Landlock are available, `vis-agent doctor` reports the refusal. |
 | Smoke | `tools/e2e/release-smoke.py` starts the installed gateway on its own port and runs a session text turn and jailed tool turn against a scripted loopback provider. Without a runtime package with `py3`, it runs text only. It also checks a prompt typed before the session opens in a pty (Windows ConPTY via `pywinpty`), then updates and uninstalls. |

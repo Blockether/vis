@@ -28,6 +28,7 @@ jobs:
           - {target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm, image: 'ubuntu:22.04'}
           - {target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04, image: 'ubuntu:22.04'}
           - {target: x86_64-pc-windows-msvc, runner: windows-2025}
+          - {target: aarch64-pc-windows-msvc, runner: windows-11-arm}
     name: Bundle ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     container: ${{ matrix.image || null }}
@@ -130,7 +131,7 @@ jobs:
           - {name: ubuntu-24.04, runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu}
           - {name: ubuntu-24.04-arm, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu}
           - {name: windows-2025, runner: windows-2025, target: x86_64-pc-windows-msvc}
-          - {name: windows-11-arm, runner: windows-11-arm, target: x86_64-pc-windows-msvc}
+          - {name: windows-11-arm, runner: windows-11-arm, target: aarch64-pc-windows-msvc}
     name: Install and use on ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40

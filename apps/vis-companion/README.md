@@ -290,7 +290,7 @@ and stable publication.
 | Workflow | `.github/workflows/desktop-companion.yml` packages the web bundle with [Pake](https://github.com/tw93/pake). All supported installers must exist before publication. **Run workflow** from a branch saves artifacts without publishing. |
 | macOS | Universal Intel and Apple silicon `.dmg` on a self-hosted runner. Local builds require Xcode. |
 | Linux | x64 and ARM64 `.deb` and `.AppImage` on native GitHub-hosted runners. Local builds require WebKitGTK. |
-| Windows | x64 `.msi` on `windows-2022`. Local builds need Visual Studio Build Tools with **Desktop development with C++** and WebView2. |
+| Windows | x64 `.msi` on `windows-2022` and ARM64 `.msi` on `windows-11-arm`. Local builds need Visual Studio Build Tools with **Desktop development with C++** and WebView2. |
 | Local build | Install Rust, then run `npm run build` and `npm run package:desktop`. Find installers in `build/desktop/` and flags and asset names in `scripts/desktop-package.mjs`. |
 | Cache | Cargo uses `build/desktop-target/` or `CARGO_TARGET_DIR` separately from npx. CI keys it by OS, architecture, compiler and Pake version. Cold builds compile dependencies. Cache hits still run compilation, signing and notarization checks. |
 

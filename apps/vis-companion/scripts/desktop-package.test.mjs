@@ -87,9 +87,10 @@ describe('desktop package', () => {
       ['linux', 'x64'],
       ['linux', 'arm64'],
       ['win32', 'x64'],
+      ['win32', 'arm64'],
     ].flatMap(([os, arch]) => desktopTargets(os, arch));
     const names = targets.map((t) => assetName('1.0.0', t));
-    expect(names).toHaveLength(6);
+    expect(names).toHaveLength(7);
     expect(new Set(names).size).toBe(names.length);
   });
 
@@ -482,7 +483,7 @@ describe('desktop release platforms', () => {
   });
 
   it.each([
-    ['win32', 'arm64'],
+    ['win32', 'ia32'],
     ['linux', 'ia32'],
     ['linux', 'arm'],
     ['linux', 's390x'],
@@ -509,6 +510,7 @@ describe('desktop development builds', () => {
     ['linux', 'arm64', 'AppImage', 'linux-arm64'],
     ['linux', 'x64', 'AppImage', 'linux-x64'],
     ['win32', 'x64', 'msi', 'windows-x64'],
+    ['win32', 'arm64', 'msi', 'windows-arm64'],
   ])('builds only the local %s/%s app with a distinct identity', (platform, arch, ext, asset) => {
     const assets = packageDesktop({ platform, arch, dev: true, log: vi.fn() });
     expect(assets).toEqual([
@@ -519,7 +521,7 @@ describe('desktop development builds', () => {
     expect(command).toBe(process.execPath);
     expect(args).not.toContain('--multi-arch');
     expect(args).toContain(
-      platform === 'darwin' ? 'dmg' : platform === 'win32' ? 'x64' : 'appimage',
+      platform === 'darwin' ? 'dmg' : platform === 'win32' ? arch : 'appimage',
     );
     expect(args[args.indexOf('--identifier') + 1]).toBe('com.blockether.viscompanion.desktop.dev');
     expect(options.cwd).toBe(join('/app', 'build', 'desktop-dev'));
