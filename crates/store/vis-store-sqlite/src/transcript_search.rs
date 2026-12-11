@@ -1,6 +1,7 @@
 use crate::sql::{CHAIN, ORDER, TURN_JOIN};
 use crate::types::*;
 use crate::{Result, SqliteStore, blob_text, json_col, packed_json, turns::read_council};
+use memchr::memmem;
 use rusqlite::{Row, Statement};
 use serde_json::Value;
 
@@ -177,6 +178,9 @@ struct Target<'a> {
 
 struct Page {
     query: String,
+    finder: memmem::Finder<'static>,
+    /// Reused buffer for lowercased ASCII text.
+    folded: Vec<u8>,
     offset: usize,
     limit: usize,
     answer: TranscriptSearchPage,
@@ -184,8 +188,11 @@ struct Page {
 
 impl Page {
     fn new(query: &str, offset: usize, limit: usize) -> Self {
+        let query = query.to_lowercase();
         Self {
-            query: query.to_lowercase(),
+            finder: memmem::Finder::new(query.as_bytes()).into_owned(),
+            query,
+            folded: Vec::new(),
             offset,
             limit,
             answer: TranscriptSearchPage::default(),
@@ -206,8 +213,7 @@ impl Page {
     }
 
     fn add(&mut self, target: Target<'_>, side: SearchSide, part: Option<&str>, text: &str) {
-        let folded = text.to_lowercase();
-        let Some(first) = folded.find(&self.query) else {
+        let Some(first) = self.find(text) else {
             return;
         };
         let index = self.answer.total;
@@ -215,6 +221,7 @@ impl Page {
         if index < self.offset || self.answer.hits.len() >= self.limit {
             return;
         }
+        let folded = text.to_lowercase();
         let (snippet, offsets) = excerpt(text, &folded, first, &self.query);
         self.answer.hits.push(TranscriptSearchHit {
             turn_id: target.turn_id.into(),
@@ -224,6 +231,19 @@ impl Page {
             snippet,
             offsets,
         });
+    }
+
+    /// Byte offset of the first match in `text.to_lowercase()`. ASCII text lowercases
+    /// byte for byte, so it is folded into a reused buffer instead of a new string.
+    fn find(&mut self, text: &str) -> Option<usize> {
+        if text.is_ascii() {
+            self.folded.clear();
+            self.folded
+                .extend(text.bytes().map(|byte| byte.to_ascii_lowercase()));
+            self.finder.find(&self.folded)
+        } else {
+            self.finder.find(text.to_lowercase().as_bytes())
+        }
     }
 
     fn finish(mut self) -> TranscriptSearchPage {
@@ -286,4 +306,31 @@ fn excerpt(text: &str, folded: &str, first: usize, query: &str) -> (String, Vec<
         ),
         offsets,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Page;
+
+    #[test]
+    fn find_matches_lowercased_text() {
+        let texts = [
+            "Plain ASCII Needle here",
+            "no match at all",
+            "İstanbul NEEDLE after a char that lowercases to two",
+            "ÀÉÎ needle ünïcödé",
+            "needle",
+            "",
+        ];
+        for query in ["needle", "NeEdLe", "é", "i̇stan", "a", "  needle"] {
+            let mut page = Page::new(query, 0, 10);
+            for text in texts {
+                assert_eq!(
+                    page.find(text),
+                    text.to_lowercase().find(&query.to_lowercase()),
+                    "{query:?} in {text:?}"
+                );
+            }
+        }
+    }
 }

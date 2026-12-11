@@ -5033,6 +5033,7 @@ name = "vis-store-sqlite"
 version = "1.4.0"
 dependencies = [
  "base64 0.22.1",
+ "memchr",
  "rusqlite",
  "serde",
  "serde_json",

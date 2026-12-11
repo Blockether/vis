@@ -9,5 +9,6 @@
 | `vis-store` | Storage port and row types | No external dependency |
 | `sha2` | Trace and request-root digests | SHA-256 code; measure after host integration |
 | `base64` | Padded attachment payloads | Small Rust codec; measure after host integration |
+| `memchr` | Substring search in session find, with the needle prepared once | Already built for `serde_json`; no new crate |
 
 All native targets bundle SQLite. `.cargo/config.toml` removes FTS3, R-Tree, DBSTAT, SOUNDEX and unused interfaces. It keeps FTS5, JSON, WAL and triggers.

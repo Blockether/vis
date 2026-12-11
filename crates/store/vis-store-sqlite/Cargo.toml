@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 base64 = "0.22.1"
+memchr = "2"
 rusqlite = { version = "0.41", features = ["bundled", "fallible_uint", "functions"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
