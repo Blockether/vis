@@ -21,6 +21,8 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 pub use error::{Error, Fault, Result};
+mod host_exec;
+pub use host_exec::{ExecOutput, HostExec};
 pub use peer::{CallContext, serve, serve_on};
 #[cfg(feature = "manifest")]
 #[doc(hidden)]

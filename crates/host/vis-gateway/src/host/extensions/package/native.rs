@@ -47,6 +47,7 @@ pub struct Review {
     pub archive: ArchiveReview,
     pub grants: Vec<Value>,
     pub executables: Vec<Value>,
+    pub unjailed: Vec<Value>,
     pub env: Value,
 }
 
@@ -139,8 +140,31 @@ pub fn inspect(
         archive,
         grants,
         executables,
+        unjailed: approval::review_unjailed(&declaration)?,
         env: declaration.get("env").cloned().unwrap_or_default(),
     })
+}
+
+/// Freeze a local native package before displaying its review.
+pub fn inspect_directory(source: &Path, root: &Path, target: Target) -> io::Result<Review> {
+    let source = source.canonical()?;
+    if std::path::absolute(root)?.starts_with(&source) {
+        return Err(bad(
+            "The local native package must not contain the install staging directory.",
+        ));
+    }
+    copy_path(&source, root, &mut CopyBudget::new(approval::SNAPSHOT))?;
+    inspect(
+        root,
+        ArchiveReview {
+            source: text(&source)?.into(),
+            release: None,
+            target: target.tag().into(),
+            size: 0,
+            archive_sha256: tree_digest(root)?,
+        },
+        None,
+    )
 }
 
 pub(super) fn base(directory: &Path, target: Target) -> PathBuf {
@@ -219,7 +243,7 @@ pub(super) fn publish_in(home: &Path, directory: &Path, reviewed: &Review) -> io
     let key = identity(&snapshot, target)?;
     let path = approval::receipt_path(&catalog, &key);
     let receipt = json!({"identity":key,"archive":reviewed.archive,"tree_sha256":reviewed.tree_sha256,
-                         "grants":reviewed.grants,"executables":reviewed.executables,"env":reviewed.env});
+                         "grants":reviewed.grants,"executables":reviewed.executables,"unjailed":reviewed.unjailed,"env":reviewed.env});
     commit(&container, &snapshot, &path, &receipt, reviewed)?;
     Ok(format!(
         "Installed {}@{} (native, {}). Reload extensions to use it.",
@@ -229,53 +253,10 @@ pub(super) fn publish_in(home: &Path, directory: &Path, reviewed: &Review) -> io
     ))
 }
 
-pub(super) fn manage(
-    home: &Path,
-    user: &Path,
-    cwd: &Path,
-    op: &str,
-    args: &Arguments,
-) -> io::Result<String> {
-    use std::fmt::Write as _;
-    let target = Target::host().ok_or_else(|| bad("Unsupported native extension platform."))?;
-    let scopes = session::directories(home, user, Some(cwd));
-    if op == "list" {
-        let mut out = String::new();
-        for (layer, directory) in scopes {
-            let base = base(&directory, target);
-            for (name, version) in installed(&base)? {
-                let status = if disabled(&base.join(&name)) {
-                    "  disabled"
-                } else {
-                    ""
-                };
-                writeln!(out, "{layer}  {name}  {version}  {}{status}", target.tag())
-                    .map_err(io::Error::other)?;
-            }
-        }
-        if out.is_empty() {
-            out.push_str("No native packages installed.\n");
-        }
-        return Ok(out);
-    }
-    let name = args
-        .value("name")
-        .filter(|name| name_ok(name))
-        .ok_or_else(|| bad("Use the installed extension name."))?;
-    let scope = if args.flag("project") {
-        "project"
-    } else {
-        "global"
-    };
+pub(super) fn remove(base: &Path, name: &str) -> io::Result<String> {
     let missing = || bad("No active installation matches this native extension.");
-    let (_, directory) = scopes
-        .into_iter()
-        .find(|(layer, _)| *layer == scope)
-        .ok_or_else(missing)?;
-    let base = base(&directory, target);
-    real_dir(&base).map_err(|_| missing())?;
-    real_dir(&directory.join(".native"))?;
-    let _lock = claim(&base)?;
+    real_dir(base).map_err(|_| missing())?;
+    let _lock = claim(base)?;
     let container = base.join(name);
     real_dir(&container).map_err(|_| missing())?;
     let version = pointer(&container, "current")?.ok_or_else(missing)?;
@@ -305,12 +286,18 @@ fn commit(
         Err(error) => return Err(error),
     };
     if exists {
-        if document(path, 256 * 1024)? != *receipt || tree_digest(snapshot)? != reviewed.tree_sha256
+        let mut previous_receipt = document(path, 256 * 1024)?;
+        if let (Some(previous), Some(pins)) =
+            (previous_receipt.as_object_mut(), receipt.get("unjailed"))
         {
+            previous.insert("unjailed".to_owned(), pins.clone());
+        }
+        if previous_receipt != *receipt || tree_digest(snapshot)? != reviewed.tree_sha256 {
             return Err(bad(
                 "This native version already exists with different bytes or review facts.",
             ));
         }
+        write(path, receipt)?;
     } else {
         let copy = txn.0.join("snapshot");
         copy_path(

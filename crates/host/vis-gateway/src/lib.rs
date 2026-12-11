@@ -234,7 +234,7 @@ pub mod runtime_store {
 /// Native extension operations used by the selected `vis-agent` engine.
 pub mod native_extension {
     pub use crate::host::extensions::package::native::{
-        ArchiveReview, ProtocolRange, Review, inspect, publish, release_identity,
+        ArchiveReview, ProtocolRange, Review, inspect, inspect_directory, publish, release_identity,
     };
 }
 pub use vis_cli;

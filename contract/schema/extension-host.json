@@ -12,6 +12,13 @@
     {"$ref": "#/$defs/error"}
   ],
   "x-vis-services": {
+    "host-exec": {
+      "payload": {"$ref": "#/$defs/host-exec_service/properties/payload"},
+      "result": {"$ref": "#/$defs/host-exec_service/properties/result"},
+      "owner": "call",
+      "phase": "service",
+      "description": "Run an install-approved host program directly, outside the worker jail."
+    },
     "access-request": {
       "payload": {"$ref": "#/$defs/access-request_service/properties/payload"},
       "result": {"$ref": "#/$defs/access-request_service/properties/result"},
@@ -436,6 +443,38 @@
     }
   },
   "$defs": {
+    "host-exec_service": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["payload", "result"],
+      "properties": {
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name"],
+          "properties": {
+            "name": {"$ref": "extension.json#/$defs/executable/properties/name"},
+            "args": {"type": "array", "maxItems": 256, "items": {"type": "string", "maxLength": 16384}},
+            "cwd": {"type": "string", "minLength": 1, "maxLength": 4096},
+            "env": {"type": "object", "maxProperties": 32, "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "maxLength": 128}, "additionalProperties": {"type": "string", "maxLength": 16384}},
+            "stdin": {"type": "string", "maxLength": 262144},
+            "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 910000, "default": 60000}
+          }
+        },
+        "result": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "exit_code", "stdout", "stderr", "duration_ms"],
+          "properties": {
+            "path": {"type": "string", "minLength": 1},
+            "exit_code": {"type": ["integer", "null"]},
+            "stdout": {"type": "string", "maxLength": 524288},
+            "stderr": {"type": "string", "maxLength": 524288},
+            "duration_ms": {"type": "integer", "minimum": 0}
+          }
+        }
+      }
+    },
     "access-request_service": {
       "properties": {
         "payload": {

@@ -1,17 +1,7 @@
 // CLI help text and command specifications.
 use super::{Arg, Kind, Spec};
 
-const NATIVE_EXTENSION: Arg = Arg {
-    name: "native",
-    doc: "Use the native extension store, independent of the runtime.",
-    kind: Kind::Bool,
-    flag: true,
-    required: false,
-    variadic: false,
-};
-
 const EXTENSION_NAME_SCOPE: &[Arg] = &[
-    NATIVE_EXTENSION,
     Arg {
         name: "name",
         doc: "Installed extension name.",
@@ -2236,18 +2226,18 @@ pub(super) const SPECS: &[Spec] = &[
     },
     Spec {
         path: &["extension", "list"],
-        doc: "List packages installed for the selected runtime.",
-        usage: Some("vis-agent extension list [--native]"),
+        doc: "List native packages and packages for the selected runtime.",
+        usage: Some("vis-agent extension list"),
         raw: false,
         runnable: true,
-        args: &[NATIVE_EXTENSION],
+        args: &[],
         examples: &[],
     },
     Spec {
         path: &["extension", "install"],
         doc: "Install a native extension release or a package for the selected runtime.",
         usage: Some(
-            "vis-agent extension install SOURCE [--native] [--trust] [--allow-http] [--save] [--subdirectory PATH] [--version VERSION | --revision SHA | --sha256 DIGEST] [--project | --global]",
+            "vis-agent extension install SOURCE [--trust] [--allow-http] [--save] [--subdirectory PATH] [--version VERSION | --revision SHA | --sha256 DIGEST] [--project | --global]",
         ),
         raw: false,
         runnable: true,
@@ -2263,14 +2253,6 @@ pub(super) const SPECS: &[Spec] = &[
             Arg {
                 name: "trust",
                 doc: "Trust the package. A non-interactive native install also needs --sha256.",
-                kind: Kind::Bool,
-                flag: true,
-                required: false,
-                variadic: false,
-            },
-            Arg {
-                name: "native",
-                doc: "Read the source as a native release manifest or archive.",
                 kind: Kind::Bool,
                 flag: true,
                 required: false,
@@ -2345,8 +2327,8 @@ pub(super) const SPECS: &[Spec] = &[
     },
     Spec {
         path: &["extension", "remove"],
-        doc: "Remove the active package and delete its installed versions. Keep its source and declaration.",
-        usage: Some("vis-agent extension remove NAME [--native] [--project | --global]"),
+        doc: "Remove the active native or runtime package in the chosen scope.",
+        usage: Some("vis-agent extension remove NAME [--project | --global]"),
         raw: false,
         runnable: true,
         args: EXTENSION_NAME_SCOPE,

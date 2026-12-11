@@ -6,6 +6,7 @@ mod bus;
 mod contracts;
 pub(in crate::host) use contracts::problems as contract_problems;
 mod gateway_stream;
+mod host_exec;
 mod input;
 mod interactive;
 mod relay;
@@ -97,6 +98,7 @@ pub(super) struct Services {
     scratch: Option<scratch::Directories>,
     state_directory: Option<String>,
     host_env: Vec<String>,
+    host_exec: Option<host_exec::Approved>,
     caller: Option<(String, crate::store::guest_files::Active)>,
 }
 
@@ -117,6 +119,7 @@ enum Service {
     TempDir,
     StateDir,
     HostEnv,
+    HostExec,
     Log,
     ContractProblems,
     UiMedia,
@@ -150,6 +153,7 @@ impl Service {
             "temp-dir" => Self::TempDir,
             "state-dir" => Self::StateDir,
             "host-env" => Self::HostEnv,
+            "host-exec" => Self::HostExec,
             "log" => Self::Log,
             "contract-problems" => Self::ContractProblems,
             "ui-media" => Self::UiMedia,
@@ -232,6 +236,7 @@ impl Services {
             scratch: None,
             state_directory: None,
             host_env: vec![],
+            host_exec: None,
             caller: None,
         }
     }
@@ -294,6 +299,16 @@ impl Services {
         self
     }
 
+    pub(super) fn with_host_exec(
+        mut self,
+        allowed: BTreeMap<String, super::approval::UnjailedProgram>,
+        home: std::path::PathBuf,
+        cwd: std::path::PathBuf,
+    ) -> Self {
+        self.host_exec = host_exec::Approved::new(allowed, home, cwd);
+        self
+    }
+
     fn state_directory(&self, payload: Value) -> Result<Value, HostFailure> {
         if !payload.is_null() {
             return Err(HostFailure);
@@ -351,6 +366,7 @@ impl HostCalls for Services {
             Some(Service::TempDir) => self.scratch.is_some(),
             Some(Service::StateDir) => self.state_directory.is_some(),
             Some(Service::HostEnv) => !self.host_env.is_empty(),
+            Some(Service::HostExec) => self.host_exec.is_some(),
             Some(
                 Service::Setting | Service::SettingRoot | Service::SessionRoot | Service::VcFiles,
             ) => self.settings.is_some(),
@@ -465,6 +481,9 @@ impl HostCalls for Services {
                 payload,
                 cancel,
             );
+        }
+        if let Service::HostExec = service {
+            return Ok(host_exec::call(self.host_exec.as_ref(), payload, &cancel));
         }
         let value = match service {
             Service::HostEnv => {

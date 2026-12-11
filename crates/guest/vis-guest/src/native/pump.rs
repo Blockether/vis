@@ -760,11 +760,13 @@ impl Live {
         let bound = self.host.allows_extension_service(&service);
         let cancel = if let Some(active) = state.active.as_mut() {
             active.start_callback(bound, &call)?
-        } else {
+        } else if service != "host-exec" {
             state
                 .binding
                 .clone()
                 .filter(|cancel| !cancel.is_cancelled())
+        } else {
+            None
         };
         let Some(cancel) = cancel.filter(|_| bound) else {
             drop(state);

@@ -50,6 +50,13 @@
       "uniqueItems": true,
       "items": {"$ref": "#/$defs/grant"}
     },
+    "unjailed": {
+      "description": "Host programs this installed extension may start outside the jail after install review. Each name must be distinct.",
+      "type": "array",
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/executable"}
+    },
     "executables": {
       "description": "Host programs that the extension worker needs. Each name must be distinct.",
       "type": "array",

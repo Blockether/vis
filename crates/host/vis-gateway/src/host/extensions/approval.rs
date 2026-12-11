@@ -348,7 +348,7 @@ pub(super) fn verify(dir: &Path, identity: &Value, snapshot: &Path) -> io::Resul
     Ok(row)
 }
 
-fn executable(path: &Path) -> io::Result<(PathBuf, String)> {
+pub(super) fn executable(path: &Path) -> io::Result<(PathBuf, String)> {
     if !path.is_absolute() {
         return Err(invalid());
     }
@@ -365,9 +365,9 @@ fn executable(path: &Path) -> io::Result<(PathBuf, String)> {
     Ok((path, hash.finish()))
 }
 
-fn requested(declaration: &Value) -> io::Result<BTreeMap<&str, &str>> {
+fn requested<'a>(declaration: &'a Value, key: &str) -> io::Result<BTreeMap<&'a str, &'a str>> {
     let mut names = BTreeMap::new();
-    if let Some(value) = declaration.get("executables") {
+    if let Some(value) = declaration.get(key) {
         let rows = value
             .as_array()
             .filter(|rows| rows.len() <= 64)
@@ -396,17 +396,73 @@ fn requested(declaration: &Value) -> io::Result<BTreeMap<&str, &str>> {
 }
 
 pub(super) fn review_executables(declaration: &Value) -> io::Result<Vec<Value>> {
-    review_programs(requested(declaration)?)
+    review_programs(requested(declaration, "executables")?)
 }
 
 pub(super) fn review_programs(names: BTreeMap<&str, &str>) -> io::Result<Vec<Value>> {
     let path = env::var_os("PATH").unwrap_or_default();
     names.into_iter().map(|(name, reason)| {
-        let (path, digest) = env::split_paths(&path).filter(|dir| dir.is_absolute())
-            .find_map(|dir| executable(&dir.join(name)).ok())
-            .ok_or_else(|| missing_program(name, &path))?;
+        let (path, digest) = resolve_program(name, &path)?;
         Ok(json!({"name":name, "reason":reason, "path":path.to_str().ok_or_else(invalid)?, "sha256":digest}))
     }).collect()
+}
+
+pub(super) fn resolve_program(name: &str, path: &std::ffi::OsStr) -> io::Result<(PathBuf, String)> {
+    env::split_paths(path)
+        .filter(|dir| dir.is_absolute())
+        .find_map(|dir| executable(&dir.join(name)).ok())
+        .ok_or_else(|| missing_program(name, path))
+}
+
+pub(super) fn review_unjailed(declaration: &Value) -> io::Result<Vec<Value>> {
+    let names = requested(declaration, "unjailed")?;
+    if !cfg!(unix) && !names.is_empty() {
+        return Err(io::Error::other(
+            "Unjailed extension programs are not supported on this platform.",
+        ));
+    }
+    review_programs(names)
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct UnjailedProgram {
+    pub name: String,
+    pub reason: String,
+    pub path: PathBuf,
+    pub sha256: String,
+}
+
+pub(super) fn unjailed_receipt(
+    declaration: &Value,
+    receipt: &Value,
+) -> io::Result<BTreeMap<String, UnjailedProgram>> {
+    let names = requested(declaration, "unjailed")?;
+    let rows: Vec<UnjailedProgram> = receipt
+        .get("unjailed")
+        .map_or_else(
+            || Ok(Vec::new()),
+            |rows| serde_json::from_value(rows.clone()),
+        )
+        .map_err(|_| invalid())?;
+    if names.len() != rows.len() {
+        return Err(invalid());
+    }
+    let mut verified = BTreeMap::new();
+    for row in rows {
+        if names.get(row.name.as_str()) != Some(&row.reason.as_str())
+            || !row.path.is_absolute()
+            || row.sha256.len() != 64
+            || !row
+                .sha256
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            || verified.insert(row.name.clone(), row).is_some()
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(verified)
 }
 
 /// The package asks for a program that no `PATH` folder of the gateway has. A
@@ -425,7 +481,7 @@ pub(super) fn verify_executables(
     declaration: &Value,
     receipt: &Value,
 ) -> io::Result<BTreeMap<String, PathBuf>> {
-    verify_programs(requested(declaration)?, receipt)
+    verify_programs(requested(declaration, "executables")?, receipt)
 }
 
 pub(super) fn verify_programs(

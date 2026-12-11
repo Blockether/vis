@@ -1,12 +1,12 @@
 {
   "vis-agent": {
     "files": 27,
-    "loc": 7453,
-    "branches": 1652
+    "loc": 7582,
+    "branches": 1689
   },
   "vis-cli": {
     "files": 4,
-    "loc": 3938,
+    "loc": 3921,
     "branches": 286
   },
   "vis-codec": {
@@ -45,8 +45,8 @@
     "branches": 178
   },
   "vis-extension": {
-    "files": 12,
-    "loc": 1704,
+    "files": 13,
+    "loc": 1773,
     "branches": 209
   },
   "vis-extension-macros": {
@@ -56,18 +56,18 @@
   },
   "vis-extension-test": {
     "files": 1,
-    "loc": 137,
-    "branches": 29
+    "loc": 147,
+    "branches": 32
   },
   "vis-gateway": {
-    "files": 172,
-    "loc": 55612,
-    "branches": 10380
+    "files": 174,
+    "loc": 56031,
+    "branches": 10446
   },
   "vis-guest": {
     "files": 54,
-    "loc": 12335,
-    "branches": 2322
+    "loc": 12337,
+    "branches": 2323
   },
   "vis-inference": {
     "files": 20,

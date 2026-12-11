@@ -54,20 +54,42 @@ independent of your session language. Vis does not run it during install.
 ```bash
 vis-agent extension install github:OWNER/REPO@TAG
 vis-agent extension install ./vis-extension-release.json --project
-vis-agent extension list --native
+vis-agent extension list
 ```
 
-A release can also come from `gitlab:`, `s3://`, HTTPS, a file URL, or a local path. Use `--native`
-if the manifest is named differently, or to install an archive directly. A direct archive always
-needs `--sha256 DIGEST`. An unattended install needs both `--trust` and the selected archive's
-`--sha256 DIGEST`. Prefer a digest from a source you already trust. A digest supplied by the release
-itself checks integrity, not who published it.
+A release can also come from `gitlab:`, `s3://`, HTTPS, a file URL, or a local path. Vis detects
+native packages from the release index or `implementations.native` in `vis-extension.json`.
+You can install a local package directory or point to its `vis-extension.json` file. A direct ZIP
+or gzip-compressed tar archive always needs `--sha256 DIGEST`. An unattended install needs both
+`--trust` and `--sha256 DIGEST`: use the archive digest, or the tree digest for a local directory.
+Prefer a digest from a source you already trust. A digest supplied by the release itself checks
+integrity, not who published it.
 
 Review the source, release, target, archive and tree digests, filesystem grants, host executables,
-and environment names. The default answer is No. Run `/reload` to use the package. A project
-package wins over a global one. In the same scope, a native package wins over a package for the
-selected language with the same name. Use `vis-agent extension remove NAME --native` to unlink
-an active installation, adding `--project` for a project package.
+unjailed programs, and environment names. The default answer is No. Run `/reload` to use the
+package. A project package wins over a global one. In the same scope, a native package wins over
+a runtime package with the same name. `vis-agent extension list` shows both kinds. Run
+`vis-agent extension remove NAME` to unlink a global install, or add `--project` for a project
+install. If both kinds match in that scope, Vis reports both and removes neither.
+
+### Run a program outside the worker jail
+
+On macOS and Linux, an installed extension can request host execution in `vis-extension.json`:
+
+```json
+{"unjailed": [{"name": "spel", "reason": "Spel runs its own browser daemon."}]}
+```
+
+Install review shows each program's reason, absolute path and SHA-256 from the install user's
+`PATH`. Approving the install approves those programs, not a change to the worker jail. They run
+as the gateway user and can use that user's files and network. Approve only packages and programs
+you trust. Loose extensions cannot request this access.
+
+The Rust SDK's `CallContext::host_exec` starts the approved program with an argument list, not
+shell text. It checks the gateway's `PATH` and the executable digest before each run. Reinstall
+if the path or digest changes. The default working directory is the session root, or the
+worker run directory if there is no session root. The timeout defaults to 60 seconds and can
+be set up to 910 seconds. Each output stream is limited to 512 KiB. Vis does not retry the command.
 
 ### Publish native packages
 

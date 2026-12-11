@@ -310,3 +310,61 @@ async fn carries_opaque_sdk_fixture_data_unchanged() {
     .await
     .expect("worker exit");
 }
+
+#[tool]
+async fn run_command(cx: &CallContext, _: Empty) -> Result<Value> {
+    let output = cx
+        .host_exec(
+            vis_extension::HostExec::new("spel")
+                .args(["status", "arg with spaces"])
+                .cwd("/work")
+                .env("FLAG", "1")
+                .stdin("request")
+                .timeout(std::time::Duration::from_secs(2)),
+        )
+        .await?;
+    Ok(json!({"path":output.path,"exit":output.exit_code,"text":output.stdout}))
+}
+
+#[tokio::test]
+async fn host_exec_round_trip() {
+    with_worker(
+        Extension::new().tool(run_command),
+        TIMEOUT,
+        async |mut host| {
+            host.hello().await.expect("hello");
+            host.bind(json!({"tools":[{"id":"run_command"}]}))
+                .await
+                .expect("bind");
+            let call = host
+                .call("one", "run_command", json!({}))
+                .await
+                .expect("call");
+            let request = host.receive_control().await.expect("host call");
+            assert_eq!(
+                request["payload"],
+                json!({"name":"spel","args":["status","arg with spaces"],
+            "cwd":"/work","env":{"FLAG":"1"},"stdin":"request","timeout_ms":2000})
+            );
+            host.answer_host_exec(
+                &request,
+                &vis_extension::ExecOutput {
+                    path: "/bin/spel".into(),
+                    exit_code: Some(5),
+                    stdout: "answer".into(),
+                    stderr: String::new(),
+                    duration_ms: 10,
+                },
+            )
+            .await
+            .expect("reply");
+            assert_eq!(
+                host.success(call).await.expect("result"),
+                json!({"path":"/bin/spel","exit":5,"text":"answer"})
+            );
+            host.stop().await.expect("stop");
+        },
+    )
+    .await
+    .expect("worker exit");
+}

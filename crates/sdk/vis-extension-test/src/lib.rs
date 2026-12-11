@@ -104,6 +104,18 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Host<R, W> {
             .await
     }
 
+    /// Reply to `host-exec` without starting a real host process.
+    pub async fn answer_host_exec(
+        &mut self,
+        call: &Value,
+        output: &vis_extension::ExecOutput,
+    ) -> io::Result<()> {
+        if call["op"] != "host_call" || call["service"] != "host-exec" {
+            return Err(io::Error::other("Expected a host-exec request."));
+        }
+        self.answer(call, serde_json::to_value(output)?).await
+    }
+
     pub async fn hello(&mut self) -> io::Result<Value> {
         let id = self
             .request(json!({"op":"hello", "protocol_version":1, "role":"extension", "limits":{}}))

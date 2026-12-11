@@ -85,9 +85,6 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
             .map(|p| expand(p.as_ref(), &user))
             .unwrap_or_else(|| home.join("extensions"));
         let project = cwd.join(".vis/extensions");
-        if args.flag("native") && matches!(op, "list" | "remove") {
-            return native::manage(&home, &user, &cwd, op, args);
-        }
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
@@ -108,6 +105,11 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
             .clone()
             .map_or_else(|| config.runtime(), Ok)
             .map_err(|_| bad("Set a valid runtime ID."))?;
+        let catalog = home.join("extension-approvals");
+        if matches!(op, "list" | "remove") {
+            let scopes = session::directories(&home, &user, Some(&cwd));
+            return manage(scopes, &catalog, &id, op, args);
+        }
         let store = |root: &Path| root.join(".runtimes").join(&id);
         if let Some(bundle) = env::current_exe()?.parent() {
             crate::host::runtime::stage_bundled(bundle, &home, &id)?;
@@ -139,7 +141,6 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
                 _ => (),
             }
         }
-        let catalog = home.join("extension-approvals");
         if op == "sync" {
             let runtime = interpreter::bind(runtime, &config.global_raw())?;
             let resources = bundle_resources(&bundle)?;
@@ -160,33 +161,13 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
             )?);
             return Ok(String::new());
         }
-        if op == "list" {
-            let mut out = String::new();
-            for (scope, root) in [("global", global), ("project", project)] {
-                for (name, version) in installed(&store(&root))? {
-                    use std::fmt::Write as _;
-                    let status = if disabled(&store(&root).join(&name)) {
-                        "  disabled"
-                    } else {
-                        ""
-                    };
-                    let _ = writeln!(out, "{scope}  {name}  {version}{status}");
-                }
-            }
-            if out.is_empty() {
-                out = format!("No packages installed for {id}.\n");
-            }
-            return Ok(out);
-        }
         let store = store(if args.flag("project") {
             &project
         } else {
             &global
         });
         let home = create_dir(&home)?;
-        if op == "remove" {
-            return remove(&store, &catalog, &id, args.value("name").unwrap_or(""));
-        }
+
         let source_arg = args
             .value("source")
             .filter(|s| !s.trim().is_empty())
@@ -292,6 +273,7 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
                     }),
                     save: saved.as_ref(),
                     action: (op == "update").then_some("Selected"),
+                    review_unjailed: op == "install",
                     ..InstallOptions::default()
                 },
             )
@@ -316,6 +298,7 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
                     &archive.root,
                     InstallOptions {
                         archive: Some(&archive),
+                        review_unjailed: true,
                         ..InstallOptions::default()
                     },
                 );
@@ -325,6 +308,7 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
                 &source(args, &user)?,
                 InstallOptions {
                     save: saved.as_ref(),
+                    review_unjailed: true,
                     ..InstallOptions::default()
                 },
             )
@@ -334,6 +318,97 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
         Ok(text) => sync_output.unwrap_or_else(|| Output::stdout(text)),
         Err(error) => Output::user_error(error),
     }
+}
+
+fn manage(
+    mut scopes: impl Iterator<Item = (&'static str, PathBuf)>,
+    catalog: &Path,
+    runtime: &str,
+    op: &str,
+    args: &Arguments,
+) -> io::Result<String> {
+    if op == "list" {
+        return package_list(scopes, runtime);
+    }
+    let name = args
+        .value("name")
+        .filter(|name| name_ok(name))
+        .ok_or_else(|| bad("Use the installed extension name."))?;
+    let scope = if args.flag("project") {
+        "project"
+    } else {
+        "global"
+    };
+    let directory = scopes
+        .find_map(|(layer, path)| (layer == scope).then_some(path))
+        .ok_or_else(|| bad("No active installation matches this extension."))?;
+    remove_package(&directory, catalog, runtime, name)
+}
+
+fn package_list(
+    scopes: impl Iterator<Item = (&'static str, PathBuf)>,
+    runtime: &str,
+) -> io::Result<String> {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    for (scope, root) in scopes {
+        let store = root.join(".runtimes").join(runtime);
+        let runtime_rows = installed(&store)?
+            .into_iter()
+            .map(|(name, version)| (name, version, runtime, &store));
+        let base = vis_guest::native::Target::host().map(|target| native::base(&root, target));
+        let native_rows = base
+            .as_deref()
+            .map_or_else(|| Ok(Vec::new()), native::installed)?;
+        let mut rows: Vec<_> = runtime_rows
+            .chain(
+                native_rows
+                    .into_iter()
+                    .zip(base.iter().cycle())
+                    .map(|((name, version), base)| (name, version, native::KIND, base)),
+            )
+            .collect();
+        rows.sort_unstable();
+        for (name, version, kind, base) in rows {
+            let status = if disabled(&base.join(&name)) {
+                "  disabled"
+            } else {
+                ""
+            };
+            writeln!(out, "{scope}  {name}  {version}  {kind}{status}")
+                .map_err(io::Error::other)?;
+        }
+    }
+    if out.is_empty() {
+        return Ok("No packages installed.\n".into());
+    }
+    Ok(format!("SCOPE  NAME  VERSION  KIND\n{out}"))
+}
+
+fn remove_package(
+    directory: &Path,
+    catalog: &Path,
+    runtime: &str,
+    name: &str,
+) -> io::Result<String> {
+    let store = directory.join(".runtimes").join(runtime);
+    if let Some(target) = vis_guest::native::Target::host() {
+        let base = native::base(directory, target);
+        if let Some((_, native_version)) = native::installed(&base)?
+            .into_iter()
+            .find(|row| row.0 == name)
+        {
+            if let Some((_, runtime_version)) =
+                installed(&store)?.into_iter().find(|row| row.0 == name)
+            {
+                return Err(io::Error::other(format!(
+                    "Both {name}@{native_version} (native) and {name}@{runtime_version} ({runtime}) are installed in this scope. Nothing removed."
+                )));
+            }
+            return native::remove(&base, name);
+        }
+    }
+    remove(&store, catalog, runtime, name)
 }
 
 /// Refuse to replace the active package `before` with `payload` when the
@@ -1112,6 +1187,7 @@ struct InstallOptions<'a> {
     legacy: Option<legacy::Cutover<'a>>,
     /// A rebuild for a new runtime version: the reviewed files must have this digest.
     kept_review: Option<&'a str>,
+    review_unjailed: bool,
 }
 
 impl InstallHost<'_> {
@@ -1141,6 +1217,7 @@ impl InstallHost<'_> {
             action,
             legacy,
             kept_review,
+            review_unjailed,
         } = options;
         let action = action.unwrap_or("Installed");
         let managed = managed || save.is_some();
@@ -1150,6 +1227,7 @@ impl InstallHost<'_> {
         let version_runtime = &interpreter::approval_version(runtime);
         let runtime_digest = runtime.review(&self.home.join("runtimes"))?;
         let declaration = document(&source.join("vis-extension.json"), 128 * 1024)?;
+        let unjailed = review_unjailed_programs(&declaration, review_unjailed)?;
         let name = declaration["name"]
             .as_str()
             .filter(|s| name_ok(s))
@@ -1260,6 +1338,9 @@ impl InstallHost<'_> {
                 ));
             }
             receipt["executables"] = json!(executables);
+            if let Some(receipt) = receipt.as_object_mut() {
+                receipt.insert("unjailed".to_owned(), json!(unjailed));
+            }
             approval::verify_executables(&declaration, &receipt)?;
             save_source()?;
             write(&approval::receipt_path(self.catalog, &identity), &receipt)?;
@@ -1505,7 +1586,7 @@ impl InstallHost<'_> {
             let mut receipt = identity;
             for (key, value) in json!({"trust":true,"bind_grants":"reviewed_code","approved_by":approved_by,
                 "revision":payload["revision"],"reviewed_digest":reviewed_digest,"snapshot_digest":digest,
-                "grants":declaration["grants"].as_array().cloned().unwrap_or_default(), "executables":executables})
+                "grants":declaration["grants"].as_array().cloned().unwrap_or_default(), "executables":executables,"unjailed":unjailed})
                 .as_object().into_iter().flatten() {
                 if let Some(fields) = receipt.as_object_mut() {
                     fields.insert(key.clone(), value.clone());
@@ -1556,6 +1637,29 @@ impl InstallHost<'_> {
     }
 }
 
+fn review_unjailed_programs(declaration: &Value, explicit: bool) -> io::Result<Vec<Value>> {
+    if declaration
+        .get("unjailed")
+        .and_then(Value::as_array)
+        .is_some_and(|rows| !rows.is_empty())
+        && !explicit
+    {
+        return Err(bad(
+            "Review unjailed programs with an explicit extension install.",
+        ));
+    }
+    let rows = approval::review_unjailed(declaration)?;
+    if !rows.is_empty() {
+        use std::io::Write as _;
+        writeln!(
+            io::stderr(),
+            "Approved unjailed host executables: {}",
+            json!(rows)
+        )?;
+    }
+    Ok(rows)
+}
+
 fn receipt_identity(receipt: &Value) -> Value {
     json!({"path":receipt["path"],"runtime_id":receipt["runtime_id"],
         "runtime_version":receipt["runtime_version"],"runtime_digest":receipt["runtime_digest"]})
@@ -1596,6 +1700,44 @@ fn installed_message(
 #[cfg(test)]
 mod replace_tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn remove_refuses_two_package_kinds_in_one_scope() {
+        let (_, directory) = crate::host::runtime::scratch::create("vis-remove-package-").unwrap();
+        let directory = Scratch(directory);
+        let base = native::base(&directory.0, vis_guest::native::Target::host().unwrap());
+        let native = base.join("sample");
+        let runtime = directory.0.join(".runtimes/example/sample");
+        fs::create_dir_all(&native).unwrap();
+        fs::create_dir_all(runtime.join("2.0.0")).unwrap();
+        write(
+            &runtime.join("2.0.0/receipt.json"),
+            &json!({"name":"sample","version":"2.0.0"}),
+        )
+        .unwrap();
+        symlink("1.0.0", native.join("current")).unwrap();
+        symlink("2.0.0", runtime.join("current")).unwrap();
+        let listed =
+            package_list([("global", directory.0.clone())].into_iter(), "example").unwrap();
+        assert!(listed.contains("sample  1.0.0  native"));
+        assert!(listed.contains("sample  2.0.0  example"));
+        let catalog = directory.0.join("approvals");
+        let error = remove_package(&directory.0, &catalog, "example", "sample").unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("sample@1.0.0 (native) and sample@2.0.0 (example)")
+        );
+        assert_eq!(
+            pointer(&native, "current").unwrap().as_deref(),
+            Some("1.0.0")
+        );
+        assert_eq!(
+            pointer(&runtime, "current").unwrap().as_deref(),
+            Some("2.0.0")
+        );
+    }
 
     #[test]
     fn a_new_pin_replaces_a_package_that_a_person_installed() {

@@ -12,9 +12,14 @@ pub(super) fn confirm(review: &Review, insecure: bool) -> io::Result<()> {
 pub(super) fn summary(mut out: impl Write, review: &Review, insecure: bool) -> io::Result<()> {
     let archive = &review.archive;
     let transport = if insecure { " (insecure HTTP)" } else { "" };
+    let digest_kind = if archive.size == 0 {
+        "Local package"
+    } else {
+        "Archive"
+    };
     writeln!(
         out,
-        "Source: {:?}{transport}\nRelease: {:?}\nExtension: {}@{}\nTarget: {}\nArchive bytes: {}\nArchive SHA-256: {}\nTree SHA-256: {}\nFilesystem grants: {}\nHost executables: {}\nEnvironment names: {}",
+        "Source: {:?}{transport}\nRelease: {:?}\nExtension: {}@{}\nTarget: {}\n{digest_kind} bytes: {}\n{digest_kind} SHA-256: {}\nTree SHA-256: {}\nFilesystem grants: {}\nHost executables: {}\nUnjailed host executables: {}\nEnvironment names: {}",
         archive.source,
         archive.release.as_deref().unwrap_or("not tagged"),
         review.name,
@@ -25,6 +30,7 @@ pub(super) fn summary(mut out: impl Write, review: &Review, insecure: bool) -> i
         review.tree_sha256,
         serde_json::to_string(&review.grants)?,
         serde_json::to_string(&review.executables)?,
+        serde_json::to_string(&review.unjailed)?,
         serde_json::to_string(&review.env)?
     )
 }

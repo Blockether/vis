@@ -72,6 +72,7 @@ fn snapshot(
     }
     let policy = grants::policy(grants::rows(&declaration)?, session_root, user, home)?;
     let programs = approval::verify_executables(&declaration, &receipt)?;
+    let unjailed = approval::unjailed_receipt(&declaration, &receipt)?;
     let native_entry = Some(native::entry(&frozen, &implementation)?);
     Ok(Snapshot {
         id,
@@ -96,6 +97,7 @@ fn snapshot(
         )?),
         vis_home: Some(home.to_owned()),
         programs,
+        unjailed,
     })
 }
 

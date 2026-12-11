@@ -64,6 +64,7 @@ struct Snapshot {
     vis_home: Option<PathBuf>,
     /// The programs that the review of an installed package approved.
     programs: BTreeMap<String, PathBuf>,
+    unjailed: BTreeMap<String, approval::UnjailedProgram>,
 }
 
 impl Snapshot {
@@ -575,6 +576,7 @@ fn select_runtime(
             }
             let declaration = document(&frozen.join("vis-extension.json"), 128 * 1024)?;
             let programs = approval::verify_executables(&declaration, &receipt)?;
+            let unjailed = approval::unjailed_receipt(&declaration, &receipt)?;
             let grants = grants::rows(&declaration)?;
             if receipt["grants"]
                 .as_array()
@@ -616,6 +618,7 @@ fn select_runtime(
                 )?),
                 vis_home: Some(home.to_owned()),
                 programs,
+                unjailed,
             })
         })();
         match loaded {
@@ -1281,6 +1284,7 @@ fn prepare(
         state_directory,
         vis_home,
         programs,
+        unjailed,
         ..
     } = snapshot;
     let discovered = source_dir.is_some();
@@ -1306,6 +1310,7 @@ fn prepare(
         sources,
     );
     let relay_root = session_root.clone();
+    let host_exec_cwd = session_root.clone().unwrap_or_else(|| run.clone());
     let scope = vis_tools::native::Scope {
         session: host.session.clone(),
         namespace: namespace.clone(),
@@ -1367,6 +1372,7 @@ fn prepare(
         .with_settings(settings)
         .with_scratch(run.clone(), scratch)
         .with_host_env(env)
+        .with_host_exec(unjailed, user.clone(), host_exec_cwd)
         .with_nested(nested)
         .with_provider(provider.clone());
     let bind = Bind {

@@ -167,3 +167,101 @@ fn local_http_resolves_relative_archive_and_redacts_query() {
     assert_eq!(review.archive.source, url);
     worker.join().unwrap();
 }
+
+#[test]
+fn detects_native_release_links_and_local_declarations() {
+    for link in [
+        "github:owner/project@v1.0.0",
+        "gitlab:group/project",
+        "s3://packages/a/index.json",
+        "https://example.test/x/vis-extension-release.json?token=redacted",
+        "http://127.0.0.1/vis-extension-release.json",
+        "./vis-extension-release.json",
+        "file:///tmp/vis-extension-release.json",
+    ] {
+        assert!(
+            matches!(candidate(link, None), Some(Candidate::Release)),
+            "{link}"
+        );
+    }
+    let stage = Stage::new(&std::env::temp_dir()).unwrap();
+    let source = stage.0.join("tree");
+    fs::create_dir(&source).unwrap();
+    let declaration = source.join(DECLARATION);
+    fs::write(
+        &declaration,
+        r#"{"implementations":{"example":"extension.py"}}"#,
+    )
+    .unwrap();
+    assert!(candidate(declaration.to_str().unwrap(), None).is_none());
+    fs::write(&declaration, r#"{"implementations":{"native":{}}}"#).unwrap();
+    let file_url = url::Url::from_file_path(&declaration).unwrap();
+    for link in [
+        source.to_str().unwrap(),
+        declaration.to_str().unwrap(),
+        file_url.as_str(),
+    ] {
+        assert!(
+            matches!(candidate(link, None), Some(Candidate::Directory(path)) if path == source)
+        );
+    }
+    assert!(candidate("https://github.com/owner/project", None).is_none());
+}
+
+#[test]
+fn native_archive_detection_checks_its_declaration() {
+    let target = Target::host().unwrap();
+    let stage = Stage::new(&std::env::temp_dir()).unwrap();
+    let zip = archive("");
+    let digest = package_fetch::hex(ring::digest::digest(&ring::digest::SHA256, &zip).as_ref());
+    let path = stage.0.join("greet.zip");
+    fs::write(&path, zip).unwrap();
+    let probe = stage.0.join("probe");
+    fs::create_dir(&probe).unwrap();
+    assert!(matches!(
+        candidate(path.to_str().unwrap(), None),
+        Some(Candidate::Archive)
+    ));
+    let review = prepare_candidate(
+        path.to_str().unwrap(),
+        Options {
+            hash: Some(&digest),
+            allow_http: false,
+        },
+        &probe,
+        target,
+        false,
+    )
+    .unwrap()
+    .unwrap()
+    .0;
+    assert_eq!(review.name, "greet");
+    let probe = stage.0.join("runtime-probe");
+    fs::create_dir(&probe).unwrap();
+    fs::write(
+        &path,
+        write::zip(
+            &[Entry {
+                name: DECLARATION,
+                executable: false,
+                data: br#"{"implementations":{"example":"extension.py"}}"#,
+            }],
+            false,
+        ),
+    )
+    .unwrap();
+    assert!(
+        prepare_candidate(
+            path.to_str().unwrap(),
+            Options {
+                hash: None,
+                allow_http: false
+            },
+            &probe,
+            target,
+            false
+        )
+        .unwrap()
+        .is_none()
+    );
+}
