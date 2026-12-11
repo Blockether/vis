@@ -32,6 +32,7 @@ pub(crate) mod folds;
 ))]
 pub(crate) mod guest_files;
 mod image_replay;
+mod maintenance;
 pub(crate) mod restart;
 mod snapshots;
 mod tool_output;
@@ -172,29 +173,34 @@ impl NativeStore {
         let worker = thread::Builder::new()
             .name("vis-store".into())
             .spawn(move || {
-                #[cfg(any(unix, windows))]
                 let persistent = !matches!(backend, backend::Backend::SqliteMemory);
-                let mut worker = match backend.open() {
-                    Ok(db) => Worker {
-                        db,
-                        creates: BTreeMap::new(),
-                        replay_history: BTreeMap::new(),
-                        views: ViewStore::new(&home),
-                        home,
-                        council_publications: BTreeMap::new(),
-                        #[cfg(any(
-                            all(
-                                any(target_os = "macos", target_os = "linux"),
-                                any(target_arch = "aarch64", target_arch = "x86_64")
-                            ),
-                            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-                        ))]
-                        guest_attachments: Vec::new(),
-                    },
+                let startup = tokio::runtime::Builder::new_current_thread()
+                    .enable_time()
+                    .build()
+                    .map_err(db::Error::from)
+                    .and_then(|clock| backend.open().map(|db| (clock, db)));
+                let (clock, db) = match startup {
+                    Ok(pair) => pair,
                     Err(error) => {
                         let _ = opened.send(Err(error.to_string()));
                         return;
                     }
+                };
+                let mut worker = Worker {
+                    db,
+                    creates: BTreeMap::new(),
+                    replay_history: BTreeMap::new(),
+                    views: ViewStore::new(&home),
+                    home,
+                    council_publications: BTreeMap::new(),
+                    #[cfg(any(
+                        all(
+                            any(target_os = "macos", target_os = "linux"),
+                            any(target_arch = "aarch64", target_arch = "x86_64")
+                        ),
+                        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+                    ))]
+                    guest_attachments: Vec::new(),
                 };
                 #[cfg(any(unix, windows))]
                 if persistent
@@ -208,9 +214,7 @@ impl NativeStore {
                 if opened.send(Ok(())).is_err() {
                     return;
                 }
-                while let Some((work, reply)) = inbox.blocking_recv() {
-                    let _ = reply.send(work(&mut worker));
-                }
+                maintenance::run(&clock, &mut inbox, &mut worker, persistent);
                 worker.db.close();
             })?;
         Ok((Self { jobs }, ready, worker))

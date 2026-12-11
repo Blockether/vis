@@ -7,7 +7,7 @@ use base64::{
     Engine as _, alphabet,
     engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig, general_purpose::STANDARD},
 };
-use rusqlite::{Connection, Row, params};
+use rusqlite::{Connection, Row, named_params, params};
 use std::collections::BTreeMap;
 
 const MAX_BYTES: usize = 64 * 1024 * 1024;
@@ -132,7 +132,9 @@ fn insert(
         || input.size.unwrap_or_default(),
         |bytes| bytes.len() as i64,
     );
-    let pending = bytes.as_ref().is_some_and(|v| v.len() >= 1024);
+    let pending = bytes
+        .as_ref()
+        .is_some_and(|v| v.len() >= vis_codec::attachment::MIN_BYTES);
     let supplied_id = target
         .iteration
         .or(target.queued)
@@ -183,6 +185,98 @@ fn insert(
         version,
         position: target.position,
     }))
+}
+
+/// Keep one pack in flight per file pool. The worker does the SQLite calls, but
+/// a large attachment must not keep it from accepting new store jobs.
+#[derive(Default)]
+pub(crate) struct Compaction {
+    packing: Option<std::thread::JoinHandle<Compacted>>,
+    ready: Option<Compacted>,
+}
+
+const PACKABLE_BYTES: &str =
+    "CASE WHEN storage_codec='raw' AND length(bytes)<=:limit THEN bytes END";
+
+struct Compacted {
+    id: String,
+    raw: Option<Vec<u8>>,
+    packed: Option<Vec<u8>>,
+}
+
+impl std::fmt::Debug for Compaction {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_struct("Compaction")
+            .field("packing", &self.packing.is_some())
+            .field("ready", &self.ready.is_some())
+            .finish()
+    }
+}
+
+impl Compaction {
+    pub(crate) fn step(&mut self, db: &Connection) -> Result<bool> {
+        if let Some(packing) = &self.packing {
+            if !packing.is_finished() {
+                return Ok(true);
+            }
+            self.ready = self.packing.take().and_then(|task| task.join().ok());
+            if self.ready.is_none() {
+                return Err(crate::Error::Invalid("Attachment compaction stopped."));
+            }
+        }
+        if let Some(ready) = &self.ready {
+            ready.write(db)?;
+            self.ready = None;
+            return Ok(true);
+        }
+        let pending = one(
+            db,
+            &format!(
+                "SELECT id,{PACKABLE_BYTES} FROM session_attachment
+                      WHERE compaction_pending=1 ORDER BY id LIMIT 1"
+            ),
+            named_params! {":limit": MAX_BYTES},
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<Vec<u8>>>(1)?)),
+        )?;
+        let Some((id, raw)) = pending else {
+            return Ok(false);
+        };
+        self.packing = Some(
+            std::thread::Builder::new()
+                .name("vis-attachment-pack".into())
+                .spawn(move || {
+                    use vis_codec::attachment;
+                    let packed = raw
+                        .as_deref()
+                        .map(attachment::pack)
+                        .filter(|p| p.codec == attachment::ZSTD)
+                        .map(|p| p.bytes.into_owned());
+                    Compacted { id, raw, packed }
+                })?,
+        );
+        Ok(true)
+    }
+}
+
+impl Compacted {
+    fn write(&self, db: &Connection) -> Result<()> {
+        // The row may have been deleted or replaced while its bytes were packed.
+        // Check the bytes we read, and commit the flag and codec in one statement.
+        if let Some(packed) = &self.packed {
+            db.execute("UPDATE session_attachment SET compaction_pending=0, storage_codec='zstd', bytes=?3
+                        WHERE id=?1 AND compaction_pending=1 AND storage_codec='raw' AND bytes IS ?2",
+                       params![self.id, self.raw, packed])?;
+        } else {
+            db.execute(
+                &format!(
+                    "UPDATE session_attachment SET compaction_pending=0
+                WHERE id=:id AND compaction_pending=1 AND ({PACKABLE_BYTES}) IS :raw"
+                ),
+                named_params! {":id": self.id, ":raw": self.raw, ":limit": MAX_BYTES},
+            )?;
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn insert_batch(

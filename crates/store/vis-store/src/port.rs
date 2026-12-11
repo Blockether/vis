@@ -424,6 +424,11 @@ pub trait Store:
     + std::fmt::Debug
     + Send
 {
+    /// Run a bounded idle batch. True keeps the faster idle cadence.
+    fn maintain_storage(&self, _checkpoint: bool) -> Result<bool> {
+        Ok(false)
+    }
+
     /// On idle, sweep one batch of request health and expired prompt-cache data.
     /// Return true if more batches may be ready.
     fn maintain_request_data(&self) -> Result<bool> {

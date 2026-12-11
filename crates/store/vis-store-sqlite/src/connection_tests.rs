@@ -849,3 +849,293 @@ fn legacy_json_compaction_is_bounded_and_resumes_after_reopen() {
         })
         .unwrap();
 }
+
+#[test]
+fn new_stores_omit_redundant_indexes_and_fts_prefixes() {
+    let store = SqliteStore::memory().unwrap();
+    store
+        .read(|db| {
+            let count: i64 = db.query_row(
+                "SELECT count(*) FROM sqlite_schema WHERE name IN (
+                'idx_session_turn_iteration_session_turn_state', 'idx_attachment_iteration',
+                'idx_session_soul_project', 'idx_session_state_soul',
+                'idx_session_turn_soul_state', 'idx_session_turn_state_soul',
+                'idx_extension_aggregate_ext_kind', 'idx_extension_aggregate_ext_key'
+            ) OR (name IN ('transcript_request_fts', 'transcript_reply_fts')
+                  AND sql LIKE '%prefix%')",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(count, 0);
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn attachment_maintenance_preserves_bytes_and_drains_one_row() {
+    use vis_store::AttachmentStore as _;
+    let temp = Temp::new();
+    let store = SqliteStore::open(&temp.0).unwrap();
+    let session = store
+        .session_create(&vis_store::NewSession {
+            root: "/work".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let turn = store
+        .turn_create(&vis_store::NewTurn {
+            session_id: session,
+            ..Default::default()
+        })
+        .unwrap();
+    let original = vec![b'x'; 4096];
+    let mut bits = 1u32;
+    let noise = (0..4096)
+        .map(|_| {
+            bits ^= bits << 13;
+            bits ^= bits >> 17;
+            bits ^= bits << 5;
+            bits as u8
+        })
+        .collect::<Vec<_>>();
+    store
+        .write(|db| {
+            for (id, original) in [("a", original.as_slice()), ("b", noise.as_slice())] {
+                db.execute(
+                    "INSERT INTO session_attachment(id,session_turn_soul_id,position,kind,
+                media_type,compaction_pending,created_at,bytes,size_bytes)
+                VALUES (?1,?2,0,'doc','text/plain',1,0,?3,length(?3))",
+                    rusqlite::params![id, turn, original],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    drain_attachment(&store, 1);
+    assert_eq!(store.attachment_bytes("a").unwrap(), Some(original));
+    store
+        .read(|db| {
+            let packed: (String, i64, i64) = db.query_row(
+            "SELECT storage_codec,length(bytes),size_bytes FROM session_attachment WHERE id='a'",
+            [], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+            assert_eq!(packed.0, "zstd");
+            assert!(packed.1 * 100 <= packed.2 * 90);
+            assert_eq!(packed.2, 4096);
+            assert_eq!(
+                db.query_row(
+                    "SELECT sum(compaction_pending) FROM session_attachment",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )?,
+                1
+            );
+            Ok(())
+        })
+        .unwrap();
+    drain_attachment(&store, 0);
+    assert_eq!(store.attachment_bytes("b").unwrap(), Some(noise));
+    store
+        .read(|db| {
+            assert_eq!(
+                db.query_row(
+                    "SELECT sum(compaction_pending) FROM session_attachment",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )?,
+                0
+            );
+            Ok(())
+        })
+        .unwrap();
+}
+
+fn drain_attachment(store: &SqliteStore, remaining: i64) {
+    let start = std::time::Instant::now();
+    loop {
+        let pending = store
+            .read(|db| {
+                Ok(db.query_row(
+                    "SELECT sum(compaction_pending) FROM session_attachment",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )?)
+            })
+            .unwrap();
+        if pending == remaining {
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(store.maintain_storage(false).unwrap());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn file_maintenance_vacuums_a_bounded_batch_and_truncates_wal() {
+    let temp = Temp::new();
+    let store = SqliteStore::open(&temp.0).unwrap();
+    store
+        .write(|db| {
+            db.execute_batch(
+                "CREATE TABLE spare (bytes BLOB); INSERT INTO spare VALUES (zeroblob(2097152));
+                          DELETE FROM spare;",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let free = || {
+        store
+            .read(|db| Ok(db.pragma_query_value(None, "freelist_count", |r| r.get::<_, i64>(0))?))
+            .unwrap()
+    };
+    let before = free();
+    assert!(store.maintain_storage(true).unwrap());
+    let reclaimed = before - free();
+    assert!(reclaimed > 0 && reclaimed < before);
+    assert_eq!(fs::metadata(temp.0.join("store.db-wal")).unwrap().len(), 0);
+}
+
+#[test]
+fn legacy_fts_stays_searchable_during_resumable_backfill() {
+    let temp = Temp::new();
+    let file = temp.0.join("store.db");
+    let old = schema()
+        .unwrap()
+        .replace("tokenize='unicode61'", "tokenize='unicode61', prefix='2 3'");
+    let db = configure(Connection::open(&file).unwrap()).unwrap();
+    db.execute_batch(&old).unwrap();
+    db.execute_batch(
+        "CREATE INDEX idx_session_turn_iteration_session_turn_state
+                      ON session_turn_iteration(session_turn_state_id, position);",
+    )
+    .unwrap();
+    db.execute(GENERATION_WRITE, (GENERATION, now_ms()))
+        .unwrap();
+    drop(db);
+    let mut store = SqliteStore::open(&temp.0).unwrap();
+    let session = store
+        .session_create(&vis_store::NewSession {
+            root: "/work".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let turn = store
+        .turn_create(&vis_store::NewTurn {
+            session_id: session,
+            user_request: Some("migrationapple".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let reply = |s: &str| vis_store::NewIteration {
+        turn_id: turn.clone(),
+        assistant_prose: Some(s.into()),
+        ..Default::default()
+    };
+    use vis_store::IterationStore as _;
+    let id = store.iteration_append(&reply("migrationpear")).unwrap();
+    assert!(matches_fts(
+        &store,
+        "transcript_request_fts",
+        "migrationapple"
+    ));
+    assert!(matches_fts(&store, "transcript_reply_fts", "migrationpear"));
+    store
+        .read(|db| {
+            assert_eq!(
+                db.query_row(
+                    "SELECT count(*) FROM sqlite_schema WHERE name LIKE '%_rebuild'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )?,
+                0,
+                "opening must not rebuild"
+            );
+            Ok(())
+        })
+        .unwrap();
+    for _ in 0..2 {
+        assert!(store.maintain_storage(false).unwrap());
+    }
+    store
+        .write(|db| {
+            db.execute(
+                "UPDATE session_turn_soul SET user_request='migrationkiwi' WHERE id=?1",
+                [&turn],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    for _ in 0..3 {
+        assert!(store.maintain_storage(false).unwrap());
+    }
+    assert!(matches_fts(
+        &store,
+        "transcript_request_fts",
+        "migrationkiwi"
+    ));
+    store.close();
+    let store = SqliteStore::open(&temp.0).unwrap();
+    store
+        .write(|db| {
+            db.execute(
+                "UPDATE session_turn_iteration SET llm_assistant_prose='migrationplum' WHERE id=?1",
+                [&id],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    store.iteration_append(&reply("migrationorange")).unwrap();
+    for _ in 0..30 {
+        if !store.maintain_storage(false).unwrap() {
+            break;
+        }
+    }
+    assert!(!matches_fts(
+        &store,
+        "transcript_request_fts",
+        "migrationapple"
+    ));
+    assert!(matches_fts(
+        &store,
+        "transcript_request_fts",
+        "migrationkiwi"
+    ));
+    assert!(!matches_fts(
+        &store,
+        "transcript_reply_fts",
+        "migrationpear"
+    ));
+    assert!(matches_fts(&store, "transcript_reply_fts", "migrationplum"));
+    assert!(matches_fts(
+        &store,
+        "transcript_reply_fts",
+        "migrationorange"
+    ));
+    store
+        .read(|db| {
+            assert_eq!(
+                db.query_row(
+                    "SELECT count(*) FROM sqlite_schema WHERE name IN
+                    ('transcript_request_fts', 'transcript_reply_fts') AND sql LIKE '%prefix%'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )?,
+                0
+            );
+            Ok(())
+        })
+        .unwrap();
+}
+
+fn matches_fts(store: &SqliteStore, table: &str, term: &str) -> bool {
+    store
+        .read(|db| {
+            Ok(db.query_row(
+                &format!("SELECT count(*) FROM {table} WHERE {table} MATCH ?1"),
+                [term],
+                |r| r.get::<_, i64>(0),
+            )? != 0)
+        })
+        .unwrap()
+}

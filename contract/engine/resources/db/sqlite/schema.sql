@@ -255,10 +255,6 @@ CREATE INDEX idx_session_soul_owner ON session_soul(owner_id);
 CREATE INDEX idx_session_soul_created
   ON session_soul(created_at DESC);
 
--- Members of a project in tab order.
-CREATE INDEX idx_session_soul_project ON session_soul(project_id, project_position)
-  WHERE project_id IS NOT NULL;
-
 -- One slot per (project, position), forever — position integrity is structural,
 -- not application convention. The reorder fn parks members in negative
 -- temp slots first so a row-by-row renumber never transiently collides.
@@ -347,9 +343,6 @@ CREATE UNIQUE INDEX uq_session_state_root
 CREATE INDEX idx_session_state_prompt_cache_expiry
   ON session_state(prompt_cache_expires_at) WHERE prompt_cache_state IS NOT NULL;
 
-CREATE INDEX idx_session_state_soul
-  ON session_state(session_soul_id, version);
-
 CREATE INDEX idx_session_state_parent
   ON session_state(parent_state_id);
 
@@ -377,9 +370,6 @@ CREATE TABLE session_turn_soul (
       OR (request_kind = 'user' AND council_entry_id IS NULL)),
   UNIQUE (session_state_id, position)
 );
-
-CREATE INDEX idx_session_turn_soul_state
-  ON session_turn_soul(session_state_id, position);
 
 -- =============================================================================
 -- session_turn_council_entry — the later Council entries of one Council turn.
@@ -478,9 +468,6 @@ CREATE TABLE session_turn_state (
 
   UNIQUE (session_turn_soul_id, version)
 );
-
-CREATE INDEX idx_session_turn_state_soul
-  ON session_turn_state(session_turn_soul_id, version);
 
 CREATE INDEX idx_session_turn_state_forked_from
   ON session_turn_state(forked_from_session_turn_state_id);
@@ -593,9 +580,6 @@ CREATE TABLE session_turn_iteration (
 
   UNIQUE (session_turn_state_id, position)
 );
-
-CREATE INDEX idx_session_turn_iteration_session_turn_state
-  ON session_turn_iteration(session_turn_state_id, position);
 
 CREATE INDEX idx_session_turn_iteration_session_turn_state_created
   ON session_turn_iteration(session_turn_state_id, created_at);
@@ -934,12 +918,6 @@ CREATE TABLE extension_aggregate (
   UNIQUE (extension_id, aggregate_key, kind, scope_key)
 );
 
-CREATE INDEX idx_extension_aggregate_ext_kind
-  ON extension_aggregate(extension_id, kind);
-
-CREATE INDEX idx_extension_aggregate_ext_key
-  ON extension_aggregate(extension_id, aggregate_key);
-
 CREATE INDEX idx_extension_aggregate_ext_kind_updated
   ON extension_aggregate(extension_id, kind, updated_at);
 
@@ -1063,9 +1041,8 @@ CREATE TABLE session_attachment (
 
   -- COMPACTION_PENDING: 1 while the stored payload waits for its lossless
   -- compaction. A step stores the bytes as they arrived, so that the next model
-  -- request does not wait for the optimiser. The attachment compactor clears it
-  -- when it takes the row, then writes the smaller payload. A row that a stopped
-  -- process left at 1 is compacted after the next start.
+  -- request does not wait. The idle worker clears the flag and writes the
+  -- smaller payload, if any, in the same transaction.
   compaction_pending        INTEGER NOT NULL DEFAULT 0 CHECK (compaction_pending IN (0, 1)),
 
   -- STORAGE_CODEC: how `bytes` holds the payload. 'raw' is the payload itself;
@@ -1097,10 +1074,6 @@ CREATE TABLE session_attachment (
 CREATE INDEX idx_attachment_soul
   ON session_attachment(session_turn_soul_id, position);
 
--- Per-iteration roll-up (tool artifacts), ordered by (call, position).
-CREATE INDEX idx_attachment_iteration
-  ON session_attachment(session_turn_iteration_id, tool_call_id, position);
-
 -- Version chain per named artifact: the writer's `max(version)` probe and the
 -- gallery's "previous versions" read are the same indexed walk.
 CREATE INDEX idx_attachment_version
@@ -1120,8 +1093,7 @@ CREATE INDEX idx_attachment_compaction_pending
 -- session_attachment_audio
 --
 -- What a player shows of a stored recording before it reads one byte of it:
--- its length and the loudness bars of its waveform. The attachment compactor
--- writes the row when it makes the recording small.
+-- its length and the loudness bars of its waveform.
 -- =============================================================================
 CREATE TABLE session_attachment_audio (
   attachment_id             TEXT PRIMARY KEY NOT NULL
@@ -1179,10 +1151,7 @@ CREATE VIRTUAL TABLE transcript_request_fts USING fts5(
   user_request,
   content='transcript_request_text',
   content_rowid='rowid',
-  tokenize='unicode61',
-  -- 2- and 3-char PREFIX indexes: mid-typing queries (`di`, `dia`) resolve from
-  -- a real index instead of expanding a huge doclist scan.
-  prefix='2 3'
+  tokenize='unicode61'
 );
 
 CREATE TRIGGER trg_transcript_request_fts_ai
@@ -1226,8 +1195,7 @@ CREATE VIRTUAL TABLE transcript_reply_fts USING fts5(
   llm_thinking,
   content='transcript_reply_text',
   content_rowid='rowid',
-  tokenize='unicode61',
-  prefix='2 3'
+  tokenize='unicode61'
 );
 
 CREATE TRIGGER trg_transcript_reply_fts_ai

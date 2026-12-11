@@ -92,6 +92,7 @@ struct Pool {
     identity: Option<Identity>,
     path: Option<PathBuf>,
     writer: Mutex<Connection>,
+    compaction: Mutex<crate::attachments::Compaction>,
     readers: Vec<Mutex<Connection>>,
 }
 
@@ -130,6 +131,7 @@ impl SqliteStore {
             identity: Some(Identity::read(&file)?),
             path: Some(file.clone()),
             writer: Mutex::new(writer),
+            compaction: Mutex::default(),
             readers,
         });
         pools.insert(file, Arc::downgrade(&pool));
@@ -145,6 +147,7 @@ impl SqliteStore {
             identity: None,
             path: None,
             writer: Mutex::new(writer),
+            compaction: Mutex::default(),
             readers: Vec::new(),
         }))))
     }
@@ -250,16 +253,7 @@ impl SqliteStore {
         &self,
         f: impl FnOnce(&Connection) -> Result<T>,
     ) -> vis_store::Result<Option<T>> {
-        let Ok(mut conn) = self.pool()?.writer.try_lock() else {
-            return Ok(None);
-        };
-        conn.busy_timeout(Duration::ZERO).map_err(Error::from)?;
-        let result = transaction(&mut conn, f);
-        conn.busy_timeout(WRITE_BUSY_TIMEOUT).map_err(Error::from)?;
-        match result {
-            Err(ref error) if is_busy(error) => Ok(None),
-            other => Ok(Some(other?)),
-        }
+        with_idle_writer(self.pool()?, |conn| transaction(conn, f)).map_err(Into::into)
     }
 
     #[inline(never)]
@@ -285,6 +279,20 @@ impl SqliteStore {
 }
 
 impl vis_store::Store for SqliteStore {
+    fn maintain_storage(&self, checkpoint: bool) -> vis_store::Result<bool> {
+        let pool = self.pool()?;
+        if pool.path.is_none() {
+            return Ok(false);
+        }
+        Ok(with_idle_writer(pool, |conn| {
+            let Ok(mut compaction) = pool.compaction.try_lock() else {
+                return Ok(false);
+            };
+            crate::maintenance::step(conn, &mut compaction, checkpoint)
+        })?
+        .unwrap_or(true))
+    }
+
     fn maintain_request_data(&self) -> vis_store::Result<bool> {
         self.try_write_maintenance(crate::request_data::maintain)
             .map(|more| more.unwrap_or(true))
@@ -297,6 +305,22 @@ impl vis_store::Store for SqliteStore {
 
     fn maintain_json_payloads(&self) -> vis_store::Result<bool> {
         self.compact_json_payloads()
+    }
+}
+
+fn with_idle_writer<T>(
+    pool: &Pool,
+    f: impl FnOnce(&mut Connection) -> Result<T>,
+) -> Result<Option<T>> {
+    let Ok(mut conn) = pool.writer.try_lock() else {
+        return Ok(None);
+    };
+    conn.busy_timeout(Duration::ZERO)?;
+    let result = f(&mut conn);
+    conn.busy_timeout(WRITE_BUSY_TIMEOUT)?;
+    match result {
+        Err(ref error) if is_busy(error) => Ok(None),
+        other => Ok(Some(other?)),
     }
 }
 
