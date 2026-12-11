@@ -1,6 +1,8 @@
 //! Automatic session titles: the native host part. The rules are in
 //! `vis_engine::title`.
 
+use std::rc::Rc;
+
 use super::NativeTurns;
 
 impl NativeTurns {
@@ -17,10 +19,15 @@ impl NativeTurns {
         let Some(gw) = self.gateway().filter(|_| succeeded) else {
             return;
         };
-        let work =
-            self.0
-                .titling
-                .after_turn(gw, self.0.factories.titler(), sid.to_owned(), request);
+        // The title call is masked with the secrets of the session, as a turn is.
+        let titler = self.0.factories.titler().map(|mut titler| {
+            titler.provider = super::guard::guarded(titler.provider, Rc::downgrade(&gw), sid);
+            titler
+        });
+        let work = self
+            .0
+            .titling
+            .after_turn(gw, titler, sid.to_owned(), request);
         self.0.tasks.borrow_mut().spawn_local(work);
     }
 }

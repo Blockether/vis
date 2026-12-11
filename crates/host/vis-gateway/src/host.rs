@@ -180,6 +180,7 @@ pub(crate) async fn join(
         callbacks: callbacks.clone(),
         provider: Rc::new(providers.driver),
         routes: providers.routes.clone(),
+        gateway: std::cell::RefCell::default(),
         #[cfg(any(
             all(
                 any(target_os = "macos", target_os = "linux"),
@@ -285,6 +286,8 @@ struct NativeExecution {
     callbacks: Rc<crate::push::NativeCallbacks>,
     provider: Rc<vis_model::ModelDriver>,
     routes: Rc<dyn ProviderRoutes>,
+    /// Set by `attach`; masks the secrets in MCP sampling requests.
+    gateway: std::cell::RefCell<std::rc::Weak<vis_core::Gateway>>,
     #[cfg(any(
         all(
             any(target_os = "macos", target_os = "linux"),
@@ -349,6 +352,7 @@ async fn turn_limits(
 impl Factories for NativeExecution {
     fn attach(&self, gateway: &Rc<vis_core::Gateway>) {
         self.callbacks.attach(gateway);
+        self.gateway.replace(Rc::downgrade(gateway));
         #[cfg(any(
             all(
                 any(target_os = "macos", target_os = "linux"),
@@ -450,7 +454,12 @@ impl Factories for NativeExecution {
                 // A sampling request of an MCP server gets its answer from the
                 // model of this turn.
                 let sampling = Rc::new(mcp::SamplingModel {
-                    provider: provider.clone(),
+                    // Masked with the secrets of the session, as the turn is.
+                    provider: crate::turns::guard::guarded(
+                        provider.clone(),
+                        self.gateway.borrow().clone(),
+                        &facts.session.id,
+                    ),
                     route: route.clone(),
                     // Its own run keeps the provider state of the turn.
                     run: vis_engine::driver::Run {

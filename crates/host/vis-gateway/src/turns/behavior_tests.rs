@@ -1312,3 +1312,49 @@ fn a_secret_of_a_request_is_a_marker_for_the_store_and_the_model() {
         h.stop().await;
     });
 }
+
+/// A value stored after it reached the transcript is masked in later provider calls.
+#[test]
+fn a_secret_stored_later_is_masked_in_the_history_sent_to_the_model() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        script.reply("one");
+        script.reply("two");
+        let h = Harness::start(
+            &home,
+            "secrets-later",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            "{}",
+        )
+        .await;
+        let sid = h.session(None).await;
+        let value = format!("plain{}words", "-house-");
+        for request in [format!("my code word is {value}"), "next".to_owned()] {
+            let turn = h.submit(&sid, json!({ "request": request })).await;
+            let tid = turn["turn_id"].as_str().expect("a turn id").to_owned();
+            h.until(async || status(&h, &sid, &tid).await == "completed")
+                .await;
+            if request != "next" {
+                let (code, _) = h
+                    .call(
+                        "PUT",
+                        &format!("/v1/sessions/{sid}/secrets/CODE_WORD"),
+                        json!({ "value": value }),
+                    )
+                    .await;
+                assert_eq!(code, 200);
+            }
+        }
+        let sent = {
+            let calls = script.calls.borrow();
+            format!("{:?}", calls.last().expect("a provider call").request)
+        };
+        assert!(sent.contains("[secret:CODE_WORD]"), "{sent}");
+        assert!(!sent.contains(&value), "{sent}");
+        h.stop().await;
+    });
+}

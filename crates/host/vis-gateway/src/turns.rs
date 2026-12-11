@@ -4,6 +4,7 @@ use vis_model::pricing as cost;
 #[cfg(test)]
 mod behavior_tests;
 mod delegation;
+pub(crate) mod guard;
 pub(crate) use delegation::project_agent_checkpoint;
 use delegation::{DelegationCheckpoint, StoredCheckpoint, delegation_history};
 #[cfg(feature = "turn-fixture")]
@@ -934,12 +935,19 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             {
                 Some(host_commands::execution())
             }
-            Some(turn) if !self.0.draining.get() => Some(
-                self.0
+            Some(turn) if !self.0.draining.get() => {
+                let mut execution = self
+                    .0
                     .factories
                     .build(facts, turn, self.warmer(sid))
-                    .await?,
-            ),
+                    .await?;
+                // Mask secrets in every request of the turn before it leaves.
+                if let Some(gw) = self.gateway() {
+                    execution.provider =
+                        guard::guarded(execution.provider, Rc::downgrade(&gw), sid);
+                }
+                Some(execution)
+            }
             _ => None,
         };
         if self.0.draining.get() {
