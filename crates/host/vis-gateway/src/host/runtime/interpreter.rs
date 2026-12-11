@@ -15,7 +15,7 @@ use vis_guest::native::{Package, PythonInterpreter, SystemInterpreter};
 use vis_guest::runtime::package::Interpreter;
 
 const PROBE: &str = "import sys,json;print(json.dumps({'version':list(sys.version_info[:3]),'prefix':sys.prefix,'base_prefix':sys.base_prefix,'executable':sys.executable,'gil':getattr(sys,'_is_gil_enabled',lambda:True)()}))";
-// A first Python start on a fresh Windows machine took 4 s in CI. Only a hung interpreter waits this long.
+// A first interpreter start on a fresh Windows machine took 4 s in CI. Only a hung interpreter waits this long.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 pub(super) const BB_TOKEN: &str = "bb";
 
