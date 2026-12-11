@@ -27,6 +27,12 @@ describe('rendered transcript hits', () => {
     expect(transcriptHitRanges(turn, { turnId: 'old', side: 'thinking', part: 'y', terms: ['needle'] }).map(String)).toEqual(['needle']);
   });
 
+  it('skips the name and stamp above a message', () => {
+    const turn = row(`<article data-search-side="reply"><div data-search-chrome><span>Vis</span><span>T7</span></div>
+      <p>Review 7: done</p></article>`);
+    expect(transcriptHitRanges(turn, { turnId: 't7', side: 'reply', terms: ['review', '7'] }).map(String)).toEqual(['Review', '7']);
+  });
+
   it('opens the nested part and returns the rendered match, but not a same-text sibling', async () => {
     const turn = row(`<article data-search-side="reply"><section data-search-parts="other"><p>needle</p></section>
       <details data-search-parts="target"><summary>Output</summary><p>needle</p></details></article>`);

@@ -9,7 +9,8 @@ export type TranscriptHit = {
 };
 
 const BLOCK = 'p,pre,li,td,th,h1,h2,h3,h4,h5,h6,div,section,article';
-const CHROME = '[hidden],[inert],[aria-hidden=true],.sr-only,button,summary,footer';
+// The name and stamp above a message are chrome too: `T7` is not the text of turn 7.
+const CHROME = '[hidden],[inert],[aria-hidden=true],.sr-only,button,summary,footer,[data-search-chrome]';
 const HIGHLIGHT = 'transcript-hit';
 
 function scopeFor(row: HTMLElement, part?: string): HTMLElement | null {

@@ -4,7 +4,6 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest';
 import { SessionFind } from '../components/SessionFind';
 import { useSessionFind } from '../lib/use-session-find';
-import { JUMP_MARGIN } from '../lib/transcript-outline';
 import type { SessionScreenHandle } from './SessionScreen';
 import { renderSessionScreen } from './session-screen-harness';
 
@@ -40,7 +39,8 @@ it.each([
     .then((found) => { landing = { found, scrollTop: viewport.scrollTop }; }); });
   await waitFor(() => expect(landing).toBeDefined());
   expect({ landing, calls: transcriptEarlier.mock.calls.length, row: viewport.querySelector('[data-turn-id=t0]')?.textContent }).toEqual({
-    landing: { found: true, scrollTop: 100 + 330 - 100 - JUMP_MARGIN }, calls: 1,
+    // Centred: the 20 px match sits in the middle of the 500 px viewport.
+    landing: { found: true, scrollTop: 100 + 330 - 100 - (500 - 20) / 2 }, calls: 1,
     row: expect.stringContaining('Reply number 0.'),
   });
   expect(transcriptEarlier).toHaveBeenCalledOnce();
@@ -107,4 +107,25 @@ it('finds text that has only streamed to the client', async () => {
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'unique' } });
   await screen.findByText('1 of 1');
   expect(reveal).toHaveBeenCalledWith({ turnId: 'stream', side: 'reply', part: 'live-answer', terms: ['unique'] });
+});
+
+it('finds a step that is still streaming, but leaves committed steps to the gateway', async () => {
+  const client = { transcriptSearch: vi.fn(async () => ({ hits: [], total: 0, next_offset: null })) };
+  const reveal = vi.fn(async () => true);
+  function Probe() {
+    const surface = useRef<HTMLElement>(null);
+    const find = useSessionFind({ client, sid: 'session', surface, isActive: true, reveal,
+      live: { id: 'stream', request: 'foo', answer: '', startedAt: 0, status: 'running', iterations: [
+        { id: 'stored', position: 1, assistant_prose: 'unique in the stored step' },
+        { position: 2, settled: true, assistant_prose: 'unique in the committed step' },
+        { position: 3, assistant_prose: 'unique while it streams' },
+      ] },
+    });
+    return <section ref={surface}><button onClick={find.open}>Open find</button><SessionFind find={find} /></section>;
+  }
+  render(<Probe />);
+  fireEvent.click(screen.getByText('Open find'));
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'unique' } });
+  await screen.findByText('1 of 1');
+  expect(reveal).toHaveBeenCalledWith({ turnId: 'stream', side: 'reply', terms: ['unique'] });
 });

@@ -1667,6 +1667,8 @@ export interface TranscriptIteration {
   thinking?: string;
   /** Some live data is unavailable until the stored step is ready. */
   partial?: boolean;
+  /** Set on a streamed step when the gateway committed it, and so can search it. */
+  settled?: boolean;
   assistant_prose?: string;
   presentation_content?: ContentBlock[];
   answer?: string;

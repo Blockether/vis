@@ -6090,7 +6090,9 @@ export function SessionScreen({
       // Ask for one page that reaches the turn. The byte cap of the gateway can send
       // fewer turns, so ask again until the turn is held or no page moves the window.
       for (let remaining = earlierRemaining; remaining > 0; ) {
-        const limit = Math.max(INITIAL_VISIBLE_TURNS, remaining - index);
+        // One page more than the turn: a target at the top edge of the held window
+        // would start the next earlier read under a reader who has just landed.
+        const limit = Math.max(INITIAL_VISIBLE_TURNS, remaining - Math.max(0, index - INITIAL_VISIBLE_TURNS));
         const page = await client.transcriptEarlier(sid, signal, limit);
         if (!page || signal?.aborted) break;
         older = page;
@@ -6118,21 +6120,25 @@ export function SessionScreen({
       })
       .finally(() => setLoadingEarlier(false));
   });
-  useImperativeHandle(ref, () => ({
-    clearHit() {
-      cancelSearchReveal();
-      paintTranscriptHit();
-    },
-    revealHit(hit) {
-      cancelSearchReveal();
-      paintTranscriptHit();
-      return new Promise<boolean>((done) => {
-        revealRef.current = { hit, done, stop: new AbortController() };
-        setRevealTarget(hit.turnId);
-        jumpToTurn(hit.turnId, hit.turnPosition ?? 0, 'reveal');
-      });
-    },
-  }));
+  const clearHit = () => {
+    cancelSearchReveal();
+    paintTranscriptHit();
+  };
+  // Find, a search result and the handle land the same way: on the text, centred.
+  // Without terms there is no text to find, so the turn itself is the landing.
+  const revealHit = (hit: TranscriptHit) => {
+    clearHit();
+    if (!hit.terms.some(Boolean)) {
+      jumpToTurn(hit.turnId, hit.turnPosition ?? 0);
+      return Promise.resolve(false);
+    }
+    return new Promise<boolean>((done) => {
+      revealRef.current = { hit, done, stop: new AbortController() };
+      setRevealTarget(hit.turnId);
+      jumpToTurn(hit.turnId, hit.turnPosition ?? 0, 'reveal');
+    });
+  };
+  useImperativeHandle(ref, () => ({ clearHit, revealHit }));
 
   function handleFeedKey(event: ReactKeyboardEvent<HTMLDivElement>) {
     const target = event.target;
@@ -6185,7 +6191,10 @@ export function SessionScreen({
     }
     // Mount every row from the target down at once. The ramp is for a session that
     // opens; a reader who asked for one turn waits for that turn, not for the ramp.
-    const need = index < 0 ? 0 : windowedTurns - index;
+    // A search hit lands mid-screen: mount a page above it too, or those rows mount
+    // under the reader just after the landing and move the text.
+    const above = revealRef.current?.hit.turnId === jumpTarget ? INITIAL_VISIBLE_TURNS : 0;
+    const need = index < 0 ? 0 : windowedTurns - Math.max(0, index - above);
     if (visibleTurnCount < need || hydratedTurnCount < need) {
       anchorPrepend();
       setVisibleTurnCount((count) => Math.max(count, need));
@@ -6211,21 +6220,26 @@ export function SessionScreen({
           if (signal.aborted || revealRef.current !== pending) return;
           revealRef.current = null;
           setRevealTarget(null);
-          if (!ranges.length) return pending.done(false);
+          if (!ranges.length && !row.isConnected) return pending.done(false);
           if (disclosureScrollFrameRef.current !== null) {
             window.cancelAnimationFrame(disclosureScrollFrameRef.current);
             disclosureScrollFrameRef.current = null;
           }
           followingRef.current = false;
           scrollAnchorRef.current = null;
-          seatScroller(viewport, viewport.scrollTop + ranges[0].getBoundingClientRect().top -
-            viewport.getBoundingClientRect().top - JUMP_MARGIN);
+          // The text sits in the middle, as browser find puts it. Text that is not
+          // there, such as a reply changed since it was indexed, leaves the turn on top.
+          const port = viewport.getBoundingClientRect().top;
+          const box = ranges[0]?.getBoundingClientRect();
+          seatScroller(viewport, viewport.scrollTop + (box
+            ? box.top - port - (viewport.clientHeight - box.height) / 2
+            : row.getBoundingClientRect().top - port - JUMP_MARGIN));
           correctedTopRef.current = -1;
           captureScrollAnchor();
           correctedTopRef.current = viewport.scrollTop;
           paintTranscriptHit(ranges);
           syncJump();
-          pending.done(true);
+          pending.done(ranges.length > 0);
         }, () => {
           if (revealRef.current === pending) cancelSearchReveal();
         });
@@ -6508,14 +6522,10 @@ export function SessionScreen({
   };
   // A session without turns has nothing to export.
   const canExport = turns.length > 0;
-  const revealSearchHit = async (hit: TranscriptSearchTarget) => {
-    jumpToTurn(hit.turnId, hit.turnPosition ?? 0);
-    // Jumping alone does not establish that the specific text is visible.
-    return false;
-  };
   const liveFindTurn = paintedRunningTurn ?? runningTurn;
-  const find = useSessionFind({ client, sid, surface: surfaceRef, isActive, live: liveFindTurn, reveal: revealSearchHit });
-  const revealSearchTarget = useEffectEvent((hit: TranscriptSearchTarget) => void revealSearchHit(hit));
+  const find = useSessionFind({ client, sid, surface: surfaceRef, isActive, live: liveFindTurn, reveal: revealHit,
+    clearReveal: clearHit });
+  const revealSearchTarget = useEffectEvent((hit: TranscriptSearchTarget) => void revealHit(hit));
   const shownSearchTarget = useRef<TranscriptSearchTarget | undefined>(undefined);
   useEffect(() => {
     if (!isActive || loading || !searchTarget || shownSearchTarget.current === searchTarget) return;
