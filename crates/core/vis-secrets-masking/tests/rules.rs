@@ -526,3 +526,50 @@ fn short_inputs_never_panic() {
         let _ = scan(s);
     }
 }
+
+#[test]
+fn s3_buckets() {
+    finds(
+        "https://acme-prod-logs.s3.amazonaws.com/a.png",
+        "acme-prod-logs",
+    );
+    finds(
+        "u = 'https://acme-data.s3.eu-west-1.amazonaws.com/x'",
+        "acme-data",
+    );
+    finds("aws s3 cp s3://acme-backups/2024/ .", "acme-backups");
+    finds(
+        "GET https://s3.us-east-2.amazonaws.com/acme-assets/k",
+        "acme-assets",
+    );
+    clean("aws s3 cp s3://my-bucket/key .");
+    clean("see s3://example-bucket and https://example.s3.amazonaws.com/");
+}
+
+#[test]
+fn basic_credentials() {
+    // base64 of `deploy:Wx7#kq2LpZ`
+    finds(
+        "eq(\"Basic ZGVwbG95Old4NyNrcTJMcFo=\")",
+        "ZGVwbG95Old4NyNrcTJMcFo=",
+    );
+    clean("WWW-Authenticate: Basic realm=\"api\"");
+    // `Aladdin:open sesame` from RFC 7617
+    clean("Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==");
+    // decodes to bytes without a colon
+    clean("Basic SGVsbG8gd29ybGQh");
+}
+
+#[test]
+fn totp_seeds() {
+    finds(
+        "otp = ROTP::TOTP.new('JBSWY3DPEHPK3PXQ')",
+        "JBSWY3DPEHPK3PXQ",
+    );
+    finds(
+        "otpauth://totp/Acme:ada?secret=KZXW6YTBOI2DCMRTGQ3TQOJU&issuer=Acme",
+        "KZXW6YTBOI2DCMRTGQ3TQOJU",
+    );
+    clean("MFA_SETTING_NAME_FOR_THE_APP = 1");
+    clean("build ABCDEFGH23456ABC finished");
+}

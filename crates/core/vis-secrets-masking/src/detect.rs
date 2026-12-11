@@ -439,6 +439,12 @@ fn seed_bit(key: u64) -> usize {
     usize::try_from(key.wrapping_mul(0xD6E8_FEB8_6659_FD93) >> 48).unwrap_or(0)
 }
 
+/// Whether lowercase `w` is a common English or filler word: a BIP-39 word or a
+/// filler such as `null`, `test` or `value`.
+pub(crate) fn is_common_word(w: &[u8]) -> bool {
+    (3..=8).contains(&w.len()) && is_seed_word(tables(), w) || FILLER_WORDS.contains(&w)
+}
+
 fn is_seed_word(t: &Tables, w: &[u8]) -> bool {
     let key = pack(w);
     let h = seed_bit(key);
@@ -864,6 +870,7 @@ impl<'a> Scanner<'a> {
         self.urls();
         self.anchored(tables());
         self.bytes();
+        crate::formats::scan(self.b, &mut self.found);
         let mut found = std::mem::take(&mut self.found);
         // At one start, a fixed format (score 1) wins over a scored value; then the longer.
         found.sort_by(|a, b| {

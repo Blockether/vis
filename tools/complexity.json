@@ -45,9 +45,9 @@
     "branches": 178
   },
   "vis-secrets-masking": {
-    "files": 6,
-    "loc": 6022,
-    "branches": 979
+    "files": 8,
+    "loc": 8032,
+    "branches": 1247
   },
   "vis-extension": {
     "files": 13,

@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use vis_secrets_masking::scan;
+use vis_secrets_masking::{pii, scan};
 
 /// About `size` bytes of mixed text: prose, logs, env dumps, code, JSON and a few secrets.
 fn mixed(size: usize) -> String {
@@ -70,4 +70,27 @@ fn throughput() {
     rate("words", &"abandon ".repeat(1_000_000));
     rate("dashes", &" -p -p --password ".repeat(300_000));
     rate("prose-kw", &"password is password is ".repeat(300_000));
+}
+
+#[test]
+#[ignore = "timing; run in release"]
+fn pii_throughput() {
+    let rate = |name: &str, text: &str| {
+        let t = Instant::now();
+        let n = pii::scan(text).len();
+        let secs = t.elapsed().as_secs_f64();
+        #[expect(clippy::cast_precision_loss, reason = "sizes are far below 2^52")]
+        let mbs = text.len() as f64 / 1e6 / secs;
+        println!("pii {name}: {mbs:.0} MB/s, {n} findings");
+    };
+    rate("mixed", &mixed(50_000_000));
+    rate("digits", &"1234567890 ".repeat(1_000_000));
+    rate("ats", &"a@".repeat(1_000_000));
+    rate("local", &format!("{}@x", "a".repeat(5_000_000)));
+    rate("plus", &"+1 ".repeat(1_000_000));
+    rate("upper", &"GB82 ".repeat(1_000_000));
+    rate(
+        "people",
+        &"jan@firma.pl +48 600 123 456 44051401458 ".repeat(200_000),
+    );
 }

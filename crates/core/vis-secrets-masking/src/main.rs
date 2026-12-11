@@ -5,19 +5,24 @@
 //! `{"path":"...","start":0,"end":20,"kind":"aws-access-key","score":1.0}` with byte offsets.
 //! `vis-secrets-masking --candidates FILE...` prints every candidate the model scored,
 //! with its features, for `bench/train.py`.
+//! `--pii` also masks or reports personal data: emails, phones, cards, IBANs, PESEL, NIP,
+//! REGON and SSN.
 
 use std::io::{self, Read, Write};
 
 fn main() -> io::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let candidates = args.first().is_some_and(|a| a == "--candidates");
-    let findings = candidates || args.first().is_some_and(|a| a == "--findings");
+    let flag = |name: &str| args.iter().any(|a| a == name);
+    let candidates = flag("--candidates");
+    let findings = candidates || flag("--findings");
+    let policy = vis_secrets_masking::Policy { pii: flag("--pii") };
     let paths: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
     let mut stdout = io::BufWriter::new(io::stdout().lock());
     if !findings {
         let mut text = String::new();
         io::stdin().read_to_string(&mut text)?;
-        return stdout.write_all(vis_secrets_masking::mask(&text).as_bytes());
+        let mut vault = vis_secrets_masking::Vault::default().with_policy(policy);
+        return stdout.write_all(vault.mask(&text).as_bytes());
     }
     let inputs: Vec<(String, Vec<u8>)> = if paths.is_empty() {
         let mut buf = Vec::new();
@@ -48,7 +53,7 @@ fn main() -> io::Result<()> {
             }
             continue;
         }
-        for f in vis_secrets_masking::scan(&text) {
+        for f in vis_secrets_masking::scan_with(&text, policy) {
             writeln!(
                 stdout,
                 "{{\"path\":{},\"start\":{},\"end\":{},\"kind\":\"{}\",\"score\":{:.4}}}",

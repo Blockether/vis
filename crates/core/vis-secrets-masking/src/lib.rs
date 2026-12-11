@@ -8,10 +8,15 @@
 //! blocks, credentials in URLs and values assigned to secret-like names. A small
 //! linear model ([`model`]) then scores each candidate from its shape and context, so
 //! hashes, UUIDs, paths, placeholders and documentation examples stay visible.
+//!
+//! Personal data ([`pii`]: emails, phone numbers, cards, IBANs, PESEL, NIP, REGON, SSN)
+//! is masked only when a [`Policy`] turns it on.
 
 mod detect;
+mod formats;
 pub mod model;
 mod pattern;
+pub mod pii;
 mod rules;
 
 pub use detect::{Candidate, THRESHOLD, candidates, scan};
@@ -32,6 +37,38 @@ pub struct Finding {
     pub score: f32,
 }
 
+/// What a [`Vault`] masks besides secrets. Everything is off by default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Policy {
+    /// Also mask personal data found by [`pii::scan`].
+    pub pii: bool,
+}
+
+/// Secrets, plus personal data when `policy` asks for it, sorted by start and without
+/// overlaps. Where a secret and personal data overlap, the longer span stays; on a tie,
+/// the secret.
+pub fn scan_with(text: &str, policy: Policy) -> Vec<Finding> {
+    let secrets = scan(text);
+    if !policy.pii {
+        return secrets;
+    }
+    let mut all: Vec<(Finding, bool)> = secrets.into_iter().map(|f| (f, true)).collect();
+    all.extend(pii::scan(text).into_iter().map(|f| (f, false)));
+    all.sort_by_key(|(f, secret)| (f.start, !secret));
+    let mut out: Vec<Finding> = Vec::with_capacity(all.len());
+    for (f, _) in all {
+        match out.last_mut() {
+            Some(last) if f.start < last.end => {
+                if f.end.saturating_sub(f.start) > last.end.saturating_sub(last.start) {
+                    *last = f;
+                }
+            }
+            _ => out.push(f),
+        }
+    }
+    out
+}
+
 /// Shortest remembered value that [`Vault::mask`] also hides where no rule fires.
 /// Shorter values are too often plain words.
 const MIN_REPEAT: usize = 8;
@@ -44,6 +81,7 @@ const MIN_REPEAT: usize = 8;
 /// for example a password that a later command prints without its name.
 pub struct Vault {
     key: u64,
+    policy: Policy,
     /// Marker -> value.
     values: HashMap<String, String>,
     /// Value -> marker.
@@ -73,16 +111,29 @@ impl Vault {
     pub fn new(key: u64) -> Self {
         Self {
             key,
+            policy: Policy::default(),
             values: HashMap::new(),
             markers: HashMap::new(),
             repeats: HashMap::new(),
         }
     }
 
+    /// This vault with `policy`, for example `Policy { pii: true }` to mask personal data.
+    #[must_use]
+    pub fn with_policy(mut self, policy: Policy) -> Self {
+        self.policy = policy;
+        self
+    }
+
+    /// Change what later calls to [`Vault::mask`] hide. Values already remembered stay masked.
+    pub fn set_policy(&mut self, policy: Policy) {
+        self.policy = policy;
+    }
+
     /// Replace each secret in `text` with its marker. The same value gets the same
     /// marker, and values this vault saw before are masked wherever they appear.
     pub fn mask(&mut self, text: &str) -> String {
-        let findings = scan(text);
+        let findings = scan_with(text, self.policy);
         let literal = literal_markers(text);
         for f in &findings {
             self.remember(f.kind, part(text, f.start, f.end), &literal);
