@@ -15,7 +15,8 @@ use vis_guest::native::{Package, PythonInterpreter, SystemInterpreter};
 use vis_guest::runtime::package::Interpreter;
 
 const PROBE: &str = "import sys,json;print(json.dumps({'version':list(sys.version_info[:3]),'prefix':sys.prefix,'base_prefix':sys.base_prefix,'executable':sys.executable,'gil':getattr(sys,'_is_gil_enabled',lambda:True)()}))";
-const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+// A first Python start on a fresh Windows machine took 4 s in CI. Only a hung interpreter waits this long.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 pub(super) const BB_TOKEN: &str = "bb";
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -741,6 +742,14 @@ mod tests {
             assert_eq!(bound.interpreter_executable(), Some(real.as_path()));
             assert_eq!(bound.boot_paths(), [root.clone(), real.clone()]);
         }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_slow_first_start_is_not_a_timeout() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "sleep 3; echo ready"]);
+        assert_eq!(probe_output(&mut command).unwrap(), "ready");
     }
 
     #[test]
