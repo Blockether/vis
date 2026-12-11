@@ -20,6 +20,7 @@ import {
   DotsIcon,
   DownloadIcon,
   LivePanelIcon,
+  SearchIcon,
   SettingsIcon,
 } from './icons';
 import { Button, SidebarToggle } from '@/components/ui/button';
@@ -103,6 +104,7 @@ export type SessionHeaderModel = Readonly<{
 export type SessionHeaderCommands = Readonly<{
   back: () => void;
   toggleArtifacts: () => void;
+  find?: { open: () => void; isOpen: boolean };
   /** Show the export formats under `anchor`. Absent for a session without turns. */
   exportSession?: (anchor: AnchorBox) => void;
   settings?: () => void;
@@ -281,6 +283,11 @@ export function SessionHeader({
         </div>
       </div>
       <div className="flex min-w-0 shrink items-center gap-2 self-center pl-1 pr-[max(1rem,env(safe-area-inset-right))]">
+        {commands.find && (
+          <Button size="icon" variant="ghost" aria-label="Find in transcript" aria-expanded={commands.find.isOpen} onClick={commands.find.open}>
+            <SearchIcon className="size-3.5" />
+          </Button>
+        )}
         {panel && (
           <Button
             size="icon"

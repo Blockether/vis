@@ -6138,6 +6138,64 @@
       "operations": {
         "get": {
           "request": "none",
+          "response": "json",
+          "response_schema": "transcript_search",
+          "parameters": [
+            {
+              "name": "q",
+              "in": "query",
+              "schema": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "description": "Case-insensitive text to find."
+            },
+            {
+              "name": "offset",
+              "in": "query",
+              "schema": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "description": "Zero-based offset into the hits."
+            },
+            {
+              "name": "limit",
+              "in": "query",
+              "schema": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 200
+              },
+              "description": "Maximum hits in a page. Defaults to 100."
+            }
+          ],
+          "tag": "observation",
+          "summary": "Find text in one transcript",
+          "description": "Find persisted text in transcript order. Use `next_offset` to continue.",
+          "section": "Transcripts",
+          "statuses": {
+            "200": {
+              "description": "A page of transcript hits."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "Invalid query or window."
+            },
+            "404": {
+              "schema": "error_response",
+              "description": "Unknown session."
+            }
+          }
+        }
+      },
+      "path": "/v1/sessions/:sid/transcript/search"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "get": {
+          "request": "none",
           "response": "html",
           "extension": "background",
           "tag": "observation",
@@ -11259,6 +11317,16 @@
               "items": {
                 "type": "object",
                 "properties": {
+                  "turn_id": {
+                    "type": "string"
+                  },
+                  "turn_position": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "part": {
+                    "type": "string"
+                  },
                   "side": {
                     "enum": [
                       "request",
@@ -11267,7 +11335,7 @@
                     ]
                   },
                   "snippet": {
-                    "type": "string"
+                    "type": ["string", "null"]
                   },
                   "at": {
                     "type": "integer"
@@ -11283,6 +11351,8 @@
                   }
                 },
                 "required": [
+                  "turn_id",
+                  "turn_position",
                   "side",
                   "snippet",
                   "at"
@@ -16021,6 +16091,83 @@
         "reader",
         "seen_answers",
         "is_unread"
+      ]
+    },
+    "transcript_search": {
+      "type": "object",
+      "properties": {
+        "hits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "turn_id": {
+                "type": "string"
+              },
+              "turn_position": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "part": {
+                "type": "string"
+              },
+              "side": {
+                "enum": [
+                  "request",
+                  "reply",
+                  "thinking"
+                ]
+              },
+              "snippet": {
+                "type": "string"
+              },
+              "offsets": {
+                "description": "Half-open UTF-16 ranges, relative to the snippet.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "start": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "end": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "start",
+                    "end"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "turn_id",
+              "turn_position",
+              "side",
+              "snippet",
+              "offsets"
+            ]
+          }
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "next_offset": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      },
+      "required": [
+        "hits",
+        "total",
+        "next_offset"
       ]
     },
     "session_search": {

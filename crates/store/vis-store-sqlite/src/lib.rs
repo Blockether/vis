@@ -20,6 +20,8 @@ mod queue;
 mod request_data;
 mod roots;
 mod search;
+mod transcript_search;
+
 mod sessions;
 mod settings;
 mod snapshot;

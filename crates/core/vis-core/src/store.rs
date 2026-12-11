@@ -311,6 +311,7 @@ pub trait Store {
         session_get(id: String) -> Option<SessionFacts>;
         session_list(filter: SessionLookup) -> Vec<SessionFacts>;
         session_search(channel: Option<String>, query: String, scope: Option<Vec<String>>) -> BTreeMap<String, Value>;
+        transcript_search(id: String, query: String, offset: usize, limit: usize) -> Option<Value>;
         session_usage(id: String) -> Option<Value>;
         session_turns(id: String) -> Vec<Value>;
         session_turn(id: String, turn: String) -> Option<Value>;

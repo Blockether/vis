@@ -56,6 +56,9 @@ fn fts_keeps_request_reply_thinking_and_title_bands() {
         matches[0].hits.iter().map(|h| h.side).collect::<Vec<_>>(),
         [SearchSide::Request, SearchSide::Reply]
     );
+    assert_eq!(matches[0].hits[0].turn_id, tid);
+    assert_eq!(matches[0].hits[0].turn_position, 0);
+    assert_eq!(matches[0].hits[1].part.as_deref(), Some(iter.as_str()));
     let matches = db.session_search(None, "reasoning", None).unwrap();
     assert_eq!(matches[0].rank, 3);
     assert!(matches[0].is_in_thinking);
@@ -603,4 +606,44 @@ fn keeps_last_measured_health_per_attempt_and_warms_per_step() {
     let (tokens, measurement) = db.session_last_measurement(&fork).unwrap().unwrap();
     assert_eq!(tokens, 11);
     assert_eq!(measurement["prompt_cache"], health(11)["prompt_cache"]);
+}
+
+#[test]
+fn transcript_search_pages_display_text_in_transcript_order() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db, "scope");
+    let other = session(&db, "other scope");
+    turn(&db, &other, "needle should never leak from another session");
+    let first = turn(&db, &sid, "🌱 NEEDLE in request");
+    let step = db
+        .iteration_append(&NewIteration {
+            turn_id: first.clone(),
+            thinking: Some("needle in thought".into()),
+            forms: vec![json!({"stdout":"needle in output"})],
+            ..Default::default()
+        })
+        .unwrap();
+    db.turn_finish(
+        &first,
+        &FinishTurn {
+            content: Some(json!([{"id":"answer","type":"prose","markdown":"needle in answer"}])),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let second = turn(&db, &sid, "needle in second turn");
+    let page = db.transcript_search(&sid, "needle", 0, 2).unwrap();
+    assert_eq!(page.total, 5);
+    assert_eq!(page.next_offset, Some(2));
+    assert_eq!(page.hits[0].turn_id, first);
+    assert_eq!(page.hits[0].turn_position, 0);
+    assert_eq!(page.hits[0].offsets[0], SearchOffset { start: 3, end: 9 });
+    assert_eq!(page.hits[1].side, SearchSide::Thinking);
+    assert_eq!(page.hits[1].part.as_deref(), Some(step.as_str()));
+    let page = db.transcript_search(&sid, "needle", 2, 10).unwrap();
+    assert_eq!(page.next_offset, None);
+    assert_eq!(page.hits[0].part.as_deref(), Some(step.as_str()));
+    assert_eq!(page.hits[1].part.as_deref(), Some("answer"));
+    assert_eq!(page.hits[2].turn_id, second);
+    assert_eq!(page.hits[2].turn_position, 1);
 }

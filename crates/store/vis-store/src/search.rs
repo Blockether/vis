@@ -10,6 +10,10 @@ pub enum SearchSide {
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct SearchHit {
+    pub turn_id: String,
+    pub turn_position: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
     pub side: SearchSide,
     pub snippet: Option<String>,
     pub at: i64,
@@ -71,4 +75,28 @@ pub struct FieldHit {
     pub field: String,
     pub snippet: Option<String>,
     pub rank: f64,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct SearchOffset {
+    pub start: usize,
+    pub end: usize,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct TranscriptSearchHit {
+    pub turn_id: String,
+    pub turn_position: usize,
+    pub side: SearchSide,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
+    pub snippet: String,
+    pub offsets: Vec<SearchOffset>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct TranscriptSearchPage {
+    pub hits: Vec<TranscriptSearchHit>,
+    pub total: usize,
+    pub next_offset: Option<usize>,
 }

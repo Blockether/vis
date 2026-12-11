@@ -1,3 +1,5 @@
+import type { SessionMatchHit, TranscriptSearchTarget } from '../lib/gateway';
+import { searchTerms } from '../lib/search-highlight';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Alert } from '@/components/ui/alert';
@@ -321,7 +323,7 @@ interface Props {
   subscriptions: SessionSubscriptionHub | null;
   /** No machine is answering at all — the shell decides what to show instead. */
   onUnreachable?: (message: string | null) => void;
-  onOpen: (conn: GatewayConn, sid: string, fresh?: boolean) => void | Promise<void>;
+  onOpen: (conn: GatewayConn, sid: string, fresh?: boolean, target?: TranscriptSearchTarget) => void | Promise<void>;
   /**
    * The session standing open in the pane beside this list, so the row it belongs to
    * can say so. `fresh` identifies a session this device just created, including a
@@ -2088,6 +2090,20 @@ export function SessionsScreen({
     rowCommands.read?.(preview.conn, preview.session);
     void rowCommands.open(preview.conn, preview.session.id);
   }, [preview, rowCommands]);
+  const openPreviewMessage = useCallback((hit?: SessionMatchHit) => {
+    if (!preview || !hit?.turnId) {
+      openPreview();
+      return;
+    }
+    rowCommands.read?.(preview.conn, preview.session);
+    void onOpen(preview.conn, preview.session.id, false, {
+      turnId: hit.turnId,
+      turnPosition: hit.turnPosition,
+      side: hit.side,
+      part: hit.part,
+      terms: hit.turnPosition === undefined ? [] : searchTerms(searchNeedle),
+    });
+  }, [onOpen, openPreview, preview, rowCommands, searchNeedle]);
   // The newest messages of the previewed session. The pane shows them whenever no message
   // matches, before and during a query, as the terminal switcher does. The read waits
   // until the selection rests, and a new turn or status change reads the session again.
@@ -2540,7 +2556,7 @@ export function SessionsScreen({
                 query={searching ? searchNeedle : ''}
                 isSearching={searching && searchPending}
                 recent={recent}
-                onOpen={openPreview}
+                onOpen={openPreviewMessage}
                 className="min-h-0 flex-1"
               />
             )
