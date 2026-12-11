@@ -108,3 +108,41 @@ it('finds text that has only streamed to the client', async () => {
   await screen.findByText('1 of 1');
   expect(reveal).toHaveBeenCalledWith({ turnId: 'stream', side: 'reply', part: 'live-answer', terms: ['unique'] });
 });
+
+it('seats the picked find match in the session and clears its highlight on close', async () => {
+  const turns = Array.from({ length: 8 }, (_, position) => ({
+    turn_id: `t${position}`, position: position + 1, request: `Turn ${position}`,
+    status: 'completed', iterations: [{ assistant_prose: `Reply number ${position}.` }],
+  }));
+  const transcriptSearch = vi.fn(async () => ({
+    hits: [{ turn_id: 't2', turn_position: 2, side: 'reply' as const, snippet: 'number 2', offsets: [{ start: 0, end: 8 }] }],
+    total: 1, next_offset: null,
+  }));
+  const highlights = { set: vi.fn(), delete: vi.fn() };
+  vi.stubGlobal('CSS', { ...globalThis.CSS, highlights });
+  vi.stubGlobal('Highlight', class { constructor(..._ranges: Range[]) {} });
+  const { getByRole } = renderSessionScreen({ client: {
+    cachedTranscript: () => turns, transcriptWindow: () => ({ offset: 0, total: turns.length }), transcriptSearch,
+  } });
+  await screen.findByText('Turn 7');
+  const viewport = getByRole('region', { name: 'Transcript' });
+  Object.defineProperties(viewport, { clientHeight: { value: 500 }, scrollHeight: { value: 5000 } });
+  viewport.scrollTop = 100;
+  vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 800, 500));
+  const createRange = Document.prototype.createRange;
+  vi.spyOn(document, 'createRange').mockImplementation(() => Object.assign(createRange.call(document), {
+    getBoundingClientRect: () => new DOMRect(0, 330, 100, 20),
+  }));
+  fireEvent.click(screen.getByRole('button', { name: 'Find in transcript' }));
+  const find = screen.getByRole('searchbox');
+  const bar = find.closest('search')!;
+  fireEvent.change(find, { target: { value: 'number 2' } });
+  await screen.findByText('1 of 1');
+  await vi.waitFor(() => expect(bar.getAttribute('data-find-visible')).toBe('true'));
+  expect(viewport.scrollTop).toBe(100 + 330 - 100 - JUMP_MARGIN);
+  expect(highlights.set).toHaveBeenCalledWith('transcript-hit', expect.anything());
+  highlights.delete.mockClear();
+  fireEvent.keyDown(find, { key: 'Escape' });
+  expect(highlights.delete).toHaveBeenCalledWith('transcript-hit');
+  vi.unstubAllGlobals();
+});

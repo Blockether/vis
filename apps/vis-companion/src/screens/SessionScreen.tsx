@@ -6043,7 +6043,8 @@ export function SessionScreen({
   const revealRef = useRef<{ hit: TranscriptHit; done: (found: boolean) => void; stop: AbortController } | null>(null);
   const feedFocusRef = useRef<string | null>(null);
   const jumpPagingRef = useRef<{ id: string; index: number; attempted: boolean } | null>(null);
-  const cancelSearchReveal = () => {
+  // Reads only refs and state setters, so one function serves every render.
+  const cancelSearchReveal = useCallback(() => {
     const pending = revealRef.current;
     if (!pending) return;
     revealRef.current = null;
@@ -6052,7 +6053,11 @@ export function SessionScreen({
     if (jumpPagingRef.current?.id === pending.hit.turnId) jumpPagingRef.current = null;
     setJumpTarget((current) => current === pending.hit.turnId ? null : current);
     setRevealTarget(null);
-  };
+  }, []);
+  const clearTranscriptHit = useCallback(() => {
+    cancelSearchReveal();
+    paintTranscriptHit();
+  }, [cancelSearchReveal]);
   useEffect(() => () => {
     const pending = revealRef.current;
     revealRef.current = null;
@@ -6118,21 +6123,17 @@ export function SessionScreen({
       })
       .finally(() => setLoadingEarlier(false));
   });
-  useImperativeHandle(ref, () => ({
-    clearHit() {
-      cancelSearchReveal();
-      paintTranscriptHit();
-    },
-    revealHit(hit) {
-      cancelSearchReveal();
-      paintTranscriptHit();
-      return new Promise<boolean>((done) => {
-        revealRef.current = { hit, done, stop: new AbortController() };
-        setRevealTarget(hit.turnId);
-        jumpToTurn(hit.turnId, hit.turnPosition ?? 0, 'reveal');
-      });
-    },
-  }));
+  // Pages in and mounts the turn, opens the part that holds the hit, seats the
+  // first match and paints it. Resolves false when the text is not in the turn.
+  const revealTranscriptHit = (hit: TranscriptHit) => {
+    clearTranscriptHit();
+    return new Promise<boolean>((done) => {
+      revealRef.current = { hit, done, stop: new AbortController() };
+      setRevealTarget(hit.turnId);
+      jumpToTurn(hit.turnId, hit.turnPosition ?? 0, 'reveal');
+    });
+  };
+  useImperativeHandle(ref, () => ({ clearHit: clearTranscriptHit, revealHit: revealTranscriptHit }));
 
   function handleFeedKey(event: ReactKeyboardEvent<HTMLDivElement>) {
     const target = event.target;
@@ -6508,14 +6509,12 @@ export function SessionScreen({
   };
   // A session without turns has nothing to export.
   const canExport = turns.length > 0;
-  const revealSearchHit = async (hit: TranscriptSearchTarget) => {
-    jumpToTurn(hit.turnId, hit.turnPosition ?? 0);
-    // Jumping alone does not establish that the specific text is visible.
-    return false;
-  };
   const liveFindTurn = paintedRunningTurn ?? runningTurn;
-  const find = useSessionFind({ client, sid, surface: surfaceRef, isActive, live: liveFindTurn, reveal: revealSearchHit });
-  const revealSearchTarget = useEffectEvent((hit: TranscriptSearchTarget) => void revealSearchHit(hit));
+  const find = useSessionFind({
+    client, sid, surface: surfaceRef, isActive, live: liveFindTurn,
+    reveal: revealTranscriptHit, clearReveal: clearTranscriptHit,
+  });
+  const revealSearchTarget = useEffectEvent((hit: TranscriptSearchTarget) => void revealTranscriptHit(hit));
   const shownSearchTarget = useRef<TranscriptSearchTarget | undefined>(undefined);
   useEffect(() => {
     if (!isActive || loading || !searchTarget || shownSearchTarget.current === searchTarget) return;
