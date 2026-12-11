@@ -771,6 +771,7 @@ impl TranscriptState {
     ) {
         let bottom = self.bottom();
         let shown = self.scroll.displayed(bottom);
+        let hidden_rows = self.scroll.parked().map(|goal| goal.saturating_sub(shown));
         let anchor = (preserve_anchor
             && (!self.scroll.following() || self.scroll.animating(bottom)))
         .then(|| self.lines.bubble_at(shown))
@@ -811,20 +812,30 @@ impl TranscriptState {
                 estimate,
             );
         }
-        if let Some((i, relative, line)) = anchor
-            && let Some(start) = self.lines.start(i)
-        {
+        if let Some((i, relative, line)) = anchor {
             let relative = line
                 .and_then(|line| self.lines.relocate(i, line))
                 .unwrap_or(relative);
-            let last = self
-                .lines
-                .start(i + 1)
-                .unwrap_or_else(|| self.lines.len())
-                .saturating_sub(1);
-            let new = (start + relative).min(last).min(self.bottom());
-            if new != shown {
-                self.scroll.reanchor(new, new as isize - shown as isize);
+            let hidden_by_height = hidden_rows.filter(|_| estimate && reflowing);
+            if hidden_by_height.is_some() {
+                // Measure the reading row and its suffix before clamping. Keep
+                // intent already hidden by the old viewport separate from the
+                // clamp caused by the new width.
+                self.lines
+                    .ensure((i, relative), self.rows, self.rows, &self.messages, layout);
+            }
+            if let Some(start) = self.lines.start(i) {
+                let last = self
+                    .lines
+                    .start(i + 1)
+                    .unwrap_or_else(|| self.lines.len())
+                    .saturating_sub(1);
+                let new = (start + relative).min(last).min(self.bottom());
+                if let Some(hidden) = hidden_by_height {
+                    self.scroll.refine(new, Some(new.saturating_add(hidden)));
+                } else if new != shown {
+                    self.scroll.reanchor(new, new as isize - shown as isize);
+                }
             }
         }
         self.measure_view();

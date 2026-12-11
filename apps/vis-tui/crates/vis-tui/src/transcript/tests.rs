@@ -2569,3 +2569,61 @@ fn perf_input_frames() {
         );
     }
 }
+
+#[test]
+fn a_width_reflow_clamps_parked_intent_before_a_height_change() {
+    let bubbles: Vec<_> = (0..100)
+        .map(|i| {
+            Bubble::assistant(
+                i.to_string(),
+                format!("Turn {i}. {}", "A marked reading sentence. ".repeat(12)),
+            )
+        })
+        .collect();
+    let resize = |s: &mut TranscriptState, columns, rows| {
+        update(
+            s,
+            TranscriptMsg::Resize {
+                columns,
+                rows,
+                answer_band: false,
+            },
+        );
+        s.prepare_scrollbar(Rect::new(0, 0, columns as u16 + 2, rows as u16 + 1));
+    };
+    for (initial_rows, steps) in [
+        (24, [(200, 24), (200, 10), (200, 24)]),
+        (10, [(31, 24), (32, 24), (32, 10)]),
+    ] {
+        let mut lazy = TranscriptState {
+            session: Some(("reflow".into(), 1)),
+            ..Default::default()
+        };
+        let mut exact = TranscriptState::default();
+        for state in [&mut lazy, &mut exact] {
+            resize(state, 31, initial_rows);
+            update(
+                state,
+                TranscriptMsg::Replace {
+                    bubbles: bubbles.clone(),
+                    has_older: false,
+                },
+            );
+            let parked = state.bottom() - 2;
+            update(state, TranscriptMsg::ScrollTo(parked));
+        }
+        let top = |s: &TranscriptState| visible(s).next().unwrap().1.text();
+        let anchor = |s: &TranscriptState| s.lines.bubble_at(s.scroll.displayed(s.bottom()));
+        for (columns, rows) in steps {
+            resize(&mut lazy, columns, rows);
+            resize(&mut exact, columns, rows);
+            assert_eq!(
+                anchor(&lazy),
+                anchor(&exact),
+                "{columns}x{rows}: {:?}, {:?}",
+                top(&lazy),
+                top(&exact)
+            );
+        }
+    }
+}
