@@ -3396,6 +3396,8 @@ const TraceSegment = memo(function TraceSegment({
   // The running turn is never skipped, so without this each resize lays out and paints
   // every step of a long turn. Only the newest step still moves.
   const paintSkip = useMeasuredPaintSkip(!settled);
+  // One memo for everything the segment derives from its steps: each hook is a fiber
+  // slot and a dependency array, kept for every segment of every turn of the session.
   // Summarized, a run's consecutive code blocks share one source and Activity; otherwise
   // every form keeps its own.
   const chunks = useMemo(() => {
@@ -3666,7 +3668,6 @@ export const IterationTrace = memo(function IterationTrace({
   const showCode = useDeferredValue(codeOverride ?? preferredCode);
   const summarize = useDeferredValue(useStepsSummarized());
   const [liveViews, appViews] = useMemo(() => splitAppViews(sessionViews), [sessionViews]);
-  const rootRef = useRef<HTMLDivElement>(null);
   // Identity in the ramp queue, so only the bottom-most trace backfills at once.
   const [rampId] = useState(() => Symbol('trace-ramp'));
   useEffect(() => () => releaseRamp(rampId), [rampId]);
@@ -3799,9 +3800,8 @@ export const IterationTrace = memo(function IterationTrace({
     return strays.length > 0 ? strays : NO_LIVE_VIEWS;
   }, [liveViews, segments, showCode]);
   if (!segments.length) return null;
-  return (
-    <ActivityAttachmentContext.Provider value={iterationAttachment(iterations, client, sid)}>
-      <div ref={rootRef} className="mb-2.5 flex flex-col gap-2.5" data-before-card={beforeCard || undefined}>
+  const list = (
+      <div className="mb-2.5 flex flex-col gap-2.5" data-before-card={beforeCard || undefined}>
         {shown.map((segment, index) => (
           <TraceSegment
             key={segment.key}
@@ -3819,8 +3819,13 @@ export const IterationTrace = memo(function IterationTrace({
           />
         ))}
       </div>
-    </ActivityAttachmentContext.Provider>
   );
+  // Most turns carry no attachment, and a missing lookup resolves nothing either.
+  return iterations.some((iteration) => iterationAttachments(iteration).length > 0) ? (
+    <ActivityAttachmentContext.Provider value={iterationAttachment(iterations, client, sid)}>
+      {list}
+    </ActivityAttachmentContext.Provider>
+  ) : list;
 });
 
 const speechDuration = (text: string) =>
