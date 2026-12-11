@@ -21,13 +21,13 @@
   },
   "vis-contract": {
     "files": 5,
-    "loc": 744,
+    "loc": 745,
     "branches": 33
   },
   "vis-core": {
     "files": 107,
-    "loc": 32967,
-    "branches": 6593
+    "loc": 33007,
+    "branches": 6599
   },
   "vis-engine": {
     "files": 22,
@@ -66,8 +66,8 @@
   },
   "vis-gateway": {
     "files": 177,
-    "loc": 56609,
-    "branches": 10503
+    "loc": 56625,
+    "branches": 10507
   },
   "vis-guest": {
     "files": 54,
@@ -111,13 +111,13 @@
   },
   "vis-store": {
     "files": 23,
-    "loc": 2213,
+    "loc": 2245,
     "branches": 105
   },
   "vis-store-sqlite": {
     "files": 32,
-    "loc": 7052,
-    "branches": 1847
+    "loc": 7375,
+    "branches": 1921
   },
   "vis-testkit": {
     "files": 1,
