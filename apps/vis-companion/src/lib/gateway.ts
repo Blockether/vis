@@ -298,6 +298,9 @@ export function onTurnSending(
 // out loud), a short preview snippet, and when it happened. Several travel per
 // session, best band first.
 export interface SessionMatchHit {
+  turnId?: string;
+  turnPosition?: number;
+  part?: string;
   side: 'request' | 'reply' | 'thinking';
   requestKind?: RequestKind;
   council?: CouncilRequest;
@@ -334,6 +337,9 @@ interface RawSessionMatch {
   request_snippet?: string | null;
   reply_snippet?: string | null;
   hits?: {
+    turn_id?: string;
+    turn_position?: number;
+    part?: string;
     side?: string;
     snippet?: string | null;
     at?: number | null;
@@ -357,6 +363,29 @@ export interface SessionSearch {
   hasMore: boolean;
 }
 
+export interface TranscriptSearchHit {
+  turn_id: string;
+  turn_position: number;
+  side: SessionMatchHit['side'];
+  part?: string;
+  snippet: string;
+  offsets: { start: number; end: number }[];
+}
+
+export interface TranscriptSearchPage {
+  hits: TranscriptSearchHit[];
+  total: number;
+  next_offset: number | null;
+}
+
+export interface TranscriptSearchTarget {
+  turnId: string;
+  turnPosition?: number;
+  side: SessionMatchHit['side'];
+  part?: string;
+  terms: readonly string[];
+}
+
 /** A search row's `match`, in the shape the app paints. */
 function sessionMatch(sessionId: string, m: RawSessionMatch): SessionMatch {
   return {
@@ -378,6 +407,9 @@ function sessionMatch(sessionId: string, m: RawSessionMatch): SessionMatch {
               ? ('thinking' as const)
               : ('reply' as const),
         snippet: h.snippet ?? '',
+        turnId: h.turn_id,
+        turnPosition: h.turn_position,
+        part: h.part,
         ...(h.request_kind ? { requestKind: h.request_kind } : {}),
         ...(h.council ? { council: h.council } : {}),
         at: h.at ?? null,
@@ -5071,6 +5103,11 @@ export class GatewayClient {
       nextCursor: res.next_cursor ?? null,
       hasMore: res.has_more === true,
     };
+  }
+
+  transcriptSearch(sid: string, query: string, offset: number, signal?: AbortSignal): Promise<TranscriptSearchPage> {
+    const params = new URLSearchParams({ q: query, offset: String(offset) });
+    return this.request('GET', `/v1/sessions/${encodeURIComponent(sid)}/transcript/search?${params}`, undefined, signal);
   }
 
   /** The search catalog, including archived and empty projects and groups. */

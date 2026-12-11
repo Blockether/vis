@@ -3681,3 +3681,94 @@ async fn utilization_uses_latest_measured_input_and_preserves_cache_details() {
     drop(store);
     worker.join().unwrap();
 }
+
+#[tokio::test]
+async fn transcript_search_wire_is_scoped_and_paginated() {
+    let home = Shadow::new();
+    let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let sid = store
+        .call(|w| {
+            let sid = w.db.session_create(&db::NewSession {
+                root: "/find-fixture".into(),
+                ..Default::default()
+            })?;
+            let other = w.db.session_create(&db::NewSession {
+                root: "/other-fixture".into(),
+                ..Default::default()
+            })?;
+            for (root, id, request) in [
+                (
+                    &sid,
+                    Some("aaaabbbb-cccc-4ddd-8eee-ffff00001111".into()),
+                    "🌱 NEEDLE",
+                ),
+                (&sid, None, "needle in second turn"),
+                (&other, None, "needle in another session"),
+            ] {
+                w.db.turn_create(&db::NewTurn {
+                    id,
+                    session_id: root.clone(),
+                    user_request: Some(request.into()),
+                    ..Default::default()
+                })?;
+            }
+            Ok(sid)
+        })
+        .await
+        .unwrap();
+    let g = Gateway::with_services(
+        Config::default(),
+        Ports {
+            clock: Rc::new(ManualClock::new(1_000)),
+            random: Rc::new(CountedIds::default()),
+            spawner: Rc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: Rc::new(store.clone()),
+            ..Default::default()
+        },
+    );
+    let path = format!("/v1/sessions/{sid}/transcript/search");
+    let page = call(
+        &g,
+        "GET",
+        &format!("{path}?q=needle&limit=1"),
+        Value::Null,
+        200,
+        Some("transcript_search"),
+    )
+    .await;
+    let fixtures: Value = serde_json::from_str(include_str!(
+        "../../../../../contract/fixtures/gateway-answers.json"
+    ))
+    .unwrap();
+    assert_eq!(
+        page,
+        fixtures["answers"]["GET /v1/sessions/:sid/transcript/search"]
+    );
+    let page = call(
+        &g,
+        "GET",
+        &format!("{path}?q=needle&offset=1"),
+        Value::Null,
+        200,
+        Some("transcript_search"),
+    )
+    .await;
+    assert_eq!(page["hits"][0]["turn_position"], 1);
+    assert!(page["next_offset"].is_null());
+    call(
+        &g,
+        "GET",
+        &format!("{path}?q=needle&offset=-1"),
+        Value::Null,
+        400,
+        Some("error_response"),
+    )
+    .await;
+    drop(g);
+    drop(store);
+    drop(worker);
+}

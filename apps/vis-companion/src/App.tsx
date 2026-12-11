@@ -15,6 +15,7 @@ import { OpenMachineSettings, OpenScopedSettings } from './lib/open-settings';
 import { type Compat, compatFromHealth, shouldRereadCompat } from './lib/compat';
 import {
   GatewayClient,
+  type TranscriptSearchTarget,
   normalizeBase,
   onGatewayIncompatible,
   onSettingChange,
@@ -413,6 +414,7 @@ export function App({ launch = null }: AppProps = {}) {
     setSearching(false);
     setQuery('');
   }, []);
+  const [searchLanding, setSearchLanding] = useState<{ pane: string; hit: TranscriptSearchTarget }>();
   const [openTarget, setOpenTarget] = useState<{
     conn: GatewayConn;
     sid: string;
@@ -614,7 +616,8 @@ export function App({ launch = null }: AppProps = {}) {
   // the payload, and what stops the session that merely happened to be open from
   // taking it before the human chose.
   const openSharedTarget = useCallback(
-    (conn: GatewayConn, sid: string, fresh = false) => {
+    (conn: GatewayConn, sid: string, fresh = false, hit?: TranscriptSearchTarget) => {
+      setSearchLanding(hit ? { pane: paneKey(conn, sid), hit } : undefined);
       claimPendingShare({ gateway: normalizeBase(conn.url), sid });
       closeSearch();
       openGatewaySession(conn, sid, fresh);
@@ -1641,6 +1644,7 @@ export function App({ launch = null }: AppProps = {}) {
                           client={client}
                           subscriptions={subscriptions}
                           sid={entry.target.sid}
+                          searchTarget={entry.isTop && searchLanding?.pane === entry.key ? searchLanding.hit : undefined}
                           fresh={freshKeys.has(entry.key)}
                           talk={entry.isTop ? entry.target.talk : undefined}
                           onBack={entry.isTop ? (isDesk ? leaveSession : edgeBack.leave) : ignoreBack}
