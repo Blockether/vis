@@ -4632,7 +4632,28 @@ function observeNear(box: Element, report: PaintSkipReport): () => void {
  * loads or size mismatches disarm it before remeasurement. `flow-root` keeps geometry
  * identical across the switch, and nearby turns remain warm before reveal.
  */
-function useMeasuredPaintSkip(live: boolean) {
+/**
+ * The armed size of each turn whose chunk emptied while it was skipped, by turn id. The
+ * turn comes back skipped at this size, as it stood before: the chunk that a fling mounts
+ * ahead of the reader is then not laid out, and is not measured again over the quiet
+ * period. Measured on 2 000 turns, each remounted chunk otherwise laid out all its turns
+ * in the scroll that mounted it.
+ */
+const rememberedSkips = new Map<string, { width: number; height: number }>();
+/** The armed size of each mounted box, and the key it is remembered by. */
+const armedSizes = new WeakMap<Element, { width: number; height: number }>();
+const skipKeys = new WeakMap<Element, string>();
+
+/** Keep the armed size of each turn in `box`, which is about to empty. */
+function rememberSkips(box: Element): void {
+  for (const article of Array.from(box.querySelectorAll('[data-transcript-message]'))) {
+    const key = skipKeys.get(article);
+    const size = armedSizes.get(article);
+    if (key !== undefined && size) rememberedSkips.set(key, size);
+  }
+}
+
+function useMeasuredPaintSkip(live: boolean, memoryKey?: string) {
   const ref = useRef<HTMLElement | null>(null);
 
   useLayoutEffect(() => {
@@ -4674,6 +4695,7 @@ function useMeasuredPaintSkip(live: boolean) {
     const drop = () => {
       unwatch();
       armed = null;
+      armedSizes.delete(box);
       seen = null;
       moving = null;
       box.style.contentVisibility = '';
@@ -4704,7 +4726,19 @@ function useMeasuredPaintSkip(live: boolean) {
 
     if (live) {
       drop();
+      if (memoryKey !== undefined) rememberedSkips.delete(memoryKey);
       return;
+    }
+
+    if (memoryKey !== undefined) skipKeys.set(box, memoryKey);
+    const remembered = memoryKey === undefined ? undefined : rememberedSkips.get(memoryKey);
+    if (remembered) {
+      rememberedSkips.delete(memoryKey!);
+      armed = remembered;
+      armedSizes.set(box, remembered);
+      box.style.containIntrinsicSize = `auto ${remembered.width}px auto ${remembered.height}px`;
+      box.style.contentVisibility = 'auto';
+      watchContent();
     }
 
     const measure = () => {
@@ -4770,6 +4804,7 @@ function useMeasuredPaintSkip(live: boolean) {
       }
       return () => {
         armed = size;
+        armedSizes.set(box, size);
         // The one-size shorthand applies the tall turn's HEIGHT to both axes. An
         // off-screen 20 000 px turn then advertises a 20 000 px intrinsic WIDTH,
         // widening the transcript until the whole app is rendered as a thin strip.
@@ -4794,7 +4829,7 @@ function useMeasuredPaintSkip(live: boolean) {
       unwatchNear();
       drop();
     };
-  }, [live]);
+  }, [live, memoryKey]);
 
   return ref;
 }
@@ -4806,7 +4841,10 @@ function useMeasuredPaintSkip(live: boolean) {
  * turns nobody looked at.
  */
 // A compositor fling can advance by several screens before JS sees a scroll.
-const CHUNK_MOUNT_MARGIN = '9000px 0px';
+const CHUNK_MOUNT_MARGIN_PX = 9000;
+const CHUNK_MOUNT_MARGIN = `${CHUNK_MOUNT_MARGIN_PX}px 0px`;
+/** A chunk this many screens from the reader mounts in the same frame that it came near. */
+const CHUNK_MOUNT_NOW_SCREENS = 2;
 /** The mean height of a settled turn, for a turn that was never measured. */
 let turnHeightGuess = 240;
 let settledTurns = 0;
@@ -4891,7 +4929,45 @@ function holdsReader(box: Element): boolean {
   });
 }
 
-const chunkReports = new WeakMap<Element, (near: boolean) => void>();
+/** `distance` is how far the chunk stands from the screen, when the observer knows it. */
+type ChunkReport = (near: boolean, distance?: number) => void;
+const chunkReports = new WeakMap<Element, ChunkReport>();
+
+/** Chunks waiting to mount, with their distance from the screen when they came near. */
+const pendingMounts = new Map<() => boolean, number>();
+let mountTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * Mount a chunk that came into the band but not onto the screen, one chunk a task and
+ * the nearest first. Measured on 2 000 turns, a fling that mounted the whole band at each
+ * landing mounted two thirds of the session in a second, mostly chunks that the next
+ * wheel left behind before anyone saw them. A chunk that left the band meanwhile stays
+ * empty; one that the reader reaches first mounts at once.
+ */
+function mountSoon(mount: () => boolean, distance: number): void {
+  pendingMounts.set(mount, distance);
+  if (mountTimer === null) mountTimer = setTimeout(mountNext, 0);
+}
+
+function mountNext(): void {
+  mountTimer = null;
+  const pause = lastFling + FLING_MOUNT_PAUSE_MS - Date.now();
+  if (pause > 0) {
+    mountTimer = setTimeout(mountNext, pause);
+    return;
+  }
+  while (pendingMounts.size) {
+    let next: (() => boolean) | null = null;
+    let nearest = Infinity;
+    for (const [mount, distance] of pendingMounts) {
+      if (distance < nearest) [next, nearest] = [mount, distance];
+    }
+    if (!next) return;
+    pendingMounts.delete(next);
+    if (next()) break;
+  }
+  if (pendingMounts.size) mountTimer = setTimeout(mountNext, 0);
+}
 
 /** A fling can outrun the observer. Mount the destination before this scroll paints. */
 function mountLandingChunks(root: Element, low: number, high: number): void {
@@ -4916,18 +4992,97 @@ function mountLandingChunks(root: Element, low: number, high: number): void {
 const chunkObservers = new WeakMap<Element, IntersectionObserver>();
 let windowChunkObserver: IntersectionObserver | null = null;
 
+/** How long a scroller must stand still before far chunks empty. */
+const CHUNK_RELEASE_REST_MS = 1000;
+/** When each scroller last moved. */
+const lastScroll = new WeakMap<EventTarget, number>();
+/** Chunks waiting to empty until their scroller rests, by scroller. */
+const pendingReleases = new Map<EventTarget, Set<() => void>>();
+let releaseTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** When a scroller last moved by more than its own height in one event. */
+let lastFling = -Infinity;
+/** Band mounts wait this long after a fling step: the next step may leave them behind. */
+const FLING_MOUNT_PAUSE_MS = 150;
+
+function watchScrolling(root: EventTarget): void {
+  const scroller = root instanceof Element ? root : null;
+  let top = scroller?.scrollTop ?? 0;
+  let at = 0;
+  root.addEventListener('scroll', () => {
+    const now = Date.now();
+    if (scroller) {
+      // A wheel animates over several frames: judge the speed, not one step. A screen
+      // in a tenth of a second is past reading.
+      const speed = Math.abs(scroller.scrollTop - top) / Math.max(8, now - (lastScroll.get(root) ?? at));
+      if (speed * 100 > scroller.clientHeight) lastFling = now;
+      top = scroller.scrollTop;
+    }
+    at = now;
+    lastScroll.set(root, now);
+  }, { passive: true });
+}
+
+/**
+ * Empty a far chunk now, or once its scroller rests. Measured on 2 000 turns, a fling
+ * that emptied each chunk it left paid for the unmount, a forced layout to measure the
+ * chunk and the mount again on the way back, all while the compositor needed the frame.
+ */
+function releaseWhenResting(root: EventTarget, release: () => void): void {
+  const moved = lastScroll.get(root);
+  if (moved === undefined || Date.now() - moved >= CHUNK_RELEASE_REST_MS) {
+    release();
+    return;
+  }
+  let waiting = pendingReleases.get(root);
+  if (!waiting) pendingReleases.set(root, (waiting = new Set()));
+  waiting.add(release);
+  scheduleReleases(CHUNK_RELEASE_REST_MS);
+}
+
+function scheduleReleases(delay: number): void {
+  if (releaseTimer !== null) return;
+  releaseTimer = setTimeout(() => {
+    releaseTimer = null;
+    const now = Date.now();
+    let wait = 0;
+    for (const [root, waiting] of pendingReleases) {
+      const rest = CHUNK_RELEASE_REST_MS - (now - (lastScroll.get(root) ?? 0));
+      if (rest > 0) {
+        wait = Math.max(wait, rest);
+        continue;
+      }
+      pendingReleases.delete(root);
+      for (const release of waiting) release();
+    }
+    if (pendingReleases.size) scheduleReleases(Math.max(16, wait));
+  }, delay);
+}
+
 /** Report whether the chunk is within the mount band of its scroller. */
-function observeChunk(box: Element, report: (near: boolean) => void): () => void {
+function observeChunk(box: Element, report: ChunkReport): () => void {
   if (typeof IntersectionObserver === 'undefined') return () => {};
   const root = scrollerOf(box);
   let observer = root ? chunkObservers.get(root) : windowChunkObserver;
   if (!observer) {
     observer = new IntersectionObserver(
       (entries) => {
-        for (const entry of entries) chunkReports.get(entry.target)?.(entry.isIntersecting);
+        for (const entry of entries) {
+          // `rootBounds` holds the band's margin; the screen is the box inside it.
+          const band = entry.rootBounds;
+          const rect = entry.boundingClientRect;
+          const top = band ? band.top + CHUNK_MOUNT_MARGIN_PX : 0;
+          const bottom = band ? band.bottom - CHUNK_MOUNT_MARGIN_PX : 0;
+          // Screens away from the scroller's own box.
+          const distance = band && bottom > top
+            ? Math.max(0, top - rect.bottom, rect.top - bottom) / (bottom - top)
+            : undefined;
+          chunkReports.get(entry.target)?.(entry.isIntersecting, distance);
+        }
       },
       { root, rootMargin: CHUNK_MOUNT_MARGIN },
     );
+    if (typeof window !== 'undefined') watchScrolling(root ?? window);
     if (root) chunkObservers.set(root, observer);
     else windowChunkObserver = observer;
   }
@@ -4974,12 +5129,13 @@ export function TranscriptChunk({
   const [isMounted, setMounted] = useState(!deferred || typeof IntersectionObserver === 'undefined');
   // The height that the chunk had when it emptied, and holds since.
   const [height, setHeight] = useState<number | null>(null);
-  const state = useRef({ holds: 0, far: false, shown: false });
+  const state = useRef({ holds: 0, far: false, shown: false, mounted: false });
   // Keep a pinned chunk through the first scroll event after the jump.
   if (pinned && !isMounted) setMounted(true);
   const shown = isMounted || live || pinned;
   useLayoutEffect(() => {
     state.current.shown = shown && !live && !pinned;
+    state.current.mounted = shown;
   }, [live, pinned, shown]);
 
   // Empty a far chunk unless the reader left something in it.
@@ -4993,6 +5149,7 @@ export function TranscriptChunk({
     const measured = rect.height;
     if (measured <= 0) return;
     setHeight(chunkHeight(box, measured));
+    rememberSkips(box);
     setMounted(false);
   }, [paintSkip]);
 
@@ -5020,9 +5177,18 @@ export function TranscriptChunk({
   useEffect(() => {
     const box = paintSkip.current;
     if (!box) return;
-    return observeChunk(box, (near) => {
+    const root: EventTarget | null = scrollerOf(box) ?? (typeof window === 'undefined' ? null : window);
+    const mountLater = () => {
+      if (state.current.far || state.current.mounted) return false;
+      flushSync(() => setMounted(true));
+      return true;
+    };
+    return observeChunk(box, (near, distance) => {
       state.current.far = !near;
-      if (near) setMounted(true);
+      // Within two screens the chunk can be on screen before a task runs.
+      if (near && distance !== undefined && distance > CHUNK_MOUNT_NOW_SCREENS) mountSoon(mountLater, distance);
+      else if (near) setMounted(true);
+      else if (root) releaseWhenResting(root, release);
       else release();
     });
   }, [paintSkip, release]);
@@ -5045,6 +5211,15 @@ export function TranscriptChunk({
   );
 }
 
+/**
+ * `toLocaleString('en-GB', { hourCycle: 'h23' })` with the fields that it adds itself.
+ * Each call of `toLocaleString` builds a new formatter; a remounted chunk stamps 32 turns.
+ */
+const turnStampFormat = new Intl.DateTimeFormat('en-GB', {
+  hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric',
+  hour: 'numeric', minute: 'numeric', second: 'numeric',
+});
+
 function TurnStamp({ position, createdAt }: { position?: number; createdAt?: number }) {
   'use no memo'; // The owner caches the stamp; it has no state.
 
@@ -5056,7 +5231,7 @@ function TurnStamp({ position, createdAt }: { position?: number; createdAt?: num
     <span className="ml-auto font-normal text-dialog-hint tabular-nums">
       {hasDate && (
         <time dateTime={date.toISOString()}>
-          {date.toLocaleString('en-GB', { hourCycle: 'h23' })}
+          {turnStampFormat.format(date)}
         </time>
       )}
       {hasPosition && hasDate && ' / '}
@@ -5287,7 +5462,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   // from its own measured height. The running turn is never skipped: it is the row
   // being read, and its height is still moving. The box is a `flow-root` so that
   // arming it cannot change the height it was armed with.
-  const paintSkip = useMeasuredPaintSkip(streaming || searching);
+  const paintSkip = useMeasuredPaintSkip(streaming || searching, turn && `${turn.turn_id}\n${turn.trace_revision ?? ''}`);
 
   return (
     <article

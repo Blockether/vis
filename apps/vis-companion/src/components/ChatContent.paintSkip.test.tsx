@@ -699,6 +699,70 @@ describe('the turn beside the one being read is never skipped', () => {
     expect(getByRole('button')).toHaveAttribute('aria-expanded', 'true');
   });
 
+  it('keeps a far chunk whole while its scroller moves, and empties it once it rests', () => {
+    // Regression: a fling emptied each chunk it left and mounted it again on the way back.
+    // On 2 000 turns the fast-scroll probe spent twice the main thread of the build that
+    // kept every turn.
+    const { container } = render(
+      <div data-keeps-reading-position>
+        <TranscriptChunk live={false} turnIds={['t1']}>
+          <p data-turn-id="t1">one</p>
+        </TranscriptChunk>
+      </div>,
+    );
+    const scroller = container.firstElementChild as HTMLElement;
+    const chunk = scroller.firstElementChild as HTMLElement;
+    layout(chunk, 600, 480);
+    const band = (near: boolean) => {
+      for (const neighbour of neighbours.filter((entry) => entry.target === chunk && entry.rootMargin === '9000px 0px'))
+        act(() => neighbour.report(near));
+    };
+    act(() => scroller.dispatchEvent(new Event('scroll')));
+    band(false);
+    expect(chunk).toHaveTextContent('one');
+
+    act(() => vi.advanceTimersByTime(600));
+    act(() => scroller.dispatchEvent(new Event('scroll')));
+    act(() => vi.advanceTimersByTime(600));
+    expect(chunk).toHaveTextContent('one');
+
+    act(() => vi.advanceTimersByTime(500));
+    expect(chunk.querySelector('[data-turn-id]')).toBeNull();
+    expect(chunk.style.height).toBe('480px');
+  });
+
+  it('brings a skipped turn back skipped at its size when its chunk fills again', () => {
+    // Regression: each remounted turn laid out again and waited out the quiet period
+    // before it was skipped, so a chunk mounted ahead of a fling laid out all its turns.
+    const view = render(
+      <TranscriptChunk live={false} turnIds={['remembered']}>
+        <div data-turn-id="remembered">
+          <AssistantMessage turn={{ ...turn, turn_id: 'remembered' }} />
+        </div>
+      </TranscriptChunk>,
+    );
+    const chunk = view.container.querySelector('[data-turn-chunk]') as HTMLElement;
+    const article = chunk.querySelector('article') as HTMLElement;
+    layout(article, 390, 612.5);
+    flushFrames();
+    waitOut();
+    expect(article.style.containIntrinsicSize).toBe('auto 390px auto 612.5px');
+
+    layout(chunk, 390, 612.5);
+    const band = (near: boolean) => {
+      for (const neighbour of neighbours.filter((entry) => entry.target === chunk && entry.rootMargin === '9000px 0px'))
+        act(() => neighbour.report(near));
+    };
+    band(false);
+    expect(article.isConnected).toBe(false);
+    band(true);
+
+    const again = chunk.querySelector('article') as HTMLElement;
+    expect(again).not.toBe(article);
+    expect(again.style.contentVisibility).toBe('auto');
+    expect(again.style.containIntrinsicSize).toBe('auto 390px auto 612.5px');
+  });
+
   it('keeps the turn order between reports while no turn comes or goes', () => {
     // Regression: each report sorted every turn by DOM position again. A 2 000-turn
     // session that streamed spent most of its main thread there (4.1 s of script for
