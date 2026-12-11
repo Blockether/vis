@@ -37,7 +37,7 @@
  * (`titlebar:` in `index.css`). Pake's `--app-version` is what the OS shows as the app version.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appDir, syncPackageVersion } from './version.mjs';
@@ -66,6 +66,20 @@ export function desktopTargets(platform, arch, dev = false) {
     { targets: 'appimage', ext: 'AppImage', asset: `linux-${arch}` },
   ];
 }
+
+/**
+ * The Windows ARM64 MSI as Tauri names it. Pake 3.15.7 looks for `_aarch64_` instead and
+ * fails after the signed build (fixed in Pake 3.22.0), so packaging takes this file.
+ */
+export const windowsArm64Msi = (cargoTargetDir, version) =>
+  join(
+    cargoTargetDir,
+    'aarch64-pc-windows-msvc',
+    'release',
+    'bundle',
+    'msi',
+    `${APP_NAME}_${version}_arm64_en-US.msi`,
+  );
 
 /** Release asset name for one installer: `vis-companion-<version>-<platform-arch>.<ext>`. */
 export const assetName = (version, target) =>
@@ -367,6 +381,11 @@ export function packageDesktop({
     const bundleName = platform === 'linux' ? APP_NAME.toLowerCase() : APP_NAME;
     const produced = join(outDir, `${bundleName}.${target.ext}`);
     rmSync(produced, { force: true });
+    const armMsi =
+      platform === 'win32' && target.targets === 'arm64'
+        ? windowsArm64Msi(env.CARGO_TARGET_DIR, version)
+        : null;
+    if (armMsi) rmSync(armMsi, { force: true });
     log(`▸ pake ${args.join(' ')}`);
     const run = spawnSync(process.execPath, [pakeCli, ...args], {
       cwd: outDir,
@@ -374,7 +393,12 @@ export function packageDesktop({
       env,
     });
     if (run.error) throw run.error;
-    if (run.status !== 0) throw new Error(`pake failed for --targets ${target.targets}`);
+    if (run.status !== 0 && armMsi && existsSync(armMsi)) {
+      copyFileSync(armMsi, produced);
+      rmSync(armMsi, { force: true });
+    } else if (run.status !== 0) {
+      throw new Error(`pake failed for --targets ${target.targets}`);
+    }
     if (!existsSync(produced)) throw new Error(`pake reported success but ${produced} is missing`);
     const asset = join(outDir, assetName(version, target));
     rmSync(asset, { force: true });

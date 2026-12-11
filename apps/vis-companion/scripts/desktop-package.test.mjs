@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -29,6 +29,7 @@ vi.mock('node:fs', async (importOriginal) => {
     ...original,
     existsSync: vi.fn(() => true),
     mkdirSync: vi.fn(),
+    copyFileSync: vi.fn(),
     renameSync: vi.fn(),
     rmSync: vi.fn(),
     writeFileSync: vi.fn(),
@@ -393,6 +394,25 @@ describe('desktop release platforms', () => {
     expect(renameSync.mock.calls.map(([source]) => basename(source))).toEqual(['Vis.dmg']);
     expect(spawnSync).toHaveBeenCalledTimes(2);
     expect(spawnSync.mock.calls[1][1]).toContain('--multi-arch');
+  });
+
+  it('takes the signed Windows ARM64 MSI when Pake cannot find it', () => {
+    vi.stubEnv('CARGO_TARGET_DIR', '/cache/target');
+    spawnSync.mockReturnValueOnce({ status: 0 }).mockReturnValueOnce({ status: 1 });
+    const assets = packageDesktop({ platform: 'win32', arch: 'arm64', log: vi.fn() });
+    expect(assets.map((asset) => basename(asset))).toEqual(['vis-companion-1.0.0-windows-arm64.msi']);
+    expect(copyFileSync).toHaveBeenCalledWith(
+      join(resolve('/cache/target'), 'aarch64-pc-windows-msvc', 'release', 'bundle', 'msi', 'Vis_1.0.0_arm64_en-US.msi'),
+      join('/app', 'build', 'desktop', 'Vis.msi'),
+    );
+  });
+
+  it('still fails Windows ARM64 packaging without a built MSI', () => {
+    existsSync.mockImplementation((path) => !String(path).endsWith('_arm64_en-US.msi'));
+    spawnSync.mockReturnValueOnce({ status: 0 }).mockReturnValueOnce({ status: 1 });
+    expect(() => packageDesktop({ platform: 'win32', arch: 'arm64', log: vi.fn() })).toThrow(
+      'pake failed for --targets arm64',
+    );
   });
 
   it('installs isolated signing tools and packages Windows without invoking a command shell', () => {
