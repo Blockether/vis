@@ -5,7 +5,7 @@
   "description": "Return a greeting.",
   "category": "tools",
   "alias": "fixture",
-  "permissions": {"executables": {"probe": {"reason": "Check the input file."}}},
+  "permissions": {"executables": {"probe": {"reason": "Check the input file."}, "browser": {"reason": "Drive a browser.", "jail": true, "home": "private", "env": ["LANG_HINT"], "files": [{"path": "${root}", "mode": "read", "reason": "Open local pages."}], "network": ["*"], "display": true, "background": true}, "fetch": {"reason": "Fetch two hosts.", "network": ["example.com", "*.example.org", "localhost"]}}},
   "tools": [
     {
       "id": "echo",

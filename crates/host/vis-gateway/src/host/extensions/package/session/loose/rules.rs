@@ -217,6 +217,17 @@ fn pattern(rule: &str, s: &str) -> bool {
         r"^[A-Za-z_][A-Za-z0-9_]*$" => {
             s.as_bytes().first().is_some_and(|&b| alpha(b)) && s.bytes().all(name)
         }
+        r"^(?:\*|(?:\*\.)?[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*)$" => {
+            s == "*"
+                || s.strip_prefix("*.").unwrap_or(s).split('.').all(|label| {
+                    let bytes = label.as_bytes();
+                    bytes.first().is_some_and(u8::is_ascii_alphanumeric)
+                        && bytes.last().is_some_and(u8::is_ascii_alphanumeric)
+                        && bytes
+                            .iter()
+                            .all(|b| b.is_ascii_alphanumeric() || *b == b'-')
+                })
+        }
         r"^[^/\s]+$" => word() && !s.contains('/'),
         r"^[^\r\n]*\S[^\r\n]*$" => no_line() && s.chars().any(|c| !whitespace(c)),
         r"^[^\r\n]+$" => !s.is_empty() && no_line(),

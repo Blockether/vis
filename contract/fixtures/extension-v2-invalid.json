@@ -208,6 +208,42 @@
     "implementations": {"toy": "entry.ex"},
     "permissions": {"executables": {"probe": {"reason": "Check.", "network": []}}}
   },
+  "program network host has a path": {
+    "contract_version": 2,
+    "name": "vis-fixture",
+    "version": "1.0.0",
+    "description": "Return a greeting.",
+    "tools": [],
+    "implementations": {"toy": "entry.ex"},
+    "permissions": {"executables": {"probe": {"reason": "Check.", "network": ["example.com/x"]}}}
+  },
+  "program network wildcard inside a host": {
+    "contract_version": 2,
+    "name": "vis-fixture",
+    "version": "1.0.0",
+    "description": "Return a greeting.",
+    "tools": [],
+    "implementations": {"toy": "entry.ex"},
+    "permissions": {"executables": {"probe": {"reason": "Check.", "network": ["a.*.example.com"]}}}
+  },
+  "program network host ends with a dot": {
+    "contract_version": 2,
+    "name": "vis-fixture",
+    "version": "1.0.0",
+    "description": "Return a greeting.",
+    "tools": [],
+    "implementations": {"toy": "entry.ex"},
+    "permissions": {"executables": {"probe": {"reason": "Check.", "network": ["example.com."]}}}
+  },
+  "program network host has a port": {
+    "contract_version": 2,
+    "name": "vis-fixture",
+    "version": "1.0.0",
+    "description": "Return a greeting.",
+    "tools": [],
+    "implementations": {"toy": "entry.ex"},
+    "permissions": {"executables": {"probe": {"reason": "Check.", "network": ["example.com:443"]}}}
+  },
   "runtime-specific prompt map": {
     "contract_version": 2,
     "name": "vis-fixture",
