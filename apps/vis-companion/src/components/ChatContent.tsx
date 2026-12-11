@@ -3585,10 +3585,12 @@ const TraceSegment = memo(function TraceSegment({
         </div>
       )}
       {/* Without a digest or its code, the views that no form owns stay one-line runs. */}
-      {(!digest || chunks.length === 0) && client && sid && (
+      {/* Most turns have no stray view and no attachment: mount neither, a fiber and its
+          hooks for each turn of a long session. */}
+      {(!digest || chunks.length === 0) && client && sid && strayViews.length > 0 && (
         <LiveView views={strayViews} client={client} sid={sid} />
       )}
-      {client && sid && (
+      {client && sid && railAttachments.length > 0 && (
         <AttachmentRail
           client={client}
           sid={sid}
@@ -4834,7 +4836,15 @@ function EarlierStepsButton({ failed, onClick }: { failed: boolean; onClick: () 
 
 type TurnTraceProps = Omit<ComponentProps<typeof IterationTrace>, 'iterations'> & { turn: TranscriptTurn };
 
+const NO_ITERATIONS: TranscriptIteration[] = [];
+
 function TurnTrace(props: TurnTraceProps) {
+  // A turn whose whole trace is here has no earlier steps to read: it skips the window's
+  // state, refs and effects, ten hooks for each turn of a long session.
+  if (!props.turn.iterations_offset) {
+    const { turn, ...rest } = props;
+    return <IterationTrace key={turn.trace_revision} {...rest} iterations={turn.iterations ?? NO_ITERATIONS} />;
+  }
   return <WindowedTurnTrace key={props.turn.trace_revision} {...props} />;
 }
 
