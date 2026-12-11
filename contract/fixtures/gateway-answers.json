@@ -1,5 +1,18 @@
 {
   "answers": {
+    "GET /v1/sessions/:sid/transcript/search": {
+      "hits": [
+        {
+          "turn_id": "aaaabbbb-cccc-4ddd-8eee-ffff00001111",
+          "turn_position": 0,
+          "side": "request",
+          "snippet": "🌱 NEEDLE",
+          "offsets": [{ "start": 3, "end": 9 }]
+        }
+      ],
+      "total": 2,
+      "next_offset": 1
+    },
     "GET /v1/runtimes": {
       "runtimes": [
         {

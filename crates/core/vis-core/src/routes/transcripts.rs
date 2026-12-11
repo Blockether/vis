@@ -16,6 +16,7 @@ mod uploads;
 pub(crate) use uploads::Uploads;
 
 pub(super) const ROUTES: super::Area = &[
+    (Method::Get, "/v1/sessions/:sid/transcript/search", search),
     (Method::Get, "/v1/sessions/:sid/transcript", transcript),
     (Method::Get, "/v1/sessions/:sid/inspect", inspect::route),
     (
@@ -105,6 +106,46 @@ fn transcript<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<
         let id = path_id(p, "sid");
         answer(200, transcript_page(g, req, &id, None).await?)
     })
+}
+
+fn search<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let id = path_id(p, "sid");
+        if !valid_uuid(&id) {
+            return Err(not_found("session", &id));
+        }
+        let offset = search_bound(req, "offset")?.unwrap_or_default();
+        let limit = search_bound(req, "limit")?.unwrap_or(100).clamp(1, 200);
+        let query = req.query_raw("q").unwrap_or_default().trim().to_owned();
+        if query.chars().count() > 256 {
+            return Err(ApiError::new(
+                400,
+                "invalid-query",
+                "Search text must be at most 256 characters",
+            ));
+        }
+        let page = g
+            .services()
+            .store
+            .transcript_search(id.to_ascii_lowercase(), query, offset, limit)
+            .await?
+            .ok_or_else(|| not_found("session", &id))?;
+        answer(200, page)
+    })
+}
+
+fn search_bound(req: &Request, key: &str) -> Result<Option<usize>, ApiError> {
+    req.query_raw(key)
+        .map(|s| {
+            s.parse().map_err(|_| {
+                ApiError::new(
+                    400,
+                    "invalid-window",
+                    "offset and limit must be non-negative integers",
+                )
+            })
+        })
+        .transpose()
 }
 
 pub(super) async fn transcript_page(

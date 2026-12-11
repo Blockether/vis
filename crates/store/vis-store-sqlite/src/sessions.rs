@@ -197,6 +197,15 @@ impl SessionStore for SqliteStore {
         SqliteStore::session_fork_with_state(self, sid, through, root, before_commit)
     }
 
+    fn transcript_search(
+        &self,
+        id: &str,
+        query: &str,
+        offset: usize,
+        limit: usize,
+    ) -> vis_store::Result<TranscriptSearchPage> {
+        SqliteStore::transcript_search(self, id, query, offset, limit)
+    }
     fn session_create(&self, input: &NewSession) -> vis_store::Result<String> {
         if input.root.is_empty() {
             return Err(vis_store::Error::Invalid("persistance/missing-root"));

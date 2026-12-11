@@ -34,6 +34,8 @@ fn snippet(s: Option<String>) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+type MatchRow = (String, String, String, i64, i64, Option<String>);
+
 /// Snippet of the first and second FTS column of one row.
 type Snippets = (Option<String>, Option<String>);
 
@@ -45,7 +47,7 @@ fn snippets(
     fts: &str,
     reply: bool,
     query: &str,
-    kept: &[(String, String, String, i64, i64)],
+    kept: &[MatchRow],
 ) -> Result<BTreeMap<i64, Snippets>> {
     let Some(oldest) = kept.iter().map(|hit| hit.4).min() else {
         return Ok(BTreeMap::new());
@@ -81,12 +83,13 @@ fn hits(
     ids: Option<&str>,
     channel: Option<&str>,
 ) -> Result<Vec<(String, SearchHit)>> {
-    let (fts, joins, early, at) = if reply {
+    let (fts, joins, early, at, part) = if reply {
         (
             REPLY,
             "JOIN session_turn_iteration i ON i.rowid=f.rid JOIN session_turn_state st ON st.id=i.session_turn_state_id JOIN session_turn_soul q ON q.id=st.session_turn_soul_id",
             "session_turn_iteration i JOIN session_turn_state st ON st.id=i.session_turn_state_id JOIN session_turn_soul q ON q.id=st.session_turn_soul_id JOIN session_state s ON s.id=q.session_state_id WHERE i.rowid=transcript_reply_fts.rowid",
             "i.created_at",
+            "i.id",
         )
     } else {
         (
@@ -94,9 +97,10 @@ fn hits(
             "JOIN session_turn_soul q ON q.rowid=f.rid",
             "session_turn_soul q JOIN session_state s ON s.id=q.session_state_id WHERE q.rowid=transcript_request_fts.rowid",
             "q.created_at",
+            "NULL",
         )
     };
-    let sql=format!("SELECT cs.id,q.id,q.request_kind,{at},f.rid FROM
+    let sql=format!("SELECT cs.id,q.id,q.request_kind,{at},f.rid,{part} FROM
         (SELECT rowid rid FROM {fts} WHERE {fts} MATCH ?1 AND (?2 IS NULL OR EXISTS (SELECT 1 FROM {early}
         AND s.session_soul_id IN (SELECT value FROM json_each(?2)))) ORDER BY rowid DESC LIMIT 20000) f {joins}
         JOIN session_state s ON s.id=q.session_state_id JOIN session_soul cs ON cs.id=s.session_soul_id WHERE {VISIBLE} ORDER BY f.rid DESC");
@@ -107,6 +111,7 @@ fn hits(
             r.get::<_, String>(2)?,
             r.get::<_, i64>(3)?,
             r.get::<_, i64>(4)?,
+            r.get::<_, Option<String>>(5)?,
         ))
     })?;
     // Keep at most 6 hits for each of 200 sessions before snippets: snippet()
@@ -126,7 +131,7 @@ fn hits(
     let mut snippets = snippets(db, fts, reply, query, &kept)?;
     let mut council_cache = BTreeMap::new();
     let mut result = Vec::new();
-    for (sid, turn, kind, at, rid) in kept {
+    for (sid, turn, kind, at, rid, part) in kept {
         let (s0, s1) = snippets.remove(&rid).unwrap_or_default();
         let (side, text) = if !reply {
             (SearchSide::Request, s0)
@@ -140,7 +145,7 @@ fn hits(
         let (request_kind, council) = if kind == "user" {
             (RequestKind::User, None)
         } else {
-            let entry = match council_cache.entry(turn) {
+            let entry = match council_cache.entry(turn.clone()) {
                 std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
                 std::collections::btree_map::Entry::Vacant(e) => {
                     let value = read_council(db, e.key())?;
@@ -152,6 +157,9 @@ fn hits(
         result.push((
             sid,
             SearchHit {
+                turn_id: turn,
+                turn_position: 0,
+                part,
                 side,
                 snippet: snippet(text),
                 at,
@@ -289,7 +297,10 @@ impl SqliteStore {
                 (SELECT max(i.created_at) FROM session_turn_iteration i WHERE i.session_turn_state_id=f.id) END
                 FROM session_turn_state f WHERE f.session_turn_soul_id=q.id ORDER BY version DESC LIMIT 1)),cs.created_at)
                 FROM session_soul cs LEFT JOIN session_state s ON s.session_soul_id=cs.id LEFT JOIN session_turn_soul q ON q.session_state_id=s.id
-                WHERE cs.id IN (SELECT value FROM json_each(?1)) GROUP BY cs.id",[keys],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?.into_iter().collect::<BTreeMap<_,_>>();
+                WHERE cs.id IN (SELECT value FROM json_each(?1)) GROUP BY cs.id",[&keys],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?.into_iter().collect::<BTreeMap<_,_>>();
+            let found = serde_json::to_string(&groups.values().flat_map(|(_, hits)| hits.iter().map(|hit| &hit.turn_id)).collect::<Vec<_>>())?;
+            let positions = turn_positions(db, &keys, &found)?;
+            groups.retain(|_, (is_in_title, hits)| attach_positions(hits, &positions, *is_in_title));
             let mut result=Vec::with_capacity(groups.len());
             for (id,(is_in_title,mut hits)) in groups {
                 hits.sort_by_key(|h|(h.side,std::cmp::Reverse(h.at)));
@@ -307,4 +318,36 @@ impl SqliteStore {
             Ok(result)
         })
     }
+}
+
+fn attach_positions(
+    hits: &mut Vec<SearchHit>,
+    positions: &BTreeMap<String, usize>,
+    is_in_title: bool,
+) -> bool {
+    hits.retain_mut(|hit| {
+        let Some(&position) = positions.get(&hit.turn_id) else {
+            return false;
+        };
+        hit.turn_position = position;
+        true
+    });
+    is_in_title || !hits.is_empty()
+}
+
+fn turn_positions(db: &Connection, sessions: &str, found: &str) -> Result<BTreeMap<String, usize>> {
+    let order = crate::sql::ORDER.trim_start_matches("ORDER BY ");
+    let sql = format!("WITH RECURSIVE chain(sid,id,parent_state_id,depth) AS (
+        SELECT s.session_soul_id,s.id,s.parent_state_id,0 FROM json_each(?1) j
+        JOIN session_state s ON s.id=(SELECT id FROM session_state WHERE session_soul_id=j.value ORDER BY version DESC LIMIT 1)
+        UNION ALL SELECT c.sid,s.id,s.parent_state_id,c.depth+1 FROM chain c JOIN session_state s ON s.id=c.parent_state_id),
+        positions AS (SELECT q.id,row_number() OVER (PARTITION BY c.sid ORDER BY {order})-1 ordinal
+        FROM chain c JOIN session_turn_soul q ON q.session_state_id=c.id
+        WHERE EXISTS(SELECT 1 FROM session_turn_state WHERE session_turn_soul_id=q.id))
+        SELECT id,ordinal FROM positions WHERE id IN (SELECT value FROM json_each(?2))");
+    Ok(rows(db, &sql, params![sessions, found], |r| {
+        Ok((r.get(0)?, r.get(1)?))
+    })?
+    .into_iter()
+    .collect())
 }

@@ -31,6 +31,9 @@ import {
 import { ArtifactsSheet } from '../components/ArtifactsSheet';
 import { TurnAgents, agentsByTurn, currentTurn, dockTeams, leaderLane, storedAgents, storedClocks, storedLeaderLane, useAgentTeam, waitLine, type LeaderLane } from '../components/AgentTeam';
 import { agentPath } from '../components/AgentCrumb';
+import { SessionFind } from '../components/SessionFind';
+import { useSessionFind } from '../lib/use-session-find';
+import type { TranscriptSearchTarget } from '../lib/gateway';
 import { useSessionActive } from '../lib/session-active';
 import { AgentDock } from '../components/AgentDock';
 import { ScopedSettingsScreen } from './settings/ScopedSettingsScreen';
@@ -1108,10 +1111,12 @@ export function SessionScreen({
   fresh = false,
   talk,
   sidebar,
+  searchTarget,
 }: {
   client: GatewayClient;
   subscriptions: SessionSubscriptionHub;
   sid: string;
+  searchTarget?: TranscriptSearchTarget;
   onBack: () => void;
   onOpenSession: (sid: string, fresh?: boolean) => void;
   /** Says the parent of this session, or null: the shell's way back from a subagent session goes there. */
@@ -6300,7 +6305,22 @@ export function SessionScreen({
   };
   // A session without turns has nothing to export.
   const canExport = turns.length > 0;
+  const revealSearchHit = async (hit: TranscriptSearchTarget) => {
+    jumpToTurn(hit.turnId, hit.turnPosition ?? 0);
+    // Jumping alone does not establish that the specific text is visible.
+    return false;
+  };
+  const liveFindTurn = paintedRunningTurn ?? runningTurn;
+  const find = useSessionFind({ client, sid, surface: surfaceRef, isActive, live: liveFindTurn, reveal: revealSearchHit });
+  const revealSearchTarget = useEffectEvent((hit: TranscriptSearchTarget) => void revealSearchHit(hit));
+  const shownSearchTarget = useRef<TranscriptSearchTarget | undefined>(undefined);
+  useEffect(() => {
+    if (!isActive || loading || !searchTarget || shownSearchTarget.current === searchTarget) return;
+    shownSearchTarget.current = searchTarget;
+    revealSearchTarget(searchTarget);
+  }, [isActive, loading, searchTarget]);
   const headerCommands: SessionHeaderCommands = {
+    find,
     back: onBack,
     openParent: (parentId) => onOpenSession(parentId),
     exportSession: canExport ? askExport : undefined,
@@ -6380,6 +6400,7 @@ export function SessionScreen({
                   : undefined
               }
             />
+          <SessionFind find={find} />
           {pickedApp?.slot === 'sheet' && (
             <SessionAppSlot client={client} sid={sid} view={pickedApp.view} slot="sheet" onClose={closeApp} />
           )}
