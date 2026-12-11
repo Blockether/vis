@@ -435,3 +435,12 @@ it("rebases a failed send around a newer unowned literal", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Remove photo-1.png" }));
   expect(editor().value).toBe("\n\nLiteral [IMAGE #1]");
 });
+
+it("draws an owned image marker in the composer as a chip", async () => {
+  renderSessionScreen();
+  await pasteImage();
+  const marks = document.querySelector("[data-composer-marks]");
+  expect(marks?.textContent).toContain("Image #1");
+  fireEvent.input(editor(), { target: { value: "" } });
+  await waitFor(() => expect(document.querySelector("[data-composer-marks]")).toBeNull());
+});

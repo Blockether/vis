@@ -92,6 +92,7 @@ import { nextActiveFile, withOpenFile, type OpenFile } from '../lib/open-files';
 import { HumanInputPrompt } from '../components/HumanInputPrompt';
 import { TranscriptOutline } from '../components/TranscriptOutline';
 import { PasteEditor } from '../components/PasteEditor';
+import { ComposerMarks } from '../components/ComposerMarks';
 import { BackgroundTasks } from '../components/BackgroundTasks';
 import { QueuedTurnsTray } from '../components/QueuedTurnsTray';
 import { useSessionViews } from '../lib/session-views';
@@ -6959,6 +6960,13 @@ export function SessionScreen({
                     or Shift+Enter. */}
                   {renderVoiceControl()}
 
+                  <div className="relative min-w-0 flex-1 [&:has([data-composer-marks])>textarea]:text-transparent [&:has([data-composer-marks])>textarea]:caret-dialog-foreground">
+                  <ComposerMarks
+                    editor={composerRef}
+                    text={prompt}
+                    markers={attachments.flatMap((attachment) => attachment.reference ? [attachment.reference] : [])}
+                    className="px-1 py-2 text-ui text-dialog-foreground mouse:py-1 mouse:text-title"
+                  />
                   <textarea
                     ref={composerRef}
                     rows={1}
@@ -6987,7 +6995,7 @@ export function SessionScreen({
                     }
                     aria-autocomplete="list"
                     aria-haspopup="listbox"
-                    className="h-8 min-h-8 max-h-20 min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent px-1 py-2 text-ui text-dialog-foreground outline-none placeholder:whitespace-nowrap placeholder:text-dialog-hint disabled:text-cancelled-foreground mouse:h-7 mouse:min-h-7 mouse:py-1 mouse:text-title"
+                    className="h-8 min-h-8 max-h-20 block w-full resize-none overflow-y-auto border-0 bg-transparent px-1 py-2 text-ui text-dialog-foreground outline-none placeholder:whitespace-nowrap placeholder:text-dialog-hint disabled:text-cancelled-foreground mouse:h-7 mouse:min-h-7 mouse:py-1 mouse:text-title"
                     onPaste={handlePaste}
                     onCopy={handleComposerCopy}
                     onCut={handleComposerCopy}
@@ -7187,6 +7195,7 @@ export function SessionScreen({
                       }
                     }}
                   />
+                  </div>
 
                   {/* The action rail keeps a CONSTANT footprint. Send and stop used to
                     mount and unmount independently, so starting a turn, typing during
