@@ -40,7 +40,7 @@ ASCII letters, digits, hyphens, and underscores.
 
 | Step | Effect |
 | --- | --- |
-| `wait-text "text" [timeout-ms]` | Wait for exact visible text. Default timeout is 60 seconds. |
+| `wait-text "text" [timeout-ms]` | Wait for a literal substring of visible text. Default timeout is 60 seconds. |
 | `wait-gone "text" [timeout-ms]` | Wait for text to disappear. Use `wait-text` first if it might still appear. |
 | `wait-at ROW COL "text" [timeout-ms]` | Wait for text to start at a one-based cell. Negative rows count from the bottom. |
 | `wait-idle MS` | Wait for `MS` of PTY silence, starting at this step. |
@@ -109,6 +109,20 @@ the replay world and let redraws finish before capture. Use
 Run `apps/vis-tui/e2e/frame-suite.sh dark OUT` from the repository root after
 building both binaries and installing Node.js. It checks transcript text in each
 synchronized frame and keeps the reading row fixed while streaming or resizing.
+It also checks the raw stream for empty frames and unsynchronized text or clears.
+
+Compare two builds with the same fixture and test clock:
+
+```sh
+TUIDIFF_COLS=80 apps/vis-tui/e2e/frame-suite.sh compare dark target/parity \
+  /absolute/path/to/main/vis-tui /absolute/path/to/candidate/vis-tui
+```
+
+Use a new output directory. Set `TUIDIFF_COLS=200` for a wide terminal or
+`TUIDIFF_FRAME_IDLE_MS=500` for slower input pacing. The comparison reports
+all differing checkpoints and shows the first grid diff. It compares text,
+styles, and cursor at settled snapshots, not the number or timing of animation
+frames. Both runs still check the raw stream and the reading row.
 
 | Scenario | What it opens |
 |---|---|

@@ -155,7 +155,10 @@ jobs:
           node-version: "^24.15.0"
       - name: Check long transcript frames and reading position
         working-directory: apps/vis-tui
-        run: e2e/frame-suite.sh dark "$VIS_HOME/frames"
+        run: |
+          node --test e2e/frame-compare.test.mjs
+          tui="$GITHUB_WORKSPACE/target/debug/vis-tui"
+          e2e/frame-suite.sh compare dark "$VIS_HOME/frames" "$tui" "$tui"
       - name: Replay gateway responses in both terminal themes
         working-directory: apps/vis-tui
         run: |

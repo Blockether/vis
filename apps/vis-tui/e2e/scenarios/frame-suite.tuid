@@ -1,6 +1,8 @@
 # Scroll through the paged fixture and park before the first live delta.
 clock 1796527199999
 wait-text "History reply 080" 30000
+wait-text "No provider configured." 10000
+wait-text "No git" 10000
 wait-idle 150
 guard-frames "History "
 keys PageUp
@@ -26,6 +28,7 @@ wait-idle 150
 keys PageUp
 wait-idle 150
 keys PageUp
+wait-idle 150
 keys PageUp
 wait-idle 150
 keys PageUp
@@ -59,13 +62,18 @@ wait-idle 150
 keys PageUp
 wait-idle 150
 wait-text "History reply 001" 5000
-snap history-top
+wait-idle 150
+snap 01-history-top
 keys C-x b j
 wait-text "History reply 080" 5000
-snap history-tail
+wait-idle 150
+snap 02-history-tail
 keys "Show the sample result"
 keys Enter
 wait-text "79ms" 5000
+wait-text "Check the sample calculation." 5000
+wait-idle 150
+snap 03-thinking
 keys PageUp
 wait-idle 150
 tick 400
@@ -76,21 +84,26 @@ wait-gone "History reply 080" 5000
 guard-reading "History reply "
 release 1
 tick 400
-snap parked-stream
+wait-idle 150
+snap 04-parked-stream
 resize 120 48
 wait-idle 250
-snap taller
+snap 05-taller
 resize 100 48
 wait-idle 250
-snap narrower
+snap 06-narrower
 resize 120 40
 wait-idle 250
-snap original-size
+snap 07-original-size
 guard-anchor off
 keys C-x b j
 wait-text "The sample adds two and two." 5000
+wait-idle 150
+snap 08-live-tail
 keys C-x b f
 keys "History reply 001"
-wait-text "1/1" 5000
-snap find-oldest
+# Keep both spaces: the partial query can report 1/160.
+wait-text " 1/1 " 5000
+wait-idle 150
+snap 09-find-oldest
 end-guard

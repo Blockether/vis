@@ -327,3 +327,45 @@ fn frame_guard_rejects_a_transient_blank_or_moved_row() {
         assert!(stderr.contains(expected), "{mode}: {stderr}");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn frame_suite_find_wait_rejects_a_partial_result_count() {
+    let scratch = Scratch::new();
+    let scenario = include_str!("../../../e2e/scenarios/frame-suite.tuid");
+    let (_, find_steps) = scenario.split_once("keys \"History reply 001\"\n").unwrap();
+    let wait = find_steps
+        .lines()
+        .find(|line| line.starts_with("wait-text "))
+        .unwrap()
+        .rsplit_once(' ')
+        .unwrap()
+        .0;
+    let script = scratch.0.join("find.tuid");
+    fs::write(
+        &script,
+        format!("wait-text Ready 5000\n{wait} 200\nsnap find\n"),
+    )
+    .unwrap();
+    for (count, ready) in [("1/160", false), ("1/1", true)] {
+        let output = cli()
+            .args(["run", "--cols", "40", "--rows", "5", "--script"])
+            .arg(&script)
+            .arg("--out")
+            .arg(scratch.0.join(count.replace('/', "-")))
+            .args([
+                "--",
+                "sh",
+                "-c",
+                "printf 'Ready %s  abc' \"$0\"; IFS= read -r line",
+                count,
+            ])
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.success(), ready, "{count}: {error}");
+        if !ready {
+            assert!(error.contains("screen did not match"), "{error}");
+        }
+    }
+}
