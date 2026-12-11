@@ -249,6 +249,32 @@ fn a_linked_vis_home_takes_native_packages() {
     native::publish_in(&home, &home.join("extensions"), &review).unwrap();
 }
 
+#[test]
+fn the_same_bytes_reinstall_from_another_source() {
+    // Oracle test: vis-spel 0.5.2 installed from its release link, removed, then
+    // installed from its Extension Center ID failed with "already exists with
+    // different bytes or review facts" although the archive was the same.
+    let home = workspace();
+    let source = workspace();
+    let target = Target::host().unwrap();
+    let directory = home.0.join("extensions");
+    let link = review_tree(&source.0, "1.0.0", target);
+    native::publish_in(&home.0, &directory, &link).unwrap();
+    let base = native::base(&directory, target);
+    native::remove(&base, "greet").unwrap();
+    let mut center = review_tree(&source.0, "1.0.0", target);
+    center.archive.source = "github:example/greet@v1.0.0".into();
+    center.archive.release = Some("v1.0.0".into());
+    native::publish_in(&home.0, &directory, &center).unwrap();
+    assert_eq!(
+        pointer(&base.join("greet"), "current").unwrap().as_deref(),
+        Some("1.0.0")
+    );
+    let mut changed = review_tree(&source.0, "1.0.0", target);
+    changed.archive.archive_sha256 = "2".repeat(64);
+    assert!(native::publish_in(&home.0, &directory, &changed).is_err());
+}
+
 #[tokio::test]
 #[ignore = "needs the built SDK greet example, vis-agent, a language runtime and jail resources"]
 async fn install_native_greet_for_language_and_session_only_runtimes() {

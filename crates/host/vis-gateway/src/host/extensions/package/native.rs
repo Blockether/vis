@@ -369,6 +369,18 @@ fn commit(
         {
             previous.insert("unjailed".to_owned(), pins.clone());
         }
+        // The same bytes can come from another source, such as a release link and
+        // then an Extension Center ID: only the provenance changes.
+        for key in ["source", "release"] {
+            if let (Some(archive), Some(value)) = (
+                previous_receipt
+                    .get_mut("archive")
+                    .and_then(Value::as_object_mut),
+                receipt["archive"].get(key),
+            ) {
+                archive.insert(key.to_owned(), value.clone());
+            }
+        }
         if previous_receipt != *receipt || tree_digest(snapshot)? != reviewed.tree_sha256 {
             return Err(bad(
                 "This native version already exists with different bytes or review facts.",
