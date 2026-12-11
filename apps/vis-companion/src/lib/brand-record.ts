@@ -6,14 +6,12 @@
  * gateway contract. This module uses no DOM: the Vite config checks a build
  * brand with it.
  */
-import gatewaySchema from '../../../../contract/schema/gateway.json' with { type: 'json' };
+import {
+  BRAND_HREF as HREF, BRAND_LINK_PROPERTIES as LINK, BRAND_PROPERTIES as BRAND, BRAND_THEME_PROPERTIES as THEME,
+} from './gateway-vocabulary.generated.ts';
 import viewSchema from '../../../../contract/schema/view.json' with { type: 'json' };
 import { THEMES } from './themes.generated.ts';
 
-const BRAND = gatewaySchema.$defs.web_brand.properties;
-const HREF = gatewaySchema.$defs.web_brand_href;
-const LINK = gatewaySchema.$defs.web_brand_link.properties;
-const THEME = gatewaySchema.$defs.web_brand_theme.properties;
 const ICONS: readonly string[] = viewSchema.$defs.app_icon.enum;
 
 /** One icon link of the header. `icon` is an app icon name. */

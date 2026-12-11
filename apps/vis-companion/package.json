@@ -9,6 +9,7 @@
   },
   "scripts": {
     "sync:version": "node scripts/version.mjs",
+    "gen:gateway-vocabulary": "node scripts/gen-gateway-vocabulary.mjs",
     "gen:live-vocabulary": "node scripts/gen-live-vocabulary.mjs",
     "dev": "vite",
     "predev": "node scripts/version.mjs",
@@ -21,7 +22,7 @@
     "prebuild:perf": "node scripts/version.mjs",
     "perf": "npm run build:perf && vite preview --mode perf",
     "preview": "vite preview",
-    "typecheck": "node scripts/gen-live-vocabulary.mjs --check && tsc -b --noEmit",
+    "typecheck": "node scripts/gen-gateway-vocabulary.mjs --check && node scripts/gen-live-vocabulary.mjs --check && tsc -b --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:transcript": "vitest run --project unit src/components/ChatContent src/components/TranscriptRows src/components/TranscriptOutline src/screens/SessionScreen",

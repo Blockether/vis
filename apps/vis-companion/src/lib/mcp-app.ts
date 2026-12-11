@@ -6,11 +6,12 @@
 // with the content security policy of the view. `McpAppBridge` is the host side
 // of the JSON-RPC dialect that the view speaks through the proxy.
 
-import gatewaySchema from '../../../../contract/schema/gateway.json';
+import { MCP_APP_PROTOCOL, MCP_APP_SERVER_METHODS } from './gateway-vocabulary.generated';
 import { VIEW_AGENT_NOTE_MAX } from './view';
 
 export const MCP_APP_MEDIA = 'application/vnd.vis.mcp-app+json';
-export const MCP_APP_PROTOCOL = gatewaySchema.$defs.mcp_app_envelope.properties.protocol_version.const;
+export { MCP_APP_PROTOCOL };
+
 
 /** The display modes that this host can give a view. */
 export const MCP_APP_DISPLAY_MODES = ['inline', 'fullscreen'] as const;
@@ -152,7 +153,7 @@ const METHOD_NOT_FOUND = -32601;
 const INVALID_PARAMS = -32602;
 const DENIED = -32000;
 /** The MCP methods that a view may send to its server through the host. */
-const SERVER_METHODS = new Set(gatewaySchema.$defs.mcp_app_rpc.properties.method.enum);
+const SERVER_METHODS = new Set<string>(MCP_APP_SERVER_METHODS);
 /** How long a view has to answer `ui/resource-teardown`. */
 const TEARDOWN_WAIT_MS = 1500;
 

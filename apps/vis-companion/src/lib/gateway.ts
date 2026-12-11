@@ -12,7 +12,11 @@ import {
   type ActivityProjection,
 } from './activity';
 import taskSchema from '../../../../contract/schema/task.json';
-import gatewaySchema from '../../../../contract/schema/gateway.json';
+import type gatewaySchema from '../../../../contract/schema/gateway.json';
+import {
+  GOAL_OBJECTIVE_LIMIT, GOAL_STATUSES, SPEECH_JOB_EVENT, TURN_EXECUTION_TERMINAL,
+  TURN_SETTLED, TURN_STREAM_EVENTS, TURN_TERMINAL_EVENTS,
+} from './gateway-vocabulary.generated';
 import type {
   LiveVoiceCapabilities,
   LiveVoiceSnapshot,
@@ -748,24 +752,11 @@ const SPEECH_JOB_TIMEOUT_MS = 120_000;
  */
 export const VOICE_JOB_EVENT = 'voice.job';
 
-/** SSE `event:` name of every frame on a synthesis job's stream, from the gateway contract. */
-const SPEECH_JOB_EVENT =
-  gatewaySchema.$defs.job_event_type.oneOf.find((type) => type['x-vis-direction'] === 'synthesize')
-    ?.const ?? 'speech.job';
-
 /** Session event types that end a turn, from the gateway contract. */
-export const TURN_TERMINAL_EVENT_TYPES: ReadonlySet<string> = new Set(
-  gatewaySchema.$defs.session_event_type.oneOf.flatMap((variant) =>
-    'x-vis-turn-terminal' in variant && variant['x-vis-turn-terminal'] ? [variant.const] : [],
-  ),
-);
+export const TURN_TERMINAL_EVENT_TYPES: ReadonlySet<string> = new Set(TURN_TERMINAL_EVENTS);
 
 /** Session event types that carry open-step state. */
-export const TURN_STREAM_EVENT_TYPES: ReadonlySet<string> = new Set(
-  gatewaySchema.$defs.session_event_type.oneOf.flatMap((variant) =>
-    'x-vis-turn-stream' in variant && variant['x-vis-turn-stream'] ? [variant.const] : [],
-  ),
-);
+export const TURN_STREAM_EVENT_TYPES: ReadonlySet<string> = new Set(TURN_STREAM_EVENTS);
 
 /**
  * Read an SSE body and hand every `data:` payload to `onData`, together with
@@ -1095,8 +1086,6 @@ const listedSessions = new Set<string>();
  */
 const transcriptStamps = new Map<string, string>();
 
-export const SESSION_METADATA_AUDIT = gatewaySchema['x-vis-session-metadata-audit'];
-
 type SessionCreateFields = typeof gatewaySchema.$defs.session_create_request.properties;
 type SessionSource = SessionCreateFields['sources']['items']['enum'][number];
 
@@ -1382,9 +1371,7 @@ function readSnapshot<T>(key: string): T | null {
   return value;
 }
 
-const executionTerminalTurnStatuses = new Set(
-  gatewaySchema.$defs.turn_execution_terminal_status.enum,
-);
+const executionTerminalTurnStatuses = new Set<string>(TURN_EXECUTION_TERMINAL);
 
 export function isTerminalTurnStatus(status: string): boolean {
   return executionTerminalTurnStatuses.has(status);
@@ -1392,7 +1379,7 @@ export function isTerminalTurnStatus(status: string): boolean {
 
 const settledTurnStatuses = new Set([
   ...executionTerminalTurnStatuses,
-  ...gatewaySchema.$defs.turn_settled_status.oneOf.flatMap((status) => status.enum ?? []),
+  ...TURN_SETTLED,
 ]);
 
 /** A turn read by ID can end a wait without an execution terminal frame. */
@@ -1684,11 +1671,9 @@ export function sessionGoalFromWire(raw: unknown): SessionGoal | null {
     !g.id ||
     typeof g.objective !== 'string' ||
     !g.objective.trim() ||
-    g.objective.length > gatewaySchema.$defs.session_goal.properties.objective.maxLength ||
+    g.objective.length > GOAL_OBJECTIVE_LIMIT ||
     typeof g.status !== 'string' ||
-    !gatewaySchema.$defs.session_goal.properties.status.oneOf.some(
-      (status) => status.const === g.status,
-    ) ||
+    !GOAL_STATUSES.some(({ status }) => status === g.status) ||
     !(
       g.iteration_budget === null ||
       (Number.isSafeInteger(g.iteration_budget) && (g.iteration_budget as number) > 0)

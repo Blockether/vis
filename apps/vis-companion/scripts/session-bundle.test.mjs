@@ -14,6 +14,14 @@ beforeAll(async () => {
   }));
 }, 120_000);
 
+// The client uses bounds and words from the contract, not the gateway's API docs.
+it.runIf(process.env.CI)('keeps the full gateway schema out of the shipped app', () => {
+  const chunks = output.filter((entry) => entry.type === 'chunk');
+  expect(chunks.flatMap((chunk) => chunk.moduleIds).filter((id) =>
+    id.endsWith('/contract/schema/gateway.json'),
+  )).toEqual([]);
+});
+
 async function serveBundle(page) {
   await page.route('http://127.0.0.1/**', async (route) => {
     const pathname = new URL(route.request().url()).pathname.slice(1) || 'index.html';

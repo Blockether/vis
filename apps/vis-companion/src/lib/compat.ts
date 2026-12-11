@@ -13,14 +13,14 @@
  * terminal users see the same explanation.
  */
 
-import gatewaySchema from '../../../../contract/schema/gateway.json';
+import { GATEWAY_PROTOCOL, MIN_GATEWAY_PROTOCOL } from './gateway-vocabulary.generated';
 import type { GatewayHealth, GatewayProtocol } from './types';
 
 /** Read the protocol from the same contract as the engine. */
-export const APP_PROTOCOL = gatewaySchema.$defs.handshake.properties.protocol.const;
+export const APP_PROTOCOL = GATEWAY_PROTOCOL;
 
 /** Read the gateway floor from the same contract as the engine. */
-export const APP_MIN_GATEWAY_PROTOCOL = gatewaySchema.$defs.handshake.properties.min_gateway.const;
+export const APP_MIN_GATEWAY_PROTOCOL = MIN_GATEWAY_PROTOCOL;
 
 /** How this app names itself in the handshake. */
 export const APP_NAME = 'vis-companion';

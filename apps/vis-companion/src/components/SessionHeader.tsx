@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import gatewaySchema from '../../../../contract/schema/gateway.json';
+import { GOAL_STATUSES } from '../lib/gateway-vocabulary.generated';
 import type { SessionGoal } from '../lib/types';
 import { PathStep, type AgentPath } from './AgentCrumb';
 import { menuPosition, type AnchorBox, type MenuPosition } from '../lib/anchored-menu';
@@ -29,12 +29,7 @@ import { BAND_EDGE_CLASS } from '@/components/ui/classes';
 const PARENT_PATH_CLASS =
   'block max-w-full truncate rounded-none text-left group-has-[[data-parent-link]:hover]/parent:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent';
 
-const GOAL_STATUS = Object.fromEntries(
-  gatewaySchema.$defs.session_goal.properties.status.oneOf.map(({ const: status, title }) => [
-    status,
-    title,
-  ]),
-);
+const GOAL_STATUS = Object.fromEntries(GOAL_STATUSES.map(({ status, title }) => [status, title]));
 
 /** Active wall time includes tools; inactive goals keep their persisted duration. */
 function GoalTime({ goal }: { goal: SessionGoal }) {
