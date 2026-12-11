@@ -80,16 +80,32 @@ On macOS and Linux, an installed extension can request host execution in `vis-ex
 {"unjailed": [{"name": "spel", "reason": "Spel runs its own browser daemon."}]}
 ```
 
-Install review shows each program's reason, absolute path and SHA-256 from the install user's
-`PATH`. Approving the install approves those programs, not a change to the worker jail. They run
-as the gateway user and can use that user's files and network. Approve only packages and programs
-you trust. Loose extensions cannot request this access.
+Install review shows each program's reason, absolute path, byte count and SHA-256. Vis finds the
+program on `PATH` at install, then uses only the approved path. It checks size and SHA-256 before
+each run. Reinstall if the program moves or changes, or if you approved it before Vis recorded size
+and environment policy. Loose extensions cannot request this access.
 
-The Rust SDK's `CallContext::host_exec` starts the approved program with an argument list, not
-shell text. It checks the gateway's `PATH` and the executable digest before each run. Reinstall
-if the path or digest changes. The default working directory is the session root, or the
-worker run directory if there is no session root. The timeout defaults to 60 seconds and can
-be set up to 910 seconds. Each output stream is limited to 512 KiB. Vis does not retry the command.
+This is not a sandbox. The worker stays jailed, but the approved program can still read any file or
+use the network as the gateway user. Approve only packages and programs you trust.
+
+By default, the program has a private persistent `HOME` under `host/NAME/home` in the package state
+directory. Its XDG config, cache, data and state directories are under that home. `TMPDIR` is the
+private `host/NAME/tmp` directory. `PATH` contains the approved binary's directory, `/usr/bin`, `/bin`,
+`/usr/sbin` and `/sbin`. Vis copies `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`, `USER` and `LOGNAME`, not the
+rest of the gateway environment. This avoids passing secrets by default and keeps program state out
+of your home.
+
+A program can ask for more at install review. Add `"env": ["DISPLAY"]` to copy named variables when
+it runs. Vis records names, not values. Set `"home": "user"` to use your real home and the standard
+XDG paths under it. The review shows both requests and defaults to No.
+
+The Rust SDK's `CallContext::host_exec` starts the approved program with an argument list, not shell
+text. `ExecOutput` includes the resolved `path` and `home_mode`. A call can set environment values,
+but cannot override protected names such as `PATH`, `HOME`, `TMPDIR`, `XDG_*`, `LD_*`, `DYLD_*` or
+`NODE_OPTIONS`. The working directory must be inside the session root, package state directory or
+private host directory. It defaults to the session root, or the private host directory if there is
+no session root. The timeout defaults to 300 seconds and can be set up to 910 seconds. Each output
+stream is limited to 512 KiB. Vis does not retry the command.
 
 ### Publish native packages
 

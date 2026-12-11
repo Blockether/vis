@@ -458,15 +458,16 @@
             "cwd": {"type": "string", "minLength": 1, "maxLength": 4096},
             "env": {"type": "object", "maxProperties": 32, "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "maxLength": 128}, "additionalProperties": {"type": "string", "maxLength": 16384}},
             "stdin": {"type": "string", "maxLength": 262144},
-            "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 910000, "default": 60000}
+            "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 910000, "default": 300000}
           }
         },
         "result": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["path", "exit_code", "stdout", "stderr", "duration_ms"],
+          "required": ["path", "home_mode", "exit_code", "stdout", "stderr", "duration_ms"],
           "properties": {
             "path": {"type": "string", "minLength": 1},
+            "home_mode": {"$ref": "extension.json#/$defs/host_home_mode"},
             "exit_code": {"type": ["integer", "null"]},
             "stdout": {"type": "string", "maxLength": 524288},
             "stderr": {"type": "string", "maxLength": 524288},

@@ -323,7 +323,9 @@ async fn run_command(cx: &CallContext, _: Empty) -> Result<Value> {
                 .timeout(std::time::Duration::from_secs(2)),
         )
         .await?;
-    Ok(json!({"path":output.path,"exit":output.exit_code,"text":output.stdout}))
+    Ok(
+        json!({"path":output.path,"home_mode":output.home_mode,"exit":output.exit_code,"text":output.stdout}),
+    )
 }
 
 #[tokio::test]
@@ -350,6 +352,7 @@ async fn host_exec_round_trip() {
                 &request,
                 &vis_extension::ExecOutput {
                     path: "/bin/spel".into(),
+                    home_mode: vis_extension::HomeMode::Private,
                     exit_code: Some(5),
                     stdout: "answer".into(),
                     stderr: String::new(),
@@ -360,7 +363,7 @@ async fn host_exec_round_trip() {
             .expect("reply");
             assert_eq!(
                 host.success(call).await.expect("result"),
-                json!({"path":"/bin/spel","exit":5,"text":"answer"})
+                json!({"path":"/bin/spel","home_mode":"private","exit":5,"text":"answer"})
             );
             host.stop().await.expect("stop");
         },

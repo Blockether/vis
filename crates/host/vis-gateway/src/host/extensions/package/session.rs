@@ -1310,7 +1310,6 @@ fn prepare(
         sources,
     );
     let relay_root = session_root.clone();
-    let host_exec_cwd = session_root.clone().unwrap_or_else(|| run.clone());
     let scope = vis_tools::native::Scope {
         session: host.session.clone(),
         namespace: namespace.clone(),
@@ -1372,7 +1371,7 @@ fn prepare(
         .with_settings(settings)
         .with_scratch(run.clone(), scratch)
         .with_host_env(env)
-        .with_host_exec(unjailed, user.clone(), host_exec_cwd)
+        .with_host_exec(unjailed, user.clone(), relay_root.clone())
         .with_nested(nested)
         .with_provider(provider.clone());
     let bind = Bind {

@@ -349,6 +349,10 @@ pub(super) fn verify(dir: &Path, identity: &Value, snapshot: &Path) -> io::Resul
 }
 
 pub(super) fn executable(path: &Path) -> io::Result<(PathBuf, String)> {
+    executable_pin(path).map(|(path, digest, _)| (path, digest))
+}
+
+pub(super) fn executable_pin(path: &Path) -> io::Result<(PathBuf, String, u64)> {
     if !path.is_absolute() {
         return Err(invalid());
     }
@@ -362,7 +366,7 @@ pub(super) fn executable(path: &Path) -> io::Result<(PathBuf, String)> {
     if path.canonical()? != path {
         return Err(invalid());
     }
-    Ok((path, hash.finish()))
+    Ok((path, hash.finish(), meta.len()))
 }
 
 fn requested<'a>(declaration: &'a Value, key: &str) -> io::Result<BTreeMap<&'a str, &'a str>> {
@@ -414,56 +418,10 @@ pub(super) fn resolve_program(name: &str, path: &std::ffi::OsStr) -> io::Result<
         .ok_or_else(|| missing_program(name, path))
 }
 
-pub(super) fn review_unjailed(declaration: &Value) -> io::Result<Vec<Value>> {
-    let names = requested(declaration, "unjailed")?;
-    if !cfg!(unix) && !names.is_empty() {
-        return Err(io::Error::other(
-            "Unjailed extension programs are not supported on this platform.",
-        ));
-    }
-    review_programs(names)
-}
-
-#[derive(Clone, Debug, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct UnjailedProgram {
-    pub name: String,
-    pub reason: String,
-    pub path: PathBuf,
-    pub sha256: String,
-}
-
-pub(super) fn unjailed_receipt(
-    declaration: &Value,
-    receipt: &Value,
-) -> io::Result<BTreeMap<String, UnjailedProgram>> {
-    let names = requested(declaration, "unjailed")?;
-    let rows: Vec<UnjailedProgram> = receipt
-        .get("unjailed")
-        .map_or_else(
-            || Ok(Vec::new()),
-            |rows| serde_json::from_value(rows.clone()),
-        )
-        .map_err(|_| invalid())?;
-    if names.len() != rows.len() {
-        return Err(invalid());
-    }
-    let mut verified = BTreeMap::new();
-    for row in rows {
-        if names.get(row.name.as_str()) != Some(&row.reason.as_str())
-            || !row.path.is_absolute()
-            || row.sha256.len() != 64
-            || !row
-                .sha256
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            || verified.insert(row.name.clone(), row).is_some()
-        {
-            return Err(invalid());
-        }
-    }
-    Ok(verified)
-}
+mod unjailed;
+pub(super) use unjailed::{
+    HomeMode, UnjailedProgram, allowed_host_env, review_unjailed, unjailed_receipt,
+};
 
 /// The package asks for a program that no `PATH` folder of the gateway has. A
 /// gateway that a service manager started can have a shorter `PATH` than a shell.

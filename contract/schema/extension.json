@@ -55,7 +55,7 @@
       "type": "array",
       "maxItems": 16,
       "uniqueItems": true,
-      "items": {"$ref": "#/$defs/executable"}
+      "items": {"$ref": "#/$defs/unjailed_program"}
     },
     "executables": {
       "description": "Host programs that the extension worker needs. Each name must be distinct.",
@@ -111,6 +111,22 @@
       "properties": {
         "entry": {"$ref": "runtime-protocol.json#/$defs/implementation"},
         "protocol": {"$ref": "extension-release.json#/$defs/protocol_range"}
+      }
+    },
+    "host_home_mode": {"type": "string", "enum": ["private", "user"]},
+    "unjailed_program": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "reason"],
+      "properties": {
+        "name": {"$ref": "#/$defs/executable/properties/name"},
+        "reason": {"$ref": "#/$defs/executable/properties/reason"},
+        "env": {
+          "description": "Reviewed gateway environment names to copy at call time.",
+          "type": "array", "maxItems": 32, "uniqueItems": true,
+          "items": {"$ref": "#/properties/env/items"}, "default": []
+        },
+        "home": {"$ref": "#/$defs/host_home_mode", "default": "private"}
       }
     },
     "executable": {

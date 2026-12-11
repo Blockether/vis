@@ -32,5 +32,22 @@ pub(super) fn summary(mut out: impl Write, review: &Review, insecure: bool) -> i
         serde_json::to_string(&review.executables)?,
         serde_json::to_string(&review.unjailed)?,
         serde_json::to_string(&review.env)?
-    )
+    )?;
+    for row in &review.unjailed {
+        if row["home"] == "user" {
+            writeln!(
+                out,
+                "Unjailed program {} sees your real home directory (HOME).",
+                row["name"]
+            )?;
+        }
+        if row["env"].as_array().is_some_and(|names| !names.is_empty()) {
+            writeln!(
+                out,
+                "Unjailed program {} inherits these environment names: {}",
+                row["name"], row["env"]
+            )?;
+        }
+    }
+    Ok(())
 }

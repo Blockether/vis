@@ -63,10 +63,19 @@ impl HostExec {
     }
 }
 
+/// Which home the gateway set for an approved program.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HomeMode {
+    Private,
+    User,
+}
+
 /// Captured UTF-8 output. Nonzero exit codes are returned as data.
 #[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ExecOutput {
     pub path: PathBuf,
+    pub home_mode: HomeMode,
     pub exit_code: Option<i32>,
     pub stdout: String,
     pub stderr: String,

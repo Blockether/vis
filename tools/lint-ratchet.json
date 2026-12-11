@@ -552,7 +552,7 @@
       "vis-core": 204,
       "vis-engine": 53,
       "vis-events": 11,
-      "vis-gateway": 255,
+      "vis-gateway": 252,
       "vis-guest": 22,
       "vis-inference": 35,
       "vis-inference-ffi": 1,

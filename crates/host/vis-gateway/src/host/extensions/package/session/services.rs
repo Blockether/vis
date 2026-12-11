@@ -303,9 +303,10 @@ impl Services {
         mut self,
         allowed: BTreeMap<String, super::approval::UnjailedProgram>,
         home: std::path::PathBuf,
-        cwd: std::path::PathBuf,
+        session_root: Option<std::path::PathBuf>,
     ) -> Self {
-        self.host_exec = host_exec::Approved::new(allowed, home, cwd);
+        let state = self.state_directory.as_ref().map(std::path::PathBuf::from);
+        self.host_exec = host_exec::Approved::new(allowed, home, session_root, state);
         self
     }
 

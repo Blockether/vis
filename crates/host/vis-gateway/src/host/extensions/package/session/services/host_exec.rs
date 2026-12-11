@@ -10,26 +10,30 @@ pub(super) struct Approved {
     #[cfg(unix)]
     programs: BTreeMap<String, UnjailedProgram>,
     #[cfg(unix)]
-    home: PathBuf,
+    user_home: PathBuf,
     #[cfg(unix)]
-    cwd: PathBuf,
+    session_root: Option<PathBuf>,
+    #[cfg(unix)]
+    state: PathBuf,
 }
 
 impl Approved {
     pub(super) fn new(
         programs: BTreeMap<String, UnjailedProgram>,
-        home: PathBuf,
-        cwd: PathBuf,
+        user_home: PathBuf,
+        session_root: Option<PathBuf>,
+        state: Option<PathBuf>,
     ) -> Option<Self> {
         #[cfg(unix)]
         return (!programs.is_empty()).then_some(Self {
             programs,
-            home,
-            cwd,
+            user_home,
+            session_root,
+            state: state?,
         });
         #[cfg(not(unix))]
         {
-            let _ = (programs, home, cwd);
+            let _ = (programs, user_home, session_root, state);
             None
         }
     }
