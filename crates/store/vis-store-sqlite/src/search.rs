@@ -341,7 +341,8 @@ fn attach_positions(
 /// The window counts the turns that have a turn state. Every committed turn
 /// has one: `create_on` and `copy_turn` insert both in one transaction and no
 /// path deletes a turn state alone. The schema triggers keep the positions of
-/// a state 1..n and immutable. So a deeper state adds `max(position)` turns and
+/// a state 1..n and immutable. So a deeper state adds the position of its last
+/// turn with a turn state (an unfinished last turn stays out), and
 /// the hit adds `position - 1`, without reading each earlier turn. The hit
 /// itself is still checked: an orphan hit stays out, as in the window.
 fn turn_positions(db: &Connection, sessions: &str, found: &str) -> Result<BTreeMap<String, usize>> {
@@ -351,7 +352,8 @@ fn turn_positions(db: &Connection, sessions: &str, found: &str) -> Result<BTreeM
         UNION ALL SELECT c.sid,s.id,s.parent_state_id,c.depth+1 FROM chain c JOIN session_state s ON s.id=c.parent_state_id),
         hit AS MATERIALIZED (SELECT q.id,q.position,c.sid,c.depth FROM (SELECT DISTINCT value FROM json_each(?2)) j
         CROSS JOIN session_turn_soul q ON q.id=j.value CROSS JOIN chain c ON c.id=q.session_state_id WHERE EXISTS(SELECT 1 FROM session_turn_state WHERE session_turn_soul_id=q.id)),
-        deep AS MATERIALIZED (SELECT c.sid,c.depth,coalesce((SELECT max(position) FROM session_turn_soul WHERE session_state_id=c.id),0) n
+        deep AS MATERIALIZED (SELECT c.sid,c.depth,coalesce((SELECT q.position FROM session_turn_soul q WHERE q.session_state_id=c.id
+        AND EXISTS(SELECT 1 FROM session_turn_state WHERE session_turn_soul_id=q.id) ORDER BY q.position DESC LIMIT 1),0) n
         FROM chain c WHERE c.depth>(SELECT min(depth) FROM hit WHERE hit.sid=c.sid))
         SELECT h.id,h.position-1+(SELECT coalesce(sum(n),0) FROM deep d WHERE d.sid=h.sid AND d.depth>h.depth) FROM hit h";
     Ok(rows(db, sql, params![sessions, found], |r| {
@@ -369,7 +371,7 @@ mod tests {
 
     /// Two sessions. `a` branches three times (`a0` <- `a1` <- `ae` <- `a2`,
     /// `ae` without turns) and keeps an abandoned sibling `ax` of `a1`; `b` has
-    /// one state. The last turn of `a2` and `b0` has no turn state, and one
+    /// one state. The last turn of `a1`, `a2` and `b0` has no turn state, and one
     /// turn was retried.
     const GRAPH: &str = "
         INSERT INTO session_soul(id,created_at) VALUES('a',0),('b',0);
@@ -378,10 +380,10 @@ mod tests {
             ('a0','a',NULL,'r0',0,0),('ax','a','a0','rx',1,0),('a1','a','a0','r1',2,0),('ae','a','a1','re',3,0),('a2','a','ae','r2',4,0),('b0','b',NULL,'rb',0,0);
         INSERT INTO session_turn_soul(id,session_state_id,position,created_at) VALUES
             ('a0-1','a0',1,5),('a0-2','a0',2,1),('a0-3','a0',3,9),('ax-1','ax',1,0),
-            ('a1-1','a1',1,0),('a1-2','a1',2,0),('a2-1','a2',1,0),('a2-2','a2',2,0),('a2-3','a2',3,0),
+            ('a1-1','a1',1,0),('a1-2','a1',2,0),('a1-3','a1',3,0),('a2-1','a2',1,0),('a2-2','a2',2,0),('a2-3','a2',3,0),
             ('b0-1','b0',1,0),('b0-2','b0',2,0),('b0-3','b0',3,0);
         INSERT INTO session_turn_state(id,session_turn_soul_id,version,status,created_at)
-            SELECT 's-'||id,id,0,'done',0 FROM session_turn_soul WHERE id NOT IN ('a2-3','b0-3');
+            SELECT 's-'||id,id,0,'done',0 FROM session_turn_soul WHERE id NOT IN ('a1-3','a2-3','b0-3');
         INSERT INTO session_turn_state(id,session_turn_soul_id,version,status,created_at) VALUES('s-a1-1b','a1-1',1,'done',0);";
 
     #[test]
@@ -397,8 +399,8 @@ mod tests {
         }
         assert_eq!(expected.len(), 9);
         let every = [
-            "a0-1", "a0-2", "a0-3", "ax-1", "a1-1", "a1-2", "a2-1", "a2-2", "a2-3", "b0-1", "b0-2",
-            "b0-3", "a2-3", "missing",
+            "a0-1", "a0-2", "a0-3", "ax-1", "a1-1", "a1-2", "a1-3", "a2-1", "a2-2", "a2-3", "b0-1",
+            "b0-2", "b0-3", "a2-3", "missing",
         ];
         let positions = store
             .read(|db| {
