@@ -4338,7 +4338,7 @@ function scrollerOf(box: Element): Element | null {
   return scroller;
 }
 
-type PaintSkipReport = { near: (near: boolean) => void; reveal: () => void };
+type PaintSkipReport = (near: boolean | 'reveal') => void;
 
 /** Track visibility and warm neighbors for all turns sharing one scroller. */
 type Neighbourhood = {
@@ -4416,7 +4416,7 @@ function settle(hood: Neighbourhood): void {
     const near = warm.has(box);
     if (hood.told.get(box) === near) continue;
     hood.told.set(box, near);
-    hood.report.get(box)?.near(near);
+    hood.report.get(box)?.(near);
   }
 }
 
@@ -4447,7 +4447,7 @@ function revealOnScroll(root: Element, hood: Neighbourhood): void {
       });
       // A skipped parent's children have no layout. Drop skips in a batch before
       // reading the next level, so we never read a child's placeholder position.
-      for (const box of visible) hood.report.get(box)?.reveal();
+      for (const box of visible) hood.report.get(box)?.('reveal');
       level = visible.flatMap((box) => [...(hood.parts.get(box) ?? [])]);
     }
   }, { passive: true });
@@ -4738,13 +4738,11 @@ function useMeasuredPaintSkip(live: boolean) {
       };
     };
 
-    const unwatchNear = observeNear(box, {
-      near: (isNear) => {
-        if (isNear === near) return;
-        near = isNear;
-        scheduleBoxes([box]);
-      },
-      reveal: unarm,
+    const unwatchNear = observeNear(box, (change) => {
+      if (change === 'reveal') return unarm();
+      if (change === near) return;
+      near = change;
+      scheduleBoxes([box]);
     });
 
     const stop = observeBox(box, measure);
