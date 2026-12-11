@@ -345,8 +345,6 @@ export function readingTurnId(viewport: HTMLElement, column: HTMLElement | null)
     const row = atBottom ? rows[rows.length - 1] : crossing(rows, line);
     if (row.dataset.turnChunk === undefined) return row.dataset.turnId ?? null;
     rows = rowsAndChunks(row);
-    // A chunk far from the reader stands empty; it stands for its first turn.
-    if (rows.length === 0) return row.dataset.firstTurn ?? null;
   }
 }
 

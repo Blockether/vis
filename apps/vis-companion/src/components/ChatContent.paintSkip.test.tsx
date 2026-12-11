@@ -547,44 +547,33 @@ describe('the turn beside the one being read is never skipped', () => {
     expect([watched(box), resizing(box), watched(part)]).toEqual([false, false, false]);
   });
 
-  it('empties a far chunk at its measured height and fills it again near the reader', async () => {
-    // Regression: every turn the reader ever reached stayed mounted. 2 000 turns held 77 MB
-    // of heap, and a jump to the first turn mounted all 2 000.
+  it('keeps far turns in the document and preserves their controls', () => {
     const view = render(
-      <TranscriptChunk live={false} turns={2} firstTurnId="t1">
-        <p data-turn-id="t1">one</p>
-        <p data-turn-id="t2">two</p>
-      </TranscriptChunk>,
-    );
-    const chunk = view.container.querySelector('[data-turn-chunk]') as HTMLElement;
-    layout(chunk, 600, 480);
-    const band = (near: boolean) => {
-      for (const neighbour of neighbours.filter((entry) => entry.target === chunk && entry.rootMargin === '200%'))
-        act(() => neighbour.report(near));
-    };
-    band(false);
-    expect(chunk.querySelector('[data-turn-id]')).toBeNull();
-    expect(chunk.style.height).toBe('480px');
-    expect(chunk.dataset.firstTurn).toBe('t1');
-
-    band(true);
-    expect(chunk.querySelectorAll('[data-turn-id]')).toHaveLength(2);
-    expect(chunk.style.height).toBe('');
-  });
-
-  it('keeps a far chunk whole while the reader has something open in it', () => {
-    const view = render(
-      <TranscriptChunk live={false} turns={1}>
-        <details open data-turn-id="t1">
-          <summary>open</summary>
+      <TranscriptChunk live={false}>
+        <p data-turn-id="t1">A phrase only in old history</p>
+        <input aria-label="Old note" defaultValue="Original" />
+        <details>
+          <summary>Old result</summary>
+          More output
         </details>
       </TranscriptChunk>,
     );
     const chunk = view.container.querySelector('[data-turn-chunk]') as HTMLElement;
-    layout(chunk, 600, 300);
-    for (const neighbour of neighbours.filter((entry) => entry.target === chunk && entry.rootMargin === '200%'))
-      act(() => neighbour.report(false));
-    expect(chunk.querySelector('details')).not.toBeNull();
+    layout(chunk, 600, 480);
+    const turn = view.getByText('A phrase only in old history');
+    const input = view.getByRole('textbox', { name: 'Old note' }) as HTMLInputElement;
+    input.value = 'Edited note';
+    const result = view.getByText('Old result').closest('details');
+
+    // Distance changes paint and observation, not the document or control state.
+    act(() => nearby(chunk, true));
+    act(() => nearby(chunk, false));
+    expect(turn.isConnected).toBe(true);
+    expect(view.getByRole('textbox', { name: 'Old note' })).toBe(input);
+
+    act(() => nearby(chunk, true));
+    expect(input.value).toBe('Edited note');
+    expect(view.getByText('Old result').closest('details')).toBe(result);
   });
 
   it('keeps the turn order between reports while no turn comes or goes', () => {

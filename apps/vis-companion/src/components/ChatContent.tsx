@@ -20,7 +20,6 @@ import {
 import { CODE_DEFAULT_CLASS, highlightSegments, type SyntaxSegment } from '../lib/syntax';
 import { fetchArtifact } from '../lib/artifact-fetch';
 import { useClock } from '../lib/clock';
-import { ChunkHoldContext, useHoldChunk } from '../lib/chunk-hold';
 import { ArtifactLinkContext } from '../lib/artifact-links';
 import { councilRequestContent, councilSender } from '../lib/council-request';
 import { DataTable } from './DataTable';
@@ -1443,7 +1442,6 @@ const ToolCard = memo(function ToolCard({
       ? 'text-code-result'
       : 'text-accent-ink';
   const [resultOpen, setResultOpen] = useState(false);
-  useHoldChunk(resultOpen);
   // The tally counts what the reader would see: fence rows around a stdout block are not output.
   const resultLines = body ? body.split('\n').filter((line) => !line.startsWith('```')).length : 0;
   const resultShown = interrupted || resultOpen;
@@ -1561,7 +1559,6 @@ const ToolCard = memo(function ToolCard({
 /** Adjacent failures share one collapsed label, revealing each diagnostic together. */
 const FailedCards = memo(function FailedCards({ cards }: { cards: TranscriptForm[] }) {
   const [open, setOpen] = useState(false);
-  useHoldChunk(open);
   const errored = cards.filter((card) => card.error != null);
   // An interruption is not a failure and never joins the failure count.
   const failures = errored.filter((card) => !interruptedPython(card));
@@ -1651,7 +1648,6 @@ const CollapsibleFormCode = memo(function CollapsibleFormCode({
   children: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
-  useHoldChunk(expanded);
   const lineCount = value ? value.split('\n').length : 0;
   const interruptionLabel = interrupted ? <Text variant="tally"> (interrupted)</Text> : null;
   return (
@@ -2180,7 +2176,6 @@ export const ThinkingBand = memo(function ThinkingBand({
   const normalized = normalizeReasoning(children);
   const bodyRef = useRef<HTMLDivElement>(null);
   const [isExpandRequested, setExpandRequested] = useState(false);
-  useHoldChunk(isExpandRequested);
   const [hiddenRows, setHiddenRows] = useState(0);
 
   useLayoutEffect(() => {
@@ -2601,7 +2596,6 @@ export const AttachmentRail = memo(function AttachmentRail({
   // Keep each page small. Fetch playable artifacts only near the viewport,
   // so hidden media cannot delay a session switch on a slow connection.
   const [pages, setPages] = useState(1);
-  useHoldChunk(open || pages > 1);
   if (!given.length) return null;
   // A FILE THAT THE SESSION DATABASE DOES NOT KEEP is never downloaded (#450). It
   // leaves the rail before anything below can ask for its bytes: a tile, a document
@@ -3399,7 +3393,6 @@ const TraceSegment = memo(function TraceSegment({
   'use no memo'; // The comparator and useMemo cache the derived data.
 
   const [open, setOpen] = useState(false);
-  useHoldChunk(open);
   // The running turn is never skipped, so without this each resize lays out and paints
   // every step of a long turn. Only the newest step still moves.
   const paintSkip = useMeasuredPaintSkip(!settled);
@@ -4024,7 +4017,6 @@ export const ProviderSettingsContext = createContext<((providerId?: string) => v
 /** One failure, with the human decision first and machine evidence on demand. */
 export function ErrorBlockCard({ block }: { block: ContentBlock }) {
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
-  useHoldChunk(diagnosticsOpen);
   const manageProviders = useContext(ProviderSettingsContext);
   const structuredTitle = errorText(block.title);
   const title = structuredTitle ?? 'Turn failed';
@@ -4725,151 +4717,20 @@ function useMeasuredPaintSkip(live: boolean) {
 }
 
 /**
- * How far around the screen a chunk keeps its turns mounted. Out of this band a chunk
- * stands empty at its measured height, so the turns a session has shown do not stay in
- * memory: measured on 2 000 turns, 97% of the heap was the DOM, styles and fibers of
- * turns nobody looked at.
- */
-const CHUNK_MOUNT_MARGIN = '200%';
-/** The mean height of a measured turn, for a chunk that was never drawn. */
-let turnHeightGuess = 240;
-
-function learnTurnHeight(height: number): void {
-  if (Number.isFinite(height) && height > 0) turnHeightGuess = turnHeightGuess * 0.8 + height * 0.2;
-}
-
-/** True while the reader has focus, a selection or an open disclosure in `box`. */
-function holdsReader(box: Element): boolean {
-  if (typeof document === 'undefined') return false;
-  const active = document.activeElement;
-  if (active && active !== document.body && box.contains(active)) return true;
-  const selection = document.getSelection();
-  if (selection && !selection.isCollapsed && selection.rangeCount > 0) {
-    const range = selection.getRangeAt(0);
-    if (box.contains(range.startContainer) || box.contains(range.endContainer)) return true;
-  }
-  return box.querySelector('details[open]') !== null;
-}
-
-const chunkReports = new WeakMap<Element, (near: boolean) => void>();
-const chunkObservers = new WeakMap<Element, IntersectionObserver>();
-let windowChunkObserver: IntersectionObserver | null = null;
-
-/** Report whether the chunk is within the mount band of its scroller. */
-function observeChunk(box: Element, report: (near: boolean) => void): () => void {
-  if (typeof IntersectionObserver === 'undefined') return () => {};
-  const root = scrollerOf(box);
-  let observer = root ? chunkObservers.get(root) : windowChunkObserver;
-  if (!observer) {
-    observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) chunkReports.get(entry.target)?.(entry.isIntersecting);
-      },
-      { root, rootMargin: CHUNK_MOUNT_MARGIN },
-    );
-    if (root) chunkObservers.set(root, observer);
-    else windowChunkObserver = observer;
-  }
-  chunkReports.set(box, report);
-  observer.observe(box);
-  const watching = observer;
-  return () => {
-    watching.unobserve(box);
-    chunkReports.delete(box);
-  };
-}
-
-/**
  * A run of stored turns that the engine lays out and paints as one box while the reader
  * is far away. Measured in Chromium on 2 000 turns, every frame of a stream walked every
  * turn: the column's flex layout, the compositing inputs of each skipped turn and the
  * intersection of each watched turn. A chunk stands for its turns in all three, and its
  * turns are watched only while the chunk is in the band. `flex-col` keeps each turn its
- * own formatting context, as in the column, so no margin moves.
- *
- * Further out, past `CHUNK_MOUNT_MARGIN`, the chunk unmounts its turns and keeps their
- * height. The transcript's anchor bills any change of that height above the reader. A
- * chunk stays mounted while it is live or pinned, or while the reader has focus, a
- * selection or an open part in it.
+ * own formatting context, as in the column, so no margin moves. Keep the turns in the
+ * document: native Find, accessibility and existing controls need the original nodes.
  */
-export function TranscriptChunk({
-  live,
-  children,
-  turns,
-  firstTurnId,
-  pinned = false,
-  deferred = false,
-}: {
-  live: boolean;
-  children: ReactNode;
-  /** How many turns the chunk holds, to guess its height before it was ever drawn. */
-  turns?: number;
-  /** The first turn, for a reader whose line falls in the chunk while it stands empty. */
-  firstTurnId?: string;
-  /** Mount the turns whatever the band says: a jump is on its way to one of them. */
-  pinned?: boolean;
-  /** Start empty: the turns mount when the chunk first comes near the reader. */
-  deferred?: boolean;
-}) {
+export function TranscriptChunk({ live, children }: { live: boolean; children: ReactNode }) {
   const paintSkip = useMeasuredPaintSkip(live);
-  // Without an observer nothing would ever mount a deferred chunk.
-  const [isMounted, setMounted] = useState(!deferred || typeof IntersectionObserver === 'undefined');
-  // The height that the chunk had when it emptied, and holds since.
-  const [height, setHeight] = useState<number | null>(null);
-  const state = useRef({ holds: 0, far: false });
-  const shown = isMounted || live || pinned;
-
-  // Empty a far chunk unless the reader left something in it.
-  const release = useCallback(() => {
-    const box = paintSkip.current;
-    const { holds, far } = state.current;
-    if (!box || !far || holds > 0 || holdsReader(box)) return;
-    const measured = box.getBoundingClientRect().height;
-    if (measured <= 0) return;
-    if (turns) learnTurnHeight(measured / turns);
-    setHeight(measured);
-    setMounted(false);
-  }, [paintSkip, turns]);
-
-  const hold = useMemo(
-    () => ({
-      hold: () => {
-        state.current.holds += 1;
-        let released = false;
-        return () => {
-          if (released) return;
-          released = true;
-          state.current.holds -= 1;
-          release();
-        };
-      },
-    }),
-    [release],
-  );
-
-  useEffect(() => {
-    const box = paintSkip.current;
-    if (!box) return;
-    return observeChunk(box, (near) => {
-      state.current.far = !near;
-      if (near) setMounted(true);
-      else release();
-    });
-  }, [paintSkip, release]);
-
-  const placeholder = height ?? Math.round((turns ?? 1) * turnHeightGuess);
   return (
-    <ChunkHoldContext.Provider value={hold}>
-      <section
-        ref={paintSkip}
-        className="flex flex-col"
-        style={shown ? undefined : { height: placeholder }}
-        data-turn-chunk
-        data-first-turn={firstTurnId}
-      >
-        {shown ? children : null}
-      </section>
-    </ChunkHoldContext.Provider>
+    <section ref={paintSkip} className="flex flex-col" data-turn-chunk>
+      {children}
+    </section>
   );
 }
 
@@ -6064,7 +5925,6 @@ export const UserMessage = memo(function UserMessage({
   const isCouncil = requestKind === 'council';
   const councilContent = isCouncil ? councilRequestContent(council) : undefined;
   const [councilOpen, setCouncilOpen] = useState(false);
-  useHoldChunk(councilOpen);
   const councilDetailsId = useId();
   const parts = parseUserMessage(children);
   const words = parts.some((part) => part.type !== 'text' || part.text.trim() !== '');

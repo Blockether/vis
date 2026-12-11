@@ -75,30 +75,14 @@ export function StoredTurnRow({
 export const TurnChunks = memo(function TurnChunks({
   turns,
   rows,
-  pinnedTurnId,
 }: {
-  turns: readonly { position?: number; turn_id: string }[];
+  turns: readonly { position?: number }[];
   rows: readonly ReactNode[];
-  /** The turn a jump is going to: its chunk mounts whatever the band says. */
-  pinnedTurnId?: string | null;
 }) {
   const chunks = turnChunks(turns);
-  return chunks.map((chunk, at) => {
-    const live = at === chunks.length - 1;
-    const pinned = pinnedTurnId != null && chunk.turns.some((turn) => turn.turn_id === pinnedTurnId);
-    return (
-      <TranscriptChunk
-        key={chunk.key}
-        live={live}
-        pinned={pinned}
-        // Older chunks start empty and mount when they come near the reader, so a jump or
-        // a page of history does not mount every turn between the reader and the tail.
-        deferred
-        turns={chunk.turns.length}
-        firstTurnId={chunk.turns[0]?.turn_id}
-      >
-        {rows.slice(chunk.start, chunk.start + chunk.turns.length)}
-      </TranscriptChunk>
-    );
-  });
+  return chunks.map((chunk, at) => (
+    <TranscriptChunk key={chunk.key} live={at === chunks.length - 1}>
+      {rows.slice(chunk.start, chunk.start + chunk.turns.length)}
+    </TranscriptChunk>
+  ));
 });
