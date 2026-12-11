@@ -1430,8 +1430,21 @@ CREATE TABLE runtime_checkpoint (
 CREATE INDEX idx_runtime_checkpoint_session ON runtime_checkpoint(session_id, sequence DESC);
 
 -- Runtime checkpoint pruning (generation 34).
-ALTER TABLE session_turn_soul ADD COLUMN checkpoint_pruned INTEGER NOT NULL DEFAULT 0
-  CHECK (checkpoint_pruned IN (0, 1));
+-- A CHECK on ADD COLUMN scans the existing table. The default is valid;
+-- enforce the same rule on new rows and changes without reading old rows.
+ALTER TABLE session_turn_soul ADD COLUMN checkpoint_pruned INTEGER NOT NULL DEFAULT 0;
+CREATE TRIGGER trg_checkpoint_pruned_insert
+BEFORE INSERT ON session_turn_soul
+WHEN NEW.checkpoint_pruned NOT IN (0, 1)
+BEGIN
+  SELECT RAISE(ABORT, 'Invalid checkpoint_pruned');
+END;
+CREATE TRIGGER trg_checkpoint_pruned_update
+BEFORE UPDATE OF checkpoint_pruned ON session_turn_soul
+WHEN NEW.checkpoint_pruned NOT IN (0, 1)
+BEGIN
+  SELECT RAISE(ABORT, 'Invalid checkpoint_pruned');
+END;
 
 -- JSON payload compaction (generation 36).
 -- Each row tracks the last rowid checked for one table. NULL marks completion.

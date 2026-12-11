@@ -272,6 +272,8 @@ fn upgrades_generation_31_with_display_request() {
     conn.execute_batch(
         "DROP TABLE runtime_checkpoint;
          DROP TABLE runtime_checkpoint_writer;
+         DROP TRIGGER trg_checkpoint_pruned_insert;
+         DROP TRIGGER trg_checkpoint_pruned_update;
          ALTER TABLE session_turn_soul DROP COLUMN checkpoint_pruned;
          ALTER TABLE session_turn_soul DROP COLUMN display_request;
          UPDATE vis_schema SET generation=31 WHERE id=1;",
@@ -293,6 +295,49 @@ fn upgrades_generation_31_with_display_request() {
 }
 
 #[test]
+fn checkpoint_pruning_upgrade_does_not_read_existing_turns() {
+    use rusqlite::functions::FunctionFlags;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let db = configure(Connection::open_in_memory().unwrap()).unwrap();
+    let reads = std::sync::Arc::new(AtomicUsize::new(0));
+    let counter = reads.clone();
+    db.create_scalar_function(
+        "read_turn",
+        1,
+        FunctionFlags::SQLITE_DETERMINISTIC | FunctionFlags::SQLITE_INNOCUOUS,
+        move |ctx| {
+            counter.fetch_add(1, Ordering::Relaxed);
+            ctx.get::<i64>(0).map(|id| id > 0)
+        },
+    )
+    .unwrap();
+    db.execute_batch(
+        "CREATE TABLE session_turn_soul (id INTEGER CHECK (read_turn(id)));
+         INSERT INTO session_turn_soul VALUES (1), (2);",
+    )
+    .unwrap();
+    reads.store(0, Ordering::Relaxed);
+    let ddl = schema().unwrap();
+    let (_, migration) = ddl
+        .split_once("-- Runtime checkpoint pruning (generation 34).")
+        .unwrap();
+    let (migration, _) = migration
+        .split_once("-- JSON payload compaction (generation 36).")
+        .unwrap();
+    db.execute_batch(migration).unwrap();
+    assert_eq!(reads.load(Ordering::Relaxed), 0);
+    assert!(
+        db.execute("INSERT INTO session_turn_soul VALUES (3, 2)", [])
+            .is_err()
+    );
+    assert!(
+        db.execute("UPDATE session_turn_soul SET checkpoint_pruned=2", [])
+            .is_err()
+    );
+}
+
+#[test]
 fn upgrades_generation_33_without_inventing_pruned_history() {
     let temp = Temp::new();
     let mut store = SqliteStore::open(&temp.0).unwrap();
@@ -311,7 +356,9 @@ fn upgrades_generation_33_without_inventing_pruned_history() {
     store.close();
     let conn = Connection::open(temp.0.join("store.db")).unwrap();
     conn.execute_batch(
-        "ALTER TABLE session_turn_soul DROP COLUMN checkpoint_pruned;
+        "DROP TRIGGER trg_checkpoint_pruned_insert;
+         DROP TRIGGER trg_checkpoint_pruned_update;
+         ALTER TABLE session_turn_soul DROP COLUMN checkpoint_pruned;
          UPDATE vis_schema SET generation=33 WHERE id=1;",
     )
     .unwrap();
