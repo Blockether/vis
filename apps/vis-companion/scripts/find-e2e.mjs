@@ -47,8 +47,17 @@ function sessionSearch(params, row) {
 
 const shortcut = process.platform === 'darwin' ? 'Meta+f' : 'Control+f';
 
-/** Where the painted hit is, against the transcript viewport. */
-const hitState = (page) => page.evaluate(() => {
+/**
+ * Where the painted hit is, against the transcript viewport. A task can see a commit before
+ * the frame's ResizeObserver corrects the scroller; read what the frame painted, as the
+ * frame probe does: after the refresh's layout and observers.
+ */
+const hitState = (page) => page.evaluate(async () => {
+  await new Promise((done) => requestAnimationFrame(() => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = done;
+    channel.port2.postMessage(0);
+  }));
   const port = document.querySelector('[role="region"][aria-label="Transcript"]');
   const box = port.getBoundingClientRect();
   const ranges = [...(CSS.highlights?.get('transcript-hit') ?? [])];
@@ -66,17 +75,23 @@ const hitState = (page) => page.evaluate(() => {
   };
 });
 
-/** Every frame for `ms`: the scroll offset and the hit's line must not move. */
+/** Every painted frame for `ms`: the scroll offset and the hit's line must not move. */
 const drift = (page, ms) => page.evaluate(async (ms) => {
   const port = document.querySelector('[role="region"][aria-label="Transcript"]');
   const samples = [];
   const end = performance.now() + ms;
+  // A posted message runs after this refresh's layout and ResizeObserver work.
+  const painted = () => new Promise((done) => requestAnimationFrame(() => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = done;
+    channel.port2.postMessage(0);
+  }));
   while (performance.now() < end) {
+    await painted();
     const [range] = [...(CSS.highlights?.get('transcript-hit') ?? [])];
     const rows = port.querySelectorAll('[data-turn-id]');
     samples.push([port.scrollTop, range ? range.getBoundingClientRect().top : NaN, port.scrollHeight, rows.length,
       rows[0]?.dataset.turnId.slice(-4), document.querySelector('[aria-busy=true]') ? 1 : 0]);
-    await new Promise(requestAnimationFrame);
   }
   const spread = (i) => Math.max(...samples.map((s) => s[i])) - Math.min(...samples.map((s) => s[i]));
   const path = samples.filter((s, i) => i === 0 || s[0] !== samples[i - 1][0] || s[1] !== samples[i - 1][1])
