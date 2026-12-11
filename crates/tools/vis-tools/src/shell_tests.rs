@@ -194,16 +194,9 @@ fn task_lifecycle_checks_capability_schema_and_timeout() {
         let file = TestFile(RefCell::new(Vec::new()), None);
         let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&processes, &clock);
         let start = call(&mut tools, &owner, "bash", json!(["test"]), options);
-        assert_eq!(start["__vis_shell_task__"]["id"], "t1");
-        assert_eq!(
-            start["__vis_shell_task__"]["snapshot"]["attach"],
-            Value::Null
-        );
-        assert_schema(
-            "shell-result",
-            "shell_result",
-            &start["__vis_shell_task__"]["snapshot"],
-        );
+        assert_eq!(start["id"], "t1");
+        assert_eq!(start["snapshot"]["attach"], Value::Null);
+        assert_schema("shell-result", "shell_result", &start["snapshot"]);
         assert!(matches!(
             tools.call(&other, "snapshot", args(json!([start]), Value::Null)),
             Some(HostResult::Error { .. })
@@ -216,16 +209,10 @@ fn task_lifecycle_checks_capability_schema_and_timeout() {
             &owner,
             "bash",
             json!([]),
-            json!({"op":"attach","id":start["__vis_shell_task__"]["snapshot"]["id"]}),
+            json!({"op":"attach","id":start["snapshot"]["id"]}),
         );
-        assert_eq!(
-            again["__vis_shell_task__"]["snapshot"]["already_running"],
-            true
-        );
-        assert_eq!(
-            again["__vis_shell_task__"]["id"],
-            start["__vis_shell_task__"]["id"]
-        );
+        assert_eq!(again["snapshot"]["already_running"], true);
+        assert_eq!(again["id"], start["id"]);
         let v = call(
             &mut tools,
             &owner,
@@ -352,51 +339,48 @@ fn bash_takes_stdin_bytes_a_terminal_flag_and_words() {
 
 #[test]
 fn shell_sdk_uses_the_admitted_generation_and_different_origin_does_not_attach() {
-    use super::tests::{TestFile, call};
+    use super::tests::TestFile;
+    use vis_core::services::ShellCall;
     let id = Ids::default();
     let clock = Time(Cell::new(0));
     let process = rig(&clock, b"one\ntwo\n".to_vec());
     let owner = caller("extension");
     let file = TestFile(RefCell::new(Vec::new()), None);
     let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&process, &clock);
-    let first = call(
-        &mut tools,
-        &owner,
-        "__vis_host_jailed_shell__",
-        json!([{"command":"FOO=1 /bin/tool run","id":"demo"}]),
-        Value::Null,
-    );
-    let descriptor = &first["__vis_shell_task__"];
-    assert_eq!(descriptor["snapshot"]["id"], "demo");
-    let refusal = tools.call(
-        &owner,
-        "__vis_host_shell__",
-        args(json!([{"op":"attach","id":"demo"}]), Value::Null),
-    );
-    assert_eq!(
-        refusal,
-        Some(HostResult::Error {
-            error: "Shell process 'demo' was started by a different trust origin.".into(),
-            error_data: None,
-            cancelled: None
-        })
-    );
-    let result = call(
-        &mut tools,
-        &owner,
-        "__vis_host_shell_task__",
-        json!([descriptor["token"],"await",{"timeout_ms":1800}]),
-        Value::Null,
-    );
-    assert_eq!(result["value"]["exit"], 7);
-    let logs = call(
-        &mut tools,
-        &owner,
-        "_shell_logs",
-        json!(["demo",{"token":descriptor["token"],"start":0,"n":1}]),
-        Value::Null,
-    );
-    assert_eq!(logs["__vis_page__"]["data"]["out"], "one\n");
+    let first = tools
+        .sdk_shell(
+            &owner,
+            ShellCall::Start(json!({"command":"FOO=1 /bin/tool run","id":"demo","is_jailed":true})),
+            || false,
+        )
+        .unwrap();
+    assert_eq!(first["name"], "demo");
+    let refusal = tools
+        .sdk_shell(
+            &owner,
+            ShellCall::Start(json!({"op":"attach","id":"demo"})),
+            || false,
+        )
+        .unwrap_err();
+    assert!(format!("{refusal:?}").contains("different trust origin"));
+    let task = first["id"].as_str().unwrap().to_owned();
+    let result = tools
+        .sdk_shell(
+            &owner,
+            ShellCall::Read {
+                id: task.clone(),
+                wait_ms: 1800,
+            },
+            || false,
+        )
+        .unwrap();
+    assert_eq!(result["exit"], 7);
+    let mut options = serde_json::Map::new();
+    options.insert("start".into(), json!(0));
+    let logs = tools
+        .sdk_shell(&owner, ShellCall::Logs { id: task, options }, || false)
+        .unwrap();
+    assert_eq!(logs["out"], "one\ntwo\n");
 }
 
 #[test]
@@ -486,10 +470,7 @@ fn managed_resources_and_tasks_share_the_session_process() {
         json!(["test"]),
         json!({"id":"resource"}),
     );
-    let id = start["__vis_shell_task__"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let id = start["id"].as_str().unwrap().to_owned();
     let work = |request| tools.managed_work(&owner.session, request).unwrap();
     let list = work(WorkCall::Tasks);
     assert_schema("gateway", "task_list", &list);

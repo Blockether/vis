@@ -542,7 +542,7 @@
       "vis-policy": 1,
       "vis-providers": 9,
       "vis-schema": 2,
-      "vis-tools": 5,
+      "vis-tools": 4,
       "xtask": 1
     },
     "clippy::excessive_nesting": {
@@ -562,7 +562,7 @@
       "vis-providers": 37,
       "vis-schema": 34,
       "vis-store-sqlite": 36,
-      "vis-tools": 40,
+      "vis-tools": 36,
       "xtask": 14
     },
     "clippy::exit": {
@@ -608,7 +608,7 @@
       "vis-providers": 136,
       "vis-store-sqlite": 8,
       "vis-testkit": 1,
-      "vis-tools": 62,
+      "vis-tools": 60,
       "xtask": 39
     },
     "clippy::items_after_statements": {
@@ -686,7 +686,7 @@
       "vis-providers": 4,
       "vis-schema": 6,
       "vis-store-sqlite": 1,
-      "vis-tools": 9,
+      "vis-tools": 5,
       "xtask": 2
     },
     "clippy::option_option": {
@@ -747,7 +747,7 @@
       "vis-providers": 19,
       "vis-schema": 8,
       "vis-store-sqlite": 7,
-      "vis-tools": 24,
+      "vis-tools": 22,
       "xtask": 10
     },
     "clippy::trivially_copy_pass_by_ref": {

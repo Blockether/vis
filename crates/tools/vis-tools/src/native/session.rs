@@ -181,13 +181,6 @@ impl HostCalls for Host {
             namespace: request.caller.clone(),
             call: Some(call),
         };
-        if matches!(
-            request.tool.as_str(),
-            "__vis_host_shell__" | "__vis_host_jailed_shell__" | "__vis_host_shell_task__"
-        ) {
-            // An extension door needs a separate admission, not a guest tool name.
-            return Err(HostFailure);
-        }
         if let Some(other) = self.other.as_ref().filter(|other| other.claims(&request)) {
             return other.call(request, cancel);
         }

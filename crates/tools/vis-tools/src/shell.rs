@@ -207,9 +207,8 @@ impl Tasks {
     }
 
     fn admit(&self, caller: &Caller, handle: &Value) -> Result<Task, Error> {
-        let cap = handle.get("__vis_shell_task__").unwrap_or(handle);
-        let task = cap["id"].as_str().and_then(|id| self.get(caller, id));
-        task.filter(|task| cap["token"] == task.token)
+        let task = handle["id"].as_str().and_then(|id| self.get(caller, id));
+        task.filter(|task| handle["token"] == task.token)
             .ok_or_else(|| Error::tool("The bash handle does not belong to this session."))
     }
 }
@@ -814,7 +813,6 @@ fn logs(
     tools: &crate::Tools<'_>,
     caller: &Caller,
     task: &Task,
-    request: &Replay,
     mut opts: Map<String, Value>,
 ) -> Result<Window, Error> {
     let (clock, processes) = wall_and_processes(tools)?;
@@ -856,21 +854,14 @@ fn logs(
             cursor = move_to(&result, &opts);
             pages += 1;
         }
-        if request.tool == "_shell_logs" {
-            result["out"] = json!(text);
-            return Ok(Window::Value(result));
-        }
         return Ok(Window::Value(json!(text)));
     }
-    let handle = json!({"__vis_shell_task__":{"id":task.id,"token":task.token}});
+    let handle = json!({"id":task.id,"token":task.token});
     let all = Replay::new("logs", vec![handle.clone()], opts.clone());
     let next = cursor.map(|next| {
         opts.insert("offset".into(), json!(next));
         Replay::new("logs", vec![handle], opts)
     });
-    if request.tool == "_shell_logs" {
-        result["op"] = json!("_shell_logs");
-    }
     if !matches!(snap.state, ProcessState::Running) {
         report(tools, caller, task, &stage(task, &snap, clock, "run"));
     }
@@ -903,7 +894,7 @@ fn wait_millis(value: &Value, shim: bool) -> Result<u64, Error> {
 }
 
 fn wait_first(tools: &crate::Tools<'_>, caller: &Caller, request: &Replay) -> Result<Value, Error> {
-    let shim = request.tool == "__vis_wait_first__";
+    let shim = request.tool == "session.shell_wait";
     let typed = |kind, msg| Error::file(kind, msg);
     let list = request
         .arg(0)
@@ -1214,7 +1205,7 @@ fn session_service_call(
             let task = tools.tasks.admit(caller, get("handle"))?;
             let options = get("options").as_object().cloned().unwrap_or_default();
             match get("operation").as_str() {
-                Some("logs") => return logs(tools, caller, &task, request, options),
+                Some("logs") => return logs(tools, caller, &task, options),
                 Some("snapshot") => display_snapshot(
                     handle_operation(tools, caller, &task, "snapshot", &options)?,
                     tools.display_home,
@@ -1236,7 +1227,7 @@ fn session_service_call(
                 tools,
                 caller,
                 &Replay::new(
-                    "__vis_wait_first__",
+                    "session.shell_wait",
                     vec![get("handles").clone(), get("timeout").clone()],
                     Map::new(),
                 ),
@@ -1256,33 +1247,7 @@ pub(crate) fn owns(name: &str) -> bool {
         || session_service(name)
         || matches!(
             name,
-            "bash"
-                | "logs"
-                | "send"
-                | "snapshot"
-                | "cancel"
-                | "wait"
-                | "result"
-                | "wait_first"
-                | "_task_start"
-                | "_task_invoke"
-                | "_task_list"
-                | "_task_await"
-                | "_task_await_batch"
-                | "_task_snapshot"
-                | "_task_state"
-                | "_task_cancel"
-                | "_task_ack"
-                | "_task_cancelling"
-                | "_task_uncancel"
-                | "_task_rename"
-                | "__vis_wait_first__"
-                | "__vis_shell_snapshot__"
-                | "__vis_host_shell__"
-                | "__vis_host_jailed_shell__"
-                | "__vis_host_shell_task__"
-                | "_shell_logs"
-                | "_shell_type"
+            "bash" | "logs" | "send" | "snapshot" | "cancel" | "wait" | "result" | "wait_first"
         )
 }
 
@@ -1304,217 +1269,16 @@ pub(crate) fn invoke(
         return session_service_call(tools, caller, request);
     }
     let value = match name {
-        "bash"
-        | "_task_start"
-        | "_task_invoke"
-        | "__vis_host_shell__"
-        | "__vis_host_jailed_shell__" => {
-            let wrapped = matches!(name, "_task_start" | "_task_invoke");
-            let start_args = if wrapped {
-                Replay::new(
-                    "bash",
-                    request.args.iter().skip(1).cloned().collect(),
-                    request.options.clone(),
-                )
-            } else {
-                request.clone()
-            };
-            if wrapped {
-                tools.policy.tool(caller, "bash")?;
-            }
-            let (task, snapshot) = start(tools, caller, &start_args)?;
-            if name == "_task_start" {
-                descriptor(&task, snapshot)
-            } else if name == "_task_invoke" {
-                json!({"state":"done","value":{"__vis_shell_task__":descriptor(&task,snapshot)}})
-            } else {
-                json!({"__vis_shell_task__":descriptor(&task,snapshot)})
-            }
+        "bash" => {
+            let (task, snapshot) = start(tools, caller, request)?;
+            descriptor(&task, snapshot)
         }
-        "__vis_wait_first__" | "wait_first" => match wait_first(tools, caller, request) {
-            Ok(value) => value,
-            Err(error) if name == "__vis_wait_first__" && error.kind.is_some() => {
-                json!({"error":{"kind":error.kind,"message":error.message}})
-            }
-            Err(error) => return Err(error),
-        },
-        "_task_list" => {
-            let get = |task: &Task| descriptor(task, Value::Null);
-            if let Some(id) = request.arg(0).as_str() {
-                tools
-                    .tasks
-                    .get(caller, id)
-                    .filter(|task| request.arg(1) == &json!(task.token))
-                    .as_ref()
-                    .map(get)
-                    .unwrap_or(Value::Null)
-            } else {
-                json!(
-                    tools
-                        .tasks
-                        .0
-                        .borrow()
-                        .values()
-                        .filter(|task| task.owner == caller.session
-                            && task.namespace == caller.namespace)
-                        .map(get)
-                        .collect::<Vec<_>>()
-                )
-            }
-        }
-        "_task_await_batch" => {
-            let list = request
-                .arg(0)
-                .as_array()
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            json!(
-                list.iter()
-                    .map(|args| {
-                        if let Some(task) =
-                            args[0].as_str().and_then(|id| tools.tasks.get(caller, id))
-                        {
-                            handle_operation(tools, caller, &task, "await", &Map::new())
-                        } else {
-                            Ok(json!({"state":"missing"}))
-                        }
-                    })
-                    .collect::<Result<Vec<_>, Error>>()?
-            )
-        }
-        "__vis_host_shell_task__" => {
-            let op = request.arg(1).as_str().unwrap_or_default();
-            if op == "_task_await_batch" {
-                let batch = request
-                    .arg(2)
-                    .as_array()
-                    .map(Vec::as_slice)
-                    .unwrap_or_default();
-                json!(
-                    batch
-                        .iter()
-                        .map(|pair| {
-                            if let Some(task) = pair[0]
-                                .as_str()
-                                .and_then(|token| find_token(tools, caller, token))
-                            {
-                                handle_operation(tools, caller, &task, "await", &Map::new())
-                            } else {
-                                Ok(json!({"state":"missing"}))
-                            }
-                        })
-                        .collect::<Result<Vec<_>, Error>>()?
-                )
-            } else {
-                let task = request
-                    .arg(0)
-                    .as_str()
-                    .and_then(|token| find_token(tools, caller, token))
-                    .ok_or_else(|| Error::tool("This extension does not own that Shell task."))?;
-                handle_operation(
-                    tools,
-                    caller,
-                    &task,
-                    op,
-                    &request.arg(2).as_object().cloned().unwrap_or_default(),
-                )?
-            }
-        }
-        "__vis_shell_snapshot__" | "_shell_logs" | "_shell_type" => {
-            let mut opts = if let Some(map) = request.arg(0).as_object() {
-                map.clone()
-            } else {
-                let mut opts = request.options_after(if name == "_shell_type" { 2 } else { 1 });
-                opts.insert("id".into(), request.arg(0).clone());
-                if name == "_shell_type" && !request.arg(1).is_null() {
-                    opts.insert("text".into(), request.arg(1).clone());
-                }
-                opts
-            };
-            if name == "_shell_logs" {
-                for (key, aliases) in [
-                    ("limit", &["bytes"][..]),
-                    ("lines", &["n", "tail"][..]),
-                    ("offset", &["start"][..]),
-                ] {
-                    for alias in aliases {
-                        if let Some(v) = opts.remove(*alias).filter(|v| !v.is_null()) {
-                            opts.entry(key).or_insert(v);
-                        }
-                    }
-                }
-            }
-            let task_id = opts.get("task_id");
-            let task = opts
-                .get("token")
-                .and_then(Value::as_str)
-                .and_then(|token| find_token(tools, caller, token))
-                .filter(|t| task_id.is_none_or(|id| id == &json!(t.id)))
-                .filter(|t| {
-                    opts.get("id")
-                        .is_none_or(|id| id == &json!(t.alias) || id == &json!(t.id))
-                })
-                .ok_or_else(|| Error::tool("This bash handle has no process generation."))?;
-            if name == "_shell_logs" {
-                return logs(tools, caller, &task, request, opts);
-            }
-            handle_operation(
-                tools,
-                caller,
-                &task,
-                if name == "_shell_type" {
-                    "send"
-                } else {
-                    "snapshot"
-                },
-                &opts,
-            )?
-        }
-        name if name.starts_with("_task_") => {
-            let task = request
-                .arg(0)
-                .as_str()
-                .and_then(|id| tools.tasks.get(caller, id));
-            if let Some(task) = task {
-                match name {
-                    "_task_ack" => {
-                        if let Some(row) = tools.tasks.0.borrow_mut().get_mut(&task.key) {
-                            row.ack = true;
-                        }
-                        json!(!task.ack)
-                    }
-                    "_task_state" => json!(state(&handle_operation(
-                        tools,
-                        caller,
-                        &task,
-                        "snapshot",
-                        &Map::new()
-                    )?)),
-                    "_task_cancelling" => json!(usize::from(task.cancel.is_some())),
-                    "_task_cancel" | "_task_snapshot" | "_task_await" => handle_operation(
-                        tools,
-                        caller,
-                        &task,
-                        name.strip_prefix("_task_").unwrap_or(name),
-                        &request.options_after(1),
-                    )?,
-                    _ => Value::Null,
-                }
-            } else {
-                match name {
-                    "_task_cancel" => json!(false),
-                    "_task_await" => json!({"state":"missing"}),
-                    "_task_state" => json!("missing"),
-                    "_task_cancelling" => json!(0),
-                    _ => Value::Null,
-                }
-            }
-        }
+        "wait_first" => wait_first(tools, caller, request)?,
         _ => {
             let task = tools.tasks.admit(caller, request.arg(0))?;
             let mut opts = request.options_after(1);
             if name == "logs" {
-                return logs(tools, caller, &task, request, opts);
+                return logs(tools, caller, &task, opts);
             }
             if matches!(name, "wait" | "result") {
                 if let Some(n) = request.arg(1).as_u64() {
@@ -1527,16 +1291,6 @@ pub(crate) fn invoke(
         }
     };
     Ok(Window::Value(value))
-}
-
-fn find_token(tools: &crate::Tools<'_>, caller: &Caller, token: &str) -> Option<Task> {
-    tools
-        .tasks
-        .0
-        .borrow()
-        .values()
-        .find(|t| t.owner == caller.session && t.namespace == caller.namespace && t.token == token)
-        .cloned()
 }
 
 /// The trusted HTTP adapter selects the SDK namespace before entering here.

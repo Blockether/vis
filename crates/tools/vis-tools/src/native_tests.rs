@@ -425,7 +425,7 @@ fn native_shell_reaps_exits_and_enforces_deadlines_without_waiters() {
         json!(["printf 'first\\n'; exit 3"]),
         json!({"wait":2}),
     );
-    let result = &finished["__vis_shell_task__"]["snapshot"];
+    let result = &finished["snapshot"];
     assert_schema("shell-result", "shell_result", result);
     assert_eq!(result["status"], "exited");
     assert_eq!(result["exit"], 3);

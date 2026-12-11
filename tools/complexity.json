@@ -44,11 +44,6 @@
     "loc": 655,
     "branches": 178
   },
-  "vis-secrets-masking": {
-    "files": 8,
-    "loc": 8032,
-    "branches": 1247
-  },
   "vis-extension": {
     "files": 13,
     "loc": 1781,
@@ -109,6 +104,11 @@
     "loc": 2549,
     "branches": 623
   },
+  "vis-secrets-masking": {
+    "files": 8,
+    "loc": 8032,
+    "branches": 1247
+  },
   "vis-store": {
     "files": 23,
     "loc": 2213,
@@ -126,8 +126,8 @@
   },
   "vis-tools": {
     "files": 47,
-    "loc": 15235,
-    "branches": 2755
+    "loc": 14965,
+    "branches": 2695
   },
   "xtask": {
     "files": 20,

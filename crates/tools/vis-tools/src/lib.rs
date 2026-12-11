@@ -310,25 +310,10 @@ impl<'a> Tools<'a> {
         let handler = match tool {
             "show" | "edit" | "grep" | "ls" | "doc" | "apropos" | "__vis_file_call__"
             | "__vis_ls_page__" | "__vis_page_call__" => Some(tool),
-            "_task_start" | "_task_invoke"
-                if args
-                    .args
-                    .first()
-                    .is_none_or(|v| v != "bash" && v != powershell::VERB) =>
-            {
-                None
-            }
             _ if attachments::owns(tool) || shell::owns(tool) => Some(tool),
             _ => None,
         }?;
-        let mut positional = args.args;
-        if matches!(handler, "_task_start" | "_task_invoke")
-            && let Some(tool_args) = args.tool_args
-        {
-            positional.truncate(1);
-            positional.extend(tool_args);
-        }
-        let request = Replay::new(handler, positional, args.kwargs.unwrap_or_default());
+        let request = Replay::new(handler, args.args, args.kwargs.unwrap_or_default());
         let result = if handler == "__vis_page_call__" {
             self.page_call(caller, request.arg(0))
         } else if handler == "__vis_file_call__" {

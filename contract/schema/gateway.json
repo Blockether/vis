@@ -10292,24 +10292,7 @@
           "type": "string"
         },
         "envelope": {
-          "oneOf": [
-            {
-              "$ref": "view.json#/$defs/watch_await_batch_request"
-            },
-            {
-              "type": "object",
-              "not": {
-                "required": [
-                  "op"
-                ],
-                "properties": {
-                  "op": {
-                    "const": "_task_await_batch"
-                  }
-                }
-              }
-            }
-          ]
+          "type": "object"
         }
       },
       "required": [
@@ -19547,14 +19530,7 @@
     },
     "app_door_answer": {
       "description": "Result of the app operation in `envelope`. The operation determines the response fields.",
-      "oneOf": [
-        {
-          "type": "object"
-        },
-        {
-          "$ref": "view.json#/$defs/watch_await_batch_reply"
-        }
-      ]
+      "type": "object"
     },
     "block_activity_payload": {
       "type": "object",

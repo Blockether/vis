@@ -70,11 +70,7 @@ fn tilde_bash(value: &mut Value, home: &Path) {
                     ("out" | "note" | "error", Value::String(text)) if preview => {
                         *text = tilde(text, home);
                     }
-                    (
-                        "value" | "snapshot" | "result" | "results" | "finished"
-                        | "__vis_shell_task__",
-                        child,
-                    ) => {
+                    ("value" | "snapshot" | "result" | "results" | "finished", child) => {
                         tilde_bash(child, home);
                     }
                     (
@@ -125,9 +121,9 @@ mod tests {
         };
         tilde_result(&mut bash, home);
         let mut task = crate::HostResult::Value {
-            value: json!({"value":{"__vis_shell_task__":{"snapshot":{
+            value: json!({"value":{"snapshot":{
                 "stage":"run", "command":"cd /Users/ann", "cwd":"/Users/ann", "out":"/Users/ann/a"
-            }}}, "finished":[
+            }}, "finished":[
                 {"snapshot":{"stage":"logs", "command":"pwd", "out":"/Users/ann/a"}},
                 {"display":"~", "snapshot":{"stage":"run", "command":"pwd", "out":"/Users/ann/a"}}
             ]}),
@@ -136,7 +132,7 @@ mod tests {
         let crate::HostResult::Value { value } = task else {
             unreachable!()
         };
-        let preview = &value["value"]["__vis_shell_task__"]["snapshot"];
+        let preview = &value["value"]["snapshot"];
         assert_eq!(preview["out"], "~/a");
         assert_eq!(preview["cwd"], "/Users/ann");
         assert_eq!(preview["command"], "cd /Users/ann");

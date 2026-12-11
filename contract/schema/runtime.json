@@ -939,31 +939,8 @@
       "properties": {"__vis_file_error__": {"$ref": "#/$defs/file_error"}},
       "required": ["__vis_file_error__"]
     },
-    "shell_task_envelope": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "Keep this envelope as the shell Task handle. Pass it back unchanged to a Task tool.",
-      "properties": {
-        "__vis_shell_task__": {
-          "type": "object",
-          "additionalProperties": false,
-          "description": "Keep the process id, name, snapshot, and token together.",
-          "properties": {
-            "id": {"type": "string", "minLength": 1},
-            "kind": {"const": "shell"},
-            "name": {"type": "string"},
-            "snapshot": {"$ref": "shell-result.json#/$defs/shell_result"},
-            "token": {"type": "string", "minLength": 1},
-            "session_id": {"type": "string", "minLength": 1},
-            "display": {"type": "string"}
-          },
-          "required": ["id", "kind", "name", "snapshot", "token"]
-        }
-      },
-      "required": ["__vis_shell_task__"]
-    },
     "guest_value": {
-      "description": "A guest tool argument or result is JSON. A reserved key marks a protocol envelope. Decode nested envelopes in arrays and ordinary maps. Send a path as a string. The host sends page, print, bind, display, and Task envelopes. Pass a Task reference to a tool that takes a Task.",
+      "description": "A guest tool argument or result is JSON. A reserved key marks a protocol envelope. Decode nested envelopes in arrays and ordinary maps. Send a path as a string. The host sends page, print, bind, and display envelopes. Pass a Task reference to a tool that takes a Task.",
       "oneOf": [
         {"type": ["null", "boolean", "number", "string"]},
         {"type": "array", "items": {"$ref": "#/$defs/guest_value"}},
@@ -985,7 +962,6 @@
                 "__vis_edit_error__",
                 "__vis_file_error__",
                 "__vis_write__",
-                "__vis_shell_task__",
                 "__vis_handle__",
                 "__vis_display__"
               ]
@@ -998,7 +974,6 @@
         {"$ref": "#/$defs/print_envelope"},
         {"$ref": "#/$defs/bind_envelope"},
         {"$ref": "#/$defs/file_error_envelope"},
-        {"$ref": "#/$defs/shell_task_envelope"},
         {"$ref": "#/$defs/task_reference"},
         {"$ref": "#/$defs/display_envelope"}
       ]

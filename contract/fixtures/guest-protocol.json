@@ -467,46 +467,6 @@
       "value": {"__vis_bind__": {"tools": [], "remove": ["old"]}, "value": null}
     },
     {
-      "definition": "shell_task_envelope",
-      "value": {
-        "__vis_shell_task__": {
-          "id": "task-3",
-          "kind": "shell",
-          "name": "Run a command",
-          "snapshot": {
-            "already_running": false,
-            "attach": null,
-            "command": "printf ready",
-            "cpu_ms": null,
-            "cpu_percent": null,
-            "cwd": null,
-            "duration_ms": null,
-            "exit": null,
-            "finished_at": null,
-            "id": "shell-3",
-            "is_eof": false,
-            "keys": null,
-            "log_path": null,
-            "next_offset": 0,
-            "note": null,
-            "offset": 0,
-            "out": "",
-            "out_omitted_chars": 0,
-            "pid": null,
-            "rss_bytes": null,
-            "stage": "run",
-            "started_at": null,
-            "status": "running",
-            "uptime_ms": null,
-            "shell": "bash",
-            "idle_s": 0,
-            "waiting_for_input": false
-          },
-          "token": "generation-1"
-        }
-      }
-    },
-    {
       "definition": "guest_value",
       "value": {"results": [{"data": {"__vis_bytes__": "YQo="}}, null, true, 42]}
     },
