@@ -71,3 +71,18 @@ fn patch_timing() {
         println!("nodes={} patch={patch:?} full_check={check:?}", n * 4 + 1);
     }
 }
+
+#[test]
+#[ignore = "bench"]
+fn bench_view_file() {
+    let v: Value =
+        serde_json::from_str(&std::fs::read_to_string("/tmp/bench-view.json").unwrap()).unwrap();
+    let t = Instant::now();
+    for node in v["nodes"].as_array().unwrap() {
+        assert!(matches("component", node), "{}", node["id"]);
+    }
+    let schema = t.elapsed();
+    let t = Instant::now();
+    super::logic::check(&v["state"], &v["nodes"]).unwrap();
+    println!("BENCH gateway schema={schema:?} logic={:?}", t.elapsed());
+}

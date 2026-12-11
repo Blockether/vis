@@ -9,6 +9,7 @@ mod materialize;
 mod operator;
 mod session_guest;
 mod surfaces;
+mod table;
 mod worker;
 mod worker_input;
 pub use worker::{WorkerListener, WorkerViews};

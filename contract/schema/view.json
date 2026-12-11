@@ -874,6 +874,11 @@
         },
         "align": {
           "$ref": "#/$defs/alignment"
+        },
+        "is_numeric": {
+          "description": "Set by the gateway: true when each non-empty cell of the column is a finite number, decimal or a 0x, 0o or 0b integer, read like JavaScript Number(), and one cell is not empty. Clients then sort the column by the rows' `numbers`.",
+          "type": "boolean",
+          "readOnly": true
         }
       },
       "required": [
@@ -924,6 +929,17 @@
         },
         "parent": {
           "$ref": "common.json#/$defs/non_blank_string"
+        },
+        "numbers": {
+          "description": "Set by the gateway when a column is numeric: the number of each cell, in column order, or null for an empty cell or a column that is not numeric.",
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "readOnly": true
         }
       },
       "required": [

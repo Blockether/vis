@@ -1,0 +1,697 @@
+{
+  "description": "Table order. Each table is as the gateway sends it: the gateway sets `is_numeric` and `numbers`. A client orders the rows by `local`, else by the table's `order`, and gets `expected`.",
+  "cases": [
+    {
+      "name": "insertion keeps the rows",
+      "table": {
+        "id": "t",
+        "type": "table",
+        "columns": [
+          {
+            "id": "name",
+            "label": "Name"
+          }
+        ],
+        "rows": [
+          {
+            "id": "b",
+            "cells": [
+              "b"
+            ]
+          },
+          {
+            "id": "a",
+            "cells": [
+              "a"
+            ]
+          }
+        ],
+        "order": "insertion"
+      },
+      "expected": [
+        "b",
+        "a"
+      ]
+    },
+    {
+      "name": "newest-first reverses the rows",
+      "table": {
+        "id": "t",
+        "type": "table",
+        "columns": [
+          {
+            "id": "name",
+            "label": "Name"
+          }
+        ],
+        "rows": [
+          {
+            "id": "b",
+            "cells": [
+              "b"
+            ]
+          },
+          {
+            "id": "a",
+            "cells": [
+              "a"
+            ]
+          },
+          {
+            "id": "c",
+            "cells": [
+              "c"
+            ]
+          }
+        ],
+        "order": "newest-first"
+      },
+      "expected": [
+        "c",
+        "a",
+        "b"
+      ]
+    },
+    {
+      "name": "numbers sort as numbers",
+      "table": {
+        "id": "t",
+        "type": "table",
+        "columns": [
+          {
+            "id": "size",
+            "label": "Size",
+            "is_numeric": true
+          }
+        ],
+        "rows": [
+          {
+            "id": "ten",
+            "cells": [
+              "10"
+            ],
+            "numbers": [
+              10
+            ]
+          },
+          {
+            "id": "two",
+            "cells": [
+              "2"
+            ],
+            "numbers": [
+              2
+            ]
+          },
+          {
+            "id": "one",
+            "cells": [
+              "1.5"
+            ],
+            "numbers": [
+              1.5
+            ]
+          }
+        ],
+        "order": {
+          "by": "size"
+        }
+      },
+      "expected": [
+        "one",
+        "two",
+        "ten"
+      ]
+    },
+    {
+      "name": "a missing dir sorts up, empty cells go last both ways",
+      "table": {
+        "id": "t",
+        "type": "table",
+        "columns": [
+          {
+            "id": "size",
+            "label": "Size",
+            "is_numeric": true
+          }
+        ],
+        "rows": [
+          {
+            "id": "e",
+            "cells": [
+              ""
+            ],
+            "numbers": [
+              null
+            ]
+          },
+          {
+            "id": "b",
+            "cells": [
+              "2"
+            ],
+            "numbers": [
+              2
+            ]
+          },
+          {
+            "id": "a",
+            "cells": [
+              "1"
+            ],
+            "numbers": [
+              1
+            ]
+          }
+        ],
+        "order": {
+          "by": "size"
+        }
+      },
+      "expected": [
+        "a",
+        "b",
+        "e"
+      ]
+    },
+    {
+      "name": "empty cells go last when sorting down",
+      "table": {
+        "id": "t",
+        "type": "table",
+        "columns": [
+          {
+            "id": "size",
+            "label": "Size",
+            "is_numeric": true
+          }
+        ],
+        "rows": [
+          {
+            "id": "e",
+            "cells": [
+              " "
+            ],
+            "numbers": [
+              null
+            ]
+          },
+          {
+            "id": "b",
+            "cells": [
+              "2"
+            ],
+            "numbers": [
+              2
+            ]
+          },
+          {
+            "id": "a",
+            "cells": [
+              "1"
+            ],
+            "numbers": [
+              1
+            ]
+          }
+        ],
+        "order": {
+          "by": "size",
+          "dir": "desc"
+        }
+      },
+      "expected": [
+        "b",
+        "a",
+        "e"
+      ]
+    },
+    {
+      "name": "one text cell makes the column text",
+      "table": {
+        "id": "t",
+        "type": "table",
+        "columns": [
+          {
+            "id": "size",
+            "label": "Size"
+          }
+        ],
+        "rows": [
+          {
+            "id": "ten",
+            "cells": [
+              "10"
+            ]
+          },
+          {
+            "id": "two",
+            "cells": [
+              "2"
+            ]
+          },
+          {
+            "id": "x",
+            "cells": [
+              "n/a"
+            ]
+          }
+        ],
+        "order": {
+          "by": "size"
+        }
+      },
+      "expected": [
+        "ten",
+        "two",
+        "x"
+      ]
+    },
+    {
+      "name": "text sorts by UTF-16 code units and keeps case",
+      "table": {
+        "id": "t",
+        "type": "table",
+        "columns": [
+          {
+            "id": "name",
+            "label": "Name"
+          }
+        ],
+        "rows": [
+          {
+            "id": "lower",
+            "cells": [
+              "a"
+            ]
+          },
+          {
+            "id": "upper",
+            "cells": [
+              "B"
+            ]
+          },
+          {
+            "id": "astral",
+            "cells": [
+              "😀"
+            ]
+          },
+          {
+            "id": "wide",
+            "cells": [
+              "ｚ"
+            ]
+          }
+        ],
+        "order": {
+          "by": "name"
+        }
+      },
+      "expected": [
+        "upper",
+        "lower",
+        "astral",
+        "wide"
+      ]
+    },
+    {
+      "name": "a stable sort keeps equal rows in place",
+      "table": {
+        "id": "t",
+        "type": "table",
+        "columns": [
+          {
+            "id": "k",
+            "label": "K",
+            "is_numeric": true
+          },
+          {
+            "id": "name",
+            "label": "Name"
+          }
+        ],
+        "rows": [
+          {
+            "id": "x",
+            "cells": [
+              "1",
+              "x"
+            ],
+            "numbers": [
+              1,
+              null
+            ]
+          },
+          {
+            "id": "y",
+            "cells": [
+              "1",
+              "y"
+            ],
+            "numbers": [
+              1,
+              null
+            ]
+          },
+          {
+            "id": "z",
+            "cells": [
+              "0",
+              "z"
+            ],
+            "numbers": [
+              0,
+              null
+            ]
+          }
+        ],
+        "order": {
+          "by": "k",
+          "dir": "desc"
+        }
+      },
+      "expected": [
+        "x",
+        "y",
+        "z"
+      ]
+    },
+    {
+      "name": "radix integers round once like JavaScript",
+      "table": {
+        "id": "t",
+        "type": "table",
+        "columns": [
+          {
+            "id": "n",
+            "label": "N",
+            "is_numeric": true
+          }
+        ],
+        "rows": [
+          {
+            "id": "round-up",
+            "cells": [
+              "0x200000000000011"
+            ],
+            "numbers": [
+              1.441151880758559e+17
+            ]
+          },
+          {
+            "id": "base",
+            "cells": [
+              "0x200000000000000"
+            ],
+            "numbers": [
+              1.4411518807585587e+17
+            ]
+          },
+          {
+            "id": "tie",
+            "cells": [
+              "144115188075855900"
+            ],
+            "numbers": [
+              1.441151880758559e+17
+            ]
+          },
+          {
+            "id": "small",
+            "cells": [
+              "﻿0b11 "
+            ],
+            "numbers": [
+              3
+            ]
+          },
+          {
+            "id": "blank",
+            "cells": [
+              "﻿"
+            ],
+            "numbers": [
+              null
+            ]
+          }
+        ],
+        "order": {
+          "by": "n"
+        }
+      },
+      "expected": [
+        "small",
+        "base",
+        "round-up",
+        "tie",
+        "blank"
+      ]
+    },
+    {
+      "name": "signs, exponents and points are decimal",
+      "table": {
+        "id": "t",
+        "type": "table",
+        "columns": [
+          {
+            "id": "n",
+            "label": "N",
+            "is_numeric": true
+          }
+        ],
+        "rows": [
+          {
+            "id": "a",
+            "cells": [
+              "+1e3"
+            ],
+            "numbers": [
+              1000
+            ]
+          },
+          {
+            "id": "b",
+            "cells": [
+              "-.5"
+            ],
+            "numbers": [
+              -0.5
+            ]
+          },
+          {
+            "id": "c",
+            "cells": [
+              "5."
+            ],
+            "numbers": [
+              5
+            ]
+          },
+          {
+            "id": "d",
+            "cells": [
+              "0"
+            ],
+            "numbers": [
+              0
+            ]
+          }
+        ],
+        "order": {
+          "by": "n"
+        }
+      },
+      "expected": [
+        "b",
+        "d",
+        "c",
+        "a"
+      ]
+    },
+    {
+      "name": "a signed radix integer is text",
+      "table": {
+        "id": "t",
+        "type": "table",
+        "columns": [
+          {
+            "id": "n",
+            "label": "N"
+          }
+        ],
+        "rows": [
+          {
+            "id": "a",
+            "cells": [
+              "2"
+            ]
+          },
+          {
+            "id": "b",
+            "cells": [
+              "-0x10"
+            ]
+          },
+          {
+            "id": "c",
+            "cells": [
+              "1"
+            ]
+          }
+        ],
+        "order": {
+          "by": "n"
+        }
+      },
+      "expected": [
+        "b",
+        "c",
+        "a"
+      ]
+    },
+    {
+      "name": "Infinity and NaN are text",
+      "table": {
+        "id": "t",
+        "type": "table",
+        "columns": [
+          {
+            "id": "n",
+            "label": "N"
+          }
+        ],
+        "rows": [
+          {
+            "id": "a",
+            "cells": [
+              "Infinity"
+            ]
+          },
+          {
+            "id": "b",
+            "cells": [
+              "1"
+            ]
+          },
+          {
+            "id": "c",
+            "cells": [
+              "NaN"
+            ]
+          }
+        ],
+        "order": {
+          "by": "n"
+        }
+      },
+      "expected": [
+        "b",
+        "a",
+        "c"
+      ]
+    },
+    {
+      "name": "a column of empty cells is not numeric",
+      "table": {
+        "id": "t",
+        "type": "table",
+        "columns": [
+          {
+            "id": "n",
+            "label": "N"
+          },
+          {
+            "id": "m",
+            "label": "M",
+            "is_numeric": true
+          }
+        ],
+        "rows": [
+          {
+            "id": "a",
+            "cells": [
+              "",
+              "2"
+            ],
+            "numbers": [
+              null,
+              2
+            ]
+          },
+          {
+            "id": "b",
+            "cells": [
+              "",
+              "1"
+            ],
+            "numbers": [
+              null,
+              1
+            ]
+          }
+        ],
+        "order": {
+          "by": "m"
+        }
+      },
+      "expected": [
+        "b",
+        "a"
+      ]
+    },
+    {
+      "name": "a local header sort overrides order",
+      "table": {
+        "id": "t",
+        "type": "table",
+        "columns": [
+          {
+            "id": "n",
+            "label": "N",
+            "is_numeric": true
+          }
+        ],
+        "rows": [
+          {
+            "id": "a",
+            "cells": [
+              "1"
+            ],
+            "numbers": [
+              1
+            ]
+          },
+          {
+            "id": "b",
+            "cells": [
+              "3"
+            ],
+            "numbers": [
+              3
+            ]
+          },
+          {
+            "id": "c",
+            "cells": [
+              "2"
+            ],
+            "numbers": [
+              2
+            ]
+          }
+        ],
+        "order": "newest-first"
+      },
+      "local": {
+        "by": "n",
+        "dir": "desc"
+      },
+      "expected": [
+        "b",
+        "c",
+        "a"
+      ]
+    }
+  ]
+}

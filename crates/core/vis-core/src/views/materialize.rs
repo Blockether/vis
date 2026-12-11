@@ -592,6 +592,9 @@ fn defaults(n: &mut Value, live: bool) {
         let n = m.get("lines").and_then(Value::as_array).map_or(0, Vec::len);
         m.entry("total_lines").or_insert(json!(n));
     }
+    if t == "table" {
+        super::table::numbers(n);
+    }
 }
 
 pub(super) fn normalize_nodes(value: &Value, live: bool) -> Result<Value, ApiError> {
@@ -821,7 +824,7 @@ fn apply_node(node: &mut Value, op: &Value, name: &str) -> Result<(), String> {
 
 pub(super) fn apply(
     mut out: Value,
-    ops: &mut [Value],
+    ops: &mut Vec<Value>,
     seq: u64,
     now: u64,
 ) -> Result<Value, ApiError> {
@@ -831,7 +834,9 @@ pub(super) fn apply(
     if ops.is_empty() {
         return Err(invalid_patch("ops must not be empty"));
     }
-    for op in ops {
+    // Whole-table updates that the gateway adds after the authored ops.
+    let mut derived = Vec::new();
+    for op in ops.iter_mut() {
         let name = op["op"]
             .as_str()
             .ok_or_else(|| invalid_patch("op must name a patch operation"))?
@@ -927,6 +932,9 @@ pub(super) fn apply(
                     trim_canvas_ids(op);
                 }
                 apply_node(node, op, &name).map_err(invalid_patch)?;
+                if node["type"] == "table" {
+                    derived.extend(super::table::derive(node, op));
+                }
                 touched.push(id);
             }
         }
@@ -943,6 +951,7 @@ pub(super) fn apply(
         out.get("nodes").unwrap_or(&Value::Null),
     )
     .map_err(invalid_patch)?;
+    ops.extend(derived);
     out["seq"] = json!(seq);
     Ok(out)
 }

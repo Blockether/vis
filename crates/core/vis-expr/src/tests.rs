@@ -74,6 +74,12 @@ fn actions_change_the_state_in_order() {
 }
 
 #[test]
+fn text_order_compares_utf16_code_units() {
+    assert!(utf16_cmp("😀", "～").is_lt());
+    assert!(utf16_cmp("Z", "a").is_lt());
+}
+
+#[test]
 fn numbers_print_like_javascript() {
     for (x, s) in [
         (1.0, "1"),

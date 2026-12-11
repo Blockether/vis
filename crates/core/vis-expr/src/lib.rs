@@ -5,8 +5,8 @@
 //! sequence: the owner never sees local state.
 //!
 //! An expression is a JSON literal or an object with one `$` key. `compile` checks it once;
-//! `eval` is total, so it always ends and never fails. The gateway uses this crate. The terminal
-//! client and Companion carry their own evaluators and run `contract/fixtures/expr-cases.json`.
+//! `eval` is total, so it always ends and never fails. The gateway and terminal client use this
+//! crate. Companion's evaluator runs the same `contract/fixtures/expr-cases.json` cases.
 
 use serde_json::{Map, Value};
 
@@ -497,7 +497,7 @@ fn same(l: &Value, r: &Value) -> bool {
 }
 
 /// Compare strings by UTF-16 code units, as JavaScript does.
-fn utf16_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+pub fn utf16_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     a.encode_utf16().cmp(b.encode_utf16())
 }
 

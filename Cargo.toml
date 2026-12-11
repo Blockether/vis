@@ -59,6 +59,7 @@ symphonia = { version = "0.6.1", default-features = false, features = ["aiff", "
 tokio-util = { version = "0.7.20", features = ["io"] }
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
+vis-expr = { path = "crates/core/vis-expr" }
 vis-tui-grid = { path = "apps/vis-tui/crates/vis-tui-grid" }
 vis-tui-theme = { path = "apps/vis-tui/crates/vis-tui-theme" }
 vis-tui-wire = { path = "apps/vis-tui/crates/vis-tui-wire" }
