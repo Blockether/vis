@@ -1,6 +1,7 @@
 use super::tests::{Ids, TestPolicy, args, caller};
 use super::*;
 use std::cell::{Cell, RefCell};
+use vis_contract::shell::ShellStart;
 use vis_core::ports::LocalBoxFuture;
 use vis_testkit::{assert_schema, load_fixture};
 
@@ -350,7 +351,11 @@ fn shell_sdk_uses_the_admitted_generation_and_different_origin_does_not_attach()
     let first = tools
         .sdk_shell(
             &owner,
-            ShellCall::Start(json!({"command":"FOO=1 /bin/tool run","id":"demo","is_jailed":true})),
+            ShellCall::Start(ShellStart {
+                id: Some("demo".into()),
+                is_jailed: true,
+                ..ShellStart::new("FOO=1 /bin/tool run")
+            }),
             || false,
         )
         .unwrap();
@@ -358,7 +363,10 @@ fn shell_sdk_uses_the_admitted_generation_and_different_origin_does_not_attach()
     let refusal = tools
         .sdk_shell(
             &owner,
-            ShellCall::Start(json!({"op":"attach","id":"demo"})),
+            ShellCall::Start(ShellStart {
+                id: Some("demo".into()),
+                ..ShellStart::new("FOO=1 /bin/tool run")
+            }),
             || false,
         )
         .unwrap_err();
@@ -407,7 +415,11 @@ fn sdk_shell_missing_cwd_is_public() {
     let error = tools
         .sdk_shell(
             &caller("owner"),
-            ShellCall::Start(json!({"command":"true","cwd":"private/fixture","is_jailed":true})),
+            ShellCall::Start(ShellStart {
+                cwd: Some("private/fixture".into()),
+                is_jailed: true,
+                ..ShellStart::new("true")
+            }),
             || false,
         )
         .unwrap_err();
@@ -431,7 +443,13 @@ fn sdk_shell_start_reports_the_current_snapshot() {
     let owner = caller("extension");
     let file = TestFile(RefCell::new(Vec::new()), None);
     let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&process, &clock);
-    let start = |id| ShellCall::Start(json!({"id":id,"command":"printf ready","is_jailed":true}));
+    let start = |id: &str| {
+        ShellCall::Start(ShellStart {
+            id: Some(id.into()),
+            is_jailed: true,
+            ..ShellStart::new("printf ready")
+        })
+    };
 
     let live = tools.sdk_shell(&owner, start("live"), || false).unwrap();
     assert_schema("gateway", "sdk_shell", &live);

@@ -11,6 +11,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::rc::Rc;
+pub use vis_contract::shell::ShellStart;
 
 pub type ApiFuture<'a, T> = LocalBoxFuture<'a, Result<T, ApiError>>;
 
@@ -329,7 +330,7 @@ pub trait SessionHost {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ShellCall {
-    Start(Value),
+    Start(ShellStart),
     List,
     Read {
         id: String,
@@ -350,7 +351,111 @@ pub enum ShellCall {
     },
 }
 
+const SHELL_ARGUMENTS: &str = "Check the SDK request arguments.";
+
+fn shell_arguments() -> ApiError {
+    ApiError::new(400, "invalid-request", SHELL_ARGUMENTS).public(SHELL_ARGUMENTS)
+}
+
 impl ShellCall {
+    /// Read one Shell route below `/v1/sessions/<sid>/`. HTTP, native workers and
+    /// loose extensions all parse Shell calls here.
+    pub fn route(
+        method: &str,
+        tail: &str,
+        query: impl Fn(&str) -> Option<String>,
+        body: impl FnOnce() -> Result<Value, ApiError>,
+    ) -> Result<Self, ApiError> {
+        let parts: Vec<&str> = tail.split('/').collect();
+        match (method.to_ascii_uppercase().as_str(), parts.as_slice()) {
+            ("POST", ["shell" | "bash"]) => Self::start(body()?),
+            ("GET", ["shell" | "bash"]) => Ok(Self::List),
+            ("GET", ["shell" | "bash", id]) => {
+                Ok(Self::read((*id).into(), query("wait_ms").as_deref()))
+            }
+            ("GET", ["shell" | "bash", id, "log"]) => Self::logs((*id).into(), query),
+            ("POST", ["shell" | "bash", id, "input"]) => {
+                Self::input((*id).into(), &body()?).ok_or_else(shell_arguments)
+            }
+            ("POST", ["shell" | "bash", id, "stop"]) => Self::stop((*id).into(), &body()?),
+            _ => {
+                let message = "This Shell operation is not available.";
+                Err(ApiError::new(405, "forbidden-route", message).public(message))
+            }
+        }
+    }
+
+    /// The value of `name` in a raw `a=1&b=2` query.
+    #[must_use]
+    pub fn query(raw: &str, name: &str) -> Option<String> {
+        raw.split('&')
+            .filter_map(|pair| pair.split_once('='))
+            .find_map(|(key, value)| (key == name).then(|| value.to_owned()))
+    }
+
+    /// The body that starts a Shell process.
+    pub fn start(body: Value) -> Result<Self, ApiError> {
+        serde_json::from_value::<ShellStart>(body)
+            .ok()
+            .filter(ShellStart::is_valid)
+            .map(Self::Start)
+            .ok_or_else(shell_arguments)
+    }
+
+    /// A missing or unreadable `wait_ms` reads without waiting.
+    #[must_use]
+    pub fn read(id: String, wait_ms: Option<&str>) -> Self {
+        Self::Read {
+            id,
+            wait_ms: wait_ms.and_then(|raw| raw.trim().parse().ok()).unwrap_or(0),
+        }
+    }
+
+    /// Log options from the query: `start`, `lines`, `limit`, `max_pages` and `stream`.
+    pub fn logs(id: String, query: impl Fn(&str) -> Option<String>) -> Result<Self, ApiError> {
+        let mut options = serde_json::Map::new();
+        for (name, key) in [("start", "offset"), ("lines", "lines"), ("limit", "limit")] {
+            if let Some(raw) = query(name) {
+                let n = raw
+                    .trim()
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|n| key != "limit" || *n >= 0)
+                    .ok_or_else(shell_arguments)?;
+                options.insert(key.into(), json!(n));
+            }
+        }
+        if let Some(raw) = query("max_pages") {
+            let count = if raw == "all" {
+                Value::Null
+            } else {
+                json!(
+                    raw.parse::<u64>()
+                        .ok()
+                        .filter(|n| *n > 0)
+                        .ok_or_else(shell_arguments)?
+                )
+            };
+            options.insert("max_pages".into(), count);
+        }
+        if let Some(raw) = query("stream") {
+            if !matches!(raw.as_str(), "out" | "stdout" | "stderr") {
+                return Err(shell_arguments());
+            }
+            options.insert("stream".into(), json!(raw));
+        }
+        Ok(Self::Logs { id, options })
+    }
+
+    /// Stop takes an empty object body.
+    pub fn stop(id: String, body: &Value) -> Result<Self, ApiError> {
+        if body.as_object().is_some_and(serde_json::Map::is_empty) {
+            Ok(Self::Stop { id })
+        } else {
+            Err(shell_arguments())
+        }
+    }
+
     /// Parse SDK shell input, shared by HTTP and extension bridges.
     #[must_use]
     pub fn input(id: String, body: &Value) -> Option<Self> {

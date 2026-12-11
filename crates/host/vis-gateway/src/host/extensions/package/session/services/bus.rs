@@ -420,79 +420,19 @@ fn shell_call(frame: &Value, sid: &str) -> Result<ShellCall, ApiError> {
             (None, None) => Ok(Value::Object(Default::default())),
         }
     };
-    let query = || {
+    let query = |name: &str| {
         frame["query"]
             .as_str()
             .unwrap_or_default()
             .split('&')
             .filter_map(|pair| pair.split_once('='))
-            .map(|(k, v)| (k.to_owned(), v.to_owned()))
-            .collect::<Vec<_>>()
+            .find_map(|(key, value)| (key == name).then(|| value.to_owned()))
     };
     let method = frame["method"]
         .as_str()
         .unwrap_or_default()
         .to_ascii_uppercase();
-    let parts: Vec<&str> = tail.split('/').collect();
-    Ok(match (method.as_str(), parts.as_slice()) {
-        ("POST", ["shell" | "bash"]) => {
-            let body = body()?;
-            let keys = [
-                "command",
-                "is_jailed",
-                "cwd",
-                "env",
-                "stdin",
-                "is_tty",
-                "is_stdin_open",
-                "args",
-                "id",
-                "allow_read_write",
-                "timeout",
-            ];
-            if !body
-                .as_object()
-                .is_some_and(|row| row.keys().all(|key| keys.contains(&key.as_str())))
-                || !body["command"]
-                    .as_str()
-                    .is_some_and(|text| !text.is_empty())
-                || body.get("is_jailed").is_some_and(|v| !v.is_boolean())
-            {
-                return Err(invalid());
-            }
-            ShellCall::Start(body)
-        }
-        ("GET", ["shell" | "bash"]) => ShellCall::List,
-        ("GET", ["shell" | "bash", id]) => ShellCall::Read {
-            id: (*id).into(),
-            wait_ms: query()
-                .iter()
-                .find_map(|(k, v)| (k == "wait_ms").then(|| v.parse().ok()).flatten())
-                .unwrap_or_default(),
-        },
-        ("GET", ["shell" | "bash", id, "log"]) => ShellCall::Logs {
-            id: (*id).into(),
-            options: query()
-                .into_iter()
-                .filter_map(|(key, value)| {
-                    let key = match key.as_str() {
-                        "start" => "offset".to_owned(),
-                        "lines" | "limit" => key,
-                        _ => return None,
-                    };
-                    Some((key, Value::from(value.parse::<u64>().ok()?)))
-                })
-                .collect(),
-        },
-        ("POST", ["shell" | "bash", id, "input"]) => {
-            ShellCall::input((*id).into(), &body()?).ok_or_else(invalid)?
-        }
-        ("POST", ["shell" | "bash", id, "stop"]) => ShellCall::Stop { id: (*id).into() },
-        _ => {
-            let message = "This Shell operation is not available.";
-            return Err(ApiError::new(405, "forbidden-route", message).public(message));
-        }
-    })
+    ShellCall::route(&method, tail, query, body)
 }
 
 /// A bound extension can read its own session record and public context.
@@ -721,7 +661,7 @@ mod tests {
             json!({})
         )));
         assert!(
-            matches!(shell_call(&start, "own"), Ok(ShellCall::Start(body)) if body["command"] == "true")
+            matches!(shell_call(&start, "own"), Ok(ShellCall::Start(body)) if body.command == "true")
         );
         let other = shell_call(&start, "theirs").unwrap_err();
         assert_eq!(

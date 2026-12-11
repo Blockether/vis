@@ -4848,6 +4848,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "vis-contract",
  "vis-extension-macros",
 ]
 

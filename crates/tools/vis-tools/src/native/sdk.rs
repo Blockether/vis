@@ -35,16 +35,13 @@ where
                 return Err(denied());
             }
             if let ShellCall::Start(body) = &call
-                && let Some(paths) = body["allow_read_write"].as_array()
-                && !paths.is_empty()
+                && !body.allow_read_write.is_empty()
             {
-                if body["is_jailed"] != true {
+                if !body.is_jailed {
                     return Err(denied());
                 }
-                for path in paths {
-                    let path = path
-                        .as_str()
-                        .map(PathBuf::from)
+                for path in &body.allow_read_write {
+                    let path = Some(PathBuf::from(path))
                         .filter(|p| p.is_absolute())
                         .ok_or_else(denied)?;
                     let path =

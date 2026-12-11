@@ -21,8 +21,8 @@
   },
   "vis-contract": {
     "files": 5,
-    "loc": 745,
-    "branches": 33
+    "loc": 812,
+    "branches": 38
   },
   "vis-core": {
     "files": 107,
@@ -46,8 +46,8 @@
   },
   "vis-extension": {
     "files": 13,
-    "loc": 1781,
-    "branches": 209
+    "loc": 1932,
+    "branches": 235
   },
   "vis-extension-macros": {
     "files": 1,

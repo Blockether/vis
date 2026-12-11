@@ -5,7 +5,7 @@ use crate::{
     host::extensions::package::sdk_response,
     server::{NativeClock, NativeRandom},
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -13,7 +13,10 @@ use std::{
     sync::Arc,
     time::Instant,
 };
-use vis_core::{ApiError, services::ShellCall};
+use vis_core::{
+    ApiError,
+    services::{ShellCall, ShellStart},
+};
 #[cfg(unix)]
 use vis_guest::jail::Jail;
 use vis_guest::jail::files::{Authority, Identity};
@@ -290,15 +293,26 @@ impl Shells {
         if self.session.is_empty() {
             return Err("This session has no shell jail policy.".into());
         }
+        let mut start = Map::new();
+        for (key, value) in [
+            ("command", json!(command)),
+            ("is_jailed", json!(true)),
+            ("id", opts[id].clone()),
+            ("stdin", opts["stdin"].clone()),
+            ("is_tty", opts["is_tty"].clone()),
+            ("is_stdin_open", opts["is_stdin_open"].clone()),
+            ("timeout", opts["timeout"].clone()),
+        ] {
+            if !value.is_null() {
+                start.insert(key.to_owned(), value);
+            }
+        }
+        let start: ShellStart = serde_json::from_value(Value::Object(start))
+            .ok()
+            .filter(ShellStart::is_valid)
+            .ok_or("Check the Shell options.")?;
         let mut row = self
-            .call(
-                ShellCall::Start(json!({
-                    "command":command, "is_jailed":true,"id":opts[id], "stdin":opts["stdin"],
-                    "is_tty":opts["is_tty"],"is_stdin_open":opts["is_stdin_open"],
-                    "timeout":opts["timeout"]
-                })),
-                cancel,
-            )
+            .call(ShellCall::Start(start), cancel)
             .map_err(message)?;
         if wait > 0 && row["status"] == "running" {
             let id = row["id"]
@@ -507,61 +521,31 @@ impl Shells {
                 })
                 .unwrap_or_default()
         };
-        let opts = || {
+        if method == "POST" && matches!(tail, "shell" | "bash") {
+            let body = body();
+            let command = self.command(access, &body["command"])?;
+            check_opts(&body, &["cwd", "env"])?;
+            if let Err(error) = writable_paths(&self.writable, &body) {
+                return Ok(sdk_response(Err(error)));
+            }
+            return self
+                .run(command, &body, "id", 0, cancel)
+                .map(|row| sdk_response(Ok((200, row))));
+        }
+        let query = |name: &str| {
             payload["query"]
                 .as_str()
                 .unwrap_or_default()
                 .split('&')
                 .filter_map(|pair| pair.split_once('='))
+                .find_map(|(key, value)| (key == name).then(|| value.to_owned()))
         };
-        let call = match (
-            method.as_str(),
-            tail.split('/').collect::<Vec<_>>().as_slice(),
-        ) {
-            ("POST", ["shell" | "bash"]) => {
-                let body = body();
-                let command = self.command(access, &body["command"])?;
-                check_opts(&body, &["cwd", "env"])?;
-                if let Err(error) = writable_paths(&self.writable, &body) {
-                    return Ok(sdk_response(Err(error)));
-                }
-                return self
-                    .run(command, &body, "id", 0, cancel)
-                    .map(|row| sdk_response(Ok((200, row))));
-            }
-            ("GET", ["shell" | "bash"]) => ShellCall::List,
-            ("GET", ["shell" | "bash", id]) => ShellCall::Read {
-                id: (*id).into(),
-                wait_ms: opts()
-                    .find_map(|(key, value)| {
-                        (key == "wait_ms").then(|| value.parse().ok()).flatten()
-                    })
-                    .unwrap_or_default(),
-            },
-            ("GET", ["shell" | "bash", id, "log"]) => ShellCall::Logs {
-                id: (*id).into(),
-                options: opts()
-                    .filter_map(|(key, value)| {
-                        let key = match key {
-                            "start" => "offset",
-                            "lines" | "limit" => key,
-                            _ => return None,
-                        };
-                        Some((key.into(), json!(value.parse::<u64>().ok()?)))
-                    })
-                    .collect(),
-            },
-            ("POST", ["shell" | "bash", id, "input"]) => {
-                ShellCall::input((*id).into(), &body()).ok_or("Give valid Shell input.")?
-            }
-            ("POST", ["shell" | "bash", id, "stop"]) => ShellCall::Stop { id: (*id).into() },
-            _ => {
-                return Ok(sdk_response(Err(problem(
-                    405,
-                    "forbidden-route",
-                    "This Shell operation is not available.",
-                ))));
-            }
+        let call = match ShellCall::route(&method, tail, query, || {
+            let body = body();
+            Ok(if body.is_null() { json!({}) } else { body })
+        }) {
+            Ok(call) => call,
+            Err(error) => return Ok(sdk_response(Err(error))),
         };
         Ok(sdk_response(self.call(call, cancel).map(|row| (200, row))))
     }

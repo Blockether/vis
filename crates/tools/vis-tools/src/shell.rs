@@ -1358,11 +1358,14 @@ pub(crate) fn sdk(
     };
     match request {
         ShellCall::Start(body) => {
-            let mut opts = body
-                .as_object()
-                .cloned()
-                .ok_or_else(|| sdk_error(Error::tool("The Shell request must be an object.")))?;
-            let name = if opts.remove("is_jailed") == Some(Value::Bool(true)) {
+            let jailed = body.is_jailed;
+            let Ok(Value::Object(mut opts)) = serde_json::to_value(body) else {
+                return Err(sdk_error(Error::tool(
+                    "The Shell request must be an object.",
+                )));
+            };
+            opts.remove("is_jailed");
+            let name = if jailed {
                 "__vis_host_jailed_shell__"
             } else {
                 "__vis_host_shell__"

@@ -3,7 +3,6 @@ use crate::{
     Gateway, Method, Params, Request, Response,
     services::{ApiFuture, ShellCall},
 };
-use serde_json::{Map, Value, json};
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Post, "/v1/sessions/:sid/shell", start),
@@ -43,123 +42,21 @@ fn id(p: &Params<'_>) -> String {
 
 fn start<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let body = req.body_json().await?;
-        let object = body
-            .as_object()
-            .ok_or_else(|| invalid("The Shell request must be an object."))?;
-        let keys = [
-            "command",
-            "is_jailed",
-            "cwd",
-            "env",
-            "stdin",
-            "is_tty",
-            "is_stdin_open",
-            "args",
-            "id",
-            "allow_read_write",
-            "timeout",
-        ];
-        if object.keys().any(|key| !keys.contains(&key.as_str()))
-            || !body["command"].as_str().is_some_and(|s| !s.is_empty())
-            || object.get("is_jailed").is_some_and(|v| !v.is_boolean())
-            || !["cwd", "id"]
-                .into_iter()
-                .all(|key| body[key].is_null() || body[key].is_string())
-            || body["id"].as_str() == Some("")
-            || !stdin_shape(object.get("stdin").unwrap_or(&Value::Null))
-            || ["is_tty", "is_stdin_open"]
-                .into_iter()
-                .any(|key| object.get(key).is_some_and(|v| !v.is_boolean()))
-            || object.get("args").is_some_and(|v| {
-                !v.as_array()
-                    .is_some_and(|words| words.iter().all(Value::is_string))
-            })
-            || (!body["timeout"].is_null()
-                && !body["timeout"]
-                    .as_f64()
-                    .is_some_and(|v| v.is_finite() && v > 0.0))
-            || (!body["env"].is_null()
-                && !body["env"]
-                    .as_object()
-                    .is_some_and(|values| values.values().all(|v| v.is_null() || v.is_string())))
-            || object.get("allow_read_write").is_some_and(|v| {
-                !v.as_array().is_some_and(|paths| {
-                    paths
-                        .iter()
-                        .all(|v| v.as_str().is_some_and(|p| !p.is_empty()))
-                })
-            })
-        {
-            return Err(invalid("Check the SDK request arguments."));
-        }
-        call(g, req, p, ShellCall::Start(body)).await
+        let start = ShellCall::start(req.body_json().await?)?;
+        call(g, req, p, start).await
     })
 }
-/// Stdin is absent, text, or `{"base64": text}`. The old modes `tty` and `null` are refused.
-fn stdin_shape(value: &Value) -> bool {
-    match value {
-        Value::Null => true,
-        Value::String(text) => !matches!(text.as_str(), "tty" | "null"),
-        Value::Object(map) => map.len() == 1 && map.get("base64").is_some_and(Value::is_string),
-        Value::Bool(_) | Value::Number(_) | Value::Array(_) => false,
-    }
-}
-
 fn list<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(call(g, req, p, ShellCall::List))
 }
 fn read<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    let id = id(&p);
-    Box::pin(call(
-        g,
-        req,
-        p,
-        ShellCall::Read {
-            id,
-            wait_ms: req.query("wait_ms").unwrap_or(0),
-        },
-    ))
+    let read = ShellCall::read(id(&p), req.query_raw("wait_ms").as_deref());
+    Box::pin(call(g, req, p, read))
 }
 fn logs<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let invalid_options = || {
-            let message = "Check the SDK request arguments.";
-            invalid(message).public(message)
-        };
-        let mut options = Map::new();
-        for (query, key) in [("start", "offset"), ("lines", "lines"), ("limit", "limit")] {
-            if let Some(raw) = req.query_raw(query) {
-                let n = raw
-                    .trim()
-                    .parse::<i64>()
-                    .ok()
-                    .filter(|n| key != "limit" || *n >= 0)
-                    .ok_or_else(invalid_options)?;
-                options.insert(key.into(), json!(n));
-            }
-        }
-        if let Some(raw) = req.query_raw("max_pages") {
-            let count = if raw == "all" {
-                Value::Null
-            } else {
-                json!(
-                    raw.parse::<u64>()
-                        .ok()
-                        .filter(|n| *n > 0)
-                        .ok_or_else(invalid_options)?
-                )
-            };
-            options.insert("max_pages".into(), count);
-        }
-        if let Some(raw) = req.query_raw("stream") {
-            if !matches!(raw.as_str(), "out" | "stdout" | "stderr") {
-                return Err(invalid_options());
-            }
-            options.insert("stream".into(), json!(raw));
-        }
-        let id = id(&p);
-        call(g, req, p, ShellCall::Logs { id, options }).await
+        let logs = ShellCall::logs(id(&p), |name| req.query_raw(name))?;
+        call(g, req, p, logs).await
     })
 }
 fn input<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
@@ -171,15 +68,7 @@ fn input<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
 }
 fn stop<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        if !req
-            .body_json()
-            .await?
-            .as_object()
-            .is_some_and(Map::is_empty)
-        {
-            return Err(invalid("Check the SDK request arguments."));
-        }
-        let id = id(&p);
-        call(g, req, p, ShellCall::Stop { id }).await
+        let stop = ShellCall::stop(id(&p), &req.body_json().await?)?;
+        call(g, req, p, stop).await
     })
 }

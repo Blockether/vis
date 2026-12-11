@@ -3,10 +3,12 @@
 mod files;
 mod input;
 mod messaging;
+mod shell;
 
 pub use files::*;
 pub use input::*;
 pub use messaging::*;
+pub use shell::*;
 
 use std::path::PathBuf;
 

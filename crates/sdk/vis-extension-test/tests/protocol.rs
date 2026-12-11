@@ -372,3 +372,74 @@ async fn host_exec_round_trip() {
     .await
     .expect("worker exit");
 }
+
+#[tool]
+async fn start_shell(cx: &CallContext, _: Empty) -> Result<Value> {
+    let start = vis_extension::services::ShellStart {
+        cwd: Some("/work".into()),
+        env: Some([("NODE_ENV".into(), Some("test".into()))].into()),
+        is_stdin_open: true,
+        ..vis_extension::services::ShellStart::new("node repl.mjs")
+    };
+    let started = cx.shell_start(&start).await?;
+    match cx.shell_stop("sh-1").await {
+        Err(vis_extension::Error::Handler(fault)) => {
+            Ok(json!({"started": started, "stop_error": fault.code}))
+        }
+        other => Ok(json!({"unexpected": format!("{other:?}")})),
+    }
+}
+
+#[tokio::test]
+async fn shell_requests_go_to_the_calling_session() {
+    with_worker(
+        Extension::new().tool(start_shell),
+        TIMEOUT,
+        async |mut host| {
+            host.hello().await.expect("hello");
+            host.bind(json!({"tools":[{"id":"start_shell"}]}))
+                .await
+                .expect("bind");
+            let call = host
+                .call("one", "start_shell", json!({}))
+                .await
+                .expect("call");
+            for (route, body, content, status) in [
+                (
+                    "/v1/sessions/s-1/shell",
+                    json!({"method":"POST","route":"/v1/sessions/s-1/shell",
+                        "body_json":{"command":"node repl.mjs","cwd":"/work",
+                        "env":{"NODE_ENV":"test"},"is_stdin_open":true}}),
+                    "eyJpZCI6InNoLTEiLCJ0b2tlbiI6InQiLCJzbmFwc2hvdCI6eyJzdGF0dXMiOiJydW5uaW5nIn19",
+                    200,
+                ),
+                (
+                    "/v1/sessions/s-1/shell/sh-1/stop",
+                    json!({"method":"POST","route":"/v1/sessions/s-1/shell/sh-1/stop"}),
+                    "eyJlcnJvciI6eyJjb2RlIjoiZm9yYmlkZGVuLXNlc3Npb24iLCJtZXNzYWdlIjoiVXNlIHRoZSBib3VuZCBzZXNzaW9uLiJ9fQ==",
+                    403,
+                ),
+            ] {
+                let caller = host.receive_control().await.expect("caller");
+                assert_eq!(caller["service"], "caller", "{route}");
+                host.answer(&caller, json!({"session_id":"s-1","turn":1,"is_child":false}))
+                    .await
+                    .expect("caller reply");
+                let request = host.receive_control().await.expect("gateway request");
+                assert_eq!(request["service"], "gateway-request");
+                assert_eq!(request["payload"], body);
+                host.answer(&request, json!({"status":status,"headers":{},"content":content}))
+                    .await
+                    .expect("gateway reply");
+            }
+            assert_eq!(
+                host.success(call).await.expect("result"),
+                json!({"started":{"id":"sh-1","token":"t","snapshot":{"status":"running"}},
+                    "stop_error":"forbidden-session"})
+            );
+            host.stop().await.expect("stop");
+        },
+    )
+    .await
+    .expect("worker exit");
+}

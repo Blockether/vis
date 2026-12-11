@@ -107,6 +107,7 @@ mod native {
         time::{Duration, Instant},
     };
     use vis_core::Gateway;
+    use vis_core::services::ShellStart;
     #[cfg(unix)]
     use vis_guest::jail::Jail;
     use vis_guest::jail::files::{Authority, Identity};
@@ -379,20 +380,14 @@ mod native {
         }
     }
 
-    pub(super) fn confined(mut body: Value) -> Result<Value, ApiError> {
-        if body["allow_read_write"]
-            .as_array()
-            .is_some_and(|paths| !paths.is_empty())
-        {
+    pub(super) fn confined(mut body: ShellStart) -> Result<ShellStart, ApiError> {
+        if !body.allow_read_write.is_empty() {
             return Err(denied(
                 "The SDK caller does not have permission for this operation.",
             ));
         }
-        let fields = body
-            .as_object_mut()
-            .ok_or_else(|| denied("This session requires a confined Shell process."))?;
         // The SDK defaults to false. This port always uses the session jail.
-        fields.insert("is_jailed".into(), true.into());
+        body.is_jailed = true;
         Ok(body)
     }
 
@@ -427,21 +422,16 @@ mod native {
 
     /// Accept `allow_read_write` only for a jailed call and only under the session scratch,
     /// the worker scratch or a declared read-write grant.
-    pub(super) fn extension_paths(roots: &[PathBuf], body: &Value) -> Result<(), ApiError> {
+    pub(super) fn extension_paths(roots: &[PathBuf], body: &ShellStart) -> Result<(), ApiError> {
         let refused = || denied("The SDK caller does not have permission for this operation.");
-        let paths = match &body["allow_read_write"] {
-            Value::Null => return Ok(()),
-            Value::Array(paths) if paths.is_empty() => return Ok(()),
-            Value::Array(paths) => paths,
-            _ => return Err(refused()),
-        };
-        if body["is_jailed"] != true {
+        if body.allow_read_write.is_empty() {
+            return Ok(());
+        }
+        if !body.is_jailed {
             return Err(refused());
         }
-        for path in paths {
-            let path = path
-                .as_str()
-                .map(PathBuf::from)
+        for path in &body.allow_read_write {
+            let path = Some(PathBuf::from(path))
                 .filter(|path| path.is_absolute())
                 .ok_or_else(refused)?;
             let path = vis_guest::jail::files::real_or_missing(&path).map_err(|_| refused())?;
@@ -485,10 +475,7 @@ mod native {
             .collect();
         extension_paths(&roots, &body)?;
         // The worker runs in an OS jail, so its shell does too.
-        let fields = body
-            .as_object_mut()
-            .ok_or_else(|| denied("The Shell request must be an object."))?;
-        fields.insert("is_jailed".into(), true.into());
+        body.is_jailed = true;
         entry.actor.shell(ShellCall::Start(body)).await
     }
 
@@ -665,9 +652,10 @@ mod native {
         )
         .unwrap();
         let live = actor
-            .shell(ShellCall::Start(json!({
-                "id":"live", "command":"while [ ! -f go ]; do sleep 0.05; done"
-            })))
+            .shell(ShellCall::Start(ShellStart {
+                id: Some("live".into()),
+                ..ShellStart::new("while [ ! -f go ]; do sleep 0.05; done")
+            }))
             .await
             .unwrap();
         let id = live["id"].as_str().unwrap().to_owned();
@@ -720,6 +708,12 @@ mod tests {
     use super::*;
     use std::{fs, path::PathBuf};
     use vis_core::ports::Random;
+    use vis_core::services::ShellStart;
+
+    /// A start request as an SDK client sends it.
+    fn start(body: Value) -> ShellStart {
+        serde_json::from_value(body).unwrap()
+    }
 
     #[test]
     fn an_extension_can_ask_for_write_paths_only_under_its_roots() {
@@ -736,7 +730,7 @@ mod tests {
         let ask = |jailed: bool, paths: &[&PathBuf]| {
             native::extension_paths(
                 &roots,
-                &json!({"command":"true","is_jailed":jailed,"allow_read_write":paths}),
+                &start(json!({"command":"true","is_jailed":jailed,"allow_read_write":paths})),
             )
         };
         let inside = [&session.join("a"), &worker, &grant.join("new/b")];
@@ -751,7 +745,7 @@ mod tests {
             assert_eq!(error.status, 403);
             assert_eq!(error.envelope()["error"]["type"], "permission-denied");
         }
-        assert!(native::extension_paths(&roots, &json!({"command":"true"})).is_ok());
+        assert!(native::extension_paths(&roots, &ShellStart::new("true")).is_ok());
     }
 
     #[test]
@@ -760,15 +754,15 @@ mod tests {
             json!({"command":"true","is_jailed":false}),
             json!({"command":"true"}),
         ] {
-            assert_eq!(native::confined(input).unwrap()["is_jailed"], true);
+            assert!(native::confined(start(input)).unwrap().is_jailed);
         }
     }
 
     #[test]
     fn sdk_shell_uses_the_public_permission_refusal_for_ungranted_roots() {
-        let error = native::confined(json!({
+        let error = native::confined(start(json!({
             "command":"true", "is_jailed":true, "allow_read_write":["/outside"]
-        }))
+        })))
         .unwrap_err();
         assert_eq!(error.status, 403);
         assert_eq!(
