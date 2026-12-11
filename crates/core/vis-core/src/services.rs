@@ -221,7 +221,13 @@ pub trait SessionHost {
     }
 
     /// Run one block in the approved session guest without calling a model.
-    fn run_block(&self, _session: SessionFacts, _code: String) -> ApiFuture<'_, (String, bool)> {
+    /// `activation` is the block's activation; the caller holds it while the block runs.
+    fn run_block(
+        &self,
+        _session: SessionFacts,
+        _activation: String,
+        _code: String,
+    ) -> ApiFuture<'_, (String, bool)> {
         Box::pin(async {
             Err(ApiError::new(
                 503,

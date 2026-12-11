@@ -1002,7 +1002,15 @@ fn declared_entry<'a>(
     let implementation = declaration["implementations"]
         .get(id)
         .and_then(Value::as_str)
-        .ok_or_else(|| io::Error::other(format!("The package has no {id} implementation.")))?;
+        .ok_or_else(|| {
+            if declaration["implementations"].get("native").is_some() {
+                io::Error::other(
+                    "The package is native. Install it from its Extension Center ID or the vis-extension-release.json of its release.",
+                )
+            } else {
+                io::Error::other(format!("The package has no {id} implementation."))
+            }
+        })?;
     let entry = implementation.split('#').next().unwrap_or_default();
     if !confined(root, entry, SOURCE_PRIVATE).is_ok_and(|path| path.is_file()) {
         return Err(io::Error::new(

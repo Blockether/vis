@@ -20,7 +20,7 @@ use crate::{events::NativeEvents, server::NativeRandom, store::NativeStore};
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::{Rc, Weak},
 };
 use tokio::{
@@ -242,6 +242,8 @@ struct Inner {
     draining: Cell<bool>,
     parked: Cell<usize>,
     active: RefCell<HashMap<String, ActiveRun>>,
+    /// Activations of direct blocks (POST /v1/sessions/:sid/run), as (session, activation).
+    blocks: RefCell<HashSet<(String, String)>>,
     reserving: Cell<usize>,
     force_park: Cell<bool>,
     owner: vis_store::PendingOwner,
@@ -282,6 +284,7 @@ impl NativeTurns {
             draining: Cell::new(false),
             parked: Cell::new(0),
             active: Default::default(),
+            blocks: Default::default(),
             reserving: Cell::new(0),
             force_park: Cell::new(false),
             waiting_for_owner: Cell::new(false),
@@ -1141,12 +1144,32 @@ impl Turns for NativeTurns {
         self.0.suspended.borrow().contains_key(sid)
     }
 
+    fn begin_block(&self, sid: &str, activation: &str) {
+        self.0
+            .blocks
+            .borrow_mut()
+            .insert((sid.into(), activation.into()));
+    }
+
+    fn end_block(&self, sid: &str, activation: &str) {
+        self.0
+            .blocks
+            .borrow_mut()
+            .remove(&(sid.into(), activation.into()));
+    }
+
     fn active_activation(&self, sid: &str, activation: &str) -> bool {
         self.0
             .active
             .borrow()
             .get(sid)
             .is_some_and(|active| active.turn_id == activation)
+            || self
+                .0
+                .blocks
+                .borrow()
+                .iter()
+                .any(|(session, held)| session == sid && held == activation)
     }
 
     fn council_source(&self, sid: &str, activation: &str) -> Option<Value> {
@@ -2556,6 +2579,64 @@ mod tests {
         assert_eq!(root("/repo2"), None);
         assert_eq!(root("/repo/../etc"), None);
         assert_eq!(root("/repo-web/apps"), None);
+    }
+
+    #[tokio::test]
+    async fn a_direct_block_activation_is_active_until_released() {
+        use super::*;
+        use vis_core::{store::NewSession, testing::ManualClock};
+
+        struct NoExecution;
+        impl Factories for NoExecution {
+            fn build<'a>(
+                &'a self,
+                _: &'a SessionFacts,
+                _: &'a Turn,
+                _: CacheWarmer,
+            ) -> ApiFuture<'a, Execution> {
+                unreachable!("A direct block starts no turn.")
+            }
+        }
+        let home =
+            std::env::temp_dir().join(format!("vis-turn-block-{}", NativeRandom.uuid().unwrap()));
+        std::fs::create_dir(&home).unwrap();
+        let (store, opened, worker) = NativeStore::start(":memory:".into(), home.clone()).unwrap();
+        assert_eq!(opened.await.unwrap(), Ok(()));
+        let sid = store
+            .session_create(NewSession {
+                root: Some(home.to_string_lossy().into_owned()),
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            .facts
+            .session
+            .id;
+        let store = Rc::new(store);
+        let clock = Rc::new(ManualClock::new(900));
+        let events = Rc::new(NativeEvents::new(
+            &home,
+            "local".into(),
+            store.clone(),
+            clock.clone(),
+        ));
+        let turns = NativeTurns::with_factories(store, events, clock, Rc::new(NoExecution));
+        let before = turns.active_activation(&sid, "block");
+        turns.begin_block(&sid, "block");
+        let held = (
+            turns.active_activation(&sid, "block"),
+            turns.active_activation(&sid, "other"),
+            turns.active_activation("other-session", "block"),
+            turns.running_count(),
+        );
+        turns.end_block(&sid, "block");
+        let after = turns.active_activation(&sid, "block");
+        drop(turns);
+        drop(worker);
+        std::fs::remove_dir_all(&home).unwrap();
+        assert!(!before);
+        assert_eq!(held, (true, false, false, 0));
+        assert!(!after);
     }
 
     #[tokio::test]

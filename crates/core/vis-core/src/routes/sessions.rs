@@ -158,13 +158,39 @@ fn run_block<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a,
             .as_str()
             .filter(|s| !s.trim().is_empty())
             .ok_or_else(|| invalid("code must be a non-blank string"))?;
+        let activation = g
+            .ports()
+            .random
+            .uuid()
+            .ok_or_else(|| ApiError::new(500, "internal-error", "Cannot make a block ID."))?;
+        let turns = g.services().turns.as_ref();
+        let sid = facts.session.id.clone();
+        turns.begin_block(&sid, &activation);
+        let _held = BlockHold {
+            turns,
+            sid: &sid,
+            activation: &activation,
+        };
         let (result, is_error) = g
             .services()
             .sessions
-            .run_block(facts, code.to_owned())
+            .run_block(facts, activation.clone(), code.to_owned())
             .await?;
         answer(200, json!({"result":result,"is_error":is_error}))
     })
+}
+
+/// Releases a direct block's activation, also when the request is dropped.
+struct BlockHold<'a> {
+    turns: &'a dyn crate::turns::Turns,
+    sid: &'a str,
+    activation: &'a str,
+}
+
+impl Drop for BlockHold<'_> {
+    fn drop(&mut self) {
+        self.turns.end_block(self.sid, self.activation);
+    }
 }
 
 fn get<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {

@@ -846,6 +846,64 @@ fn rejects_oversized_start_fields_but_accepts_long_prompt_text() {
 }
 
 #[test]
+fn a_direct_block_holds_its_activation_while_it_runs() {
+    use std::cell::RefCell;
+    use vis_core::{
+        services::{ApiFuture, Services, SessionHost},
+        turns::Turns,
+    };
+    #[derive(Default)]
+    struct Held(RefCell<Vec<(String, String)>>);
+    impl Turns for Held {
+        fn begin_block(&self, session: &str, activation: &str) {
+            self.0
+                .borrow_mut()
+                .push((session.into(), activation.into()));
+        }
+        fn end_block(&self, session: &str, activation: &str) {
+            self.0
+                .borrow_mut()
+                .retain(|row| row != &(session.into(), activation.into()));
+        }
+        fn active_activation(&self, session: &str, activation: &str) -> bool {
+            self.0
+                .borrow()
+                .contains(&(session.into(), activation.into()))
+        }
+    }
+    struct Guest(Rc<Held>);
+    impl SessionHost for Guest {
+        fn run_block(
+            &self,
+            session: vis_core::store::SessionFacts,
+            activation: String,
+            _code: String,
+        ) -> ApiFuture<'_, (String, bool)> {
+            // Extension callbacks of the block check this activation.
+            let active = self.0.active_activation(&session.session.id, &activation);
+            Box::pin(async move { Ok((active.to_string(), false)) })
+        }
+    }
+    let turns = Rc::new(Held::default());
+    let (gw, _) = setup_with(Services {
+        turns: turns.clone(),
+        sessions: Rc::new(Guest(turns.clone())),
+        store: Rc::new(Sessions),
+        ..Default::default()
+    });
+    let mut request = Request::new("POST", &format!("/v1/sessions/{A}/run"))
+        .with_body(serde_json::to_vec(&json!({"code":"print(1)"})).unwrap());
+    request.headers.insert("x-vis-protocol", "25");
+    let response = ready(gw.handle(request));
+    assert_eq!(response.status, 200);
+    assert_eq!(json_body(response)["result"], "true");
+    assert!(
+        turns.0.borrow().is_empty(),
+        "The block must release its activation."
+    );
+}
+
+#[test]
 fn a_queued_capture_does_not_keep_evicted_frames_alive() {
     let hub = Rc::new(vis_events::Hub::new(vis_events::Limits {
         ring_count: 2,

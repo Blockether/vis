@@ -265,3 +265,52 @@ fn native_archive_detection_checks_its_declaration() {
         .is_none()
     );
 }
+
+#[test]
+fn a_catalog_id_installs_only_the_release_extension_center_approved() {
+    let target = Target::host().unwrap();
+    let zip = archive("");
+    let stage = Stage::new(&std::env::temp_dir()).unwrap();
+    let index = stage.0.join(ASSET);
+    fs::write(&index, manifest(target, &zip).to_string()).unwrap();
+    fs::write(stage.0.join("greet.zip"), &zip).unwrap();
+    let declaration = stage.0.join(DECLARATION);
+    fs::write(
+        &declaration,
+        include_str!("../../../../../contract/fixtures/extension-native.json"),
+    )
+    .unwrap();
+    assert!(declares_native(&declaration));
+    fs::write(
+        &declaration,
+        r#"{"implementations":{"interpreted":"extension.src"}}"#,
+    )
+    .unwrap();
+    assert!(!declares_native(&declaration));
+    let approved = |version: &str| ApprovedRelease {
+        name: "greet".into(),
+        version: version.into(),
+        tag: "v1.0.0".into(),
+        label: "github:example/greet@v1.0.0".into(),
+        declaration_url: String::new(),
+        index_url: index.to_str().unwrap().into(),
+    };
+    let options = Options {
+        hash: None,
+        allow_http: false,
+    };
+    let work = Stage::new(&std::env::temp_dir()).unwrap();
+    let (review, _) = prepare_approved(&approved("1.0.0"), options, &work.0, target)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (review.name.as_str(), review.version.as_str()),
+        ("greet", "1.0.0")
+    );
+    let other = Stage::new(&std::env::temp_dir()).unwrap();
+    let error = prepare_approved(&approved("2.0.0"), options, &other.0, target).unwrap_err();
+    assert!(
+        error.to_string().contains("Extension Center approved"),
+        "{error}"
+    );
+}

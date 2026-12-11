@@ -49,6 +49,12 @@ pub trait Turns {
         false
     }
 
+    /// Hold an activation for one direct block, so that its tool callbacks run.
+    fn begin_block(&self, _session: &str, _activation: &str) {}
+
+    /// Release the activation that `begin_block` held.
+    fn end_block(&self, _session: &str, _activation: &str) {}
+
     /// Check the current guest activation, independent of Council membership.
     fn active_activation(&self, session: &str, activation: &str) -> bool {
         self.parent_context(session)

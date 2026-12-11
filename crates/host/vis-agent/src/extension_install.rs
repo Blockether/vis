@@ -15,7 +15,7 @@ use std::{
     path::Path,
 };
 use vis_gateway::{
-    native_extension::{self, ArchiveReview, ProtocolRange, Review},
+    native_extension::{self, ApprovedRelease, ArchiveReview, ProtocolRange, Review},
     vis_cli::{self, Command, LocalCommand},
 };
 use vis_guest::native::Target;
@@ -27,6 +27,24 @@ enum Candidate {
     Directory(std::path::PathBuf),
     Release,
     Archive,
+    /// An Extension Center ID whose approved release ships native builds.
+    Catalog(Box<ApprovedRelease>),
+}
+
+/// The approved release of a catalog ID, when its approved commit declares a native
+/// package. Any failure leaves the install to the runtime path, which reports it.
+fn catalog(args: &vis_cli::Arguments, link: &str, home: &Path) -> Option<ApprovedRelease> {
+    if args.value("revision").is_some() {
+        return None;
+    }
+    let approved =
+        native_extension::approved_release(link, args.value("subdirectory"), args.value("version"))
+            .ok()??;
+    let stage = Stage::new(home).ok()?;
+    let path = stage.0.join(DECLARATION);
+    let location = package_fetch::Location::resolve(&approved.declaration_url).ok()?;
+    package_fetch::fetch(location, &path, false, MANIFEST_BYTES, false).ok()?;
+    declares_native(&path).then_some(approved)
 }
 
 fn declares_native(path: &Path) -> bool {
@@ -94,11 +112,15 @@ pub(crate) fn command(ctx: &Ctx, args: &[String]) -> Option<io::Result<()>> {
         .as_deref()
         .map(std::path::PathBuf::from)
         .or_else(|| ctx.env.get("HOME").map(std::path::PathBuf::from));
-    let candidate = candidate(link, home.as_deref())?;
+    let candidate = match candidate(link, home.as_deref()) {
+        Some(candidate) => candidate,
+        None => Candidate::Catalog(Box::new(catalog(&args, link, &ctx.layout.home)?)),
+    };
     let expanded = link
         .strip_prefix("~/")
         .and_then(|tail| home.as_ref().map(|home| home.join(tail)));
     let link = expanded.as_deref().and_then(Path::to_str).unwrap_or(link);
+    let is_catalog = matches!(candidate, Candidate::Catalog(_));
     let run = || -> io::Result<Option<()>> {
         let options = Options {
             hash: args.value("sha256"),
@@ -118,11 +140,14 @@ pub(crate) fn command(ctx: &Ctx, args: &[String]) -> Option<io::Result<()>> {
             }
             Candidate::Release => prepare_candidate(link, options, &stage.0, target, true)?,
             Candidate::Archive => prepare_candidate(link, options, &stage.0, target, false)?,
+            Candidate::Catalog(ref approved) => {
+                prepare_approved(approved, options, &stage.0, target)?
+            }
         }) else {
             return Ok(None);
         };
         let trust = args.flag("trust");
-        review_options(&args, options, trust)?;
+        review_options(&args, options, trust, is_catalog)?;
         if !trust {
             review::confirm(&package, insecure)?;
         } else if !package.unjailed.is_empty() {
@@ -138,13 +163,49 @@ pub(crate) fn command(ctx: &Ctx, args: &[String]) -> Option<io::Result<()>> {
     run().transpose()
 }
 
-fn review_options(args: &vis_cli::Arguments, options: Options<'_>, trust: bool) -> io::Result<()> {
-    if ["save", "subdirectory", "revision", "version"]
+/// Fetch the release that Extension Center approved and check that it is that release.
+fn prepare_approved(
+    approved: &ApprovedRelease,
+    options: Options<'_>,
+    stage: &Path,
+    target: Target,
+) -> io::Result<Option<(Review, bool)>> {
+    let source = Source {
+        location: package_fetch::Location::resolve(&approved.index_url)?,
+        label: approved.label.clone(),
+        redacted: false,
+        release: Some(approved.tag.clone()),
+    };
+    let prepared = prepare_source(source, options, stage, target, true)?;
+    if prepared.as_ref().is_some_and(|(review, _)| {
+        (review.name.as_str(), review.version.as_str())
+            != (approved.name.as_str(), approved.version.as_str())
+    }) {
+        return Err(invalid(
+            "The native release does not match the release Extension Center approved.",
+        ));
+    }
+    Ok(prepared)
+}
+
+fn review_options(
+    args: &vis_cli::Arguments,
+    options: Options<'_>,
+    trust: bool,
+    catalog: bool,
+) -> io::Result<()> {
+    // A catalog ID selects its approved release with --subdirectory and --version.
+    let refused: &[&str] = if catalog {
+        &["save", "revision"]
+    } else {
+        &["save", "subdirectory", "revision", "version"]
+    };
+    if refused
         .iter()
         .any(|key| args.flag(key) || args.value(key).is_some())
     {
         return Err(invalid(
-            "Native install takes a release link or a pinned archive, without --save, --subdirectory, --revision or --version.",
+            "Native install takes a release link, a pinned archive or an Extension Center ID, without --save or --revision; --subdirectory and --version only select an Extension Center release.",
         ));
     }
     if args.flag("project") && args.flag("global") {
@@ -214,6 +275,16 @@ fn prepare_candidate(
     is_release: bool,
 ) -> io::Result<Option<(Review, bool)>> {
     let source = Source::resolve(link, options.allow_http, ASSET)?;
+    prepare_source(source, options, stage, target, is_release)
+}
+
+fn prepare_source(
+    source: Source,
+    options: Options<'_>,
+    stage: &Path,
+    target: Target,
+    is_release: bool,
+) -> io::Result<Option<(Review, bool)>> {
     let path = stage.join("source");
     let cap = if source.release.is_some() {
         MANIFEST_BYTES

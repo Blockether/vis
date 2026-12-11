@@ -1,4 +1,5 @@
 //! Publish and read native packages without involving a language runtime.
+use super::center;
 use super::*;
 use serde::{Deserialize, Serialize};
 use vis_core::ports::Random;
@@ -99,6 +100,79 @@ fn runnable(path: &Path) -> io::Result<bool> {
         .extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| ext.eq_ignore_ascii_case("exe")))
+}
+
+/// A release that Extension Center approved for a catalog ID.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ApprovedRelease {
+    pub name: String,
+    pub version: String,
+    /// Release tag, the receipt's release.
+    pub tag: String,
+    /// Receipt label, `github:owner/repository@tag`.
+    pub label: String,
+    /// `vis-extension.json` at the approved commit.
+    pub declaration_url: String,
+    /// `vis-extension-release.json` of the approved release.
+    pub index_url: String,
+}
+
+/// Resolve a catalog ID (`owner/repository[/folder]` or a listing URL) to its approved
+/// release. `None` when the source is not a catalog ID.
+pub fn approved_release(
+    source: &str,
+    subdirectory: Option<&str>,
+    version: Option<&str>,
+) -> io::Result<Option<ApprovedRelease>> {
+    let Some(repository) = center::Repository::from_source(source, subdirectory)? else {
+        return Ok(None);
+    };
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let http = vis_model::native::NativeHttp::from_env()?;
+    let row = rt.block_on(repository.review(&http, version))?;
+    approved(&repository, &row).map(Some)
+}
+
+fn approved(repository: &center::Repository, row: &Value) -> io::Result<ApprovedRelease> {
+    let text = |key: &str| row[key].as_str().filter(|s| !s.is_empty());
+    let tag_ok = |tag: &str| {
+        tag.len() <= 240
+            && tag.split('/').all(|part| {
+                !matches!(part, "" | "." | "..")
+                    && part.bytes().all(|b| {
+                        b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'+')
+                    })
+            })
+    };
+    let (Some(name), Some(version), Some(tag), Some(revision)) = (
+        text("name"),
+        text("version"),
+        text("release_tag").filter(|tag| tag_ok(tag)),
+        text("revision").filter(|revision| center::sha(revision)),
+    ) else {
+        return Err(bad("Extension Center returned invalid release data."));
+    };
+    let slug = repository.slug();
+    let folder = if repository.folder.is_empty() {
+        String::new()
+    } else {
+        format!("{}/", repository.folder)
+    };
+    Ok(ApprovedRelease {
+        name: name.into(),
+        version: version.into(),
+        tag: tag.into(),
+        label: format!("github:{slug}@{tag}"),
+        declaration_url: format!(
+            "https://raw.githubusercontent.com/{slug}/{revision}/{folder}{DECLARATION}"
+        ),
+        index_url: format!(
+            "https://github.com/{slug}/releases/download/{}/vis-extension-release.json",
+            tag.replace('/', "%2F")
+        ),
+    })
 }
 
 pub fn release_identity(name: &str, version: &str) -> bool {
@@ -350,4 +424,42 @@ pub(super) fn read(
         return Err(bad("The native package grants do not match its approval."));
     }
     Ok((declaration, implementation.entry, receipt))
+}
+
+#[cfg(test)]
+mod approval_tests {
+    use super::*;
+
+    #[test]
+    fn a_catalog_release_names_its_forge_release() {
+        let repository =
+            center::Repository::from_source("Blockether/spel/extensions/vis-spel", None)
+                .unwrap()
+                .unwrap();
+        let revision = "9e92b4cb92bbf9c2e24ec3c9051f77248b358f3f";
+        let row = json!({"name":"vis-spel","version":"0.5.2","release_tag":"vis-spel/v0.5.2","revision":revision});
+        assert_eq!(
+            approved(&repository, &row).unwrap(),
+            ApprovedRelease {
+                name: "vis-spel".into(),
+                version: "0.5.2".into(),
+                tag: "vis-spel/v0.5.2".into(),
+                label: "github:blockether/spel@vis-spel/v0.5.2".into(),
+                declaration_url: format!("https://raw.githubusercontent.com/blockether/spel/{revision}/extensions/vis-spel/vis-extension.json"),
+                index_url: "https://github.com/blockether/spel/releases/download/vis-spel%2Fv0.5.2/vis-extension-release.json".into(),
+            }
+        );
+        for bad_row in [
+            json!({"name":"vis-spel","version":"0.5.2","revision":revision}),
+            json!({"name":"vis-spel","version":"0.5.2","release_tag":"../x","revision":revision}),
+            json!({"name":"vis-spel","version":"0.5.2","release_tag":"v1","revision":"main"}),
+        ] {
+            assert!(approved(&repository, &bad_row).is_err(), "{bad_row}");
+        }
+        assert!(
+            approved_release("./not-a-catalog-id", None, None)
+                .unwrap()
+                .is_none()
+        );
+    }
 }

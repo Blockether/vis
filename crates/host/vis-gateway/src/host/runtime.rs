@@ -461,11 +461,9 @@ impl Installed {
     pub(crate) async fn run_block(
         &self,
         facts: SessionFacts,
+        id: String,
         source: String,
     ) -> Result<(String, bool), ApiError> {
-        let id = NativeRandom
-            .uuid()
-            .ok_or_else(|| ApiError::new(500, "internal-error", "Cannot make a block ID."))?;
         let (worker, definition, _, _, _) =
             self.tool(&facts, &id, None, None).await?.ok_or_else(|| {
                 ApiError::new(
