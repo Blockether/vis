@@ -30,8 +30,48 @@ fn scope(s: &str, ids: Option<&[String]>) -> Result<(Option<String>, String)> {
 }
 
 fn snippet(s: Option<String>) -> Option<String> {
-    s.map(|s| s.replace('', "").trim().to_owned())
+    s.map(|s| s.replace('\u{1}', "").trim().to_owned())
         .filter(|s| !s.is_empty())
+}
+
+/// Snippet of the first and second FTS column of one row.
+type Snippets = (Option<String>, Option<String>);
+
+/// Snippets of the kept FTS rows only, by rowid. One MATCH scan from the
+/// oldest kept row: a `rowid IN` lookup expands a prefix term again for each
+/// row, so the set test stays inside CASE and snippet() runs only for kept rows.
+fn snippets(
+    db: &Connection,
+    fts: &str,
+    reply: bool,
+    query: &str,
+    kept: &[(String, String, String, i64, i64)],
+) -> Result<BTreeMap<i64, Snippets>> {
+    let Some(oldest) = kept.iter().map(|hit| hit.4).min() else {
+        return Ok(BTreeMap::new());
+    };
+    let snip = |column: u8| {
+        format!(
+            "CASE WHEN rowid IN (SELECT value FROM json_each(?2)) \
+             THEN snippet({fts},{column},char(1),'','…',20) END"
+        )
+    };
+    let s1 = if reply { snip(1) } else { "NULL".to_owned() };
+    let rids = serde_json::to_string(&kept.iter().map(|hit| hit.4).collect::<Vec<_>>())?;
+    let sql = format!(
+        "SELECT rowid,{},{s1} FROM {fts} WHERE {fts} MATCH ?1 AND rowid>=?3",
+        snip(0)
+    );
+    let wanted = kept
+        .iter()
+        .map(|hit| hit.4)
+        .collect::<std::collections::BTreeSet<_>>();
+    Ok(rows(db, &sql, params![query, rids, oldest], |r| {
+        Ok((r.get::<_, i64>(0)?, (r.get(1)?, r.get(2)?)))
+    })?
+    .into_iter()
+    .filter(|(rid, _)| wanted.contains(rid))
+    .collect())
 }
 
 fn hits(
@@ -41,13 +81,12 @@ fn hits(
     ids: Option<&str>,
     channel: Option<&str>,
 ) -> Result<Vec<(String, SearchHit)>> {
-    let (fts, joins, early, at, select) = if reply {
+    let (fts, joins, early, at) = if reply {
         (
             REPLY,
             "JOIN session_turn_iteration i ON i.rowid=f.rid JOIN session_turn_state st ON st.id=i.session_turn_state_id JOIN session_turn_soul q ON q.id=st.session_turn_soul_id",
             "session_turn_iteration i JOIN session_turn_state st ON st.id=i.session_turn_state_id JOIN session_turn_soul q ON q.id=st.session_turn_soul_id JOIN session_state s ON s.id=q.session_state_id WHERE i.rowid=transcript_reply_fts.rowid",
             "i.created_at",
-            "f.s0,f.s1",
         )
     } else {
         (
@@ -55,17 +94,10 @@ fn hits(
             "JOIN session_turn_soul q ON q.rowid=f.rid",
             "session_turn_soul q JOIN session_state s ON s.id=q.session_state_id WHERE q.rowid=transcript_request_fts.rowid",
             "q.created_at",
-            "f.s0,NULL",
         )
     };
-    let s0 = format!("snippet({fts},0,char(1),'','…',20) s0");
-    let snips = if reply {
-        format!("{s0},snippet({fts},1,char(1),'','…',20) s1")
-    } else {
-        s0
-    };
-    let sql=format!("SELECT cs.id,q.id,q.request_kind,{at},{select} FROM
-        (SELECT rowid rid,{snips} FROM {fts} WHERE {fts} MATCH ?1 AND (?2 IS NULL OR EXISTS (SELECT 1 FROM {early}
+    let sql=format!("SELECT cs.id,q.id,q.request_kind,{at},f.rid FROM
+        (SELECT rowid rid FROM {fts} WHERE {fts} MATCH ?1 AND (?2 IS NULL OR EXISTS (SELECT 1 FROM {early}
         AND s.session_soul_id IN (SELECT value FROM json_each(?2)))) ORDER BY rowid DESC LIMIT 20000) f {joins}
         JOIN session_state s ON s.id=q.session_state_id JOIN session_soul cs ON cs.id=s.session_soul_id WHERE {VISIBLE} ORDER BY f.rid DESC");
     let matches = rows(db, &sql, params![query, ids, channel], |r| {
@@ -74,27 +106,33 @@ fn hits(
             r.get::<_, String>(1)?,
             r.get::<_, String>(2)?,
             r.get::<_, i64>(3)?,
-            r.get::<_, Option<String>>(4)?,
-            r.get::<_, Option<String>>(5)?,
+            r.get::<_, i64>(4)?,
         ))
     })?;
+    // Keep at most 6 hits for each of 200 sessions before snippets: snippet()
+    // reads and scans each row's text and cost 95% of a broad query.
     let mut counts = BTreeMap::<String, usize>::new();
+    let mut kept = Vec::new();
+    for hit in matches {
+        if counts.len() == 200 && !counts.contains_key(&hit.0) {
+            continue;
+        }
+        let count = counts.entry(hit.0.clone()).or_default();
+        if *count < 6 {
+            *count += 1;
+            kept.push(hit);
+        }
+    }
+    let mut snippets = snippets(db, fts, reply, query, &kept)?;
     let mut council_cache = BTreeMap::new();
     let mut result = Vec::new();
-    for (sid, turn, kind, at, s0, s1) in matches {
-        if counts.len() == 200 && !counts.contains_key(&sid) {
-            continue;
-        }
-        let count = counts.entry(sid.clone()).or_default();
-        if *count == 6 {
-            continue;
-        }
-        *count += 1;
+    for (sid, turn, kind, at, rid) in kept {
+        let (s0, s1) = snippets.remove(&rid).unwrap_or_default();
         let (side, text) = if !reply {
             (SearchSide::Request, s0)
-        } else if s0.as_ref().is_some_and(|s| s.contains('')) {
+        } else if s0.as_ref().is_some_and(|s| s.contains('\u{1}')) {
             (SearchSide::Reply, s0)
-        } else if s1.as_ref().is_some_and(|s| s.contains('')) {
+        } else if s1.as_ref().is_some_and(|s| s.contains('\u{1}')) {
             (SearchSide::Thinking, s1)
         } else {
             (SearchSide::Reply, s0)

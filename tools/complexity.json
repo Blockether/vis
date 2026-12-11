@@ -111,8 +111,8 @@
   },
   "vis-store-sqlite": {
     "files": 32,
-    "loc": 7022,
-    "branches": 1840
+    "loc": 7052,
+    "branches": 1847
   },
   "vis-testkit": {
     "files": 1,
