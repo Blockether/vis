@@ -31,6 +31,7 @@ serde.workspace = true
 serde_json.workspace = true
 pulldown-cmark.workspace = true
 tokio.workspace = true
+vis-expr.workspace = true
 vis-tui-theme.workspace = true
 vis-tui-wire.workspace = true
 vis-tui-width.workspace = true

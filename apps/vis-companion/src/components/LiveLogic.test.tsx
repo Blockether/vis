@@ -15,7 +15,7 @@ afterEach(cleanup);
 it('replays the shared live logic fixture', () => {
   const model = view();
   const store = new LiveState(model.state ?? {});
-  const project = () => projectLiveNodes(model.nodes, store.get().state, store.get().tabs);
+  const project = () => store.project(model.nodes);
   let painted = project();
   for (const step of fixture.steps) {
     if (step.input?.press) store.press(painted.entries.get(step.input.press));
@@ -31,6 +31,40 @@ it('replays the shared live logic fixture', () => {
     }
   }
   expect(model.state).toEqual(fixture.view.state);
+});
+
+it('keeps projected nodes and entries for unread writes and reuses copies on sort', () => {
+  const model = liveViewFromWire({ id: 'reuse', title: 'Reuse', state: { prefs: { label: 'old' } }, nodes: [
+    { id: 'flip', type: 'button', label: 'Flip', on: [{ $toggle: '/prefs/flag' }] },
+    { id: 'rename', type: 'button', label: 'Rename', on: [{ $set: ['/prefs', { $lit: { label: 'new' } }] }] },
+    { id: 'sort', type: 'button', label: 'Sort', on: [{ $sort: ['/order', 'name'] }] },
+    { id: 'label', type: 'paragraph', text: '-', bind: { text: { $state: '/prefs/label' } } },
+    { id: 'group', type: 'flex', children: [
+      { id: 'rows', type: 'each', items: { $lit: [{ id: 'b' }, { id: 'a' }] }, key: '/id',
+        sort: { state: '/order', keys: { name: { path: '/id' } } }, children: [
+          { id: 'name', type: 'paragraph', text: '-', bind: { text: { $item: '/id' } } },
+        ] },
+    ] },
+  ] })!;
+  const store = new LiveState(model.state ?? {});
+  const project = () => store.project(model.nodes);
+  const before = project();
+  store.press(before.entries.get('flip'));
+  expect(store.get().state).toEqual({ prefs: { label: 'old', flag: true } });
+  expect(project()).toBe(before);
+
+  store.press(before.entries.get('rename'));
+  const renamed = project();
+  expect(renamed.entries.get('label')?.node).toMatchObject({ text: 'new' });
+  expect(renamed.entries.get('group')).toBe(before.entries.get('group'));
+
+  store.press(renamed.entries.get('sort'));
+  const sorted = project();
+  expect(nestedLiveNodes(sorted.entries.get('rows')!.node).map((child) => child.id)).toEqual([
+    'rows/a/name', 'rows/b/name',
+  ]);
+  expect(sorted.entries.get('rows/a/name')).toBe(before.entries.get('rows/a/name'));
+  expect(sorted.entries.get('rows/b/name')).toBe(before.entries.get('rows/b/name'));
 });
 
 it('paints local changes and sends only the normal owner actions', async () => {
@@ -152,6 +186,23 @@ it('sends a copied press and a keyboard reorder, then waits for the owner patch'
   rerender(<LiveViewList views={[next]} client={client} sid="s" inPanel />);
   expect(order()).toEqual(['Bob', 'Ada']);
   expect(screen.getByRole('button', { name: 'Ada' })).toBe(ada);
+});
+
+it('sorts a header with the gateway numbers, overriding the declared order', () => {
+  const model = liveViewFromWire({ id: 'ranked', title: 'Ranked', nodes: [{
+    id: 'scores', type: 'table', is_sortable: true, order: 'insertion',
+    columns: [{ id: 'score', label: 'Score', is_numeric: true }],
+    rows: [{ id: 'ten', cells: ['10'], numbers: [10] }, { id: 'two', cells: ['0x2'], numbers: [2] },
+      { id: 'missing', cells: ['1'], numbers: [null] }],
+  }] })!;
+  render(<LiveViewPanel view={model} />);
+  const order = () => screen.getAllByRole('row').slice(1).map((row) => row.textContent);
+  const heading = screen.getByRole('button', { name: 'Score' });
+  expect(order()).toEqual(['10', '0x2', '1']);
+  fireEvent.click(heading);
+  expect(order()).toEqual(['0x2', '10', '1']);
+  fireEvent.click(heading);
+  expect(order()).toEqual(['10', '0x2', '1']);
 });
 
 it('sorts a table locally and uses the sequence at the start of a drag', () => {

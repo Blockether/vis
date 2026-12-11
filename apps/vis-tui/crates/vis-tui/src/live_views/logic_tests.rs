@@ -127,13 +127,33 @@ fn each_sort_keeps_ties_and_missing_keys_in_owner_order() {
 }
 
 #[test]
+fn replay_table_order() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../../../contract/fixtures/table-order.json"
+    ))
+    .expect("table order fixture");
+    for case in fixture["cases"].as_array().expect("cases") {
+        let local = case["local"]["by"].as_str().map(|by| model::TableSort {
+            by: by.into(),
+            descending: case["local"]["dir"] == "desc",
+        });
+        let got: Vec<_> = model::ordered_rows(&case["table"], local.as_ref())
+            .into_iter()
+            .map(|row| &row["id"])
+            .collect();
+        let expected: Vec<_> = items(&case["expected"]).iter().collect();
+        assert_eq!(got, expected, "{}", case["name"]);
+    }
+}
+
+#[test]
 fn table_order_and_local_sort_are_stable_with_blank_cells_last() {
     use serde_json::json;
     let mut pane = Pane::opened(
         json!({"nodes":[{"id":"t", "type":"table", "is_sortable":true,
-            "columns":[{"id":"score", "label":"Score"}, {"id":"text", "label":"Text"}],
-            "order":"newest-first", "rows":[{"id":"a", "cells":["2", "～"]}, {"id":"b", "cells":["10", "😀"]},
-                {"id":"c", "cells":["2", "😀"]}, {"id":"blank", "cells":["", ""]}]}
+            "columns":[{"id":"score", "label":"Score", "is_numeric":true}, {"id":"text", "label":"Text"}],
+            "order":"newest-first", "rows":[{"id":"a", "cells":["ten", "～"], "numbers":[2,null]}, {"id":"b", "cells":["two", "😀"], "numbers":[10,null]},
+                {"id":"c", "cells":["ten", "😀"], "numbers":[2,null]}, {"id":"blank", "cells":["", ""], "numbers":[null,null]}]}
         ]}),
     );
     fn current(pane: &Pane) -> Vec<&str> {
@@ -162,37 +182,69 @@ fn table_order_and_local_sort_are_stable_with_blank_cells_last() {
 }
 
 #[test]
-fn table_sort_matches_javascript_number_for_large_radix_cells() {
+fn state_changes_keep_unaffected_projected_branches_in_place() {
     use serde_json::json;
-    let mut node = json!({"type":"table", "columns":[{"id":"number"}],
-    "order":{"by":"number"}, "rows":[
-        {"id":"round-up", "cells":["0x200000000000011"]},
-        {"id":"base", "cells":["0x200000000000000"]},
-        {"id":"tie", "cells":["144115188075855900"]},
-        {"id":"small", "cells":["\u{feff}0b11\u{a0}"]},
-        {"id":"blank", "cells":["\u{feff}"]}
-    ]});
-    let ids = |node: &Value, local: Option<&model::TableSort>| {
-        model::ordered_rows(node, local)
-            .iter()
-            .map(|row| row["id"].clone())
-            .collect::<Vec<_>>()
+    let mut pane = Pane::opened(
+        json!({"state":{"unused":false,"visible":{"open":true}}, "nodes":[
+            {"id":"unread", "type":"button", "on":[{"$toggle":"/unused"}]},
+            {"id":"read", "type":"button", "on":[{"$set":["/visible", {"$lit":{"open":false}}]}]},
+            {"id":"message", "type":"paragraph", "text":"Conditional", "when":{"$state":"/visible/open"}},
+            {"id":"static", "type":"section", "children":[{"id":"stays", "type":"paragraph", "text":"Unchanged allocation"}]}
+        ]}),
+    );
+    let address = |pane: &Pane, id| {
+        model::node_at(&pane.view, id).expect("node")["text"]
+            .as_str()
+            .expect("text")
+            .as_ptr()
     };
-    assert_eq!(
-        ids(&node, None),
-        ["small", "base", "round-up", "tie", "blank"]
-    );
-    let local = model::TableSort {
-        by: "number".into(),
-        descending: true,
-    };
-    assert_eq!(
-        ids(&node, Some(&local)),
-        ["round-up", "tie", "base", "small", "blank"]
-    );
-    node["order"] = json!("insertion");
-    assert_eq!(
-        ids(&node, None),
-        ["round-up", "base", "tie", "small", "blank"]
-    );
+    let unchanged = address(&pane, "stays");
+    let message = address(&pane, "message");
+    assert!(pane.press("unread", 0));
+    assert_eq!(address(&pane, "message"), message);
+    assert!(pane.press("read", 0));
+    assert!(model::node_at(&pane.view, "message").is_none());
+    assert_eq!(address(&pane, "stays"), unchanged);
+}
+
+#[test]
+fn a_quiet_each_is_rebuilt_if_an_earlier_branch_frees_the_copy_budget() {
+    use serde_json::json;
+    let rows: Vec<_> = (0..500).map(|i| json!({"id":i})).collect();
+    let children: Vec<_> = (0..10)
+        .map(|i| json!({"id":format!("first-{i}"), "type":"paragraph", "text":"Body"}))
+        .collect();
+    let mut pane = Pane::opened(json!({"state":{"show":true}, "nodes":[
+        {"id":"toggle", "type":"button", "on":[{"$toggle":"/show"}]},
+        {"id":"first", "type":"each", "key":"/id", "items":{"$lit":rows}, "when":{"$state":"/show"}, "children":children},
+        {"id":"second", "type":"each", "key":"/id", "items":{"$lit":[{"id":"a"}]}, "children":[
+            {"id":"later", "type":"paragraph", "text":"Later"}
+        ]}
+    ]}));
+    assert!(model::node_at(&pane.view, "second/a/later").is_none());
+    assert!(pane.press("toggle", 0));
+    assert!(model::node_at(&pane.view, "second/a/later").is_some());
+    assert!(pane.press("toggle", 0));
+    assert!(model::node_at(&pane.view, "second/a/later").is_none());
+}
+
+#[test]
+#[ignore = "bench"]
+fn bench_client_logic() {
+    let view: Value = serde_json::from_str(&std::fs::read_to_string("/tmp/bench-view.json").unwrap()).unwrap();
+    let t = std::time::Instant::now();
+    let mut pane = Pane::opened(view);
+    let open = t.elapsed();
+    let n = model::walk(&pane.view["nodes"]).count();
+    let t = std::time::Instant::now();
+    for _ in 0..20 { assert!(pane.press("sort-name", 0)); }
+    let sort = t.elapsed() / 20;
+    let t = std::time::Instant::now();
+    for _ in 0..20 { assert!(pane.press("flip", 0)); }
+    let flip = t.elapsed() / 20;
+    let big = model::node_at(&pane.view, "big").unwrap().clone();
+    let t = std::time::Instant::now();
+    for _ in 0..20 { std::hint::black_box(model::ordered_rows(&big, None)); }
+    let table = t.elapsed() / 20;
+    eprintln!("BENCH tui open={open:?} nodes={n} sort_press={sort:?} flip_press={flip:?} table5000={table:?}");
 }

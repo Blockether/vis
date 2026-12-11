@@ -33,7 +33,7 @@ import { Sheet } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs } from '@/components/ui/tabs';
 import { flipSort, jsonEqual, type SortSlot } from '../lib/live-expr';
-import { LiveState, projectLiveNodes, type LiveProjection } from '../lib/live-logic';
+import { LiveState } from '../lib/live-logic';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Input } from '@/components/ui/input';
@@ -1683,7 +1683,7 @@ function LinkRows({ node }: { node: LiveLinkNode }) {
 
 type NodePresentation = {
   isSettled: boolean;
-  entries: LiveProjection['entries'];
+  entryFor: LiveState['entryFor'];
   onTab: (nodeId: string, childId: string) => void;
   onLocalPress: (nodeId: string) => void;
   onReorder?: Reorder;
@@ -1962,7 +1962,7 @@ type NodeCellProps = {
 };
 
 function EachRows({ node, load, onSelect, presentation }: Pick<NodeCellProps, 'load' | 'onSelect' | 'presentation'> & { node: Extract<LiveContainerNode, { type: 'each' }> }) {
-  const rows = presentation.entries.get(node.id)?.each;
+  const rows = presentation.entryFor(node)?.each;
   const reorder = useReorder(node.id, rows?.map((row) => row.id) ?? [], presentation.seq, presentation.onReorder);
   if (!node.children.length && !reorder) return node.empty && <Empty>{node.empty}</Empty>;
   const cell = (child: LiveNode) => (
@@ -1983,7 +1983,7 @@ function NodeLayout({ node, load, onSelect, presentation }: Pick<NodeCellProps, 
     </div>
   ));
   if (node.type === 'tabs') {
-    const tabs = presentation.entries.get(node.id)?.tabs;
+    const tabs = presentation.entryFor(node)?.tabs;
     if (!tabs) return null;
     return <Tabs label={node.label} choices={tabs.choices} selected={tabs.selected}
       onSelect={(id) => presentation.onTab(node.id, id)}>{children}</Tabs>;
@@ -1999,16 +1999,16 @@ function NodeLayout({ node, load, onSelect, presentation }: Pick<NodeCellProps, 
   return <ViewCollapsible label={node.label} description={node.description} icon={icon} isOpen={open} onToggle={() => presentation.toggle(node.id, !open)}><ViewFlex>{children}</ViewFlex></ViewCollapsible>;
 }
 
-function NodeCell(props: NodeCellProps) {
+const NodeCell = memo(function NodeCell(props: NodeCellProps) {
   const { node } = props;
   const body = <NodeBody {...props} />;
   if (!node.hint || node.type === 'button' || node.type === 'dialog' || node.type === 'menu') return body;
   return <div title={node.hint} className="min-w-0">{body}</div>;
-}
+});
 
 function buttonPress(node: Extract<LiveNode, { type: 'button' }>, presentation: NodePresentation) {
   if (node.is_local) return presentation.onLocalPress;
-  const entry = presentation.entries.get(node.id);
+  const entry = presentation.entryFor(node);
   return (node.action === 'submit' && !entry?.item ? presentation.onSubmit : presentation.onActivate)
     ?? (entry?.actions ? presentation.onLocalPress : undefined);
 }
@@ -2130,7 +2130,7 @@ function NodeBody({
           }
         />
       )}
-      {node.type === 'table' && <TableRows node={node} onSelect={onSelect} onReorder={presentation.entries.get(node.id)?.item ? undefined : presentation.onReorder} seq={presentation.seq} />}
+      {node.type === 'table' && <TableRows node={node} onSelect={onSelect} onReorder={presentation.entryFor(node)?.item ? undefined : presentation.onReorder} seq={presentation.seq} />}
       {node.type === 'link' && <LinkRows node={node} />}
       {node.type === 'diff' && (
         <DiffNodeView
@@ -2228,15 +2228,12 @@ function useLiveLogic(view: LiveViewModel, isSettled: boolean) {
     setHeld({ id: view.id, initial: view.state, store: new LiveState(view.state ?? {}) });
   }
   const store = held.store;
-  const local = useSyncExternalStore(store.subscribe, store.get, store.get);
-  const projection = useMemo(() => projectLiveNodes(view.nodes, local.state, local.tabs, isSettled), [view.nodes, local, isSettled]);
-  const { entries } = projection;
-  return {
-    ...projection,
-    press: (id: string) => { if (!isSettled) store.press(entries.get(id)); },
-    tab: (id: string, child: string) => store.tab(entries.get(id), child),
-  };
+  const getProjection = useCallback(() => store.project(view.nodes, isSettled), [store, view.nodes, isSettled]);
+  const { nodes } = useSyncExternalStore(store.subscribe, getProjection, getProjection);
+  return { nodes, getProjection, store };
 }
+
+const NO_TYPED_VALUES: Record<string, HumanInputValue> = {};
 
 /** Paint one view from its definition and the local state of this panel. */
 export function LiveViewPanel({
@@ -2296,7 +2293,7 @@ export function LiveViewPanel({
   // was stopped and not merely that it was. `null` is "not armed" — an empty
   // string is an armed stop nobody has typed into yet.
   const phase = `${view.id}:${isSettled}`;
-  const { nodes, entries, press, tab } = useLiveLogic(view, isSettled);
+  const { nodes, getProjection, store } = useLiveLogic(view, isSettled);
   // The header nodes that an app declares stand in its band, when the frame has one.
   const band = useContext(BandSlotContext);
   const headerNodes = band
@@ -2314,7 +2311,7 @@ export function LiveViewPanel({
   useEffect(() => {
     sendRef.current = onChange;
   });
-  const sendChange = (id: string) => {
+  const sendChange = useCallback((id: string) => {
     const held = unsent.current.get(id);
     if (!held) return;
     clearTimeout(held.timer);
@@ -2328,7 +2325,7 @@ export function LiveViewPanel({
           : typedNow,
       );
     });
-  };
+  }, []);
   useEffect(() => {
     const held = unsent.current;
     return () => {
@@ -2347,6 +2344,7 @@ export function LiveViewPanel({
   // as a todo list does after Add. A secret input gets no such patch: the host
   // keeps no value of it, so its typed value stays.
   const shown = useMemo(() => {
+    if (!Object.keys(typed).length) return NO_TYPED_VALUES;
     const secrets = new Set(
       liveInputNodes(nodes)
         .filter(isLiveSecretInput)
@@ -2361,19 +2359,19 @@ export function LiveViewPanel({
         .map(([id, entry]) => [id, entry.value]),
     ) as Record<string, HumanInputValue>;
   }, [typed, view.seq, nodes]);
-  const presentation: NodePresentation = {
+  const presentation = useMemo<NodePresentation>(() => ({
     isSettled,
-    entries,
-    onTab: tab,
-    onLocalPress: press,
+    entryFor: store.entryFor,
+    onTab: (id, child) => store.tab(getProjection().entries.get(id), child),
+    onLocalPress: (id) => { if (!isSettled) store.press(getProjection().entries.get(id)); },
     onReorder: isSettled ? undefined : onReorder,
     seq: view.seq,
     app,
     keys,
     onActivate: onActivate
       ? async (id) => {
-          press(id);
-          const entry = entries.get(id);
+          const entry = getProjection().entries.get(id);
+          if (!isSettled) store.press(entry);
           if (entry?.node.type === 'button' && entry.node.is_local) return;
           // The owner reads every typed value before the press that follows it.
           for (const held of [...unsent.current.keys()]) sendChange(held);
@@ -2397,7 +2395,8 @@ export function LiveViewPanel({
     onCommit: sendChange,
     onSubmit: onSubmit
       ? async (id) => {
-          press(id);
+          const { nodes, entries } = getProjection();
+          if (!isSettled) store.press(entries.get(id));
           for (const held of [...unsent.current.keys()]) sendChange(held);
           await onSubmit(id, liveSubmitValues(submitScope(nodes, id) ?? nodes, shown));
         }
@@ -2408,7 +2407,8 @@ export function LiveViewPanel({
         phase,
         values: { ...(held.phase === phase ? held.values : {}), [id]: value },
       })),
-  };
+  }), [store, getProjection, isSettled, onReorder, view.seq, app, keys, onActivate, shown, errors, onChange,
+    sendChange, onSubmit, disclosures, phase]);
   const [opened, setOpened] = useState(false);
   // What the row SAYS while the picture is folded away — see `runSummary`.
   const summary = embedded ? runSummary(nodes) : '';

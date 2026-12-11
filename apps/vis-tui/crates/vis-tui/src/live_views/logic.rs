@@ -5,19 +5,16 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
-use super::expr::{self, Action, Env, Expr, Path, Root, Scope};
 use super::model::{SortKey, items, text, walk};
 use super::schema;
+use vis_expr::{self as expr, Action, Env, Expr, Path, Root, Scope};
 
 #[derive(Clone, Debug)]
 pub(super) struct Logic {
     pub source: Value,
     pub state: Value,
     definitions: HashMap<String, Definition>,
-    cached: HashMap<String, Cached>,
-    tab_choices: HashMap<String, Tabs>,
-    copies: HashMap<String, CopyTarget>,
-    each_ids: HashMap<String, Vec<String>>,
+    branches: HashMap<String, Branch>,
     local_tabs: HashMap<String, (String, String)>,
 }
 
@@ -57,6 +54,28 @@ struct Cached {
     raw_id: String,
     item: Item,
     result: Arc<Computed>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Branch {
+    reads: Vec<Path>,
+    cached: HashMap<String, Cached>,
+    tabs: HashMap<String, Tabs>,
+    copies: HashMap<String, CopyTarget>,
+    each_ids: HashMap<String, Vec<String>>,
+    shown: bool,
+    spent: usize,
+    exhausted: bool,
+}
+
+impl Branch {
+    fn reusable(&self, remaining: usize) -> bool {
+        if self.exhausted {
+            remaining == self.spent
+        } else {
+            remaining >= self.spent
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -239,10 +258,7 @@ impl Logic {
             source,
             state,
             definitions: HashMap::new(),
-            cached: HashMap::new(),
-            tab_choices: HashMap::new(),
-            copies: HashMap::new(),
-            each_ids: HashMap::new(),
+            branches: HashMap::new(),
             local_tabs: HashMap::new(),
         };
         logic.compile();
@@ -260,59 +276,111 @@ impl Logic {
             &mut changed,
         );
         let unchanged = |id: &str| self.definitions.contains_key(id) && !changed.contains(id);
-        self.cached.retain(|_, entry| unchanged(&entry.raw_id));
+        let mut old_branches = std::mem::take(&mut self.branches);
+        for node in items(&self.source["nodes"]) {
+            let id = text(&node["id"]);
+            let mut branch = old_branches.remove(id).unwrap_or_default();
+            branch.cached.retain(|_, entry| unchanged(&entry.raw_id));
+            branch.reads = tree_reads(node, &self.definitions);
+            self.branches.insert(id.into(), branch);
+        }
         self.local_tabs.retain(|_, (raw_id, _)| unchanged(raw_id));
     }
 
-    pub fn project(&mut self, before: Option<&Value>) -> Value {
-        let mut build = Project {
-            logic: self,
-            before,
-            cached: HashMap::new(),
-            tabs: HashMap::new(),
-            copies: HashMap::new(),
-            each_ids: HashMap::new(),
-            remaining: expr::limits::EXPANDED_NODES,
-        };
-        let mut view = shallow(&build.logic.source, &["nodes"]);
-        let nodes = build.nodes(items(&build.logic.source["nodes"]), "", &Item::default());
-        view["nodes"] = nodes.into();
-        let Project {
-            cached,
-            tabs,
-            copies,
-            each_ids,
-            ..
-        } = build;
-        self.cached = cached;
-        self.tab_choices = tabs;
-        self.copies = copies;
-        self.each_ids = each_ids;
+    pub fn project(&mut self) -> Value {
+        let mut view = shallow(&self.source, &["nodes"]);
+        self.update(&mut view, None);
         view
     }
 
-    pub fn tabs(&self, id: &str) -> Option<&Tabs> {
-        self.tab_choices.get(id)
+    fn update(&mut self, view: &mut Value, change: Option<Change<'_>>) -> bool {
+        if change.as_ref().is_some_and(|change| {
+            !self
+                .branches
+                .values()
+                .any(|branch| change.affects(branch, &self.state))
+        }) {
+            return false;
+        }
+        // Visible roots are stored in source order; move the quiet branches, not their children.
+        let mut old_nodes = view["nodes"].take();
+        let mut previous = old_nodes.as_array_mut().into_iter().flatten();
+        let mut remaining = expr::limits::EXPANDED_NODES;
+        let mut changed = false;
+        let nodes: Vec<_> = items(&self.source["nodes"])
+            .iter()
+            .filter_map(|node| {
+                let branch = self.branches.get_mut(text(&node["id"]))?;
+                let old = if change.is_some() && branch.shown {
+                    previous.next().map(Value::take)
+                } else {
+                    None
+                };
+                if change
+                    .as_ref()
+                    .is_some_and(|change| !change.affects(branch, &self.state))
+                    && branch.reusable(remaining)
+                {
+                    remaining -= branch.spent;
+                    return old;
+                }
+                changed = true;
+                let (next, out) = Project::build(
+                    branch,
+                    &self.definitions,
+                    &self.state,
+                    &self.local_tabs,
+                    node,
+                    change.as_ref(),
+                    remaining,
+                );
+                remaining -= next.spent;
+                *branch = next;
+                out
+            })
+            .collect();
+        view["nodes"] = nodes.into();
+        changed
     }
 
-    pub fn choose(&mut self, id: &str, child: &str) -> Option<Value> {
+    fn cached(&self, id: &str) -> Option<&Cached> {
+        self.branches
+            .values()
+            .find_map(|branch| branch.cached.get(id))
+    }
+
+    pub fn tabs(&self, id: &str) -> Option<&Tabs> {
+        self.branches
+            .values()
+            .find_map(|branch| branch.tabs.get(id))
+    }
+
+    pub fn choose(&mut self, view: &mut Value, id: &str, child: &str) -> Option<()> {
         let tabs = self.tabs(id)?;
         if !tabs.choices.iter().any(|t| t.id == child) || tabs.open == child {
             return None;
         }
-        let before = self.state.clone();
         if let Some(path) = tabs.path.clone() {
             let action = Action::Set(path, Expr::Lit(child.into()));
-            self.state = expr::run(&[action], &before, &Value::Null, 0)?;
+            let next = expr::run(std::slice::from_ref(&action), &self.state, &Value::Null, 0)?;
+            let before = std::mem::replace(&mut self.state, next);
+            self.update(
+                view,
+                Some(Change::State {
+                    before: &before,
+                    writes: std::slice::from_ref(action.target()),
+                }),
+            );
         } else {
-            let raw_id = self.cached.get(id)?.raw_id.clone();
+            let raw_id = self.cached(id)?.raw_id.clone();
             self.local_tabs.insert(id.into(), (raw_id, child.into()));
+            self.update(view, Some(Change::Tab(id)));
         }
-        Some(self.project(Some(&before)))
+        Some(())
     }
 
-    pub fn press(&mut self, id: &str) -> Option<Value> {
-        let cached = self.cached.get(id)?;
+    pub fn press(&mut self, view: &mut Value, id: &str) -> Option<()> {
+        let cached = self.cached(id)?;
         let definition = self.definitions.get(&cached.raw_id)?;
         if definition.actions.is_empty() {
             return None;
@@ -324,12 +392,30 @@ impl Logic {
             item.value.as_deref().unwrap_or(&Value::Null),
             item.index,
         )?;
+        if next == self.state {
+            return None;
+        }
+        let writes: Vec<_> = definition
+            .actions
+            .iter()
+            .map(|action| action.target().clone())
+            .collect();
         let before = std::mem::replace(&mut self.state, next);
-        (before != self.state).then(|| self.project(Some(&before)))
+        self.update(
+            view,
+            Some(Change::State {
+                before: &before,
+                writes: &writes,
+            }),
+        )
+        .then_some(())
     }
 
     pub fn activation(&self, id: &str) -> Option<Value> {
-        let target = self.copies.get(id)?;
+        let target = self
+            .branches
+            .values()
+            .find_map(|branch| branch.copies.get(id))?;
         Some(
             serde_json::json!({"action":"activate", "node_id":target.template,
             "copy":{"each_id":target.copy.each_id, "key":target.copy.key}}),
@@ -337,18 +423,20 @@ impl Logic {
     }
 
     pub fn each_ids(&self, id: &str) -> &[String] {
-        self.each_ids.get(id).map_or(&[], Vec::as_slice)
+        self.branches
+            .values()
+            .find_map(|branch| branch.each_ids.get(id))
+            .map_or(&[], Vec::as_slice)
     }
 
     pub fn each_is_empty(&self, id: &str) -> bool {
-        self.cached
-            .get(id)
+        self.cached(id)
             .is_some_and(|c| items(&c.result.list).is_empty())
     }
 
     #[cfg(test)]
     pub fn bound(&self, id: &str, field: &str) -> Option<&Value> {
-        self.cached.get(id)?.result.fields.get(field)
+        self.cached(id)?.result.fields.get(field)
     }
 }
 
@@ -363,43 +451,118 @@ fn shallow(node: &Value, omit: &[&str]) -> Value {
     )
 }
 
+fn tree_reads(node: &Value, definitions: &HashMap<String, Definition>) -> Vec<Path> {
+    let mut reads = Vec::new();
+    for node in std::iter::once(node).chain(walk(&node["children"])) {
+        if let Some(def) = definitions.get(text(&node["id"])) {
+            for path in def.reads.iter().chain(&def.tab_path) {
+                if !reads.contains(path) {
+                    reads.push(path.clone());
+                }
+            }
+        }
+        if let Some(path) = path(&node["sort"], "state", Root::State)
+            && !reads.contains(&path)
+        {
+            reads.push(path);
+        }
+    }
+    reads
+}
+
+enum Change<'a> {
+    State {
+        before: &'a Value,
+        writes: &'a [Path],
+    },
+    Tab(&'a str),
+}
+
+impl Change<'_> {
+    fn affects(&self, branch: &Branch, state: &Value) -> bool {
+        match self {
+            Self::Tab(id) => branch.tabs.contains_key(*id),
+            Self::State { .. } => self.changes_reads(&branch.reads, state),
+        }
+    }
+
+    fn changes_reads(&self, reads: &[Path], state: &Value) -> bool {
+        let Self::State { before, writes } = self else {
+            return false;
+        };
+        reads.iter().any(|read| {
+            writes.iter().any(|write| read.overlaps(write)) && read.read(before) != read.read(state)
+        })
+    }
+}
+
 struct Project<'a> {
-    logic: &'a Logic,
-    before: Option<&'a Value>,
-    cached: HashMap<String, Cached>,
-    tabs: HashMap<String, Tabs>,
+    definitions: &'a HashMap<String, Definition>,
+    state: &'a Value,
+    local_tabs: &'a HashMap<String, (String, String)>,
+    old: &'a Branch,
+    next: Branch,
+    change: Option<&'a Change<'a>>,
     remaining: usize,
-    copies: HashMap<String, CopyTarget>,
-    each_ids: HashMap<String, Vec<String>>,
 }
 
 impl Project<'_> {
+    fn build(
+        old: &mut Branch,
+        definitions: &HashMap<String, Definition>,
+        state: &Value,
+        local_tabs: &HashMap<String, (String, String)>,
+        node: &Value,
+        change: Option<&Change<'_>>,
+        remaining: usize,
+    ) -> (Branch, Option<Value>) {
+        let reads = std::mem::take(&mut old.reads);
+        let mut project = Project {
+            definitions,
+            state,
+            local_tabs,
+            old,
+            next: Branch {
+                reads,
+                ..Branch::default()
+            },
+            change,
+            remaining,
+        };
+        let item = Item::default();
+        let out = project
+            .bound(node, "", &item)
+            .map(|out| project.children(node, out, "", &item));
+        project.next.shown = out.is_some();
+        project.next.spent = remaining - project.remaining;
+        project.next.exhausted = project.remaining == 0;
+        (project.next, out)
+    }
+
     fn compute(&mut self, id: &str, raw_id: &str, def: &Definition, item: &Item) -> Arc<Computed> {
         let cached = self
-            .logic
+            .old
             .cached
             .get(id)
             .filter(|old| {
                 old.raw_id == raw_id
                     && old.item == *item
-                    && self.before.is_none_or(|before| {
-                        def.reads
-                            .iter()
-                            .all(|p| p.read(before) == p.read(&self.logic.state))
-                    })
+                    && self
+                        .change
+                        .is_none_or(|change| !change.changes_reads(&def.reads, self.state))
             })
             .cloned()
             .unwrap_or_else(|| Cached {
                 raw_id: raw_id.into(),
                 item: item.clone(),
                 result: Arc::new(def.compute(&Env {
-                    state: &self.logic.state,
+                    state: self.state,
                     item: item.value.as_deref().unwrap_or(&Value::Null),
                     index: item.index,
                 })),
             });
         let result = cached.result.clone();
-        self.cached.insert(id.into(), cached);
+        self.next.cached.insert(id.into(), cached);
         result
     }
 
@@ -407,7 +570,6 @@ impl Project<'_> {
         let raw_id = text(&node["id"]);
         let id = format!("{prefix}{raw_id}");
         let computed = self
-            .logic
             .definitions
             .get(raw_id)
             .map(|def| self.compute(&id, raw_id, def, item));
@@ -455,7 +617,7 @@ impl Project<'_> {
         if let Some(copy) = &item.copy
             && matches!(text(&node["type"]), "button" | "card")
         {
-            self.copies.insert(
+            self.next.copies.insert(
                 id.into(),
                 CopyTarget {
                     template: text(&node["id"]).into(),
@@ -488,19 +650,13 @@ impl Project<'_> {
             .filter_map(|child| Some((child, self.bound(child, prefix, item)?)))
             .collect();
         let path = self
-            .logic
             .definitions
             .get(text(&node["id"]))
             .and_then(|d| d.tab_path.clone());
         let selected = path
             .as_ref()
-            .and_then(|p| p.read(&self.logic.state).as_str())
-            .or_else(|| {
-                self.logic
-                    .local_tabs
-                    .get(id)
-                    .map(|(_, choice)| choice.as_str())
-            });
+            .and_then(|p| p.read(self.state).as_str())
+            .or_else(|| self.local_tabs.get(id).map(|(_, choice)| choice.as_str()));
         let pick = |candidate: &str| available.iter().find(|(child, _)| child["id"] == candidate);
         let open = selected
             .and_then(pick)
@@ -516,7 +672,7 @@ impl Project<'_> {
                 }
             })
             .collect();
-        self.tabs.insert(
+        self.next.tabs.insert(
             id.into(),
             Tabs {
                 choices,
@@ -532,14 +688,13 @@ impl Project<'_> {
 
     fn each(&mut self, node: &Value, id: &str, children: &[Value]) -> Vec<Value> {
         let Some((_, key)) = self
-            .logic
             .definitions
             .get(text(&node["id"]))
             .and_then(|d| d.list.as_ref())
         else {
             return Vec::new();
         };
-        let Some(result) = self.cached.get(id).map(|c| c.result.clone()) else {
+        let Some(result) = self.next.cached.get(id).map(|c| c.result.clone()) else {
             return Vec::new();
         };
         let mut seen = HashSet::new();
@@ -550,7 +705,7 @@ impl Project<'_> {
                 .get("items")
                 .and_then(|v| v.get("$lit"))
                 .is_some_and(Value::is_array);
-        for (index, item) in ordered_items(node, &result.list, &self.logic.state) {
+        for (index, item) in ordered_items(node, &result.list, self.state) {
             if self.remaining == 0 {
                 break;
             }
@@ -573,7 +728,7 @@ impl Project<'_> {
             expanded.extend(self.nodes(children, &prefix, &item));
         }
         if reorderable {
-            self.each_ids.insert(id.into(), ids);
+            self.next.each_ids.insert(id.into(), ids);
         }
         expanded
     }

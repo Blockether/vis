@@ -1,6 +1,4 @@
 //! Gateway-owned live views, Ask forms, and shell-independent layout.
-#[path = "live_views/expr.rs"]
-mod expr;
 #[path = "live_views/form.rs"]
 pub mod form;
 #[path = "live_views/layout.rs"]
@@ -168,10 +166,10 @@ impl Pane {
         if let Some(logic) = &mut self.logic {
             logic.source = view;
             logic.compile();
-            self.view = logic.project(None);
+            self.view = logic.project();
         } else if logic::Logic::needed(&view) {
             let mut logic = logic::Logic::new(view);
-            self.view = logic.project(None);
+            self.view = logic.project();
             self.logic = Some(logic);
         } else {
             self.view = view;
@@ -184,8 +182,12 @@ impl Pane {
         {
             return false;
         }
-        if let Some(view) = self.logic.as_mut().and_then(|logic| logic.press(id)) {
-            self.view = view;
+        if self
+            .logic
+            .as_mut()
+            .and_then(|logic| logic.press(&mut self.view, id))
+            .is_some()
+        {
             self.retarget_scenes(now);
         }
         true
@@ -251,14 +253,14 @@ impl Pane {
     }
 
     pub(crate) fn switch_tab(&mut self, id: &str, child: &str, now: i64) -> bool {
-        let Some(view) = self
+        if self
             .logic
             .as_mut()
-            .and_then(|logic| logic.choose(id, child))
-        else {
+            .and_then(|logic| logic.choose(&mut self.view, id, child))
+            .is_none()
+        {
             return false;
-        };
-        self.view = view;
+        }
         self.retarget_scenes(now);
         true
     }

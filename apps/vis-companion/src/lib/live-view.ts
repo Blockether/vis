@@ -244,11 +244,13 @@ export interface LiveColumn {
   id: string;
   label: string;
   align: LiveAlign;
+  readonly is_numeric?: boolean;
 }
 
 export interface LiveRow {
   id: string;
   cells: string[];
+  readonly numbers?: readonly (number | null)[];
   tone: LiveTone;
   /** The id of the GROUP this row hangs under; an id nobody declared is a group of its own. */
   parent?: string;
@@ -1031,7 +1033,10 @@ function chartCategories(value: unknown): string[] | undefined {
 function columnFromWire(raw: Record<string, unknown>): LiveColumn | null {
   const id = text(raw.id);
   if (id === '') return null;
-  return { id, label: text(raw.label) || id, align: align(raw.align) };
+  return {
+    id, label: text(raw.label) || id, align: align(raw.align),
+    ...(typeof raw.is_numeric === 'boolean' ? { is_numeric: raw.is_numeric } : {}),
+  };
 }
 
 function rowFromWire(raw: Record<string, unknown>): LiveRow | null {
@@ -1040,6 +1045,7 @@ function rowFromWire(raw: Record<string, unknown>): LiveRow | null {
   return {
     id,
     cells: Array.isArray(raw.cells) ? raw.cells.map((cell) => text(cell)) : [],
+    ...(Array.isArray(raw.numbers) ? { numbers: raw.numbers.map((value) => optionalNumber(value) ?? null) } : {}),
     tone: tone(raw.tone),
     parent: optionalText(raw.parent),
   };
@@ -2109,15 +2115,18 @@ function applySet(node: LiveLeafNode, op: Record<string, unknown>): LiveNode {
         categories: 'categories' in op ? chartCategories(op.categories) : node.categories,
         series: 'series' in op ? keyed(op.series, chartSeriesFromWire) : node.series,
       };
-    case 'table':
+    case 'table': {
+      const rows = 'rows' in op ? keyed(op.rows, rowFromWire) : node.rows;
       return {
         ...node,
         label: 'label' in op ? optionalText(op.label) : node.label,
-        selected_ids:
-          'selected_ids' in op && node.is_selectable
-            ? selectedIds(op.selected_ids, node.rows)
-            : node.selected_ids,
+        columns: 'columns' in op ? keyed(op.columns, columnFromWire) : node.columns,
+        rows,
+        selected_ids: 'selected_ids' in op && node.is_selectable
+          ? selectedIds(op.selected_ids, rows)
+          : rows === node.rows ? node.selected_ids : selectedIds(node.selected_ids, rows),
       };
+    }
     case 'link':
       return {
         ...node,
@@ -2927,11 +2936,6 @@ export function livePercent(value: number): number {
   return Math.round(100 * value);
 }
 
-function numericColumn(values: string[]): boolean {
-  const given = values.filter((value) => value.trim() !== '');
-  return given.length > 0 && given.every((value) => Number.isFinite(Number(value)));
-}
-
 /** Sort at paint time without moving rows in the owner record. */
 export function orderedRows(node: Pick<LiveTableNode, 'rows' | 'columns' | 'order'>): LiveRow[] {
   if (node.order === 'newest-first') return node.rows.slice().reverse();
@@ -2939,10 +2943,10 @@ export function orderedRows(node: Pick<LiveTableNode, 'rows' | 'columns' | 'orde
   const { by, dir } = node.order;
   const at = node.columns.findIndex((column) => column.id === by);
   if (at < 0) return node.rows;
-  const cells = node.rows.map((row) => row.cells[at] ?? '');
-  const numeric = numericColumn(cells);
-  return node.rows.map((row, i) => {
-    const cell = cells[i];
-    return { row, value: cell.trim() === '' ? null : numeric ? Number(cell) : cell };
+  const numeric = node.columns[at].is_numeric;
+  return node.rows.map((row) => {
+    if (numeric) return { row, value: row.numbers?.[at] ?? null };
+    const cell = row.cells[at];
+    return { row, value: cell?.trim() ? cell : null };
   }).sort((a, b) => compareSortKeys(a.value, b.value, dir === 'desc')).map(({ row }) => row);
 }

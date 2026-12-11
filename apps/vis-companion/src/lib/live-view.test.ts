@@ -5,6 +5,7 @@ import legacyCanvas from '../../../../contract/fixtures/legacy-canvas-record.jso
 import canonical from '../../../../contract/fixtures/view.json';
 import primitives from '../../../../contract/fixtures/live-primitives.json';
 import liveChecks from '../../../../contract/fixtures/live-view-checks.json';
+import tableOrder from '../../../../contract/fixtures/table-order.json';
 import viewSchema from '../../../../contract/schema/view.json';
 import {
   appSummary,
@@ -730,6 +731,46 @@ describe('what a table and a progress state', () => {
         order: { by: 'findings', dir: 'asc' },
       }).map((row) => row.id),
     ).toEqual(['b', 'c', 'a']);
+  });
+
+  it.each(tableOrder.cases)('replays table order: $name', ({ table: wire, expected, ...step }) => {
+    const model = liveViewFromWire({ id: 'ranked', title: 'Ranked', nodes: [wire] })!;
+    const table = nodeOfType(model, wire.id, 'table');
+    const order = step.local ? { by: step.local.by, dir: step.local.dir === 'desc' ? 'desc' : 'asc' } as const : table.order;
+    expect(orderedRows({ ...table, order }).map((row) => row.id)).toEqual(expected);
+  });
+
+  it('sorts from numeric keys on the wire and never parses cells', () => {
+    const model = liveViewFromWire({ id: 'ranked', title: 'Ranked', nodes: [{
+      id: 'scores', type: 'table', columns: [{ id: 'score', is_numeric: true }],
+      rows: [{ id: 'ten', cells: ['10'], numbers: [10] }, { id: 'two', cells: ['0x2'], numbers: [2] },
+        { id: 'missing', cells: ['1'], numbers: [null] }], order: { by: 'score' },
+    }] })!;
+    const scores = nodeOfType(model, 'scores', 'table');
+    expect(orderedRows(scores).map((row) => row.id)).toEqual(['two', 'ten', 'missing']);
+    expect(orderedRows({ ...scores, columns: [{ ...scores.columns[0], is_numeric: false }] })
+      .map((row) => row.id)).toEqual(['two', 'missing', 'ten']);
+  });
+
+  it('takes normalized columns and rows from the table set after authored ops', () => {
+    const columns = [{ id: 'score' }];
+    const rows = [{ id: 'ten', cells: ['10'] }, { id: 'two', cells: ['2'] }];
+    const model = liveViewFromWire({ id: 'ranked', title: 'Ranked', nodes: [{
+      id: 'scores', type: 'table', columns, rows: [...rows, { id: 'word', cells: ['none'] }],
+      is_selectable: true, selected_ids: ['two'], order: { by: 'score' },
+    }] })!;
+    const numeric = applyLivePatch(model, { patch: { seq: 1, ops: [
+      { op: 'remove', node_id: 'scores', item_ids: ['word'] },
+      { op: 'set', node_id: 'scores', columns: [{ id: 'score', is_numeric: true }],
+        rows: [{ ...rows[0], numbers: [10] }, { ...rows[1], numbers: [2] }] },
+    ] } });
+    const scores = nodeOfType(numeric, 'scores', 'table');
+    expect(orderedRows(scores).map((row) => row.id)).toEqual(['two', 'ten']);
+    expect(scores.selected_ids).toEqual(['two']);
+    const text = applyLivePatch(numeric, { patch: { seq: 2, ops: [
+      { op: 'set', node_id: 'scores', columns, rows },
+    ] } });
+    expect(orderedRows(nodeOfType(text, 'scores', 'table')).map((row) => row.id)).toEqual(['ten', 'two']);
   });
 
   it('compares table text by UTF-16 units and keeps absent cells last in descending order', () => {

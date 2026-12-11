@@ -11,7 +11,7 @@ import { isViewTone } from './view-detail';
 type State = ExprEnv['state'];
 type IndexedItem = { item: unknown; index: number };
 type Item = IndexedItem & { prefix: string; copy: ViewCopy };
-type Eval = (env: ExprEnv, prefix: string) => unknown;
+type Eval = ((env: ExprEnv, prefix: string) => unknown) & Pick<Expr, 'reads'>;
 type Tabs = { selected?: string; choices: { id: string; label: string; hint?: string }[]; path?: StatePath };
 type Entry = {
   node: LiveNode; templateId: string; actions?: LocalAction[]; item?: Item; tabs?: Tabs;
@@ -49,7 +49,7 @@ function memoExpr(expr: Expr): Eval {
   type Held = { env: ExprEnv; result: unknown };
   const copies = new Map<string, Held>();
   let shared: Held | undefined;
-  return (env, prefix) => {
+  return Object.assign((env: ExprEnv, prefix: string) => {
     const held = expr.usesItem ? copies.get(prefix) : shared;
     const sameItem = !expr.usesItem || (held?.env.item === env.item && held?.env.index === env.index);
     if (held && sameItem && (held.env.state === env.state || expr.reads.every((path) =>
@@ -64,7 +64,7 @@ function memoExpr(expr: Expr): Eval {
       copies.set(prefix, next);
     } else shared = next;
     return next.result;
-  };
+  }, { reads: expr.reads });
 }
 
 const expressions = new WeakMap<object, [Expr?, Expr?]>();
@@ -116,20 +116,21 @@ function compileNode(node: LiveNode, hasItem: boolean) {
     items: node.type === 'each' && !hasItem ? memo(node.items) : undefined,
     key: node.type === 'each' ? liveLogicPath(node.key) : undefined,
     eachOrder: node.type === 'each' ? compileEachOrder(node.sort) : undefined,
+    sortPath: node.type === 'each' ? liveLogicPath(jsonObject(node.sort)?.state) : undefined,
     tabPath: node.type === 'tabs' ? liveLogicPath(node.state) : undefined,
   };
 }
 
 const compiledNodes = new WeakMap<LiveNode, [ReturnType<typeof compileNode>?, ReturnType<typeof compileNode>?]>();
 
-function compiled(node: LiveNode, item?: Item) {
+function compiled(node: LiveNode, hasItem: boolean) {
   const slots = compiledNodes.get(node) ?? [];
   compiledNodes.set(node, slots);
-  return slots[Number(item !== undefined)] ??= compileNode(node, item !== undefined);
+  return slots[Number(hasItem)] ??= compileNode(node, hasItem);
 }
 
 function bindNode(node: LiveNode, env: ExprEnv, item?: Item): LiveNode | null {
-  const { when, bindings } = compiled(node, item);
+  const { when, bindings } = compiled(node, item !== undefined);
   const prefix = item?.prefix ?? '';
   if (node.when !== undefined && !truthy(when?.(env, prefix))) return null;
   let painted = item ? { ...node, id: prefix + node.id } : node;
@@ -144,75 +145,182 @@ function bindNode(node: LiveNode, env: ExprEnv, item?: Item): LiveNode | null {
   return painted;
 }
 
+type Snapshot = { state: State; tabs: ReadonlyMap<string, string> };
+type Reads = { paths: StatePath[]; localTabs: boolean };
+
+function mergeReads(parts: readonly Reads[], own: readonly StatePath[] = [], localTabs = false): Reads {
+  const paths = new Map(own.map((path) => [JSON.stringify(path), path]));
+  for (const part of parts) {
+    localTabs ||= part.localTabs;
+    for (const path of part.paths) paths.set(JSON.stringify(path), path);
+  }
+  return { paths: [...paths.values()], localTabs };
+}
+
+const MAX_COPIES = 5000;
+type Branch = {
+  source: LiveNode;
+  item?: Item;
+  entry?: Entry;
+  node?: LiveNode;
+  children: readonly Branch[];
+  copies: number;
+  limit: number;
+  rows?: ReadonlyMap<string, readonly Branch[]>;
+};
+
+function sameList<T>(left: readonly T[], right: readonly T[]) {
+  return left.length === right.length && left.every((value, i) => value === right[i]);
+}
+
+function sameReads(reads: Reads, before: Snapshot, after: Snapshot) {
+  return (!reads.localTabs || before.tabs === after.tabs) &&
+    // Writes copy the ancestors they touch. Compare reads, not the whole state:
+    // this finds changes from either direction of path overlap, but skips siblings.
+    (before.state === after.state || reads.paths.every((path) => readPath(before.state, path) === readPath(after.state, path)));
+}
+
+const subtreeReads = new WeakMap<LiveNode, [Reads?, Reads?]>();
+function readsFor(node: LiveNode, hasItem: boolean): Reads {
+  const slots = subtreeReads.get(node) ?? [];
+  subtreeReads.set(node, slots);
+  const slot = Number(hasItem);
+  if (slots[slot]) return slots[slot];
+  const logic = compiled(node, hasItem);
+  const paths = [...logic.when?.reads ?? [], ...logic.items?.reads ?? [], ...logic.bindings.flatMap(({ evalField }) => evalField.reads)];
+  if (logic.sortPath) paths.push(logic.sortPath);
+  if (logic.tabPath?.length) paths.push(logic.tabPath);
+  return slots[slot] = mergeReads(nestedLiveNodes(node).map((child) => readsFor(child, hasItem || node.type === 'each')),
+    paths, node.type === 'tabs' && !logic.tabPath?.length);
+}
+
+function paintedNodes(branches: readonly Branch[]): LiveNode[] {
+  return branches.flatMap(({ node }) => node ? [node] : []);
+}
+
+function addEntries(branches: readonly Branch[], entries: LiveProjection['entries'], byNode?: WeakMap<LiveNode, Entry>) {
+  for (const { entry, children } of branches) {
+    if (entry) {
+      entries.set(entry.node.id, entry);
+      byNode?.set(entry.node, entry);
+    }
+    addEntries(children, entries, byNode);
+  }
+}
+
+function createProjector(nodes: readonly LiveNode[], settled: boolean, byNode?: WeakMap<LiveNode, Entry>) {
+  const reads = mergeReads(nodes.map((node) => readsFor(node, false)));
+  let held: { snapshot: Snapshot; branches: readonly Branch[]; projection: LiveProjection } | undefined;
+  return (snapshot: Snapshot): LiveProjection => {
+    const before = held;
+    if (before && sameReads(reads, before.snapshot, snapshot)) return before.projection;
+    const { state, tabs } = snapshot;
+    let remaining = MAX_COPIES;
+
+    const walk = (list: readonly LiveNode[], old: readonly Branch[], item?: Item): readonly Branch[] => {
+      const next = list.map((source, i) => visit(source, old[i], item));
+      return sameList(next, old) ? old : next;
+    };
+    const visit = (source: LiveNode, old: Branch | undefined, item?: Item, bound?: LiveNode): Branch => {
+      const limit = remaining;
+      // A clipped branch can be reused only at the same remaining budget.
+      if (before && old?.source === source && old.item?.item === item?.item && old.item?.index === item?.index &&
+        (old.limit === limit || (old.copies < old.limit && old.copies < limit)) &&
+        sameReads(readsFor(source, item !== undefined), before.snapshot, snapshot)) {
+        remaining -= old.copies;
+        return old;
+      }
+      const finish = (branch: Pick<Branch, 'entry' | 'node' | 'rows' | 'children'>): Branch =>
+        ({ source, item, limit, copies: limit - remaining, ...branch });
+      if (item && remaining === 0) return finish({ children: [] });
+      if (item) remaining--;
+      const env: ExprEnv = { ...item, state };
+      const node = bound ?? bindNode(source, env, item);
+      if (!node) return finish({ children: [] });
+      const logic = compiled(source, item !== undefined);
+      const entry: Entry = { node, templateId: source.id, item, actions: logic.actions };
+      if (node.type === 'dialog' && (!node.is_open || settled)) return finish({ entry, children: [] });
+      const original = nestedLiveNodes(source);
+      if (!('children' in node) || !original.length) return finish({ entry, node, children: [] });
+      const prior = old?.source === source ? old : undefined;
+      let children: readonly Branch[];
+      let rows: Map<string, readonly Branch[]> | undefined;
+      if (node.type === 'tabs') {
+        const available = original.flatMap((child) => {
+          const tab = bindNode(child, env, item);
+          return tab ? [{ child, tab }] : [];
+        });
+        const path = logic.tabPath?.length ? logic.tabPath : undefined;
+        const desired = path ? readPath(state, path) : tabs.get(node.id);
+        const active = available.find(({ child }) => child.id === desired)
+          ?? available.find(({ child }) => child.id === node.default) ?? available[0];
+        entry.tabs = {
+          path, selected: active?.child.id,
+          choices: available.map(({ child, tab }) => ({ id: child.id, label: tab.label ?? child.id, hint: tab.hint })),
+        };
+        children = active ? [visit(active.child, prior?.children[0], item, active.tab)] : [];
+      } else if (node.type === 'each') {
+        const items = logic.items?.(env, '');
+        const key = logic.key;
+        rows = new Map();
+        if (Array.isArray(items) && key) {
+          for (const one of logic.eachOrder?.(items, state) ?? []) {
+            if (remaining === 0) break;
+            const id = exprText(readPath(one.item, key));
+            if (!id || rows.has(id)) continue;
+            const copy = { each_id: node.id, key: id };
+            rows.set(id, walk(original, prior?.rows?.get(id) ?? [], { ...one, prefix: `${node.id}/${id}/`, copy }));
+          }
+        }
+        if (node.is_reorderable && Array.isArray(jsonObject(node.items)?.$lit)) {
+          entry.each = [...rows].map(([id, row]) => ({ id, children: paintedNodes(row) }));
+        }
+        children = [...rows.values()].flat();
+      } else {
+        children = walk(original, prior?.children ?? [], item);
+      }
+      const painted = paintedNodes(children);
+      entry.node = !entry.tabs && !entry.each && node.children && sameList(node.children, painted)
+        ? node : { ...node, children: painted };
+      return finish({ entry, node: entry.node, children, rows });
+    };
+    const branches = walk(nodes, before?.branches ?? []);
+    if (before && branches === before.branches) return before.projection;
+    const entries = new Map<string, Entry>();
+    addEntries(branches, entries, byNode);
+    const projection = { nodes: paintedNodes(branches), entries };
+    held = { snapshot, branches, projection };
+    return projection;
+  };
+}
+
 export function projectLiveNodes(
   nodes: readonly LiveNode[], state: State, localTabs: ReadonlyMap<string, string>, settled = false,
 ): LiveProjection {
-  const entries = new Map<string, Entry>();
-  let copies = 0;
-  const walk = (list: readonly LiveNode[], item?: Item) => list.flatMap((source): LiveNode[] => {
-    if (item && ++copies > 5000) return [];
-    const env = { ...item, state };
-    const painted = bindNode(source, env, item);
-    return painted ? visit(source, painted, env, item) : [];
-  });
-  const visit = (source: LiveNode, node: LiveNode, env: ExprEnv, item?: Item): LiveNode[] => {
-    const logic = compiled(source, item);
-    const entry: Entry = { node, templateId: source.id, item, actions: logic.actions };
-    entries.set(node.id, entry);
-    if (node.type === 'dialog' && (!node.is_open || settled)) return [];
-    const original = nestedLiveNodes(source);
-    if (!('children' in node) || !original.length) return [node];
-    let children: LiveNode[];
-    if (node.type === 'tabs') {
-      const available = original.flatMap((child) => {
-        const tab = bindNode(child, env, item);
-        return tab ? [{ child, tab }] : [];
-      });
-      const path = logic.tabPath?.length ? logic.tabPath : undefined;
-      const desired = path ? readPath(state, path) : localTabs.get(node.id);
-      const active = available.find(({ child }) => child.id === desired)
-        ?? available.find(({ child }) => child.id === node.default) ?? available[0];
-      entry.tabs = {
-        path, selected: active?.child.id,
-        choices: available.map(({ child, tab }) => ({ id: child.id, label: tab.label ?? child.id, hint: tab.hint })),
-      };
-      if (item && active) copies++;
-      children = active && copies <= 5000 ? visit(active.child, active.tab, env, item) : [];
-    } else if (node.type === 'each') {
-      const items = logic.items?.(env, '');
-      const key = logic.key;
-      const seen = new Set<string>();
-      const rows = Array.isArray(items) && key ? (logic.eachOrder?.(items, state) ?? []).flatMap((one) => {
-        const id = exprText(readPath(one.item, key));
-        if (!id || seen.has(id) || copies >= 5000) return [];
-        seen.add(id);
-        const copy = { each_id: node.id, key: id };
-        return [{ id, children: walk(original, { ...one, prefix: `${node.id}/${id}/`, copy }) }];
-      }) : [];
-      if (node.is_reorderable && Array.isArray(jsonObject(node.items)?.$lit)) entry.each = rows;
-      children = rows.flatMap((row) => row.children);
-    } else {
-      children = walk(original, item);
-    }
-    entry.node = node.children?.length === children.length && children.every((child, i) => child === node.children?.[i])
-      ? node : { ...node, children };
-    return [entry.node];
-  };
-  return { nodes: walk(nodes), entries };
+  return createProjector(nodes, settled)({ state, tabs: localTabs });
 }
-
-type Snapshot = { state: State; tabs: ReadonlyMap<string, string> };
 
 /** Keeps local writes synchronous, including the writes before an owner event. */
 export class LiveState {
   private current: Snapshot;
   private listeners = new Set<() => void>();
+  private entriesByNode = new WeakMap<LiveNode, Entry>();
+  private projectors = new WeakMap<readonly LiveNode[], [ReturnType<typeof createProjector>?, ReturnType<typeof createProjector>?]>();
 
   constructor(state: State) {
     this.current = { state, tabs: new Map() };
   }
 
   get = () => this.current;
+
+  entryFor = (node: LiveNode) => this.entriesByNode.get(node);
+
+  project(nodes: readonly LiveNode[], settled = false): LiveProjection {
+    const slots = this.projectors.get(nodes) ?? [];
+    this.projectors.set(nodes, slots);
+    const project = slots[Number(settled)] ??= createProjector(nodes, settled, this.entriesByNode);
+    return project(this.current);
+  }
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);

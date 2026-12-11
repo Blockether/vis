@@ -6,7 +6,8 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
-use super::{expr, schema};
+use super::schema;
+use vis_expr::utf16_cmp;
 
 pub fn items(value: &Value) -> &[Value] {
     value.as_array().map(Vec::as_slice).unwrap_or_default()
@@ -491,7 +492,7 @@ impl<'a> SortKey<'a> {
             (Self::Missing, _) => return Ordering::Greater,
             (_, Self::Missing) => return Ordering::Less,
             (Self::Number(a), Self::Number(b)) => a.partial_cmp(&b).unwrap_or(Ordering::Equal),
-            (Self::Text(a), Self::Text(b)) => expr::utf16_cmp(a, b),
+            (Self::Text(a), Self::Text(b)) => utf16_cmp(a, b),
             _ => Ordering::Equal,
         };
         if descending { order.reverse() } else { order }
@@ -531,51 +532,16 @@ fn trim_cell(cell: &str) -> &str {
     cell.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
 }
 
-fn sort_number(cell: &str) -> Option<f64> {
-    let mut chars = cell.chars();
-    let radix = match (chars.next(), chars.next()) {
-        (Some('0'), Some('x' | 'X')) => 16,
-        (Some('0'), Some('o' | 'O')) => 8,
-        (Some('0'), Some('b' | 'B')) => 2,
-        _ => return cell.parse::<f64>().ok().filter(|n| n.is_finite()),
-    };
-    radix_number(chars.as_str(), radix)
-}
-
-/// Round the integer once, with ties to even, like JavaScript's Number().
-fn radix_number(digits: &str, radix: u32) -> Option<f64> {
-    if digits.is_empty() {
-        return None;
+fn table_key(row: &Value, index: usize, numeric: bool) -> SortKey<'_> {
+    if numeric {
+        return SortKey::typed(&row["numbers"][index], true);
     }
-    let mut prefix = 0_u64;
-    let mut width = 0;
-    let mut sticky = false;
-    for digit in digits.chars() {
-        let digit = digit.to_digit(radix)?;
-        for shift in (0..radix.trailing_zeros()).rev() {
-            let bit = (digit >> shift) & 1;
-            if width == 0 && bit == 0 {
-                continue;
-            }
-            width += 1;
-            if width <= f64::MANTISSA_DIGITS + 1 {
-                prefix = (prefix << 1) | u64::from(bit);
-            } else {
-                sticky |= bit != 0;
-            }
-            if width > f64::MAX_EXP as u32 {
-                return None;
-            }
-        }
+    let cell = table_cell(row, index);
+    if trim_cell(cell).is_empty() {
+        SortKey::Missing
+    } else {
+        SortKey::Text(cell)
     }
-    if width <= f64::MANTISSA_DIGITS {
-        return Some(prefix as f64);
-    }
-    let significand = prefix >> 1;
-    let round_up = prefix & 1 != 0 && (sticky || significand & 1 != 0);
-    let exponent = (width - f64::MANTISSA_DIGITS) as i32;
-    let number = (significand + u64::from(round_up)) as f64 * 2_f64.powi(exponent);
-    number.is_finite().then_some(number)
 }
 
 pub(super) fn ordered_rows<'a>(node: &'a Value, local: Option<&TableSort>) -> Vec<&'a Value> {
@@ -590,24 +556,10 @@ pub(super) fn ordered_rows<'a>(node: &'a Value, local: Option<&TableSort>) -> Ve
             rows.iter().collect()
         };
     };
-    let cells = rows.iter().map(|row| table_cell(row, at));
-    let numeric = cells
-        .clone()
-        .map(trim_cell)
-        .filter(|cell| !cell.is_empty())
-        .all(|cell| sort_number(cell).is_some());
+    let numeric = flag(&columns[at]["is_numeric"]);
     let mut keyed: Vec<_> = rows
         .iter()
-        .zip(cells.map(|cell| {
-            let trimmed = trim_cell(cell);
-            if trimmed.is_empty() {
-                SortKey::Missing
-            } else if numeric {
-                sort_number(trimmed).map_or(SortKey::Missing, SortKey::Number)
-            } else {
-                SortKey::Text(cell)
-            }
-        }))
+        .map(|row| (row, table_key(row, at, numeric)))
         .collect();
     keyed.sort_by(|(_, a), (_, b)| SortKey::compare(*a, *b, order.descending));
     keyed.into_iter().map(|(row, _)| row).collect()
