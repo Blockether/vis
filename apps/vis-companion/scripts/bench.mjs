@@ -30,7 +30,7 @@ const LIVE = 'ea83d1a8-3014-4957-aad7-835a74b48170';
 const MACHINE = '09bb6493-ec5c-4a81-ac16-fba7aad27ec5';
 const EPOCH = 'bench-epoch';
 const TITLE = 'Companion benchmark session';
-const TURNS = 2_000;
+const TURNS = Number(process.env.BENCH_TURNS ?? 2_000);
 const DELTAS = 500;
 const DELTA_MS = 10;
 const IDLE_MS = 10_000;
@@ -323,6 +323,87 @@ async function snapshotHeap(cdp, path) {
   console.error(`Wrote ${path}`);
 }
 
+/** The stored turns the transcript has mounted now. */
+function mountedRows(transcript) {
+  return transcript.locator('[data-turn-id]').count();
+}
+
+/**
+ * Scroll from the top of the transcript to its end, a screen per two frames, as a
+ * reader who reads the whole session. Reports the work, the long tasks, and the most
+ * turns mounted at once: a transcript that keeps all it has shown grows with the session.
+ */
+async function scrollThrough(page, cdp, transcript) {
+  // A wheel, not a script write: the transcript tells the reader's scroll from its own.
+  const box = await transcript.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  const before = await metrics(cdp);
+  const start = await page.evaluate(() => performance.now());
+  let most = 0;
+  let steps = 0;
+  for (let stuck = 0; stuck < 10 && steps < 10_000; steps++) {
+    await page.mouse.wheel(0, box.height * 0.9);
+    const now = await transcript.evaluate(async (scroller) => {
+      const frame = () => new Promise((done) => requestAnimationFrame(done));
+      await frame();
+      await frame();
+      return { rows: scroller.querySelectorAll('[data-turn-id]').length,
+        rest: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop };
+    });
+    most = Math.max(most, now.rows);
+    if (now.rest < 4) stuck++;
+    else stuck = 0;
+  }
+  const swept = await page.evaluate((from) => {
+    const tasks = window.bench.longTasks().filter(({ startTime }) => startTime >= from);
+    return { elapsed_ms: performance.now() - from, long_tasks: tasks.length,
+      long_task_ms: tasks.reduce((sum, task) => sum + task.duration, 0) };
+  }, start);
+  return { ...swept, steps, mounted_rows_max: most, ...workMetrics(before, await metrics(cdp)) };
+}
+
+/**
+ * Scroll up from the end, half a screen per wheel, as a reader who goes back in a long
+ * session. The turn on the middle line must move by the wheel's distance and no more:
+ * a chunk that mounts above it at a height other than its placeholder must not move it.
+ */
+async function scrollUpDrift(page, transcript, steps = 200) {
+  const box = await transcript.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  const distance = Math.round(box.height / 2);
+  const drifts = [];
+  for (let step = 0; step < steps; step++) {
+    const before = await transcript.evaluate((scroller) => {
+      const middle = scroller.getBoundingClientRect().top + scroller.clientHeight / 2;
+      const rows = [...scroller.querySelectorAll('[data-turn-id]')];
+      const row = rows.find((candidate) => candidate.getBoundingClientRect().bottom > middle);
+      window.benchDriftRow = row ?? null;
+      return { top: row?.getBoundingClientRect().top ?? null, scrollTop: scroller.scrollTop };
+    });
+    if (before.scrollTop < distance) break;
+    await page.mouse.wheel(0, -distance);
+    const after = await transcript.evaluate(async (scroller) => {
+      const frame = () => new Promise((done) => requestAnimationFrame(done));
+      // Wait for the wheel and every correction it sets off to come to rest.
+      let last = -1;
+      for (let still = 0, frames = 0; still < 3 && frames < 120; frames++) {
+        await frame();
+        if (Math.abs(scroller.scrollTop - last) < 0.5) still++;
+        else still = 0;
+        last = scroller.scrollTop;
+      }
+      const row = window.benchDriftRow;
+      return row?.isConnected ? row.getBoundingClientRect().top : null;
+    });
+    if (before.top !== null && after !== null) drifts.push(Math.abs(after - before.top - distance));
+  }
+  return {
+    steps: drifts.length,
+    max_drift_px: Math.max(0, ...drifts),
+    drifted_steps: drifts.filter((drift) => drift > 2).length,
+  };
+}
+
 async function returnToTail(transcript) {
   await transcript.evaluate((element) => { element.scrollTop = element.scrollHeight; });
   await transcript.page().waitForFunction(() => {
@@ -507,9 +588,13 @@ async function measure(browser, gateway, origin, files, { startupOnly, historyId
     assert(Number.isFinite(ready.session_tail_ready_ms), 'Could not time the tail mount');
     assert(Number.isFinite(ready.history_jump_ready_ms), 'Could not time the oldest turn mount');
     if (process.env.BENCH_DEBUG) console.error('Mounted oldest turn');
+    const jump_rows = await mountedRows(transcript);
+    // From the oldest turn, read the whole session down to its end.
+    const scroll_through = checkHistoryParity || captureDOM ? undefined : await scrollThrough(page, cdp, transcript);
     await returnToTail(transcript);
-    const history_rows = await transcript.locator('[data-turn-id]').count();
-    assert.equal(history_rows, TURNS, 'The full history must be rendered before replay');
+    const history_rows = await mountedRows(transcript);
+    // A transcript may keep fewer turns than the session has, never none.
+    assert(history_rows > 0 && history_rows <= TURNS, `Mounted ${history_rows} of ${TURNS} turns`);
     // Let history layout and paint settle outside the timed interval.
     await sleep(1_000);
     if (scrollProbe) {
@@ -543,12 +628,15 @@ async function measure(browser, gateway, origin, files, { startupOnly, historyId
       return { history_rows, scroll_frames, scroll: { ...workMetrics(before, after), ...(scrollReport ? { commits } : {}) }, ...ready };
     }
     const history_heap = await heap(cdp, page);
+    const scroll_up = scroll_through ? await scrollUpDrift(page, transcript) : undefined;
+    if (scroll_up) await returnToTail(transcript);
+    const history = { jump_rows, history_rows, ...(scroll_through && { scroll_through, scroll_up }) };
     // Snapshot pauses can run into the session's stream deadline. Stop before replay.
     if (snapshotPrefix) {
       await snapshotHeap(cdp, `${snapshotPrefix}-history.heapsnapshot`);
       assert.deepEqual(errors, [], 'Uncaught browser errors');
       assert.deepEqual([...gateway.unknown], [], 'Unmocked gateway routes');
-      return { idle_heap, history_heap, history_rows, fiber_census: await censusHistoryFibers(transcript) };
+      return { idle_heap, history_heap, ...history, fiber_census: await censusHistoryFibers(transcript) };
     }
 
     if (captureDOM) {
@@ -564,7 +652,7 @@ async function measure(browser, gateway, origin, files, { startupOnly, historyId
       assert.deepEqual([...gateway.unknown], [], 'Unmocked gateway routes');
       return { history_rows, first_press };
     }
-    const history = checkHistoryParity ? await checkHistory(page, cdp, transcript, gateway.turns) : null;
+    const parity = checkHistoryParity ? await checkHistory(page, cdp, transcript, gateway.turns) : null;
 
     let historyIdle = {};
     if (historyIdleMs > 0) {
@@ -588,7 +676,7 @@ async function measure(browser, gateway, origin, files, { startupOnly, historyId
       await cdp.send('Profiler.setSamplingInterval', { interval: 200 });
       await cdp.send('Profiler.start');
     }
-    if (history) await watchHistoryAnchor(transcript);
+    if (parity) await watchHistoryAnchor(transcript);
     const before = await metrics(cdp);
     const started = await page.evaluate(() => performance.now());
     await gateway.replay();
@@ -620,13 +708,13 @@ async function measure(browser, gateway, origin, files, { startupOnly, historyId
       printHotspots(profile);
     }
     const stream_heap = await heap(cdp, page);
-    if (history) Object.assign(history, await watchHistoryAnchor(transcript, 'stop'));
+    if (parity) Object.assign(parity, await watchHistoryAnchor(transcript, 'stop'));
     assert.deepEqual(errors, [], 'Uncaught browser errors');
     assert.deepEqual([...gateway.unknown], [], 'Unmocked gateway routes');
     return {
       ...timing, initial_js, idle_heap, history_heap, ...historyIdle,
-      ...ready,
-      ...(history && { history_parity: history }),
+      ...ready, ...history,
+      ...(parity && { history_parity: parity }),
       stream: { ...perf, history_rows, deltas: rendered.length,
         ...workMetrics(before, after), heap: stream_heap },
     };
