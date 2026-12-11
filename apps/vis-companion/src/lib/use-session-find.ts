@@ -21,10 +21,11 @@ function findLive(turn: RunningTurn | null, query: string): TranscriptSearchHit[
     hits.push({ turn_id: turnId, turn_position: turn.position ?? 0, side, part,
       snippet: text, offsets: [{ start, end: start + needle.length }] });
   };
-  // The gateway already searches committed steps and the request. The partial
-  // step and streamed blocks exist only in this pane until they are committed.
+  // The gateway already searches committed steps and the request. A step still
+  // streaming, a partial one and streamed blocks exist only in this pane until then.
+  // A stored step has an id; a streamed one is committed when it settles.
   for (const step of turn.iterations ?? []) {
-    if (!step.partial) continue;
+    if (!step.partial && (step.id || step.settled)) continue;
     add('thinking', step.thinking, step.id);
     add('reply', step.assistant_prose, step.id);
     add('reply', step.code, step.id);

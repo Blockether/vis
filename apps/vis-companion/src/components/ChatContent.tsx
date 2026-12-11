@@ -5307,6 +5307,7 @@ export const AssistantMessage = memo(function AssistantMessage({
       data-search-side="reply"
     >
       <div
+        data-search-chrome
         className={`mb-2 flex min-h-11 flex-wrap items-center justify-between gap-2 font-mono text-meta font-bold mouse:min-h-7 ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
       >
         <span className="flex min-w-0 items-center gap-[1ch]">
@@ -6202,7 +6203,7 @@ function UserMessageHeading({
   createdAt?: number;
 }) {
   return (
-    <div className="mb-2 flex min-h-11 flex-wrap items-center justify-between gap-2 font-mono text-meta font-bold text-you-role mouse:min-h-7">
+    <div data-search-chrome className="mb-2 flex min-h-11 flex-wrap items-center justify-between gap-2 font-mono text-meta font-bold text-you-role mouse:min-h-7">
       {isCouncil ? (
         <button
           type="button"

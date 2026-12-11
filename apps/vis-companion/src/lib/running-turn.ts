@@ -493,6 +493,7 @@ function reduceStepEvent(
         : eventString(event, 'assistant_prose') || iteration.assistant_prose,
       attachments: attached?.length ? attached : iteration.attachments,
       error: undefined,
+      settled: true,
     }));
     const promoted = next.iterations.find(
       (iteration) => iteration.position === position,
