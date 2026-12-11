@@ -11,10 +11,13 @@
 
 mod detect;
 pub mod model;
+mod pattern;
+mod rules;
 
-pub use detect::scan;
+pub use detect::{Candidate, THRESHOLD, candidates, scan};
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::hash::BuildHasher as _;
 
 /// One secret in the scanned text.
 #[derive(Clone, Debug, PartialEq)]
@@ -29,11 +32,30 @@ pub struct Finding {
     pub score: f32,
 }
 
+/// Shortest remembered value that [`Vault::mask`] also hides where no rule fires.
+/// Shorter values are too often plain words.
+const MIN_REPEAT: usize = 8;
+
 /// Masks secrets and remembers them, so that markers map back to values.
-#[derive(Default)]
+///
+/// A marker is a keyed hash of the kind and the value. The key is random per vault,
+/// unless [`Vault::new`] gets one, so a marker tells nothing about a short value.
+/// A value seen once is masked wherever it appears again, also where no rule fires,
+/// for example a password that a later command prints without its name.
 pub struct Vault {
-    seed: u64,
+    key: u64,
+    /// Marker -> value.
     values: HashMap<String, String>,
+    /// Value -> marker.
+    markers: HashMap<String, String>,
+    /// Values of at least [`MIN_REPEAT`] bytes by their first two bytes, longest first.
+    repeats: HashMap<[u8; 2], Vec<String>>,
+}
+
+impl Default for Vault {
+    fn default() -> Self {
+        Self::new(std::hash::RandomState::new().hash_one(0u64))
+    }
 }
 
 impl std::fmt::Debug for Vault {
@@ -46,30 +68,47 @@ impl std::fmt::Debug for Vault {
 }
 
 impl Vault {
-    /// A vault whose markers depend on `seed`, so that another vault gives other markers.
-    pub fn new(seed: u64) -> Self {
+    /// A vault whose markers depend on `key`. Keep the key private: with it, a short
+    /// value can be guessed from its marker. [`Vault::default`] picks a random key.
+    pub fn new(key: u64) -> Self {
         Self {
-            seed,
+            key,
             values: HashMap::new(),
+            markers: HashMap::new(),
+            repeats: HashMap::new(),
         }
     }
 
-    /// Replace each secret in `text` with its marker. The same value gets the same marker.
+    /// Replace each secret in `text` with its marker. The same value gets the same
+    /// marker, and values this vault saw before are masked wherever they appear.
     pub fn mask(&mut self, text: &str) -> String {
         let findings = scan(text);
-        let mut out = String::with_capacity(text.len());
-        let mut at = 0;
-        for f in findings {
-            out.push_str(&text[at..f.start]);
-            let value = &text[f.start..f.end];
-            let marker = self.marker(f.kind, value);
-            out.push_str(&marker);
-            self.values
-                .entry(marker)
-                .or_insert_with(|| value.to_owned());
-            at = f.end;
+        let literal = literal_markers(text);
+        for f in &findings {
+            self.remember(f.kind, part(text, f.start, f.end), &literal);
         }
-        out.push_str(&text[at..]);
+        let bytes = text.as_bytes();
+        let mut out = String::with_capacity(text.len());
+        let (mut copied, mut i, mut next) = (0, 0, 0);
+        while i < bytes.len() {
+            let finding = findings.get(next);
+            if let Some(f) = finding.filter(|f| f.start == i) {
+                out.push_str(part(text, copied, i));
+                out.push_str(self.marker_of(part(text, f.start, f.end)));
+                (i, copied, next) = (f.end, f.end, next.saturating_add(1));
+                continue;
+            }
+            let limit = finding.map_or(bytes.len(), |f| f.start);
+            if let Some(value) = self.repeat_at(bytes, i, limit) {
+                out.push_str(part(text, copied, i));
+                out.push_str(self.marker_of(value));
+                i = i.saturating_add(value.len());
+                copied = i;
+                continue;
+            }
+            i = i.saturating_add(1);
+        }
+        out.push_str(part(text, copied, text.len()));
         out
     }
 
@@ -78,40 +117,106 @@ impl Vault {
         self.values.get(marker).map(String::as_str)
     }
 
-    /// Replace each known marker in `text` with its value, for a local tool call.
+    /// Replace each marker of this vault in `text` with its value, for a local tool
+    /// call. Text a model wrote can name any marker it saw: restore only what goes to
+    /// a trusted local tool, never what leaves the machine.
     pub fn restore(&self, text: &str) -> String {
         let mut out = String::with_capacity(text.len());
         let mut rest = text;
-        while let Some(i) = rest.find("[REDACTED:") {
-            out.push_str(&rest[..i]);
-            let tail = &rest[i..];
-            match tail.find(']').map(|j| &tail[..=j]) {
-                Some(marker) if self.values.contains_key(marker) => {
-                    out.push_str(&self.values[marker]);
-                    rest = &tail[marker.len()..];
-                }
-                _ => {
-                    out.push_str("[REDACTED:");
-                    rest = &tail["[REDACTED:".len()..];
-                }
+        while let Some((before, after)) = rest.split_once("[REDACTED:") {
+            out.push_str(before);
+            let value = after
+                .split_once(']')
+                .and_then(|(body, tail)| Some((self.reveal(&format!("[REDACTED:{body}]"))?, tail)));
+            if let Some((value, tail)) = value {
+                out.push_str(value);
+                rest = tail;
+            } else {
+                out.push_str("[REDACTED:");
+                rest = after;
             }
         }
         out.push_str(rest);
         out
     }
 
-    fn marker(&self, kind: &str, value: &str) -> String {
-        // FNV-1a over the seed and the value; 24 bits tell values apart in one session.
-        let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ self.seed;
-        for b in value.bytes() {
-            h ^= u64::from(b);
-            h = h.wrapping_mul(0x0100_0000_01b3);
+    /// Give `value` a marker unless it has one. A marker that another value holds, or
+    /// that the text already contains (`literal`), is skipped, so restore never swaps values.
+    fn remember(&mut self, kind: &str, value: &str, literal: &HashSet<&str>) {
+        if self.markers.contains_key(value) {
+            return;
         }
-        format!("[REDACTED:{kind}:{:06x}]", h & 0x00ff_ffff)
+        let mut attempt = 0u32;
+        let marker = loop {
+            let h = Keyed(self.key).hash_one((kind, value, attempt));
+            let marker = format!("[REDACTED:{kind}:{:06x}]", h & 0x00ff_ffff);
+            if !self.values.contains_key(&marker) && !literal.contains(marker.as_str()) {
+                break marker;
+            }
+            attempt = attempt.wrapping_add(1);
+        };
+        self.values.insert(marker.clone(), value.to_owned());
+        self.markers.insert(value.to_owned(), marker);
+        if let [a, b, ..] = *value.as_bytes()
+            && value.len() >= MIN_REPEAT
+        {
+            let list = self.repeats.entry([a, b]).or_default();
+            list.push(value.to_owned());
+            list.sort_by_key(|v| std::cmp::Reverse(v.len()));
+        }
+    }
+
+    /// The marker of a remembered value.
+    fn marker_of(&self, value: &str) -> &str {
+        self.markers.get(value).map_or("[REDACTED]", String::as_str)
+    }
+
+    /// The longest remembered value that starts at `i` and ends by `limit`.
+    fn repeat_at(&self, bytes: &[u8], i: usize, limit: usize) -> Option<&str> {
+        if self.repeats.is_empty() || i.saturating_add(MIN_REPEAT) > limit {
+            return None;
+        }
+        let tail = bytes.get(i..)?;
+        let [a, b, ..] = *tail else { return None };
+        self.repeats
+            .get(&[a, b])?
+            .iter()
+            .find(|v| i.saturating_add(v.len()) <= limit && tail.starts_with(v.as_bytes()))
+            .map(String::as_str)
     }
 }
 
-/// Mask `text` with a fresh vault. Use a [`Vault`] to restore values later.
+/// `text[start..end]`; spans come from [`scan`] and the vault, so they fall on char
+/// boundaries, and an empty string stands in if one did not.
+fn part(text: &str, start: usize, end: usize) -> &str {
+    text.get(start..end).unwrap_or_default()
+}
+
+/// Every `[REDACTED:...]` text in `text`, so new markers can avoid them.
+fn literal_markers(text: &str) -> HashSet<&str> {
+    text.match_indices("[REDACTED:")
+        .filter_map(|(start, _)| {
+            let tail = text.get(start..)?;
+            // A marker is short; a ']' far away does not close one.
+            let j = tail.bytes().take(96).position(|b| b == b']')?;
+            tail.get(..=j)
+        })
+        .collect()
+}
+
+/// SipHash keyed by the vault key: markers only need to be stable within one process.
+struct Keyed(u64);
+
+impl std::hash::BuildHasher for Keyed {
+    type Hasher = std::hash::DefaultHasher;
+    fn build_hasher(&self) -> Self::Hasher {
+        let mut h = std::hash::DefaultHasher::new();
+        std::hash::Hasher::write_u64(&mut h, self.0);
+        h
+    }
+}
+
+/// Mask `text` with a fresh vault with a random key. Use a [`Vault`] to restore values.
 pub fn mask(text: &str) -> String {
-    Vault::new(0).mask(text)
+    Vault::default().mask(text)
 }

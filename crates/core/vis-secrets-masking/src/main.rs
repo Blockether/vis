@@ -3,12 +3,15 @@
 //! `vis-secrets-masking < in > out` writes the masked text.
 //! `vis-secrets-masking --findings FILE...` prints one JSON object per finding:
 //! `{"path":"...","start":0,"end":20,"kind":"aws-access-key","score":1.0}` with byte offsets.
+//! `vis-secrets-masking --candidates FILE...` prints every candidate the model scored,
+//! with its features, for `bench/train.py`.
 
 use std::io::{self, Read, Write};
 
 fn main() -> io::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let findings = args.first().is_some_and(|a| a == "--findings");
+    let candidates = args.first().is_some_and(|a| a == "--candidates");
+    let findings = candidates || args.first().is_some_and(|a| a == "--findings");
     let paths: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
     let mut stdout = io::BufWriter::new(io::stdout().lock());
     if !findings {
@@ -28,6 +31,23 @@ fn main() -> io::Result<()> {
     };
     for (path, bytes) in inputs {
         let text = String::from_utf8_lossy(&bytes);
+        if candidates {
+            for c in vis_secrets_masking::candidates(&text).1 {
+                let feats: Vec<String> = c.features.0.iter().map(|x| format!("{x:.4}")).collect();
+                writeln!(
+                    stdout,
+                    "{{\"path\":{},\"start\":{},\"end\":{},\"kind\":\"{}\",\"family\":\"{:?}\",\"score\":{:.4},\"features\":[{}]}}",
+                    json_string(&path),
+                    c.start,
+                    c.end,
+                    c.kind,
+                    c.family,
+                    c.score,
+                    feats.join(",")
+                )?;
+            }
+            continue;
+        }
         for f in vis_secrets_masking::scan(&text) {
             writeln!(
                 stdout,

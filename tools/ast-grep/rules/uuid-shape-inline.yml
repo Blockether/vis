@@ -3,7 +3,8 @@ language: rust
 severity: error
 message: Use vis_codec::id::is_uuid. Do not write a new UUID shape check.
 note: |
-  Eleven copies of this check existed. vis-schema and vis-testkit do not depend on vis-codec,
+  Eleven copies of this check existed. vis-schema, vis-testkit and vis-secrets-masking do not
+  depend on vis-codec,
   and the decision trainer accepts lower case only, so they keep their own copy.
 rule:
   pattern: $A && $B
@@ -18,4 +19,5 @@ ignores:
   - crates/core/vis-codec/src/id.rs
   - crates/core/vis-schema/src/formats.rs
   - crates/test/vis-testkit/src/lib.rs
+  - crates/core/vis-secrets-masking/src/model.rs
   - crates/inference/vis-inference/src/decision_training.rs
