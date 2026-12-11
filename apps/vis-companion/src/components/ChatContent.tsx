@@ -5950,17 +5950,7 @@ function UserCouncilMessageBody({ council, content }: { council?: CouncilRequest
   );
 }
 
-export const UserMessage = memo(function UserMessage({
-  children,
-  attachments,
-  requestKind = 'user',
-  council,
-  position,
-  createdAt,
-  client,
-  sid,
-  turnId,
-}: {
+type UserMessageProps = {
   children: string;
   attachments?: TranscriptAttachment[];
   requestKind?: RequestKind;
@@ -5971,7 +5961,52 @@ export const UserMessage = memo(function UserMessage({
   client?: GatewayClient;
   sid?: string;
   turnId?: string;
-}) {
+};
+
+const NO_COUNCIL_TOGGLE = () => {};
+
+/**
+ * Most requests are words alone. They mount no council state and no store of attachment
+ * bytes: on 2 000 turns those hooks were a tenth of the fibers and state of a turn.
+ */
+export const UserMessage = memo(function UserMessage(props: UserMessageProps) {
+  'use no memo'; // UserMessage is already memoized by its props.
+
+  const { children, attachments, requestKind = 'user', position, createdAt, sid, turnId } = props;
+  const hasUserAttachments = attachments?.some((a) => (a.source ?? 'user') === 'user') ?? false;
+  if (requestKind === 'council' || hasUserAttachments) return <RichUserMessage {...props} />;
+  const parts = parseUserMessage(children);
+  if (parts.some((part) => part.type !== 'text')) return <RichUserMessage {...props} />;
+  return (
+    <article className="w-full pt-[1lh]" data-transcript-message>
+      <UserMessageHeading
+        isCouncil={false}
+        councilOpen={false}
+        councilDetailsId=""
+        onToggleCouncil={NO_COUNCIL_TOGGLE}
+        position={position}
+        createdAt={createdAt}
+      />
+      <div
+        className={`block whitespace-pre-wrap break-words text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
+      >
+        <UserMessageParts parts={parts} sid={sid} turnId={turnId} />
+      </div>
+    </article>
+  );
+});
+
+function RichUserMessage({
+  children,
+  attachments,
+  requestKind = 'user',
+  council,
+  position,
+  createdAt,
+  client,
+  sid,
+  turnId,
+}: UserMessageProps) {
   'use no memo'; // UserMessage is already memoized by its props.
 
   const isCouncil = requestKind === 'council';
@@ -6035,4 +6070,4 @@ export const UserMessage = memo(function UserMessage({
       )}
     </article>
   );
-});
+}
