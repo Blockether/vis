@@ -2,13 +2,30 @@ use vis_cli::{Command, parse};
 
 const RECORDED: &str = include_str!("../../../../tests/cli/recorded-help.txt");
 
+/// The help text of `words --help`, or why it is missing.
+fn help(words: &[&str]) -> Result<String, &'static str> {
+    let args = words.iter().copied().chain(["--help"]).map(str::to_owned);
+    let (_, cmd) = parse(args);
+    let Command::Display(out) = cmd else {
+        return Err("did not show help");
+    };
+    if out.code != 0 || !out.stderr.is_empty() {
+        return Err("help exit or stderr");
+    }
+    Ok(out.stdout)
+}
+
 fn flag_rows(help: &str) -> impl Iterator<Item = &str> {
     help.lines()
         .scan(false, |in_section, line| {
             if !line.starts_with(' ') {
                 *in_section = matches!(
                     line,
-                    "FLAGS" | "ONE-SHOT FLAGS" | "RUNTIME" | "GATEWAY (WHICH DAEMON RUNS THE WORK)"
+                    "FLAGS"
+                        | "Flags:"
+                        | "ONE-SHOT FLAGS"
+                        | "RUNTIME"
+                        | "GATEWAY (WHICH DAEMON RUNS THE WORK)"
                 );
                 return Some(None);
             }
@@ -32,7 +49,7 @@ fn pinned_built_in_commands_render_help_with_the_registered_flags() {
     for rendered in RECORDED.split("\n@@ ").skip(1) {
         let (heading, recorded) = rendered.split_once('\n').unwrap();
         count += 1;
-        let mut words = if heading == "<root>" {
+        let words = if heading == "<root>" {
             vec![]
         } else {
             heading.split_ascii_whitespace().collect::<Vec<_>>()
@@ -40,18 +57,21 @@ fn pinned_built_in_commands_render_help_with_the_registered_flags() {
         if matches!(words.as_slice(), ["extension", "requests" | "approve"]) {
             continue; // LX4 owns the access review commands and their flags.
         }
-        words.push("--help");
-        let (_, cmd) = parse(words.into_iter().map(str::to_owned));
-        let Command::Display(out) = cmd else {
-            missing.push(format!("{heading}: did not show help"));
-            continue;
+        // The root help shows the main flags; `-p --help` shows every one-shot flag.
+        let shown = if words.is_empty() {
+            help(&[]).and_then(|root| help(&["-p"]).map(|run| root + &run))
+        } else {
+            help(&words)
         };
-        if out.code != 0 || !out.stderr.is_empty() {
-            missing.push(format!("{heading}: help exit or stderr"));
-            continue;
-        }
+        let shown = match shown {
+            Ok(shown) => shown,
+            Err(why) => {
+                missing.push(format!("{heading}: {why}"));
+                continue;
+            }
+        };
         for flag in flag_rows(recorded) {
-            if !flag_rows(&out.stdout).any(|found| found == flag) {
+            if !flag_rows(&shown).any(|found| found == flag) {
                 missing.push(format!("{heading} {flag}"));
             }
         }

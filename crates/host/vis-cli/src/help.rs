@@ -39,7 +39,16 @@ impl Help {
     fn children(&mut self, path: &[&str]) {
         let width = width(children(path).filter_map(|s| s.path.last().copied()), 16);
         for s in children(path) {
-            self.row(s.path.last().unwrap(), s.doc, width, "35");
+            self.row(s.path.last().unwrap(), summary(s.doc), width, "35");
+        }
+    }
+
+    /// One titled table of command names and summaries.
+    fn commands(&mut self, title: &str, rows: &[(&str, &str)], width: usize) {
+        self.out.push('\n');
+        self.section(title);
+        for (name, doc) in rows {
+            self.row(name, summary(doc), width, "35");
         }
     }
 
@@ -51,7 +60,7 @@ impl Help {
         for s in children(path).filter(|s| !contributed(s)) {
             self.row(
                 s.path.last().copied().unwrap_or_default(),
-                s.doc,
+                summary(s.doc),
                 width,
                 "35",
             );
@@ -61,7 +70,7 @@ impl Help {
         for s in children(path).filter(|s| contributed(s)) {
             self.row(
                 s.path.last().copied().unwrap_or_default(),
-                s.doc,
+                summary(s.doc),
                 width,
                 "35",
             );
@@ -87,6 +96,11 @@ impl Help {
             }
         }
     }
+}
+
+/// The first sentence of a command doc, for one table row.
+fn summary(doc: &str) -> &str {
+    doc.split_inclusive(". ").next().unwrap_or(doc).trim_end()
 }
 
 fn width<'a>(tokens: impl Iterator<Item = &'a str>, min: usize) -> usize {
@@ -130,7 +144,10 @@ fn rows(h: &mut Help, args: &[&Arg], flags: bool) {
 
 pub(super) fn root() -> String {
     let mut h = Help::new();
-    for line in specs::ROOT_DOC {
+    let mut lines = specs::ROOT_DOC.iter();
+    h.out.extend(lines.next().copied());
+    h.out.push('\n');
+    for line in lines {
         if line.is_empty() {
             h.out.push('\n');
         } else if line.bytes().next().is_some_and(|b| b.is_ascii_uppercase())
@@ -143,9 +160,23 @@ pub(super) fn root() -> String {
             writeln!(h.out, "  {line}").unwrap();
         }
     }
-    h.out.push('\n');
-    h.section("COMMANDS");
-    h.children(&[]);
+    let engine: Vec<_> = children(&[])
+        .filter_map(|s| Some((*s.path.first()?, s.doc)))
+        .collect();
+    let (web, rest): (Vec<_>, Vec<_>) = engine.iter().partition(|(n, _)| *n == "web");
+    let apps: Vec<_> = specs::APPS.iter().chain(web).copied().collect();
+    let rest: Vec<_> = rest.into_iter().copied().collect();
+    let width = width(
+        engine
+            .iter()
+            .chain(specs::APPS)
+            .chain(specs::INSTALLATION)
+            .map(|(n, _)| *n),
+        16,
+    );
+    h.commands("APPS", &apps, width);
+    h.commands("COMMANDS", &rest, width);
+    h.commands("INSTALLATION", specs::INSTALLATION, width);
     let hint = h.paint(
         "90",
         "Run \"vis-agent <command> --help\" for more information about a command.",

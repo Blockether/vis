@@ -1,79 +1,39 @@
-  Vis - an agent harness for running models and tools in a persistent project runtime.
+Vis - an agent harness for running models and tools in a persistent project runtime.
 
 USAGE
   vis-agent -p [FLAGS] "prompt"  Run one-shot agent work.
   vis-agent <command> [args...]  Run a command.
-  vis-agent <command> --help     Show command help.
-  vis-agent [--help|--version]   Show this help, or the version.
+  vis-agent <command> --help     Show the help of a command.
+  vis-agent -p --help            Show every one-shot flag.
+  vis-agent --version            Show the version.
 
-ONE-SHOT FLAGS
-  -p, --print                    Run one-shot agent work; required for a prompt.
-  --json                         Print result as JSON.
-  --code                         Print only final answer code blocks.
-  --json-schema JSON|@FILE       Return answer JSON that matches a schema.
-  --raw                          Print plain text, no markdown styling.
-  --toggles NAME=VAL[,..]        Set registered toggles for this run only.
-  --full-trace-stream            Stream pretty human trace.
-  --full-trace-json-stream       Stream raw JSON trace frames.
-  --trajectory PATH              Write an ATIF trajectory file.
-  --provider PROVIDER            Override provider.
-  --model MODEL                  Override model, or use provider/model.
-  --reasoning-effort E           Exact provider-native effort that the model offers.
-  --name NAME                    Agent name for this run.
-  --db PATH|:memory              SQLite store directory or in-memory DB.
-  --session-id ID                Continue an existing persisted session.
-  --persist                      Persist as a :cli session.
-  --no-global                    Skip ~/.vis config, extensions, AGENTS.md and skills.
-  --no-project                   Skip project config, extensions, AGENTS.md and skills.
-  --vanilla                      Both --no-global and --no-project. Providers stay.
-  --extensions LIST              Only these (gh,py), all but these (-spel) or none.
-  --tools LIST                   Only these tools (py.lint_code) or all but these (-py.repl_stop).
-  --debug, --verbose, -v         Enable verbose debug logging.
-  --                             End flags: every later word is prompt text.
+FLAGS
+  -p, --print                    Run one-shot agent work; needed for a prompt.
+  --json                         Print the result as JSON.
+  --provider PROVIDER            Use this provider.
+  --model MODEL                  Use this model, or provider/model.
+  --session-id ID                Continue a saved session.
+  --runtime ID                   Use this runtime for new sessions.
+  --gateway HOST[:PORT]|URL      Use the gateway of another machine (VIS_GATEWAY_URL).
+  --gateway-token TOKEN          Token that this gateway needs (VIS_GATEWAY_TOKEN).
+  --verbose, -v                  Print debug logs (also --debug).
   --help, -h                     Show help.
-
-RUNTIME
-  --runtime ID                   Select the runtime for new sessions in this start.
-
-GATEWAY (WHICH DAEMON RUNS THE WORK)
-  --gateway HOST[:PORT]|URL      Drive another machine's gateway (VIS_GATEWAY_URL).
-  --gateway-token TOKEN          Bearer token that gateway requires (VIS_GATEWAY_TOKEN).
-
-WEB APP
-  vis-agent web                  Open the web app, starting the local gateway when needed.
-  vis-agent web --port PORT      Use the gateway on PORT, or start it there (also --host).
-
-TERMINAL CLIENT
-  vis-agent tui                  Open the terminal client, starting the local gateway when needed.
-
-DESKTOP APP
-  vis-agent desktop              Open the selected track, starting the local gateway when needed.
-  vis-agent desktop --no-gateway Open the app without the local gateway (also --gateway).
-  vis-agent desktop --update     Check release updates, or rebuild the current dev source.
-  vis-agent desktop --track dev  Build from source once; leave the engine track unchanged.
-
-UPDATES
-  vis-agent update               Install the newest build of the recorded track (release).
-  vis-agent update <identifier>  Install a track (release, beta, dev) or a version, and follow it.
-  vis-agent update --list        Show the installed build and every version you can select.
-  vis-agent update dev --only X  Build only the gateway or only the tui on the dev track.
-  vis-agent rollback             Select the preceding build again.
-  vis-agent uninstall            Remove Vis, its data and the desktop app (--keep-data keeps data).
 
 CONFIGURATION
   ~/.vis/config.yml              Global settings: providers, models, tools.
   <project>/vis.yml              Project settings; .vis/config.yml overrides it.
-  vis-agent providers status     Show provider auth and model catalogs.
-  vis-agent doctor               Diagnose config, extensions, stale state.
 
 EXAMPLES
   vis-agent -p "fix failing tests"
   vis-agent -p --json "summarize this repo"
-  vis-agent -p --provider zai-coding-plan --model glm-5.3 --reasoning-effort high --json "task"
-  vis-agent -p --toggles reasoning_level=deep "refactor carefully"
-  vis-agent -p --full-trace-json-stream --db :memory "debug startup"
+  vis-agent -p --provider anthropic --reasoning-effort high "review this diff"
   vis-agent sessions search sqlite
-  vis-agent --gateway 10.0.0.5 --gateway-token TOKEN sessions list
+  vis-agent --gateway 10.0.0.5 sessions list
+
+APPS
+  tui             Open the terminal client.
+  desktop         Open the Companion desktop app.
+  web             Open the web app in a browser.
 
 COMMANDS
   set             Read or change Vis settings.
@@ -81,13 +41,18 @@ COMMANDS
   sessions        List, show, fork, delete, search, export or import persisted sessions.
   projects        List projects, or delete one (optionally with every session in it).
   automations     List, show, create, run, pause, resume or delete automations.
-  doctor          Run cross-extension diagnostics, and reclaim stale session journals.
+  doctor          Diagnose config and extensions, and reclaim stale session journals.
   speech          Manage the gateway's built-in local speech models and voices.
   decisions       Install and inspect pinned decision models.
-  extension       Manage packages and review access for loose files. A runtime with discovery loads loose files without a manifest.
+  extension       Install and manage extension packages.
   gateway         Start, inspect, or stop the long-lived gateway daemon.
-  web             Open the Vis web app in a browser from the gateway at --host/--port, starting this database's gateway there when none answers. Keep it running while you use the app; Ctrl-C stops it.
-  mcp             Configure MCP servers with the commands and arguments of `claude mcp`, and manage gateway servers.
+  mcp             Configure MCP servers.
   runtime         List runtimes or run a command from a runtime package.
+
+INSTALLATION
+  install         Install the vis-agent command and a release.
+  update          Install the newest build, another track or a version.
+  rollback        Select the preceding build again.
+  uninstall       Remove Vis from this computer.
 
 Run "vis-agent <command> --help" for more information about a command.
