@@ -282,10 +282,7 @@ impl Services {
             return Err(denied());
         }
         if council_call(tool, false, bindings.subagents)
-            || matches!(
-                tool,
-                tasks::DOOR | "session.task_wait" | "session.task_operation"
-            )
+            || matches!(tool, "session.task_wait" | "session.task_operation")
         {
             let facts = gw
                 .services()

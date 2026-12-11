@@ -1704,7 +1704,7 @@ pub fn role_guide(child: bool) -> &'static str {
 - Keep working while children run. Wait for one child. For several children, wait for the first child or a council.changed watch. Keep the watch if a child finishes first. Cancel it when done.
 - Stop one child with council.cancel(task), using its task id such as a18 or its session id. No Task handle is needed.
 - When a child finishes, check its files and tests. Run each failing case it reports.
-- A finished, failed or stopped child keeps its context. Give it follow-up work with council.publish(content, ping=[its session id]); the result names its new task. Do not start a new child for it."
+- A finished, failed or stopped child keeps its context. Give it follow-up work with council.publish(content, ping=[its session id]) and await the Task in the result's `tasks`. Do not start a new child for it."
     }
 }
 

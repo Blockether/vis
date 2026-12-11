@@ -169,7 +169,6 @@ pub(super) fn reserved(name: &str) -> bool {
     .any(|call| same_binding(name, call))
         || name.starts_with("session.")
         || name.starts_with("session/")
-        || name.starts_with("_task_")
 }
 
 #[derive(Default)]
@@ -188,12 +187,11 @@ pub(super) struct Bindings {
     pub mcp_sampling: Option<Rc<super::mcp::SamplingModel>>,
     pub installed: Option<Rc<super::extensions::Installed>>,
     pub handles: Rc<TaskHandles>,
-    pub ticker: Option<TaskTicker>,
     client: Option<Binding>,
     tools: Vec<ToolBinding>,
 }
 
-pub(super) use tasks::{Handles as TaskHandles, Ticker as TaskTicker};
+pub(super) use tasks::Handles as TaskHandles;
 
 pub(super) struct FoldBinding {
     pub store: crate::store::NativeStore,
@@ -243,24 +241,11 @@ impl Bindings {
         )
     }
 
-    #[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
-    pub(crate) fn session_declarations(&self) -> Vec<ToolBinding> {
-        self.declarations()
-            .into_iter()
-            .filter(|row| row.tool != tasks::DOOR)
-            .collect()
-    }
-
     pub fn declarations(&self) -> Vec<ToolBinding> {
         CALLS
             .iter()
             .filter(|(name, _, _)| council_call(name, self.council, self.subagents))
             .map(|(name, fields, summary)| (*name, *fields, *summary))
-            .chain(self.subagents.then_some((
-                tasks::DOOR,
-                &["operation", "requests"][..],
-                "Operate on owned Council Tasks.",
-            )))
             .chain(self.mcp.is_some().then_some((
                 PACKAGE_MCP_CALL,
                 &["server"][..],
@@ -322,14 +307,6 @@ pub(super) async fn cancelled(cancel: &CallbackCancel) {
 
 fn task(id: &Value) -> Option<&str> {
     id.as_str()?.strip_prefix(TASK).filter(|id| !id.is_empty())
-}
-
-fn task_mode(options: &Value) -> agents::GuestTask {
-    if options["observation"] == false && options["leave"] != true {
-        agents::GuestTask::Await
-    } else {
-        agents::GuestTask::State
-    }
 }
 
 fn arguments(name: &str, args: HostArguments) -> Result<Value, ApiError> {
@@ -487,53 +464,6 @@ async fn dispatch(
         }
         return super::extensions::call(gw, bindings.client.as_ref(), name, args).await;
     }
-    if name == tasks::DOOR && bindings.task_door {
-        return bindings
-            .handles
-            .call(gw, sid, activation, args, bindings.ticker.as_ref())
-            .await;
-    }
-    if name.starts_with("_task_") {
-        let first = args.args.first().unwrap_or(&Value::Null);
-        if name == "_task_await_batch" {
-            let mut rows = Vec::new();
-            for row in first.as_array().into_iter().flatten() {
-                if let Some(id) = task(&row[0]) {
-                    rows.push(
-                        agents::guest_task(gw, sid, activation, id, task_mode(&row[1])).await?,
-                    );
-                }
-            }
-            return Ok(Value::Array(rows));
-        }
-        if let Some(id) = task(first) {
-            if name == "_task_cancel" {
-                let result = agents::host_call(
-                    gw,
-                    sid,
-                    activation,
-                    "subagent.cancel",
-                    json!({"task_id":id}),
-                )
-                .await?;
-                return Ok(result["cancelled"].clone());
-            }
-            let mode = if name == "_task_snapshot" {
-                agents::GuestTask::Snapshot
-            } else {
-                task_mode(args.args.get(1).unwrap_or(&Value::Null))
-            };
-            let result = agents::guest_task(gw, sid, activation, id, mode).await?;
-            return Ok(match name {
-                "_task_snapshot" => result["value"].clone(),
-                "_task_state" => result["state"].clone(),
-                "_task_cancelling" | "_task_uncancel" => json!(0),
-                "_task_ack" | "_task_rename" => Value::Null,
-                "_task_await" => result,
-                _ => Value::Null,
-            });
-        }
-    }
     let mut args = arguments(name, args)?;
     if name == "council.run" && bindings.task_door {
         bindings.handles.resolve_specs(&mut args)?;
@@ -666,12 +596,7 @@ mod tests {
 
     #[test]
     fn package_exports_the_owned_council_task_door() {
-        let requested = [
-            "council.run",
-            "council.cancel",
-            "council.changed",
-            "session.council_task_operation",
-        ];
+        let requested = ["council.run", "council.cancel", "council.changed"];
         let bindings = Bindings {
             council: true,
             subagents: true,

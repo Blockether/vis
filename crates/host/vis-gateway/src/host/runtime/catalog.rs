@@ -32,7 +32,7 @@ impl Catalog {
         bindings: &Bindings,
         shell: bool,
     ) -> Result<Self, ApiError> {
-        let rows = bindings::with_session_services(bindings.session_declarations(), shell);
+        let rows = bindings::with_session_services(bindings.declarations(), shell);
         Self::new(
             rows.into_iter()
                 .chain(bindings::session_services(bindings.subagents)),

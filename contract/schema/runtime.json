@@ -939,52 +939,6 @@
       "properties": {"__vis_file_error__": {"$ref": "#/$defs/file_error"}},
       "required": ["__vis_file_error__"]
     },
-    "host_task_envelope": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "Keep this host Task handle. Pass it to a Task tool to read its state or result.",
-      "properties": {
-        "__vis_host_task__": {
-          "type": "object",
-          "description": "Keep all fields of the Task handle when you pass it back.",
-          "properties": {
-            "id": {"type": "string", "minLength": 1},
-            "name": {"type": "string"},
-            "kind": {"type": "string"},
-            "readiness": {"type": "string"},
-            "value": {"$ref": "#/$defs/guest_value"},
-            "cancel_on_await": {"type": "boolean"}
-          },
-          "required": ["id", "name", "kind"],
-          "additionalProperties": false
-        }
-      },
-      "required": ["__vis_host_task__"]
-    },
-    "subagent_tasks_envelope": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "Keep each subagent Task handle. Keep all fields in each handle.",
-      "properties": {
-        "__vis_subagent_tasks__": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "description": "Keep the id of the attempt and the child it belongs to.",
-            "properties": {
-              "id": {"type": "string", "minLength": 1},
-              "name": {"type": "string"},
-              "kind": {"type": "string"},
-              "child_id": {"type": "string", "minLength": 1},
-              "child_session_id": {"type": "string", "minLength": 1}
-            },
-            "required": ["id", "name", "kind", "child_id", "child_session_id"]
-          }
-        }
-      },
-      "required": ["__vis_subagent_tasks__"]
-    },
     "shell_task_envelope": {
       "type": "object",
       "additionalProperties": false,
@@ -1031,8 +985,6 @@
                 "__vis_edit_error__",
                 "__vis_file_error__",
                 "__vis_write__",
-                "__vis_host_task__",
-                "__vis_subagent_tasks__",
                 "__vis_shell_task__",
                 "__vis_handle__",
                 "__vis_display__"
@@ -1046,8 +998,6 @@
         {"$ref": "#/$defs/print_envelope"},
         {"$ref": "#/$defs/bind_envelope"},
         {"$ref": "#/$defs/file_error_envelope"},
-        {"$ref": "#/$defs/host_task_envelope"},
-        {"$ref": "#/$defs/subagent_tasks_envelope"},
         {"$ref": "#/$defs/shell_task_envelope"},
         {"$ref": "#/$defs/task_reference"},
         {"$ref": "#/$defs/display_envelope"}

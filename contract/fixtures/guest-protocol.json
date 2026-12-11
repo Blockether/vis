@@ -467,24 +467,6 @@
       "value": {"__vis_bind__": {"tools": [], "remove": ["old"]}, "value": null}
     },
     {
-      "definition": "host_task_envelope",
-      "value": {"__vis_host_task__": {"id": "task-1", "kind": "tool", "name": "Read a value"}}
-    },
-    {
-      "definition": "subagent_tasks_envelope",
-      "value": {
-        "__vis_subagent_tasks__": [
-          {
-            "id": "task-2",
-            "name": "council a1",
-            "kind": "subagent",
-            "child_id": "a1",
-            "child_session_id": "child-session"
-          }
-        ]
-      }
-    },
-    {
       "definition": "shell_task_envelope",
       "value": {
         "__vis_shell_task__": {

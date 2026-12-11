@@ -211,7 +211,7 @@ Managed subagents follow these rules.
 | A child uses all its iterations | Keeps the child idle until the leader adds iterations and starts a follow-up. |
 | A child stops | Accepts a follow-up only during the leader's active turn. |
 | The leader cancels a child | Clears the need to answer its open question, budget request, or file request, even if the child restarts. Only requests from the new task need a reply. |
-| The leader pings a finished, failed or stopped child | Starts a new Task in the same child session, with its context. The receipt's `tasks` names it. `files` grants file access for that Task only. By default, the child gets its original spawn grant. |
+| The leader pings a finished, failed or stopped child | Starts a new Task in the same child session, with its context. In a session block, the receipt's `tasks` holds that Task; await it for the answer. `files` grants file access for that Task only. By default, the child gets its original spawn grant. |
 | The leader starts waiting while the child has an open question | Returns at once. |
 
 ### Automatic replies

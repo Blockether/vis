@@ -1592,12 +1592,6 @@ impl LazyWorker {
             bindings.manual_history = (!self.live_turn).then(|| self.attachment_owner.clone());
             bindings.goal = true;
             bindings.task_door = bindings.subagents;
-            if bindings.task_door && self.live_turn {
-                bindings.ticker = Some(super::callbacks::TaskTicker::new(
-                    self.attachment_owner.clone(),
-                    self.package.descriptor().language.clone(),
-                ));
-            }
             bindings.fold = Some(super::callbacks::FoldBinding {
                 store: self.store.clone(),
                 active: self.attachment_owner.clone(),
