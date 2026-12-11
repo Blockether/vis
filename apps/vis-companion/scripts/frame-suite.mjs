@@ -57,17 +57,20 @@ async function jump(page, id) {
   await option.evaluate((button) => button.click());
   // Measure where the actual single click lands; do not retry an app jump.
   await settle(page, 300);
-  return page.evaluate((id) => {
+  const landing = await page.evaluate((id) => {
     const item = document.querySelector(`[data-turn-id="${id}"]`);
     const port = item?.closest('[aria-label="Transcript"]');
-    if (!port) return null;
+    if (!port) return { error: null, reason: "not mounted" };
     const itemBox = item.getBoundingClientRect();
     const viewport = port.getBoundingClientRect();
-    if (itemBox.top >= viewport.bottom || itemBox.bottom <= viewport.top) return null;
+    const visible = itemBox.top < viewport.bottom && itemBox.bottom > viewport.top;
     const absolute = port.scrollTop + itemBox.top - viewport.top - 16;
     const expected = Math.min(Math.max(0, absolute), port.scrollHeight - port.clientHeight);
-    return Math.round(Math.abs(port.scrollTop - expected));
+    return { error: visible ? Math.round(Math.abs(port.scrollTop - expected)) : null,
+      top: port.scrollTop, expected, rowTop: itemBox.top - viewport.top, height: itemBox.height };
   }, id);
+  if (landing.error !== 0 && process.env.FRAME_DEBUG) console.error({ jump: id, ...landing });
+  return landing.error;
 }
 
 async function atTail(page) {

@@ -2366,7 +2366,11 @@ export function SessionScreen({
 
   // A jump clamped at the end follows layout changes, not the next reader gesture.
   const jumpToEndRef = useRef(false);
-  const releasePin = useCallback(() => { jumpToEndRef.current = false; }, []);
+  const outlineLandingRef = useRef<{ seat: () => void; expires: number } | null>(null);
+  const releasePin = useCallback(() => {
+    jumpToEndRef.current = false;
+    outlineLandingRef.current = null;
+  }, []);
 
   // Rotation reflows the whole transcript: every wrapped line changes width, so
   // the pixel `scrollTop` you were reading at stops pointing at the same turn
@@ -2474,6 +2478,12 @@ export function SessionScreen({
       markLowestEnd(viewport);
       noteLayoutChange();
       if (busy() || outlineGlidingRef.current) return;
+      const landing = outlineLandingRef.current;
+      if (landing && Date.now() <= landing.expires && !readerMayBeScrolling()) {
+        landing.seat();
+        return;
+      }
+      outlineLandingRef.current = null;
       const readerOwns = readerOwnsScroll();
       // The send transition is already carrying this viewport to the end. Any direct
       // correction here would turn that one movement into the reported snap.
@@ -6052,7 +6062,8 @@ export function SessionScreen({
   const stopJumpGlideRef = useRef<(() => void) | null>(null);
   useEffect(() => () => stopJumpGlideRef.current?.(), []);
   const jumpToTurn = (id: string, index: number, intent?: 'reveal' | 'focus') => {
-    jumpToEndRef.current = false;
+    releasePin();
+    releaseReaderScroll();
     if (disclosureScrollFrameRef.current !== null) {
       window.cancelAnimationFrame(disclosureScrollFrameRef.current);
       disclosureScrollFrameRef.current = null;
@@ -6234,22 +6245,29 @@ export function SessionScreen({
       if (!row.isConnected) return;
       // A replacement may change the line while the native glide is moving.
       // Re-read the live row, not the height that stood in for it before mount.
-      const requested = lineOf();
-      const end = viewport.scrollHeight - viewport.clientHeight;
-      const line = Math.max(0, Math.min(requested, end));
-      if (!readerOwnsScroll()) {
+      const seat = () => {
+        if (!row.isConnected) return;
+        const end = viewport.scrollHeight - viewport.clientHeight;
+        const requested = lineOf();
+        const line = Math.max(0, Math.min(requested, end));
         jumpToEndRef.current = requested >= end &&
           (jumpTarget === runningTurnId || (!runningTurnId && index === paintableTurns.length - 1));
-        if (Math.abs(viewport.scrollTop - line) >= 1) seatScroller(viewport, line);
-      }
-      scrollAnchorRef.current = {
-        el: row,
-        offset: row.getBoundingClientRect().top - viewport.getBoundingClientRect().top,
-        top: viewport.scrollTop,
-        below: [],
+        if (Math.abs(viewport.scrollTop - line) >= 0.5) seatScroller(viewport, line);
+        scrollAnchorRef.current = {
+          el: row,
+          offset: row.getBoundingClientRect().top - viewport.getBoundingClientRect().top,
+          top: viewport.scrollTop,
+          below: [],
+        };
+        correctedTopRef.current = viewport.scrollTop;
+        syncJump();
       };
-      correctedTopRef.current = viewport.scrollTop;
-      syncJump();
+      if (!readerOwnsScroll()) {
+        // WebKit can deliver a new layout one frame after the programmatic scroll.
+        // The target, not that transient scroll position, owns the short landing.
+        outlineLandingRef.current = { seat, expires: Date.now() + 1_000 };
+        seat();
+      }
     });
   }, [
     jumpTarget,
