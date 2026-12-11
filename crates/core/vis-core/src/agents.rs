@@ -486,12 +486,9 @@ fn check_spawn(args: &mut Value, batch: bool) -> Result<(), ApiError> {
         "key",
         "allowed_models",
     ];
-    let follow = batch && args.get("child").is_some();
     allowed_fields(
         args,
-        if follow {
-            &["task", "child", "files"]
-        } else if batch {
+        if batch {
             FIELDS.get(..8).unwrap_or(FIELDS)
         } else {
             FIELDS
@@ -500,10 +497,6 @@ fn check_spawn(args: &mut Value, batch: bool) -> Result<(), ApiError> {
     council::safe_text(needed(args, "task")?, 65_536)?;
     if let Some(files) = args.get("files") {
         valid_files(files)?;
-    }
-    if follow {
-        needed(args, "child")?;
-        return Ok(());
     }
     if args.get("title").is_some() {
         bounded(args, "title", 60, true)?;
@@ -1295,13 +1288,6 @@ async fn record(gw: &Gateway, row: &Value) -> Result<Value, ApiError> {
             let failure = turn_failure(&route, content.as_ref(), str_field(row, "result"));
             result.insert("error".into(), failure);
             result.insert(
-                "next".into(),
-                format!(
-                    "Continue this child in its own session, with its context: council.run([{{\"task\": \"...\", \"child\": \"{sid}\"}}])."
-                )
-                .into(),
-            );
-            result.insert(
                 "alternatives".into(),
                 json!(alternatives(gw, &row["allowed_models"]).await),
             );
@@ -1411,39 +1397,12 @@ async fn reply_request(
     Ok(true)
 }
 
-async fn resume(
-    gw: &Gateway,
-    row: &Value,
-    task: &str,
-    files: Option<&Value>,
-) -> Result<Value, ApiError> {
+/// Track a child that a Council ping resumed, as council.run tracks a new child.
+pub(crate) async fn follow_up(gw: &Gateway, owner: &str, row: &Value) -> Result<Value, ApiError> {
     let child = needed(row, "session_id")?;
-    let parent = needed(row, "parent_id")?;
-    if !terminal(&row["status"]) || row["status"] == "blocked" {
-        return Err(invalid("The subagent already has an active task"));
-    }
-    if row["iterations_used"].as_i64() >= row["iteration_budget"].as_i64() {
-        return Err(conflict(
-            "budget-exceeded",
-            "The subagent has no iterations left. Call council.extend(session_id, iterations) first.",
-        ));
-    }
-    gw.services()
-        .council
-        .check_files(parent, Some(child), files)
-        .await?;
-    let store = &gw.services().store;
-    let turns = store
-        .session_get(child.into())
-        .await?
-        .map(|f| f.turn_count)
-        .unwrap_or_default();
-    let at = gw.ports().clock.wall_ms().min(i64::MAX as u64) as i64;
-    let row = store
-        .agent_resume(child.into(), turns, at)
-        .await?
-        .ok_or_else(|| unknown("Unknown subagent of this session"))?;
-    dispatch(gw, row, task, files).await
+    let task = gw.team().new_attempt(gw, owner, child).await?;
+    announce_attempt(gw, owner, &task, row).await?;
+    Ok(json!({"task_id":task,"id":row["id"],"session_id":child}))
 }
 
 async fn run(gw: &Gateway, parent: &SessionFacts, args: Value) -> Result<Value, ApiError> {
@@ -1459,7 +1418,6 @@ async fn run(gw: &Gateway, parent: &SessionFacts, args: Value) -> Result<Value, 
         })?;
     let owner = &parent.session.id;
     let mut specs = Vec::with_capacity(tasks.len());
-    let mut reused = BTreeSet::new();
     for task in tasks {
         let mut spec = if task.is_string() {
             json!({"task":task})
@@ -1467,30 +1425,13 @@ async fn run(gw: &Gateway, parent: &SessionFacts, args: Value) -> Result<Value, 
             task.clone()
         };
         check_spawn(&mut spec, true)?;
-        if let Some(child) = str_field(&spec, "child") {
-            let (id, row) = controlled(gw, owner, child, false).await?;
-            if !reused.insert(id) {
-                return Err(invalid(
-                    "A batch can start only one follow-up for each child",
-                ));
-            }
-            specs.push((spec, row));
-        } else {
-            specs.push((spec, None));
-        }
+        specs.push(spec);
     }
     let batch = council::call_id(gw)?;
     let mut results = Vec::new();
-    for (index, (spec, prior)) in specs.into_iter().enumerate() {
-        let row = if let Some(prior) = prior {
-            resume(gw, &prior, needed(&spec, "task")?, spec.get("files")).await?
-        } else {
-            spawn(gw, parent, spec, Some((&batch, index))).await?
-        };
-        let child = needed(&row, "session_id")?;
-        let task = gw.team().new_attempt(gw, owner, child).await?;
-        announce_attempt(gw, owner, &task, &row).await?;
-        results.push(json!({"task_id":task,"id":row["id"],"session_id":child}));
+    for (index, spec) in specs.into_iter().enumerate() {
+        let row = spawn(gw, parent, spec, Some((&batch, index))).await?;
+        results.push(follow_up(gw, owner, &row).await?);
     }
     Ok(Value::Array(results))
 }
@@ -1762,8 +1703,8 @@ pub fn role_guide(child: bool) -> &'static str {
 - Give each new task a role: research, implement or verify.
 - Keep working while children run. Wait for one child. For several children, wait for the first child or a council.changed watch. Keep the watch if a child finishes first. Cancel it when done.
 - Stop one child with council.cancel(task), using its task id such as a18 or its session id. No Task handle is needed.
-- When a child finishes, check its files and tests. Run each failing case it reports. Use council.run for follow-up work.
-- A failed or stopped child keeps its context. Continue it with council.run([{\"task\": ..., \"child\": its session id}]); do not start a new child."
+- When a child finishes, check its files and tests. Run each failing case it reports.
+- A finished, failed or stopped child keeps its context. Give it follow-up work with council.publish(content, ping=[its session id]); the result names its new task. Do not start a new child for it."
     }
 }
 
@@ -3086,13 +3027,6 @@ mod tests {
         assert_eq!(
             value["alternatives"],
             json!([{"provider":"standby","model":"c"}])
-        );
-        assert!(
-            value["next"]
-                .as_str()
-                .unwrap()
-                .contains(r#"council.run([{"task": "...", "child": "child"}])"#),
-            "{value}"
         );
     }
 

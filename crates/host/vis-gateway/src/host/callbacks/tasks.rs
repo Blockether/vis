@@ -153,9 +153,6 @@ impl Handles {
             Ok(())
         };
         let spec = |row: &mut Value| -> Result<(), ApiError> {
-            if let Some(value) = row.get_mut("child") {
-                child(value)?;
-            }
             if let Some(values) = row.get_mut("after").and_then(Value::as_array_mut) {
                 for value in values {
                     child(value)?;

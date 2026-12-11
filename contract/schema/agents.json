@@ -117,10 +117,6 @@
                     },
                     "after": {
                       "$ref": "#/$defs/spawn/properties/after"
-                    },
-                    "child": {
-                      "type": "string",
-                      "minLength": 1
                     }
                   },
                   "required": [
@@ -134,25 +130,7 @@
                       "model"
                     ]
                   },
-                  "additionalProperties": false,
-                  "allOf": [
-                    {
-                      "if": {
-                        "required": [
-                          "child"
-                        ]
-                      },
-                      "then": {
-                        "propertyNames": {
-                          "enum": [
-                            "task",
-                            "child",
-                            "files"
-                          ]
-                        }
-                      }
-                    }
-                  ]
+                  "additionalProperties": false
                 }
               ]
             }
@@ -941,11 +919,6 @@
           "items": {
             "$ref": "#/$defs/model_pair"
           }
-        },
-        "next": {
-          "description": "For a failed child: the council.run call that continues it in its own session, with its context.",
-          "type": "string",
-          "minLength": 1
         }
       },
       "required": [

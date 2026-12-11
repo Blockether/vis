@@ -334,6 +334,35 @@
         },
         "entry_id": {
           "$ref": "#/$defs/entry_id"
+        },
+        "tasks": {
+          "description": "Only in a publish result: one task for each own child that this ping continued.",
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "type": "object",
+            "properties": {
+              "task_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "session_id": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "task_id",
+              "session_id"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [

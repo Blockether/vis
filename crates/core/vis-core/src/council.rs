@@ -448,8 +448,9 @@ async fn dispatched(
     entry: &Value,
     files: Option<&Value>,
     task: bool,
-) -> Result<(), ApiError> {
+) -> Result<Vec<Value>, ApiError> {
     let snapshot = snapshot(gw);
+    let mut tasks = Vec::new();
     let store = &gw.services().store;
     let id = entry["entry_id"].as_i64().unwrap_or_default();
     let required = entry["reply_required"] == true;
@@ -480,6 +481,9 @@ async fn dispatched(
             Ok(false)
         };
         if matches!(admission, Ok(true)) {
+            if let Some(row) = resumed.filter(|row| row["parent_id"] == author) {
+                tasks.push(crate::agents::follow_up(gw, author, &row).await?);
+            }
             continue;
         }
         let skipped = store
@@ -499,7 +503,7 @@ async fn dispatched(
             return Err(dispatch_refused());
         }
     }
-    Ok(())
+    Ok(tasks)
 }
 
 async fn prepare_recipient(
@@ -938,19 +942,23 @@ async fn publish_inner(
         )
         .await?;
     let inserted = record.inserted;
-    let entry = replay(record, &fingerprint)?;
+    let mut entry = replay(record, &fingerprint)?;
+    let mut tasks = Vec::new();
     if inserted {
         gw.team().published(&entry);
         host.inserted(&entry).await?;
-        dispatched(gw, &entry, opts.get("files"), task).await?;
+        tasks = dispatched(gw, &entry, opts.get("files"), task).await?;
     } else if task {
         return Err(dispatch_refused());
     }
     if inserted && required {
-        return Ok(store
+        entry = store
             .council_get(entry["entry_id"].as_i64().unwrap_or_default())
             .await?
-            .unwrap_or(entry));
+            .unwrap_or(entry);
+    }
+    if !tasks.is_empty() {
+        entry["tasks"] = tasks.into();
     }
     Ok(entry)
 }

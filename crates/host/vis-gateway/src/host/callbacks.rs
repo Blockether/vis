@@ -37,7 +37,7 @@ const CALLS: &[(&str, &[&str], &str)] = &[
     (
         "council.run",
         &["tasks"],
-        "Start child tasks. tasks: a list of strings or {\"task\": ..., \"role\": \"research|implement|verify\", \"title\": ...}. {\"task\": ..., \"child\": session_id} continues a finished, failed or stopped child in its own session, with its context. Returns one Task per child; await it for the answer.",
+        "Start new child tasks. tasks: a list of strings or {\"task\": ..., \"role\": \"research|implement|verify\", \"title\": ...}. Returns one Task per child; await it for the answer. To continue a child, use council.publish with ping.",
     ),
     (
         "council.cancel",
@@ -97,7 +97,7 @@ const CALLS: &[(&str, &[&str], &str)] = &[
     (
         "council.publish",
         &["content"],
-        "Publish a message or reply in a Council thread.",
+        "Publish a message or reply in a Council thread. A ping to your finished, failed or stopped child continues it with its context; tasks in the result name its new task.",
     ),
     (
         "council.read",

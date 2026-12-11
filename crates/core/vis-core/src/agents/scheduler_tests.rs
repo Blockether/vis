@@ -168,6 +168,13 @@ impl Store for Scheduler {
         })
     }
 
+    fn agent_resume(&self, id: String, turns: i64, at: i64) -> StoreFuture<'_, Option<Value>> {
+        self.agent_patch(
+            id,
+            json!({"status":"queued","resumed_turns":turns,"resumed_at":at}),
+        )
+    }
+
     fn agent_task_number(&self, _: String) -> StoreFuture<'_, i64> {
         let n = self.sequence.get() + 1;
         self.sequence.set(n);
@@ -318,6 +325,31 @@ fn a_new_leader_activation_recovers_orphans_without_touching_admitted_turns() {
     assert_eq!(rows[1]["status"], "failed");
     assert_eq!(rows[2]["status"], "queued");
     assert_eq!(rows[3]["status"], "queued");
+}
+
+#[test]
+fn a_ping_continues_a_failed_child_as_a_new_task() {
+    let scheduler = Rc::<Scheduler>::default();
+    let gw = gateway(scheduler.clone());
+    let batch = ready(run(&gw, &facts(LEADER.into()), json!({"tasks":["first"]}))).unwrap();
+    let child = batch[0]["session_id"].as_str().unwrap().to_owned();
+    ready(scheduler.agent_patch(child.clone(), json!({"status":"failed"}))).unwrap();
+    let entry = ready(council::publish(
+        &gw,
+        LEADER,
+        Map::from_iter([
+            ("content".into(), json!("continue")),
+            ("ping".into(), json!([child])),
+            ("activation_id".into(), json!("active")),
+        ]),
+        false,
+        "host",
+    ))
+    .unwrap();
+    assert_eq!(entry["tasks"][0]["session_id"], child.as_str(), "{entry}");
+    assert_ne!(entry["tasks"][0]["task_id"], batch[0]["task_id"]);
+    assert_eq!(scheduler.rows.borrow()[0]["status"], "queued");
+    assert_eq!(scheduler.admitted.borrow().len(), 2);
 }
 
 #[test]
