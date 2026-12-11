@@ -61,7 +61,6 @@ import {
   advanceSplit,
   blockStartsOf,
   remarkMessageGfm,
-  remarkParseCache,
   wholeSplit,
   type SplitPiece,
 } from '../lib/markdown-trees';
@@ -99,7 +98,8 @@ import { CopyButton } from '@/components/ui/copy-button';
 import { Item } from '@/components/ui/item';
 import { Spinner } from '@/components/ui/spinner';
 import { PROSE, Text } from '@/components/ui/text';
-import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
+import { defaultUrlTransform } from 'react-markdown';
+import { markdownRenderer } from '../lib/markdown-render';
 import remarkBreaks from 'remark-breaks';
 import { councilMarkdown } from '../lib/council-markdown';
 import { copyWithPastes, parseUserMessage, pasteChipLabel, type UserMessagePart } from '../lib/paste';
@@ -542,9 +542,9 @@ function markdownUrlTransform(url: string): string {
   return attachmentIdFromHref(url) || fileLocation(url) ? url : defaultUrlTransform(url);
 }
 
-/** Messages parse as GitHub markdown; the parse cache serves a text parsed before. */
-const MARKDOWN_PLUGINS = [remarkMessageGfm, remarkBareLinks, remarkParseCache];
-const HARD_BREAK_PLUGINS = [remarkMessageGfm, remarkBareLinks, remarkBreaks, remarkParseCache];
+/** Messages parse as GitHub markdown. */
+const MARKDOWN_PLUGINS = [remarkMessageGfm, remarkBareLinks];
+const HARD_BREAK_PLUGINS = [remarkMessageGfm, remarkBareLinks, remarkBreaks];
 
 type HastNode = {
   type: string;
@@ -575,6 +575,36 @@ function rehypeStandaloneImages() {
 }
 
 const IMAGE_PLUGINS = [rehypeStandaloneImages];
+
+/** A message: GitHub markdown, with figures and the links that this app opens. */
+const MESSAGE_MARKDOWN = markdownRenderer({
+  remarkPlugins: MARKDOWN_PLUGINS,
+  rehypePlugins: IMAGE_PLUGINS,
+  urlTransform: markdownUrlTransform,
+});
+/**
+ * A newline the model authored is a HARD break in reasoning: the engine's
+ * `reasoning->ast` emits `[:br]` for it and the TUI paints it as its own row.
+ * CommonMark would otherwise flow those lines into one paragraph.
+ */
+const HARD_BREAK_MARKDOWN = markdownRenderer({
+  remarkPlugins: HARD_BREAK_PLUGINS,
+  rehypePlugins: IMAGE_PLUGINS,
+  urlTransform: markdownUrlTransform,
+});
+/** Marks within one line (see `InlineMarkdown`); other elements unwrap to their text. */
+const INLINE_MARKDOWN = markdownRenderer({
+  remarkPlugins: MARKDOWN_PLUGINS,
+  allowedElements: ['p', 'strong', 'em', 'del', 'code'],
+  unwrapDisallowed: true,
+});
+/** Marks within one line with HTTP(S) links; raw HTML drops. */
+const INLINE_LINK_MARKDOWN = markdownRenderer({
+  remarkPlugins: MARKDOWN_PLUGINS,
+  allowedElements: ['p', 'strong', 'em', 'del', 'code', 'a'],
+  skipHtml: true,
+  unwrapDisallowed: true,
+});
 /** A figure keeps its proportions inside the column and at most a phone screen of height. */
 const FIGURE_IMAGE_CLASS = 'my-2 block h-auto max-h-80 w-auto max-w-full object-contain';
 /** A picture in running text, such as an item sprite, keeps the line height of its text. */
@@ -664,331 +694,319 @@ const MarkdownPiece = memo(function MarkdownPiece({
       </Button>
     );
   };
-  return (
-    <ReactMarkdown
-      urlTransform={markdownUrlTransform}
-      // A newline the model authored is a HARD break in reasoning: the engine's
-      // `reasoning->ast` emits `[:br]` for it and the TUI paints it as its own row.
-      // CommonMark would otherwise flow those lines into one paragraph.
-      remarkPlugins={hardBreaks ? HARD_BREAK_PLUGINS : MARKDOWN_PLUGINS}
-      rehypePlugins={IMAGE_PLUGINS}
-      components={{
-        a: ({ children, href, title, node }) => {
-          // A link to a file shows `name · L12`, as the TUI does (contract file-links.json).
-          const text = hastText(node);
-          const label = (href && fileLinkLabel(href, text)) || children;
-          const local = href && isLocalHref(href);
-          const attachmentId =
-            attachmentIdFromHref(href ?? '') ||
-            (local ? artifactLinks?.byName.get(href) : undefined);
-          if (attachmentId) return artifactButton(attachmentId, label, title, Boolean(local));
-          const location = href && fileLocation(href);
-          if (location) {
-            if (local && artifactLinks?.openByName && !location.line && !location.path.includes('/')) {
-              return fileUrlLink(location.path, label, (path) => {
-                artifactLinks.openByName?.(path, () => openPath?.(path));
-              });
+  return (hardBreaks ? HARD_BREAK_MARKDOWN : MESSAGE_MARKDOWN)(children, {
+    a: ({ children, href, title, node }) => {
+      // A link to a file shows `name · L12`, as the TUI does (contract file-links.json).
+      const text = hastText(node);
+      const label = (href && fileLinkLabel(href, text)) || children;
+      const local = href && isLocalHref(href);
+      const attachmentId =
+        attachmentIdFromHref(href ?? '') ||
+        (local ? artifactLinks?.byName.get(href) : undefined);
+      if (attachmentId) return artifactButton(attachmentId, label, title, Boolean(local));
+      const location = href && fileLocation(href);
+      if (location) {
+        if (local && artifactLinks?.openByName && !location.line && !location.path.includes('/')) {
+          return fileUrlLink(location.path, label, (path) => {
+            artifactLinks.openByName?.(path, () => openPath?.(path));
+          });
+        }
+        return fileUrlLink(location.path, label, openPath, undefined, location.line);
+      }
+      if (!href || local || /^\/(?!\/)/.test(href)) return <span>{label}</span>;
+      // A link to GitHub shows its mark. A short bare URL stays whole; one that the author
+      // marked, `<url>` or `[url](url)`, gets its short name. A long URL is always short.
+      const isMarked = !node?.properties?.dataBare;
+      return <WebLink href={href} label={repeatsUrl(text, href) ? text : label} title={title} isShortened={isMarked} />;
+    },
+    // A model names the image it attached by the path it wrote, which is on the
+    // gateway host. Only a web image loads here; a session artifact opens in the reader.
+    // Send no Referer: image hosts with hotlink protection (Fandom and others) answer 404
+    // to a foreign app origin, but serve the same URL without one.
+    img: ({ src, alt, title, node }) => {
+      const source = typeof src === 'string' ? src : '';
+      if (/^https?:/i.test(source))
+        return (
+          <img
+            src={source}
+            alt={alt ?? ''}
+            title={title}
+            referrerPolicy="no-referrer"
+            className={
+              node?.properties?.dataStandalone ? FIGURE_IMAGE_CLASS : INLINE_IMAGE_CLASS
             }
-            return fileUrlLink(location.path, label, openPath, undefined, location.line);
-          }
-          if (!href || local || /^\/(?!\/)/.test(href)) return <span>{label}</span>;
-          // A link to GitHub shows its mark. A short bare URL stays whole; one that the author
-          // marked, `<url>` or `[url](url)`, gets its short name. A long URL is always short.
-          const isMarked = !node?.properties?.dataBare;
-          return <WebLink href={href} label={repeatsUrl(text, href) ? text : label} title={title} isShortened={isMarked} />;
-        },
-        // A model names the image it attached by the path it wrote, which is on the
-        // gateway host. Only a web image loads here; a session artifact opens in the reader.
-        // Send no Referer: image hosts with hotlink protection (Fandom and others) answer 404
-        // to a foreign app origin, but serve the same URL without one.
-        img: ({ src, alt, title, node }) => {
-          const source = typeof src === 'string' ? src : '';
-          if (/^https?:/i.test(source))
-            return (
-              <img
-                src={source}
-                alt={alt ?? ''}
-                title={title}
-                referrerPolicy="no-referrer"
-                className={
-                  node?.properties?.dataStandalone ? FIGURE_IMAGE_CLASS : INLINE_IMAGE_CLASS
-                }
-              />
+          />
+        );
+      const name = localFilename(source);
+      const attachmentId =
+        attachmentIdFromHref(source) ||
+        artifactLinks?.byName.get(source) ||
+        (name ? artifactLinks?.byName.get(name) : undefined);
+      const label = alt || name || 'image';
+      if (attachmentId) return artifactButton(attachmentId, label, title, true);
+      if (name && artifactLinks?.openByName && (isLocalHref(source) || /^\/(?!\/)/.test(source))) {
+        return artifactButton('', label, title, true, () => artifactLinks.openByName?.(name));
+      }
+      return <span className="text-dialog-hint">{label}</span>;
+    },
+    blockquote: ({ children: quote }) => (
+      <blockquote
+        className={`${compact ? 'my-2 pl-3' : 'my-3 pl-4'} border-l border-edge-strong text-dialog-hint`}
+      >
+        {quote}
+      </blockquote>
+    ),
+    code: ({ children: inline }) => (
+      <code className={INLINE_CODE_CLASS}>{inline}</code>
+    ),
+    h1: ({ children: heading1 }) => (
+      <h1
+        aria-level={headingLevel}
+        className={`${heading('mb-1 mt-3 text-ui', 'mb-1.5 mt-4 text-subhead', 'mb-2 mt-6 text-head')} border-b border-edge-strong pb-1 font-semibold tracking-[-0.015em] text-heading-1`}
+      >
+        {heading1}
+      </h1>
+    ),
+    h2: ({ children: heading2 }) => (
+      <h2
+        aria-level={headingLevel}
+        className={`${heading('mb-1 mt-3 text-ui', 'mb-1 mt-3.5 text-title', 'mb-1.5 mt-5 text-subhead')} border-b border-edge-strong pb-0.5 font-semibold tracking-[-0.01em] text-heading-2`}
+      >
+        {heading2}
+      </h2>
+    ),
+    h3: ({ children: heading3 }) => (
+      <h3
+        aria-level={headingLevel}
+        className={`${heading('mb-0.5 mt-2.5 text-meta', 'mb-1 mt-3 text-body', 'mb-1 mt-4 text-title')} font-semibold text-heading-3`}
+      >
+        {heading3}
+      </h3>
+    ),
+    h4: ({ children: heading4 }) => (
+      <h4
+        aria-level={headingLevel}
+        className={`${heading('mb-0.5 mt-2 text-meta', 'mb-0.5 mt-2.5 text-body', 'mb-1 mt-3.5 text-body')} font-semibold text-heading-3`}
+      >
+        {heading4}
+      </h4>
+    ),
+    h5: ({ children: heading5 }) => (
+      <h5
+        aria-level={headingLevel}
+        className={`${heading('mb-0.5 mt-2 text-chip uppercase tracking-[0.06em]', 'mb-0.5 mt-2.5 text-ui', 'mb-1 mt-3 text-ui')} font-semibold text-heading-3`}
+      >
+        {heading5}
+      </h5>
+    ),
+    h6: ({ children: heading6 }) => (
+      <h6
+        aria-level={headingLevel}
+        className={`${heading('mb-0.5 mt-2 text-chip', 'mb-0.5 mt-2.5 text-meta', 'mb-1 mt-3 text-meta')} font-semibold uppercase tracking-[0.08em] text-heading-3`}
+      >
+        {heading6}
+      </h6>
+    ),
+    hr: () => <hr className={`${compact ? 'my-3' : 'my-5'} border-edge-strong`} />,
+    // A task item shows its box in the marker column, as the TUI shows `[✓]`.
+    li: ({ children: item, className }) => (
+      <JustifiedProse
+        as="li"
+        enabled={!nested}
+        className={`my-0.5 ${runningText} ${className?.includes('task-list-item') ? 'before:!content-none' : ''}`}
+      >
+        {item}
+      </JustifiedProse>
+    ),
+    // A task of a list: the box shows its state, and a screen reader reads it as
+    // a checkbox that a person cannot change.
+    input: ({ type, checked }) =>
+      type === 'checkbox' ? (
+        <span
+          role="checkbox"
+          aria-checked={Boolean(checked)}
+          aria-disabled="true"
+          aria-label={checked ? 'Done' : 'Not done'}
+          className={`absolute left-0 top-[0.25lh] inline-flex size-[1.5ch] items-center justify-center border border-field-edge ${checked ? 'bg-accent text-accent-foreground' : 'opacity-70'}`}
+        >
+          {checked && <CheckIcon aria-hidden="true" className="size-full" />}
+        </span>
+      ) : null,
+    ol: ({ children: list, node, start }) => {
+      // The markers share one column, so the widest number in the list sizes it:
+      // "9." fits three characters, "10." four and "100." five.
+      const items = node?.children.filter((child) => child.type === 'element').length ?? 0;
+      const last = (start ?? 1) + Math.max(items - 1, 0);
+      return (
+        <ol
+          start={start}
+          role="list"
+          style={{ '--marker-column': `${String(last).length + 2}ch` } as CSSProperties}
+          className={`${compact ? 'my-2' : 'my-3'} markdown-list space-y-0.5 pl-[2ch]`}
+        >
+          {list}
+        </ol>
+      );
+    },
+    p: ({ children: paragraph }) => {
+      const paragraphClass = `${compact ? 'my-2' : 'my-2.5'} ${runningText}`;
+      if (justifyHardBreaks && hardBreaks && !nested) {
+        const lines: ReactNode[][] = [[]];
+        for (const part of Children.toArray(paragraph)) {
+          if (isValidElement(part) && part.type === 'br') {
+            lines.push([]);
+          } else {
+            const line = lines[lines.length - 1];
+            // The Markdown break also carries a newline text node; its line is
+            // already represented by the next paragraph, not a leading space.
+            line.push(
+              typeof part === 'string' && lines.length > 1 && !line.length
+                ? part.replace(/^\r?\n/, '')
+                : part,
             );
-          const name = localFilename(source);
-          const attachmentId =
-            attachmentIdFromHref(source) ||
-            artifactLinks?.byName.get(source) ||
-            (name ? artifactLinks?.byName.get(name) : undefined);
-          const label = alt || name || 'image';
-          if (attachmentId) return artifactButton(attachmentId, label, title, true);
-          if (name && artifactLinks?.openByName && (isLocalHref(source) || /^\/(?!\/)/.test(source))) {
-            return artifactButton('', label, title, true, () => artifactLinks.openByName?.(name));
           }
-          return <span className="text-dialog-hint">{label}</span>;
-        },
-        blockquote: ({ children: quote }) => (
-          <blockquote
-            className={`${compact ? 'my-2 pl-3' : 'my-3 pl-4'} border-l border-edge-strong text-dialog-hint`}
-          >
-            {quote}
-          </blockquote>
-        ),
-        code: ({ children: inline }) => (
-          <code className={INLINE_CODE_CLASS}>{inline}</code>
-        ),
-        h1: ({ children: heading1 }) => (
-          <h1
-            aria-level={headingLevel}
-            className={`${heading('mb-1 mt-3 text-ui', 'mb-1.5 mt-4 text-subhead', 'mb-2 mt-6 text-head')} border-b border-edge-strong pb-1 font-semibold tracking-[-0.015em] text-heading-1`}
-          >
-            {heading1}
-          </h1>
-        ),
-        h2: ({ children: heading2 }) => (
-          <h2
-            aria-level={headingLevel}
-            className={`${heading('mb-1 mt-3 text-ui', 'mb-1 mt-3.5 text-title', 'mb-1.5 mt-5 text-subhead')} border-b border-edge-strong pb-0.5 font-semibold tracking-[-0.01em] text-heading-2`}
-          >
-            {heading2}
-          </h2>
-        ),
-        h3: ({ children: heading3 }) => (
-          <h3
-            aria-level={headingLevel}
-            className={`${heading('mb-0.5 mt-2.5 text-meta', 'mb-1 mt-3 text-body', 'mb-1 mt-4 text-title')} font-semibold text-heading-3`}
-          >
-            {heading3}
-          </h3>
-        ),
-        h4: ({ children: heading4 }) => (
-          <h4
-            aria-level={headingLevel}
-            className={`${heading('mb-0.5 mt-2 text-meta', 'mb-0.5 mt-2.5 text-body', 'mb-1 mt-3.5 text-body')} font-semibold text-heading-3`}
-          >
-            {heading4}
-          </h4>
-        ),
-        h5: ({ children: heading5 }) => (
-          <h5
-            aria-level={headingLevel}
-            className={`${heading('mb-0.5 mt-2 text-chip uppercase tracking-[0.06em]', 'mb-0.5 mt-2.5 text-ui', 'mb-1 mt-3 text-ui')} font-semibold text-heading-3`}
-          >
-            {heading5}
-          </h5>
-        ),
-        h6: ({ children: heading6 }) => (
-          <h6
-            aria-level={headingLevel}
-            className={`${heading('mb-0.5 mt-2 text-chip', 'mb-0.5 mt-2.5 text-meta', 'mb-1 mt-3 text-meta')} font-semibold uppercase tracking-[0.08em] text-heading-3`}
-          >
-            {heading6}
-          </h6>
-        ),
-        hr: () => <hr className={`${compact ? 'my-3' : 'my-5'} border-edge-strong`} />,
-        // A task item shows its box in the marker column, as the TUI shows `[✓]`.
-        li: ({ children: item, className }) => (
-          <JustifiedProse
-            as="li"
-            enabled={!nested}
-            className={`my-0.5 ${runningText} ${className?.includes('task-list-item') ? 'before:!content-none' : ''}`}
-          >
-            {item}
-          </JustifiedProse>
-        ),
-        // A task of a list: the box shows its state, and a screen reader reads it as
-        // a checkbox that a person cannot change.
-        input: ({ type, checked }) =>
-          type === 'checkbox' ? (
-            <span
-              role="checkbox"
-              aria-checked={Boolean(checked)}
-              aria-disabled="true"
-              aria-label={checked ? 'Done' : 'Not done'}
-              className={`absolute left-0 top-[0.25lh] inline-flex size-[1.5ch] items-center justify-center border border-field-edge ${checked ? 'bg-accent text-accent-foreground' : 'opacity-70'}`}
-            >
-              {checked && <CheckIcon aria-hidden="true" className="size-full" />}
-            </span>
-          ) : null,
-        ol: ({ children: list, node, start }) => {
-          // The markers share one column, so the widest number in the list sizes it:
-          // "9." fits three characters, "10." four and "100." five.
-          const items = node?.children.filter((child) => child.type === 'element').length ?? 0;
-          const last = (start ?? 1) + Math.max(items - 1, 0);
+        }
+        if (lines.length > 1)
           return (
-            <ol
-              start={start}
-              role="list"
-              style={{ '--marker-column': `${String(last).length + 2}ch` } as CSSProperties}
-              className={`${compact ? 'my-2' : 'my-3'} markdown-list space-y-0.5 pl-[2ch]`}
-            >
-              {list}
-            </ol>
+            <div className={paragraphClass}>
+              {lines.map((line, index) => (
+                <JustifiedProse key={index} className={`my-0 min-h-[1lh] ${runningText}`}>
+                  {line}
+                </JustifiedProse>
+              ))}
+            </div>
           );
-        },
-        p: ({ children: paragraph }) => {
-          const paragraphClass = `${compact ? 'my-2' : 'my-2.5'} ${runningText}`;
-          if (justifyHardBreaks && hardBreaks && !nested) {
-            const lines: ReactNode[][] = [[]];
-            for (const part of Children.toArray(paragraph)) {
-              if (isValidElement(part) && part.type === 'br') {
-                lines.push([]);
-              } else {
-                const line = lines[lines.length - 1];
-                // The Markdown break also carries a newline text node; its line is
-                // already represented by the next paragraph, not a leading space.
-                line.push(
-                  typeof part === 'string' && lines.length > 1 && !line.length
-                    ? part.replace(/^\r?\n/, '')
-                    : part,
-                );
-              }
-            }
-            if (lines.length > 1)
-              return (
-                <div className={paragraphClass}>
-                  {lines.map((line, index) => (
-                    <JustifiedProse key={index} className={`my-0 min-h-[1lh] ${runningText}`}>
-                      {line}
-                    </JustifiedProse>
-                  ))}
-                </div>
-              );
-          }
-          return (
-            <JustifiedProse enabled={!nested} className={paragraphClass}>
-              {paragraph}
-            </JustifiedProse>
-          );
-        },
-        pre: ({ children: codeNode }) => {
-          const raw = extractText(codeNode).replace(/\n$/, '');
-          const language = codeLanguage(codeNode);
-          if (language === 'diff' || language === 'patch' || language === 'udiff') {
-            return <DiffBlock value={stripMarks(raw)} compact={compact} frameless={nested} />;
-          }
-          // A CSV/TSV artifact is DATA: `attach` fences it as `vis-table` and
-          // both surfaces paint a real grid — the TUI's table dialog, this table.
-          if (language === 'vis-table') {
-            return <DataTable body={stripMarks(raw)} compact={compact} frameless={nested} />;
-          }
-          // A `mermaid` fence is a PICTURE: the TUI draws it with box-drawing
-          // glyphs, this surface draws the same source as an SVG with Pele.
-          // Anything Pele cannot draw falls back to the fence text.
-          if (language === 'mermaid') {
-            return (
-              <MermaidBlock
-                source={stripMarks(raw)}
+      }
+      return (
+        <JustifiedProse enabled={!nested} className={paragraphClass}>
+          {paragraph}
+        </JustifiedProse>
+      );
+    },
+    pre: ({ children: codeNode }) => {
+      const raw = extractText(codeNode).replace(/\n$/, '');
+      const language = codeLanguage(codeNode);
+      if (language === 'diff' || language === 'patch' || language === 'udiff') {
+        return <DiffBlock value={stripMarks(raw)} compact={compact} frameless={nested} />;
+      }
+      // A CSV/TSV artifact is DATA: `attach` fences it as `vis-table` and
+      // both surfaces paint a real grid — the TUI's table dialog, this table.
+      if (language === 'vis-table') {
+        return <DataTable body={stripMarks(raw)} compact={compact} frameless={nested} />;
+      }
+      // A `mermaid` fence is a PICTURE: the TUI draws it with box-drawing
+      // glyphs, this surface draws the same source as an SVG with Pele.
+      // Anything Pele cannot draw falls back to the fence text.
+      if (language === 'mermaid') {
+        return (
+          <MermaidBlock
+            source={stripMarks(raw)}
+            compact={compact}
+            frameless={nested}
+            fallback={
+              <SyntaxCodeBlock
+                value={raw}
+                language={language}
                 compact={compact}
                 frameless={nested}
-                fallback={
-                  <SyntaxCodeBlock
-                    value={raw}
-                    language={language}
-                    compact={compact}
-                    frameless={nested}
-                    padded={!nested}
-                  />
-                }
+                padded={!nested}
               />
-            );
-          }
-          // A PDF or a note is a DOCUMENT: it never reaches the model, and the
-          // fence carries a descriptor only. The attachment rail below the block
-          // already shows that artifact as an openable tile, so painting the
-          // fence too put the same file on screen twice — the fence itself is
-          // rendered as nothing.
-          if (language === 'vis-doc') return null;
-          // A picture fence names a file on the gateway host, which this app cannot load.
-          // Like the TUI card, it is its own block with the name and size, apart from the prose.
-          if (language === 'vis-image') {
-            const picture = imageFence(stripMarks(raw));
-            const attachmentId =
-              artifactLinks?.byName.get(picture.name) ||
-              artifactLinks?.byName.get(localFilename(picture.path));
-            return (
-              <div
-                role="group"
-                aria-label={picture.name}
-                className={`${compact ? 'my-2' : 'my-3'} border border-edge-strong bg-code px-3 py-2 font-mono text-meta text-code-foreground`}
-              >
-                <div className="font-semibold">
-                  {attachmentId
-                    ? artifactButton(attachmentId, picture.name, undefined, true)
-                    : picture.name}
-                </div>
-                <div className="text-dialog-hint">{picture.meta}</div>
-              </div>
-            );
-          }
-          return (
-            <SyntaxCodeBlock
-              value={raw}
-              language={language}
-              compact={compact}
-              frameless={nested}
-              padded={!nested}
-            />
-          );
-        },
-        strong: ({ children: strong }) => <strong className="font-semibold">{strong}</strong>,
-        table: ({ children: table }) => (
+            }
+          />
+        );
+      }
+      // A PDF or a note is a DOCUMENT: it never reaches the model, and the
+      // fence carries a descriptor only. The attachment rail below the block
+      // already shows that artifact as an openable tile, so painting the
+      // fence too put the same file on screen twice — the fence itself is
+      // rendered as nothing.
+      if (language === 'vis-doc') return null;
+      // A picture fence names a file on the gateway host, which this app cannot load.
+      // Like the TUI card, it is its own block with the name and size, apart from the prose.
+      if (language === 'vis-image') {
+        const picture = imageFence(stripMarks(raw));
+        const attachmentId =
+          artifactLinks?.byName.get(picture.name) ||
+          artifactLinks?.byName.get(localFilename(picture.path));
+        return (
           <div
-            role="region"
-            aria-label="Table"
-            tabIndex={0}
-            className={`${compact ? 'my-2' : 'my-3'} max-w-full overflow-x-auto overscroll-x-contain border border-edge-strong`}
+            role="group"
+            aria-label={picture.name}
+            className={`${compact ? 'my-2' : 'my-3'} border border-edge-strong bg-code px-3 py-2 font-mono text-meta text-code-foreground`}
           >
-            {/* The table sits on the SAME step as the surrounding prose — hardcoding
-                `text-ui` made a tool result's table one step BIGGER than the compact
-                code blocks (`text-meta`) in the very same card.
-                A CELL IS NOT RUNNING PROSE. Inline `code` and links carry `break-all`,
-                which gives the auto layout a one-character column it is free to starve.
-                the auto layout is free to starve. Measured at 390px: the file column got
-                58px of a 366px bubble and painted `manifest.json` down six lines, while
-                the scroller around this table had nothing left to scroll. Word-break goes
-                back to `normal` here — the inherited `overflow-wrap: break-word` still
-                breaks a token too long for a line of its own — so a column asks for the
-                width its content needs and a wide table reaches for the scroller. */}
-            {/* The scroll viewport owns the frame; separate cell borders stay inside
-                it in WebKit, including the bottom edge and partly visible columns. */}
-            <table
-              className={`w-full border-separate border-spacing-0 ${compact ? 'text-meta' : 'text-ui mouse:text-title'} [&_a]:[word-break:normal] [&_code]:[word-break:normal]`}
-            >
-              {table}
-            </table>
+            <div className="font-semibold">
+              {attachmentId
+                ? artifactButton(attachmentId, picture.name, undefined, true)
+                : picture.name}
+            </div>
+            <div className="text-dialog-hint">{picture.meta}</div>
           </div>
-        ),
-        // `align-top`: one wrapping cell makes the whole row tall, and middle-aligned
-        // neighbours then float in the middle of that emptiness. Rows read as rows
-        // when every cell starts on the first line.
-        td: ({ children: cell }) => (
-          <td
-            className={`${compact ? 'px-1.5 py-1' : 'px-2 py-1.5'} border-r border-t border-edge text-left align-top last:border-r-0`}
-          >
-            {cell}
-          </td>
-        ),
-        th: ({ children: cell }) => (
-          <th
-            className={`${compact ? 'px-1.5 py-1' : 'px-2 py-1.5'} border-r border-edge bg-code text-left align-top font-semibold last:border-r-0`}
-          >
-            {cell}
-          </th>
-        ),
-        ul: ({ children: list }) => (
-          <ul
-            role="list"
-            className={`${compact ? 'my-2' : 'my-3'} markdown-list space-y-0.5 pl-[2ch]`}
-          >
-            {list}
-          </ul>
-        ),
-      }}
-    >
-      {children}
-    </ReactMarkdown>
-  );
+        );
+      }
+      return (
+        <SyntaxCodeBlock
+          value={raw}
+          language={language}
+          compact={compact}
+          frameless={nested}
+          padded={!nested}
+        />
+      );
+    },
+    strong: ({ children: strong }) => <strong className="font-semibold">{strong}</strong>,
+    table: ({ children: table }) => (
+      <div
+        role="region"
+        aria-label="Table"
+        tabIndex={0}
+        className={`${compact ? 'my-2' : 'my-3'} max-w-full overflow-x-auto overscroll-x-contain border border-edge-strong`}
+      >
+        {/* The table sits on the SAME step as the surrounding prose — hardcoding
+            `text-ui` made a tool result's table one step BIGGER than the compact
+            code blocks (`text-meta`) in the very same card.
+            A CELL IS NOT RUNNING PROSE. Inline `code` and links carry `break-all`,
+            which gives the auto layout a one-character column it is free to starve.
+            the auto layout is free to starve. Measured at 390px: the file column got
+            58px of a 366px bubble and painted `manifest.json` down six lines, while
+            the scroller around this table had nothing left to scroll. Word-break goes
+            back to `normal` here — the inherited `overflow-wrap: break-word` still
+            breaks a token too long for a line of its own — so a column asks for the
+            width its content needs and a wide table reaches for the scroller. */}
+        {/* The scroll viewport owns the frame; separate cell borders stay inside
+            it in WebKit, including the bottom edge and partly visible columns. */}
+        <table
+          className={`w-full border-separate border-spacing-0 ${compact ? 'text-meta' : 'text-ui mouse:text-title'} [&_a]:[word-break:normal] [&_code]:[word-break:normal]`}
+        >
+          {table}
+        </table>
+      </div>
+    ),
+    // `align-top`: one wrapping cell makes the whole row tall, and middle-aligned
+    // neighbours then float in the middle of that emptiness. Rows read as rows
+    // when every cell starts on the first line.
+    td: ({ children: cell }) => (
+      <td
+        className={`${compact ? 'px-1.5 py-1' : 'px-2 py-1.5'} border-r border-t border-edge text-left align-top last:border-r-0`}
+      >
+        {cell}
+      </td>
+    ),
+    th: ({ children: cell }) => (
+      <th
+        className={`${compact ? 'px-1.5 py-1' : 'px-2 py-1.5'} border-r border-edge bg-code text-left align-top font-semibold last:border-r-0`}
+      >
+        {cell}
+      </th>
+    ),
+    ul: ({ children: list }) => (
+      <ul
+        role="list"
+        className={`${compact ? 'my-2' : 'my-3'} markdown-list space-y-0.5 pl-[2ch]`}
+      >
+        {list}
+      </ul>
+    ),
+  });
 });
 
 /**
@@ -1351,40 +1369,28 @@ export const InlineMarkdown = memo(function InlineMarkdown({
   links?: boolean;
 }) {
   if (!links && !INLINE_MARK.test(children)) return <>{children}</>;
-  return (
-    <ReactMarkdown
-      remarkPlugins={MARKDOWN_PLUGINS}
-      allowedElements={
-        links ? ['p', 'strong', 'em', 'del', 'code', 'a'] : ['p', 'strong', 'em', 'del', 'code']
-      }
-      skipHtml={links}
-      unwrapDisallowed
-      components={{
-        p: ({ children: content }) => <>{content}</>,
-        strong: ({ children: content }) => <strong className="font-bold">{content}</strong>,
-        em: ({ children: content }) => <em>{content}</em>,
-        del: ({ children: content }) => <del>{content}</del>,
-        // The code span inherits the line's font size.
-        code: ({ children: code }) => <code className={INLINE_CODE_CLASS}>{code}</code>,
-        a: ({ children: label, href }) =>
-          href && /^https?:\/\//i.test(href) ? (
-            <a
-              href={href}
-              className="font-medium text-inherit underline underline-offset-3 hover:text-code-result"
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={(event) => event.stopPropagation()}
-            >
-              {label}
-            </a>
-          ) : (
-            <>{label}</>
-          ),
-      }}
-    >
-      {children}
-    </ReactMarkdown>
-  );
+  return (links ? INLINE_LINK_MARKDOWN : INLINE_MARKDOWN)(children, {
+    p: ({ children: content }) => <>{content}</>,
+    strong: ({ children: content }) => <strong className="font-bold">{content}</strong>,
+    em: ({ children: content }) => <em>{content}</em>,
+    del: ({ children: content }) => <del>{content}</del>,
+    // The code span inherits the line's font size.
+    code: ({ children: code }) => <code className={INLINE_CODE_CLASS}>{code}</code>,
+    a: ({ children: label, href }) =>
+      href && /^https?:\/\//i.test(href) ? (
+        <a
+          href={href}
+          className="font-medium text-inherit underline underline-offset-3 hover:text-code-result"
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(event) => event.stopPropagation()}
+        >
+          {label}
+        </a>
+      ) : (
+        <>{label}</>
+      ),
+  });
 });
 
 function ToolSummary({ children, className }: { children: string; className: string }) {

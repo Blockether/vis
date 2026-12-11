@@ -26,15 +26,18 @@ vi.mock('../lib/artifacts', async (importOriginal) => {
   };
 });
 
-// react-markdown parses its text on every render, so each render is one parse.
+// Each text a renderer renders; a streamed state is never kept, so each one is a parse.
 const parsed: string[] = [];
-vi.mock('react-markdown', async (importOriginal) => {
-  const original = await importOriginal<typeof import('react-markdown')>();
+vi.mock('../lib/markdown-render', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../lib/markdown-render')>();
   return {
     ...original,
-    default: (options: Parameters<typeof original.default>[0]) => {
-      parsed.push(options.children ?? '');
-      return original.default(options);
+    markdownRenderer: (settings: Parameters<typeof original.markdownRenderer>[0]) => {
+      const render = original.markdownRenderer(settings);
+      return (text: string, components: Parameters<typeof render>[1]) => {
+        parsed.push(text);
+        return render(text, components);
+      };
     },
   };
 });

@@ -78,6 +78,8 @@
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "fflate": "0.8.3",
+    "hast-util-to-jsx-runtime": "2.3.6",
+    "html-url-attributes": "3.0.1",
     "jsqr": "1.4.0",
     "lucide-react": "1.78.0",
     "mdast-util-from-markdown": "2.1.0",
@@ -89,8 +91,12 @@
     "react-markdown": "10.1.0",
     "remark-breaks": "4.0.0",
     "remark-gfm": "4.0.1",
+    "remark-parse": "11.0.0",
+    "remark-rehype": "11.1.2",
     "tailwind-merge": "3.7.3",
-    "three": "0.187.0"
+    "three": "0.187.0",
+    "unified": "11.0.5",
+    "unist-util-visit": "5.1.0"
   },
   "devDependencies": {
     "@babel/core": "7.29.16",

@@ -3,24 +3,17 @@ import remarkGfm from 'remark-gfm';
 import { approxBytes, registerMemorySource } from './perf';
 
 /**
- * A SESSION OPENED AGAIN DOES NOT PARSE ITS MARKDOWN AGAIN. Every switch remounts
- * the session screen, and react-markdown parses each message when it mounts. In a
- * long transcript that parse is most of the time between the tap and the frame
- * that shows the session. This cache keeps the syntax tree of each text the app
- * parsed, keyed by the text, so a later parse of the same text takes a copy.
- *
- * The cache wraps remark-parse and runs before every transform. Each plugin list
- * that carries it parses with remark-gfm; remark-breaks only transforms. A plugin
- * that changes how text parses needs a cache of its own.
- *
- * Transforms edit the tree in place: remark-breaks splits text at each newline.
- * The cache therefore keeps its own copy and gives every parse a fresh clone,
- * which costs about a tenth of the parse it replaces.
+ * A SESSION OPENED AGAIN DOES NOT RENDER ITS MARKDOWN AGAIN. Every switch remounts
+ * the session screen, and far transcript chunks mount again while the reader scrolls.
+ * Parsing a text and turning it into HTML elements was most of that mount. This cache
+ * keeps the finished tree of each text, keyed by the renderer and the text, so a later
+ * render of the same text only builds its React elements (see `markdown-render.ts`).
+ * A kept tree is shared: no caller may change it.
  *
  * A STREAMED TEXT PARSES ONLY ITS OPEN BLOCKS. Each flush of a stream gives the
  * message a longer text. A parse of the whole text made each flush cost more than
  * the flush before it. In markdown only the last top-level block of a text can
- * still change. The parse therefore notes where each top-level block starts, and
+ * still change. The renderer therefore notes where each top-level block starts, and
  * `advanceSplit` cuts a growing text after its closed blocks.
  */
 
@@ -33,7 +26,7 @@ const ENTRY_COST = 256;
 /** Texts that can grow at the same time: an answer, its reasoning and a tool result. */
 const STREAMS = 4;
 
-const trees = new Map<string, unknown>();
+const trees = new Map<string, { text: string; tree: unknown }>();
 let held = 0;
 let recent: string[] = [];
 
@@ -42,33 +35,33 @@ function cost(text: string): number {
 }
 
 /** Keep `tree` as the newest entry and drop the least recently used past the budget. */
-function keep(text: string, tree: unknown): void {
+function keep(key: string, text: string, tree: unknown): void {
   if (cost(text) > MARKDOWN_TREE_BUDGET) return;
-  trees.set(text, tree);
+  trees.set(key, { text, tree });
   held += cost(text);
-  for (const oldest of trees.keys()) {
+  for (const [oldest, entry] of trees) {
     if (held <= MARKDOWN_TREE_BUDGET) break;
     trees.delete(oldest);
-    held -= cost(oldest);
+    held -= cost(entry.text);
   }
 }
 
 /**
- * The tree of `text`: a copy of the kept tree, or what `parse` returns.
+ * The tree that `build` makes of `text`: the kept tree under `key`, or a new one.
  *
  * A streamed text grows by appending, so each state of a stream extends the one
- * before it. Such a state is parsed but not kept: it does not render again, and
+ * before it. Such a state is built but not kept: it does not render again, and
  * one long stream would otherwise push every finished text out. A stream's text
- * is kept when it is parsed again unchanged, as the transcript shows it.
+ * is kept when it is built again unchanged, as the transcript shows it.
  */
-export function cachedTree<T>(text: string, parse: () => T): T {
-  const kept = trees.get(text);
+export function cachedTree<T>(key: string, text: string, build: () => T): T {
+  const kept = trees.get(key);
   if (kept !== undefined) {
-    trees.delete(text);
-    trees.set(text, kept);
-    return structuredClone(kept) as T;
+    trees.delete(key);
+    trees.set(key, kept);
+    return kept.tree as T;
   }
-  const tree = parse();
+  const tree = build();
   if (!text) return tree;
   const stream = recent.findIndex((before) => text.length > before.length && text.startsWith(before));
   if (stream >= 0) {
@@ -76,7 +69,7 @@ export function cachedTree<T>(text: string, parse: () => T): T {
     return tree;
   }
   recent = [text, ...recent.filter((before) => before !== text)].slice(0, STREAMS);
-  keep(text, structuredClone(tree));
+  keep(key, text, tree);
   return tree;
 }
 
@@ -95,14 +88,20 @@ const starts = new Map<string, readonly number[]>();
 
 type ParsedRoot = { children?: Array<{ position?: { start?: { offset?: number } } }> };
 
-/** Note where each top-level block of `text` starts in its parsed `tree`. */
-function noteStarts(text: string, tree: unknown): void {
+/** Where each top-level block of a parsed markdown `tree` starts, or nothing when one lacks a position. */
+export function blockOffsets(tree: unknown): readonly number[] | undefined {
   const offsets: number[] = [];
   for (const child of (tree as ParsedRoot).children ?? []) {
     const offset = child.position?.start?.offset;
-    if (offset === undefined) return;
+    if (offset === undefined) return undefined;
     offsets.push(offset);
   }
+  return offsets;
+}
+
+/** Note where each top-level block of `text` starts. */
+export function noteStarts(text: string, offsets: readonly number[] | undefined): void {
+  if (!offsets) return;
   starts.delete(text);
   starts.set(text, offsets);
   for (const oldest of starts.keys()) {
@@ -111,24 +110,10 @@ function noteStarts(text: string, tree: unknown): void {
   }
 }
 
-/** Where each top-level block of `text` starts, if the app parsed `text` recently. */
+/** Where each top-level block of `text` starts, if the app rendered `text` recently. */
 export function blockStartsOf(text: string): readonly number[] | undefined {
   return starts.get(text);
 }
-
-/**
- * A remark plugin that sends the parser of its processor through `cachedTree`. It also
- * notes the block starts of each parsed text for `advanceSplit`.
- */
-export const remarkParseCache: RemarkPlugin = function remarkParseCache() {
-  const parse = this.parser;
-  if (!parse) return;
-  this.parser = (text, file) => {
-    const tree = cachedTree(text, () => parse(text, file));
-    noteStarts(text, tree);
-    return tree;
-  };
-};
 
 /** A run of whole top-level blocks, at `start` in the text that it comes from. */
 export interface SplitPiece {
@@ -195,6 +180,6 @@ export function advanceSplit(
 
 registerMemorySource('markdown trees', () => {
   let bytes = 0;
-  for (const [text, tree] of trees) bytes += approxBytes(text) + approxBytes(tree);
+  for (const { text, tree } of trees.values()) bytes += approxBytes(text) + approxBytes(tree);
   return [{ source: 'markdown trees', bytes, entries: trees.size }];
 });
