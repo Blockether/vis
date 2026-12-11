@@ -10,3 +10,4 @@
 | [`vis-events`](vis-events/) | Event streams and replay. The `native` feature adds the file journal. |
 | [`vis-policy`](vis-policy/) | Access rules and path grants |
 | [`vis-schema`](vis-schema/) | Schema checks |
+| [`vis-secrets-masking`](vis-secrets-masking/) | Find secrets in text and mask them before a model sees them |

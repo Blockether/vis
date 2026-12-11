@@ -263,6 +263,10 @@ opt-level = 2
 [profile.release.package.vis-tui]
 opt-level = 3
 
+# The secret scanner runs on every tool result: speed over size, still under 1 MB.
+[profile.release.package.vis-secrets-masking]
+opt-level = 3
+
 # cargo shear: idn.rs includes idn_props.rs as data.
 [workspace.metadata.cargo-shear]
 ignored-paths = ["crates/core/vis-schema/src/idn_props.rs"]

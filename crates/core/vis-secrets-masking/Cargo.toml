@@ -1,0 +1,17 @@
+[package]
+name = "vis-secrets-masking"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Find secrets in text and replace them with stable markers before a model sees them."
+
+# No dependencies: the scanner is hand-written byte code, so the release binary stays under 1 MB.
+[dependencies]
+
+[[bin]]
+name = "vis-secrets-masking"
+path = "src/main.rs"
+
+[lints]
+workspace = true
