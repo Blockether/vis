@@ -65,7 +65,7 @@ import {
   wholeSplit,
   type SplitPiece,
 } from '../lib/markdown-trees';
-import { AlertIcon, ArrowOutIcon, CheckIcon, ChevronIcon, ForkIcon, ImageIcon, PasteIcon, PauseIcon, PlayIcon } from './icons';
+import { AlertIcon, ArrowOutIcon, CheckIcon, ChevronIcon, ImageIcon, PasteIcon, PauseIcon, PlayIcon } from './icons';
 import { archiveOpenVerb, keepArchive } from '../lib/artifact-open';
 import { artifactShareVerb, shareArtifact } from '../lib/artifact-share';
 import {
@@ -3799,7 +3799,7 @@ export const IterationTrace = memo(function IterationTrace({
   if (!segments.length) return null;
   return (
     <ActivityAttachmentContext.Provider value={iterationAttachment(iterations, client, sid)}>
-      <div ref={rootRef} className="mb-2.5 grid gap-2.5" data-before-card={beforeCard || undefined}>
+      <div ref={rootRef} className="mb-2.5 flex flex-col gap-2.5" data-before-card={beforeCard || undefined}>
         {shown.map((segment, index) => (
           <TraceSegment
             key={segment.key}
@@ -5039,7 +5039,7 @@ export const AssistantMessage = memo(function AssistantMessage({
                 disabled={isForking}
                 aria-label="Fork from this turn"
               >
-                <ForkIcon className="size-3" aria-hidden />
+                <span className="fork-mark size-3" aria-hidden />
                 {isForking ? 'Forking...' : 'Fork from this turn'}
               </Button>
             </span>
