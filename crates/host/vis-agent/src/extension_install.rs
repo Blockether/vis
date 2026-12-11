@@ -50,7 +50,7 @@ fn candidate(link: &str, home: Option<&Path>) -> Option<Candidate> {
         return Some(Candidate::Release);
     }
     let plain = link.split(['?', '#']).next().unwrap_or(link);
-    let filename = plain.rsplit('/').next().unwrap_or(plain);
+    let filename = plain.rsplit(['/', '\\']).next().unwrap_or(plain);
     if filename == ASSET {
         return Some(Candidate::Release);
     }
