@@ -21,6 +21,7 @@ export function installFrameProbe(node, { liveId, liveText, history }) {
   let anchor;
   let raf;
   let liveFrames = 0, lastReply = 0;
+  const recentScrollTops = [];
   let version = 0;
   const mutations = new MutationObserver(() => version++);
   mutations.observe(node, { subtree: true, childList: true, attributes: true, characterData: true });
@@ -60,9 +61,13 @@ export function installFrameProbe(node, { liveId, liveText, history }) {
   function sample() {
     counts[phase] = (counts[phase] ?? 0) + 1;
     const viewport = view();
+    recentScrollTops.push(node.scrollTop);
+    if (recentScrollTops.length > 6) recentScrollTops.shift();
     const { chunks, rows } = visible(viewport);
     const empty = chunks.find((el) => !rows.some((item) => el.contains(item)));
-    if (empty) report('blank chunk', { firstTurn: empty.dataset.firstTurn, top: node.scrollTop });
+    if (empty) report('blank chunk', { firstTurn: empty.dataset.firstTurn, top: node.scrollTop,
+      mounted: !empty.hasAttribute('data-empty-turn-chunk'), rows: empty.children.length,
+      rect: nums(box(empty), viewport), recentScrollTops: [...recentScrollTops] });
     if (!rows.length) report('no visible turns', { top: node.scrollTop });
     const blank = rows.find((el) => overlap(box(el), viewport) > 48 &&
       !hasText(el, viewport));
