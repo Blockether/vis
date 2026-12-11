@@ -647,3 +647,60 @@ fn transcript_search_pages_display_text_in_transcript_order() {
     assert_eq!(page.hits[2].turn_id, second);
     assert_eq!(page.hits[2].turn_position, 1);
 }
+
+#[test]
+fn search_hit_positions_follow_the_transcript_across_branches() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db, "branches");
+    let other = session(&db, "other");
+    for i in 0..3 {
+        turn(&db, &other, &format!("other {i}"));
+    }
+    let mut asked = Vec::new();
+    for round in 0..3 {
+        for i in 0..4 {
+            let request = if i == 2 {
+                format!("quokka {round}")
+            } else {
+                format!("plain {round} {i}")
+            };
+            asked.push(turn(&db, &sid, &request));
+        }
+        db.session_fork(
+            &sid,
+            &ForkSession {
+                root: format!("/branch-{round}"),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+    }
+    db.turn_retry(&asked[6], None, None, None).unwrap();
+    turn(&db, &other, "quokka other");
+    let window = db.session_turn_window(&sid, 100, Some(0)).unwrap().turns;
+    assert_eq!(
+        window.iter().map(|t| &t.id).collect::<Vec<_>>(),
+        asked.iter().collect::<Vec<_>>()
+    );
+    let found = db.session_search(Some("api"), "quokka", None).unwrap();
+    let hits = &found.iter().find(|s| s.id == sid).unwrap().hits;
+    let mut positions = hits
+        .iter()
+        .map(|h| (h.turn_id.clone(), h.turn_position))
+        .collect::<Vec<_>>();
+    positions.sort_by_key(|p| p.1);
+    assert_eq!(
+        positions,
+        [
+            (asked[2].clone(), 2),
+            (asked[6].clone(), 6),
+            (asked[10].clone(), 10)
+        ]
+    );
+    let hits = &found.iter().find(|s| s.id == other).unwrap().hits;
+    assert_eq!(
+        hits.iter().map(|h| h.turn_position).collect::<Vec<_>>(),
+        [3]
+    );
+}

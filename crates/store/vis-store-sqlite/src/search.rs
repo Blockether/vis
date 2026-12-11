@@ -335,19 +335,88 @@ fn attach_positions(
     is_in_title || !hits.is_empty()
 }
 
+/// Transcript ordinal of each found turn, as `session_turn_window` numbers it,
+/// from the hit's own state and the deeper chain states only.
+///
+/// The window counts the turns that have a turn state. Every committed turn
+/// has one: `create_on` and `copy_turn` insert both in one transaction and no
+/// path deletes a turn state alone. The schema triggers keep the positions of
+/// a state 1..n and immutable. So a deeper state adds `max(position)` turns and
+/// the hit adds `position - 1`, without reading each earlier turn. The hit
+/// itself is still checked: an orphan hit stays out, as in the window.
 fn turn_positions(db: &Connection, sessions: &str, found: &str) -> Result<BTreeMap<String, usize>> {
-    let order = crate::sql::ORDER.trim_start_matches("ORDER BY ");
-    let sql = format!("WITH RECURSIVE chain(sid,id,parent_state_id,depth) AS (
+    let sql = "WITH RECURSIVE chain(sid,id,parent_state_id,depth) AS (
         SELECT s.session_soul_id,s.id,s.parent_state_id,0 FROM json_each(?1) j
         JOIN session_state s ON s.id=(SELECT id FROM session_state WHERE session_soul_id=j.value ORDER BY version DESC LIMIT 1)
         UNION ALL SELECT c.sid,s.id,s.parent_state_id,c.depth+1 FROM chain c JOIN session_state s ON s.id=c.parent_state_id),
-        positions AS (SELECT q.id,row_number() OVER (PARTITION BY c.sid ORDER BY {order})-1 ordinal
-        FROM chain c JOIN session_turn_soul q ON q.session_state_id=c.id
-        WHERE EXISTS(SELECT 1 FROM session_turn_state WHERE session_turn_soul_id=q.id))
-        SELECT id,ordinal FROM positions WHERE id IN (SELECT value FROM json_each(?2))");
-    Ok(rows(db, &sql, params![sessions, found], |r| {
+        hit AS MATERIALIZED (SELECT q.id,q.position,c.sid,c.depth FROM (SELECT DISTINCT value FROM json_each(?2)) j
+        CROSS JOIN session_turn_soul q ON q.id=j.value CROSS JOIN chain c ON c.id=q.session_state_id WHERE EXISTS(SELECT 1 FROM session_turn_state WHERE session_turn_soul_id=q.id)),
+        deep AS MATERIALIZED (SELECT c.sid,c.depth,coalesce((SELECT max(position) FROM session_turn_soul WHERE session_state_id=c.id),0) n
+        FROM chain c WHERE c.depth>(SELECT min(depth) FROM hit WHERE hit.sid=c.sid))
+        SELECT h.id,h.position-1+(SELECT coalesce(sum(n),0) FROM deep d WHERE d.sid=h.sid AND d.depth>h.depth) FROM hit h";
+    Ok(rows(db, sql, params![sessions, found], |r| {
         Ok((r.get(0)?, r.get(1)?))
     })?
     .into_iter()
     .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::SqliteStore;
+    use std::collections::BTreeMap;
+    use vis_store::TurnStore;
+
+    /// Two sessions. `a` branches three times (`a0` <- `a1` <- `ae` <- `a2`,
+    /// `ae` without turns) and keeps an abandoned sibling `ax` of `a1`; `b` has
+    /// one state. The last turn of `a2` and `b0` has no turn state, and one
+    /// turn was retried.
+    const GRAPH: &str = "
+        INSERT INTO session_soul(id,created_at) VALUES('a',0),('b',0);
+        INSERT INTO session_root(id,root,created_at) VALUES('r0','/0',0),('r1','/1',0),('r2','/2',0),('rx','/x',0),('re','/e',0),('rb','/b',0);
+        INSERT INTO session_state(id,session_soul_id,parent_state_id,root_id,version,created_at) VALUES
+            ('a0','a',NULL,'r0',0,0),('ax','a','a0','rx',1,0),('a1','a','a0','r1',2,0),('ae','a','a1','re',3,0),('a2','a','ae','r2',4,0),('b0','b',NULL,'rb',0,0);
+        INSERT INTO session_turn_soul(id,session_state_id,position,created_at) VALUES
+            ('a0-1','a0',1,5),('a0-2','a0',2,1),('a0-3','a0',3,9),('ax-1','ax',1,0),
+            ('a1-1','a1',1,0),('a1-2','a1',2,0),('a2-1','a2',1,0),('a2-2','a2',2,0),('a2-3','a2',3,0),
+            ('b0-1','b0',1,0),('b0-2','b0',2,0),('b0-3','b0',3,0);
+        INSERT INTO session_turn_state(id,session_turn_soul_id,version,status,created_at)
+            SELECT 's-'||id,id,0,'done',0 FROM session_turn_soul WHERE id NOT IN ('a2-3','b0-3');
+        INSERT INTO session_turn_state(id,session_turn_soul_id,version,status,created_at) VALUES('s-a1-1b','a1-1',1,'done',0);";
+
+    #[test]
+    fn hit_positions_match_the_transcript_window() {
+        let store = SqliteStore::memory().unwrap();
+        store.write(|db| Ok(db.execute_batch(GRAPH)?)).unwrap();
+        let mut expected = BTreeMap::new();
+        for sid in ["a", "b"] {
+            let window = store.session_turn_window(sid, 100, Some(0)).unwrap();
+            for (ordinal, turn) in window.turns.into_iter().enumerate() {
+                expected.insert(turn.id, ordinal);
+            }
+        }
+        assert_eq!(expected.len(), 9);
+        let every = [
+            "a0-1", "a0-2", "a0-3", "ax-1", "a1-1", "a1-2", "a2-1", "a2-2", "a2-3", "b0-1", "b0-2",
+            "b0-3", "a2-3", "missing",
+        ];
+        let positions = store
+            .read(|db| {
+                super::turn_positions(
+                    db,
+                    &serde_json::to_string(&["a", "b"])?,
+                    &serde_json::to_string(&every)?,
+                )
+            })
+            .unwrap();
+        assert_eq!(positions, expected);
+        for (turn, ordinal) in &expected {
+            let one = store
+                .read(|db| {
+                    super::turn_positions(db, r#"["b","a"]"#, &serde_json::to_string(&[turn])?)
+                })
+                .unwrap();
+            assert_eq!(one, BTreeMap::from([(turn.clone(), *ordinal)]));
+        }
+    }
 }
