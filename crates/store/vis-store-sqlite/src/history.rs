@@ -43,6 +43,15 @@ const CURRENT_ROOT: &str = "SELECT q.session_state_id,q.position FROM session_tu
       AND x.id=(SELECT id FROM session_state WHERE session_soul_id=?1 ORDER BY version DESC LIMIT 1)
       AND EXISTS(SELECT 1 FROM session_turn_state WHERE session_turn_soul_id=q.id)";
 
+fn repack_guard(table: &str, trigger: &str) -> &'static str {
+    if table == "session_turn_iteration" && trigger == "au" {
+        "WHEN typeof(OLD.tool_calls) <> 'text' OR typeof(NEW.tool_calls) <> 'blob' OR NOT EXISTS (
+            SELECT 1 FROM main.vis_json_payload_progress WHERE name='repacking-tool-calls') "
+    } else {
+        ""
+    }
+}
+
 fn install_guards(db: &Connection) -> Result<()> {
     if one(
         db,
@@ -78,8 +87,9 @@ fn install_guards(db: &Connection) -> Result<()> {
             ("DELETE".to_owned(), "ad", &["OLD"][..]),
             (format!("UPDATE OF {columns}"), "au", &["OLD", "NEW"][..]),
         ] {
+            let guard = repack_guard(table, name);
             let mut sql = format!(
-                "CREATE TEMP TRIGGER vis_history_{table}_{name} AFTER {event} ON main.{table} BEGIN "
+                "CREATE TEMP TRIGGER vis_history_{table}_{name} AFTER {event} ON main.{table} {guard}BEGIN "
             );
             for row in changed {
                 let predicate = match table {

@@ -1,6 +1,6 @@
 use crate::types::*;
 use crate::{
-    Error, Result, SqliteStore, column_error, json_col, new_id, now_ms, one, payload, rows,
+    Error, Result, SqliteStore, json_col, new_id, now_ms, one, packed_json, payload, rows,
 };
 use rusqlite::{Connection, Row, params, params_from_iter, types::Value as Sql};
 use serde_json::Value;
@@ -13,11 +13,7 @@ fn row(r: &Row<'_>) -> rusqlite::Result<Aggregate> {
         aggregate_key: json_col(r, "aggregate_key")?.unwrap_or(Value::Null),
         kind: json_col(r, "kind")?.unwrap_or(Value::Null),
         index_data: json_col(r, "index_data")?,
-        content: r
-            .get::<_, Option<String>>("content")?
-            .map(|v| payload::json(&v))
-            .transpose()
-            .map_err(|e| column_error(r, "content", e))?,
+        content: packed_json::json(r, "content")?,
         scope: AggregateScope {
             session_soul_id: r.get("session_soul_id")?,
             session_state_id: r.get("session_state_id")?,
@@ -54,10 +50,16 @@ pub(crate) fn put(db: &Connection, input: &NewAggregate, upsert: bool) -> Result
             .as_ref()
             .map(normalized_aggregate_state)
             .transpose()?
-            .map(|v| payload::pack(&v))
+            .map(|v| payload::pack(&v).map(Sql::Text))
             .transpose()?
+    } else if input.extension_id == PARKED_STEP_OWNER && input.kind == PARKED_STEP_KIND {
+        input.content.as_ref().map(packed_json::pack).transpose()?
     } else {
-        input.content.as_ref().map(payload::pack).transpose()?
+        input
+            .content
+            .as_ref()
+            .map(|v| payload::pack(v).map(Sql::Text))
+            .transpose()?
     };
     let sql=format!("INSERT INTO extension_aggregate(id,extension_id,aggregate_key,kind,index_data,content,session_soul_id,session_state_id,session_turn_state_id,session_turn_iteration_id,session_turn_iteration_block_index,session_turn_iteration_block_id,created_at,updated_at)
         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?13) {} RETURNING *",if upsert {"ON CONFLICT(extension_id,aggregate_key,kind,scope_key) DO UPDATE SET index_data=excluded.index_data,content=excluded.content,session_soul_id=excluded.session_soul_id,

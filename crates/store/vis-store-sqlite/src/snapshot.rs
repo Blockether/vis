@@ -1,8 +1,8 @@
 //! Raw store rows as a JSON snapshot tree. Remap local keys on restore.
 use crate::types::*;
 use crate::{
-    Error, Result, SqliteStore, new_id, now_ms, one, rows, sessions::latest_state,
-    turns::latest_turn,
+    Error, Result, SqliteStore, column_error, new_id, now_ms, one, packed_json, rows,
+    sessions::latest_state, turns::latest_turn,
 };
 use rusqlite::{Connection, params_from_iter, types::Value as Sql};
 use serde_json::{Map, Value as S, json};
@@ -43,6 +43,10 @@ fn row_map(db: &Connection, sql: &str, id: &str) -> Result<Vec<Fields>> {
                     Sql::Integer(n) => json!(n),
                     Sql::Real(n) => json!(n),
                     Sql::Text(s) => S::String(s),
+                    Sql::Blob(b) if col == "tool_calls" => {
+                        let raw = packed_json::unpack(&b).map_err(|e| column_error(row, col, e))?;
+                        S::String(String::from_utf8(raw).map_err(|e| column_error(row, col, e))?)
+                    }
                     Sql::Blob(b) => S::String(vis_codec::base64::base64_encode(&b)),
                 };
                 Ok((col.clone(), val))
@@ -104,7 +108,12 @@ fn insert(
     for key in statement.column_names() {
         if let Some(val) = row.remove(key) {
             columns.push(key);
-            values.push(sql_value(val)?);
+            values.push(match val {
+                S::String(text) if table == "session_turn_iteration" && key == "tool_calls" => {
+                    packed_json::from_text(text)
+                }
+                value => sql_value(value)?,
+            });
         }
     }
     let names = columns.join(",");

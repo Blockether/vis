@@ -102,8 +102,6 @@ pub struct IterationUsage {
     pub id: String,
     pub position: i64,
     pub status: TurnStatus,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub forms: Option<Vec<Value>>,
     pub input_tokens: i64,
     pub input_cache_write_tokens: i64,
     pub input_cache_read_tokens: i64,

@@ -432,4 +432,9 @@ pub trait Store:
 
     /// Release the backend. A later call returns [`Error::Closed`].
     fn close(&mut self);
+    /// Compact one bounded batch of legacy model steps and tool forms.
+    /// True asks the idle worker to check again.
+    fn maintain_json_payloads(&self) -> Result<bool> {
+        Ok(false)
+    }
 }

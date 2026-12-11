@@ -9,8 +9,7 @@ use vis_engine::{
 };
 use vis_providers::canonical::Route;
 
-const OWNER: &str = "com.blockether.vis.internal.gateway.restart";
-const ITERATION: &str = "rust-model-step";
+use db::{PARKED_STEP_KIND as ITERATION, PARKED_STEP_OWNER as OWNER};
 
 pub(crate) struct Checkpoint {
     pub turn: Turn,
@@ -241,6 +240,95 @@ mod tests {
         transcript::text_message,
     };
     use vis_providers::canonical::{Message, Role};
+
+    #[tokio::test]
+    async fn recovers_exact_provider_steps_from_a_reopened_store() {
+        let home = super::super::tests::Shadow::new();
+        let path = home.0.join("db").to_string_lossy().into_owned();
+        let (store, opened, worker) = NativeStore::start(path.clone(), home.0.clone()).unwrap();
+        opened.await.unwrap().unwrap();
+        let run = store
+            .call(|w| {
+                let sid = w.db.session_create(&db::NewSession {
+                    root: "/work".into(),
+                    ..Default::default()
+                })?;
+                let tid = "turn".to_owned();
+                let mut turn: Turn = serde_json::from_value(json!({
+                    "session_id":sid,"turn_id":tid,"status":"streaming","request_kind":"user",
+                    "created_at":1,"started_at":1,"request":"Question"
+                }))?;
+                turn.input.request = "Question".into();
+                let claim = w.db.claim_recoverable_turn(
+                    &db::NewTurn {
+                        id: Some(tid.clone()),
+                        session_id: sid.clone(),
+                        user_request: Some(turn.input.request.clone()),
+                        status: Some(db::TurnStatus::Running),
+                        ..Default::default()
+                    },
+                    &Default::default(),
+                    None,
+                    Some(&Checkpoint::initial(&turn, None).pending()),
+                )?;
+                Ok(Run {
+                    session_id: sid,
+                    turn_id: tid,
+                    run_id: claim.state_id,
+                })
+            })
+            .await
+            .unwrap();
+        let steps: Vec<Step> = (1..=2).map(|position| serde_json::from_value(json!({
+            "position":position,"turn_position":1,
+            "assistant":text_message(Role::Assistant,format!("step {position}")),
+            "input":[text_message(Role::User, format!("Context {position}: ").repeat(1024))],
+            "forms":[],"follow_up":[text_message(Role::User,"Continue")],
+            "result_delta":"delta","assistant_prose":"prose","duration_ms":12,"model_duration_ms":34,
+        })).unwrap()).collect();
+        for step in &steps {
+            assert!(
+                store
+                    .turn_record(
+                        run.clone(),
+                        vis_engine::driver::Record::Step(Box::new(step.clone())),
+                        None,
+                        None,
+                        None
+                    )
+                    .await
+                    .unwrap()
+                    .0
+            );
+        }
+        drop(store);
+        worker.join().unwrap();
+
+        let (reopened, opened, worker) = NativeStore::start(path, home.0.clone()).unwrap();
+        opened.await.unwrap().unwrap();
+        let row = reopened.pending_turns().await.unwrap().turns.remove(0);
+        let got = reopened
+            .resume_turn(
+                row,
+                db::PendingOwner {
+                    owner_pid: Some(i64::from(std::process::id())),
+                    owner_started_at: None,
+                },
+                None,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(got.steps, steps);
+        for (resumed, original) in got.steps.iter().zip(&steps) {
+            assert_eq!(
+                serde_json::to_vec(&resumed.replay(None, None)).unwrap(),
+                serde_json::to_vec(&original.replay(None, None)).unwrap()
+            );
+        }
+        drop(reopened);
+        worker.join().unwrap();
+    }
 
     #[test]
     fn recovery_drops_old_shell_updates_and_starts_with_an_empty_baseline() {

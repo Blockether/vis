@@ -573,8 +573,8 @@ CREATE TABLE session_turn_iteration (
   -- The python_execution program this iteration executed.
   code                            TEXT NOT NULL,
 
-  -- JSON-encoded vec of executed forms. Each form carries printed stdout or an
-  -- error; NULL/empty on empty iterations.
+  -- Executed forms with stdout or an error. Plain JSON TEXT or a Zstandard
+  -- frame in a BLOB; NULL on empty iterations.
   tool_calls                      TEXT,
   -- Counts from tool_calls, written with it. NULL on a row from an earlier Vis:
   -- a reader counts the BLOB and writes the counts back. No CHECK: an open adds
@@ -670,13 +670,6 @@ INSERT INTO session_turn_replay_revision (id, revision) VALUES (-1, hex(randombl
 
 CREATE TRIGGER trg_session_turn_replay_revision_insert
 AFTER INSERT ON session_turn_iteration
-BEGIN
-  INSERT INTO session_turn_replay_revision (turn_state_id, revision) VALUES (NEW.session_turn_state_id, hex(randomblob(16)))
-  ON CONFLICT(turn_state_id) DO UPDATE SET revision = excluded.revision;
-END;
-
-CREATE TRIGGER trg_session_turn_replay_revision_update
-AFTER UPDATE ON session_turn_iteration
 BEGIN
   INSERT INTO session_turn_replay_revision (turn_state_id, revision) VALUES (NEW.session_turn_state_id, hex(randomblob(16)))
   ON CONFLICT(turn_state_id) DO UPDATE SET revision = excluded.revision;
@@ -896,7 +889,7 @@ CREATE TABLE extension_aggregate (
   kind                        TEXT NOT NULL CHECK (trim(kind) <> ''),          -- JSON
 
   index_data                  TEXT,            -- JSON query and index fields
-  content                     TEXT,            -- JSON TEXT for py-state; binary for other kinds
+  content                     TEXT,            -- JSON TEXT; parked model steps may use a Zstandard BLOB
 
   session_soul_id        TEXT
                               REFERENCES session_soul(id) ON DELETE CASCADE,
@@ -1471,3 +1464,21 @@ CREATE INDEX idx_runtime_checkpoint_session ON runtime_checkpoint(session_id, se
 -- Runtime checkpoint pruning (generation 34).
 ALTER TABLE session_turn_soul ADD COLUMN checkpoint_pruned INTEGER NOT NULL DEFAULT 0
   CHECK (checkpoint_pruned IN (0, 1));
+
+-- JSON payload compaction (generation 36).
+-- Each row tracks the last rowid checked for one table. NULL marks completion.
+CREATE TABLE IF NOT EXISTS vis_json_payload_progress (
+  name TEXT PRIMARY KEY NOT NULL,
+  cursor INTEGER
+);
+
+-- Background packing changes no replay data. Its guard is transactional.
+DROP TRIGGER IF EXISTS trg_session_turn_replay_revision_update;
+CREATE TRIGGER trg_session_turn_replay_revision_update
+AFTER UPDATE ON session_turn_iteration
+WHEN typeof(OLD.tool_calls) <> 'text' OR typeof(NEW.tool_calls) <> 'blob'
+  OR NOT EXISTS (SELECT 1 FROM vis_json_payload_progress WHERE name='repacking-tool-calls')
+BEGIN
+  INSERT INTO session_turn_replay_revision (turn_state_id, revision) VALUES (NEW.session_turn_state_id, hex(randomblob(16)))
+  ON CONFLICT(turn_state_id) DO UPDATE SET revision = excluded.revision;
+END;

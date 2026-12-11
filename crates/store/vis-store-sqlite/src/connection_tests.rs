@@ -528,3 +528,324 @@ fn idle_maintenance_defers_while_another_writer_is_active() {
     drop(lock);
     assert!(!db.maintain_request_data().unwrap());
 }
+
+#[test]
+fn large_iteration_forms_are_packed_but_export_as_plain_json() {
+    use vis_store::{IterationReadOptions, IterationStore, NewIteration, NewSession, NewTurn};
+    let store = SqliteStore::memory().unwrap();
+    let sid = store
+        .session_create(&NewSession {
+            root: "/work".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let turn = store
+        .turn_create(&NewTurn {
+            session_id: sid.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+    let body = serde_json::json!({"src":"read()","stdout":"line of output\n".repeat(256)});
+    let id = store
+        .iteration_append(&NewIteration {
+            turn_id: turn.clone(),
+            code: "read()".into(),
+            forms: vec![body.clone()],
+            ..Default::default()
+        })
+        .unwrap();
+    let check = |store: &SqliteStore, turn: &str| {
+        let forms = store
+            .turn_iterations(turn, IterationReadOptions::default())
+            .unwrap()
+            .remove(0)
+            .forms;
+        assert_eq!(forms, Some(vec![body.clone()]));
+    };
+    check(&store, &turn);
+    store
+        .read(|db| {
+            assert_eq!(
+                db.query_row(
+                    "SELECT typeof(tool_calls) FROM session_turn_iteration WHERE id=?1",
+                    [&id],
+                    |r| r.get::<_, String>(0)
+                )?,
+                "blob"
+            );
+            Ok(())
+        })
+        .unwrap();
+    let tree = store.snapshot_tree(&sid, 1024).unwrap().unwrap();
+    let exported = tree["sessions"][0]["turns"][0]["iterations"][0]["tool_calls"]
+        .as_str()
+        .unwrap();
+    let stored: serde_json::Value = serde_json::from_str(exported).unwrap();
+    assert_eq!(stored[0]["stdout"], body["stdout"]);
+    let (restored, _) = store
+        .restore_snapshot(
+            &tree,
+            &vis_store::RestoreSnapshot {
+                root: "/restored".into(),
+                group_id: None,
+                key: None,
+                sha256: "fixture".into(),
+                is_atif: false,
+            },
+        )
+        .unwrap();
+    let restored_turn = store.session_turns_meta(&restored).unwrap().remove(0).id;
+    check(&store, &restored_turn);
+    let fork = store
+        .session_fork_with_state(&sid, &turn, "/fork", &mut |_, _| Ok(()))
+        .unwrap()
+        .unwrap();
+    let fork_turn = store.session_turns_meta(&fork).unwrap().remove(0).id;
+    check(&store, &fork_turn);
+}
+
+#[test]
+fn iteration_accounting_does_not_read_tool_calls() {
+    use vis_store::{IterationStore, NewIteration, NewSession, NewTurn, Tokens};
+    let store = SqliteStore::memory().unwrap();
+    let sid = store
+        .session_create(&NewSession {
+            root: "/work".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let turn = store
+        .turn_create(&NewTurn {
+            session_id: sid,
+            ..Default::default()
+        })
+        .unwrap();
+    let id = store
+        .iteration_append(&NewIteration {
+            turn_id: turn.clone(),
+            tokens: Some(Tokens {
+                input: Some(10),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .unwrap();
+    store
+        .write(|db| {
+            db.execute(
+                "UPDATE session_turn_iteration SET tool_calls='not-json' WHERE id=?1",
+                [&id],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let usage = store
+        .turns_iteration_usage(std::slice::from_ref(&turn))
+        .unwrap();
+    assert_eq!(usage[&turn][0].input_tokens, 10);
+}
+
+#[test]
+fn only_parked_model_step_aggregates_are_packed() {
+    use vis_store::{AggregateFilter, AggregateStore, NewAggregate};
+    let store = SqliteStore::memory().unwrap();
+    let content = serde_json::json!({"input":"model input ".repeat(256)});
+    for (owner, kind, expected) in [
+        (
+            "com.blockether.vis.internal.gateway.restart",
+            "rust-model-step",
+            "blob",
+        ),
+        (
+            "com.blockether.vis.internal.gateway.restart",
+            "other",
+            "text",
+        ),
+        ("some-extension", "rust-model-step", "text"),
+    ] {
+        let saved = store
+            .extension_aggregate_put(&NewAggregate {
+                extension_id: owner.into(),
+                aggregate_key: serde_json::json!("1"),
+                kind: serde_json::json!(kind),
+                index_data: None,
+                content: Some(content.clone()),
+                scope: Default::default(),
+            })
+            .unwrap();
+        assert_eq!(saved.content, Some(content.clone()));
+        assert_eq!(
+            store
+                .extension_aggregate_get(&AggregateFilter {
+                    id: Some(saved.id.clone()),
+                    ..Default::default()
+                })
+                .unwrap()
+                .unwrap()
+                .content,
+            Some(content.clone())
+        );
+        store
+            .read(|db| {
+                assert_eq!(
+                    db.query_row(
+                        "SELECT typeof(content) FROM extension_aggregate WHERE id=?1",
+                        [&saved.id],
+                        |r| r.get::<_, String>(0)
+                    )?,
+                    expected
+                );
+                Ok(())
+            })
+            .unwrap();
+    }
+}
+
+#[test]
+fn legacy_json_compaction_is_bounded_and_resumes_after_reopen() {
+    use vis_store::{
+        AggregateFilter, AggregateStore, IterationStore, NewAggregate, NewIteration, NewSession,
+        NewTurn, TurnStatus,
+    };
+    let temp = Temp::new();
+    let store = SqliteStore::open(&temp.0).unwrap();
+    let sid = store
+        .session_create(&NewSession {
+            root: "/work".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let turn = store
+        .turn_create(&NewTurn {
+            session_id: sid.clone(),
+            user_request: Some("Old question".into()),
+            status: Some(TurnStatus::Done),
+            ..Default::default()
+        })
+        .unwrap();
+    let current = store
+        .turn_create(&NewTurn {
+            session_id: sid.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+    let form = serde_json::json!({"stdout":"a repeated tool message ".repeat(256)});
+    for _ in 0..70 {
+        store
+            .iteration_append(&NewIteration {
+                turn_id: turn.clone(),
+                code: "read()".into(),
+                ..Default::default()
+            })
+            .unwrap();
+    }
+    let parked = store
+        .extension_aggregate_put(&NewAggregate {
+            extension_id: vis_store::PARKED_STEP_OWNER.into(),
+            aggregate_key: serde_json::json!("1"),
+            kind: serde_json::json!(vis_store::PARKED_STEP_KIND),
+            index_data: None,
+            content: None,
+            scope: Default::default(),
+        })
+        .unwrap();
+    let old_text = format!("[ {{ \"stdout\": {} }} ]", form["stdout"]);
+    store.write(|db| {
+        db.execute("UPDATE session_turn_iteration SET tool_calls=?1",[&old_text])?;
+        db.execute("UPDATE extension_aggregate SET content=?1 WHERE id=?2",(&form.to_string(),&parked.id))?;
+        db.execute_batch("DROP TRIGGER trg_session_turn_replay_revision_update; DROP TABLE vis_json_payload_progress; UPDATE vis_schema SET generation=35 WHERE id=1;")?;
+        Ok(())
+    }).unwrap();
+    drop(store);
+    let read = |store: &SqliteStore| {
+        store
+            .read(|db| {
+                let steps =
+                    crate::iterations::replay_iterations_on(db, std::slice::from_ref(&turn))?;
+                Ok(serde_json::to_vec(
+                    &steps[&turn]
+                        .iter()
+                        .map(|s| (&s.forms, s.position, &s.assistant_prose))
+                        .collect::<Vec<_>>(),
+                )?)
+            })
+            .unwrap()
+    };
+    let blobs = |store: &SqliteStore| {
+        store
+            .read(|db| {
+                Ok(db.query_row(
+                    "SELECT count(*) FROM session_turn_iteration WHERE typeof(tool_calls)='blob'",
+                    [],
+                    |r| r.get::<_, usize>(0),
+                )?)
+            })
+            .unwrap()
+    };
+    let store = SqliteStore::open(&temp.0).unwrap();
+    assert_eq!(blobs(&store), 0, "opening a store doesn't pack any forms");
+    let before = read(&store);
+    let tip = store
+        .model_history_slice(&sid, &current, None)
+        .unwrap()
+        .cursor
+        .unwrap();
+    let metadata = store.iterations_meta(std::slice::from_ref(&turn)).unwrap();
+    assert!(store.maintain_json_payloads().unwrap());
+    let more = store
+        .model_history_slice(&sid, &current, Some(&tip))
+        .unwrap();
+    assert!(
+        more.appended,
+        "packing bytes must not invalidate provider history"
+    );
+    assert_eq!(
+        store.iterations_meta(std::slice::from_ref(&turn)).unwrap(),
+        metadata
+    );
+    let first = blobs(&store);
+    assert!((1..=32).contains(&first));
+    drop(store);
+    let store = SqliteStore::open(&temp.0).unwrap();
+    assert_eq!(blobs(&store), first);
+    let mut done = false;
+    for _ in 0..72 {
+        if !store.maintain_json_payloads().unwrap() {
+            done = true;
+            break;
+        }
+    }
+    assert!(done);
+    assert_eq!(blobs(&store), 70);
+    assert_eq!(read(&store), before);
+    let after = store
+        .extension_aggregate_get(&AggregateFilter {
+            id: Some(parked.id.clone()),
+            ..Default::default()
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(after.content, Some(form));
+    store
+        .read(|db| {
+            let frame: Vec<u8> = db.query_row(
+                "SELECT tool_calls FROM session_turn_iteration LIMIT 1",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(
+                crate::packed_json::unpack(&frame).unwrap(),
+                old_text.as_bytes()
+            );
+            assert_eq!(
+                db.query_row(
+                    "SELECT typeof(content) FROM extension_aggregate WHERE id=?1",
+                    [&parked.id],
+                    |r| r.get::<_, String>(0)
+                )?,
+                "blob"
+            );
+            Ok(())
+        })
+        .unwrap();
+}

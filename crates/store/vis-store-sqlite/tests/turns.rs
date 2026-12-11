@@ -295,14 +295,8 @@ fn display_forms_health_and_prose() {
         .unwrap();
     assert!(usage["missing"].is_empty());
     assert_eq!(usage[&id][0].input_tokens, 1);
-    assert_eq!(usage[&id][0].forms.as_ref().unwrap()[0]["stdout"], "source");
-    assert!(
-        usage[&id][0].forms.as_ref().unwrap()[0]
-            .get("src")
-            .is_none()
-    );
     let usage_wire = serde_json::to_value(&usage[&id][0]).unwrap();
-    for field in ["code", "request_health", "assistant_prose"] {
+    for field in ["forms", "code", "request_health", "assistant_prose"] {
         assert!(usage_wire.get(field).is_none());
     }
     let options = IterationReadOptions {

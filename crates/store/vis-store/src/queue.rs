@@ -49,3 +49,7 @@ pub struct TurnRun {
     pub state_id: String,
     pub position: i64,
 }
+
+/// Internal aggregate owner and kind for model steps saved before a turn settles.
+pub const PARKED_STEP_OWNER: &str = "com.blockether.vis.internal.gateway.restart";
+pub const PARKED_STEP_KIND: &str = "rust-model-step";

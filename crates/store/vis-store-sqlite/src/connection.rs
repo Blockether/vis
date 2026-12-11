@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use crate::schema::schema;
 use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
-/// The native store generation. Generation 35 retires unused iteration fields.
-pub const GENERATION: i64 = 35;
+/// The native store generation. Generation 36 packs model steps and tool forms.
+pub const GENERATION: i64 = 36;
 // The vendored `schema.sql` must be the generation that this store writes.
 const _: () = assert!(crate::sql::GENERATION == GENERATION);
 const WRITE_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -294,6 +294,10 @@ impl vis_store::Store for SqliteStore {
     fn close(&mut self) {
         self.0 = None;
     }
+
+    fn maintain_json_payloads(&self) -> vis_store::Result<bool> {
+        self.compact_json_payloads()
+    }
 }
 
 fn is_busy(error: &Error) -> bool {
@@ -359,21 +363,19 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
         crate::sql::DISPLAY_REQUEST_FROM => {
             db.execute_batch(crate::sql::DISPLAY_REQUEST_UPGRADE)?
         }
-        32..=34 => (),
+        32..=35 => (),
         _ => return Err(SchemaError::mismatch(Some(stored))),
     }
-    if stored < 34 {
-        let schema = schema()?;
-        let marker = if stored == 33 {
-            "-- Runtime checkpoint pruning (generation 34)."
-        } else {
-            "-- Runtime checkpoint ledger (generation 33)."
-        };
-        let (_, upgrade) = schema
-            .split_once(marker)
-            .ok_or(Error::Invalid("Missing checkpoint schema."))?;
-        db.execute_batch(upgrade)?;
-    }
+    let schema = schema()?;
+    let marker = match stored {
+        ..=32 => "-- Runtime checkpoint ledger (generation 33).",
+        33 => "-- Runtime checkpoint pruning (generation 34).",
+        _ => "-- JSON payload compaction (generation 36).",
+    };
+    let (_, upgrade) = schema
+        .split_once(marker)
+        .ok_or(Error::Invalid("Missing schema upgrade."))?;
+    db.execute_batch(upgrade)?;
     // Leave retired iteration columns in the old layout. SQLite would rewrite every row.
     db.execute(
         "UPDATE vis_schema SET generation=?1,updated_at=?2 WHERE id=1",

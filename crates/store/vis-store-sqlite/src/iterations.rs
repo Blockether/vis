@@ -1,7 +1,8 @@
 use crate::one;
 use crate::types::*;
 use crate::{
-    Result, SqliteStore, blob_text, json_col, new_id, now_ms, payload, rows, turns::latest_turn,
+    Result, SqliteStore, blob_text, json_col, new_id, now_ms, packed_json, payload, rows,
+    turns::latest_turn,
 };
 use rusqlite::{Connection, Row, params};
 use serde_json::Value;
@@ -50,7 +51,7 @@ const DISPLAY:&str="i.id,i.session_turn_state_id,i.position,i.status,i.created_a
     i.prompt_cache_reusable_tokens,i.prompt_cache_continuity";
 
 fn iteration_forms(r: &Row<'_>, code: &str) -> rusqlite::Result<Option<Vec<Value>>> {
-    let mut forms = json_col(r, "tool_calls")?.and_then(|value| {
+    let mut forms = packed_json::json(r, "tool_calls")?.and_then(|value| {
         if let Value::Array(forms) = value {
             Some(forms)
         } else {
@@ -312,7 +313,7 @@ impl SqliteStore {
                 .max(0);
         }
         let forms = (!forms.is_empty())
-            .then(|| payload::pack(&Value::Array(forms)))
+            .then(|| packed_json::pack(&Value::Array(forms)))
             .transpose()?;
         let prose = input.assistant_prose.as_deref().unwrap_or_default().trim();
         let thinking = input
@@ -485,8 +486,7 @@ impl IterationStore for SqliteStore {
         self.read(|db| turns_iterations_on(db, ids, options))
     }
 
-    /// Latest-attempt counters, routing, and the tool forms used to compute usage.
-    /// Does not read the code, answer, or request health.
+    /// Latest-attempt counters and routing, without reading payload columns.
     fn turns_iteration_usage(
         &self,
         ids: &[String],
@@ -500,13 +500,13 @@ impl IterationStore for SqliteStore {
         }
         let ids = serde_json::to_string(ids)?;
         self.read(|db| {
-            let data = rows(db,"SELECT s.session_turn_soul_id,i.id,i.position,i.status,i.tool_calls,i.input_tokens,
+            let data = rows(db,"SELECT s.session_turn_soul_id,i.id,i.position,i.status,i.input_tokens,
                 i.input_cache_write_tokens,i.input_cache_read_tokens,i.output_tokens,i.output_reasoning_tokens,i.cost_usd,
                 i.llm_selected_provider,i.llm_selected_model,i.llm_actual_provider,i.llm_actual_model,i.is_llm_fallback
                 FROM session_turn_state s JOIN session_turn_iteration i ON i.session_turn_state_id=s.id
                 WHERE s.session_turn_soul_id IN (SELECT value FROM json_each(?1)) AND s.version=(SELECT max(x.version) FROM session_turn_state x WHERE x.session_turn_soul_id=s.session_turn_soul_id)
                 ORDER BY i.position",[ids],|r|Ok((r.get::<_,String>("session_turn_soul_id")?,IterationUsage {
-                    id:r.get("id")?,position:r.get("position")?,status:crate::turn_status(r,"status")?,forms:json_col(r,"tool_calls")?.and_then(|v|match v {Value::Array(forms)=>Some(forms),_=>None}),
+                    id:r.get("id")?,position:r.get("position")?,status:crate::turn_status(r,"status")?,
                     input_tokens:r.get::<_,Option<i64>>("input_tokens")?.unwrap_or_default(),input_cache_write_tokens:r.get::<_,Option<i64>>("input_cache_write_tokens")?.unwrap_or_default(),
                     input_cache_read_tokens:r.get::<_,Option<i64>>("input_cache_read_tokens")?.unwrap_or_default(),output_tokens:r.get::<_,Option<i64>>("output_tokens")?.unwrap_or_default(),
                     output_reasoning_tokens:r.get::<_,Option<i64>>("output_reasoning_tokens")?.unwrap_or_default(),cost_usd:r.get::<_,Option<f64>>("cost_usd")?.unwrap_or_default(),

@@ -90,18 +90,21 @@ async fn call(
 
 #[tokio::test]
 async fn later_turns_replay_saved_calls_but_not_opaque_thinking() {
-    use vis_providers::canonical::{Content, Role};
+    use vis_engine::transcript::text_message;
+    use vis_providers::canonical::{Content, Message, Role, ToolCall};
     let home = Shadow::new();
+    let stdout = "Seen once, in a long tool result. ".repeat(128);
+    let saved_stdout = stdout.clone();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
-    let (sid, current) = store.call(|w| {
+    let (sid, current) = store.call(move |w| {
         let sid = w.db.session_create(&db::NewSession { root: "/history-fixture".into(), ..Default::default() })?;
         let make = |request: &str| w.db.turn_create(&db::NewTurn {
             session_id: sid.clone(), user_request: Some(request.into()), ..Default::default()
         });
         let old = make("First question")?;
         w.db.iteration_append(&db::NewIteration {
-            turn_id: old.clone(), forms: vec![json!({"src":"read()", "stdout":"Seen once", "tool_name":"execute", "tool_call_id":"live-id"})],
+            turn_id: old.clone(), forms: vec![json!({"src":"read()", "stdout":saved_stdout, "tool_name":"execute", "tool_call_id":"live-id"})],
             assistant_prose: Some("I will read it.".into()), thinking: Some("Do not replay".into()),
             ..Default::default()
         })?;
@@ -137,8 +140,39 @@ async fn later_turns_replay_saved_calls_but_not_opaque_thinking() {
     assert!(
         matches!(&history.messages[1].parts[1].content, Content::ToolCall(call) if call.id == "vis_t1_i1_0" && call.input == json!({"source":"read()"}))
     );
-    assert!(
-        matches!(&history.messages[2].parts[0].content, Content::ToolResult{id,text,..} if id == "vis_t1_i1_0" && text == "# t1/i1\nSeen once")
+    let expected = [
+        text_message(Role::User, "First question"),
+        Message::new(
+            Role::Assistant,
+            vec![
+                Content::Text {
+                    text: "I will read it.".into(),
+                }
+                .into(),
+                Content::ToolCall(ToolCall {
+                    id: "vis_t1_i1_0".into(),
+                    name: "execute".into(),
+                    input: json!({"source":"read()"}),
+                })
+                .into(),
+            ],
+        ),
+        Message::new(
+            Role::User,
+            vec![
+                Content::ToolResult {
+                    id: "vis_t1_i1_0".into(),
+                    text: format!("# t1/i1\n{}", stdout.trim_end()),
+                    is_error: false,
+                }
+                .into(),
+            ],
+        ),
+        text_message(Role::Assistant, "First answer"),
+    ];
+    assert_eq!(
+        serde_json::to_vec(&history.messages).unwrap(),
+        serde_json::to_vec(&expected).unwrap()
     );
     assert!(
         !serde_json::to_string(&history.messages)
