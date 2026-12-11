@@ -383,3 +383,8 @@ fn a_reverse_invoke_stream_keeps_control_live_and_returns_a_blob() {
     session.shutdown(deadline()).unwrap();
     fake.join().unwrap();
 }
+
+#[test]
+fn a_cold_worker_start_gets_more_than_ten_seconds() {
+    assert!(LAUNCH_LIMIT >= Duration::from_secs(30));
+}

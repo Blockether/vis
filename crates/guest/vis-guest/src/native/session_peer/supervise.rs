@@ -35,6 +35,8 @@ mod transfer;
 pub use calls::{Call, CallHandler, CallReply};
 
 const START_LIMIT: Duration = Duration::from_secs(10);
+// A first jailed worker start on a fresh Windows ARM64 runner took over 10 s.
+const LAUNCH_LIMIT: Duration = Duration::from_secs(60);
 const GRACE: Duration = Duration::from_millis(250);
 const CALL_GRACE: Duration = Duration::from_secs(1);
 const MAX_GENERATIONS: usize = 64;
@@ -481,7 +483,7 @@ impl Session {
         let purpose = LaunchPurpose::Session {
             run_dir: config.run_dir.into(),
         };
-        let deadline = Instant::now() + START_LIMIT;
+        let deadline = Instant::now() + LAUNCH_LIMIT;
         let mut process = Process::spawn_package(
             config.launcher,
             command,
