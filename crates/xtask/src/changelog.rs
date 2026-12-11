@@ -9,12 +9,14 @@
 //!   xtask changelog notes <version>                print one section: the release notes
 //!   xtask changelog check                          the workspace version has its section
 
+use std::collections::BTreeMap;
 use std::io::{self, Write as _};
 use std::path::Path;
 use std::process::Command;
 
 const FILE: &str = "CHANGELOG.md";
 const UNRELEASED: &str = "## [Unreleased]";
+const LOCK: &str = "contract/engine/runtimes.lock";
 /// Section headings in the order they print.
 const KINDS: [&str; 5] = [
     "Breaking changes",
@@ -116,7 +118,7 @@ fn draft(root: &Path, spec: Option<&str>) -> io::Result<()> {
     emit(&body(root, &from, &to)?)
 }
 
-/// The generated part of a section: the entries of `from..to`.
+/// The generated part of a section: the entries of `from..to` and the runtime pin changes.
 fn body(root: &Path, from: &str, to: &str) -> io::Result<String> {
     // Unit and record separators cannot occur in a commit message that passed the checks.
     let raw = git(
@@ -141,7 +143,9 @@ fn body(root: &Path, from: &str, to: &str) -> io::Result<String> {
             writeln!(err, "  {commit}")?;
         }
     }
-    Ok(render(&log.entries))
+    let pins = |rev: &str| git(root, &["show", &format!("{rev}:{LOCK}")]).unwrap_or_default();
+    let runtimes = runtime_changes(&pins(from), &pins(to));
+    Ok(render(&log.entries, &runtimes))
 }
 
 fn parse_log(raw: &str) -> Log {
@@ -238,7 +242,43 @@ fn area(scope: &str) -> String {
     })
 }
 
-fn render(entries: &[Entry]) -> String {
+/// A line for each runtime whose pin changed: its repository and a link to the compare view.
+fn runtime_changes(before: &str, after: &str) -> Vec<String> {
+    let pins = |text: &str| -> BTreeMap<String, String> {
+        text.lines()
+            .filter(|line| !line.starts_with('#'))
+            .filter_map(|line| line.split_once(' '))
+            .map(|(url, commit)| {
+                (
+                    url.trim_end_matches('/').to_owned(),
+                    commit.trim().to_owned(),
+                )
+            })
+            .collect()
+    };
+    let short = |commit: &str| commit.chars().take(9).collect::<String>();
+    let old = pins(before);
+    pins(after)
+        .into_iter()
+        .filter_map(|(url, new)| {
+            let name = url.rsplit('/').next().unwrap_or(&url).to_owned();
+            match old.get(&url) {
+                Some(was) if *was == new => None,
+                Some(was) => Some(format!(
+                    "{name}: [{} -> {}]({url}/compare/{was}...{new})",
+                    short(was),
+                    short(&new)
+                )),
+                None => Some(format!(
+                    "{name}: [{}]({url}/commit/{new}) (new)",
+                    short(&new)
+                )),
+            }
+        })
+        .collect()
+}
+
+fn render(entries: &[Entry], runtimes: &[String]) -> String {
     let mut out = String::new();
     for kind in KINDS {
         let mut rows: Vec<&Entry> = entries.iter().filter(|entry| entry.kind == kind).collect();
@@ -258,6 +298,13 @@ fn render(entries: &[Entry]) -> String {
                 "- {area}{} <!-- {} -->\n",
                 entry.text, entry.commit
             ));
+        }
+        out.push('\n');
+    }
+    if !runtimes.is_empty() {
+        out.push_str("### Runtimes\n\n");
+        for row in runtimes {
+            out.push_str(&format!("- {row}\n"));
         }
         out.push('\n');
     }
@@ -423,12 +470,13 @@ mod tests {
                 ("Breaking changes", "Gateway")
             ]
         );
-        let text = render(&log.entries);
+        let text = render(&log.entries, &["rt: [a -> b](u)".to_owned()]);
         assert_eq!(
             text,
             "### Breaking changes\n\n- Gateway: Clients must send `y`. <!-- bbb2222 -->\n\n\
              ### Added\n\n- Gateway: Add `GET /v1/x`. <!-- bbb2222 -->\n\n\
-             ### Fixed\n\n- Companion: Companion keeps the scroll position. <!-- aaa1111 -->\n\n"
+             ### Fixed\n\n- Companion: Companion keeps the scroll position. <!-- aaa1111 -->\n\n\
+             ### Runtimes\n\n- rt: [a -> b](u)\n\n"
         );
     }
 
@@ -438,6 +486,20 @@ mod tests {
         assert_eq!(area("tui"), "Terminal");
         assert_eq!(area(""), "");
         assert_eq!(subject_type("perf(companion)!: x"), ("perf", "companion"));
+    }
+
+    #[test]
+    fn runtime_pins_compare_by_repository() {
+        let before =
+            "# pins\nhttps://g.test/B/one 1111111111aa\nhttps://g.test/B/two 2222222222bb\n";
+        let after = "# pins\nhttps://g.test/B/one 3333333333cc\nhttps://g.test/B/two 2222222222bb\nhttps://g.test/B/three 4444444444dd\n";
+        assert_eq!(
+            runtime_changes(before, after),
+            [
+                "one: [111111111 -> 333333333](https://g.test/B/one/compare/1111111111aa...3333333333cc)",
+                "three: [444444444](https://g.test/B/three/commit/4444444444dd) (new)",
+            ]
+        );
     }
 
     #[test]

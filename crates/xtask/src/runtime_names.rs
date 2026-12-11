@@ -82,8 +82,11 @@ fn scan(root: &Path) -> io::Result<Scan> {
     paths.dedup();
     let mut scan = Scan::default();
     for path in paths {
+        // Release history names the runtimes whose pins changed.
         if [
             BASELINE,
+            "CHANGELOG.md",
+            "apps/vis-companion/CHANGELOG.md",
             "contract/engine/runtimes.lock",
             "crates/xtask/src/runtime_names.rs",
         ]
