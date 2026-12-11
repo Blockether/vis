@@ -461,7 +461,7 @@ describe('search shows the matching messages of one session beside the results',
               match: {
                 rank: 1,
                 is_in_request: true,
-                hits: [{ side: 'request', snippet: 'Where is the **needle** now?', at: null }],
+                hits: [{ turn_id: 'needle-1', turn_position: 12, side: 'request', snippet: 'Where is the **needle** now?', at: null }],
               },
             },
             {
@@ -513,6 +513,18 @@ describe('search shows the matching messages of one session beside the results',
     // Without a query the pane shows the session's newest messages, not an empty note.
     expect(within(pane()).getByText('Where did I leave it?')).toBeVisible();
     expect(within(pane()).getByText('In the drawer.')).toBeVisible();
+  });
+
+  it('opens the clicked hit in place, while Open enters the session normally', async () => {
+    const onOpen = vi.fn();
+    const view = await searched(onOpen);
+    fireEvent.click(within(pane()).getByRole('button', { name: /Where is the needle now/ }));
+    expect(onOpen.mock.calls[0]?.slice(1)).toEqual([
+      'a1', false, { turnId: 'needle-1', turnPosition: 12, side: 'request', terms: ['needle'] },
+    ]);
+    await search(view, 'needle');
+    fireEvent.click(within(pane()).getByRole('button', { name: 'Open' }));
+    expect(onOpen.mock.calls[1]?.slice(1)).toEqual(['a1']);
   });
 
   it('previews another session on the first press and opens it on the second', async () => {

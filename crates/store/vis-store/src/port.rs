@@ -29,6 +29,13 @@ pub trait SessionStore {
         query: &str,
         session_ids: Option<&[String]>,
     ) -> Result<Vec<SearchSession>>;
+    fn transcript_search(
+        &self,
+        id: &str,
+        query: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<TranscriptSearchPage>;
     fn session_create(&self, input: &NewSession) -> Result<String>;
     fn session_get(&self, id: &str) -> Result<Option<Session>>;
     /// Recent sessions, taking one from each root before taking another from the same root.

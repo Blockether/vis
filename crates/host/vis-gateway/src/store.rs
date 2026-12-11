@@ -833,6 +833,22 @@ impl Store for NativeStore {
                 .collect()
         })
     }
+    fn transcript_search(
+        &self,
+        id: String,
+        query: String,
+        offset: usize,
+        limit: usize,
+    ) -> StoreFuture<'_, Option<Value>> {
+        self.call(move |w| {
+            if w.db.session_get(&id)?.is_none() {
+                return Ok(None);
+            }
+            Ok(Some(serde_json::to_value(
+                w.db.transcript_search(&id, &query, offset, limit)?,
+            )?))
+        })
+    }
     fn session_usage(&self, id: String) -> StoreFuture<'_, Option<Value>> {
         self.call(move |w| {
             let extensions = w.db.session_extension_usage(&id)?;

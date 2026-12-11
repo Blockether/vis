@@ -25,7 +25,7 @@ const MARK = 'bg-accent/20 px-0.5 font-bold text-white';
  * conversation. It is the same view the terminal's session switcher shows to the
  * right of its list.
  *
- * Opening stays one step away: the Open button, or any message, opens the session.
+ * Open enters the session normally; a message opens it at that turn.
  */
 export function SearchMessages({
   title,
@@ -46,7 +46,7 @@ export function SearchMessages({
   isSearching: boolean;
   /** The session's turns, oldest first, as `GatewayClient.forkPoints` lists them, or why they are absent. */
   recent?: readonly ForkPoint[] | 'loading' | 'failed';
-  onOpen: () => void;
+  onOpen: (hit?: SessionMatchHit) => void;
   className?: string;
 }) {
   const terms = searchTerms(query);
@@ -72,7 +72,7 @@ export function SearchMessages({
         <h2 className="min-w-0 flex-1 [overflow-wrap:anywhere]">
           <Text variant="label"><Highlighted text={title} terms={terms} /></Text>
         </h2>
-        <Button variant="meta-picker" onClick={onOpen}>
+        <Button variant="meta-picker" onClick={() => onOpen()}>
           Open
         </Button>
       </div>
@@ -106,11 +106,11 @@ function MessageList({
 }: {
   hits: readonly SessionMatchHit[];
   terms: readonly string[];
-  onOpen: () => void;
+  onOpen: (hit?: SessionMatchHit) => void;
 }) {
   return (
     <ol className="divide-y divide-edge">
-      {hits.map((hit, index) => {
+      {hits.map((hit) => {
         const isCouncil = hit.side === 'request' && hit.requestKind === 'council';
         const councilNote = isCouncil ? hit.council?.note : undefined;
         const content = (isCouncil ? councilRequestContent(hit.council) : undefined) ?? hit.snippet;
@@ -121,14 +121,14 @@ function MessageList({
           )
         );
         return (
-          <li key={`${hit.side}-${hit.at ?? index}`}>
+          <li key={`${hit.part ?? hit.turnId ?? hit.snippet}-${hit.side}-${hit.at}`}>
             <Button
               variant="plain"
               nativeClick
               // The result fills the row so it opens from any part of the snippet.
               className="block w-full py-2 pl-4 pr-3 text-left active:bg-hover focus-visible:bg-hover focus-visible:outline-none"
               type="button"
-              onClick={onOpen}
+              onClick={() => onOpen(hit)}
             >
               <span className="flex items-baseline gap-2 font-mono text-meta">
                 <span
@@ -232,6 +232,7 @@ function recentHits(turns: readonly ForkPoint[]): SessionMatchHit[] {
       if (turn.request_kind === 'council') {
         hits.push({
           side: 'request',
+          turnId: turn.turn_id,
           requestKind: 'council',
           council: turn.council,
           snippet: request,
@@ -240,9 +241,9 @@ function recentHits(turns: readonly ForkPoint[]): SessionMatchHit[] {
       } else if (request) {
         const snippet =
           request.length > RECENT_CHARS ? `${request.slice(0, RECENT_CHARS - 1).trimEnd()}…` : request;
-        hits.push({ side: 'request', snippet, at: turn.created_at ?? null });
+        hits.push({ side: 'request', turnId: turn.turn_id, snippet, at: turn.created_at ?? null });
       }
-      if (answer) hits.push({ side: 'reply', snippet: answer, at: null });
+      if (answer) hits.push({ side: 'reply', turnId: turn.turn_id, snippet: answer, at: null });
       return hits;
     });
 }
