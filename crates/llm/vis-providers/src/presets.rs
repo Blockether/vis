@@ -258,7 +258,7 @@ pub const PRESETS: &[Preset] = &[
         style: ApiStyle::Responses,
         auth: AuthKind::OAuth,
         env: &[],
-        defaults: &["gpt-6.2-sol", "gpt-6.2-astra"],
+        defaults: &["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-astra"],
         catalog: CatalogSource::Codex,
         responses_path: Some("/codex/responses"),
         headers: &[],
