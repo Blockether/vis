@@ -3770,3 +3770,99 @@ async fn transcript_search_wire_is_scoped_and_paginated() {
     drop(store);
     drop(worker);
 }
+
+/// A value that `vis.yml` reads from a reference is a secret of the session: the
+/// model sees a marker, and the routes leave the name alone.
+#[tokio::test]
+async fn a_vis_yml_reference_is_a_config_secret_that_http_cannot_change() {
+    use vis_core::secrets::Origin;
+    let home = Shadow::new();
+    let root = home.0.join("project");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("vis.yml"),
+        "environment:\n  API_TOKEN:\n    dotenv: API_TOKEN\n",
+    )
+    .unwrap();
+    std::fs::write(root.join(".env"), "API_TOKEN=s3cr3t-value-123\n").unwrap();
+    let project = root.to_string_lossy().into_owned();
+    let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let sid = store
+        .call(move |w| {
+            w.db.session_create(&db::NewSession {
+                root: project,
+                ..Default::default()
+            })
+        })
+        .await
+        .unwrap();
+    let g = Gateway::with_services(
+        Config::default(),
+        Ports {
+            clock: Rc::new(ManualClock::new(0)),
+            random: Rc::new(CountedIds::default()),
+            spawner: Rc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: Rc::new(store),
+            ..Default::default()
+        },
+    );
+    let path = format!("/v1/sessions/{sid}/secrets");
+    let listed = call(&g, "GET", &path, Value::Null, 200, Some("secret_list")).await;
+    let secrets = listed["secrets"].as_array().unwrap();
+    assert_eq!(secrets.len(), 1);
+    let info = &secrets[0];
+    assert_eq!(
+        (
+            info["name"].clone(),
+            info["kind"].clone(),
+            info["source"].clone(),
+            info["scope"].clone(),
+            info["hosts"].clone(),
+        ),
+        (
+            json!("API_TOKEN"),
+            json!("config"),
+            json!("config"),
+            json!("session"),
+            Value::Null
+        )
+    );
+    assert!(info["created_at"].is_number(), "{listed}");
+    assert!(!listed.to_string().contains("s3cr3t"), "{listed}");
+    let refused = call(
+        &g,
+        "PUT",
+        &format!("{path}/API_TOKEN"),
+        json!({"value":"another-value-12345"}),
+        409,
+        None,
+    )
+    .await;
+    assert_eq!(refused["error"]["type"], "secret-in-config", "{refused}");
+    assert!(!refused.to_string().contains("s3cr3t"), "{refused}");
+    let kept = call(
+        &g,
+        "DELETE",
+        &format!("{path}/API_TOKEN"),
+        Value::Null,
+        409,
+        None,
+    )
+    .await;
+    assert_eq!(kept["error"]["type"], "secret-in-config", "{kept}");
+    let masked = g
+        .secrets_mask(&sid, "use s3cr3t-value-123 now", Origin::Request)
+        .await
+        .unwrap();
+    assert_eq!(masked, "use [secret:API_TOKEN] now");
+    assert_eq!(
+        g.secrets().borrow().value(&sid, "API_TOKEN"),
+        Some("s3cr3t-value-123")
+    );
+    drop(g);
+    worker.join().unwrap();
+}

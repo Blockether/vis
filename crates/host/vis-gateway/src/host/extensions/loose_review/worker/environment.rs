@@ -86,7 +86,7 @@ fn host_value(name: &str) -> Option<String> {
         .flatten()
 }
 
-fn read_dotenv(path: &Path) -> Option<String> {
+pub(crate) fn read_dotenv(path: &Path) -> Option<String> {
     let mut text = String::new();
     approval::open_regular(path)
         .ok()?
@@ -96,7 +96,7 @@ fn read_dotenv(path: &Path) -> Option<String> {
     (text.len() as u64 <= MAX_DOTENV_BYTES).then_some(text)
 }
 
-fn assignment(line: &str) -> Option<(String, String)> {
+pub(crate) fn assignment(line: &str) -> Option<(String, String)> {
     let line = line.trim_start_matches('\u{feff}').trim();
     let line = line
         .strip_prefix("export")

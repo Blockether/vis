@@ -1112,6 +1112,31 @@ export interface SessionArtifactRow extends IterationAttachment {
 }
 
 /**
+ * Where a secret came from: `user` stored it here or pasted it, `detected` was taken out
+ * of text on its way to the model, `config` comes from configuration, and `extension`
+ * was stored by an extension.
+ */
+export type SecretSource = 'user' | 'detected' | 'config' | 'extension';
+
+/**
+ * A secret WITHOUT its value. No route returns a value: the gateway substitutes one
+ * only into a tool call, so the app shows the name, the class and where it may go.
+ * Mirrors `secret_info` in `contract/schema/gateway.json`.
+ */
+export interface SecretInfo {
+  name: string;
+  /** A short kebab-case class, such as `github-pat`. */
+  kind: string;
+  source: SecretSource;
+  /** `session`: only this session; `global`: every session. */
+  scope: 'session' | 'global';
+  /** The hosts a tool call carrying the value may reach; `null` is any host. */
+  hosts: string[] | null;
+  /** Unix milliseconds. */
+  created_at: number;
+}
+
+/**
  * The gateway's version contract, mirrored from
  * `contract/schema/gateway.json`. `protocol` is the wire
  * number it speaks; `min_client` / `min_gateway` are the oldest counterparts it

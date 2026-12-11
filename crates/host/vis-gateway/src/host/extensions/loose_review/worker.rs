@@ -1,6 +1,6 @@
 //! Keep loose extension authority on the host. A service payload cannot name a grant owner.
 
-mod environment;
+pub(crate) mod environment;
 mod proxy;
 pub(in crate::host::extensions) use environment::Environment;
 mod shell;

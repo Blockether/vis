@@ -429,6 +429,18 @@ impl Secrets {
     }
 }
 
+/// Whether a configured value is a secret: its name ends in a secret word, as the
+/// configuration schema reads it (`*_KEY`, `*_TOKEN`, `*_SECRET`, `*_PASSWORD`,
+/// `*_PASSPHRASE`, `*_CREDENTIAL(S)`), or the detector finds a secret in `NAME=value`.
+pub fn looks_secret(name: &str, value: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    let word = upper.rsplit('_').next().unwrap_or(&upper);
+    matches!(
+        word,
+        "KEY" | "TOKEN" | "SECRET" | "PASSWORD" | "PASSPHRASE" | "CREDENTIAL" | "CREDENTIALS"
+    ) || !vis_secrets_masking::scan(&format!("{name}={value}")).is_empty()
+}
+
 /// Whether `host` matches an entry of `allowed`: the same name without case, or a
 /// subdomain of an entry written as `.example.com`.
 fn host_in(allowed: &[String], host: &str) -> bool {
@@ -654,6 +666,18 @@ mod tests {
         s.load("a", vec![row(Some("a"), "PW", "long-password-1", None)]);
         assert!(s.is_loaded("a"));
         assert_eq!(s.mask("a", "long-password-1", 1).text, "[secret:PW]");
+    }
+
+    #[test]
+    fn configured_values_are_secrets_by_name_or_by_shape() {
+        use super::looks_secret;
+        assert!(looks_secret("API_TOKEN", "short-1"));
+        assert!(looks_secret("db_password", "x"));
+        let pat = format!("ghp_{}", "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z5A");
+        assert!(looks_secret("UPSTREAM", &pat));
+        assert!(!looks_secret("PATH", "/usr/local/bin:/usr/bin:/bin"));
+        assert!(!looks_secret("JAVA_HOME", "/opt/java"));
+        assert!(!looks_secret("MONKEY", "banana"));
     }
 
     #[test]

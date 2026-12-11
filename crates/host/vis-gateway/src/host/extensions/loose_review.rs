@@ -53,7 +53,7 @@ fn digest(value: Value) -> String {
 }
 
 pub(super) mod cli;
-pub(super) mod worker;
+pub(crate) mod worker;
 
 impl Identity {
     fn json(&self) -> Value {

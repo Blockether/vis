@@ -19,6 +19,7 @@ mod activity;
 mod agents;
 mod automation;
 pub(crate) mod backend;
+mod config_env;
 mod context;
 mod council;
 pub(crate) mod devices;
@@ -153,6 +154,8 @@ type Job = (Work, oneshot::Sender<Reply>);
 #[derive(Clone)]
 pub(crate) struct NativeStore {
     jobs: mpsc::Sender<Job>,
+    /// The `VIS_HOME` that the configuration tier of the store reads.
+    home: PathBuf,
 }
 
 impl NativeStore {
@@ -171,6 +174,7 @@ impl NativeStore {
     ) -> io::Result<(Self, Opened, thread::JoinHandle<()>)> {
         let (jobs, mut inbox) = mpsc::channel::<Job>(64);
         let (opened, ready) = oneshot::channel();
+        let store_home = home.clone();
         let worker = thread::Builder::new()
             .name("vis-store".into())
             .spawn(move || {
@@ -218,7 +222,14 @@ impl NativeStore {
                 maintenance::run(&clock, &mut inbox, &mut worker, persistent);
                 worker.db.close();
             })?;
-        Ok((Self { jobs }, ready, worker))
+        Ok((
+            Self {
+                jobs,
+                home: store_home,
+            },
+            ready,
+            worker,
+        ))
     }
 
     #[cfg(any(unix, windows))]
@@ -550,8 +561,13 @@ impl Store for NativeStore {
         self.auto_delivery_update(row)
     }
 
+    /// The stored rows of `session` plus the ones that its `vis.yml` holds now.
     fn secret_rows(&self, session: String) -> StoreFuture<'_, Vec<SecretRow>> {
-        self.secret_rows(session)
+        Box::pin(async move {
+            let mut rows = self.secret_rows(session.clone()).await?;
+            rows.extend(self.config_rows(session).await?);
+            Ok(rows)
+        })
     }
     fn secret_put(&self, row: SecretRow) -> StoreFuture<'_, ()> {
         self.secret_put(row)
