@@ -28,6 +28,10 @@ export const SCENES: Record<string, Scene> = {
     states: ['closed', 'open'],
     load: async () => (await import('./paste-chip')).PasteChipScene,
   },
+  SessionArchived: {
+    states: ['dialog', 'dialog-error', 'bar', 'bar-error', 'busy'],
+    load: async () => (await import('./session-archived')).SessionArchivedScene,
+  },
   RunCases: {
     states: ['closed', 'open', 'live'],
     load: async () => (await import('./run-cases')).RunCasesScene,

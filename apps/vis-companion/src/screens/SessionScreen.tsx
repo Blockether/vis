@@ -81,6 +81,7 @@ import { useCommands } from '../lib/commands';
 import { isLiveVoiceActive, isLiveVoiceOf, useLiveVoice } from '../lib/live-voice-owner';
 import { AppRevealContext, SessionAppsReadContext, SessionAppViewsContext } from '../components/AppAttachment';
 import { SessionAppSlot } from '../components/SessionAppSlot';
+import { SessionArchivedBar, SessionArchivedDialog } from '../components/SessionArchived';
 import { useVisitState } from '../lib/review-memory';
 import { APP_REVEAL_WAIT_MS, pickedSessionApp, revealedApp, sessionApps, type AppReveal } from '../lib/app-surfaces';
 import { canOpenApp } from '../lib/app-view';
@@ -1163,7 +1164,15 @@ export function SessionScreen({
   // An archived session is read-only: the gateway takes no new turn in it.
   const isArchived = session !== null && sessionIsArchived(session);
   const [isUnarchiving, setUnarchiving] = useState(false);
+  const [unarchiveError, setUnarchiveError] = useState<string | null>(null);
+  // The dialog stands in the middle when the archive arrives while the reader is here.
+  const [isArchivedDialogOpen, setArchivedDialogOpen] = useState(false);
   const archiveRevisionRef = useRef(0);
+  // The row on screen, for the open read: it says whether the archive is news to the reader.
+  const shownSessionRef = useRef(session);
+  useEffect(() => {
+    shownSessionRef.current = session;
+  }, [session]);
   const [transcriptRows, setTurns] = useState<TranscriptTurn[]>(() => openingTranscript ?? []);
   const [filedViews, setFiledViews] = useState<{
     client: GatewayClient; sid: string; records: ReadonlyMap<string, FiledView>;
@@ -3232,6 +3241,12 @@ export function SessionScreen({
           recovery?.proveQueueRead(ids, covered, bound);
           const archiveMoved = archiveRevision !== archiveRevisionRef.current;
           setSession((current) => archiveMoved ? { ...opened.session, archived_at: current?.archived_at } : opened.session);
+          // A session shown as active that the gateway says is archived: say so in the middle.
+          // Opening a session already known as archived shows the bar alone.
+          const shown = shownSessionRef.current;
+          if (!archiveMoved && shown && !sessionIsArchived(shown) && sessionIsArchived(opened.session)) {
+            setArchivedDialogOpen(true);
+          }
           if (modelRevision === modelPrefRevisionRef.current) {
             const pref = opened.model.model ?? null;
             client.noteSessionModel(sid, pref);
@@ -4603,19 +4618,23 @@ export function SessionScreen({
   // The composer shows an archive refusal next to the restored text. The banner is at the
   // top of the transcript, out of sight in a long session.
   function showSendRefusal(cause: unknown) {
-    if (isArchivedRefusal(cause)) setComposerNotice((cause as Error).message);
-    else setError((cause as Error).message);
+    if (isArchivedRefusal(cause)) {
+      setUnarchiveError(null);
+      setArchivedDialogOpen(true);
+    } else setError((cause as Error).message);
   }
 
   // Unarchive is the way back to work: the gateway answers the row it stamped.
   async function unarchive() {
     setUnarchiving(true);
+    setUnarchiveError(null);
     try {
       const row = await client.setSessionArchived(sid, false);
       archiveRevisionRef.current += 1;
       setSession(row);
+      setArchivedDialogOpen(false);
     } catch (cause) {
-      setComposerNotice((cause as Error).message);
+      setUnarchiveError((cause as Error).message);
     }
     setUnarchiving(false);
   }
@@ -6863,9 +6882,15 @@ export function SessionScreen({
                 onError={setError}
               />
 
-              {/* `data-chord-anchor`: the C-x band stands above this frame, as wide as it. */}
+              {isArchived && (
+                <SessionArchivedBar isUnarchiving={isUnarchiving} error={unarchiveError} onUnarchive={() => void unarchive()} />
+              )}
+
+              {/* `data-chord-anchor`: the C-x band stands above this frame, as wide as it.
+                An archived session hides it but keeps it mounted, so the draft comes back. */}
               <div
                 data-chord-anchor
+                hidden={isArchived}
                 onDragEnter={handleDragOver}
                 onDragOver={handleDragOver}
                 onDragLeave={handleDragLeave}
@@ -6879,14 +6904,7 @@ export function SessionScreen({
                   commands={payloadCommands}
                 />
 
-                {isArchived ? (
-                  <div className="absolute bottom-full left-0 mb-3 flex max-w-full items-center gap-1.5 whitespace-pre-line border border-dialog-edge bg-panel px-2 py-1 font-mono text-chip text-dialog-hint shadow-float transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none">
-                    {composerNotice ?? 'Archived · unarchive it to keep working'}
-                    <Button variant="link" size="caption" disabled={isUnarchiving} onClick={() => void unarchive()}>
-                      Unarchive
-                    </Button>
-                  </div>
-                ) : (composerNotice ||
+                {(composerNotice ||
                   voiceStarting ||
                   voicePhase !== 'idle' ||
                   voiceModel?.status === 'downloading' ||
@@ -7218,6 +7236,14 @@ export function SessionScreen({
                 remains available without crowding the active session on a phone. */}
               <ComposerResponseControls controls={responseControls} trailing={backgroundChip} />
               </>
+            )}
+            {isArchivedDialogOpen && !isSubagent && (
+              <SessionArchivedDialog
+                isUnarchiving={isUnarchiving}
+                error={unarchiveError}
+                onUnarchive={() => void unarchive()}
+                onClose={() => setArchivedDialogOpen(false)}
+              />
             )}
           </footer>
         </section>
