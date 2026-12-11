@@ -219,7 +219,12 @@ pub const PRESETS: &[Preset] = &[
         style: ApiStyle::Chat,
         auth: AuthKind::ApiKey,
         env: &["OPENAI_API_KEY"],
-        defaults: &["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-luna"],
+        defaults: &[
+            "gpt-6.2-sol",
+            "gpt-6.3-astra",
+            "gpt-6.2-astra",
+            "gpt-6-luna",
+        ],
         catalog: CatalogSource::ModelsDev("openai"),
         responses_path: None,
         headers: &[],

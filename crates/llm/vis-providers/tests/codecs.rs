@@ -740,3 +740,60 @@ fn oversized_tool_arguments_are_reported_not_dropped() {
         "the truncated call must not reach the reply"
     );
 }
+
+// GPT-6.2 and later append top-level `instructions` after the input, where no cached
+// prefix reaches them. The system prompt must lead the input as a developer message.
+#[test]
+fn gpt_6_2_and_later_send_the_system_prompt_as_the_first_developer_input() {
+    let codex = ProviderFacts {
+        provider: "openai-codex".into(),
+        base_url: "https://chatgpt.com/backend-api".into(),
+        responses_path: Some("/codex/responses".into()),
+        ..ProviderFacts::default()
+    };
+    let api = ProviderFacts {
+        provider: "openai".into(),
+        base_url: "https://api.openai.com/v1".into(),
+        ..ProviderFacts::default()
+    };
+    let request = |model: &str| CanonicalRequest {
+        model: model.into(),
+        messages: vec![
+            Message::new(Role::System, vec![text("base")]),
+            Message::new(Role::System, vec![text("session")]),
+            Message::new(Role::User, vec![text("hi")]),
+        ],
+        ..CanonicalRequest::default()
+    };
+    for facts in [&codex, &api] {
+        for model in [
+            "gpt-6.2-sol",
+            "gpt-6.3-astra",
+            "openai/gpt-6.3-astra",
+            "gpt-7",
+        ] {
+            let wire = body(responses::build_request(&request(model), facts));
+            assert!(
+                wire.get("instructions").is_none(),
+                "{model} on {}",
+                facts.provider
+            );
+            let roles: Vec<_> = wire["input"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| m["role"].clone())
+                .collect();
+            assert_eq!(
+                roles,
+                [json!("developer"), json!("developer"), json!("user")],
+                "{model}"
+            );
+            assert_eq!(wire["input"][0]["content"][0]["text"], "base", "{model}");
+        }
+        let old = body(responses::build_request(&request("gpt-6.1-sol"), facts));
+        assert_eq!(old["instructions"], "base");
+        assert_eq!(old["input"][0]["role"], "developer");
+        assert_eq!(old["input"][0]["content"][0]["text"], "session");
+    }
+}
