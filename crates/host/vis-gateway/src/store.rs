@@ -12,7 +12,7 @@ use std::{
 };
 use tokio::sync::{mpsc, oneshot};
 use vis_core::automation::{Automation as Auto, Delivery, Run, RunFilter};
-use vis_core::{ports::LocalBoxFuture, store::*, views::ViewRecord};
+use vis_core::{ports::LocalBoxFuture, secrets::SecretRow, store::*, views::ViewRecord};
 use vis_store as db;
 
 mod activity;
@@ -34,6 +34,7 @@ pub(crate) mod guest_files;
 mod image_replay;
 mod maintenance;
 pub(crate) mod restart;
+mod secrets;
 mod snapshots;
 mod tool_output;
 mod transcript;
@@ -547,6 +548,16 @@ impl Store for NativeStore {
     }
     fn automation_delivery_update(&self, row: Delivery) -> StoreFuture<'_, bool> {
         self.auto_delivery_update(row)
+    }
+
+    fn secret_rows(&self, session: String) -> StoreFuture<'_, Vec<SecretRow>> {
+        self.secret_rows(session)
+    }
+    fn secret_put(&self, row: SecretRow) -> StoreFuture<'_, ()> {
+        self.secret_put(row)
+    }
+    fn secret_delete(&self, session: Option<String>, name: String) -> StoreFuture<'_, bool> {
+        self.secret_delete(session, name)
     }
 
     fn agent_task_number(&self, id: String) -> StoreFuture<'_, i64> {

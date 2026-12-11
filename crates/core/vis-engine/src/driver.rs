@@ -226,6 +226,11 @@ pub trait Policy {
     fn folds(&self) -> Vec<Intent> {
         Vec::new()
     }
+    /// Mask each secret of `session` in the text a tool produced, as `[secret:NAME]`.
+    /// The transcript and the model then see only the marker.
+    fn mask<'a>(&'a self, _session: &'a str, text: &'a str) -> LocalFuture<'a, String> {
+        Box::pin(std::future::ready(text.to_owned()))
+    }
     /// A structural delta joins the result message, keeping the prefix fixed.
     fn result_delta(&self) -> Option<String> {
         None
@@ -504,6 +509,13 @@ impl<P: Policy> Driver<'_, P> {
     }
     async fn state_event(&self, kind: &'static str, payload: Value) -> Result<(), RunError> {
         self.emit(self.state.event(kind, payload)).await
+    }
+    /// The text of a tool result as the transcript and the model see it.
+    async fn masked(&self, session: &str, text: Option<String>) -> Option<String> {
+        match text {
+            Some(text) if !text.is_empty() => Some(self.ports.policy.mask(session, &text).await),
+            other => other,
+        }
     }
 
     async fn start(&self) -> Result<(), RunError> {
@@ -1282,6 +1294,11 @@ impl<P: Policy> Driver<'_, P> {
                 }
                 result
             };
+            // A value the tool printed reaches neither the transcript nor the model.
+            let session = self.run.session_id.clone();
+            result.stdout = self.masked(&session, result.stdout).await;
+            result.error = self.masked(&session, result.error).await;
+            result.model_text = self.masked(&session, result.model_text).await;
             if result.model_text.is_none()
                 && result
                     .stdout

@@ -1330,6 +1330,8 @@ async fn read_or_write(
             retry_cancel(|| client.state_cancel_current(id, owner_key)).await
         }
         SessionRequest::Vc => client.session_vc(id).await,
+        SessionRequest::Secrets => client.state_secrets(id).await,
+        SessionRequest::SecretDelete { name } => client.state_secret_delete(id, name).await,
         SessionRequest::ProbeOwnedTurn { owner_key, .. } => {
             let answer = client.state_turns(id).await?;
             Ok(answer["turns"]

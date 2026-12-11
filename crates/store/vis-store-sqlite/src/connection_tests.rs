@@ -226,7 +226,8 @@ fn upgrades_old_iteration_layout_without_rewriting_rows() {
                 ))?;
             }
             db.execute_batch(
-                "UPDATE vis_schema SET generation=34 WHERE id=1;
+                "DROP TABLE secret; -- the table of generation 38
+                          UPDATE vis_schema SET generation=34 WHERE id=1;
                           UPDATE session_turn_iteration SET llm_assistant_raw='Old record';",
             )?;
             Ok(())
@@ -268,7 +269,8 @@ fn upgrades_generation_31_with_display_request() {
     SqliteStore::open(&temp.0).unwrap().close();
     let conn = Connection::open(temp.0.join("store.db")).unwrap();
     conn.execute_batch(
-        "DROP TABLE runtime_checkpoint;
+        "DROP TABLE secret; -- the table of generation 38
+         DROP TABLE runtime_checkpoint;
          DROP TABLE runtime_checkpoint_writer;
          DROP TRIGGER trg_checkpoint_pruned_insert;
          DROP TRIGGER trg_checkpoint_pruned_update;
@@ -354,7 +356,8 @@ fn upgrades_generation_33_without_inventing_pruned_history() {
     store.close();
     let conn = Connection::open(temp.0.join("store.db")).unwrap();
     conn.execute_batch(
-        "DROP TRIGGER trg_checkpoint_pruned_insert;
+        "DROP TABLE secret; -- the table of generation 38
+         DROP TRIGGER trg_checkpoint_pruned_insert;
          DROP TRIGGER trg_checkpoint_pruned_update;
          ALTER TABLE session_turn_soul DROP COLUMN checkpoint_pruned;
          UPDATE vis_schema SET generation=33 WHERE id=1;",
@@ -369,6 +372,36 @@ fn upgrades_generation_33_without_inventing_pruned_history() {
                 [&id],
                 |r| r.get::<_, bool>(0),
             )?);
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn upgrades_generation_37_with_the_secret_table() {
+    let temp = Temp::new();
+    SqliteStore::open(&temp.0).unwrap().close();
+    let conn = Connection::open(temp.0.join("store.db")).unwrap();
+    conn.execute_batch(
+        "DROP TABLE secret;
+         UPDATE vis_schema SET generation=37 WHERE id=1;",
+    )
+    .unwrap();
+    drop(conn);
+    let store = SqliteStore::open(&temp.0).unwrap();
+    store
+        .read(|db| {
+            let generation: i64 =
+                db.query_row("SELECT generation FROM vis_schema WHERE id=1", [], |r| {
+                    r.get(0)
+                })?;
+            assert_eq!(generation, 38);
+            let secret: i64 = db.query_row(
+                "SELECT count(*) FROM sqlite_schema WHERE name IN ('secret','idx_secret_name')",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(secret, 2);
             Ok(())
         })
         .unwrap();
@@ -798,7 +831,8 @@ fn legacy_json_compaction_is_bounded_and_resumes_after_reopen() {
     store.write(|db| {
         db.execute("UPDATE session_turn_iteration SET tool_calls=?1",[&old_text])?;
         db.execute("UPDATE extension_aggregate SET content=?1 WHERE id=?2",(&form.to_string(),&parked.id))?;
-        db.execute_batch("DROP TRIGGER trg_session_turn_replay_revision_update; DROP TABLE vis_json_payload_progress; UPDATE vis_schema SET generation=35 WHERE id=1;")?;
+        db.execute_batch("DROP TABLE secret; -- the table of generation 38
+        DROP TRIGGER trg_session_turn_replay_revision_update; DROP TABLE vis_json_payload_progress; UPDATE vis_schema SET generation=35 WHERE id=1;")?;
         Ok(())
     }).unwrap();
     drop(store);

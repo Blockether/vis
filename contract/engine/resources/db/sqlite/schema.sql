@@ -1459,6 +1459,7 @@ BEGIN
   ON CONFLICT(turn_state_id) DO UPDATE SET revision = excluded.revision;
 END;
 
+-- Sealed secrets (generation 38).
 -- =============================================================================
 -- secret — values that the gateway masks as [secret:NAME] before a model sees
 -- text, and substitutes into tool calls that name them. `sealed` is the value
@@ -1468,7 +1469,7 @@ END;
 -- reach; NULL: any host the jail allows. Secrets from configuration are not
 -- stored here.
 -- =============================================================================
-CREATE TABLE secret (
+CREATE TABLE IF NOT EXISTS secret (
   id          INTEGER PRIMARY KEY,
   session_id  TEXT REFERENCES session_soul(id) ON DELETE CASCADE,
   name        TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 64),
@@ -1479,4 +1480,4 @@ CREATE TABLE secret (
   created_at  INTEGER NOT NULL,
   updated_at  INTEGER NOT NULL
 );
-CREATE UNIQUE INDEX idx_secret_name ON secret(ifnull(session_id, ''), name);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_secret_name ON secret(ifnull(session_id, ''), name);

@@ -1,11 +1,152 @@
-use super::common::{invalid, path_id};
-use crate::{ApiError, Gateway, Method, Params, Request, Response, services::ApiFuture};
-use serde_json::json;
+use super::{
+    common::{answer, invalid, not_found, path_id},
+    sessions,
+};
+use crate::{
+    ApiError, Gateway, Method, Params, Request, Response,
+    secrets::{SecretError, SecretRow, Source},
+    services::ApiFuture,
+};
+use serde_json::{Value, json};
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Delete, "/v1/secrets/:name/cache", forget),
     (Method::Post, "/v1/secrets/:name/reveal", reveal),
+    (Method::Get, "/v1/sessions/:sid/secrets", list),
+    (Method::Put, "/v1/sessions/:sid/secrets/:name", store_secret),
+    (
+        Method::Delete,
+        "/v1/sessions/:sid/secrets/:name",
+        drop_secret,
+    ),
 ];
+
+/// The session that the request names, or the 404 that an unknown one gets.
+async fn known(g: &Gateway, raw: &str) -> Result<String, ApiError> {
+    let facts = sessions::lookup(g, raw)
+        .await?
+        .ok_or_else(|| not_found("session", raw))?;
+    Ok(facts.session.id)
+}
+
+/// The answer of a refusal: configuration owns the name or the request is wrong.
+fn refused(error: SecretError) -> ApiError {
+    match error {
+        SecretError::Config(name) => ApiError::new(
+            409,
+            "secret-in-config",
+            "A secret from vis.yml holds this name; change it there.",
+        )
+        .extra("name", name),
+        SecretError::Invalid(why) => ApiError::new(400, "invalid-secret", why.to_string()),
+        other => ApiError::new(400, "invalid-secret", other.to_string()),
+    }
+}
+
+fn list<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let sid = known(g, &path_id(p, "sid")).await?;
+        g.secrets_load(&sid).await?;
+        let secrets = g.secrets().borrow().list(&sid);
+        answer(200, json!({"secrets": secrets}))
+    })
+}
+
+fn store_secret<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let sid = known(g, &path_id(p.clone(), "sid")).await?;
+        let name = path_id(p, "name");
+        let body = req.body_json().await?;
+        if !body.is_object() {
+            return Err(invalid("The body must be an object."));
+        }
+        if !vis_secrets_masking::is_name(&name) {
+            return Err(refused(SecretError::Invalid(
+                vis_secrets_masking::InsertError::Name,
+            )));
+        }
+        let value = text(&body, "value").unwrap_or_default();
+        if value.is_empty() {
+            return Err(refused(SecretError::Invalid(
+                vis_secrets_masking::InsertError::Empty,
+            )));
+        }
+        let kind = text(&body, "kind").unwrap_or_else(|| "secret".to_owned());
+        if kind.is_empty() || kind.len() > 64 {
+            return Err(invalid("kind is 1 to 64 characters."));
+        }
+        let session = match text(&body, "scope").as_deref() {
+            None | Some("session") => Some(sid.clone()),
+            Some("global") => None,
+            Some(_) => return Err(invalid("scope must be session or global.")),
+        };
+        let hosts = match body.get("hosts") {
+            None | Some(Value::Null) => None,
+            Some(Value::Array(list)) => Some(hosts(list)?),
+            Some(_) => return Err(invalid("hosts must be an array or null.")),
+        };
+        let now = i64::try_from(g.ports().clock.wall_ms()).unwrap_or(i64::MAX);
+        let row = SecretRow {
+            session,
+            name,
+            kind,
+            source: Source::User,
+            value,
+            hosts,
+            created_at: now,
+        };
+        g.secrets_load(&sid).await?;
+        g.secrets().borrow_mut().put(row.clone()).map_err(refused)?;
+        g.services().store.secret_put(row.clone()).await?;
+        answer(200, row.info())
+    })
+}
+
+fn drop_secret<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let sid = known(g, &path_id(p.clone(), "sid")).await?;
+        let name = path_id(p, "name");
+        g.secrets_load(&sid).await?;
+        let own = g
+            .secrets()
+            .borrow_mut()
+            .delete(Some(&sid), &name)
+            .map_err(refused)?;
+        let gone = if own {
+            g.services()
+                .store
+                .secret_delete(Some(sid), name.clone())
+                .await?
+        } else {
+            // A secret that this session stored for every session goes from here too.
+            let global = g
+                .secrets()
+                .borrow_mut()
+                .delete(None, &name)
+                .map_err(refused)?;
+            global && g.services().store.secret_delete(None, name.clone()).await?
+        };
+        answer(200, json!(gone))
+    })
+}
+
+/// The text field `key` of `body`, when it is a string.
+fn text(body: &Value, key: &str) -> Option<String> {
+    Some(body.get(key)?.as_str()?.to_owned())
+}
+
+/// The hosts of the request, each a name of 1 to 253 characters.
+fn hosts(list: &[Value]) -> Result<Vec<String>, ApiError> {
+    if list.len() > 64 {
+        return Err(invalid("hosts holds at most 64 names."));
+    }
+    list.iter()
+        .map(|host| match host.as_str() {
+            Some(host) if !host.is_empty() && host.len() <= 253 => Ok(host.to_owned()),
+            _ => Err(invalid("A host is 1 to 253 characters.")),
+        })
+        .collect()
+}
 
 fn forget<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     secret(g, req, p, false)

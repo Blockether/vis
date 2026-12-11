@@ -695,6 +695,12 @@ pub(crate) async fn build_gateway(
             ..services
         },
     ));
+    if let Ok(settings) =
+        crate::config::read_config(&options.home, None, vis_config::ConfigSources::default()).await
+    {
+        let on = settings.global_raw()["jail"]["secrets_redact"] != serde_json::Value::Bool(false);
+        gateway.set_secrets_redact(on);
+    }
     events.attach_push(&gateway);
     turns.attach(&gateway);
     turns.start_retention();

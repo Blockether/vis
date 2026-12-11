@@ -985,12 +985,25 @@ impl LazyWorker {
 
     fn evaluate<'a>(
         &'a self,
-        call: Invocation,
+        mut call: Invocation,
         interrupt: Option<&'a EvalInterrupt>,
     ) -> LocalFuture<'a, ToolResult> {
         Box::pin(async move {
             if let Some(error) = self.preflight(&call) {
                 return failed(error);
+            }
+            // A model writes markers, never values: the block runs with the values back.
+            // A call that would have to be confined to a host list does not run.
+            if super::callbacks::secrets::has_marker(&call.source) {
+                let sid = call.run.session_id.clone();
+                if let Some(gw) = self.gateway.upgrade() {
+                    match super::callbacks::secrets::restore(&gw, &sid, &call.source, "block", None)
+                        .await
+                    {
+                        Ok(source) => call.source = source,
+                        Err(error) => return failed(error),
+                    }
+                }
             }
             let mut slot = self.worker.lock().await;
             let Ok(files) = self.files().await else {

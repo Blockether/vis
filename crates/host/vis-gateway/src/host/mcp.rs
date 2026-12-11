@@ -478,6 +478,57 @@ pub(super) fn owners(facts: &vis_core::store::SessionFacts) -> Vec<SettingOwner>
     crate::turns::mcp_owners(facts)
 }
 
+/// Put the values of the `[secret:NAME]` markers in the arguments of an MCP call back.
+/// A server over HTTP reaches the host of its URL, so secrets listed for that host go
+/// to it; a stdio server can reach any host, so such secrets keep their markers.
+#[cfg(any(
+    all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+async fn restore_secrets(
+    registry: &Registry,
+    owners: &[SettingOwner],
+    server: &str,
+    gateway: &std::rc::Weak<vis_core::Gateway>,
+    sid: &str,
+    arguments: &mut Value,
+) -> Result<(), ApiError> {
+    if !super::callbacks::secrets::has_marker(&arguments.to_string()) {
+        return Ok(());
+    }
+    let Some(gw) = gateway.upgrade() else {
+        return Ok(());
+    };
+    let hosts: Option<Vec<String>> = registry
+        .effective(owners)
+        .await?
+        .get(server)
+        .and_then(|(_, def)| def.spec["url"].as_str().and_then(url_host))
+        .map(|host| vec![host]);
+    let tool = format!("mcp:{server}");
+    super::callbacks::secrets::restore_value(&gw, sid, arguments, &tool, hosts.as_deref())
+        .await
+        .map_err(|message| ApiError::new(403, "secret-refused", message))
+}
+
+/// The host of an `http` or `https` URL, lower case and without its port.
+fn url_host(url: &str) -> Option<String> {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let authority = authority.rsplit_once('@').map_or(authority, |(_, a)| a);
+    let host = if let Some(v6) = authority.strip_prefix('[') {
+        v6.split_once(']')?.0
+    } else {
+        authority.split(':').next()?
+    };
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+}
+
 #[cfg(any(
     all(
         any(target_os = "macos", target_os = "linux"),
@@ -498,6 +549,7 @@ pub(super) async fn guest_call(
         .and_then(Value::as_str)
         .and_then(mcp::canonical_name)
         .ok_or_else(invalid)?;
+    let (gateway, sid) = (context.gateway.clone(), context.sid.to_owned());
     let input = Some(&form::Form::new(context, &server) as &dyn mcp::CallInput);
     if !(1..=4).contains(&args.args.len()) || args.kwargs.as_ref().is_some_and(|m| !m.is_empty()) {
         return Err(invalid());
@@ -552,6 +604,7 @@ pub(super) async fn guest_call(
             .and_then(Value::as_str)
             .filter(|s| !s.trim().is_empty()),
     };
+    restore_secrets(registry, owners, &server, &gateway, &sid, &mut arguments).await?;
     let catalog = registry
         .call(owners, &server, "tools/list", json!({}), false)
         .await?;
@@ -726,5 +779,24 @@ mod tests {
         let mut raw = json!({});
         put_server(&mut raw, "x".into(), Some(json!({"command": "y"})));
         assert_eq!(raw, json!({"mcp": {"servers": {"x": {"command": "y"}}}}));
+    }
+}
+
+#[cfg(test)]
+mod secret_door_tests {
+    use super::url_host;
+
+    #[test]
+    fn url_host_reads_the_host_only() {
+        assert_eq!(
+            url_host("https://API.github.com/mcp").as_deref(),
+            Some("api.github.com")
+        );
+        assert_eq!(
+            url_host("http://u:p@h.example:8080/x").as_deref(),
+            Some("h.example")
+        );
+        assert_eq!(url_host("http://[::1]:9/x").as_deref(), Some("::1"));
+        assert_eq!(url_host("file:///etc"), None);
     }
 }

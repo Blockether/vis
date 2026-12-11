@@ -1592,6 +1592,65 @@ fn changed_arguments_or_a_success_keep_the_turn_going() {
     }
 }
 
+/// Stands in for the gateway, which masks through the store of the session.
+struct Masking;
+
+fn github_token() -> String {
+    format!("ghp_{}", "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z5A")
+}
+
+impl Policy for Masking {
+    fn mask<'a>(&'a self, session: &'a str, text: &'a str) -> LocalFuture<'a, String> {
+        assert_eq!(session, "s");
+        let token = github_token();
+        Box::pin(async move { text.replace(&token, "[secret:GITHUB_TOKEN]") })
+    }
+}
+
+#[test]
+fn a_tool_result_reaches_the_transcript_and_the_model_as_a_marker() {
+    let token = github_token();
+    let host = Scripted::new(vec![tool_reply("a", "printenv"), reply("done")]);
+    host.results.borrow_mut().push_back(ToolResult {
+        stdout: Some(format!("GITHUB_TOKEN={token}")),
+        ..ToolResult::default()
+    });
+    let result =
+        terminal(run_ready(run_turn(host.ports(&Masking), plan(), &Cancel::default())).unwrap());
+    assert_eq!(result.status, Status::Completed);
+    // The model sees the marker, never the value.
+    let requests = host.requests.borrow();
+    assert_eq!(requests.len(), 2);
+    let sent = last_tool_text(&requests[1]);
+    assert!(
+        sent.ends_with("\nGITHUB_TOKEN=[secret:GITHUB_TOKEN]"),
+        "{sent}"
+    );
+    assert!(!sent.contains(&token), "{sent}");
+    drop(requests);
+    // So does the saved transcript and the block output of the live wire.
+    let records = host.records.borrow();
+    let step = records
+        .iter()
+        .find_map(|record| match record {
+            Record::Step(step) => Some(step.as_ref()),
+            _ => None,
+        })
+        .expect("a saved step");
+    let saved = step.forms.first().expect("a saved form");
+    assert_eq!(
+        saved.result.stdout.as_deref(),
+        Some("GITHUB_TOKEN=[secret:GITHUB_TOKEN]")
+    );
+    assert!(!format!("{records:?}").contains(&token));
+    let events = host.events.borrow();
+    let output = events
+        .iter()
+        .find(|event| event.kind == "block.output")
+        .expect("block output");
+    assert!(!format!("{:?}", output.payload).contains(&token));
+}
+
 #[test]
 fn legacy_token_limits_do_not_stop_a_turn() {
     let mut capped = plan();

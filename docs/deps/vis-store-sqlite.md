@@ -8,6 +8,7 @@
 | `vis-codec` | Shared attachment, base64 and compressed schema codec | Shared with the gateway |
 | `vis-store` | Storage port and row types | No external dependency |
 | `sha2` | Trace and request-root digests | SHA-256 code; measure after host integration |
+| `ring` 0.17 | ChaCha20-Poly1305 seals each stored secret value and a random nonce | Already linked by the gateway for TLS; the AEAD adds about 20 KB to the binary |
 | `base64` | Padded attachment payloads | Small Rust codec; measure after host integration |
 | `memchr` | Substring search in session find, with the needle prepared once | Already built for `serde_json`; no new crate |
 

@@ -158,16 +158,16 @@ pub struct Restored {
     pub text: String,
     /// The secrets put back, sorted and without repeats.
     pub names: Vec<String>,
-    /// The only hosts the call may reach, when a secret in it has a host list and the
-    /// door gave no hosts: the caller confines the process to them. `None`: no limit.
-    pub confine: Option<Vec<String>>,
+    /// Secrets with a host list whose markers stay, because the door did not name its
+    /// hosts. An MCP call over HTTP can put them back later.
+    pub held: Vec<String>,
 }
 
 impl std::fmt::Debug for Restored {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Restored")
             .field("names", &self.names)
-            .field("confine", &self.confine)
+            .field("held", &self.held)
             .finish_non_exhaustive()
     }
 }
@@ -191,6 +191,9 @@ struct Entry {
 #[derive(Default)]
 pub struct Secrets {
     sessions: HashMap<String, Entry>,
+    /// Sessions whose stored rows are in `sessions`. Masking an unloaded session
+    /// creates an entry, which must not count as loaded.
+    loaded: std::collections::HashSet<String>,
     globals: Option<BTreeMap<String, SecretRow>>,
 }
 
@@ -205,7 +208,7 @@ impl std::fmt::Debug for Secrets {
 impl Secrets {
     /// Whether the rows of `session` are loaded.
     pub fn is_loaded(&self, session: &str) -> bool {
-        self.sessions.contains_key(session)
+        self.loaded.contains(session)
     }
 
     /// Load `rows`, the global and the session rows of `session`, replacing what the
@@ -222,7 +225,16 @@ impl Secrets {
         if self.globals.is_none() {
             self.globals = Some(globals);
         }
+        // Secrets that masking found before the load stay.
+        if let Some(old) = self.sessions.remove(session) {
+            for (_, row) in old.rows {
+                if !entry.rows.contains_key(&row.name) {
+                    Self::keep(&mut entry, row);
+                }
+            }
+        }
         self.sessions.insert(session.to_owned(), entry);
+        self.loaded.insert(session.to_owned());
     }
 
     /// Store `row`: in its session, or in every loaded session when it is global.
@@ -309,6 +321,7 @@ impl Secrets {
     /// Drop a session, for example after it was deleted.
     pub fn unload(&mut self, session: &str) {
         self.sessions.remove(session);
+        self.loaded.remove(session);
     }
 
     /// The secrets of `session` without their values, sorted by name.
@@ -366,8 +379,9 @@ impl Secrets {
     /// Put the values of the markers in `text` back for a call through `door`.
     ///
     /// A secret with a host list goes only to those hosts: with known door hosts each
-    /// must be in the list, else the hosts come back in `confine`. When `tainted`,
-    /// secrets without a host list stay out. Any refusal refuses the whole call.
+    /// must be in the list; without them its marker stays in the text, named in `held`,
+    /// for a later door that knows its hosts. When `tainted`, secrets without a host
+    /// list stay out. Any refusal refuses the whole call.
     pub fn restore(
         &self,
         session: &str,
@@ -376,49 +390,36 @@ impl Secrets {
         tainted: bool,
     ) -> Result<Restored, SecretError> {
         let mut names: Vec<String> = marker_names(text).into_iter().map(str::to_owned).collect();
-        if names.is_empty() {
-            return Ok(Restored {
-                text: text.to_owned(),
-                ..Restored::default()
-            });
-        }
         names.sort_unstable();
         names.dedup();
         let entry = self.sessions.get(session);
-        let mut confine: Option<Vec<String>> = None;
-        for name in &names {
+        let mut out = text.to_owned();
+        let mut restored = Restored::default();
+        for name in names {
             let row = entry
-                .and_then(|e| e.rows.get(name))
+                .and_then(|e| e.rows.get(&name))
                 .ok_or_else(|| SecretError::Unknown(name.clone()))?;
-            let Some(allowed) = &row.hosts else {
-                if tainted {
-                    return Err(SecretError::Tainted(name.clone()));
+            match (&row.hosts, door.hosts) {
+                (None, _) if tainted => return Err(SecretError::Tainted(name)),
+                (None, _) => {}
+                (Some(_), None) => {
+                    restored.held.push(name);
+                    continue;
                 }
-                continue;
-            };
-            match door.hosts {
-                Some(hosts) => {
+                (Some(allowed), Some(hosts)) => {
                     if let Some(host) = hosts.iter().find(|h| !host_in(allowed, h)) {
                         return Err(SecretError::Host {
-                            name: name.clone(),
+                            name,
                             host: host.clone(),
                         });
                     }
                 }
-                None => {
-                    confine = Some(match confine {
-                        None => allowed.clone(),
-                        Some(now) => now.into_iter().filter(|h| host_in(allowed, h)).collect(),
-                    });
-                }
             }
+            out = out.replace(&vis_secrets_masking::marker(&name), &row.value);
+            restored.names.push(name);
         }
-        let vault = entry.map(|e| &e.vault);
-        Ok(Restored {
-            text: vault.map_or_else(|| text.to_owned(), |v| v.restore(text)),
-            names,
-            confine,
-        })
+        restored.text = out;
+        Ok(restored)
     }
 
     fn keep(entry: &mut Entry, row: SecretRow) {
@@ -555,7 +556,7 @@ mod tests {
         let back = s.restore("a", &masked.text, ANY, false).unwrap();
         assert_eq!(back.text, "pw is hunter2-long-value");
         assert_eq!(back.names, vec!["DB_PASSWORD".to_owned()]);
-        assert_eq!(back.confine, None);
+        assert!(back.held.is_empty());
     }
 
     #[test]
@@ -601,8 +602,9 @@ mod tests {
                 host: "evil.example".into()
             }
         );
-        let confined = s.restore("a", "[secret:GH]", ANY, true).unwrap();
-        assert_eq!(confined.confine, Some(vec![".github.com".to_owned()]));
+        let held = s.restore("a", "[secret:GH]", ANY, true).unwrap();
+        assert_eq!(held.text, "[secret:GH]");
+        assert_eq!(held.held, vec!["GH".to_owned()]);
     }
 
     #[test]
@@ -642,6 +644,16 @@ mod tests {
             s.mask("b", "shared-value-1234", 1).text,
             "shared-value-1234"
         );
+    }
+
+    #[test]
+    fn masking_before_the_load_keeps_the_session_unloaded() {
+        let mut s = Secrets::default();
+        s.mask("a", "nothing here", 1);
+        assert!(!s.is_loaded("a"));
+        s.load("a", vec![row(Some("a"), "PW", "long-password-1", None)]);
+        assert!(s.is_loaded("a"));
+        assert_eq!(s.mask("a", "long-password-1", 1).text, "[secret:PW]");
     }
 
     #[test]

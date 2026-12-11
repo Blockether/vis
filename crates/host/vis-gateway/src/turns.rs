@@ -33,6 +33,7 @@ use vis_core::{
     agents::{self, ParentCheckpoint, ParentContext},
     council,
     ports::{Clock as WallClock, Random},
+    secrets::Origin,
     services::{ApiFuture, Events as _, ShellUpdate},
     store::{ModelPin, SessionFacts, SettingOwner, Store as _},
     turns::{Call, Drain, Operation, Turns},
@@ -1588,8 +1589,14 @@ impl NativeTurns {
                 return Ok(Response::json(200, &val));
             }
             Operation::Submit => {
-                let input = queue::validate_submission(body, None)
+                let mut input = queue::validate_submission(body, None)
                     .map_err(|e| ApiError::new(e.status, e.code, e.message))?;
+                // A value in the request reaches neither the store nor the prompt.
+                if let Some(gateway) = self.gateway() {
+                    input.request = gateway
+                        .secrets_mask(&sid, &input.request, Origin::Request)
+                        .await?;
+                }
                 if let Some(key) = &input.idempotency_key {
                     if let Some(turn) = queue.by_submit_key(key) {
                         return Ok(self.submission_replay(&sid, 200, live(turn)));
@@ -2192,6 +2199,19 @@ impl driver::Policy for TurnPolicy {
 
     fn park_requested(&self) -> bool {
         self.host.0.draining.get()
+    }
+
+    fn mask<'a>(&'a self, session: &'a str, text: &'a str) -> LocalFuture<'a, String> {
+        let Some(gateway) = self.host.gateway() else {
+            return Box::pin(std::future::ready(text.to_owned()));
+        };
+        Box::pin(async move {
+            // A store that cannot mask must not hide the work of the tool.
+            gateway
+                .secrets_mask(session, text, Origin::Tool)
+                .await
+                .unwrap_or_else(|_| text.to_owned())
+        })
     }
 
     async fn local_turn(

@@ -490,6 +490,24 @@ impl Client {
         Ok(row["slashes"].take())
     }
 
+    /// The secrets of the session, without their values: no route answers a value.
+    pub async fn state_secrets(&self, id: &str) -> Result<Value, Error> {
+        self.json(self.request(Method::GET, &path(id, "/secrets")), READ_WAIT)
+            .await
+    }
+
+    /// Delete one stored secret. A secret from configuration is refused with 409.
+    pub async fn state_secret_delete(&self, id: &str, name: &str) -> Result<Value, Error> {
+        self.json(
+            self.request(
+                Method::DELETE,
+                &path(id, &format!("/secrets/{}", encoded(name))),
+            ),
+            READ_WAIT,
+        )
+        .await
+    }
+
     pub async fn state_mark_session_read(&self, id: &str) -> Result<(), Error> {
         self.send(
             self.request(Method::PUT, &path(id, "/read"))

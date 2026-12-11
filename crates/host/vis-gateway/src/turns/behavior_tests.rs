@@ -1263,3 +1263,52 @@ fn produced_images_reach_later_turns_without_the_four_image_cutoff() {
         }
     });
 }
+
+/// A value in the request reaches neither the store, the events nor the model.
+#[test]
+fn a_secret_of_a_request_is_a_marker_for_the_store_and_the_model() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        script.reply("done");
+        let h = Harness::start(
+            &home,
+            "secrets",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            "{}",
+        )
+        .await;
+        let sid = h.session(None).await;
+        let token = format!("ghp_{}", "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z5A");
+        let turn = h
+            .submit(&sid, json!({"request": format!("GITHUB_TOKEN={token}")}))
+            .await;
+        let tid = turn["turn_id"].as_str().expect("a turn id");
+        h.until(async || status(&h, &sid, tid).await == "completed")
+            .await;
+        // The model of the turn sees the marker.
+        let sent = {
+            let calls = script.calls.borrow();
+            format!("{:?}", calls.first().expect("a provider call").request)
+        };
+        assert!(sent.contains("[secret:GITHUB_TOKEN]"), "{sent}");
+        assert!(!sent.contains(&token), "{sent}");
+        // The stored turn and the secret list carry no value.
+        let (_, stored) = h
+            .call(
+                "GET",
+                &format!("/v1/sessions/{sid}/turns/{tid}"),
+                Value::Null,
+            )
+            .await;
+        assert!(!format!("{stored:?}").contains(&token));
+        let (_, secrets) = h
+            .call("GET", &format!("/v1/sessions/{sid}/secrets"), Value::Null)
+            .await;
+        assert!(!format!("{secrets:?}").contains(&token), "{secrets}");
+        h.stop().await;
+    });
+}

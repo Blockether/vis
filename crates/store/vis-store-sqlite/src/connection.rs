@@ -10,8 +10,9 @@ use std::time::Duration;
 
 use crate::schema::schema;
 use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
-/// The native store generation. Sessions select a runtime by name.
-pub const GENERATION: i64 = 37;
+/// The native store generation. Generation 38 adds the sealed `secret` table;
+/// generation 37 lets sessions select a runtime by name.
+pub const GENERATION: i64 = 38;
 // The vendored `schema.sql` must be the generation that this store writes.
 const _: () = assert!(crate::sql::GENERATION == GENERATION);
 const WRITE_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -91,6 +92,8 @@ struct Pool {
     id: u64,
     identity: Option<Identity>,
     path: Option<PathBuf>,
+    /// Opens the values of the `secret` table of this store directory.
+    cipher: crate::cipher::Cipher,
     writer: Mutex<Connection>,
     compaction: Mutex<crate::attachments::Compaction>,
     readers: Vec<Mutex<Connection>>,
@@ -126,10 +129,12 @@ impl SqliteStore {
             reader.pragma_update(None, "query_only", true)?;
             readers.push(Mutex::new(reader));
         }
+        let cipher = crate::cipher::Cipher::in_dir(&dir)?;
         let pool = Arc::new(Pool {
             id: pool_id(),
             identity: Some(Identity::read(&file)?),
             path: Some(file.clone()),
+            cipher,
             writer: Mutex::new(writer),
             compaction: Mutex::default(),
             readers,
@@ -146,6 +151,7 @@ impl SqliteStore {
             id: pool_id(),
             identity: None,
             path: None,
+            cipher: crate::cipher::Cipher::ephemeral()?,
             writer: Mutex::new(writer),
             compaction: Mutex::default(),
             readers: Vec::new(),
@@ -169,6 +175,11 @@ impl SqliteStore {
                 .unwrap_or_else(PoisonError::into_inner)
                 .pragma_query_value(None, "data_version", |r| r.get(0))?,
         }))
+    }
+
+    /// The cipher that seals the stored secret values of this store.
+    pub(crate) fn cipher(&self) -> Result<&crate::cipher::Cipher> {
+        Ok(&self.pool()?.cipher)
     }
 
     fn pool(&self) -> Result<&Pool> {
@@ -387,7 +398,7 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
         crate::sql::DISPLAY_REQUEST_FROM => {
             db.execute_batch(crate::sql::DISPLAY_REQUEST_UPGRADE)?
         }
-        32..=36 => (),
+        32..=37 => (),
         _ => return Err(SchemaError::mismatch(Some(stored))),
     }
     let schema = schema()?;
@@ -403,6 +414,10 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
         db.execute_batch(upgrade)?;
     }
     remove_runtime_pins(db, &schema)?;
+    let (_, secrets) = schema
+        .split_once("-- Sealed secrets (generation 38).")
+        .ok_or(Error::Invalid("Missing schema upgrade."))?;
+    db.execute_batch(secrets)?;
     // Leave retired iteration columns in the old layout. SQLite would rewrite every row.
     db.execute(
         "UPDATE vis_schema SET generation=?1,updated_at=?2 WHERE id=1",

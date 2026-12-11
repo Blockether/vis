@@ -59,6 +59,7 @@ pub enum EventAction {
     ProviderLimits(Option<String>),
     Reload(Option<String>),
     Notice(Value),
+    SecretsStored(Value),
     Metadata(Value),
     Unknown,
 }
@@ -196,6 +197,7 @@ fn action(raw: &Value, now_ms: u64) -> EventAction {
             data: raw["task"].clone(),
         },
         "notification" => EventAction::Notice(raw.clone()),
+        "secrets.stored" => EventAction::SecretsStored(raw.clone()),
         "view.open" => {
             let mut view = raw["view"].clone();
             if view.is_object() && !raw["view_id"].is_null() {

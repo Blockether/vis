@@ -1,6 +1,7 @@
 //! Move admitted worker calls onto the local gateway loop.
 
 mod history;
+pub(in crate::host) mod secrets;
 #[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
 pub(in crate::host) mod session_peer;
 mod tasks;
@@ -117,6 +118,77 @@ const CALLS: &[(&str, &[&str], &str)] = &[
     ),
 ];
 
+/// List the secrets of the session. No value comes back.
+const LIST_SECRETS: &str = "secrets.list";
+/// Store a secret. The gateway then shows it to a model only as `[secret:NAME]`.
+const SET_SECRET: &str = "secrets.set";
+/// Forget a secret of the session. A secret from `vis.yml` stays.
+const DELETE_SECRET: &str = "secrets.delete";
+/// Read one value, inside the block that asked.
+const GET_SECRET: &str = "secrets.get";
+const SECRET_CALLS: &[(&str, &[&str], &str)] = &[
+    (
+        LIST_SECRETS,
+        &[],
+        "List the secrets of this session: name, kind, source, scope and hosts. No value comes back.",
+    ),
+    (
+        SET_SECRET,
+        &["name", "value", "kind", "scope", "hosts"],
+        "Store a secret under a name. From then on a model sees only [secret:NAME], and the gateway puts the value into the tool calls of this session. hosts limits the call to those hosts. scope is session or global.",
+    ),
+    (
+        DELETE_SECRET,
+        &["name"],
+        "Forget a secret of this session. A secret that comes from vis.yml stays.",
+    ),
+    (
+        GET_SECRET,
+        &["name"],
+        "Read the value of a secret in this block, for a local use. The block's printed output is masked.",
+    ),
+];
+
+/// The secret calls that every runtime binds.
+fn secret_call(name: &str) -> bool {
+    SECRET_CALLS
+        .iter()
+        .any(|(call, _, _)| same_binding(name, call))
+}
+
+/// The bindings of the secret calls. They are not Council calls, so every session has them.
+fn secret_bindings() -> Vec<ToolBinding> {
+    let parameter = |name: &str, required: bool| json!({"name":name,"required":required});
+    let binding = |tool: &str, parameters: Vec<Value>| ToolBinding {
+        tool: tool.into(),
+        contract: vis_guest::runtime::Object::from_iter([(
+            "parameters".into(),
+            Value::Array(parameters),
+        )]),
+        summary: SECRET_CALLS
+            .iter()
+            .find(|(call, _, _)| *call == tool)
+            .map_or("", |(_, _, summary)| *summary)
+            .into(),
+        public_contract: None,
+    };
+    vec![
+        binding(LIST_SECRETS, vec![]),
+        binding(
+            SET_SECRET,
+            vec![
+                parameter("name", true),
+                parameter("value", true),
+                parameter("kind", false),
+                parameter("scope", false),
+                parameter("hosts", false),
+            ],
+        ),
+        binding(DELETE_SECRET, vec![parameter("name", true)]),
+        binding(GET_SECRET, vec![parameter("name", true)]),
+    ]
+}
+
 fn council_call(name: &str, council: bool, subagents: bool) -> bool {
     match name {
         "council.publish" | "council.read" | "council.threads" | "council.get"
@@ -165,6 +237,7 @@ pub(super) fn reserved(name: &str) -> bool {
         vis_guest::native::SESSION_ASK_FORM,
     ]
     .iter()
+    .chain(SECRET_CALLS.iter().map(|(call, _, _)| call))
     .chain(CALLS.iter().map(|(call, _, _)| call))
     .any(|call| same_binding(name, call))
         || name.starts_with("session.")
@@ -293,6 +366,7 @@ impl Bindings {
                     public_contract: None,
                 }
             })
+            .chain(secret_bindings())
             .chain(self.history.then(history::binding))
             .chain(self.extension_tools())
             .collect()
@@ -312,6 +386,7 @@ fn task(id: &Value) -> Option<&str> {
 fn arguments(name: &str, args: HostArguments) -> Result<Value, ApiError> {
     let positions = CALLS
         .iter()
+        .chain(SECRET_CALLS)
         .find(|(call, _, _)| *call == name)
         .map_or(&[][..], |(_, keys, _)| *keys);
     let invalid = || ApiError::new(400, "invalid-request", "Invalid Council arguments.");
@@ -432,6 +507,9 @@ async fn dispatch(
             .turns
             .update_goal(sid.into(), activation.into(), status.into())
             .await;
+    }
+    if secret_call(name) {
+        return secrets::call(gw, sid, activation, name, arguments(name, args)?).await;
     }
     let mcp = name == PACKAGE_MCP_CALL;
     let client = bindings.tools.iter().any(|tool| tool.tool == name);

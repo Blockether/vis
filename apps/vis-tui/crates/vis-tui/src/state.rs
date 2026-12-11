@@ -6,6 +6,7 @@ pub mod ingress;
 pub mod iteration;
 mod mirror;
 mod queue;
+mod secrets;
 mod session;
 mod turn;
 mod voice;
@@ -206,6 +207,12 @@ pub enum SessionRequest {
     },
     /// Read the cached version-control state after the session opens.
     Vc,
+    /// The secrets of the session, without their values.
+    Secrets,
+    /// Delete one stored secret. No value crosses HTTP.
+    SecretDelete {
+        name: String,
+    },
     DrainIdle,
     Turn {
         turn_id: String,

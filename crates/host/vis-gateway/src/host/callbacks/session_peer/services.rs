@@ -19,10 +19,26 @@ impl Services {
             ticket,
             id,
             tool,
-            args,
+            mut args,
         } = call;
         let (scope, gw) = self.authorize(ticket, &tool).await?;
         scope.catalog.admit(&tool, &args)?;
+        // Put the values of `[secret:NAME]` markers back into what the model wrote,
+        // for the call that it wrote them in. An MCP call restores its own arguments,
+        // with the hosts of its server, and a secret call carries no value at all.
+        if !crate::host::callbacks::secret_call(&tool) && tool != PACKAGE_MCP_CALL {
+            let mut value = Value::Object(args.clone());
+            crate::host::callbacks::secrets::restore_value(
+                &gw,
+                &self.dispatch.sid,
+                &mut value,
+                &tool,
+                None,
+            )
+            .await
+            .map_err(|message| ApiError::new(403, "secret-refused", message))?;
+            args = value.as_object().cloned().unwrap_or_default();
+        }
         if !reply.live() || cancel.flag.is_cancelled() {
             return Err(stale());
         }
@@ -376,6 +392,7 @@ pub(super) fn named(args: Object) -> HostArguments {
 
 fn is_gateway(tool: &str, bindings: &Bindings) -> bool {
     matches!(tool, GOAL | PACKAGE_FOLD | PACKAGE_MCP_CALL | history::TOOL)
+        || secret_call(tool)
         || council_call(tool, bindings.council, bindings.subagents)
         || bindings
             .installed

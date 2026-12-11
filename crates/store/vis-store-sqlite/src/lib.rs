@@ -5,6 +5,7 @@ mod aggregates;
 mod attachments;
 mod automation;
 mod checkpoints;
+mod cipher;
 mod connection;
 mod council;
 mod forks;
@@ -20,6 +21,7 @@ mod queue;
 mod request_data;
 mod roots;
 mod search;
+mod secrets;
 mod transcript_search;
 
 mod sessions;
