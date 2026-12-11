@@ -1,3 +1,4 @@
+import { useChunkDisclosure } from '../lib/chunk-hold';
 // @vitest-environment jsdom
 import { act, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -163,6 +164,11 @@ afterEach(() => {
   frames.length = 0;
   watchers.length = 0;
 });
+
+function ExampleDisclosure() {
+  const [open, setOpen] = useChunkDisclosure('test-part');
+  return <button aria-expanded={open} onClick={() => setOpen(!open)}>Test part</button>;
+}
 
 describe('a finished turn is skipped at its own measured size', () => {
 
@@ -578,33 +584,119 @@ describe('the turn beside the one being read is never skipped', () => {
     expect(chunks.map((chunk) => chunk.style.contentVisibility)).toEqual(['', '', 'auto']);
   });
 
-  it('keeps far turns in the document and preserves their controls', () => {
+  it('empties a far chunk at its measured height and fills it again near the reader', async () => {
+    // Regression: every turn the reader ever reached stayed mounted. 2 000 turns held 77 MB
+    // of heap, and a jump to the first turn mounted all 2 000.
     const view = render(
-      <TranscriptChunk live={false}>
-        <p data-turn-id="t1">A phrase only in old history</p>
-        <input aria-label="Old note" defaultValue="Original" />
-        <details>
-          <summary>Old result</summary>
-          More output
-        </details>
+      <TranscriptChunk live={false} turnIds={['t1', 't2']}>
+        <p data-turn-id="t1">one</p>
+        <p data-turn-id="t2">two</p>
       </TranscriptChunk>,
     );
     const chunk = view.container.querySelector('[data-turn-chunk]') as HTMLElement;
     layout(chunk, 600, 480);
-    const turn = view.getByText('A phrase only in old history');
-    const input = view.getByRole('textbox', { name: 'Old note' }) as HTMLInputElement;
-    input.value = 'Edited note';
-    const result = view.getByText('Old result').closest('details');
+    const band = (near: boolean) => {
+      for (const neighbour of neighbours.filter((entry) => entry.target === chunk && entry.rootMargin === '9000px 0px'))
+        act(() => neighbour.report(near));
+    };
+    band(false);
+    expect(chunk.querySelector('[data-turn-id]')).toBeNull();
+    expect(chunk.style.height).toBe('480px');
+    expect(chunk.dataset.firstTurn).toBe('t1');
 
-    // Distance changes paint and observation, not the document or control state.
-    act(() => nearby(chunk, true));
-    act(() => nearby(chunk, false));
-    expect(turn.isConnected).toBe(true);
-    expect(view.getByRole('textbox', { name: 'Old note' })).toBe(input);
+    band(true);
+    expect(chunk.querySelectorAll('[data-turn-id]')).toHaveLength(2);
+    expect(chunk.style.height).toBe('');
+  });
 
-    act(() => nearby(chunk, true));
-    expect(input.value).toBe('Edited note');
-    expect(view.getByText('Old result').closest('details')).toBe(result);
+  it('keeps a far chunk whole while the reader has something open in it', () => {
+    const view = render(
+      <TranscriptChunk live={false} turnIds={['t1']}>
+        <details open data-turn-id="t1">
+          <summary>open</summary>
+        </details>
+      </TranscriptChunk>,
+    );
+    const chunk = view.container.querySelector('[data-turn-chunk]') as HTMLElement;
+    layout(chunk, 600, 300);
+    for (const neighbour of neighbours.filter((entry) => entry.target === chunk && entry.rootMargin === '9000px 0px'))
+      act(() => neighbour.report(false));
+    expect(chunk.querySelector('details')).not.toBeNull();
+  });
+
+  it('mounts an empty landing chunk synchronously on a fast scroll', () => {
+    const { container } = render(
+      <div data-keeps-reading-position>
+        <TranscriptChunk live={false} deferred turnIds={['t1', 't2']}>Landing text</TranscriptChunk>
+      </div>,
+    );
+    const scroller = container.firstElementChild as HTMLElement;
+    layout(scroller, 600, 800);
+    Object.defineProperty(scroller, 'clientWidth', { value: 600 });
+    const chunk = scroller.firstElementChild as HTMLElement;
+    layout(chunk, 600, 1000);
+    const rect = chunk.getBoundingClientRect;
+    chunk.getBoundingClientRect = () => {
+      const top = 5000 - scroller.scrollTop;
+      return { ...rect(), top, bottom: top + 1000 } as DOMRect;
+    };
+    expect(chunk).not.toHaveTextContent('Landing text');
+    scroller.scrollTop = 5000;
+    act(() => scroller.dispatchEvent(new Event('scroll')));
+    expect(chunk).toHaveTextContent('Landing text');
+  });
+
+  it('keeps an edited input connected while its chunk is far away', () => {
+    const { container, getByRole } = render(
+      <TranscriptChunk live={false}><input defaultValue="original" /></TranscriptChunk>,
+    );
+    const input = getByRole('textbox') as HTMLInputElement;
+    const chunk = container.firstElementChild as HTMLElement;
+    layout(chunk, 600, 300);
+    input.value = 'edited';
+    for (const neighbour of neighbours.filter((entry) => entry.target === chunk && entry.rootMargin === '9000px 0px'))
+      act(() => neighbour.report(false));
+    expect(input.isConnected).toBe(true);
+    expect(input.value).toBe('edited');
+  });
+
+  it('keeps the middle chunk of a selection even when neither endpoint is in it', () => {
+    const { container } = render(
+      <><span>first</span><TranscriptChunk live={false}><p>middle</p></TranscriptChunk><span>last</span></>,
+    );
+    const [first, chunk, last] = [...container.children];
+    layout(chunk as HTMLElement, 600, 300);
+    const selection = document.getSelection()!;
+    const range = document.createRange();
+    range.setStart(first.firstChild!, 0);
+    range.setEnd(last.firstChild!, 4);
+    selection.addRange(range);
+    try {
+      for (const neighbour of neighbours.filter((entry) => entry.target === chunk && entry.rootMargin === '9000px 0px'))
+        act(() => neighbour.report(false));
+      expect(chunk).toHaveTextContent('middle');
+      expect(selection.toString()).toBe('firstmiddlelast');
+    } finally {
+      selection.removeAllRanges();
+    }
+  });
+
+  it('restores a turn disclosure after its entire chunk unmounts', () => {
+    const { container, getByRole } = render(
+      <TranscriptChunk live={false}><ExampleDisclosure /></TranscriptChunk>,
+    );
+    const chunk = container.firstElementChild as HTMLElement;
+    layout(chunk, 600, 300);
+    const first = getByRole('button');
+    act(() => first.click());
+    const band = (near: boolean) => {
+      for (const neighbour of neighbours.filter((entry) => entry.target === chunk && entry.rootMargin === '9000px 0px'))
+        act(() => neighbour.report(near));
+    };
+    band(false);
+    expect(first.isConnected).toBe(false);
+    band(true);
+    expect(getByRole('button')).toHaveAttribute('aria-expanded', 'true');
   });
 
   it('keeps the turn order between reports while no turn comes or goes', () => {

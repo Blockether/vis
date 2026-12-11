@@ -4,12 +4,15 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
   type ClipboardEvent as ReactClipboardEvent,
   type DragEvent as ReactDragEvent,
   type MouseEvent as ReactMouseEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type Ref,
   type PointerEvent as ReactPointerEvent,
   type SetStateAction,
 } from 'react';
@@ -196,6 +199,7 @@ import {
   untilScrollRests,
 } from '../lib/reader-gesture';
 import { glideTo } from '../lib/scroll-glide';
+import { paintTranscriptHit, revealRenderedHit, type TranscriptHit } from '../lib/transcript-hit';
 import {
   arrivedAtEnd,
   bottomOf,
@@ -1097,6 +1101,12 @@ function composerAttachmentIntake(limits: AttachmentLimits | null, attached: num
   return { accept, disabled: false, maximum, options: { ...limits, maxFiles: remaining } } as const;
 }
 
+export type { TranscriptHit } from '../lib/transcript-hit';
+export type SessionScreenHandle = {
+  revealHit(hit: TranscriptHit): Promise<boolean>;
+  clearHit(): void;
+};
+
 export function SessionScreen({
   client,
   subscriptions,
@@ -1108,7 +1118,9 @@ export function SessionScreen({
   fresh = false,
   talk,
   sidebar,
+  ref,
 }: {
+  ref?: Ref<SessionScreenHandle>;
   client: GatewayClient;
   subscriptions: SessionSubscriptionHub;
   sid: string;
@@ -1596,6 +1608,8 @@ export function SessionScreen({
   const [voiceProgress, setVoiceProgress] = useState<VoiceProgress | null>(null);
   const [voiceRequested, setVoiceRequested] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  // A native glide owns its position until it reaches the exact turn geometry.
+  const outlineGlidingRef = useRef(false);
   const transcriptRef = useRef<HTMLDivElement>(null);
   // One user activation, one post-commit reveal. Keeping this as state (rather than
   // calling scrollToEnd inside send) makes React mount the optimistic prompt before
@@ -2350,9 +2364,13 @@ export function SessionScreen({
     scrollToEnd('auto');
   }, [scrollToEnd]);
 
-  // A real gesture never fights the reader; the handlers remain attached to claim the
-  // gesture before any future correction can be introduced.
-  const releasePin = useCallback(() => {}, []);
+  // A jump clamped at the end follows layout changes, not the next reader gesture.
+  const jumpToEndRef = useRef(false);
+  const outlineLandingRef = useRef<{ seat: () => void; expires: number } | null>(null);
+  const releasePin = useCallback(() => {
+    jumpToEndRef.current = false;
+    outlineLandingRef.current = null;
+  }, []);
 
   // Rotation reflows the whole transcript: every wrapped line changes width, so
   // the pixel `scrollTop` you were reading at stops pointing at the same turn
@@ -2459,7 +2477,13 @@ export function SessionScreen({
       // next scroll event must not read as a retreat of their own.
       markLowestEnd(viewport);
       noteLayoutChange();
-      if (busy()) return;
+      if (busy() || outlineGlidingRef.current) return;
+      const landing = outlineLandingRef.current;
+      if (landing && Date.now() <= landing.expires && !readerMayBeScrolling()) {
+        landing.seat();
+        return;
+      }
+      outlineLandingRef.current = null;
       const readerOwns = readerOwnsScroll();
       // The send transition is already carrying this viewport to the end. Any direct
       // correction here would turn that one movement into the reported snap.
@@ -2469,12 +2493,12 @@ export function SessionScreen({
       // Under a hand, `captureScrollAnchor` first bills growth that landed above it.
       // A flick is the reader's motion too. `captureScrollAnchor` bills the growth
       // without the reader's own move, which a restore of their pixel would undo.
-      if (followingRef.current || readerOwns || scrollInMotion()) {
+      if (followingRef.current || jumpToEndRef.current || readerOwns || scrollInMotion()) {
         // For a reader following the end, the end IS the anchor. This callback
         // sees every content change before paint, regardless of whether a stream
         // flush adds one line or mounts a whole tool/result card. Only a real
         // reader gesture may surrender that follow.
-        if (followingRef.current && !readerOwns) {
+        if ((followingRef.current || jumpToEndRef.current) && !readerOwns) {
           followEnd(viewport);
           correctedTopRef.current = viewport.scrollTop;
           syncJump();
@@ -5632,12 +5656,15 @@ export function SessionScreen({
     [client, sid, onOpenSession],
   );
 
+  const [revealTarget, setRevealTarget] = useState<string | null>(null);
   const turnRows = useMemo(
     () =>
       visibleTurns.map((turn, index) => (
         <StoredTurnRow
           key={turn.turn_id}
           turn={turn}
+          feedPosition={earlierRemaining + renderStart + index + 1}
+          feedSize={earlierRemaining + paintableTurns.length + Number(!!runningTurnId || settlingShown)}
           agentName={sessionAgentName}
           onFork={turn.turn_id ? () => void forkThrough(turn.turn_id) : undefined}
           isForking={forkingTurnId === turn.turn_id}
@@ -5645,6 +5672,7 @@ export function SessionScreen({
           // The row that just replaced the running-turn bubble inherits a trace the
           // reader is looking at: it mounts whole instead of ramping the
           // transcript back down to a screenful and up again.
+          searching={revealTarget === turn.turn_id}
           whole={handedOverRowId !== '' && rowId(turn) === handedOverRowId}
           client={client}
           sid={sid}
@@ -5655,6 +5683,12 @@ export function SessionScreen({
     [
       teamFor,
       visibleTurns,
+      revealTarget,
+      paintableTurns.length,
+      earlierRemaining,
+      renderStart,
+      runningTurnId,
+      settlingShown,
       turnsSettled,
       hasRunningTurn,
       handedOverRowId,
@@ -5723,9 +5757,12 @@ export function SessionScreen({
     // while the reader watches enters with the live animation.
     const restored = runningTurn.createdAt !== undefined && runningTurn.createdAt < openedAt;
     return (
-      <div
+      <article
         className={restored ? undefined : transcriptEnterClass}
         data-live="true"
+        tabIndex={-1}
+        aria-posinset={earlierRemaining + paintableTurns.length + 1}
+        aria-setsize={earlierRemaining + paintableTurns.length + 1}
         data-turn-id={runningTurn.id}
       >
         {(!hidePendingPrompt || !!runningTurn.id) &&
@@ -5767,10 +5804,12 @@ export function SessionScreen({
           liveViews={traceViews}
           team={teamFor(runningTurn.id)}
         />
-      </div>
+      </article>
     );
   }, [
     teamFor,
+    earlierRemaining,
+    paintableTurns.length,
     runningTurn,
     runningTurnId,
     paintedRunningTurn,
@@ -5795,8 +5834,11 @@ export function SessionScreen({
       ) ??
       client.cachedSentAttachments(sid, settlingTurn.id);
     return (
-      <div
+      <article
         data-settling="true"
+        tabIndex={-1}
+        aria-posinset={earlierRemaining + paintableTurns.length + 1}
+        aria-setsize={earlierRemaining + paintableTurns.length + 1}
         data-turn-id={settlingTurn.id}
       >
         {(settlingTurn.requestKind === 'council' || settlingTurn.request || (attachments?.length ?? 0) > 0) && (
@@ -5823,10 +5865,12 @@ export function SessionScreen({
           liveViews={traceViews}
           team={teamFor(settlingTurn.id)}
         />
-      </div>
+      </article>
     );
   }, [
     teamFor,
+    earlierRemaining,
+    paintableTurns.length,
     settlingShown,
     settlingTurn,
     attachmentRows,
@@ -5991,14 +6035,50 @@ export function SessionScreen({
   // waits until the layout effect below finds its row mounted, and then puts it at
   // the top of the transcript. A turn still on the gateway is paged in first.
   const [jumpTarget, setJumpTarget] = useState<string | null>(null);
+  const revealRef = useRef<{ hit: TranscriptHit; done: (found: boolean) => void; stop: AbortController } | null>(null);
+  const feedFocusRef = useRef<string | null>(null);
+  const jumpPagingRef = useRef<{ id: string; index: number; attempted: boolean } | null>(null);
+  const cancelSearchReveal = () => {
+    const pending = revealRef.current;
+    if (!pending) return;
+    revealRef.current = null;
+    pending.stop.abort();
+    pending.done(false);
+    if (jumpPagingRef.current?.id === pending.hit.turnId) jumpPagingRef.current = null;
+    setJumpTarget((current) => current === pending.hit.turnId ? null : current);
+    setRevealTarget(null);
+  };
+  useEffect(() => () => {
+    const pending = revealRef.current;
+    revealRef.current = null;
+    pending?.stop.abort();
+    pending?.done(false);
+    paintTranscriptHit();
+  }, [sid]);
+  // The turn a jump glides to. Its chunk stays mounted until the glide ends, or the
+  // chunk empties as the band leaves it behind and the glide loses its row.
+  const [glideTarget, setGlideTarget] = useState<string | null>(null);
   // Stops listening for the end of the last jump's glide.
   const stopJumpGlideRef = useRef<(() => void) | null>(null);
   useEffect(() => () => stopJumpGlideRef.current?.(), []);
-  const jumpToTurn = (id: string, index: number) => {
+  const jumpToTurn = (id: string, index: number, intent?: 'reveal' | 'focus') => {
+    releasePin();
+    releaseReaderScroll();
+    if (disclosureScrollFrameRef.current !== null) {
+      window.cancelAnimationFrame(disclosureScrollFrameRef.current);
+      disclosureScrollFrameRef.current = null;
+    }
+    if (intent !== 'reveal') {
+      cancelSearchReveal();
+      paintTranscriptHit();
+    }
+    if (intent !== 'focus') feedFocusRef.current = null;
+    jumpPagingRef.current = { id, index, attempted: false };
     setJumpTarget(id);
-    if (runningTurnId === id || paintableTurns.some((turn) => turn.turn_id === id)) return;
-    if (loadingEarlier || earlierRemaining <= 0) return;
+  };
+  const readJumpPage = useEffectEvent((id: string, index: number) => {
     setLoadingEarlier(true);
+    const paging = jumpPagingRef.current;
     const signal = transcriptProofSignal.current;
     void (async () => {
       let older: TranscriptTurn[] | null = null;
@@ -6013,27 +6093,94 @@ export function SessionScreen({
         if (left >= remaining || page.some((turn) => turn.turn_id === id)) break;
         remaining = left;
       }
-      if (!older || signal?.aborted) return;
+      if (!older || signal?.aborted || earlierSidRef.current !== sid) return false;
       anchorPrepend();
       proveHistory(older);
       setTurns(older);
       if (signal) void recoverTraces(older, signal);
       setEarlierRemaining(client.transcriptWindow(sid).offset);
+      return older.some((turn) => turn.turn_id === id);
     })()
-      .catch((cause: unknown) => setError((cause as Error).message))
+      .catch((cause: unknown) => {
+        if (!signal?.aborted) setError((cause as Error).message);
+        return false;
+      })
+      .then((found) => {
+        if (found || !paging || jumpPagingRef.current !== paging) return;
+        if (revealRef.current?.hit.turnId === id) cancelSearchReveal();
+        jumpPagingRef.current = null;
+        setJumpTarget((current) => current === id ? null : current);
+      })
       .finally(() => setLoadingEarlier(false));
-  };
+  });
+  useImperativeHandle(ref, () => ({
+    clearHit() {
+      cancelSearchReveal();
+      paintTranscriptHit();
+    },
+    revealHit(hit) {
+      cancelSearchReveal();
+      paintTranscriptHit();
+      return new Promise<boolean>((done) => {
+        revealRef.current = { hit, done, stop: new AbortController() };
+        setRevealTarget(hit.turnId);
+        jumpToTurn(hit.turnId, hit.turnPosition ?? 0, 'reveal');
+      });
+    },
+  }));
+
+  function handleFeedKey(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const target = event.target;
+    if (!(target instanceof Element) || target.closest('input,textarea,select,[contenteditable=true]') ||
+      event.altKey || event.shiftKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return;
+    const step = event.key === 'PageDown' ? 1 : event.key === 'PageUp' ? -1 : 0;
+    if (!step) return;
+    const row = target.closest<HTMLElement>('[data-turn-id]');
+    if (!row) return;
+    const index = row.dataset.turnId === runningTurnId
+      ? paintableTurns.length : paintableTurns.findIndex((turn) => turn.turn_id === row.dataset.turnId);
+    if (index < 0) return;
+    const next = index + step;
+    const id = paintableTurns[next]?.turn_id ?? (next === paintableTurns.length ? runningTurnId : null);
+    if (!id) {
+      if (next !== -1 || earlierRemaining <= 0) return;
+      event.preventDefault();
+      const position = earlierRemaining - 1;
+      const signal = transcriptProofSignal.current;
+      void client.forkPoints(sid, signal).then((points) => {
+        const prior = points[position]?.turn_id;
+        if (!prior || signal?.aborted || !row.contains(document.activeElement)) return;
+        feedFocusRef.current = prior;
+        jumpToTurn(prior, position, 'focus');
+      }).catch(() => {});
+      return;
+    }
+    event.preventDefault();
+    feedFocusRef.current = id;
+    jumpToTurn(id, Math.max(0, next + earlierRemaining), 'focus');
+  }
+
   useLayoutEffect(() => {
     if (!jumpTarget) return;
     const index = paintableTurns.findIndex((turn) => turn.turn_id === jumpTarget);
     if (index < 0 && runningTurnId !== jumpTarget) {
       // Not held yet: wait while a page is on its way, and give up when none is.
-      if (!loadingEarlier) setJumpTarget(null);
+      if (!loading && !loadingEarlier) queueMicrotask(() => {
+        const pending = jumpPagingRef.current;
+        if (pending?.id !== jumpTarget || pending.attempted) return;
+        if (earlierRemaining > 0) {
+          pending.attempted = true;
+          readJumpPage(pending.id, pending.index);
+          return;
+        }
+        if (revealRef.current?.hit.turnId === jumpTarget) cancelSearchReveal();
+        setJumpTarget((current) => current === jumpTarget ? null : current);
+      });
       return;
     }
     // Mount every row from the target down at once. The ramp is for a session that
     // opens; a reader who asked for one turn waits for that turn, not for the ramp.
-    const need = index < 0 ? 0 : paintableTurns.length - index;
+    const need = index < 0 ? 0 : windowedTurns - index;
     if (visibleTurnCount < need || hydratedTurnCount < need) {
       anchorPrepend();
       setVisibleTurnCount((count) => Math.max(count, need));
@@ -6043,37 +6190,93 @@ export function SessionScreen({
     setJumpTarget(null);
     const viewport = scrollRef.current;
     const row = rowsOfColumn(transcriptRef.current).find((child) => child.dataset.turnId === jumpTarget);
-    if (!viewport || !row) return;
+    if (!viewport || !row) {
+      if (revealRef.current?.hit.turnId === jumpTarget) queueMicrotask(cancelSearchReveal);
+      return;
+    }
+    const pending = revealRef.current;
+    if (pending?.hit.turnId === jumpTarget) {
+      stopJumpGlideRef.current?.();
+      outlineGlidingRef.current = false;
+      queueMicrotask(() => {
+        const { signal } = pending.stop;
+        if (signal.aborted) return;
+        setGlideTarget(null);
+        void revealRenderedHit(row, pending.hit, signal).then((ranges) => {
+          if (signal.aborted || revealRef.current !== pending) return;
+          revealRef.current = null;
+          setRevealTarget(null);
+          if (!ranges.length) return pending.done(false);
+          if (disclosureScrollFrameRef.current !== null) {
+            window.cancelAnimationFrame(disclosureScrollFrameRef.current);
+            disclosureScrollFrameRef.current = null;
+          }
+          followingRef.current = false;
+          scrollAnchorRef.current = null;
+          seatScroller(viewport, viewport.scrollTop + ranges[0].getBoundingClientRect().top -
+            viewport.getBoundingClientRect().top - JUMP_MARGIN);
+          correctedTopRef.current = -1;
+          captureScrollAnchor();
+          correctedTopRef.current = viewport.scrollTop;
+          paintTranscriptHit(ranges);
+          syncJump();
+          pending.done(true);
+        }, () => {
+          if (revealRef.current === pending) cancelSearchReveal();
+        });
+      });
+      return;
+    }
+    if (feedFocusRef.current === jumpTarget) {
+      feedFocusRef.current = null;
+      row.focus({ preventScroll: true });
+    }
+    setGlideTarget(jumpTarget);
     followingRef.current = false;
+    scrollAnchorRef.current = null;
     const lineOf = () =>
-      viewport.scrollTop +
-      row.getBoundingClientRect().top -
-      viewport.getBoundingClientRect().top -
-      JUMP_MARGIN;
-    // The jump is the reader's new line. The anchor is read again at it, and the
-    // scroll event that the jump raises is the echo of a correction, not a gesture.
-    const settle = () => {
-      correctedTopRef.current = -1;
-      captureScrollAnchor();
-      correctedTopRef.current = viewport.scrollTop;
-      syncJump();
-    };
+      viewport.scrollTop + row.getBoundingClientRect().top - viewport.getBoundingClientRect().top - JUMP_MARGIN;
     stopJumpGlideRef.current?.();
+    outlineGlidingRef.current = true;
     stopJumpGlideRef.current = glideTo(viewport, lineOf, () => {
       stopJumpGlideRef.current = null;
+      outlineGlidingRef.current = false;
+      setGlideTarget(null);
       if (!row.isConnected) return;
-      // An anchor correction under the glide is a script write, and it stops the glide
-      // short of the turn. Put the reader on the turn, unless a hand took the scroller.
-      const line = Math.max(0, Math.min(lineOf(), viewport.scrollHeight - viewport.clientHeight));
-      if (!readerOwnsScroll() && Math.abs(viewport.scrollTop - line) >= 1) seatScroller(viewport, line);
-      settle();
+      // A replacement may change the line while the native glide is moving.
+      // Re-read the live row, not the height that stood in for it before mount.
+      const seat = () => {
+        if (!row.isConnected) return;
+        const end = viewport.scrollHeight - viewport.clientHeight;
+        const requested = lineOf();
+        const line = Math.max(0, Math.min(requested, end));
+        jumpToEndRef.current = requested >= end &&
+          (jumpTarget === runningTurnId || (!runningTurnId && index === paintableTurns.length - 1));
+        if (Math.abs(viewport.scrollTop - line) >= 0.5) seatScroller(viewport, line);
+        scrollAnchorRef.current = {
+          el: row,
+          offset: row.getBoundingClientRect().top - viewport.getBoundingClientRect().top,
+          top: viewport.scrollTop,
+          below: [],
+        };
+        correctedTopRef.current = viewport.scrollTop;
+        syncJump();
+      };
+      if (!readerOwnsScroll()) {
+        // WebKit can deliver a new layout one frame after the programmatic scroll.
+        // The target, not that transient scroll position, owns the short landing.
+        outlineLandingRef.current = { seat, expires: Date.now() + 1_000 };
+        seat();
+      }
     });
-    settle();
   }, [
     jumpTarget,
     paintableTurns,
+    windowedTurns,
     runningTurnId,
+    loading,
     loadingEarlier,
+    earlierRemaining,
     visibleTurnCount,
     hydratedTurnCount,
     captureScrollAnchor,
@@ -6461,6 +6664,10 @@ export function SessionScreen({
               <div ref={ballastRef} aria-hidden="true" data-scroll-ballast="" />
               <div
                 ref={transcriptRef}
+                role="feed"
+                aria-label="Session turns"
+                aria-busy={loading || loadingEarlier || jumpTarget !== null || revealTarget !== null}
+                onKeyDown={handleFeedKey}
                 className={transcriptColumnClass({ outline: outlineGutter, empty: !turns.length && !runningTurn })}
               >
                 {error && <Alert variant="destructive">{error}</Alert>}
@@ -6517,7 +6724,7 @@ export function SessionScreen({
                     </div>
                   )}
 
-                  <TurnChunks turns={visibleTurns} rows={turnRows} />
+                  <TurnChunks turns={visibleTurns} rows={turnRows} pinnedTurnId={jumpTarget ?? revealTarget ?? glideTarget} />
 
                   {settlingRow}
 

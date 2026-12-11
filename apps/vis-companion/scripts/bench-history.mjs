@@ -155,13 +155,8 @@ export async function watchHistoryAnchor(transcript, action = 'start') {
 
 // A fast jump to an old row must not eat the first real press. Do not use locator.click():
 // it waits for stability and scrolls, giving an async thaw time to hide the failure.
-export async function checkFirstHistoryPress(page, row, forkPosts) {
+export async function checkFirstHistoryPress(page, id, forkPosts, { touch = false } = {}) {
   const before = forkPosts();
-  const id = await row.evaluate((node) => {
-    node.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
-    node.scrollIntoView({ block: 'center', behavior: 'instant' });
-    return node.dataset.turnId;
-  });
   // Wait for the button to be hittable, not for React to have mounted its handlers.
   const target = await page.waitForFunction((id) => {
     const row = document.querySelector(`[data-turn-id="${CSS.escape(id)}"]`);
@@ -176,6 +171,7 @@ export async function checkFirstHistoryPress(page, row, forkPosts) {
       document.addEventListener(type, (event) => events.push({
         type,
         trusted: event.isTrusted,
+        pointer: event.pointerType,
         target: event.target.closest('button')?.getAttribute('aria-label') ?? null,
         sameButton: button.contains(event.target),
         originalConnected: button.isConnected,
@@ -186,7 +182,8 @@ export async function checkFirstHistoryPress(page, row, forkPosts) {
   }, id, { timeout: 10_000 });
   const { x, y } = await target.jsonValue();
   await target.dispose();
-  await page.mouse.click(x, y);
+  if (touch) await page.touchscreen.tap(x, y);
+  else await page.mouse.click(x, y);
   // Record failures too, so a detached target is distinguishable from a bad hit test.
   const deadline = Date.now() + 2_000;
   while (forkPosts() === before && Date.now() < deadline) {
@@ -194,7 +191,8 @@ export async function checkFirstHistoryPress(page, row, forkPosts) {
   }
   const events = await page.evaluate(() => window.bench.historyPress);
   assert.equal(forkPosts() - before, 1, `First press must fork once: ${JSON.stringify(events)}`);
-  assert.ok(events.some((event) => event.type === 'pointerdown' && event.trusted && event.target === 'Fork from this turn'),
+  assert.ok(events.some((event) => event.type === 'pointerdown' && event.trusted && event.pointer === (touch ? 'touch' : 'mouse') &&
+    event.target === 'Fork from this turn'),
     `First press did not begin on the visible Fork button: ${JSON.stringify(events)}`);
   return { fork_posts: forkPosts() - before };
 }

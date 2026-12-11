@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom';
 import {
   Children,
   createContext,
@@ -20,6 +21,7 @@ import {
 import { CODE_DEFAULT_CLASS, highlightSegments, type SyntaxSegment } from '../lib/syntax';
 import { fetchArtifact } from '../lib/artifact-fetch';
 import { useClock } from '../lib/clock';
+import { ChunkHoldContext, useChunkDisclosure, useHoldChunk } from '../lib/chunk-hold';
 import { ArtifactLinkContext } from '../lib/artifact-links';
 import { councilRequestContent, councilSender } from '../lib/council-request';
 import { DataTable } from './DataTable';
@@ -1013,11 +1015,12 @@ function useMarkdownPieces(text: string): readonly SplitPiece[] {
  */
 export const Markdown = memo(function Markdown({
   children,
+  searchPart,
   ...options
-}: MarkdownOptions & { children: string }) {
+}: MarkdownOptions & { children: string; searchPart?: string }) {
   const pieces = useMarkdownPieces(children);
   return (
-    <div className="min-w-0 break-words [&>:first-child]:mt-0 [&>:last-child]:mb-0">
+    <div data-search-parts={searchPart} className="min-w-0 break-words [&>:first-child]:mt-0 [&>:last-child]:mb-0">
       {pieces.map((piece, index) => (
         <Fragment key={piece.start}>
           {/* The whole text also separates its blocks with a newline. */}
@@ -1413,7 +1416,9 @@ const ToolCard = memo(function ToolCard({
   form,
   isCopyable = true,
   embedded = false,
+  searchPart,
 }: {
+  searchPart?: string;
   form: TranscriptForm;
   isCopyable?: boolean;
   embedded?: boolean;
@@ -1442,12 +1447,14 @@ const ToolCard = memo(function ToolCard({
       ? 'text-code-result'
       : 'text-accent-ink';
   const [resultOpen, setResultOpen] = useState(false);
+  useHoldChunk(resultOpen);
   // The tally counts what the reader would see: fence rows around a stdout block are not output.
   const resultLines = body ? body.split('\n').filter((line) => !line.startsWith('```')).length : 0;
   const resultShown = interrupted || resultOpen;
   if (failed)
     return (
       <div
+        data-search-parts={searchPart}
         data-code-result
         className={`min-w-0 px-3 text-meta text-code-error-result ${embedded ? 'bg-code' : 'bg-result'} ${embedded ? '' : 'pb-1'}`}
       >
@@ -1458,6 +1465,7 @@ const ToolCard = memo(function ToolCard({
             inlineChevron
             className="min-w-0"
             aria-label={resultOpen ? 'Collapse error details' : 'Expand error details'}
+            data-search-toggle
             onClick={() => setResultOpen((open) => !open)}
           >
             <Text variant="band-label" ink="error">Failed</Text>
@@ -1487,6 +1495,7 @@ const ToolCard = memo(function ToolCard({
             }
             className="min-w-0"
             aria-label={resultOpen ? 'Collapse result' : 'Expand result'}
+            data-search-toggle
             onClick={() => setResultOpen((open) => !open)}
           >
             <Text variant="band-label" ink={stateInk}>RESULT</Text>
@@ -1528,6 +1537,7 @@ const ToolCard = memo(function ToolCard({
 
   return (
     <details
+      data-search-parts={searchPart}
       className="group min-w-0 bg-result"
       onToggle={(event) => {
         if (event.currentTarget.open) setWasOpened(true);
@@ -1559,6 +1569,7 @@ const ToolCard = memo(function ToolCard({
 /** Adjacent failures share one collapsed label, revealing each diagnostic together. */
 const FailedCards = memo(function FailedCards({ cards }: { cards: TranscriptForm[] }) {
   const [open, setOpen] = useState(false);
+  useHoldChunk(open);
   const errored = cards.filter((card) => card.error != null);
   // An interruption is not a failure and never joins the failure count.
   const failures = errored.filter((card) => !interruptedPython(card));
@@ -1648,6 +1659,7 @@ const CollapsibleFormCode = memo(function CollapsibleFormCode({
   children: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
+  useHoldChunk(expanded);
   const lineCount = value ? value.split('\n').length : 0;
   const interruptionLabel = interrupted ? <Text variant="tally"> (interrupted)</Text> : null;
   return (
@@ -1660,6 +1672,7 @@ const CollapsibleFormCode = memo(function CollapsibleFormCode({
             inlineChevron
             tally={!expanded ? <Text variant="tally"> +{lineCount} more</Text> : undefined}
             className="min-w-0 flex-1"
+            data-search-toggle
             aria-label={expanded ? 'Collapse code' : 'Expand code'}
             onClick={() => setExpanded((open) => !open)}
           >
@@ -2168,7 +2181,9 @@ function unparkBox(box: Element): void {
 export const ThinkingBand = memo(function ThinkingBand({
   children,
   railed = false,
+  searchPart,
 }: {
+  searchPart?: string;
   children: string;
   /** Align this band with the code and Activity surfaces inside a trace. */
   railed?: boolean;
@@ -2176,6 +2191,7 @@ export const ThinkingBand = memo(function ThinkingBand({
   const normalized = normalizeReasoning(children);
   const bodyRef = useRef<HTMLDivElement>(null);
   const [isExpandRequested, setExpandRequested] = useState(false);
+  useHoldChunk(isExpandRequested);
   const [hiddenRows, setHiddenRows] = useState(0);
 
   useLayoutEffect(() => {
@@ -2211,6 +2227,8 @@ export const ThinkingBand = memo(function ThinkingBand({
     // instead of matching the answer body's mouse:text-title, where quiet ink
     // would read as loud type.
     <section
+      data-search-side="thinking"
+      data-search-parts={searchPart}
       className={`min-w-0 bg-thinking-surface px-3 py-2 text-ui text-thinking ${railed ? 'relative z-0' : 'my-2 first:mt-0'}`}
     >
       {/* The `+N more` tally rides AFTER the chevron, never inside the label span: at its
@@ -2224,6 +2242,7 @@ export const ThinkingBand = memo(function ThinkingBand({
           inlineChevron
           className="mb-1"
           tally={!expanded ? <Text variant="tally"> +{hiddenRows} more</Text> : undefined}
+          data-search-toggle
           onClick={() => setExpandRequested((value) => !value)}
         >
           <span className="min-w-0 truncate">THINKING</span>
@@ -2236,6 +2255,7 @@ export const ThinkingBand = memo(function ThinkingBand({
           peek clamps at REASONING_PREVIEW_LINES 16px line boxes. */}
       <div
         ref={bodyRef}
+        data-search-peek={collapsible && !expanded ? '' : undefined}
         className={`${collapsible && !expanded ? 'max-h-[3rem] overflow-hidden' : ''} min-w-0 italic [&>div>p]:my-2`}
       >
         <Markdown compact hardBreaks justifyHardBreaks>
@@ -2596,6 +2616,7 @@ export const AttachmentRail = memo(function AttachmentRail({
   // Keep each page small. Fetch playable artifacts only near the viewport,
   // so hidden media cannot delay a session switch on a slow connection.
   const [pages, setPages] = useState(1);
+  useHoldChunk(open || pages > 1);
   if (!given.length) return null;
   // A FILE THAT THE SESSION DATABASE DOES NOT KEEP is never downloaded (#450). It
   // leaves the rail before anything below can ask for its bytes: a tile, a document
@@ -3224,6 +3245,7 @@ function DigestLiveControl({
   sid: string;
 }) {
   const [opened, setOpened] = useStickyOverlay(target);
+  useHoldChunk(opened);
   const close = useCallback(() => setOpened(false), [setOpened]);
   return (
     <>
@@ -3352,7 +3374,7 @@ function DeliveredUserInputBand({
   sid?: string;
 }) {
   return (
-    <div className="mb-2.5 min-w-0" data-transcript-user-input>
+    <div className="mb-2.5 min-w-0" data-search-side="request" data-transcript-user-input>
       {/* User report: `You` sat on its own row below `Queued`; it leads the one header row. */}
       <div className="mb-1.5 font-mono text-meta font-bold">
         <span className="text-you-role">You</span>
@@ -3392,7 +3414,7 @@ const TraceSegment = memo(function TraceSegment({
 }: TraceSegmentProps) {
   'use no memo'; // The comparator and useMemo cache the derived data.
 
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useChunkDisclosure(`trace:${segment.key}`);
   // The running turn is never skipped, so without this each resize lays out and paints
   // every step of a long turn. Only the newest step still moves.
   const paintSkip = useMeasuredPaintSkip(!settled);
@@ -3519,6 +3541,7 @@ const TraceSegment = memo(function TraceSegment({
       // A run without a note starts at its digest row, whose touch inset already gives the gap.
       className={`relative flow-root min-w-0 ${digest && open ? 'pb-3.5 mouse:pb-1.5' : ''} ${digest && !segment.head.prose && !segment.head.userInput.length ? 'not-first:-mt-3.5 mouse:not-first:-mt-1.5' : ''} ${enters ? transcriptEnterClass : ''}`}
       data-transcript-part
+      data-search-parts={segment.items.map((entry) => entry.iteration.id).filter(Boolean).join(' ') || undefined}
     >
       {segment.head.userInput.length > 0 && (
         <DeliveredUserInputBand
@@ -3533,7 +3556,7 @@ const TraceSegment = memo(function TraceSegment({
       )}
       {!digest && thinking && <ThinkingBand railed>{thinking}</ThinkingBand>}
       {segment.head.presentation.map((block) => (
-        <div key={block.id} className="py-2.5 text-ui text-vis-message first:pt-0 last:pb-0 mouse:text-title">
+        <div key={block.id} data-search-parts={block.id} className="py-2.5 text-ui text-vis-message first:pt-0 last:pb-0 mouse:text-title">
           <ContentBlockView block={block} />
         </div>
       ))}
@@ -3801,7 +3824,7 @@ export const IterationTrace = memo(function IterationTrace({
   if (!segments.length) return null;
   return (
     <ActivityAttachmentContext.Provider value={iterationAttachment(iterations, client, sid)}>
-      <div ref={rootRef} className="mb-2.5 flex flex-col gap-2.5" data-before-card={beforeCard || undefined}>
+      <div ref={rootRef} className="mb-2.5 flex flex-col gap-2.5" data-trace-ramping={hidden > 0 || undefined} data-before-card={beforeCard || undefined}>
         {shown.map((segment, index) => (
           <TraceSegment
             key={segment.key}
@@ -3844,6 +3867,7 @@ export function SpeechBlock({ text }: { text: string }) {
   const [position, setPosition] = useState(0);
   const [track, setTrack] = useState<SpokenTrack | null>(null);
   const [error, setError] = useState<string | null>(null);
+  useHoldChunk(!open || speaking || position > 0 || track !== null || error !== null);
   const positionRef = useRef(0);
   const runRef = useRef(0);
   const playbackOwnerRef = useRef<object>({});
@@ -4019,6 +4043,7 @@ export const ProviderSettingsContext = createContext<((providerId?: string) => v
 /** One failure, with the human decision first and machine evidence on demand. */
 export function ErrorBlockCard({ block }: { block: ContentBlock }) {
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  useHoldChunk(diagnosticsOpen);
   const manageProviders = useContext(ProviderSettingsContext);
   const structuredTitle = errorText(block.title);
   const title = structuredTitle ?? 'Turn failed';
@@ -4106,6 +4131,7 @@ export function ErrorBlockCard({ block }: { block: ContentBlock }) {
           <CollapsibleTrigger
             open={diagnosticsOpen}
             variant="caption"
+            data-search-toggle
             onClick={() => setDiagnosticsOpen((open) => !open)}
           >
             Diagnostics
@@ -4158,22 +4184,22 @@ export const ContentBlockView = memo(function ContentBlockView({
     case 'prose':
     case 'visual':
       return block.markdown ? (
-        <Markdown onOpenAttachment={onOpenAttachment}>{block.markdown}</Markdown>
+        <Markdown searchPart={block.id} onOpenAttachment={onOpenAttachment}>{block.markdown}</Markdown>
       ) : null;
     case 'conversation':
-      return block.text ? <p className="whitespace-pre-wrap break-words">{block.text}</p> : null;
+      return block.text ? <p data-search-parts={block.id} className="whitespace-pre-wrap break-words">{block.text}</p> : null;
     case 'silence':
       return null;
     case 'speech':
       return block.text ? <SpeechBlock text={block.text} /> : null;
     case 'code':
       return (
-        <Markdown onOpenAttachment={onOpenAttachment}>
+        <Markdown searchPart={block.id} onOpenAttachment={onOpenAttachment}>
           {fenced(block.text ?? '', block.language ?? '')}
         </Markdown>
       );
     case 'reasoning':
-      return block.text ? <ThinkingBand>{block.text}</ThinkingBand> : null;
+      return block.text ? <ThinkingBand searchPart={block.id}>{block.text}</ThinkingBand> : null;
     case 'tool': {
       const output = block.output == null ? '' : jsonText(block.output);
       const status = typeof block.status === 'string' ? block.status.trim() : '';
@@ -4183,7 +4209,7 @@ export const ContentBlockView = memo(function ContentBlockView({
         stdout: stdout || undefined,
         error: block.error,
       };
-      return <ToolCard form={form} />;
+      return <ToolCard form={form} searchPart={block.id} />;
     }
     case 'error':
       return <ErrorBlockCard block={block} />;
@@ -4432,13 +4458,15 @@ function revealOnScroll(root: Element, hood: Neighbourhood): void {
     // The observer's 100% margin is one root width on every side. A small
     // scroll stays inside that band and needs no synchronous walk.
     const distance = Math.abs(delta);
-    if (distance <= root.clientWidth || isViewportRotating()) return;
+    if (isViewportRotating()) return;
     const port = root.getBoundingClientRect();
     // Scroll events precede animation callbacks. Keep the next step of a fling warm as
     // well. Cap the extra work so an outline jump does not reveal the whole transcript.
     const ahead = Math.min(distance, port.height * 3);
     const low = port.top - (delta < 0 ? ahead : 0);
     const high = port.bottom + (delta > 0 ? ahead : 0);
+    mountLandingChunks(root, low, high);
+    if (distance <= root.clientWidth) return;
     hood.roots ??= [...new Set([...hood.seen.keys(), ...hood.parts.keys()])]
       .filter((box) => !hood.ownerOf.has(box));
     let level = hood.roots;
@@ -4761,20 +4789,248 @@ function useMeasuredPaintSkip(live: boolean) {
 }
 
 /**
+ * How far around the screen a chunk keeps its turns mounted. Out of this band a chunk
+ * stands empty at its measured height, so the turns a session has shown do not stay in
+ * memory: measured on 2 000 turns, 97% of the heap was the DOM, styles and fibers of
+ * turns nobody looked at.
+ */
+// A compositor fling can advance by several screens before JS sees a scroll.
+const CHUNK_MOUNT_MARGIN = '9000px 0px';
+/** The mean height of a settled turn, for a turn that was never measured. */
+let turnHeightGuess = 240;
+let settledTurns = 0;
+/** The height of each settled turn, by turn id. */
+const turnHeights = new Map<string, number>();
+
+/**
+ * Remember the height of a settled turn. Only a turn whose paint skip is armed counts: it
+ * kept one size over the quiet period. Measured on the iOS simulator, a chunk that a fling
+ * mounted and dropped within a few frames held turns that had drawn only their newest
+ * steps, about 30 px each against 370 px whole. Learned from them, 2 000 turns stood in
+ * 17 000 px, every placeholder came into the band at once and 1 100 turns mounted in one
+ * frame of 800 ms.
+ */
+function rememberTurnHeight(id: string, height: number): void {
+  if (!Number.isFinite(height) || height <= 0) return;
+  const known = turnHeights.get(id);
+  if (known === undefined) {
+    settledTurns += 1;
+    turnHeightGuess += (height - turnHeightGuess) / settledTurns;
+  }
+  turnHeights.set(id, height);
+}
+
+/** The height a turn stands for while it is not drawn. */
+function turnHeightOf(id: string): number {
+  return turnHeights.get(id) ?? turnHeightGuess;
+}
+
+/** A turn row whose answer kept its size over the quiet period. */
+function isSettledRow(row: HTMLElement): boolean {
+  const answer = row.lastElementChild;
+  return answer instanceof HTMLElement && answer.style.contentVisibility === 'auto' &&
+    !row.querySelector('[data-trace-ramping], [data-earlier-steps]');
+}
+
+/**
+ * The height an emptied chunk keeps. An armed chunk kept its size over the quiet period,
+ * so its own size holds. Else each turn counts once settled; a turn still growing counts
+ * at least the height it is known or guessed to have.
+ */
+function chunkHeight(box: HTMLElement, measured: number): number {
+  let estimate = 0;
+  for (const row of Array.from(box.children as HTMLCollectionOf<HTMLElement>)) {
+    const id = row.dataset.turnId;
+    if (id === undefined) continue;
+    const height = row.getBoundingClientRect().height;
+    if (isSettledRow(row)) {
+      rememberTurnHeight(id, height);
+      estimate += height;
+      continue;
+    }
+    // A turn still growing teaches the guess nothing, but it is at least this tall: a
+    // placeholder that is too tall costs a scrollbar step, one too short mounts chunks
+    // by the dozen.
+    estimate += Math.max(height, turnHeightOf(id));
+  }
+  // A guessed fraction carries arbitrary rounding into every later row. Only a
+  // measured chunk may put the following rows on a fractional pixel.
+  return estimate <= measured ? measured : Math.ceil(estimate);
+}
+
+/** True while the reader has focus, a selection or an open disclosure in `box`. */
+function holdsReader(box: Element): boolean {
+  if (typeof document === 'undefined') return false;
+  const active = document.activeElement;
+  if (active && active !== document.body && box.contains(active)) return true;
+  const selection = document.getSelection();
+  if (selection && !selection.isCollapsed && selection.rangeCount > 0) {
+    const range = selection.getRangeAt(0);
+    if (range.intersectsNode(box)) return true;
+  }
+  if (box.querySelector('details[open], [contenteditable=true]')) return true;
+  return Array.from(box.querySelectorAll('input, textarea, select')).some((control) => {
+    if (control instanceof HTMLInputElement)
+      return control.value !== control.defaultValue || control.checked !== control.defaultChecked;
+    if (control instanceof HTMLTextAreaElement) return control.value !== control.defaultValue;
+    if (!(control instanceof HTMLSelectElement)) return false;
+    const options = [...control.options];
+    const implicit = !control.multiple && !options.some((option) => option.defaultSelected);
+    return options.some((option, index) => option.selected !== (option.defaultSelected || (implicit && index === 0)));
+  });
+}
+
+const chunkReports = new WeakMap<Element, (near: boolean) => void>();
+
+/** A fling can outrun the observer. Mount the destination before this scroll paints. */
+function mountLandingChunks(root: Element, low: number, high: number): void {
+  const column = root.querySelector(':scope > .transcript-column') ?? root;
+  const empty = Array.from(column.children).filter((chunk) => chunk.hasAttribute('data-empty-turn-chunk'));
+  const port = root.getBoundingClientRect();
+  while (empty.length) {
+    const landing = empty.filter((chunk) => {
+      const rect = chunk.getBoundingClientRect();
+      return rect.bottom > low && rect.top < high;
+    });
+    if (!landing.length) break;
+    flushSync(() => {
+      for (const chunk of landing) chunkReports.get(chunk)?.(true);
+    });
+    // Real heights may expose a new hole, but don't chase the lookahead band.
+    low = port.top;
+    high = port.bottom;
+    for (const chunk of landing) empty.splice(empty.indexOf(chunk), 1);
+  }
+}
+const chunkObservers = new WeakMap<Element, IntersectionObserver>();
+let windowChunkObserver: IntersectionObserver | null = null;
+
+/** Report whether the chunk is within the mount band of its scroller. */
+function observeChunk(box: Element, report: (near: boolean) => void): () => void {
+  if (typeof IntersectionObserver === 'undefined') return () => {};
+  const root = scrollerOf(box);
+  let observer = root ? chunkObservers.get(root) : windowChunkObserver;
+  if (!observer) {
+    observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) chunkReports.get(entry.target)?.(entry.isIntersecting);
+      },
+      { root, rootMargin: CHUNK_MOUNT_MARGIN },
+    );
+    if (root) chunkObservers.set(root, observer);
+    else windowChunkObserver = observer;
+  }
+  chunkReports.set(box, report);
+  observer.observe(box);
+  const watching = observer;
+  return () => {
+    watching.unobserve(box);
+    chunkReports.delete(box);
+  };
+}
+
+/**
  * A run of stored turns that the engine lays out and paints as one box while the reader
  * is far away. Measured in Chromium on 2 000 turns, every frame of a stream walked every
  * turn: the column's flex layout, the compositing inputs of each skipped turn and the
  * intersection of each watched turn. A chunk stands for its turns in all three, and its
  * turns are watched only while the chunk is in the band. `flex-col` keeps each turn its
- * own formatting context, as in the column, so no margin moves. Keep the turns in the
- * document: native Find, accessibility and existing controls need the original nodes.
+ * own formatting context, as in the column, so no margin moves.
+ *
+ * Further out, past `CHUNK_MOUNT_MARGIN`, the chunk unmounts its turns and keeps their
+ * height. The transcript's anchor bills any change of that height above the reader. A
+ * chunk stays mounted while it is live or pinned, or while the reader has focus, a
+ * selection or an open part in it.
  */
-export function TranscriptChunk({ live, children }: { live: boolean; children: ReactNode }) {
-  const paintSkip = useMeasuredPaintSkip(live);
+export function TranscriptChunk({
+  live,
+  children,
+  turnIds,
+  pinned = false,
+  deferred = false,
+}: {
+  live: boolean;
+  children: ReactNode;
+  /** The turns of the chunk, to size it before it was ever drawn. */
+  turnIds?: readonly string[];
+  /** Mount the turns whatever the band says: a jump is on its way to one of them. */
+  pinned?: boolean;
+  /** Start empty: the turns mount when the chunk first comes near the reader. */
+  deferred?: boolean;
+}) {
+  const paintSkip = useMeasuredPaintSkip(live || pinned);
+  // Without an observer nothing would ever mount a deferred chunk.
+  const [isMounted, setMounted] = useState(!deferred || typeof IntersectionObserver === 'undefined');
+  // The height that the chunk had when it emptied, and holds since.
+  const [height, setHeight] = useState<number | null>(null);
+  const state = useRef({ holds: 0, far: false, shown: false });
+  // Keep a pinned chunk through the first scroll event after the jump.
+  if (pinned && !isMounted) setMounted(true);
+  const shown = isMounted || live || pinned;
+  useLayoutEffect(() => {
+    state.current.shown = shown && !live && !pinned;
+  }, [live, pinned, shown]);
+
+  // Empty a far chunk unless the reader left something in it.
+  const release = useCallback(() => {
+    const box = paintSkip.current;
+    const { holds, far } = state.current;
+    if (!box || !state.current.shown || !far || holds > 0) return;
+    const port = scrollerOf(box)?.getBoundingClientRect();
+    const rect = box.getBoundingClientRect();
+    if ((port && rect.bottom > port.top && rect.top < port.bottom) || holdsReader(box)) return;
+    const measured = rect.height;
+    if (measured <= 0) return;
+    setHeight(chunkHeight(box, measured));
+    setMounted(false);
+  }, [paintSkip]);
+
+  useEffect(() => {
+    if (!pinned && !live) queueMicrotask(release);
+  }, [live, pinned, release]);
+
+  const hold = useMemo(
+    () => ({
+      disclosures: new Map<string, boolean>(),
+      hold: () => {
+        state.current.holds += 1;
+        let released = false;
+        return () => {
+          if (released) return;
+          released = true;
+          state.current.holds -= 1;
+          release();
+        };
+      },
+    }),
+    [release],
+  );
+
+  useEffect(() => {
+    const box = paintSkip.current;
+    if (!box) return;
+    return observeChunk(box, (near) => {
+      state.current.far = !near;
+      if (near) setMounted(true);
+      else release();
+    });
+  }, [paintSkip, release]);
+
+  const placeholder = height ?? Math.ceil(turnIds?.reduce((sum, id) => sum + turnHeightOf(id), 0) ?? turnHeightGuess);
   return (
-    <section ref={paintSkip} className="flex flex-col" data-turn-chunk>
-      {children}
-    </section>
+    <ChunkHoldContext.Provider value={hold}>
+      <section
+        ref={paintSkip}
+        className="flex flex-col"
+        style={shown ? undefined : { height: placeholder }}
+        data-turn-chunk
+        // The first turn, for a reader whose line falls in the chunk while it stands empty.
+        data-first-turn={turnIds?.[0]}
+        data-empty-turn-chunk={shown ? undefined : ''}
+      >
+        {shown ? children : null}
+      </section>
+    </ChunkHoldContext.Provider>
   );
 }
 
@@ -4834,7 +5090,10 @@ function EarlierStepsButton({ failed, onClick }: { failed: boolean; onClick: () 
   );
 }
 
-type TurnTraceProps = Omit<ComponentProps<typeof IterationTrace>, 'iterations'> & { turn: TranscriptTurn };
+type TurnTraceProps = Omit<ComponentProps<typeof IterationTrace>, 'iterations'> & {
+  turn: TranscriptTurn;
+  searching?: boolean;
+};
 
 const NO_ITERATIONS: TranscriptIteration[] = [];
 
@@ -4842,13 +5101,13 @@ function TurnTrace(props: TurnTraceProps) {
   // A turn whose whole trace is here has no earlier steps to read: it skips the window's
   // state, refs and effects, ten hooks for each turn of a long session.
   if (!props.turn.iterations_offset) {
-    const { turn, ...rest } = props;
+    const { turn, searching: _searching, ...rest } = props;
     return <IterationTrace key={turn.trace_revision} {...rest} iterations={turn.iterations ?? NO_ITERATIONS} />;
   }
   return <WindowedTurnTrace key={props.turn.trace_revision} {...props} />;
 }
 
-function WindowedTurnTrace({ turn, ...props }: TurnTraceProps) {
+function WindowedTurnTrace({ turn, searching, ...props }: TurnTraceProps) {
   'use no memo'; // Keep history state, not a render cache for every trace.
 
   // A trace that an earlier visit read paints the whole turn at once, so the turn never grows in view.
@@ -4875,7 +5134,7 @@ function WindowedTurnTrace({ turn, ...props }: TurnTraceProps) {
     try {
       const rows = await props.client.turnTrace(props.sid, turn.turn_id, signal, turn);
       // The steps land above the reader, so wait until the transcript stops moving.
-      await untilScrollRests(signal);
+      if (!searching) await untilScrollRests(signal);
       if (!signal.aborted) setHistory(rows);
     } catch (cause) {
       if (!signal.aborted) setHistoryError((cause as Error).message);
@@ -4886,6 +5145,9 @@ function WindowedTurnTrace({ turn, ...props }: TurnTraceProps) {
   useEffect(() => {
     reach.current = readHistory;
   });
+  useEffect(() => {
+    if (searching && canRead && !historyError) void reach.current();
+  }, [searching, canRead, historyError]);
   // A failed read waits for the reader's retry, not for the next scroll past it.
   const canObserve = typeof IntersectionObserver !== 'undefined';
   const isArmed = canRead && !historyError && canObserve;
@@ -4909,7 +5171,7 @@ function WindowedTurnTrace({ turn, ...props }: TurnTraceProps) {
     <>
       {/* The mark sits above the steps it loads, so it never anchors the reader. */}
       {isArmed && (
-        <div ref={markRef} aria-hidden="true" data-anchor="skip" data-earlier-steps="" className="h-px" />
+        <div ref={markRef} aria-hidden="true" data-anchor="skip" data-earlier-steps="" data-search-wait={searching || undefined} className="h-px" />
       )}
       {canRead && !isArmed && <EarlierStepsButton failed={!!historyError} onClick={() => void readHistory()} />}
       {historyError && <p role="alert" className="text-ui text-err-ink">{historyError}</p>}
@@ -4929,6 +5191,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   startedAt,
   settled = false,
   whole = false,
+  searching = false,
   client,
   sid,
   liveViews,
@@ -4950,6 +5213,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   startedAt?: number;
   /** This row's trace is already on screen — see `IterationTrace`'s `whole`. */
   whole?: boolean;
+  searching?: boolean;
   /**
    * The caller KNOWS this row's turn is over (the gateway is not running this
    * session, or its terminal frame already landed) even though the persisted
@@ -5012,7 +5276,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   // from its own measured height. The running turn is never skipped: it is the row
   // being read, and its height is still moving. The box is a `flow-root` so that
   // arming it cannot change the height it was armed with.
-  const paintSkip = useMeasuredPaintSkip(streaming);
+  const paintSkip = useMeasuredPaintSkip(streaming || searching);
 
   return (
     <article
@@ -5020,6 +5284,7 @@ export const AssistantMessage = memo(function AssistantMessage({
       aria-busy={streaming}
       ref={paintSkip}
       data-transcript-message
+      data-search-side="reply"
     >
       <div
         className={`mb-2 flex min-h-11 flex-wrap items-center justify-between gap-2 font-mono text-meta font-bold mouse:min-h-7 ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
@@ -5063,7 +5328,8 @@ export const AssistantMessage = memo(function AssistantMessage({
           answered={answered}
           answeredIds={answeredIds}
           live={streaming}
-          whole={whole}
+          whole={whole || searching}
+          searching={searching}
           client={client}
           sid={sid}
           liveViews={liveViews}
@@ -5603,6 +5869,7 @@ function InlineChip({
   hidden?: ReactNode;
 }) {
   const [at, setAt] = useState<MenuPosition | null>(null);
+  useHoldChunk(at !== null);
   const chipRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const close = () => {
@@ -5920,6 +6187,7 @@ function UserMessageHeading({
         <button
           type="button"
           className="flex min-w-0 cursor-pointer items-center gap-[1ch] text-left"
+          data-search-toggle
           aria-expanded={councilOpen}
           aria-controls={councilDetailsId}
           onClick={onToggleCouncil}
@@ -5978,7 +6246,7 @@ export const UserMessage = memo(function UserMessage(props: UserMessageProps) {
   const parts = parseUserMessage(children);
   if (parts.some((part) => part.type !== 'text')) return <RichUserMessage {...props} />;
   return (
-    <article className="w-full pt-[1lh]" data-transcript-message>
+    <article className="w-full pt-[1lh]" data-transcript-message data-search-side="request">
       <UserMessageHeading
         isCouncil={false}
         councilOpen={false}
@@ -6011,7 +6279,7 @@ function RichUserMessage({
 
   const isCouncil = requestKind === 'council';
   const councilContent = isCouncil ? councilRequestContent(council) : undefined;
-  const [councilOpen, setCouncilOpen] = useState(false);
+  const [councilOpen, setCouncilOpen] = useChunkDisclosure('council');
   const councilDetailsId = useId();
   const parts = parseUserMessage(children);
   const words = parts.some((part) => part.type !== 'text' || part.text.trim() !== '');
@@ -6038,6 +6306,7 @@ function RichUserMessage({
     <article
       className={isCouncil ? '-mx-3 mt-[1lh] w-[calc(100%+1.5rem)] bg-surface px-3 py-1' : 'w-full pt-[1lh]'}
       data-transcript-message
+      data-search-side="request"
     >
       <UserMessageHeading
         isCouncil={isCouncil}

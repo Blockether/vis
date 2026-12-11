@@ -14,8 +14,35 @@ const historyOracle = Object.fromEntries(turns.map((turn) => [turn.turn_id, {
   position: turn.position, request: turn.request,
   prose: turn.iterations.length === 1 ? turn.iterations[0].assistant_prose.replaceAll('**', '') : null,
 }]));
-const words = ['Review 1:', 'Review 33:', 'Review 65:', 'Captured reply 1, step 1, paragraph 1.', 'Review 193:',
-  'Review 256:', 'bench-delta-1000', 'not-in-frame-replay'];
+const words = ['Review 1:', 'Review 33:', 'Review 65:', 'Captured reply 1, step 1, paragraph 1.',
+  'Review 193:', 'Review 256:', 'all checks passed', 'not-in-frame-replay'];
+
+// Fixture oracle, independent of the client. A real gateway indexes persisted turns.
+function searchHits(query) {
+  const folded = query.toLowerCase();
+  if (!folded.trim()) return [];
+  return turns.flatMap((turn, turn_position) => [
+    ['request', null, turn.request],
+    ...turn.iterations.flatMap((step) => [
+      ['reply', step.id, step.assistant_prose], ['thinking', step.id, step.thinking],
+    ]),
+  ].flatMap(([side, part, snippet]) => {
+    if (!snippet) return [];
+    const plain = snippet.replaceAll('**', '');
+    const start = plain.toLowerCase().indexOf(folded);
+    if (start < 0) return [];
+    return [{ turn_id: turn.turn_id, turn_position, side, ...(part ? { part } : {}), snippet: plain,
+      offsets: [{ start, end: start + query.length }] }];
+  }));
+}
+
+function transcriptSearch(params) {
+  const hits = searchHits(params.get('q') ?? '');
+  const offset = Number(params.get('offset') ?? 0);
+  const page = hits.slice(offset, offset + Number(params.get('limit') ?? 50));
+  const next = offset + page.length;
+  return { hits: page, total: hits.length, next_offset: next < hits.length ? next : null };
+}
 const liveText = Array.from({ length: 2 * DELTAS }, (_, i) => deltaToken(i + 1)).join(' ');
 const row = (id) => `[data-turn-id="${id}"]`;
 const phases = (page, name, park) => page.evaluate(([name, park]) => window.frameProbe.phase(name, park), [name, park]);
@@ -30,14 +57,20 @@ async function jump(page, id) {
   await option.evaluate((button) => button.click());
   // Measure where the actual single click lands; do not retry an app jump.
   await settle(page, 300);
-  return page.evaluate((id) => {
+  const landing = await page.evaluate((id) => {
     const item = document.querySelector(`[data-turn-id="${id}"]`);
     const port = item?.closest('[aria-label="Transcript"]');
-    if (!port) return false;
+    if (!port) return { error: null, reason: "not mounted" };
     const itemBox = item.getBoundingClientRect();
     const viewport = port.getBoundingClientRect();
-    return itemBox.top < viewport.bottom && itemBox.bottom > viewport.top;
+    const visible = itemBox.top < viewport.bottom && itemBox.bottom > viewport.top;
+    const absolute = port.scrollTop + itemBox.top - viewport.top - 16;
+    const expected = Math.min(Math.max(0, absolute), port.scrollHeight - port.clientHeight);
+    return { error: visible ? Math.round(Math.abs(port.scrollTop - expected)) : null,
+      top: port.scrollTop, expected, rowTop: itemBox.top - viewport.top, height: itemBox.height };
   }, id);
+  if (landing.error !== 0 && process.env.FRAME_DEBUG) console.error({ jump: id, ...landing });
+  return landing.error;
 }
 
 async function atTail(page) {
@@ -70,37 +103,51 @@ async function fling(scroller) {
   assert(before - await scroller.evaluate((node) => node.scrollTop) > 5000, 'Fling did not cross history');
 }
 
-async function findCounts(scroller) {
-  return scroller.evaluate((node, words) => {
-    if (typeof window.find !== 'function') return null;
-    const selection = window.getSelection();
-    return Object.fromEntries(words.map((word) => {
-      const start = document.createRange();
-      start.setStartBefore(node);
-      start.collapse(true);
-      selection.removeAllRanges();
-      selection.addRange(start);
-      let count = 0;
-      let attempts = 0;
-      // No wrap: count forward from the transcript for each word independently.
-      while (window.find(word, true, false, false)) {
-        if (node.contains(selection.anchorNode)) count++;
-        if (++attempts > 10) throw new Error(`Unexpected repeated Find match: ${word}`);
+async function findCheckpoints(page, legacy) {
+  if (legacy || values['without-search']) return null;
+  const bar = page.getByRole('search', { name: 'Transcript search' });
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+f' : 'Control+f');
+  const input = bar.getByRole('searchbox', { name: 'Find in transcript' });
+  await input.waitFor();
+  const result = {};
+  for (const word of words) {
+    const hits = searchHits(word);
+    const expected = hits[0]?.turn_id ?? null;
+    await input.fill(word);
+    await page.waitForFunction(({ count, expected }) => {
+      const bar = document.querySelector('[aria-label="Transcript search"]');
+      const text = bar?.querySelector('output')?.textContent?.trim() ?? '';
+      return count ? text === `1 of ${count}` && bar.dataset.findTurnId === expected &&
+        bar.dataset.findVisible === 'true' : /^(No matches|0|0 of 0)$/i.test(text);
+    }, { count: hits.length, expected });
+    const visible = expected === null ? false : await page.evaluate(({ id, word }) => {
+      const port = document.querySelector('[aria-label="Transcript"]').getBoundingClientRect();
+      const item = [...document.querySelectorAll('[data-turn-id]')].find((node) => node.dataset.turnId === id);
+      if (!item) return false;
+      const painted = window.CSS?.highlights?.get('transcript-hit');
+      const onScreen = (range) => [...range.getClientRects()].some((rect) => rect.bottom > port.top && rect.top < port.bottom);
+      if (painted) return [...painted].some((range) => item.contains(range.startContainer) && onScreen(range));
+      const walker = document.createTreeWalker(item, NodeFilter.SHOW_TEXT);
+      for (let text; text = walker.nextNode();) {
+        const start = text.data.toLowerCase().indexOf(word.toLowerCase());
+        if (start < 0) continue;
+        const range = document.createRange();
+        range.setStart(text, start);
+        range.setEnd(text, start + word.length);
+        if (onScreen(range)) return true;
       }
-      selection.removeAllRanges();
-      return [word, count];
-    }));
-  }, words);
+      return false;
+    }, { id: expected, word });
+    assert.equal(visible, !!expected, `Find ${word}: match is not readable at the landed turn`);
+    result[word] = { count: hits.length, turnId: expected, visible };
+  }
+  return result;
 }
 
-function badFind(counts) {
-  return counts && Object.entries(counts).some(([word, count]) => count !== Number(word !== words.at(-1)));
-}
-
-async function scenario(browser, directory) {
+async function scenario(browser, directory, legacy = false) {
   const began = performance.now();
   // Preload the transcript for frame parity. This does not test a cold outline fetch.
-  const { gateway } = await benchmarkGateway(directory, { turns, preloaded: true, time: TIME });
+  const { gateway } = await benchmarkGateway(directory, { turns, preloaded: true, time: TIME, transcriptSearch });
   const origin = await gateway.start();
   const errors = [];
   const checkpoints = {};
@@ -146,8 +193,9 @@ async function scenario(browser, directory) {
       await scroller.evaluate(installFrameProbe, { liveId: LIVE, liveText, history: historyOracle });
       const actionDefects = {};
       const jumpTo = async (label, id) => {
-        if (await jump(page, id)) return true;
-        actionDefects[label] = { id, reason: 'single outline jump did not reveal its target' };
+        const errorPx = await jump(page, id);
+        if (errorPx === 0) return true;
+        actionDefects[label] = { id, errorPx, reason: 'outline jump missed its landing line' };
         return false;
       };
       const recoverOldest = async () => {
@@ -251,11 +299,34 @@ async function scenario(browser, directory) {
         assert((guard.counts[phase] ?? 0) >= 8, `${phase}: too few frames sampled`);
       }
 
+      if (Number(values.jumps)) {
+        const errors = [];
+        for (let i = 0; i < Number(values.jumps); i++) {
+          const id = turns[(i * 97) % turns.length].turn_id;
+          errors.push(await jump(page, id));
+        }
+        const missed = errors.filter((n) => n === null).length;
+        const landed = errors.filter((n) => n !== null).sort((a, b) => a - b);
+        checkpoints.jumps = { total: errors.length, missed,
+          medianPx: landed[Math.floor(landed.length / 2)], minPx: landed[0], maxPx: landed.at(-1) };
+        assert(!missed && landed.at(-1) === 0, `Jump misses: ${JSON.stringify(checkpoints.jumps)}`);
+      }
+
       action('AX and Find');
       // ariaSnapshot describes roles/names/states across both Playwright engines.
       const ax = await scroller.ariaSnapshot();
+      const feed = scroller.getByRole('feed', { name: 'Session turns' });
+      if (!legacy) {
+        const articles = await feed.locator('[data-turn-id]').evaluateAll((items) => items.map((item) => ({
+          role: item.closest('article') === item ? 'article' : item.getAttribute('role'), position: Number(item.getAttribute('aria-posinset')),
+          size: Number(item.getAttribute('aria-setsize')),
+        })));
+        assert(articles.length > 0);
+        assert(articles.every(({ role, position, size }, index) => role === 'article' && size === turns.length + 1 &&
+          position > (articles[index - 1]?.position ?? 0) && position <= size), 'Mounted feed positions are invalid');
+      }
       checkpoints.accessibility = { hash: hash(ax), tree: ax.split('\n') };
-      checkpoints.find = await findCounts(scroller);
+      checkpoints.find = await findCheckpoints(page, legacy);
       assert.deepEqual(errors, [], 'Browser errors');
       assert.deepEqual([...gateway.unknown], [], 'Unmocked routes');
       return { checkpoints, guard, ms: Math.round(performance.now() - began) };
@@ -279,19 +350,19 @@ function firstDifference(a, b, path = '') {
 
 function compare(a, b) {
   return Object.keys(a).flatMap((checkpoint) => {
+    if (checkpoint === 'find' || checkpoint === 'accessibility') return [];
     const before = a[checkpoint];
     const after = b[checkpoint];
     const diff = firstDifference(before?.tree ?? before, after?.tree ?? after);
     if (!diff) return [];
-    return [{ checkpoint, ...diff,
-      ...(checkpoint === 'accessibility' ? { aHash: before.hash, bHash: after.hash,
-        aLines: before.tree.length, bLines: after.tree.length } : {}),
-      ...(checkpoint === 'find' ? { counts: { a: before, b: after } } : {}) }];
+    return [{ checkpoint, ...diff }];
   });
 }
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   dir: { type: 'string', default: 'dist-web' }, compare: { type: 'boolean' },
+  'without-search': { type: 'boolean' }, 'legacy-baseline': { type: 'boolean' },
+  jumps: { type: 'string', default: '0' },
   engine: { type: 'string' }, repeat: { type: 'string', default: '1' },
 } });
 assert.equal(positionals.length, values.compare ? 2 : 0, 'Usage: frame-suite.mjs [--dir dist-web | --compare <dirA> <dirB>]');
@@ -305,15 +376,14 @@ for (const [engine, launcher] of Object.entries(engines)) {
   try {
     for (let run = 1; run <= repeats; run++) {
       try {
-        const a = await scenario(browser, values.compare ? positionals[0] : values.dir);
+        const a = await scenario(browser, values.compare ? positionals[0] : values.dir, values.compare && values['legacy-baseline']);
         const b = values.compare ? await scenario(browser, positionals[1]) : null;
         const differences = b ? compare(a.checkpoints, b.checkpoints) : [];
         const result = (entry) => ({ ms: entry.ms, ...entry.guard, find: entry.checkpoints.find,
-          ax: entry.checkpoints.accessibility.hash });
+          ax: entry.checkpoints.accessibility.hash, jumps: entry.checkpoints.jumps });
         console.log(JSON.stringify({ engine, run, checkpoints: Object.keys(a.checkpoints).length,
           a: result(a), ...(b ? { b: result(b), differences } : {}) }));
-        if (differences.length || Object.keys(a.guard.defects).length || (b && Object.keys(b.guard.defects).length) ||
-            badFind(a.checkpoints.find) || badFind(b?.checkpoints.find)) {
+        if (differences.length || Object.keys(a.guard.defects).length || (b && Object.keys(b.guard.defects).length)) {
           process.exitCode = 1;
         }
       } catch (error) {

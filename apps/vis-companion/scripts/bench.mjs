@@ -100,7 +100,7 @@ function transcriptPage(turns, search) {
   return { turns: turns.slice(offset, offset + limit), offset, total: turns.length, has_more: offset > 0 };
 }
 
-function makeGateway(protocol, capabilityFixture, frameTemplates, files, { turns, title, preloaded, time }) {
+function makeGateway(protocol, capabilityFixture, frameTemplates, files, { turns, title, preloaded, time, transcriptSearch }) {
   const clock = time === undefined ? Date.now : () => time;
   const root = '/bench/companion';
   const row = {
@@ -218,6 +218,9 @@ function makeGateway(protocol, capabilityFixture, frameTemplates, files, { turns
         : transcriptPage(turns, url.searchParams), live_views: { views: [] },
       input_views: { requests: [] }, model_settings: { model: null, default: null },
     });
+    if (path === `${API}/transcript/search` && transcriptSearch) {
+      return json(transcriptSearch(url.searchParams));
+    }
     if (path === `${API}/transcript`) {
       const page = transcriptPage(turns, url.searchParams);
       if (page.offset === 0) firstPageReads++;
@@ -435,8 +438,9 @@ function workMetrics(before, after) {
   };
 }
 
-async function measure(browser, gateway, origin, files, { startupOnly, historyIdleMs, snapshotPrefix, checkHistoryParity, checkFirstPress, captureDOM, warmDOM, scrollProbe, scrollReport }) {
-  const context = await browser.newContext({ viewport: VIEWPORT, serviceWorkers: 'block' });
+async function measure(browser, gateway, origin, files, { startupOnly, historyIdleMs, snapshotPrefix, checkHistoryParity, checkFirstPress, captureDOM, warmDOM, scrollProbe, scrollReport, skipReadThrough }) {
+  const touch = checkFirstPress && process.env.BENCH_FIRST_PRESS_TOUCH === '1';
+  const context = await browser.newContext({ viewport: VIEWPORT, serviceWorkers: 'block', hasTouch: touch });
   const errors = [];
   try {
     await context.route('**/*', (route) => new URL(route.request().url()).origin === origin
@@ -604,7 +608,8 @@ async function measure(browser, gateway, origin, files, { startupOnly, historyId
     if (process.env.BENCH_DEBUG) console.error('Mounted oldest turn');
     const jump_rows = await mountedRows(transcript);
     // From the oldest turn, read the whole session down to its end.
-    const scroll_through = checkHistoryParity || captureDOM ? undefined : await scrollThrough(page, cdp, transcript);
+    const scroll_through = checkHistoryParity || checkFirstPress || captureDOM || skipReadThrough
+      ? undefined : await scrollThrough(page, cdp, transcript);
     await returnToTail(transcript);
     const history_rows = await mountedRows(transcript);
     // A transcript may keep fewer turns than the session has, never none.
@@ -661,7 +666,11 @@ async function measure(browser, gateway, origin, files, { startupOnly, historyId
     }
 
     if (checkFirstPress) {
-      const first_press = await checkFirstHistoryPress(page, oldest, () => gateway.forkPosts);
+      // Jump back after reaching the tail so the probe tests the actual landing.
+      await outline.evaluate((button) => button.click());
+      await page.getByRole('dialog', { name: 'Jump to a message' })
+        .locator(`[data-outline-id="${first}"]`).evaluate((button) => button.click());
+      const first_press = await checkFirstHistoryPress(page, first, () => gateway.forkPosts, { touch });
       assert.deepEqual(errors, [], 'Uncaught browser errors');
       assert.deepEqual([...gateway.unknown], [], 'Unmocked gateway routes');
       return { history_rows, first_press };
@@ -826,6 +835,7 @@ async function main() {
     'check-first-press': { type: 'boolean', default: false },
     'scroll-probe': { type: 'boolean', default: false },
     'scroll-report': { type: 'boolean', default: false },
+    'skip-read-through': { type: 'boolean', default: false },
     headed: { type: 'boolean', default: false },
     'startup-only': { type: 'boolean', default: false },
     'history-idle-ms': { type: 'string', default: '0' },
@@ -867,12 +877,13 @@ async function main() {
   const { files, gateway } = await benchmarkGateway(values.dir, { turns: history(checkDOM) });
   const origin = await gateway.start();
   try {
+    const skipReadThrough = values['skip-read-through'];
     const browser = await chromium.launch({ headless: !values.headed, args: ['--enable-precise-memory-info', ...(values.headed ? ['--enable-gpu-rasterization'] : [])] });
     try {
       const samples = [];
       for (let run = 1; run <= runs; run++) {
         console.error(`Companion benchmark: run ${run}/${runs}`);
-        samples.push(await measure(browser, gateway, origin, files, { startupOnly, historyIdleMs, snapshotPrefix, checkHistoryParity, checkFirstPress, captureDOM, warmDOM, scrollProbe, scrollReport }));
+        samples.push(await measure(browser, gateway, origin, files, { startupOnly, historyIdleMs, snapshotPrefix, checkHistoryParity, checkFirstPress, captureDOM, warmDOM, scrollProbe, scrollReport, skipReadThrough }));
       }
       const bundle = scriptSizes(files, files.keys());
       const result = {
@@ -880,7 +891,7 @@ async function main() {
           node: process.version, chromium: browser.version(), viewport: VIEWPORT },
         workload: { dir: values.dir, runs, startup_only: startupOnly, scroll_probe: scrollProbe, idle_ms: scrollProbe ? 0 : IDLE_MS,
           history_idle_ms: historyIdleMs, check_history: checkHistoryParity, check_first_press: checkFirstPress, transcript_dom_warm_all: warmDOM,
-          history_rows: TURNS, deltas: snapshotPrefix || checkFirstPress || checkDOM || scrollProbe ? 0 : DELTAS, delta_ms: DELTA_MS },
+          history_rows: TURNS, skip_read_through: skipReadThrough, deltas: snapshotPrefix || checkFirstPress || checkDOM || scrollProbe ? 0 : DELTAS, delta_ms: DELTA_MS },
         // External JS only: the standalone HTML export embeds its own code.
         total_js: summarize([bundle]),
         metrics: summarize(samples.map(({ history_parity: _historyParity, fiber_census: _fiberCensus, transcript_dom: _transcriptDOM, ...timing }) => timing)),
@@ -904,7 +915,7 @@ async function main() {
   }
 }
 
-export async function benchmarkGateway(directory, { turns = history(false), title = TITLE, preloaded = false, time } = {}) {
+export async function benchmarkGateway(directory, { turns = history(false), title = TITLE, preloaded = false, time, transcriptSearch } = {}) {
   const [files, schema, attach, gatewayAnswers] = await Promise.all([
     readBuild(resolve(directory)), contractJson('schema/gateway.json'),
     contractJson('fixtures/attach-stream.json'), contractJson('fixtures/gateway-answers.json'),
@@ -914,7 +925,7 @@ export async function benchmarkGateway(directory, { turns = history(false), titl
     min_gateway: properties.min_gateway.const, version: '0.0.0-bench', build: null };
   const templates = attach.compactions.find(({ name }) => name === 'text deltas merge within one span').log;
   return { files, gateway: makeGateway(protocol, gatewayAnswers.answers['GET /v1/capabilities'], templates, files,
-    { turns, title, preloaded, time }) };
+    { turns, title, preloaded, time, transcriptSearch }) };
 }
 
 export const deltaToken = (index) => `bench-delta-${String(index).padStart(3, '0')}`;
