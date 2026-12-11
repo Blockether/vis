@@ -436,7 +436,7 @@
       "vis-cli": 2,
       "vis-codec": 26,
       "vis-config": 11,
-      "vis-core": 135,
+      "vis-core": 134,
       "vis-engine": 61,
       "vis-events": 11,
       "vis-gateway": 116,
@@ -597,7 +597,7 @@
     },
     "clippy::indexing_slicing_keyed": {
       "vis-config": 35,
-      "vis-core": 681,
+      "vis-core": 680,
       "vis-engine": 83,
       "vis-events": 29,
       "vis-gateway": 462,
@@ -734,7 +734,7 @@
     "clippy::too_many_lines": {
       "vis-cli": 3,
       "vis-config": 2,
-      "vis-core": 73,
+      "vis-core": 72,
       "vis-engine": 13,
       "vis-events": 1,
       "vis-gateway": 100,

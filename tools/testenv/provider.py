@@ -327,10 +327,10 @@ def council_script(messages):
             {"task": "Council fixture child asks", "role": "implement", "iteration_budget": 6},
             {"task": "Council fixture child works", "role": "research", "iteration_budget": 6}]}),
         ("changed", "council.changed", {}),
-        ("question", "subagent.wait", {"task_id": "t3", "timeout_s": 8}),
+        ("question", "task.wait", {"task_id": "t3"}),
         ("answer", "council.answer", {"session_id": "a1", "text": "Use copper."}),
-        ("first", "subagent.wait", {"task_id": "t1", "timeout_s": 8}),
-        ("second", "subagent.wait", {"task_id": "t2", "timeout_s": 8}),
+        ("first", "task.wait", {"task_id": "t1"}),
+        ("second", "task.wait", {"task_id": "t2"}),
     ]
     for ident, name, args in actions:
         if ident not in results:

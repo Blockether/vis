@@ -5,6 +5,8 @@ use vis_guest::native::{session_arguments, session_result};
 
 const WAIT_MAX: Duration = Duration::from_secs(1_800);
 const POLL: Duration = Duration::from_millis(50);
+/// A Task change wakes the waiter; this read only covers a missed wake.
+const RECHECK: Duration = Duration::from_secs(1);
 
 impl Services {
     pub(super) async fn invoke(
@@ -422,7 +424,9 @@ async fn wait_tasks(
             .ok_or_else(invalid)?,
     };
     let end = Instant::now().checked_add(timeout).ok_or_else(invalid)?;
+    let team = request.gw.team();
     loop {
+        let seen = team.generation();
         let result = task_outcomes(request.gw, sid, activation, handles, owned).await?;
         if result
             .get("done")
@@ -433,7 +437,15 @@ async fn wait_tasks(
             return response_shape("task_wait_reply", result);
         }
         request.reply.waiting(true);
-        tokio::time::sleep(POLL.min(end.saturating_duration_since(Instant::now()))).await;
+        let pause = RECHECK.min(end.saturating_duration_since(Instant::now()));
+        tokio::select! {
+            () = request.cancel.wait() => {
+                request.reply.waiting(false);
+                return Err(stale());
+            }
+            () = team.woken(seen) => {}
+            () = tokio::time::sleep(pause) => {}
+        }
         request.reply.waiting(false);
     }
 }
@@ -480,28 +492,9 @@ async fn task_operation(
     let id = saved.get("id").and_then(task).ok_or_else(task_not_found)?;
     let gw = request.gw;
     let result = if body.get("operation").and_then(Value::as_str) == Some("cancel") {
-        agents::host_call(
-            gw,
-            sid,
-            activation,
-            "subagent.cancel",
-            json!({"task_id":id}),
-        )
-        .await?
-        .get("cancelled")
-        .cloned()
-        .ok_or_else(failed)?
+        Value::Bool(agents::cancel_task(gw, sid, activation, id).await?)
     } else {
-        let mut status =
-            agents::guest_task(gw, sid, activation, id, agents::GuestTask::State).await?;
-        let record =
-            agents::guest_task(gw, sid, activation, id, agents::GuestTask::Snapshot).await?;
-        if let Some(fields) = status.as_object_mut()
-            && let Some(value) = record.get("value")
-        {
-            fields.insert("snapshot".into(), value.clone());
-        }
-        status
+        agents::guest_task(gw, sid, activation, id, agents::GuestTask::Inspect).await?
     };
     response_shape("task_operation_reply", result)
 }

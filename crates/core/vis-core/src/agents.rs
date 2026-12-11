@@ -11,7 +11,10 @@ use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
     fmt,
+    future::Future,
+    pin::Pin,
     rc::Rc,
+    task::{Context, Poll, Waker},
 };
 use vis_codec::{etag::sha256_hex, wire::canonical_json_str};
 
@@ -114,9 +117,50 @@ pub struct Team {
     stopping: RefCell<BTreeSet<String>>,
     advancing: RefCell<BTreeMap<String, bool>>,
     attempts: RefCell<BTreeMap<String, Attempt>>,
+    generation: Cell<u64>,
+    wakers: RefCell<Vec<Waker>>,
+}
+
+/// Resolves when a Council Task may have changed after `since`.
+#[derive(Debug)]
+pub struct Woken<'a> {
+    team: &'a Team,
+    since: u64,
+}
+
+impl Future for Woken<'_> {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        if self.team.generation.get() != self.since {
+            return Poll::Ready(());
+        }
+        let mut wakers = self.team.wakers.borrow_mut();
+        if !wakers.iter().any(|waker| waker.will_wake(cx.waker())) {
+            wakers.push(cx.waker().clone());
+        }
+        Poll::Pending
+    }
 }
 
 impl Team {
+    /// The change count that `woken` compares against.
+    pub fn generation(&self) -> u64 {
+        self.generation.get()
+    }
+
+    /// Wait until a Task, a watch or a child request changes after `since`.
+    pub fn woken(&self, since: u64) -> Woken<'_> {
+        Woken { team: self, since }
+    }
+
+    fn wake(&self) {
+        self.generation.set(self.generation.get().wrapping_add(1));
+        for waker in self.wakers.take() {
+            waker.wake();
+        }
+    }
+
     /// A delivered question that a person can answer when the leader suspends.
     /// Whether a leader continued without the running attempt of this child session.
     pub fn is_detached(&self, child: &str) -> bool {
@@ -223,12 +267,14 @@ impl Team {
                 }
             }
         }
+        self.wake();
     }
 
     pub fn end_watches(&self, owner: &str) {
         self.watches
             .borrow_mut()
             .retain(|(session, _), _| session != owner);
+        self.wake();
     }
 
     pub fn published(&self, entry: &Value) {
@@ -2036,7 +2082,7 @@ pub async fn host_call_observed(
         "council.extend" => Some(Command::Extend),
         "council.grant" => Some(Command::Grant),
         "council.deny" => Some(Command::Deny),
-        "council.record" | "subagent.record" => Some(Command::Record),
+        "council.record" => Some(Command::Record),
         _ => None,
     };
     if let Some(command) = command {
@@ -2060,43 +2106,6 @@ pub async fn host_call_observed(
             ask(gw, sid, activation, name, args, waiting).await
         }
         "council.result" => report_result(gw, sid, &args).await,
-        "subagent.wait" => wait_for(gw, sid, args).await,
-        "subagent.cancel" => {
-            allowed_fields(&args, &["task_id"])?;
-            let id = needed(&args, "task_id")?;
-            if let Some(watch) = gw
-                .team()
-                .watches
-                .borrow_mut()
-                .get_mut(&(sid.into(), id.into()))
-            {
-                let cancelled = watch.ready.is_none();
-                if cancelled {
-                    watch.ready = Some(Value::Null);
-                }
-                return Ok(json!({"cancelled":cancelled}));
-            }
-            let attempt = gw
-                .team()
-                .attempts
-                .borrow()
-                .get(&format!("{sid}:{id}"))
-                .cloned()
-                .ok_or_else(|| invalid("No subagent task has that id"))?;
-            if attempt.record.is_some() {
-                return Ok(json!({"cancelled":false}));
-            }
-            let result = operation(
-                gw,
-                sid,
-                Command::Cancel,
-                json!({"session_id":attempt.child}),
-            )
-            .await?;
-            Ok(
-                json!({"cancelled":result["cancelled"].as_array().is_some_and(|ids| !ids.is_empty())}),
-            )
-        }
         _ => Err(invalid("Unknown Council host call")),
     }
 }
@@ -2157,52 +2166,6 @@ async fn has_open_children(gw: &Gateway, actor: &str) -> Result<bool, ApiError> 
         .any(|row| {
             row["parent_id"] == actor && (active(&row["status"]) || row["status"] == "waiting")
         }))
-}
-
-async fn wait_for(gw: &Gateway, actor: &str, args: Value) -> Result<Value, ApiError> {
-    allowed_fields(&args, &["task_id", "timeout_s"])?;
-    let id = needed(&args, "task_id")?;
-    let clock = &gw.ports().clock;
-    let deadline = clock
-        .monotonic_ms()
-        .saturating_add(timeout(&args, "timeout_s", 600)? * 1000);
-    let key = format!("{actor}:{id}");
-    let child = gw.team().attempts.borrow().contains_key(&key);
-    loop {
-        if child {
-            let attempt = gw
-                .team()
-                .attempts
-                .borrow()
-                .get(&key)
-                .cloned()
-                .ok_or_else(|| invalid("No subagent task has that id"))?;
-            if let Some(record) = attempt.record {
-                return Ok(record);
-            }
-            let row = gw
-                .services()
-                .store
-                .agent_get(attempt.child)
-                .await?
-                .ok_or_else(|| unknown("Unknown subagent of this session"))?;
-            if terminal(&row["status"])
-                || gw
-                    .team()
-                    .requests
-                    .borrow()
-                    .contains_key(needed(&row, "session_id")?)
-            {
-                return record(gw, &row).await;
-            }
-        } else if let Some(batch) = ready_watch(gw, actor, id).await? {
-            return Ok(batch);
-        }
-        if clock.monotonic_ms() >= deadline {
-            return Ok(Value::Null);
-        }
-        clock.sleep(50).await;
-    }
 }
 
 async fn ask(
@@ -2442,6 +2405,7 @@ async fn settle_attempts(gw: &Gateway, row: &Value) -> Result<(), ApiError> {
             })
             .collect::<Vec<_>>()
     };
+    gw.team().wake();
     for (owner, task) in events {
         task_event(gw, &owner, vis_events::Kind::TaskEnded, task).await?;
     }
@@ -2471,9 +2435,53 @@ async fn ready_watch(gw: &Gateway, sid: &str, id: &str) -> Result<Option<Value>,
 /// Select the state that the guest needs for this operation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GuestTask {
-    State,
     Await,
-    Snapshot,
+    /// The state, with the current record as `snapshot`.
+    Inspect,
+}
+
+/// Cancel a Task that this session owns. False when it had already ended.
+pub async fn cancel_task(
+    gw: &Gateway,
+    sid: &str,
+    activation: &str,
+    id: &str,
+) -> Result<bool, ApiError> {
+    require_activation(gw, sid, activation)?;
+    if let Some(watch) = gw
+        .team()
+        .watches
+        .borrow_mut()
+        .get_mut(&(sid.into(), id.into()))
+    {
+        let cancelled = watch.ready.is_none();
+        if cancelled {
+            watch.ready = Some(Value::Null);
+        }
+        gw.team().wake();
+        return Ok(cancelled);
+    }
+    let attempt = gw
+        .team()
+        .attempts
+        .borrow()
+        .get(&format!("{sid}:{id}"))
+        .cloned()
+        .ok_or_else(|| invalid("No subagent task has that id"))?;
+    if attempt.record.is_some() {
+        return Ok(false);
+    }
+    let result = operation(
+        gw,
+        sid,
+        Command::Cancel,
+        json!({"session_id":attempt.child}),
+    )
+    .await?;
+    Ok(result
+        .get("cancelled")
+        .and_then(Value::as_array)
+        .is_some_and(|ids| !ids.is_empty()))
 }
 
 /// Read an attempt or a watch from the active guest without parking the worker.
@@ -2500,6 +2508,9 @@ pub async fn guest_task(
         {
             Ok(match ready_watch(gw, sid, id).await? {
                 Some(Value::Null) => json!({"state":"cancelled"}),
+                Some(batch) if mode == GuestTask::Inspect => {
+                    json!({"state":"done","value":batch,"snapshot":batch})
+                }
                 Some(batch) => json!({"state":"done","value":batch}),
                 None => json!({"state":"running"}),
             })
@@ -2508,17 +2519,19 @@ pub async fn guest_task(
         };
     };
     if let Some(value) = a.record {
-        return Ok(if mode == GuestTask::Snapshot {
-            json!({"value":value})
-        } else {
-            guest_outcome(value)
-        });
+        return Ok(inspected(mode, guest_outcome(value.clone()), value));
     }
     let Some(row) = gw.services().store.agent_get(a.child.clone()).await? else {
         return Ok(json!({"state":"missing"}));
     };
-    if mode == GuestTask::Snapshot {
-        Ok(json!({"value":record(gw, &row).await?}))
+    if mode == GuestTask::Inspect {
+        let value = record(gw, &row).await?;
+        let state = if terminal(&row["status"]) {
+            guest_outcome(value.clone())
+        } else {
+            json!({"state":"running"})
+        };
+        Ok(inspected(mode, state, value))
     } else if terminal(&row["status"]) {
         Ok(guest_outcome(record(gw, &row).await?))
     } else if mode == GuestTask::Await && gw.team().requests.borrow().contains_key(&a.child) {
@@ -2534,6 +2547,15 @@ pub async fn guest_task(
     } else {
         Ok(json!({"state":"running"}))
     }
+}
+
+fn inspected(mode: GuestTask, mut state: Value, record: Value) -> Value {
+    if mode == GuestTask::Inspect
+        && let Some(fields) = state.as_object_mut()
+    {
+        fields.insert("snapshot".into(), record);
+    }
+    state
 }
 
 fn guest_outcome(record: Value) -> Value {

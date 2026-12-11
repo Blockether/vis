@@ -353,6 +353,29 @@ fn a_ping_continues_a_failed_child_as_a_new_task() {
 }
 
 #[test]
+fn ending_a_task_wakes_its_waiter() {
+    let scheduler = Rc::<Scheduler>::default();
+    let gw = gateway(scheduler.clone());
+    let batch = ready(run(&gw, &facts(LEADER.into()), json!({"tasks":["first"]}))).unwrap();
+    let task = batch[0]["task_id"].as_str().unwrap();
+    let running = ready(guest_task(&gw, LEADER, "active", task, GuestTask::Inspect)).unwrap();
+    assert_eq!(running["state"], "running");
+    assert_eq!(running["snapshot"]["status"], "queued", "{running}");
+    let mut woken = std::pin::pin!(gw.team().woken(gw.team().generation()));
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(woken.as_mut().poll(&mut cx).is_pending());
+    let child = batch[0]["session_id"].as_str().unwrap().to_owned();
+    ready(scheduler.agent_patch(child, json!({"status":"failed"}))).unwrap();
+    let row = scheduler.rows.borrow()[0].clone();
+    ready(settle_attempts(&gw, &row)).unwrap();
+    assert!(woken.as_mut().poll(&mut cx).is_ready());
+    let ended = ready(guest_task(&gw, LEADER, "active", task, GuestTask::Inspect)).unwrap();
+    assert_eq!(ended["state"], "done", "{ended}");
+    assert_eq!(ended["snapshot"]["status"], "failed", "{ended}");
+    assert!(!ready(cancel_task(&gw, LEADER, "active", task)).unwrap());
+}
+
+#[test]
 fn run_returns_a_failed_attempt_when_the_first_dispatch_is_refused() {
     let scheduler = Rc::<Scheduler>::default();
     let gw = gateway(scheduler.clone());

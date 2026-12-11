@@ -117,6 +117,36 @@ impl Factories for Fixture {
         })
     }
 }
+/// Wait up to 8 s for a fixture Task, the way a session block awaits it.
+async fn await_task(
+    gw: &Gateway,
+    sid: &str,
+    activation: &str,
+    id: &str,
+) -> Result<serde_json::Value, vis_core::ApiError> {
+    let wait = async {
+        loop {
+            let seen = gw.team().generation();
+            let state = vis_core::agents::guest_task(
+                gw,
+                sid,
+                activation,
+                id,
+                vis_core::agents::GuestTask::Await,
+            )
+            .await?;
+            if state["state"] != "running" {
+                return Ok(state);
+            }
+            let recheck = std::time::Duration::from_secs(1);
+            let _ = tokio::time::timeout(recheck, gw.team().woken(seen)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(8), wait)
+        .await
+        .unwrap_or(Ok(serde_json::Value::Null))
+}
+
 #[derive(Default)]
 struct FixtureTools {
     gateway: RefCell<Weak<Gateway>>,
@@ -130,14 +160,23 @@ impl Tools for FixtureTools {
                 && let Some(gw) = gateway
                 && let Ok(request) = serde_json::from_str::<serde_json::Value>(script)
             {
-                let result = vis_core::agents::host_call(
-                    &gw,
-                    &call.run.session_id,
-                    &call.run.turn_id,
-                    request["call"].as_str().unwrap_or_default(),
-                    request["args"].clone(),
-                )
-                .await;
+                let (sid, activation) = (&call.run.session_id, &call.run.turn_id);
+                let result = match request["call"].as_str().unwrap_or_default() {
+                    "task.wait" => {
+                        let id = request["args"]["task_id"].as_str().unwrap_or_default();
+                        await_task(&gw, sid, activation, id).await
+                    }
+                    name => {
+                        vis_core::agents::host_call(
+                            &gw,
+                            sid,
+                            activation,
+                            name,
+                            request["args"].clone(),
+                        )
+                        .await
+                    }
+                };
                 return match result {
                     Ok(value) => ToolResult {
                         stdout: Some(value.to_string()),
