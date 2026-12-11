@@ -14,7 +14,7 @@ fn terminal(status: &str) -> bool {
     )
 }
 
-const COLUMNS: &str = "session_id,parent_id,leader_id,team_id,task,role,status,iteration_budget,iterations_used,inherited_turns,allowed_models,fallback_model,files,spawn_key,spawn_fingerprint,created_at,resumed_turns,resumed_at,title,result,outcome,finished_at,ordinal,after,runs,worked_ms,turn_ids,started_at";
+const COLUMNS: &str = "session_id,parent_id,leader_id,team_id,task,role,status,iteration_budget,iterations_used,inherited_turns,files,spawn_key,spawn_fingerprint,created_at,resumed_turns,resumed_at,title,result,outcome,finished_at,ordinal,after,runs,worked_ms,turn_ids,started_at";
 
 fn read_json<T: serde::de::DeserializeOwned>(
     r: &Row<'_>,
@@ -99,8 +99,6 @@ fn agent_row(r: &Row<'_>) -> rusqlite::Result<Agent> {
         iteration_budget: r.get("iteration_budget")?,
         iterations_used: r.get("iterations_used")?,
         inherited_turns: r.get("inherited_turns")?,
-        allowed_models: json_col(r, "allowed_models")?,
-        fallback_model: json_col(r, "fallback_model")?,
         files: files.filter(|m| !m.is_empty()).map(Value::Object),
         spawn_files,
         spawn_key: r.get("spawn_key")?,
@@ -441,16 +439,6 @@ impl AgentStore for SqliteStore {
             .as_ref()
             .map(serde_json::to_string)
             .transpose()?;
-        let allowed = input
-            .allowed
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()?;
-        let fallback = input
-            .fallback
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()?;
         let after = input
             .after
             .as_ref()
@@ -496,8 +484,6 @@ impl AgentStore for SqliteStore {
                     input.status,
                     input.budget,
                     input.inherited_turns,
-                    allowed,
-                    fallback,
                     files,
                     input.key,
                     input.fingerprint,

@@ -501,3 +501,27 @@ fn router_options_set_the_circuit_breaker_as_in_vis() {
     assert_eq!(h.admission("p", 22, true), Admission::WaitUntil(5021));
     assert_eq!(Breaker::default().overlay(&json!({})), Breaker::default());
 }
+
+#[test]
+fn subagent_models_run_in_priority_order_and_nothing_else() {
+    let fleet = [
+        provider("a", &["one"]),
+        provider("b", &["two"]),
+        provider("c", &["three"]),
+    ];
+    let pick = |p: &str, m: &str| Pick {
+        provider: p.into(),
+        model: m.into(),
+    };
+    let models = [pick("c", "three"), pick("a", "one")];
+    let ordered = candidates(
+        &fleet,
+        Tags::default(),
+        &RoutePolicy {
+            pin: Some(&models[0]),
+            models: &models,
+            ..RoutePolicy::default()
+        },
+    );
+    assert_eq!(ordered, models.to_vec());
+}

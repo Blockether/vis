@@ -419,8 +419,7 @@ def package_files(host, project_dir, started, file_requests):
         def file_request(record, name):
             return (record["files_request"] or {}).get("files") == {"write": [name]}
 
-        record = request(lambda r: file_request(r, "b.txt"))["record"]
-        assert record["provider"] == "child-route" and record["model"] == "fixture-child", record
+        request(lambda r: file_request(r, "b.txt"))
         file_requests["b.txt"].set()
         request(lambda r: file_request(r, "c.txt"))
         file_requests["c.txt"].set()

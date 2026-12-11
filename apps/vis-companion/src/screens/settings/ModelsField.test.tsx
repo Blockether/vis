@@ -47,12 +47,14 @@ function open() {
 const asWrite = (call: unknown[]) => ({ id: call[0], action: call[1], value: call[2], scope: (call[3] as SettingsTarget).scope });
 const name = (entry: { provider: string; model: string }) => `${entry.provider}/${entry.model}`;
 
-it('lists the models with the first as default, adds one from the session picker, reorders and clears', async () => {
+it('lists the models in priority order, adds one from the session picker, moves them and clears', async () => {
   const user = userEvent.setup();
   const write = open();
   const list = await screen.findByLabelText(`${fixture.row.label} value`);
-  expect(list).toHaveTextContent(`${name(fixture.row.value[0])} (default)`);
+  expect(list).toHaveTextContent(name(fixture.row.value[0]));
   expect(list).toHaveTextContent(name(fixture.row.value[1]));
+  expect(list).not.toHaveTextContent('(default)');
+  expect(screen.getByRole('button', { name: `Move ${name(fixture.row.value[0])} up` })).toBeDisabled();
 
   await user.click(screen.getByRole('button', { name: `Add a model to ${fixture.row.label}` }));
   const picker = screen.getByRole('dialog', { name: 'Model' });
@@ -61,11 +63,14 @@ it('lists the models with the first as default, adds one from the session picker
   expect(asWrite(write.mock.calls[0])).toEqual(fixture.write);
   expect(screen.queryByRole('dialog', { name: 'Model' })).toBeNull();
 
-  await user.click(await screen.findByRole('button', { name: `Make ${name(added)} the default` }));
-  expect(write.mock.calls[1][2]).toEqual([added, fixture.row.value[0], fixture.row.value[1]]);
+  expect(screen.getByRole('button', { name: `Move ${name(added)} down` })).toBeDisabled();
+  await user.click(await screen.findByRole('button', { name: `Move ${name(added)} up` }));
+  expect(write.mock.calls[1][2]).toEqual([fixture.row.value[0], added, fixture.row.value[1]]);
+  await user.click(await screen.findByRole('button', { name: `Move ${name(fixture.row.value[0])} down` }));
+  expect(write.mock.calls[2][2]).toEqual([added, fixture.row.value[0], fixture.row.value[1]]);
 
   for (const entry of [added, fixture.row.value[0], fixture.row.value[1]])
     await user.click(await screen.findByRole('button', { name: `Remove ${name(entry)}` }));
-  expect(asWrite(write.mock.calls[4])).toEqual(fixture.clear_write);
+  expect(asWrite(write.mock.calls[5])).toEqual(fixture.clear_write);
   await waitFor(() => expect(screen.queryByRole('list', { name: `${fixture.row.label} value` })).toBeNull());
 });

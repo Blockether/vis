@@ -64,12 +64,14 @@ toggles:
     - {provider: anthropic-coding-plan, model: claude-haiku-5}
 ```
 
-Choose chat models from your providers. A subagent keeps its model until it ends or falls back.
+Choose chat models from your providers and order them by priority. The agent does not choose a model; Vis does.
 
-| List | Model choice |
+| List | Model of a subagent |
 |---|---|
-| Set | Use a listed model, or omit it to use the first. Vis rejects unlisted models. With automatic provider fallback, Vis tries the next listed model first on failure. |
-| Empty | Use any model, or omit it to inherit the parent's. |
+| Set | The first listed model with quota left. Vis skips a model whose provider reports an exhausted limit or answered with a rate limit, and goes to the next one. When every model is out, Vis uses the list in order. |
+| Empty | The model of the agent that starts it. |
+
+Vis checks the limits again for each new subagent turn.
 
 ## Sandbox calls
 

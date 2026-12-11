@@ -70,7 +70,9 @@ import {
   Camera,
   ChartNoAxesColumn,
   Check,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   ChevronsDownUp,
   ChevronsLeftRight,
   ChevronsUpDown,
@@ -289,6 +291,16 @@ export function KeyArrowIcon({
   className?: string;
 }) {
   return <Mark icon={KEY_ARROWS[direction]} className={className} />;
+}
+
+/** Move one row of an ordered list up: it comes before the row above. */
+export function MoveUpIcon({ className }: { className?: string }) {
+  return <Mark icon={ChevronUp} className={className} />;
+}
+
+/** Move one row of an ordered list down: it comes after the row below. */
+export function MoveDownIcon({ className }: { className?: string }) {
+  return <Mark icon={ChevronDown} className={className} />;
 }
 
 /** Bring one not-yet-local thing down onto this machine. */

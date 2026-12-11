@@ -145,7 +145,7 @@
   {
     "id": "subagent_models",
     "label": "Subagent models",
-    "description": "The models that subagents can use. The first is the default. The next ones take over when a model fails. Empty uses the model of the agent.",
+    "description": "Models for subagents, in priority order. Vis takes the first one with quota left and skips a model that hit its limit. Empty uses the model of the agent.",
     "group": "council",
     "scopes": [
       "global",

@@ -81,7 +81,6 @@ export interface Subagent {
   iterations_used: number;
   provider?: string | null;
   model?: string | null;
-  routing_locked?: boolean;
   pending_input?: boolean;
   /** How many unanswered requests it is parked on — 0 or absent when none. */
   pending_input_count?: number;

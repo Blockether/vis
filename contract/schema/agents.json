@@ -25,27 +25,10 @@
           "$ref": "#/$defs/role",
           "default": "implement"
         },
-        "model": {
-          "type": "string",
-          "minLength": 1
-        },
-        "provider": {
-          "type": "string",
-          "minLength": 1
-        },
         "iteration_budget": {
           "type": "integer",
           "minimum": 1,
           "default": 120
-        },
-        "allowed_models": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/model_pair"
-          },
-          "minItems": 1,
-          "maxItems": 64,
-          "uniqueItems": true
         },
         "files": {
           "$ref": "#/$defs/files"
@@ -70,14 +53,6 @@
       "required": [
         "task"
       ],
-      "dependentRequired": {
-        "model": [
-          "provider"
-        ],
-        "provider": [
-          "model"
-        ]
-      },
       "additionalProperties": false
     },
       "run": {
@@ -103,12 +78,6 @@
                     "role": {
                       "$ref": "#/$defs/spawn/properties/role"
                     },
-                    "model": {
-                      "$ref": "#/$defs/spawn/properties/model"
-                    },
-                    "provider": {
-                      "$ref": "#/$defs/spawn/properties/provider"
-                    },
                     "iteration_budget": {
                       "$ref": "#/$defs/spawn/properties/iteration_budget"
                     },
@@ -122,14 +91,6 @@
                   "required": [
                     "task"
                   ],
-                  "dependentRequired": {
-                    "model": [
-                      "provider"
-                    ],
-                    "provider": [
-                      "model"
-                    ]
-                  },
                   "additionalProperties": false
                 }
               ]
@@ -319,28 +280,6 @@
       ],
       "additionalProperties": false
     },
-    "route": {
-      "type": "object",
-      "properties": {
-        "session_id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "model": {
-          "type": "string",
-          "minLength": 1
-        },
-        "provider": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "model",
-        "provider"
-      ],
-      "additionalProperties": false
-    },
     "role": {
       "description": "Choose the role by the result that you need: facts, changed files, or a pass or fail with findings.",
       "$comment": "A role is a label for people and the leader. It sets no tool, file or model limit. The TUI writes the role name. The Companion writes it in capitals, in the ink of the role.",
@@ -478,13 +417,6 @@
             "string",
             "null"
           ]
-        },
-        "fallback_model": {
-          "$comment": "The model that the agent tries first when its model fails. Absent when it has none.",
-          "$ref": "#/$defs/model_pair"
-        },
-        "routing_locked": {
-          "type": "boolean"
         },
         "pending_input": {
           "type": "boolean"
@@ -880,14 +812,6 @@
             },
             "message": {
               "type": "string"
-            },
-            "provider": {
-              "type": "string",
-              "minLength": 1
-            },
-            "model": {
-              "type": "string",
-              "minLength": 1
             }
           },
           "required": [
@@ -895,30 +819,6 @@
             "message"
           ],
           "additionalProperties": false
-        },
-        "provider": {
-          "description": "The provider of the route of the child: its next request goes there.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "model": {
-          "description": "The model of the route of the child.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "alternatives": {
-          "description": "Working provider and model routes for a new child, outside a rate-limit or authentication cooldown.",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "$ref": "#/$defs/model_pair"
-          }
         }
       },
       "required": [

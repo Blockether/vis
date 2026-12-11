@@ -91,6 +91,8 @@ pub struct RoutePolicy<'a> {
     pub excluded_models: BTreeSet<Pick>,
     pub needs_tools: bool,
     pub needs_vision: bool,
+    /// Subagent routes in priority order. Not empty: only the pin and these routes run.
+    pub models: &'a [Pick],
 }
 
 pub fn candidates(fleet: &[Provider], tags: Tags<'_>, policy: &RoutePolicy<'_>) -> Vec<Pick> {
@@ -133,12 +135,18 @@ pub fn candidates(fleet: &[Provider], tags: Tags<'_>, policy: &RoutePolicy<'_>) 
             if policy.excluded_models.contains(&pick) {
                 continue;
             }
+            let listed = policy.models.iter().position(|m| *m == pick);
+            if !policy.models.is_empty() && !pinned && listed.is_none() {
+                continue;
+            }
             let root = if pinned {
                 0
+            } else if let Some(at) = listed {
+                at.saturating_add(1)
             } else if fallback.as_ref() == Some(&pick) {
-                1
+                usize::MAX - 1
             } else {
-                2
+                usize::MAX
             };
             let preferred = policy
                 .prefer_providers

@@ -75,7 +75,7 @@ pub(super) fn soul(g: &Gateway, facts: &SessionFacts) -> Value {
         "is_awaiting_input":awaiting > 0, "awaiting_input_count":awaiting, "current_turn_id":current,
         "turn_count":facts.turn_count, "answer_count":facts.answer_count, "was_interrupted":facts.was_interrupted,
         "was_failed":facts.was_failed, "team":{"total":0,"active":0},
-        "agent":{"role":"leader","session_id":sid,"leader_id":sid,"interactive":true,"routing_locked":facts.is_routing_locked},
+        "agent":{"role":"leader","session_id":sid,"leader_id":sid,"interactive":true},
         "server_time_ms":now});
     if let Some(model) = &s.model_pref {
         payload["model_pref"] = model.clone();

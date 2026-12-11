@@ -2,7 +2,7 @@
 
 use crate::{
     ApiError, Gateway, council,
-    services::{ApiFuture, Probe},
+    services::ApiFuture,
     store::{ModelPin, SessionFacts},
     turns::{Call, Operation, Query},
 };
@@ -34,8 +34,6 @@ pub struct NewAgent {
     pub budget: i64,
     pub inherited_turns: i64,
     pub files: Option<Value>,
-    pub allowed: Option<Value>,
-    pub fallback: Option<Value>,
     pub key: String,
     pub fingerprint: String,
     pub checkpoint: Value,
@@ -311,7 +309,6 @@ impl Team {
 pub enum Command {
     Spawn,
     Run,
-    Route,
     Timeline,
     Answer,
     Deny,
@@ -459,58 +456,6 @@ fn model_pair(value: &Value) -> Option<ModelPin> {
     })
 }
 
-async fn route(gw: &Gateway, actor: &SessionFacts, args: Value) -> Result<Value, ApiError> {
-    allowed_fields(&args, &["session_id", "provider", "model"])?;
-    let owner = &actor.session.id;
-    let reference = args
-        .get("session_id")
-        .map(|_| needed(&args, "session_id"))
-        .transpose()?
-        .unwrap_or(owner);
-    let (id, child) = controlled(gw, owner, reference, true).await?;
-    let pair = model_pair(&args)
-        .ok_or_else(|| invalid("Provider/model is not available on the shared router"))?;
-    let store = &gw.services().store;
-    let facts = if id == *owner {
-        actor.clone()
-    } else {
-        store
-            .session_get(id.clone())
-            .await?
-            .ok_or_else(|| unknown("Unknown session"))?
-    };
-    if facts.is_routing_locked {
-        return Err(conflict(
-            "routing-locked",
-            "The human model pick is locked; only the user can clear it",
-        ));
-    }
-    if child
-        .as_ref()
-        .is_some_and(|r| active(&r["status"]) || r["status"] == "waiting")
-    {
-        return Err(conflict(
-            "routing-locked",
-            "A subagent keeps its model until its task ends",
-        ));
-    }
-    let pair = validate_pair(gw, &id, pair).await?;
-    if child.as_ref().is_some_and(|row| {
-        row["allowed_models"].as_array().is_some_and(|models| {
-            !models.is_empty() && !models.iter().any(|m| model_pair(m).as_ref() == Some(&pair))
-        })
-    }) {
-        return Err(conflict(
-            "model-not-allowed",
-            "The delegated model allowlist excludes this provider/model",
-        ));
-    }
-    store.session_pin_model(id.clone(), pair.clone()).await?;
-    Ok(
-        json!({"provider":pair.provider,"model":pair.model,"session_id":id,"effective":"next_request"}),
-    )
-}
-
 async fn validate_pair(gw: &Gateway, owner: &str, pair: ModelPin) -> Result<ModelPin, ApiError> {
     gw.services()
         .routing
@@ -524,18 +469,15 @@ fn check_spawn(args: &mut Value, batch: bool) -> Result<(), ApiError> {
         "task",
         "title",
         "role",
-        "provider",
-        "model",
         "iteration_budget",
         "files",
         "after",
         "key",
-        "allowed_models",
     ];
     allowed_fields(
         args,
         if batch {
-            FIELDS.get(..8).unwrap_or(FIELDS)
+            FIELDS.get(..6).unwrap_or(FIELDS)
         } else {
             FIELDS
         },
@@ -549,10 +491,6 @@ fn check_spawn(args: &mut Value, batch: bool) -> Result<(), ApiError> {
     }
     if args.get("key").is_some() {
         bounded(args, "key", 256, false)?;
-    }
-    if args.get("provider").is_some() || args.get("model").is_some() {
-        needed(args, "provider")?;
-        needed(args, "model")?;
     }
     if args.get("iteration_budget").is_some()
         && args["iteration_budget"].as_i64().is_none_or(|n| n < 1)
@@ -575,17 +513,6 @@ fn check_spawn(args: &mut Value, batch: bool) -> Result<(), ApiError> {
         })
     {
         return Err(invalid("Invalid subagent after"));
-    }
-    if let Some(models) = args.get("allowed_models")
-        && !models.as_array().is_some_and(|models| {
-            !models.is_empty()
-                && models.len() <= 64
-                && models
-                    .iter()
-                    .all(|m| model_pair(m).is_some() && m.as_object().is_some_and(|f| f.len() == 2))
-        })
-    {
-        return Err(invalid("Invalid subagent allowed_models"));
     }
     match args.get("role") {
         None => args["role"] = "implement".into(),
@@ -664,53 +591,26 @@ async fn spawn(
             "Spawn requires an active parent with Council enabled",
         ));
     };
-    let models =
-        crate::routes::settings::effective_setting(gw, Some(sid), "subagent_models").await?;
-    let models: Vec<_> = models
-        .as_ref()
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(model_pair)
-        .collect();
-    let inherit = models
-        .first()
-        .cloned()
-        .or_else(|| context.route.clone())
-        .or_else(|| {
+    let pair = match subagent_routes(gw, sid)
+        .await?
+        .and_then(|r| r.into_iter().next())
+    {
+        Some(pair) => pair,
+        None => match context.route.clone().or_else(|| {
             Some(ModelPin {
                 provider: parent.session.provider.clone()?,
                 model: parent.session.model.clone()?,
             })
-        });
-    let pair = match model_pair(&args).or(inherit) {
-        Some(pair) => validate_pair(gw, sid, pair).await?,
-        None => gw
-            .services()
-            .routing
-            .default_model()
-            .await
-            .map_err(|_| invalid("Provider/model is not available on the shared router"))?,
+        }) {
+            Some(pair) => validate_pair(gw, sid, pair).await?,
+            None => gw
+                .services()
+                .routing
+                .default_model()
+                .await
+                .map_err(|_| invalid("Provider/model is not available on the shared router"))?,
+        },
     };
-    if is_cooled(gw, &pair.provider) {
-        let routes: Vec<_> = alternatives(gw, &Value::Null)
-            .await
-            .into_iter()
-            .map(|pair| format!("{}/{}", pair.provider, pair.model))
-            .collect();
-        let example = if routes.is_empty() {
-            String::new()
-        } else {
-            format!(", for example: {}", routes.join(", "))
-        };
-        return Err(conflict(
-            "rate-limited",
-            format!(
-                "Provider {} refused a subagent with 429 or rejects its credentials now. Give the task another provider and model{example}.",
-                pair.provider
-            ),
-        ));
-    }
     let checkpoint = context
         .checkpoint
         .and_then(|input| input.project())
@@ -754,37 +654,6 @@ async fn spawn(
         }
         status = "waiting";
     }
-    let requested = args["allowed_models"]
-        .as_array()
-        .map(|values| values.iter().filter_map(model_pair).collect::<Vec<_>>());
-    let allowed = if models.is_empty() {
-        requested
-    } else {
-        Some(
-            models
-                .into_iter()
-                .filter(|model| requested.as_ref().is_none_or(|list| list.contains(model)))
-                .collect(),
-        )
-    };
-    if allowed
-        .as_ref()
-        .is_some_and(|models| !models.contains(&pair))
-    {
-        return Err(conflict(
-            "model-not-allowed",
-            "The delegated model allowlist excludes this provider/model",
-        ));
-    }
-    if let Some(models) = &allowed {
-        for model in models {
-            validate_pair(gw, sid, model.clone()).await?;
-        }
-    }
-    let fallback = allowed
-        .as_ref()
-        .and_then(|v| v.iter().find(|p| **p != pair))
-        .map(|p| json!(p));
     let at = gw.ports().clock.wall_ms().min(i64::MAX as u64) as i64;
     gw.services()
         .council
@@ -810,8 +679,6 @@ async fn spawn(
             budget: args["iteration_budget"].as_i64().unwrap_or(120),
             inherited_turns: 0,
             files: args.get("files").cloned(),
-            allowed: allowed.map(|p| json!(p)),
-            fallback,
             key: key.unwrap_or_default(),
             fingerprint: fingerprint.clone(),
             checkpoint,
@@ -1178,7 +1045,6 @@ async fn agent_view(gw: &Gateway, row: &Value) -> Result<Value, ApiError> {
         }
     }
     if let Some(facts) = gw.services().store.session_get(id.into()).await? {
-        out.insert("routing_locked".into(), facts.is_routing_locked.into());
         if let Some(provider) = facts.session.provider {
             out.insert("provider".into(), provider.into());
         }
@@ -1200,37 +1066,59 @@ fn is_cooled(gw: &Gateway, provider: &str) -> bool {
         .is_some_and(|until| *until > gw.ports().clock.wall_ms())
 }
 
-async fn alternatives(gw: &Gateway, allowed: &Value) -> Vec<ModelPin> {
-    let fleet = gw
+/// True when a fresh usage report says some quota window of `provider` is used up.
+async fn exhausted(gw: &Gateway, sid: &str, provider: &str) -> bool {
+    let report = gw
         .services()
-        .routing
-        .snapshot(Probe::None)
-        .await
-        .unwrap_or_default();
-    fleet["providers"]
-        .as_array()
+        .providers
+        .provider(
+            crate::services::ProviderOp::Limits,
+            Some(provider.into()),
+            Some(sid.into()),
+            json!({}),
+        )
+        .await;
+    report.is_ok_and(|r| {
+        r["report"]["dynamic"]["limits"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|row| row["presentation"]["is_exhausted"] == true)
+    })
+}
+
+/// The subagent models of the session, in priority order, without routes in a
+/// 429 cooldown, unavailable or out of quota. None when the setting is empty: a
+/// child then uses the model of its leader. When every listed model is out, the
+/// whole list stays, so the router still tries them in order.
+pub async fn subagent_routes(gw: &Gateway, sid: &str) -> Result<Option<Vec<ModelPin>>, ApiError> {
+    let setting =
+        crate::routes::settings::effective_setting(gw, Some(sid), "subagent_models").await?;
+    let mut listed = Vec::new();
+    for pair in setting
+        .as_ref()
+        .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|row| {
-            let provider = needed(row, "id").ok()?;
-            if is_cooled(gw, provider) || !gw.services().routing.route_available(provider) {
-                return None;
-            }
-            let model = str_field(row, "default_model")
-                .or_else(|| row["models"].as_array()?.first()?.as_str())?;
-            let pair = ModelPin {
-                provider: provider.into(),
-                model: model.into(),
-            };
-            allowed
-                .as_array()
-                .is_none_or(|rows| {
-                    rows.iter()
-                        .any(|row| model_pair(row).as_ref() == Some(&pair))
-                })
-                .then_some(pair)
-        })
-        .collect()
+        .filter_map(model_pair)
+    {
+        if let Ok(pair) = validate_pair(gw, sid, pair).await {
+            listed.push(pair);
+        }
+    }
+    if listed.is_empty() {
+        return Ok(None);
+    }
+    let mut live = Vec::new();
+    for pair in &listed {
+        if !is_cooled(gw, &pair.provider)
+            && gw.services().routing.route_available(&pair.provider)
+            && !exhausted(gw, sid, &pair.provider).await
+        {
+            live.push(pair.clone());
+        }
+    }
+    Ok(Some(if live.is_empty() { listed } else { live }))
 }
 
 fn turn_failure(row: &Value, content: Option<&Value>, not_started: Option<&str>) -> Value {
@@ -1290,9 +1178,6 @@ async fn record(gw: &Gateway, row: &Value) -> Result<Value, ApiError> {
         "alerts",
         "warning",
         "error",
-        "alternatives",
-        "provider",
-        "model",
     ] {
         result.insert(key.into(), Value::Null);
     }
@@ -1314,9 +1199,6 @@ async fn record(gw: &Gateway, row: &Value) -> Result<Value, ApiError> {
     if let Some(facts) = store.session_get(sid.into()).await? {
         route = json!({"provider":facts.session.provider,"model":facts.session.model});
     }
-    for key in ["provider", "model"] {
-        result.insert(key.into(), route[key].clone());
-    }
     if terminal(&row["status"]) {
         let after = row["resumed_turns"]
             .as_i64()
@@ -1331,12 +1213,12 @@ async fn record(gw: &Gateway, row: &Value) -> Result<Value, ApiError> {
             result.insert("warning".into(), "No verifier outcome.".into());
         }
         if row["status"] == "failed" {
-            let failure = turn_failure(&route, content.as_ref(), str_field(row, "result"));
+            let mut failure = turn_failure(&route, content.as_ref(), str_field(row, "result"));
+            if let Some(failure) = failure.as_object_mut() {
+                failure.remove("provider");
+                failure.remove("model");
+            }
             result.insert("error".into(), failure);
-            result.insert(
-                "alternatives".into(),
-                json!(alternatives(gw, &row["allowed_models"]).await),
-            );
         }
     }
     if let Some(open) = gw.team().requests.borrow().get(sid) {
@@ -1501,7 +1383,6 @@ pub fn operation<'a>(
         }
         match operation {
             Command::Timeline => timeline(gw, actor, needed(&args, "session_id")?).await,
-            Command::Route => route(gw, &parent, args).await,
             Command::Run => run(gw, &parent, args).await,
             Command::Spawn => {
                 let mut args = args;
@@ -2984,72 +2865,6 @@ mod tests {
         let patch = &rows.last().unwrap()["patch"];
         assert_eq!(patch["status"], "completed");
         assert!(patch.get("turn_ids").is_none(), "{patch}");
-    }
-
-    #[test]
-    fn failed_child_alternatives_exclude_unavailable_and_disallowed_routes() {
-        use crate::{
-            Config, Ports,
-            ports::Readiness,
-            services::{ApiFuture, Routing, Services},
-            testing::{CountedIds, InlineSpawner, ManualClock, ready},
-        };
-        use std::rc::Rc;
-
-        struct Fleet;
-        impl Routing for Fleet {
-            fn snapshot(&self, probe: Probe) -> ApiFuture<'_, Value> {
-                assert_eq!(probe, Probe::None);
-                Box::pin(async {
-                    Ok(json!({"providers":[
-                        {"id":"limited","default_model":"a"},
-                        {"id":"disallowed","default_model":"b"},
-                        {"id":"standby","models":["c"]},
-                    ]}))
-                })
-            }
-            fn route_available(&self, provider: &str) -> bool {
-                provider != "limited"
-            }
-        }
-        impl crate::store::Store for Fleet {
-            fn session_get(
-                &self,
-                _: String,
-            ) -> crate::store::StoreFuture<'_, Option<crate::store::SessionFacts>> {
-                Box::pin(async { Ok(None) })
-            }
-            fn agent_answer(
-                &self,
-                _: String,
-                _: i64,
-            ) -> crate::store::StoreFuture<'_, Option<Value>> {
-                Box::pin(async { Ok(None) })
-            }
-        }
-        let gw = Gateway::with_services(
-            Config::default(),
-            Ports {
-                clock: Rc::new(ManualClock::default()),
-                random: Rc::new(CountedIds::default()),
-                spawner: Rc::new(InlineSpawner),
-            },
-            Readiness::Ready,
-            Services {
-                routing: Rc::new(Fleet),
-                store: Rc::new(Fleet),
-                ..Services::default()
-            },
-        );
-        let child = json!({
-            "session_id":"child","status":"failed",
-            "allowed_models":[{"provider":"limited","model":"a"},{"provider":"standby","model":"c"}],
-        });
-        let value = ready(record(&gw, &child)).unwrap();
-        assert_eq!(
-            value["alternatives"],
-            json!([{"provider":"standby","model":"c"}])
-        );
     }
 
     #[test]

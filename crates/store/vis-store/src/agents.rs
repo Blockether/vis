@@ -13,9 +13,6 @@ pub struct Agent {
     pub iteration_budget: i64,
     pub iterations_used: i64,
     pub inherited_turns: i64,
-    pub allowed_models: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub fallback_model: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub files: Option<Value>,
     pub spawn_key: String,
@@ -120,8 +117,6 @@ pub struct AgentCreate {
     pub budget: i64,
     pub inherited_turns: i64,
     pub files: Option<Value>,
-    pub allowed: Option<Value>,
-    pub fallback: Option<Value>,
     pub key: String,
     pub fingerprint: String,
     pub checkpoint: Value,

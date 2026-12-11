@@ -1,7 +1,7 @@
 import { useContext, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
-import { PlusIcon, StarIcon, TrashIcon } from '../../components/icons';
+import { MoveDownIcon, MoveUpIcon, PlusIcon, TrashIcon } from '../../components/icons';
 import type { ModelPref, SettingValue, Toggle } from '../../lib/types';
 import { ProviderRouterDialog } from '../RouterScreen';
 import { SettingMachine, SettingTag } from './SettingField';
@@ -24,9 +24,9 @@ export function modelsValue(value: SettingValue | undefined): Model[] {
 const same = (a: Model, b: ModelPref) => a.provider === b.provider && a.model === b.model;
 
 /**
- * A setting whose value is an ordered list of chat models; `[]` names none. The
- * first model is the default. The add mark opens the session model picker in
- * choose mode, so the choices are the same models.
+ * A setting whose value is a list of chat models in priority order; `[]` names
+ * none. The up and down marks move a model one place. The add mark opens the
+ * session model picker in choose mode, so the choices are the same models.
  */
 export function ModelsField({
   toggle,
@@ -45,6 +45,12 @@ export function ModelsField({
   const models = modelsValue(toggle.value);
   const isLocked = busy || disabled || !machine;
   const save = (next: Model[]) => onSave(next as unknown as SettingValue);
+  /** Swap the model at `index` with its neighbour at `index + step`. */
+  const move = (index: number, step: -1 | 1) => {
+    const next = [...models];
+    [next[index], next[index + step]] = [next[index + step], next[index]];
+    return save(next);
+  };
   return (
     <div className="min-w-0 px-3 py-2 sm:px-4">
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4">
@@ -74,20 +80,28 @@ export function ModelsField({
             return (
               <li key={name} className="flex min-w-0 items-center gap-2">
                 <Text as="span" variant="meta" className="min-w-0 flex-1 break-all">
-                  {name}{index === 0 && ' (default)'}
+                  {name}
                 </Text>
-                {index > 0 && (
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    aria-label={`Make ${name} the default`}
-                    title="Make default"
-                    disabled={isLocked}
-                    onClick={() => void save([entry, ...models.filter((_, at) => at !== index)])}
-                  >
-                    <StarIcon className="size-3.5" />
-                  </Button>
-                )}
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label={`Move ${name} up`}
+                  title="Move up"
+                  disabled={isLocked || index === 0}
+                  onClick={() => void move(index, -1)}
+                >
+                  <MoveUpIcon className="size-3.5" />
+                </Button>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label={`Move ${name} down`}
+                  title="Move down"
+                  disabled={isLocked || index === models.length - 1}
+                  onClick={() => void move(index, 1)}
+                >
+                  <MoveDownIcon className="size-3.5" />
+                </Button>
                 <Button
                   size="icon"
                   variant="remove"

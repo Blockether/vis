@@ -44,7 +44,6 @@ pub(super) const ROUTES: &[(Method, &str, Handler)] = &[
     (Method::Post, "/v1/sessions/:sid/agents/deny", subagents),
     (Method::Post, "/v1/sessions/:sid/agents/extend", subagents),
     (Method::Post, "/v1/sessions/:sid/agents/grant", subagents),
-    (Method::Post, "/v1/sessions/:sid/agents/route", subagents),
     (Method::Post, "/v1/sessions/:sid/agents/run", subagents),
 ];
 
@@ -197,7 +196,6 @@ fn subagents<'a>(
             "deny" => Command::Deny,
             "grant" => Command::Grant,
             "extend" => Command::Extend,
-            "route" => Command::Route,
             "run" => Command::Run,
             _ => Command::Spawn,
         };

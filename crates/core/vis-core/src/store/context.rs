@@ -10,8 +10,6 @@ pub struct Snapshot<'a> {
     pub root: Option<&'a str>,
     pub vcs_kind: Option<&'a str>,
     pub parent: Option<Parent<'a>>,
-    pub routing_locked: bool,
-    pub routed: Option<(&'a str, &'a str)>,
     pub scope: (i64, i64),
     pub goal: Option<&'a Value>,
     pub saved: Option<&'a Value>,
@@ -27,7 +25,6 @@ pub struct Parent<'a> {
 const SAVED_FIELDS: &[&str] = &[
     "session_access",
     "session_env",
-    "session_routing",
     "session_symbols",
     "session_council",
     "session_goal_objective",
@@ -45,8 +42,6 @@ pub fn snapshot(input: Snapshot<'_>) -> Value {
         root,
         vcs_kind,
         parent,
-        routing_locked,
-        routed,
         scope: (turn, iter),
         goal,
         saved,
@@ -73,7 +68,7 @@ pub fn snapshot(input: Snapshot<'_>) -> Value {
         fields.insert("session_vc".into(), json!({"kind":kind}));
     }
     let mut agent = json!({"session_id":sid,"leader_id":sid,"role":"leader",
-        "interactive":channel != "cli", "routing_locked":routing_locked});
+        "interactive":channel != "cli"});
     if let Some(parent) = parent {
         agent["leader_id"] = json!(parent.leader);
         agent["parent_id"] = json!(parent.id);
@@ -81,14 +76,6 @@ pub fn snapshot(input: Snapshot<'_>) -> Value {
         agent["role"] = json!("subagent");
     }
     fields.insert("session_agent".into(), agent);
-    if let Some((provider, model)) = routed {
-        let route = fields.entry("session_routing").or_insert_with(|| json!({}));
-        if !route.is_object() {
-            *route = json!({});
-        }
-        route["provider"] = json!(provider);
-        route["model"] = json!(model);
-    }
     fields.insert(
         "session_goal_status".into(),
         goal.and_then(|g| g.get("status"))
@@ -114,8 +101,6 @@ mod tests {
             root: Some("/demo"),
             vcs_kind: Some("git"),
             parent: None,
-            routing_locked: true,
-            routed: Some(("demo", "chat")),
             scope: (0, 3),
             goal: None,
             saved: Some(&saved),
@@ -128,10 +113,7 @@ mod tests {
             json!({"turn":1,"iter":3,"next_form":1})
         );
         assert_eq!(value["session_agent"]["interactive"], false);
-        assert_eq!(value["session_agent"]["routing_locked"], true);
-        assert_eq!(
-            value["session_routing"],
-            json!({"provider":"demo","model":"chat","temperature":0.5})
-        );
+        assert!(value["session_agent"].get("routing_locked").is_none());
+        assert!(value.get("session_routing").is_none());
     }
 }

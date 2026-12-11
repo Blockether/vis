@@ -1893,8 +1893,7 @@
             "role": "leader",
             "session_id": "ec50190a-1dfc-4bd3-a9a0-bcf71fafab1d",
             "leader_id": "ec50190a-1dfc-4bd3-a9a0-bcf71fafab1d",
-            "interactive": true,
-            "routing_locked": false
+            "interactive": true
           },
           "model": "",
           "project_name": null,
@@ -2213,8 +2212,7 @@
           "role": "leader",
           "session_id": "910a4112-6617-43c5-8489-7febed0e69d2",
           "leader_id": "910a4112-6617-43c5-8489-7febed0e69d2",
-          "interactive": true,
-          "routing_locked": false
+          "interactive": true
         },
         "model": "",
         "project_name": null,
@@ -2396,8 +2394,7 @@
         "role": "leader",
         "session_id": "ec50190a-1dfc-4bd3-a9a0-bcf71fafab1d",
         "leader_id": "ec50190a-1dfc-4bd3-a9a0-bcf71fafab1d",
-        "interactive": true,
-        "routing_locked": false
+        "interactive": true
       },
       "model": "",
       "project_name": "Probe2",

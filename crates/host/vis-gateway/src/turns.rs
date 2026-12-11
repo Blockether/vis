@@ -1246,7 +1246,41 @@ impl Turns for NativeTurns {
         })
     }
 }
+/// The provider, model and turn features of a council turn.
+type CouncilRoute = (
+    Option<String>,
+    Option<String>,
+    Option<serde_json::Map<String, Value>>,
+);
+
 impl NativeTurns {
+    /// The route of a council turn, or `None` for a child that has ended. The
+    /// gateway, not the model, picks the route of each subagent task: the first
+    /// usable model of `subagent_models`, with the list for the router.
+    async fn council_route(&self, facts: &SessionFacts) -> Result<Option<CouncilRoute>, ApiError> {
+        let sid = &facts.session.id;
+        let routes = match self.0.store.agent_get(sid.clone()).await? {
+            Some(row) if agents::terminal(&row["status"]) => return Ok(None),
+            Some(_) => match self.gateway() {
+                Some(gw) => agents::subagent_routes(&gw, sid).await?,
+                None => None,
+            },
+            None => None,
+        };
+        Ok(Some(match routes.as_deref() {
+            Some([first, ..]) => (
+                Some(first.provider.clone()),
+                Some(first.model.clone()),
+                json!({"subagent_models": routes}).as_object().cloned(),
+            ),
+            _ => (
+                facts.session.provider.clone(),
+                facts.session.model.clone(),
+                None,
+            ),
+        }))
+    }
+
     async fn admit_council(&self, facts: SessionFacts, entry: Value) -> Result<bool, ApiError> {
         let sid = &facts.session.id;
         let Some(entry_id) = entry["entry_id"].as_i64() else {
@@ -1269,11 +1303,9 @@ impl NativeTurns {
         if slot.queue.is_paused() {
             return Ok(false);
         }
-        if let Some(row) = self.0.store.agent_get(sid.clone()).await?
-            && agents::terminal(&row["status"])
-        {
+        let Some((provider, model, turn_features)) = self.council_route(&facts).await? else {
             return Ok(false);
-        }
+        };
         let turn_id = NativeRandom
             .uuid()
             .ok_or_else(|| ApiError::new(500, "internal-error", "Cannot generate a turn ID."))?;
@@ -1289,8 +1321,9 @@ impl NativeTurns {
                     input: Submission {
                         request: entry["content"].as_str().unwrap_or_default().into(),
                         idempotency_key: Some(format!("council:{entry_id}")),
-                        provider: facts.session.provider.clone(),
-                        model: facts.session.model.clone(),
+                        provider,
+                        model,
+                        turn_features,
                         ..Default::default()
                     },
                 },

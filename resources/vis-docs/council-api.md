@@ -141,7 +141,6 @@ are left to watch. A Task handle for the stopped child reports a cancelled state
 | `Council.extend` | Add iterations to a child's budget. |
 | `Council.deny` | Refuse more iterations. |
 | `Council.grant` | Grant file access. |
-| `Council.route` | Select a provider and model for a child. |
 
 ## Handle errors
 

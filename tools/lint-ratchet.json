@@ -534,7 +534,7 @@
     "clippy::cognitive_complexity": {
       "vis-cli": 1,
       "vis-config": 2,
-      "vis-core": 10,
+      "vis-core": 9,
       "vis-engine": 3,
       "vis-gateway": 16,
       "vis-guest": 1,
@@ -584,7 +584,7 @@
     "clippy::indexing_slicing": {
       "vis-cli": 3,
       "vis-codec": 19,
-      "vis-core": 34,
+      "vis-core": 33,
       "vis-events": 1,
       "vis-guest": 6,
       "vis-inference": 88,
@@ -734,7 +734,7 @@
     "clippy::too_many_lines": {
       "vis-cli": 3,
       "vis-config": 2,
-      "vis-core": 72,
+      "vis-core": 71,
       "vis-engine": 13,
       "vis-events": 1,
       "vis-gateway": 97,

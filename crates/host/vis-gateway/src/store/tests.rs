@@ -1453,8 +1453,6 @@ async fn cancel_child_case(by_id: bool) {
                 budget: 2,
                 inherited_turns: 0,
                 files: None,
-                allowed: None,
-                fallback: None,
                 key: child.into(),
                 fingerprint: "fixture".into(),
                 checkpoint: Value::Null,

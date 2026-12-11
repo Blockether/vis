@@ -1414,7 +1414,6 @@ impl LazyWorker {
                 "iteration_budget",
                 "iterations_used",
                 "status",
-                "allowed_models",
                 "files",
             ] {
                 if let Some(value) = child.get(key)

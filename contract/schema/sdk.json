@@ -358,29 +358,6 @@
         "host_mode": "background"
       },
       {
-        "id": "Council.route",
-        "kind": "method",
-        "scope": "session",
-        "params": [
-          "model",
-          "provider",
-          "session_id"
-        ],
-        "returns": "AgentsRoute",
-        "stream": false,
-        "route": "POST /v1/sessions/:sid/agents/route",
-        "path": {
-          "sid": "self.session_id"
-        },
-        "query": [],
-        "body": [
-          "model",
-          "provider",
-          "session_id"
-        ],
-        "host_mode": "callback"
-      },
-      {
         "id": "Council.run",
         "kind": "method",
         "scope": "session",
@@ -407,10 +384,7 @@
           "task",
           "title",
           "role",
-          "provider",
-          "model",
           "iteration_budget",
-          "allowed_models",
           "files",
           "key"
         ],
@@ -425,10 +399,7 @@
           "task",
           "title",
           "role",
-          "provider",
-          "model",
           "iteration_budget",
-          "allowed_models",
           "files",
           "key"
         ],

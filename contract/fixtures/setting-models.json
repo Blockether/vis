@@ -1,12 +1,12 @@
 {
-  "description": "A models setting row of the settings catalog, its writes and values that the gateway refuses. The value lists chat models in order, each a provider and one of its models from GET /v1/models. An empty array names no model: for subagent_models, a new subagent then uses the model of the agent that starts it, and a task can name every model.",
+  "description": "A models setting row of the settings catalog, its writes and values that the gateway refuses. The value lists chat models in order, each a provider and one of its models from GET /v1/models. An empty array names no model: for subagent_models, a subagent then uses the model of the agent that starts it.",
   "row": {
     "id": "subagent_models",
     "label": "Subagent models",
     "type": "object",
     "editor": "models",
     "parent": "subagents",
-    "description": "The models that subagents can use. The first is the default. The next ones take over when a model fails. Empty uses the model of the agent.",
+    "description": "Models for subagents, in priority order. Vis takes the first one with quota left and skips a model that hit its limit. Empty uses the model of the agent.",
     "scopes": [
       "global",
       "project"

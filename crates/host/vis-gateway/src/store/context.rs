@@ -42,7 +42,6 @@ fn utilization(db: &dyn db::Store, sid: &str, saved: Option<&Value>) -> db::Resu
 
 pub(super) struct Facts {
     page: db::SessionPageFacts,
-    served: Option<(String, String)>,
     scope: (i64, i64),
     saved: Option<Value>,
     measured: Option<Value>,
@@ -60,7 +59,6 @@ pub(super) fn read(db: &dyn db::Store, sid: &str) -> db::Result<Option<Facts>> {
         .map_or((1, 1), |tip| (tip.position.max(1), tip.iteration));
     Ok(Some(Facts {
         page,
-        served: last.and_then(|tip| tip.provider.zip(tip.model)),
         scope: (turn, iter),
         saved,
         measured,
@@ -71,7 +69,6 @@ impl Facts {
     pub(super) fn project(self, sid: &str) -> Value {
         let Self {
             page,
-            served,
             scope,
             saved,
             measured,
@@ -92,16 +89,6 @@ impl Facts {
                 id: &child.parent_id,
                 team: &child.team_id,
             }),
-            routing_locked: page.is_routing_locked,
-            routed: served
-                .as_ref()
-                .map(|(p, m)| (p.as_str(), m.as_str()))
-                .or_else(|| {
-                    page.session
-                        .provider
-                        .as_deref()
-                        .zip(page.session.model.as_deref())
-                }),
             scope,
             goal: page.session.goal.as_ref(),
             saved: saved.as_ref(),

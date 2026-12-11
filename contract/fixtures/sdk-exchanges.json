@@ -700,8 +700,7 @@
                 "role": "leader",
                 "session_id": "e90ac360-aa8d-4304-ae55-00585da64a9f",
                 "leader_id": "e90ac360-aa8d-4304-ae55-00585da64a9f",
-                "interactive": true,
-                "routing_locked": false
+                "interactive": true
               },
               "model": "",
               "project_name": "Sample project",

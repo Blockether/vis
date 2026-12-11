@@ -158,9 +158,9 @@ pub const AGENT_SOUL: &str = "INSERT INTO session_soul(id,channel,runtime_id,own
     SELECT ?2,s.channel,s.runtime_id,s.owner_id,?3,?3,s.project_id,s.group_id,
     coalesce((SELECT max(project_position)+1 FROM session_soul WHERE project_id=s.project_id),0),st.id,s.id,?4,?5,?6
     FROM session_soul s JOIN session_state st ON st.id=(SELECT id FROM session_state WHERE session_soul_id=s.id ORDER BY version DESC LIMIT 1) WHERE s.id=?1";
-pub const AGENT_ADD: &str = "INSERT INTO session_agent(session_id,parent_id,leader_id,team_id,task,role,title,status,depth,iteration_budget,inherited_turns,allowed_models,fallback_model,files,spawn_key,spawn_fingerprint,checkpoint,created_at,ordinal,after)
-    VALUES(?1,?2,?2,?3,?4,?5,?6,?7,1,?8,?9,?10,?11,?12,?13,?14,?15,?16,
-    coalesce((SELECT max(ordinal)+1 FROM session_agent WHERE parent_id=?2),1),?17)";
+pub const AGENT_ADD: &str = "INSERT INTO session_agent(session_id,parent_id,leader_id,team_id,task,role,title,status,depth,iteration_budget,inherited_turns,files,spawn_key,spawn_fingerprint,checkpoint,created_at,ordinal,after)
+    VALUES(?1,?2,?2,?3,?4,?5,?6,?7,1,?8,?9,?10,?11,?12,?13,?14,
+    coalesce((SELECT max(ordinal)+1 FROM session_agent WHERE parent_id=?2),1),?15)";
 pub const AGENT_TIMELINE: &str = "SELECT q.id AS turn_id,q.created_at,t.id AS state_id FROM session_soul s JOIN session_state st ON st.session_soul_id=s.id JOIN session_turn_soul q ON q.session_state_id=st.id JOIN session_turn_state t ON t.id=(SELECT id FROM session_turn_state WHERE session_turn_soul_id=q.id ORDER BY version DESC LIMIT 1) WHERE s.id=?1 AND q.created_at>=?2 ORDER BY q.position,q.created_at";
 pub const AGENT_TIMELINE_STEPS: &str = "SELECT i.created_at,i.finished_at,i.llm_assistant_prose AS note,i.council_publications FROM session_turn_iteration i WHERE i.session_turn_state_id=?1 ORDER BY i.position";
 pub const AGENT_ANSWER: &str = "SELECT t.content_json AS answer FROM session_state st JOIN session_turn_soul q ON q.session_state_id=st.id JOIN session_turn_state t ON t.session_turn_soul_id=q.id WHERE st.session_soul_id=?1 AND q.position>?2 ORDER BY st.version DESC,q.position DESC,t.version DESC LIMIT 1";

@@ -401,8 +401,6 @@ fn a_direct_child_retry_has_spawn_context_but_a_follow_up_has_child_history() {
                 budget: 4,
                 inherited_turns: 0,
                 files: None,
-                allowed: None,
-                fallback: None,
                 key: "checkpoint-test".into(),
                 fingerprint: "fixture".into(),
                 checkpoint,

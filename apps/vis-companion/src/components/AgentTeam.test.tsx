@@ -40,7 +40,7 @@ function waitActivity(operation: string, duration_ms?: number): NonNullable<impo
 }
 const child: Subagent = { session_id: 'child', parent_id: 'leader', leader_id: 'leader', team_id: 'turn-1',
   task: 'Verify the contract', status: 'running', iteration_budget: 4, iterations_used: 2,
-  provider: 'p', model: 'small', routing_locked: true, usage: { cost_usd: 0.0123 }, created_at: T0 };
+  provider: 'p', model: 'small', usage: { cost_usd: 0.0123 }, created_at: T0 };
 const props = { onOpen: vi.fn() };
 
 // The transcript folds a team to its line (user decision), so a test of its table opens it first.

@@ -4935,28 +4935,6 @@
           "request": "json",
           "response": "json",
           "extension": "callback",
-          "response_schema": "agents_route",
-          "request_schema": "agents.json#/$defs/route",
-          "tag": "mutation",
-          "summary": "Select a subagent model route",
-          "description": "Set the provider and model that the subagent uses from its next request.",
-          "section": "Subagents",
-          "statuses": {
-            "200": {
-              "description": "The selected route."
-            }
-          }
-        }
-      },
-      "path": "/v1/sessions/:sid/agents/route"
-    },
-    {
-      "audience": "sdk",
-      "operations": {
-        "post": {
-          "request": "json",
-          "response": "json",
-          "extension": "callback",
           "response_schema": "subagent_tasks",
           "request_schema": "agents.json#/$defs/run",
           "tag": "mutation",
@@ -11683,26 +11661,6 @@
             }
           ]
         },
-        "fallback_model": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/fallback_model"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "routing_locked": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/routing_locked"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "pending_input": {
           "anyOf": [
             {
@@ -17753,32 +17711,6 @@
         "$ref": "council.json#/$defs/member"
       }
     },
-    "agents_route": {
-      "type": "object",
-      "description": "The model that a subagent uses from its next request.",
-      "properties": {
-        "provider": {
-          "type": "string"
-        },
-        "model": {
-          "type": "string"
-        },
-        "session_id": {
-          "type": "string"
-        },
-        "effective": {
-          "type": "string",
-          "const": "next_request"
-        }
-      },
-      "required": [
-        "provider",
-        "model",
-        "session_id",
-        "effective"
-      ],
-      "additionalProperties": false
-    },
     "app_list": {
       "type": "object",
       "properties": {
@@ -21360,9 +21292,6 @@
         "interactive": {
           "type": "boolean"
         },
-        "routing_locked": {
-          "type": "boolean"
-        },
         "parent_id": {
           "type": "string",
           "minLength": 1
@@ -21392,19 +21321,6 @@
         "status": {
           "$ref": "agents.json#/$defs/agent/properties/status"
         },
-        "allowed_models": {
-          "anyOf": [
-            {
-              "type": "null"
-            },
-            {
-              "type": "array",
-              "items": {
-                "$ref": "agents.json#/$defs/model_pair"
-              }
-            }
-          ]
-        },
         "files": {
           "type": "object",
           "additionalProperties": {
@@ -21423,8 +21339,7 @@
         "role",
         "session_id",
         "leader_id",
-        "interactive",
-        "routing_locked"
+        "interactive"
       ]
     },
     "queue_paused_marker": {

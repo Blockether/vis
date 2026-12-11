@@ -7,9 +7,7 @@ use vis_core::services::ShellUpdate;
 
 pub type Fields = Map<String, Value>;
 
-const STATIC: &[&str] = &[
-    "root", "vc", "access", "env", "routing", "symbols", "council", "agent",
-];
+const STATIC: &[&str] = &["root", "vc", "access", "env", "symbols", "council", "agent"];
 const RESERVED: &[&str] = &[
     "id",
     "turn",
@@ -18,7 +16,6 @@ const RESERVED: &[&str] = &[
     "vc",
     "access",
     "env",
-    "routing",
     "symbols",
     "council",
     "agent",
@@ -60,7 +57,6 @@ pub fn session_view(view: &Fields) -> Fields {
         "council",
         "agent",
         "env",
-        "routing",
         "symbols",
     ] {
         let value = rename(key).filter(|v| !v.is_null());
@@ -81,7 +77,7 @@ pub fn session_view(view: &Fields) -> Fields {
                         continue;
                     }
                 }
-                "routing" | "symbols" if m.is_empty() => continue,
+                "symbols" if m.is_empty() => continue,
                 _ => {}
             }
         }
