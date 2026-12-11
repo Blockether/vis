@@ -5,6 +5,37 @@ writes each section from the `Changelog:` and `Breaking:` commit trailers.
 
 ## [Unreleased]
 
+## [v1.4.0] - 2026-12-11
+
+### Breaking changes
+
+- Extensions: Manifests ask for access in one `permissions` object (`files`, `env`, `executables`). The old `grants`, `env`, `executables` and `unjailed` keys are refused. Update extensions and reinstall them to review the new access. <!-- e3905f6d3 -->
+- Council: Replace `council.run([{"task": ..., "child": id}])` with `council.publish(task, ping=[id])`. <!-- a1dec7a8e -->
+
+### Added
+
+- Extensions: Host programs of extensions run inside the Vis jail by default, with a private home and only the files, environment, network and display their manifest declares. Programs they leave running stop with the session and the gateway. <!-- e3905f6d3 a8aa80502 baa50d75d 89a79dd1d -->
+- Council: A leader continues a finished or failed child, with its context, by pinging it with `council.publish`. The ping returns a Task handle that a block can await, like `council.run`. <!-- a1dec7a8e 7a71119e2 -->
+- Install: Windows on Arm gets native Vis, vis-agent and Companion builds. <!-- 1cfa89eba -->
+
+### Fixed
+
+- Extensions: Native extensions such as vis-spel install from their Extension Center ID, also over an install from another source, and their tools work in `vis-agent mcp serve`. <!-- 7955fb131 0daaa337f 3c39893b8 -->
+- Extensions: Extensions install and load when `VIS_HOME` or `VIS_EXTENSIONS_DIR` is under a symbolic link, such as `/tmp` on macOS. <!-- a13699159 -->
+- Windows: Python no longer fails as unavailable when its first start, or the first session after install, is slow. <!-- 36ec3764f 3ac48faf1 -->
+- Companion: Fast scrolls and jumps no longer briefly show empty transcript chunks. <!-- 358767fde -->
+- CLI: `vis-agent --help` is shorter and lists every command, also install, update and tui. <!-- 7d0f4f8f6 23ac8c53d -->
+
+### Performance
+
+- Council: Awaiting a subagent Task returns as soon as the child ends. <!-- 66873224d -->
+- Companion: Long sessions use less memory, and transcript text that shows again renders faster. <!-- 916471376 48558984a eaf415947 7cf2ac9e8 -->
+
+### Runtimes
+
+- vis-python-runtime: [c5cc29f77 -> b51f90b26](https://github.com/Blockether/vis-python-runtime/compare/c5cc29f77aa40b45003cee868a6731738978dd42...b51f90b26faf42b90e7ef5b287200bfd6269b540)
+- vis-runtime-babashka: [826c1adf0 -> 2687b51e8](https://github.com/Blockether/vis-runtime-babashka/compare/826c1adf04ea9e1c5456fa005651693d74c92017...2687b51e8729f0938cda58d64e7b0f7027938c72)
+
 ## [v1.3.0] - 2026-12-11
 
 ### Breaking changes
