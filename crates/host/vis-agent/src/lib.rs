@@ -210,11 +210,7 @@ fn launch_engine(ctx: &ui::Ctx, args: Vec<String>, engine: Engine) -> io::Result
     {
         return result.map(|()| ExitCode::SUCCESS);
     }
-    let help = matches!(args.as_slice(), [one] if matches!(one.as_str(), "help" | "--help" | "-h"));
     engine(args)?;
-    if help {
-        ctx.print(cli::HELP_SECTION);
-    }
     Ok(ExitCode::SUCCESS)
 }
 

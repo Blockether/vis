@@ -1,12 +1,12 @@
 {
   "vis-agent": {
     "files": 27,
-    "loc": 7655,
-    "branches": 1710
+    "loc": 7642,
+    "branches": 1709
   },
   "vis-cli": {
     "files": 4,
-    "loc": 3921,
+    "loc": 3925,
     "branches": 286
   },
   "vis-codec": {

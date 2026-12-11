@@ -74,17 +74,6 @@ Usage: vis-agent uninstall [--yes] [--keep-data] [--dry-run]
   --dry-run    show what the command removes, and change nothing.
 ";
 
-/// The section that `vis-agent help` adds after the engine help.
-pub(crate) const HELP_SECTION: &str = "
-INSTALLATION
-  install          Install the vis-agent command and a release (install --help)
-  update           Install a build: the newest of the track, a track, or a version (update --list)
-  rollback         Select the preceding build again
-  uninstall        Remove Vis from this computer
-  tui              Open the terminal client with a local gateway
-  desktop          Open the Companion desktop app (desktop --help)
-";
-
 use vis_gateway::vis_cli::completion::Extra;
 
 /// The commands of this binary for shell completion. The engine adds its own tree.

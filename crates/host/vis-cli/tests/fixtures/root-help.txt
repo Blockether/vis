@@ -43,6 +43,9 @@ WEB APP
   vis-agent web                  Open the web app, starting the local gateway when needed.
   vis-agent web --port PORT      Use the gateway on PORT, or start it there (also --host).
 
+TERMINAL CLIENT
+  vis-agent tui                  Open the terminal client, starting the local gateway when needed.
+
 DESKTOP APP
   vis-agent desktop              Open the selected track, starting the local gateway when needed.
   vis-agent desktop --no-gateway Open the app without the local gateway (also --gateway).
@@ -54,6 +57,7 @@ UPDATES
   vis-agent update <identifier>  Install a track (release, beta, dev) or a version, and follow it.
   vis-agent update --list        Show the installed build and every version you can select.
   vis-agent update dev --only X  Build only the gateway or only the tui on the dev track.
+  vis-agent rollback             Select the preceding build again.
   vis-agent uninstall            Remove Vis, its data and the desktop app (--keep-data keeps data).
 
 CONFIGURATION
