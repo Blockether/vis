@@ -1358,3 +1358,67 @@ fn a_secret_stored_later_is_masked_in_the_history_sent_to_the_model() {
         h.stop().await;
     });
 }
+
+/// A stored value under 8 bytes reaches neither the model nor the stored turn.
+#[test]
+fn a_short_stored_value_is_a_marker_for_the_model_and_the_store() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        script.reply("one");
+        script.reply("two");
+        let h = Harness::start(
+            &home,
+            "secrets-short",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            "{}",
+        )
+        .await;
+        let sid = h.session(None).await;
+        let value = "hunter2";
+        let (code, body) = h
+            .call(
+                "PUT",
+                &format!("/v1/sessions/{sid}/secrets/DB_PASSWORD"),
+                json!({ "value": value }),
+            )
+            .await;
+        assert_eq!(code, 200, "{body}");
+        let first = h
+            .submit(
+                &sid,
+                json!({ "request": format!("the db password is {value}") }),
+            )
+            .await;
+        let tid = first["turn_id"].as_str().expect("a turn id").to_owned();
+        h.until(async || status(&h, &sid, &tid).await == "completed")
+            .await;
+        let second = h.submit(&sid, json!({ "request": "and again" })).await;
+        let next = second["turn_id"].as_str().expect("a turn id").to_owned();
+        h.until(async || status(&h, &sid, &next).await == "completed")
+            .await;
+        let sent = {
+            let calls = script.calls.borrow();
+            format!("{:?}", calls.last().expect("a provider call").request)
+        };
+        let (_, stored) = h
+            .call(
+                "GET",
+                &format!("/v1/sessions/{sid}/turns/{tid}"),
+                Value::Null,
+            )
+            .await;
+        h.stop().await;
+        assert!(
+            !format!("{stored:?}").contains(value),
+            "a stored value of 7 bytes reached the stored turn: {stored}"
+        );
+        assert!(
+            !sent.contains(value),
+            "a stored value of 7 bytes reached the model: {sent}"
+        );
+    });
+}

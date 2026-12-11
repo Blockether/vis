@@ -37,10 +37,15 @@ impl Provider for Guarded {
         &self,
         mut call: CallRequest,
     ) -> LocalFuture<'_, Result<std::pin::Pin<Box<dyn ProviderStream>>, StreamFailure>> {
-        if let Some(gw) = self.gateway.upgrade().filter(|gw| gw.secrets_redact()) {
-            guard_call(&gw, &self.sid, &mut call);
-        }
-        self.inner.request(call)
+        Box::pin(async move {
+            if let Some(gw) = self.gateway.upgrade().filter(|gw| gw.secrets_redact()) {
+                // After a restart the vault of the session is empty until it loads. A
+                // store that fails leaves the rules and what this gateway holds.
+                let _ = gw.secrets_load(&self.sid).await;
+                guard_call(&gw, &self.sid, &mut call);
+            }
+            self.inner.request(call).await
+        })
     }
 }
 

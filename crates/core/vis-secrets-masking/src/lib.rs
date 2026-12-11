@@ -144,6 +144,9 @@ pub struct Vault {
     repeats: HashMap<[u8; MIN_REPEAT], Vec<String>>,
     /// Next number to try for a name base such as `github_pat`.
     counters: HashMap<String, u32>,
+    /// Lengths of the values and forms shorter than [`MIN_REPEAT`], with their counts.
+    /// Such a value is masked where it stands as a whole word.
+    shorts: std::collections::BTreeMap<usize, usize>,
     /// Secrets that masking found since the last [`Vault::take_found`].
     found: Vec<Found>,
 }
@@ -185,8 +188,8 @@ impl Vault {
     }
 
     /// Keep `value` as the secret `name`, replacing what that name held. A value that
-    /// another name held moves to `name`. Values shorter than [`MIN_REPEAT`] are masked
-    /// only where a rule finds them.
+    /// another name held moves to `name`. A value shorter than [`MIN_REPEAT`] is masked
+    /// where it stands as a whole word, so `pin` does not hide `spinner`.
     pub fn insert(&mut self, name: &str, value: &str) -> Result<(), InsertError> {
         if !is_name(name) {
             return Err(InsertError::Name);
@@ -209,8 +212,20 @@ impl Vault {
         for form in forms(&value) {
             if self.names.get(&form).is_some_and(|n| n == name) {
                 self.names.remove(&form);
-                if let Some(list) = head(form.as_bytes()).and_then(|k| self.repeats.get_mut(&k)) {
-                    list.retain(|v| *v != form);
+                match head(form.as_bytes()) {
+                    Some(k) => {
+                        if let Some(list) = self.repeats.get_mut(&k) {
+                            list.retain(|v| *v != form);
+                        }
+                    }
+                    None => {
+                        if let Some(count) = self.shorts.get_mut(&form.len()) {
+                            *count = count.saturating_sub(1);
+                            if *count == 0 {
+                                self.shorts.remove(&form.len());
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -268,7 +283,10 @@ impl Vault {
             while findings.get(next).is_some_and(|f| f.start < i) {
                 next = next.saturating_add(1);
             }
-            if let Some(value) = self.repeat_at(bytes, i, bytes.len()) {
+            if let Some(value) = self
+                .repeat_at(bytes, i, bytes.len())
+                .or_else(|| self.short_at(text, i))
+            {
                 let marker = self.marker_of(value);
                 out.push_str(part(text, copied, i));
                 out.push_str(&marker);
@@ -367,6 +385,9 @@ impl Vault {
                 let list = self.repeats.entry(k).or_default();
                 let at = list.partition_point(|v| v.len() >= form.len());
                 list.insert(at, form.clone());
+            } else {
+                let count = self.shorts.entry(form.len()).or_default();
+                *count = count.saturating_add(1);
             }
             self.names.insert(form, name.clone());
         }
@@ -381,6 +402,28 @@ impl Vault {
     }
 
     /// The longest remembered value or form that starts at `i` and ends by `limit`.
+    /// The longest remembered value or form under [`MIN_REPEAT`] bytes that stands as a
+    /// whole word at `i`: no letter, digit or `_` touches it on either side.
+    fn short_at(&self, text: &str, i: usize) -> Option<&str> {
+        let bytes = text.as_bytes();
+        let word = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_';
+        if self.shorts.is_empty()
+            || i.checked_sub(1)
+                .and_then(|p| bytes.get(p))
+                .is_some_and(word)
+        {
+            return None;
+        }
+        self.shorts.keys().rev().find_map(|&len| {
+            let end = i.checked_add(len)?;
+            if bytes.get(end).is_some_and(word) {
+                return None;
+            }
+            let (key, _) = self.names.get_key_value(text.get(i..end)?)?;
+            Some(key.as_str())
+        })
+    }
+
     fn repeat_at(&self, bytes: &[u8], i: usize, limit: usize) -> Option<&str> {
         if self.repeats.is_empty() || i.saturating_add(MIN_REPEAT) > limit {
             return None;

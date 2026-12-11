@@ -147,3 +147,18 @@ fn found_names_each_new_secret_once() {
     vault.mask(&format!("again {token}"));
     assert!(vault.take_found().is_empty());
 }
+
+#[test]
+fn short_values_are_masked_as_whole_words() {
+    let mut vault = Vault::new();
+    vault.insert("DB_PASSWORD", "hunter2").unwrap();
+    vault.insert("PIN", "4711").unwrap();
+    assert_eq!(
+        vault.mask("the db password is hunter2, pin 4711."),
+        "the db password is [secret:DB_PASSWORD], pin [secret:PIN]."
+    );
+    assert_eq!(vault.mask("hunter22 x4711 4711_"), "hunter22 x4711 4711_");
+    assert_eq!(vault.mask("\"hunter2\""), "\"[secret:DB_PASSWORD]\"");
+    vault.remove("PIN");
+    assert_eq!(vault.mask("pin 4711"), "pin 4711");
+}

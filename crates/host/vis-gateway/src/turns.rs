@@ -2214,11 +2214,15 @@ impl driver::Policy for TurnPolicy {
             return Box::pin(std::future::ready(text.to_owned()));
         };
         Box::pin(async move {
-            // A store that cannot mask must not hide the work of the tool.
-            gateway
-                .secrets_mask(session, text, Origin::Tool)
-                .await
-                .unwrap_or_else(|_| text.to_owned())
+            // A store that fails must neither hide the work of the tool nor let a
+            // value through: mask with what this gateway holds and its rules.
+            match gateway.secrets_mask(session, text, Origin::Tool).await {
+                Ok(masked) => masked,
+                Err(_) => {
+                    let now = i64::try_from(gateway.ports().clock.wall_ms()).unwrap_or(i64::MAX);
+                    gateway.secrets().borrow_mut().mask(session, text, now).text
+                }
+            }
         })
     }
 
