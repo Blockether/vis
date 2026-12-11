@@ -194,7 +194,7 @@ export async function checkFirstHistoryPress(page, id, forkPosts, { touch = fals
   assert.ok(events.some((event) => event.type === 'pointerdown' && event.trusted && event.pointer === (touch ? 'touch' : 'mouse') &&
     event.target === 'Fork from this turn'),
     `First press did not begin on the visible Fork button: ${JSON.stringify(events)}`);
-  return { fork_posts: forkPosts() - before, pointer: touch ? 'touch' : 'mouse' };
+  return { fork_posts: forkPosts() - before };
 }
 
 // Read the actual browser markup, not React's input props. React stores its
