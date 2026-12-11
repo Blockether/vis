@@ -626,12 +626,22 @@ async function measure(browser, gateway, origin, files, { startupOnly, historyId
           transferMode: 'ReportEvents', traceConfig: { includedCategories: categories },
         });
       }
+      if (PROFILE) {
+        await cdp.send('Profiler.enable');
+        await cdp.send('Profiler.setSamplingInterval', { interval: 200 });
+        await cdp.send('Profiler.start');
+      }
       const before = await metrics(cdp);
       let after;
       const scroll_frames = await probeFastScroll(page, cdp, transcript, VIEWPORT, {
         reportOnly: scrollReport,
         onCaptured: async () => {
           after = await metrics(cdp);
+          if (PROFILE) {
+            const { profile } = await cdp.send('Profiler.stop');
+            await writeFile(PROFILE, JSON.stringify(profile));
+            printHotspots(profile);
+          }
           if (!scrollReport) return;
           const done = new Promise((resolve) => cdp.once('Tracing.tracingComplete', resolve));
           await cdp.send('Tracing.end');
@@ -870,7 +880,7 @@ async function main() {
   assert(!checkFirstPress || !(checkHistoryParity || snapshotPrefix || historyIdleMs || PROFILE || TRACE),
     '--check-first-press runs on its own');
   assert(Number.isSafeInteger(historyIdleMs) && historyIdleMs >= 0, '--history-idle-ms must be a nonnegative integer');
-  assert(!(scrollProbe && (startupOnly || checkDOM || checkFirstPress || checkHistoryParity || snapshotPrefix || PROFILE || historyIdleMs || (TRACE && (!scrollReport || runs !== 1)))), '--scroll-report --runs 1 is required to trace a scroll');
+  assert(!(scrollProbe && (startupOnly || checkDOM || checkFirstPress || checkHistoryParity || snapshotPrefix || historyIdleMs || ((TRACE || PROFILE) && runs !== 1) || (TRACE && !scrollReport))), '--scroll-report --runs 1 is required to trace a scroll; --profile needs --runs 1');
   assert(!startupOnly || !(checkHistoryParity || checkFirstPress || historyIdleMs || PROFILE || TRACE), '--startup-only does not run the history or stream');
   assert(snapshotPrefix === undefined || (snapshotPrefix && runs === 1 && !startupOnly && !checkHistoryParity && !historyIdleMs && !PROFILE && !TRACE),
     '--heap-snapshot needs a path prefix and --runs 1, without other diagnostics');
