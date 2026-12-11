@@ -72,7 +72,7 @@ jobs:
         if: runner.environment != 'self-hosted'
         with:
           key: release-${{ matrix.target }}
-      # The client in each archive shows the release version, as the client of the tui job.
+      # The client in each archive shows the release version.
       - name: Build the terminal client
         shell: bash
         env:
@@ -111,71 +111,13 @@ jobs:
           path: target/release-artifacts/${{ matrix.target }}/
           if-no-files-found: error
 
-  tui:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {target: aarch64-apple-darwin, runner: [self-hosted, macOS, ARM64, vis-macos-arm64]}
-          - {target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm}
-          - {target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04}
-          - {target: x86_64-pc-windows-msvc, runner: windows-2025}
-    name: Terminal client ${{ matrix.target }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v6
-      - name: Give the job its own home on the local Mac
-        if: runner.environment == 'self-hosted'
-        run: |
-          home="$RUNNER_TEMP/vis-ci-home"
-          rm -rf "$home" && mkdir -p "$home"
-          {
-            echo "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}"
-            echo "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}"
-            echo "HOME=$home"
-          } >> "$GITHUB_ENV"
-          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
-      - name: Install the audio headers
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev
-      # On the local Mac, CARGO_HOME is the shared home of the user. Its registry
-      # is already on disk, and a saved copy is many GB.
-      - uses: Swatinem/rust-cache@v2
-        if: runner.environment != 'self-hosted'
-        with:
-          key: release-tui-${{ matrix.target }}
-      - name: Build and pack vis-tui
-        shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
-          VERSION: ${{ inputs.version }}
-        run: |
-          version="$VERSION"
-          if [ -z "$version" ] && [ "$GITHUB_REF_TYPE" = tag ]; then version="${GITHUB_REF_NAME#v}"; fi
-          if [ -z "$version" ]; then version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1); fi
-          export VIS_TUI_RELEASE="$version"
-          cargo build --locked -j2 --release --target "$TARGET" -p vis-tui
-          out="target/release-artifacts/$TARGET"
-          mkdir -p "$out"
-          if [ "$RUNNER_OS" = Windows ]; then
-            7z a "$out/vis-tui-$version-$TARGET.zip" "./target/$TARGET/release/vis-tui.exe" LICENSE
-          else
-            tar -czf "$out/vis-tui-$version-$TARGET.tar.gz" -C "target/$TARGET/release" vis-tui -C "$PWD" LICENSE
-          fi
-          ls -l "$out"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-tui-${{ matrix.target }}
-          path: target/release-artifacts/${{ matrix.target }}/
-          if-no-files-found: error
   # Install the archives as a local release folder, as a user would: install.sh
   # or install.ps1, then an update, the terminal client and uninstall.
-  # Each leg waits for all builds, but it needs only the bundle and the terminal
-  # client of its own target. So a failed target does not stop the proof of the
-  # other targets. The `ready` job still needs every build and every leg.
+  # Each leg waits for all builds, but it needs only the bundle of its own
+  # target. So a failed target does not stop the proof of the other targets.
+  # The `ready` job still needs every build and every leg.
   install:
-    needs: [build, tui]
+    needs: [build]
     if: ${{ !cancelled() }}
     permissions:
       contents: read
@@ -202,7 +144,7 @@ jobs:
         with:
           script: |
             const target = process.env.TARGET;
-            const want = [`Bundle ${target}`, `Terminal client ${target}`];
+            const want = [`Bundle ${target}`];
             const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
               ...context.repo, run_id: context.runId, filter: 'latest', per_page: 100
             });
@@ -229,10 +171,6 @@ jobs:
         with:
           name: release-${{ matrix.target }}
           path: artifacts/release-${{ matrix.target }}
-      - uses: actions/download-artifact@v4
-        with:
-          name: release-tui-${{ matrix.target }}
-          path: artifacts/release-tui-${{ matrix.target }}
       - name: Make a local release folder
         shell: bash
         env:
@@ -329,7 +267,7 @@ jobs:
       id-token: write
 
   ready:
-    needs: [build, tui, install, companion]
+    needs: [build, install, companion]
     runs-on: ubuntu-24.04
     steps:
       - run: echo "All release archives passed."
