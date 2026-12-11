@@ -5913,20 +5913,28 @@ function UserMessageParts({
   'use no memo'; // Plain requests need no cache of the intermediate render data.
 
   const openPath = useOpenPath();
-  // Match authored image markers to the stored pictures in order.
-  const markers = pictures.length ? parts.filter((part) => part.type === 'image') : null;
-  const imageCount = markers?.length ?? 0;
-  const attachmentByPart = markers?.length
-    ? new Map(markers.map((part, ordinal) => [part.key, pictures[ordinal]]))
-    : null;
+  // A composer marker such as `[IMAGE #1]` becomes the chip of the picture it names, in place.
+  const marked = pictures.length ? markedPictures(parts, pictures) : null;
+  const shown = marked?.parts ?? parts;
+  const unclaimed = marked ? pictures.filter((picture) => !marked.claimed.has(picture)) : pictures;
+  // Match the other authored image markers to the remaining stored pictures in order.
+  const markers = unclaimed.length
+    ? shown.filter((part) => part.type === 'image' && !marked?.byKey.has(part.key))
+    : [];
+  const attachmentByPart = new Map(marked?.byKey);
+  markers.forEach((part, ordinal) => {
+    if (unclaimed[ordinal]) attachmentByPart.set(part.key, unclaimed[ordinal]);
+  });
+  const imageCount = markers.length + (marked?.claimed.size ?? 0);
   // A picture with no `[Image #N]` in the text still becomes a chip, after the words.
-  const extra = pictures.length > imageCount ? unmarkedPictures(pictures.slice(imageCount)) : NO_UNMARKED_PICTURES;
-  const separateChips = extra.length > 0 && parts.some((part) => part.type !== 'text' || part.text.trim());
+  const rest = unclaimed.slice(markers.length);
+  const extra = rest.length ? unmarkedPictures(rest) : NO_UNMARKED_PICTURES;
+  const separateChips = extra.length > 0 && shown.some((part) => part.type !== 'text' || part.text.trim());
   // Image and paste chips stay in their authored position within the text.
-  const hasInlineChip = parts.some((part) => part.type !== 'text');
+  const hasInlineChip = shown.some((part) => part.type !== 'text');
   return (
     <div className="contents" onCopy={copyWithPastes}>
-      {parts.map((part) =>
+      {shown.map((part) =>
         part.type === 'text' ? (
           hasInlineChip || !part.text ? (
             <span key={part.key}>{linkedText(part.text, openPath)}</span>
@@ -5937,7 +5945,7 @@ function UserMessageParts({
           <StoredImageChip
             key={part.key}
             summary={part.summary}
-            attachment={attachmentByPart?.get(part.key)}
+            attachment={attachmentByPart.get(part.key)}
             stored={stored}
             sid={sid}
             turnId={turnId}
@@ -5960,6 +5968,45 @@ function UserMessageParts({
       ))}
     </div>
   );
+}
+
+/** A composer image marker, as the composer writes it: `[IMAGE #1]`. */
+const COMPOSER_IMAGE = /\[IMAGE #(\d+)\]/g;
+
+/**
+ * The composer markers of a user message that name a sent picture, cut out of its text as
+ * image parts. A picture stored without its marker takes the next marker in order.
+ */
+function markedPictures(parts: UserMessagePart[], pictures: TranscriptAttachment[]) {
+  const byReference = new Map(pictures.flatMap((picture) => (picture.reference ? [[picture.reference, picture] as const] : [])));
+  const loose = pictures.filter((picture) => !picture.reference);
+  const byMarker = new Map<string, TranscriptAttachment>();
+  const byKey = new Map<string, TranscriptAttachment>();
+  const claimed = new Set<TranscriptAttachment>();
+  const out = parts.flatMap((part): UserMessagePart[] => {
+    if (part.type !== 'text') return [part];
+    const split: UserMessagePart[] = [];
+    let offset = 0;
+    let index = 0;
+    for (const match of part.text.matchAll(COMPOSER_IMAGE)) {
+      const picture = byReference.get(match[0]) ?? byMarker.get(match[0]) ?? loose.shift();
+      if (!picture) continue;
+      byMarker.set(match[0], picture);
+      const start = match.index ?? 0;
+      if (start > offset)
+        split.push({ type: 'text', text: part.text.slice(offset, start), key: `${part.key}-m${index++}` });
+      const key = `${part.key}-m${index++}`;
+      split.push({ type: 'image', summary: `Image #${match[1]}: ${picture.filename || 'image'}`, key });
+      byKey.set(key, picture);
+      claimed.add(picture);
+      offset = start + match[0].length;
+    }
+    if (!split.length) return [part];
+    if (offset < part.text.length)
+      split.push({ type: 'text', text: part.text.slice(offset), key: `${part.key}-m${index}` });
+    return split;
+  });
+  return byKey.size ? { parts: out, byKey, claimed } : null;
 }
 
 /** Legacy pictures can lack IDs. Count copies of each descriptor, not positions in the list. */
