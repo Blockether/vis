@@ -190,14 +190,15 @@ fn scan(root: &Path, target: Option<&str>) -> io::Result<Counts> {
     for lint in LINTS {
         flags.extend(["-W", lint]);
     }
+    let dir = std::env::var("CARGO_TARGET_DIR").unwrap_or_else(|_| "target".into());
     let mut seen = BTreeSet::new();
     let mut counts = Counts::new();
     for run in RUNS {
-        // A separate target directory keeps the cache of the -D warnings Clippy run.
+        // A separate dir under the build dir keeps the cache of the -D warnings Clippy run.
         let mut child = Command::new(env!("CARGO"))
             .args(["clippy", "--locked", "--quiet", "--message-format=json"])
             .arg(format!("-j{jobs}"))
-            .args(["--target-dir", "target/lint-ratchet"])
+            .arg(format!("--target-dir={dir}/lint-ratchet"))
             .args(
                 target
                     .map(|target| ["--target", target])
