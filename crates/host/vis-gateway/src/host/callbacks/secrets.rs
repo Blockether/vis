@@ -212,3 +212,87 @@ pub(in crate::host) async fn restore_value(
         _ => Ok(()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use serde_json::json;
+    use vis_core::{
+        Config, Gateway, Ports,
+        ports::Readiness,
+        secrets::{SecretRow, Source},
+        testing::{CountedIds, InlineSpawner, ManualClock, ready},
+    };
+
+    use super::{restore, restore_value};
+
+    const SID: &str = "s";
+
+    fn gateway() -> Gateway {
+        let gw = Gateway::new(
+            Config::default(),
+            Ports {
+                clock: Rc::new(ManualClock::default()),
+                random: Rc::new(CountedIds::default()),
+                spawner: Rc::new(InlineSpawner),
+            },
+            Readiness::Ready,
+        );
+        let row = |name: &str, value: &str, hosts: Option<Vec<String>>| SecretRow {
+            session: Some(SID.into()),
+            name: name.into(),
+            kind: "password".into(),
+            source: Source::User,
+            value: value.into(),
+            hosts,
+            created_at: 0,
+        };
+        gw.secrets().borrow_mut().load(
+            SID,
+            vec![
+                row("PW", "long-password-1", None),
+                row(
+                    "GH",
+                    "ghp-long-value-1",
+                    Some(vec!["api.github.com".into()]),
+                ),
+            ],
+        );
+        gw
+    }
+
+    #[test]
+    fn a_block_gets_the_value_back() {
+        let gw = gateway();
+        let code = "bash('psql -p [secret:PW]')";
+        let back = ready(restore(&gw, SID, code, "block", None)).unwrap();
+        assert_eq!(back, "bash('psql -p long-password-1')");
+    }
+
+    #[test]
+    fn a_secret_with_hosts_reaches_only_its_hosts() {
+        let gw = gateway();
+        // A block can reach any host: the marker stays.
+        let code = "token = '[secret:GH]'";
+        assert_eq!(ready(restore(&gw, SID, code, "block", None)).unwrap(), code);
+        let good = ["api.github.com".to_owned()];
+        let mut args = json!({"auth": ["[secret:GH]"]});
+        ready(restore_value(&gw, SID, &mut args, "mcp:gh", Some(&good))).unwrap();
+        assert_eq!(args, json!({"auth": ["ghp-long-value-1"]}));
+        let bad = ["evil.example".to_owned()];
+        let mut args = json!({"auth": "[secret:GH]"});
+        let error = ready(restore_value(&gw, SID, &mut args, "mcp:x", Some(&bad))).unwrap_err();
+        assert!(
+            error.contains("evil.example") && !error.contains("ghp-long"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn an_unknown_name_is_refused() {
+        let gw = gateway();
+        let error = ready(restore(&gw, SID, "[secret:NOPE]", "block", None)).unwrap_err();
+        assert!(error.contains("NOPE"), "{error}");
+    }
+}
