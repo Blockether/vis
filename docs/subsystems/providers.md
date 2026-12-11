@@ -8,7 +8,7 @@ Use `vis-providers` with host ports. Treat Codex source as protocol evidence and
 
 `vis_model::native` uses HTTP/1.1 on rustls with ring. Hyper is test-only. It streams bytes without automatic redirects or decompression. It retries a bodyless `GET` once if a reused socket closes before the response. `src/native/h2.rs` provides HTTP/2 for APNs only.
 
-Stock model transports use HTTP/SSE. For Codex WebSocket, enable `vis-model/native-websocket` or use `vis-model/websocket` with a custom `ModelDriver::with_websocket` port. See [release sizes](../deps/vis-model.md).
+The gateway enables `vis-model/native-websocket`, so `openai-codex` tries a WebSocket first and other providers use HTTP/SSE. `vis-model/websocket` takes a custom `ModelDriver::with_websocket` port. See [release sizes](../deps/vis-model.md).
 
 Codex HTTP sends the cache key in `session-id` and `prompt_cache_key`. A caller header wins. ChatGPT keys on `session-id`. The repeated 43,000-token prefix got 43,008 cache reads with the header and zero without it. A requested stream uses SSE unless the response declares JSON, even without `Content-Type`.
 
@@ -153,7 +153,7 @@ Tests prove the listed dialect behavior offline. `Open` marks missing proof and 
 
 | Feature | Behavior |
 | --- | --- |
-| Codex continuation | When the host can supply headers, try WebSocket without prewarm. Reuse the cursor only after checking the encoded suffix. Upgrade failure uses SSE. A rejected cursor replays full input once. |
+| Codex continuation | When the host can supply headers, try WebSocket without prewarm. Reuse the cursor only after checking the encoded suffix. A refused upgrade (426 and other 4xx) and a request too large for the socket (the `x-codex-websocket-max-message-bytes` limit, or close code 1009) use SSE at once. 429, 5xx, lost connections and dropped streams get 5 retries with backoff (0.25 s doubling, or `Retry-After`); then the session stays on SSE, after the last `Retry-After`. A rejected cursor replays full input once. |
 | Anthropic Threads | Check the history suffix before continuing. On a cursor miss, replay once before output. A paused thread rejects input. A refused answer cannot continue. System or tool changes drop old signed thinking on replay. OAuth and explicit server fallback use full Messages. |
 | Threads storage | Keep a bounded cursor in Vis home for five minutes with opaque message ID and request identity and history hashes. Omit text and credentials. Remove before continuing. Expiry or identity or history changes cause a miss. `tools/e2e/prompt-cache.py --threads` starts two gateways with one home. The loopback server gets only the next user message after restart. |
 | Claude refusal fallback | When enabled on supported models, request the server default fallback. Keep response text and serving model and discard the first model's thinking and tools. Trace refusal category and requested and serving model. Price at the serving model's declared rate. |

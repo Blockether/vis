@@ -49,6 +49,11 @@ pub enum PortError {
     Transport,
     HeadersUnavailable,
     LimitExceeded,
+    /// The server answered a WebSocket upgrade with this HTTP status.
+    Rejected {
+        status: u16,
+        headers: Headers,
+    },
 }
 
 pub trait ByteStream {

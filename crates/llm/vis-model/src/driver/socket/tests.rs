@@ -29,6 +29,45 @@ impl TimerPort for Time {
     }
 }
 
+/// A clock whose backoff sleeps end at once and are recorded; deadlines never end.
+#[derive(Default)]
+struct Sleeps(Cell<u64>, RefCell<Vec<u64>>);
+impl ClockPort for Sleeps {
+    fn wall_ms(&self) -> i64 {
+        0
+    }
+    fn monotonic_ms(&self) -> u64 {
+        self.0.get()
+    }
+}
+impl TimerPort for Sleeps {
+    fn sleep_ms(&self, ms: u64) -> LocalFuture<'_, ()> {
+        if ms >= 10_000 {
+            return Box::pin(pending());
+        }
+        self.0.set(self.0.get() + ms);
+        self.1.borrow_mut().push(ms);
+        Box::pin(async {})
+    }
+}
+
+/// Socket frames that first yield the scripted read errors.
+struct SocketFrames(
+    Rc<RefCell<VecDeque<Vec<u8>>>>,
+    Rc<RefCell<VecDeque<PortError>>>,
+);
+impl ByteStream for SocketFrames {
+    fn poll_chunk(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+    ) -> Poll<Option<Result<Vec<u8>, PortError>>> {
+        if let Some(error) = self.1.borrow_mut().pop_front() {
+            return Poll::Ready(Some(Err(error)));
+        }
+        Poll::Ready(self.0.borrow_mut().pop_front().map(Ok))
+    }
+}
+
 struct Chunks(Rc<RefCell<VecDeque<Vec<u8>>>>);
 impl ByteStream for Chunks {
     fn poll_chunk(
@@ -75,6 +114,9 @@ struct Mock {
     handshakes: Cell<usize>,
     reject: Cell<bool>,
     reject_cursor: Cell<bool>,
+    connect_errors: RefCell<VecDeque<PortError>>,
+    send_errors: Rc<RefCell<VecDeque<PortError>>>,
+    read_errors: Rc<RefCell<VecDeque<PortError>>>,
     hold_body: Cell<bool>,
     untyped_body: Cell<bool>,
     ping_clock: RefCell<Option<Rc<Time>>>,
@@ -88,6 +130,7 @@ struct Mock {
 }
 struct ReplyTo {
     reject_cursor: bool,
+    send_errors: Rc<RefCell<VecDeque<PortError>>>,
     sent: Rc<RefCell<Vec<Value>>>,
     response: Rc<RefCell<VecDeque<Vec<u8>>>>,
 }
@@ -96,6 +139,9 @@ fn terminal(text: &str) -> Value {
 }
 impl SocketSender for ReplyTo {
     fn send(&mut self, frame: Vec<u8>) -> LocalFuture<'_, Result<(), PortError>> {
+        if let Some(error) = self.send_errors.borrow_mut().pop_front() {
+            return Box::pin(async { Err(error) });
+        }
         let sent: Value = serde_json::from_slice(&frame).unwrap();
         let continuation = sent["previous_response_id"].is_string();
         self.sent.borrow_mut().push(sent);
@@ -122,15 +168,25 @@ impl WebSocketPort for Mock {
         assert_eq!(headers["chatgpt-account-id"], "account");
         Box::pin(async {
             if self.reject.get() {
-                return Err(PortError::Transport);
+                return Err(PortError::Rejected {
+                    status: 426,
+                    headers: Headers::new(),
+                });
+            }
+            if let Some(error) = self.connect_errors.borrow_mut().pop_front() {
+                return Err(error);
             }
             Ok(SocketLease {
                 sender: Box::new(ReplyTo {
                     reject_cursor: self.reject_cursor.get(),
+                    send_errors: self.send_errors.clone(),
                     sent: self.sent.clone(),
                     response: self.response.clone(),
                 }),
-                frames: Box::pin(Chunks(self.response.clone())),
+                frames: Box::pin(SocketFrames(
+                    self.response.clone(),
+                    self.read_errors.clone(),
+                )),
                 abort: Box::new(AbortCount(self.aborted.clone())),
             })
         })
@@ -211,7 +267,10 @@ fn ready<T>(work: impl std::future::Future<Output = T>) -> T {
 fn driver(mock: Rc<Mock>) -> ModelDriver {
     with_time(mock, Rc::new(Time::default())).build()
 }
-fn with_time(mock: Rc<Mock>, time: Rc<Time>) -> ModelDriverBuilder {
+fn with_time<T: ClockPort + TimerPort + 'static>(
+    mock: Rc<Mock>,
+    time: Rc<T>,
+) -> ModelDriverBuilder {
     let config = Configured {
         providers: vec![Definition {
             id: "openai-codex".into(),
@@ -897,4 +956,79 @@ fn slow_dropped_attempts_still_use_the_whole_retry_ladder() {
         failed.contains("Provider connection dropped. Gave up after 4 attempts in 763 s."),
         "{failed}"
     );
+}
+
+/// One call on a driver whose sleeps end at once; answers the parts and the sleeps.
+fn run_sleeping(mock: &Rc<Mock>, calls: usize) -> (Vec<Part>, Vec<u64>) {
+    let time = Rc::new(Sleeps::default());
+    let driver = with_time(mock.clone(), time.clone()).build();
+    let mut parts = Vec::new();
+    for _ in 0..calls {
+        parts = run(&driver, vec![text_message(Role::User, "one")]);
+    }
+    let sleeps = time.1.borrow().clone();
+    (parts, sleeps)
+}
+fn texts(parts: &[Part]) -> String {
+    format!("{parts:?}")
+}
+
+#[test]
+fn failed_websocket_connects_retry_then_the_same_call_ends_over_http() {
+    let mock = Rc::new(Mock::default());
+    mock.connect_errors
+        .borrow_mut()
+        .extend((0..6).map(|_| PortError::Transport));
+    let (parts, sleeps) = run_sleeping(&mock, 2);
+    assert!(texts(&parts).contains("first"));
+    assert_eq!(mock.handshakes.get(), 6);
+    assert_eq!(mock.http.get(), 2);
+    assert_eq!(sleeps, [250, 500, 1000, 2000, 4000]);
+}
+
+#[test]
+fn dropped_websocket_streams_retry_then_the_same_call_ends_over_http() {
+    let mock = Rc::new(Mock::default());
+    mock.read_errors
+        .borrow_mut()
+        .extend((0..6).map(|_| PortError::Transport));
+    let (parts, sleeps) = run_sleeping(&mock, 2);
+    assert!(texts(&parts).contains("first"));
+    assert_eq!(mock.handshakes.get(), 6);
+    assert_eq!(mock.http.get(), 2);
+    assert_eq!(sleeps, [250, 500, 1000, 2000, 4000]);
+}
+
+#[test]
+fn busy_websocket_upgrade_keeps_its_retry_after_across_the_switch_to_http() {
+    let mock = Rc::new(Mock::default());
+    mock.connect_errors
+        .borrow_mut()
+        .extend((0..6).map(|_| PortError::Rejected {
+            status: 429,
+            headers: Headers::from([("retry-after".into(), "3".into())]),
+        }));
+    let (parts, sleeps) = run_sleeping(&mock, 1);
+    assert!(texts(&parts).contains("first"));
+    assert_eq!(mock.handshakes.get(), 6);
+    assert_eq!(mock.http.get(), 1);
+    assert_eq!(sleeps, [3000; 6]);
+}
+
+#[test]
+fn request_too_large_for_the_websocket_goes_to_http_at_once() {
+    for read in [false, true] {
+        let mock = Rc::new(Mock::default());
+        let errors = if read {
+            &mock.read_errors
+        } else {
+            &mock.send_errors
+        };
+        errors.borrow_mut().push_back(PortError::LimitExceeded);
+        let (parts, sleeps) = run_sleeping(&mock, 2);
+        assert!(texts(&parts).contains("first"));
+        assert_eq!(mock.handshakes.get(), 1);
+        assert_eq!(mock.http.get(), 2);
+        assert!(sleeps.is_empty(), "{sleeps:?}");
+    }
 }

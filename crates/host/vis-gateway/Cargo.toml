@@ -17,7 +17,7 @@ path = "src/main.rs"
 vis-cli = { path = "../vis-cli" }
 vis-engine = { path = "../../core/vis-engine" }
 vis-providers = { path = "../../llm/vis-providers" }
-vis-model = { path = "../../llm/vis-model", features = ["native"] }
+vis-model = { path = "../../llm/vis-model", features = ["native-websocket"] }
 vis-mcp = { path = "../../guest/vis-mcp" }
 vis-config = { path = "../../core/vis-config" }
 vis-store = { path = "../../store/vis-store" }

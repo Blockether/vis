@@ -14,7 +14,7 @@
 | tokio (`native`) | Connect sockets and bound credential helpers and timers. | Tokio already powers the gateway. |
 | getrandom (`native`) | Generate flow IDs, PKCE input and atomic file names. | Native randomness is already used by the gateway. |
 | rustix (`native`) | Use POSIX record locks on shared credential files. | Shared native crate, unmeasured alone |
-| tokio-tungstenite (`native-websocket`) | Open Codex Responses WebSockets with custom headers and bounded frames. | 66,640 bytes with `futures-util` in the probe. Off by default |
+| tokio-tungstenite (`native-websocket`) | Open Codex Responses WebSockets with custom headers and bounded frames. | 66,640 bytes with `futures-util` in the probe. On in `vis-gateway`, as Codex uses WebSockets first |
 | futures-util (`native-websocket`) | Poll WebSocket send and receive without spawning a worker. | Included in the `native-websocket` measurement |
 | rcgen, tempfile, hyper, http-body-util (test only) | Generate certificates, write a temporary PEM and serve loopback HTTPS tests. | No cost in the release build. |
 | vis-testkit (test only) | Validate native provider replies against the gateway schema. | No release cost. |

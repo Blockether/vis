@@ -2,17 +2,36 @@ use super::*;
 use vis_providers::{
     canonical::{Message, Role},
     codec::responses::{CodexCursor, CodexSocketRequest, cursor_rejected, socket_event},
-    ports::SocketLease,
+    ports::{PortError, SocketLease, WebSocketPort},
 };
 
 const MAX_SOCKETS: usize = 16;
 const MAX_DISABLED: usize = 256;
 const SOCKET_AGE: u64 = 3_300_000;
+/// WebSocket retries before the session switches to HTTP, as Codex `stream_max_retries`.
+const SOCKET_RETRIES: u32 = 5;
+const TOO_LARGE: &str = "websocket_message_too_large";
 
 struct OpenSocket(SocketLease);
 impl Drop for OpenSocket {
     fn drop(&mut self) {
         self.0.abort.abort();
+    }
+}
+impl Saved {
+    fn open(form: &CodexSocketRequest, socket: OpenSocket, generation: u64, now: u64) -> Self {
+        Self {
+            url: form.url().into(),
+            headers: form.headers().clone(),
+            socket,
+            generation,
+            opened: now,
+            saved: now,
+            turn: String::new(),
+            turn_state: None,
+            cursor: None,
+            history: Vec::new(),
+        }
     }
 }
 struct Saved {
@@ -62,9 +81,45 @@ impl Pool {
     }
 }
 
-enum Wire {
-    New,
-    Reuse,
+/// What one WebSocket upgrade leads to.
+enum Connect {
+    Open(OpenSocket),
+    Again,
+    Http,
+    Failed(Failed),
+}
+
+/// Failures before output that a new WebSocket may fix.
+fn retried(error: &Failed) -> bool {
+    matches!(
+        error.class.category,
+        Category::TransportDrop
+            | Category::ConnectTimeout
+            | Category::StreamInterrupted
+            | Category::UpstreamTimeout
+            | Category::GatewayUnavailable
+    )
+}
+
+/// The saved cursor and the end of its encoded prefix, when this request extends it.
+fn continuation<'a>(
+    socket: &'a Saved,
+    request: &CanonicalRequest,
+    facts: &ProviderFacts,
+    form: &CodexSocketRequest,
+    generation: u64,
+) -> Option<(&'a CodexCursor, usize)> {
+    let cursor = socket.cursor.as_ref()?;
+    if !request.messages.starts_with(&socket.history)
+        || request.messages.len() <= socket.history.len()
+    {
+        return None;
+    }
+    let mut prefix = request.clone();
+    prefix.messages.clone_from(&socket.history);
+    // Compare exact encoded input, not a byte count guessed from messages.
+    let prefix = CodexSocketRequest::new(&prefix, facts, generation)?;
+    Some((cursor, form.prefix_len(&prefix)?))
 }
 
 impl ModelDriver {
@@ -86,125 +141,215 @@ impl ModelDriver {
         let mut retries = 0;
         loop {
             let now = self.now();
-            let (generation, wire) = match existing.as_ref() {
-                Some(entry) if now.saturating_sub(entry.opened) < SOCKET_AGE => {
-                    (entry.generation, Wire::Reuse)
-                }
-                _ => {
-                    existing = None;
-                    let mut pool = self.0.sockets.borrow_mut();
-                    pool.generation = pool.generation.wrapping_add(1);
-                    (pool.generation, Wire::New)
-                }
-            };
-            let form = CodexSocketRequest::new(request, facts, generation)?;
-            if matches!(wire, Wire::Reuse)
-                && existing.as_ref().is_some_and(|entry| {
-                    entry.url != form.url() || entry.headers != *form.headers()
-                })
-            {
-                existing = None;
-                continue;
-            }
-            if existing.is_none() {
-                // An unsupported upgrade switches immediately to SSE. A lost established
-                // stream gets the bounded reconnect loop below.
-                let socket = match before(
-                    &*self.0.timer,
-                    match timeout.headers {
-                        0 => 10_000,
-                        n => n.min(10_000),
-                    },
-                    port.connect(form.url().into(), form.headers().clone()),
-                )
-                .await
+            let (generation, form) = self.socket_form(&mut existing, request, facts, now)?;
+            let mut socket = match existing.take() {
+                Some(socket) => socket,
+                None => match self
+                    .connect(port, &form, timeout, &mut retries, session)
+                    .await
                 {
-                    Ok(Ok(socket)) => OpenSocket(socket),
-                    _ => {
-                        self.0.sockets.borrow_mut().disable(session);
-                        return None;
-                    }
-                };
-                existing = Some(Saved {
-                    url: form.url().into(),
-                    headers: form.headers().clone(),
-                    socket,
-                    generation,
-                    opened: now,
-                    saved: now,
-                    turn: call.run.turn_id.clone(),
-                    turn_state: None,
-                    cursor: None,
-                    history: Vec::new(),
-                });
-            }
-            let mut socket = existing.take().expect("connected socket");
+                    Connect::Open(socket) => Saved::open(&form, socket, generation, now),
+                    Connect::Again => continue,
+                    Connect::Http => return None,
+                    Connect::Failed(failed) => return Some(Err(failed)),
+                },
+            };
             if socket.turn != call.run.turn_id {
                 socket.turn.clone_from(&call.run.turn_id);
                 socket.turn_state = None;
             }
-            let mut continuation = None;
-            if let Some(cursor) = &socket.cursor
-                && request.messages.starts_with(&socket.history)
-                && request.messages.len() > socket.history.len()
-            {
-                let mut prefix = request.clone();
-                prefix.messages.clone_from(&socket.history);
-                // Compare exact encoded input, not a byte count guessed from messages.
-                if let Some(prefix) = CodexSocketRequest::new(&prefix, facts, generation)
-                    && let Some(end) = form.prefix_len(&prefix)
-                {
-                    continuation = Some((cursor, end));
-                }
-            }
-            let frame = form.frame(continuation, socket.turn_state.as_deref(), false);
+            let frame = form.frame(
+                continuation(&socket, request, facts, &form, generation),
+                socket.turn_state.as_deref(),
+                false,
+            );
             let result = self
                 .socket_reply(&mut socket.socket, request, facts, slot, frame, timeout)
                 .await;
-            match result {
+            let error = match result {
                 Ok(reply) => {
-                    socket.saved = self.now();
-                    socket.turn_state = reply.continuation.turn_state.clone().or(socket.turn_state);
-                    socket.cursor = form.cursor(&reply);
-                    socket.history = request.messages.clone();
-                    socket
-                        .history
-                        .push(Message::new(Role::Assistant, reply.parts.clone()));
-                    self.0
-                        .sockets
-                        .borrow_mut()
-                        .retain(session.into(), socket, self.now());
+                    self.keep(session, socket, &form, request, &reply);
                     return Some(Ok(reply));
                 }
-                Err(error)
-                    if !error.failure.reached_output
-                        && !replayed
-                        && cursor_rejected(&error.failure) =>
-                {
-                    replayed = true;
-                    // The entire canonical input is always retained for replay.
-                }
-                Err(error)
-                    if !error.failure.reached_output
-                        && matches!(
-                            error.class.category,
-                            Category::TransportDrop
-                                | Category::ConnectTimeout
-                                | Category::StreamInterrupted
-                                | Category::UpstreamTimeout
-                                | Category::GatewayUnavailable
-                        ) =>
-                {
-                    if retries == 5 {
-                        self.0.sockets.borrow_mut().disable(session);
-                        return None;
-                    }
-                    retries += 1;
-                    self.0.timer.sleep_ms(250 << (retries - 1)).await;
-                }
-                Err(error) => return Some(Err(error)),
+                Err(error) => error,
+            };
+            if let Some(end) = self
+                .after_error(error, &mut replayed, &mut retries, session)
+                .await
+            {
+                return end;
             }
         }
+    }
+
+    /// The request form for a live socket that still fits, else for a new generation.
+    fn socket_form(
+        &self,
+        existing: &mut Option<Saved>,
+        request: &CanonicalRequest,
+        facts: &ProviderFacts,
+        now: u64,
+    ) -> Option<(u64, CodexSocketRequest)> {
+        if let Some(entry) = existing.as_ref()
+            && now.saturating_sub(entry.opened) < SOCKET_AGE
+        {
+            let form = CodexSocketRequest::new(request, facts, entry.generation)?;
+            if entry.url == form.url() && entry.headers == *form.headers() {
+                return Some((entry.generation, form));
+            }
+        }
+        *existing = None;
+        let generation = {
+            let mut pool = self.0.sockets.borrow_mut();
+            pool.generation = pool.generation.wrapping_add(1);
+            pool.generation
+        };
+        Some((
+            generation,
+            CodexSocketRequest::new(request, facts, generation)?,
+        ))
+    }
+
+    /// The socket ended before a terminal answer.
+    fn no_wire(&self, reached: bool) -> Failed {
+        self.failed(
+            Evidence {
+                kind: Some(FailureKind::Truncated),
+                message: "Provider WebSocket ended without a terminal answer.",
+                reached_output: reached,
+                ..Evidence::default()
+            },
+            "stream_truncated",
+        )
+    }
+
+    /// Keep the socket with the cursor and the history that this reply proves.
+    fn keep(
+        &self,
+        session: &str,
+        mut socket: Saved,
+        form: &CodexSocketRequest,
+        request: &CanonicalRequest,
+        reply: &FinalResponse,
+    ) {
+        socket.saved = self.now();
+        socket.turn_state = reply.continuation.turn_state.clone().or(socket.turn_state);
+        socket.cursor = form.cursor(reply);
+        socket.history = request.messages.clone();
+        socket
+            .history
+            .push(Message::new(Role::Assistant, reply.parts.clone()));
+        self.0
+            .sockets
+            .borrow_mut()
+            .retain(session.into(), socket, self.now());
+    }
+
+    /// `None` tries the socket again; `Some` ends the WebSocket try with HTTP or the error.
+    async fn after_error(
+        &self,
+        error: Failed,
+        replayed: &mut bool,
+        retries: &mut u32,
+        session: &str,
+    ) -> Option<Option<Result<FinalResponse, Failed>>> {
+        // As in Codex: a request too large for the WebSocket goes to HTTP at once.
+        if error.failure.code.as_deref() == Some(TOO_LARGE) {
+            self.0.sockets.borrow_mut().disable(session);
+            return Some(None);
+        }
+        if error.failure.reached_output {
+            return Some(Some(Err(error)));
+        }
+        if !*replayed && cursor_rejected(&error.failure) {
+            // The entire canonical input is always retained for replay.
+            *replayed = true;
+            return None;
+        }
+        if !retried(&error) {
+            return Some(Some(Err(error)));
+        }
+        if self.socket_backoff(retries, None, session).await {
+            None
+        } else {
+            Some(None)
+        }
+    }
+
+    /// Open a socket. As in Codex: an upgrade the server does not serve switches to SSE at
+    /// once; a busy server or a lost network gets the bounded retries first.
+    async fn connect(
+        &self,
+        port: &dyn WebSocketPort,
+        form: &CodexSocketRequest,
+        timeout: Timeouts,
+        retries: &mut u32,
+        session: &str,
+    ) -> Connect {
+        let limit = match timeout.headers {
+            0 => 10_000,
+            n => n.min(10_000),
+        };
+        let opened = before(
+            &*self.0.timer,
+            limit,
+            port.connect(form.url().into(), form.headers().clone()),
+        )
+        .await;
+        let after = match opened {
+            Ok(Ok(socket)) => return Connect::Open(OpenSocket(socket)),
+            Ok(Err(PortError::Rejected { status, headers })) if status == 429 || status >= 500 => {
+                let failed = self.failed(
+                    Evidence {
+                        status: Some(status),
+                        headers: Some(&headers),
+                        message: "Provider refused the WebSocket upgrade.",
+                        ..Evidence::default()
+                    },
+                    "websocket_upgrade",
+                );
+                // A wait longer than the retry budget is the router's decision.
+                if failed
+                    .class
+                    .retry_after_ms
+                    .is_some_and(|ms| ms > self.0.retry.budget_ms)
+                {
+                    return Connect::Failed(failed);
+                }
+                failed.class.retry_after_ms
+            }
+            Ok(Err(PortError::Transport)) | Err(()) => None,
+            Ok(Err(_)) => {
+                self.0.sockets.borrow_mut().disable(session);
+                return Connect::Http;
+            }
+        };
+        if self.socket_backoff(retries, after, session).await {
+            Connect::Again
+        } else {
+            Connect::Http
+        }
+    }
+
+    /// Wait before the next WebSocket try; `false` switches the session to HTTP.
+    async fn socket_backoff(
+        &self,
+        retries: &mut u32,
+        retry_after: Option<u64>,
+        session: &str,
+    ) -> bool {
+        if *retries >= SOCKET_RETRIES {
+            self.0.sockets.borrow_mut().disable(session);
+            // As in Codex: changing transport must not bypass the server's retry deadline.
+            if let Some(after) = retry_after {
+                self.0.timer.sleep_ms(after).await;
+            }
+            return false;
+        }
+        *retries = retries.saturating_add(1);
+        let backoff = 250_u64 << retries.saturating_sub(1);
+        self.0.timer.sleep_ms(retry_after.unwrap_or(backoff)).await;
+        true
     }
 
     async fn socket_reply(
@@ -217,16 +362,13 @@ impl ModelDriver {
         timeout: Timeouts,
     ) -> Result<FinalResponse, Failed> {
         let wall = deadline(self.now(), timeout.wall);
-        let no_wire = |reached| {
-            self.failed(
-                Evidence {
-                    kind: Some(FailureKind::Truncated),
-                    message: "Provider WebSocket ended without a terminal answer.",
-                    reached_output: reached,
-                    ..Evidence::default()
-                },
-                "stream_truncated",
-            )
+        // As in Codex: a message over the size limit before any answer goes to HTTP.
+        let lost = |error: PortError, first: bool, reached: bool| {
+            if first && error == PortError::LimitExceeded {
+                self.too_large()
+            } else {
+                self.no_wire(reached)
+            }
         };
         let headers = deadline(self.now(), timeout.headers);
         self.read_before(wall.min(headers), socket.0.sender.send(frame))
@@ -239,9 +381,10 @@ impl ModelDriver {
                 };
                 self.timeout(phase, timeout, false)
             })?
-            .map_err(|_| no_wire(false))?;
+            .map_err(|error| lost(error, true, false))?;
         let mut decoder = responses::Stream::new(request, facts);
         let mut reached = false;
+        let mut received = false;
         let mut watchdog = StreamDeadline::new(self.now(), wall, timeout);
         let headers = Headers::new();
         loop {
@@ -250,10 +393,11 @@ impl ModelDriver {
                 .read_before(at, poll_fn(|cx| socket.0.frames.as_mut().poll_chunk(cx)))
                 .await
                 .map_err(|()| self.timeout(phase, timeout, reached))?
-                .ok_or_else(|| no_wire(reached))?
-                .map_err(|_| no_wire(reached))?;
+                .ok_or_else(|| self.no_wire(reached))?
+                .map_err(|error| lost(error, !received, reached))?;
+            received = true;
             watchdog.received(self.now());
-            for event in decoder.feed(socket_event(&data).map_err(|_| no_wire(reached))?) {
+            for event in decoder.feed(socket_event(&data).map_err(|_| self.no_wire(reached))?) {
                 watchdog.event(self.now(), &event);
                 self.emit_event(slot, event, &headers, &mut reached).await?;
             }
@@ -269,6 +413,19 @@ impl ModelDriver {
                 );
             }
         }
+    }
+}
+
+impl ModelDriver {
+    /// The request does not fit one WebSocket message, so HTTP must carry it.
+    fn too_large(&self) -> Failed {
+        self.failed(
+            Evidence {
+                message: "The request is too large for the provider WebSocket.",
+                ..Evidence::default()
+            },
+            TOO_LARGE,
+        )
     }
 }
 
