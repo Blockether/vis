@@ -439,7 +439,8 @@ function workMetrics(before, after) {
 }
 
 async function measure(browser, gateway, origin, files, { startupOnly, historyIdleMs, snapshotPrefix, checkHistoryParity, checkFirstPress, captureDOM, warmDOM, scrollProbe, scrollReport }) {
-  const context = await browser.newContext({ viewport: VIEWPORT, serviceWorkers: 'block' });
+  const touch = checkFirstPress && process.env.BENCH_FIRST_PRESS_TOUCH === '1';
+  const context = await browser.newContext({ viewport: VIEWPORT, serviceWorkers: 'block', hasTouch: touch });
   const errors = [];
   try {
     await context.route('**/*', (route) => new URL(route.request().url()).origin === origin
@@ -664,7 +665,11 @@ async function measure(browser, gateway, origin, files, { startupOnly, historyId
     }
 
     if (checkFirstPress) {
-      const first_press = await checkFirstHistoryPress(page, oldest, () => gateway.forkPosts);
+      // Jump back after reaching the tail so the probe tests the actual landing.
+      await outline.evaluate((button) => button.click());
+      await page.getByRole('dialog', { name: 'Jump to a message' })
+        .locator(`[data-outline-id="${first}"]`).evaluate((button) => button.click());
+      const first_press = await checkFirstHistoryPress(page, first, () => gateway.forkPosts, { touch });
       assert.deepEqual(errors, [], 'Uncaught browser errors');
       assert.deepEqual([...gateway.unknown], [], 'Unmocked gateway routes');
       return { history_rows, first_press };

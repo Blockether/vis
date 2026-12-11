@@ -4862,11 +4862,11 @@ function chunkHeight(box: HTMLElement, measured: number): number {
     // A turn still growing teaches the guess nothing, but it is at least this tall: a
     // placeholder that is too tall costs a scrollbar step, one too short mounts chunks
     // by the dozen.
-    const known = Math.max(height, turnHeightOf(id));
-    if (turnHeights.has(id) || height > turnHeightGuess) turnHeights.set(id, known);
-    estimate += known;
+    estimate += Math.max(height, turnHeightOf(id));
   }
-  return Math.max(measured, estimate);
+  // A guessed fraction carries arbitrary rounding into every later row. Only a
+  // measured chunk may put the following rows on a fractional pixel.
+  return estimate <= measured ? measured : Math.ceil(estimate);
 }
 
 /** True while the reader has focus, a selection or an open disclosure in `box`. */
@@ -5027,7 +5027,7 @@ export function TranscriptChunk({
     });
   }, [paintSkip, release]);
 
-  const placeholder = height ?? (turnIds?.reduce((sum, id) => sum + turnHeightOf(id), 0) ?? turnHeightGuess);
+  const placeholder = height ?? Math.ceil(turnIds?.reduce((sum, id) => sum + turnHeightOf(id), 0) ?? turnHeightGuess);
   return (
     <ChunkHoldContext.Provider value={hold}>
       <section
