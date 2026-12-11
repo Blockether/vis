@@ -1,6 +1,42 @@
 # Changelog
 
-All notable changes to Vis are in this file.
+All notable changes to Vis are in this file. `cargo run -p xtask -- changelog release <version>`
+writes each section from the `Changelog:` and `Breaking:` commit trailers.
+
+## [Unreleased]
+
+### Breaking changes
+
+- API: Protocol 25 adds batch reads and removes the 25 operations they replace. Clients read settings with `GET /v1/settings?ids=&global_ids=` and session sections with `include=` on `GET` and `POST /v1/sessions`. <!-- 952c362a6 -->
+- Runtime: Session and extension workers talk to the gateway over stdin/stdout pipes. The old session worker protocol is gone, so pinned runtimes must be new enough. <!-- d714a96d4 90fa29af6 -->
+- Runtime: The default session runtime drops its CLI alias and its shared mode. <!-- a42cf786b -->
+
+### Added
+
+- Companion: A pasted block shows as a chip in the input line. Both clients show sent pastes and pictures as chips. <!-- 1a7879f70 f807b3e85 -->
+- Council: A leader can cancel a child by its ID. <!-- 2abf7a9cf -->
+- Extensions: Vis installs and launches native extension packages. The Rust extension SDK lives in `crates/sdk`. <!-- 076c16982 f03a6a6d1 -->
+- Gateway: Each log line has a UTC time and its session ID. <!-- db9504688 -->
+- Jail: On Linux the jail works without user namespaces, using Landlock and seccomp. It needs no sudo. <!-- 700275730 ee1398de0 -->
+- Live views: Views keep client state and expressions, and lists and tables can be sorted and reordered in the terminal and Companion. <!-- cd13673e9 d8d76db95 d398da625 b39e03492 -->
+- Runtime: `vis-agent runtime install|list|remove|update` manages local runtime packages. The second bundled runtime runs sessions on Windows x64. <!-- 4fab1e1d2 701374498 -->
+- Tools: Shell results give stdout and stderr apart. Piped stdin stays open for live writes. <!-- c36adb7ba 7e46f5cd0 -->
+- Models: Vis learns bytes per token for each provider and model from usage, so it catches input overflows before the request. <!-- 2582813e2 c53014cea -->
+
+### Fixed
+
+- Companion: The Windows app installs and starts the engine. <!-- 25d81504b 537a4620f 544fc6141 -->
+- Council: Children settle when dispatch fails. <!-- efeab5436 -->
+- Extensions: A stopped shared extension worker is replaced. <!-- ca63f09d5 -->
+- Gateway: Turns of an old gateway that exits late settle. The gateway takes the login shell environment at start and honors the Bash commands setting. <!-- b204c6043 2a3e4fc2c 51be34426 -->
+- Runtime: Checkpoints are bounded, a failed capture keeps live state, and cancelled sessions unwind cleanly. <!-- a87975b52 0b9e42e6d 69f9527c0 6fa93092d -->
+- Speech: The ASR model stays loaded under routine macOS memory pressure. <!-- ac5430753 -->
+- Terminal: The client drops frames drawn at a stale terminal size. <!-- d62426e23 -->
+
+### Performance
+
+- Companion: Streaming does less work per delta, and long transcripts keep less state and observe only nearby turns. With 2000 turns, script time while streaming drops from 3.6 s to 0.2 s. <!-- 931b0ca0b 479c23b09 6fd58f75f 76644a3ad -->
+- Live views: A view patch is checked in linear time. <!-- c4c9d3ea5 -->
 
 ## [v1.2.1] - 2026-12-10
 

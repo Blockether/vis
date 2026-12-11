@@ -148,7 +148,9 @@ An update copies the new engine to the command path. Windows first moves the run
 | Publish | On a `v*` tag, `publish` waits for `ready`, which needs the preceding jobs. It attaches archives, both install scripts and one `SHA256SUMS` to the tag's existing draft. Published releases are immutable. Manual runs are dry runs. |
 | Runners | macOS arm64 uses the local `vis-macos-arm64` runner, with a home per job and no cache from the shared user home. CI runs the full check, Linux jail tests and Windows smoke nightly and on manual dispatch. Push and pull request run the small check. |
 
-Create the tag and draft before publishing.
+Create the tag and draft before publishing. The `publish` job replaces the draft's notes with the
+tag's `CHANGELOG.md` section from `xtask changelog notes <tag>`. The section comes from the
+`Changelog:` and `Breaking:` commit trailers; see `.agents/skills/vis-release/SKILL.md`.
 
 ```sh
 gh release create vX.Y.Z --draft --verify-tag

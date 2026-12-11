@@ -57,6 +57,9 @@ Each line: situation -> what to do. Commands run from the repo root with 2 jobs 
 - Commit -> `type(scope): summary` under 72 characters, trailer `Vis-Session: <full session uuid>`, no
   Claude or Anthropic trailers. Stage by path, never `git add -A`. Deleted test that names an issue or
   fixture -> trailer `Drops-Test:`.
+- `feat`, `fix` or `perf` commit -> trailer `Changelog: <one sentence a user understands>`, or
+  `Changelog: none` for a change users cannot see. Users must act -> also `Breaking: <what to do>`.
+  These lines become the release notes.
 - `git pull` refuses an untracked file -> compare `git show origin/main:<path> | cmp - <path>`;
   same: delete it and pull; different: ask the person.
 - Your push moves or deletes a file that another session edits -> `council.publish` with the path and

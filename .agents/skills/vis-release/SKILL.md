@@ -13,5 +13,7 @@ Do these steps only when the user asks for a release.
 - Never move a published tag. Publish a new version instead.
 - An app-only rebuild keeps the version and uses the git commit count as the build number.
 - Use `npm run release:ios:store` / `release:android:store` or `npm run release:mobile`, not both. Only `release:mobile` creates `companion-v<version>-build.<N>`. Never create that tag by hand or submit the same build both ways.
-- Write the root `CHANGELOG.md` by hand: each product release commit adds its dated `## [vX.Y.Z] - YYYY-MM-DD` section. CI does not edit it.
+- `CHANGELOG.md` comes from commit trailers. Each `feat`, `fix` and `perf` commit has `Changelog: <one sentence for users>` or `Changelog: none`; a change that needs action from users adds `Breaking: <what to do>`. `bin/check-commit-message` refuses a commit without them.
+- Before the release commit: `cargo run -p xtask -- changelog draft` shows the next section and lists commits without a trailer. Write those by hand, and a few highlights, under `## [Unreleased]`. Then `cargo run -p xtask -- changelog release vX.Y.Z` moves that text and the generated lines into `## [vX.Y.Z] - YYYY-MM-DD`. Read the result and cut what users do not need.
+- `bin/check` runs `xtask changelog check`: the workspace version must have its section. The release workflow sets the GitHub release notes from that section (`xtask changelog notes vX.Y.Z`). Do not edit them on GitHub.
 - For a product release that includes TestFlight, start the iOS upload from the release commit. The GitHub tag only builds desktop installers. Verify the internal and external testing states in App Store Connect before reporting availability. See `docs/RELEASE.md#testflight`.

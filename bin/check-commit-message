@@ -48,3 +48,17 @@ if (( count != 1 || valid != 1 )); then
   echo 'Add exactly one Vis-Session: trailer with a bare UUID.' >&2
   exit 1
 fi
+
+# xtask changelog writes the release notes from these trailers.
+type=${subject%%(*}
+case $type in
+  feat|fix|perf)
+    if ! grep -Eiq '^Changelog: *[^[:space:]]' <<<"$trailers"; then
+      echo "A $type commit needs a Changelog: trailer: one sentence for users, or Changelog: none." >&2
+      exit 1
+    fi ;;
+esac
+if grep -Eiq '^Breaking: *$' <<<"$trailers"; then
+  echo 'A Breaking: trailer says what users must do.' >&2
+  exit 1
+fi

@@ -368,3 +368,8 @@ jobs:
           bin/release --sums "$out" "${GITHUB_REF_NAME#v}"
           ls -l "$out"
           gh release upload "$GITHUB_REF_NAME" "$out"/* --clobber --repo "$GITHUB_REPOSITORY"
+      - name: Take the release notes from CHANGELOG.md
+        run: |
+          set -euo pipefail
+          cargo run -q --locked -p xtask -- changelog notes "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+          gh release edit "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" --repo "$GITHUB_REPOSITORY"

@@ -7,6 +7,7 @@
 //!   cargo run -p xtask -- reasons      fail on an allow or expect reason that says nothing
 //!   cargo run -p xtask -- manual <dir> render the user manual
 //!   cargo run -p xtask -- bench run    time the waits of a person (see bench.rs)
+//!   cargo run -p xtask -- changelog    write the changelog from commit trailers
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -17,6 +18,7 @@ use serde_json::Value;
 mod attach;
 #[cfg(unix)]
 mod bench;
+mod changelog;
 mod complexity;
 mod config_schema;
 mod extension_schema;
@@ -47,12 +49,13 @@ fn main() -> ExitCode {
         ["manual", rest @ ..] => manual::run(&root, rest).map_err(std::io::Error::other),
         ["check-layout"] => layout::check(&root),
         ["reasons"] => reasons::check(&root),
+        ["changelog", rest @ ..] => changelog::run(&root, rest),
         #[cfg(unix)]
         ["bench", rest @ ..] => bench::run(&root, rest),
         ["gen"] => return run(&root, false),
         ["gen", "--check"] => return run(&root, true),
         _ => Err(std::io::Error::other(
-            "usage: xtask gen [--check] | runtime-names [--lower] | lint-ratchet [--lower] [--target <triple>] | complexity [--lower | --json] | check-layout | reasons | manual <out-dir> | bench store|run [options]",
+            "usage: xtask gen [--check] | runtime-names [--lower] | lint-ratchet [--lower] [--target <triple>] | complexity [--lower | --json] | check-layout | reasons | manual <out-dir> | changelog draft|release|notes|check | bench store|run [options]",
         )),
     };
     result.map_or_else(|error| fail(&error), |()| ExitCode::SUCCESS)

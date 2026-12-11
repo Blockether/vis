@@ -43,6 +43,7 @@ cargo run -q -j"$JOBS" -p xtask -- runtime-names
 VIS_BUILD_JOBS="$JOBS" cargo run -q -j"$JOBS" -p xtask -- lint-ratchet
 cargo run -q -j"$JOBS" -p xtask -- complexity
 cargo run -q -j"$JOBS" -p xtask -- reasons
+cargo run -q -j"$JOBS" -p xtask -- changelog check
 # Structural rules: sgconfig.yml and tools/ast-grep. CI installs ast-grep; see docs/LINT.md.
 if command -v ast-grep >/dev/null 2>&1; then
     ast-grep test --skip-snapshot-tests
