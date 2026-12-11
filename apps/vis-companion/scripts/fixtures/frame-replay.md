@@ -7,7 +7,8 @@ npm ci
 npx playwright install chromium webkit
 npm run build:web
 npm run test:frames
-npm run test:frames -- --compare /path/to/old/dist-web dist-web
+npm run test:frames -- --jumps 80
+npm run test:frames -- --compare /path/to/old/dist-web dist-web --legacy-baseline
 npm run test:frames -- --compare dist-web dist-web --repeat 5
 ```
 
@@ -24,15 +25,21 @@ metadata and attachments are not copied. The gateway preloads history to isolate
 frame parity from paging. Live text uses the contract attach-stream fixture and
 advances only after the previous batch is observed.
 
-Each build prints elapsed milliseconds, frame sample counts, any guard defects,
-Find counts, and the accessibility hash. Comparison prints the first differing
-field in every changed checkpoint. A guard failure, incorrect Find count, or
-checkpoint mismatch exits nonzero. Compare reports defects even if both builds
-have them. The Playwright accessibility snapshot measures exposed roles, labels
-and states, not native assistive technology output. `window.find` measures text
-search exposure, not browser Find toolbar behavior. The DOM frame guard sees
-missing rows or laid-out text boxes and reading-line drift, but cannot detect
-compositor-only flashes or count frames a browser does not deliver.
+Each build prints elapsed milliseconds, frame sample counts and guard defects.
+Ctrl/Cmd+F opens in-session Find. The gate checks the count, landed turn ID and
+visible match against the fixture, including matches outside the mounted feed.
+It also snapshots exposed accessibility roles, names and states for mounted
+content and checks each article's absolute position and total size. It does not
+exercise a native screen reader. Find and accessibility are validated per build,
+not compared to pre-virtualization checkpoints. Every other checkpoint must
+match exactly. `--legacy-baseline` skips Find/feed checks only on the first old
+build; `--without-search` is for testing the mount work before integrating Find.
+
+The optional jump sweep checks the pixel error for 80 outline clicks per engine.
+
+The DOM frame guard sees missing rows or laid-out text boxes and reading-line
+drift, but cannot detect compositor-only flashes or count frames a browser does
+not deliver.
 
 Run the gate locally for now. A comparison to a build with known blank frames
 still exits nonzero even when the candidate is clean and every checkpoint matches.
