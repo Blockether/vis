@@ -5,9 +5,13 @@ writes each section from the `Changelog:` and `Breaking:` commit trailers.
 
 ## [Unreleased]
 
+## [v1.3.0] - 2026-12-11
+
 ### Breaking changes
 
 - API: Protocol 25 adds batch reads and removes the 25 operations they replace. Clients read settings with `GET /v1/settings?ids=&global_ids=` and session sections with `include=` on `GET` and `POST /v1/sessions`. <!-- 952c362a6 -->
+- Extensions: `vis-agent extension install`, `list` and `remove` drop `--native`. Install detects native packages itself. <!-- db751ca89 -->
+- Extensions: Reinstall extensions that use unjailed host programs to review their new receipts. <!-- 5f901e177 -->
 - Runtime: Session and extension workers talk to the gateway over stdin/stdout pipes. The old session worker protocol is gone, so pinned runtimes must be new enough. <!-- d714a96d4 90fa29af6 -->
 - Runtime: The default session runtime drops its CLI alias and its shared mode. <!-- a42cf786b -->
 
@@ -15,20 +19,27 @@ writes each section from the `Changelog:` and `Breaking:` commit trailers.
 
 - Companion: A pasted block shows as a chip in the input line. Both clients show sent pastes and pictures as chips. <!-- 1a7879f70 f807b3e85 -->
 - Council: A leader can cancel a child by its ID. <!-- 2abf7a9cf -->
-- Extensions: Vis installs and launches native extension packages. The Rust extension SDK lives in `crates/sdk`. <!-- 076c16982 f03a6a6d1 -->
+- Extensions: Vis installs and launches native extension packages. The Rust extension SDK lives in `crates/sdk`. A package can declare host programs that run outside the jail; install shows each one for review. <!-- 076c16982 f03a6a6d1 db751ca89 -->
 - Gateway: Each log line has a UTC time and its session ID. <!-- db9504688 -->
+- Install: Release notes list each runtime update with a link to its changes. <!-- fa9c0af26 -->
 - Jail: On Linux the jail works without user namespaces, using Landlock and seccomp. It needs no sudo. <!-- 700275730 ee1398de0 -->
 - Live views: Views keep client state and expressions, and lists and tables can be sorted and reordered in the terminal and Companion. <!-- cd13673e9 d8d76db95 d398da625 b39e03492 -->
+- Live views: Live tables sort numbers the same way in the terminal and the Companion. <!-- a579e32dc -->
+- Models: Vis learns bytes per token for each provider and model from usage, so it catches input overflows before the request. <!-- 2582813e2 c53014cea -->
+- Models: OpenAI Codex replies stream over a WebSocket, and fall back to HTTP in the same turn when the socket fails. <!-- 1577c294a -->
 - Runtime: `vis-agent runtime install|list|remove|update` manages local runtime packages. The second bundled runtime runs sessions on Windows x64. <!-- 4fab1e1d2 701374498 -->
 - Tools: Shell results give stdout and stderr apart. Piped stdin stays open for live writes. <!-- c36adb7ba 7e46f5cd0 -->
-- Models: Vis learns bytes per token for each provider and model from usage, so it catches input overflows before the request. <!-- 2582813e2 c53014cea -->
 
 ### Fixed
 
 - Companion: The Windows app installs and starts the engine. <!-- 25d81504b 537a4620f 544fc6141 -->
 - Council: Children settle when dispatch fails. <!-- efeab5436 -->
+- Council: A failed subagent can be continued with council.run, and session history names the error that ended a turn. <!-- e1546bff8 -->
 - Extensions: A stopped shared extension worker is replaced. <!-- ca63f09d5 -->
+- Extensions: Unjailed extension programs use a private home and receive only the environment approved at install. <!-- 5f901e177 -->
 - Gateway: Turns of an old gateway that exits late settle. The gateway takes the login shell environment at start and honors the Bash commands setting. <!-- b204c6043 2a3e4fc2c 51be34426 -->
+- Gateway: Opening an older store no longer scans every saved turn. <!-- 126dbb536 -->
+- Models: A dropped provider connection is retried even after a slow attempt, and the error says how many attempts were made. <!-- 4e11afd9d -->
 - Runtime: Checkpoints are bounded, a failed capture keeps live state, and cancelled sessions unwind cleanly. <!-- a87975b52 0b9e42e6d 69f9527c0 6fa93092d -->
 - Speech: The ASR model stays loaded under routine macOS memory pressure. <!-- ac5430753 -->
 - Terminal: The client drops frames drawn at a stale terminal size. <!-- d62426e23 -->
@@ -36,7 +47,16 @@ writes each section from the `Changelog:` and `Breaking:` commit trailers.
 ### Performance
 
 - Companion: Streaming does less work per delta, and long transcripts keep less state and observe only nearby turns. With 2000 turns, script time while streaming drops from 3.6 s to 0.2 s. <!-- 931b0ca0b 479c23b09 6fd58f75f 76644a3ad -->
+- Companion: The app loads less JavaScript before it shows sessions. <!-- 0f80ecca3 -->
+- Gateway: Transcript search answers broad queries up to 50x faster. <!-- ecfa23265 -->
 - Live views: A view patch is checked in linear time. <!-- c4c9d3ea5 -->
+- Live views: Large live views react faster to tabs, filters and sorting. <!-- f4d8aa467 -->
+- Terminal: The terminal client opens, pages, searches and resizes long sessions faster and uses about half the memory. <!-- de0325aa9 -->
+
+### Runtimes
+
+- vis-python-runtime: [f6eb29ce5 -> c5cc29f77](https://github.com/Blockether/vis-python-runtime/compare/f6eb29ce5d466db36247fa9ac2880ad6c488e4b6...c5cc29f77aa40b45003cee868a6731738978dd42)
+- vis-runtime-babashka: [bba010cca -> 826c1adf0](https://github.com/Blockether/vis-runtime-babashka/compare/bba010cca85f65743ed5a21b01b2b088809e3954...826c1adf04ea9e1c5456fa005651693d74c92017)
 
 ## [v1.2.1] - 2026-12-10
 
