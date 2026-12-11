@@ -12,6 +12,7 @@ import { once } from 'node:events';
 import { createWriteStream } from 'node:fs';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { pathToFileURL } from 'node:url';
 import { arch, cpus, platform, release } from 'node:os';
 import { extname, join, relative, resolve } from 'node:path';
 import { finished } from 'node:stream/promises';
@@ -850,15 +851,7 @@ async function main() {
   assert(!startupOnly || !(checkHistoryParity || checkFirstPress || historyIdleMs || PROFILE || TRACE), '--startup-only does not run the history or stream');
   assert(snapshotPrefix === undefined || (snapshotPrefix && runs === 1 && !startupOnly && !checkHistoryParity && !historyIdleMs && !PROFILE && !TRACE),
     '--heap-snapshot needs a path prefix and --runs 1, without other diagnostics');
-  const [files, schema, attach, gatewayAnswers] = await Promise.all([
-    readBuild(resolve(values.dir)), contractJson('schema/gateway.json'),
-    contractJson('fixtures/attach-stream.json'), contractJson('fixtures/gateway-answers.json'),
-  ]);
-  const properties = schema.$defs.handshake.properties;
-  const protocol = { protocol: properties.protocol.const, min_client: properties.min_client.const,
-    min_gateway: properties.min_gateway.const, version: '0.0.0-bench', build: null };
-  const templates = attach.compactions.find(({ name }) => name === 'text deltas merge within one span').log;
-  const gateway = makeGateway(protocol, gatewayAnswers.answers['GET /v1/capabilities'], templates, files, checkDOM);
+  const { files, gateway } = await loadFixture(values.dir, checkDOM);
   const origin = await gateway.start();
   try {
     const browser = await chromium.launch({ headless: !values.headed, args: ['--enable-precise-memory-info', ...(values.headed ? ['--enable-gpu-rasterization'] : [])] });
@@ -898,4 +891,17 @@ async function main() {
   }
 }
 
-await main();
+export async function loadFixture(directory = 'dist-web', richHistory = false) {
+  const [files, schema, attach, gatewayAnswers] = await Promise.all([
+    readBuild(resolve(directory)), contractJson('schema/gateway.json'),
+    contractJson('fixtures/attach-stream.json'), contractJson('fixtures/gateway-answers.json'),
+  ]);
+  const properties = schema.$defs.handshake.properties;
+  const protocol = { protocol: properties.protocol.const, min_client: properties.min_client.const,
+    min_gateway: properties.min_gateway.const, version: '0.0.0-bench', build: null };
+  const templates = attach.compactions.find(({ name }) => name === 'text deltas merge within one span').log;
+  const gateway = makeGateway(protocol, gatewayAnswers.answers['GET /v1/capabilities'], templates, files, richHistory);
+  return { files, gateway, machine: MACHINE, id: SESSION };
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) await main();
