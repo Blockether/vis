@@ -1,8 +1,11 @@
 # vis-secrets-masking
 
 Finds secrets in text before a model sees it: tool output, `printenv`, `.env`, SSH keys, MCP results.
-A `Vault` replaces each secret with a marker such as `[REDACTED:github-pat:3fa9c1]` and keeps the
-value, so a local tool can still use it (`Vault::restore`, `Vault::reveal`).
+A `Vault` replaces each secret with a named marker such as `[secret:DATABASE_URL]` and keeps the
+value, so a local tool can still use it (`Vault::restore`, `Vault::value`). A secret is named after
+its key (`DB_PASSWORD=...`, `"db.password": ...`), else after its kind (`github_pat_1`).
+`Vault::insert` adds known secrets by name. A literal `[secret:` in the input becomes `[secret\:`,
+so text from a file or a page cannot pass for a marker.
 
 - Rules find candidates: provider token formats (the Gitleaks rule set, ported, plus newer providers),
   private key blocks (PEM, OpenSSH, PuTTY, PGP, JSON-escaped), credentials in URLs, values of
@@ -10,12 +13,13 @@ value, so a local tool can still use it (`Vault::restore`, `Vault::reveal`).
   names, HTTP Basic credentials and TOTP seeds (`src/formats.rs`).
 - A small tree model (`src/model.rs`, 200 trees, with letter-trigram costs from code in `src/trigrams.bin`) scores each uncertain candidate, so hashes, UUIDs,
   code, placeholders and documentation examples stay visible.
-- A value seen once is masked wherever it appears again. Markers use a random key per vault.
+- A value seen once is masked wherever it appears again, also JSON-escaped, percent-encoded or in
+  base64. Known values win over new findings.
 - No dependencies. The release binary is about 0.6 MB.
 
 ## Personal data
 
-Off by default. `Vault::default().with_policy(Policy { pii: true })`, `scan_with` or the `--pii`
+Off by default. `Vault::new().with_policy(Policy { pii: true })`, `scan_with` or the `--pii`
 flag also mask personal data (`src/pii.rs`, one linear pass):
 
 | kind | found when |

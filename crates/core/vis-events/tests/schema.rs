@@ -27,6 +27,9 @@ fn sample(kind: Kind) -> Value {
         ProviderLimitsChanged => json!({"provider_id":"p"}),
         QueuePaused => json!({"reason":"wait", "held":1}),
         QueueResumed => json!({"is_auto":false}),
+        SecretsStored => {
+            json!({"origin":"tool", "secrets":[{"name":"GH", "kind":"github-pat", "source":"detected", "scope":"session", "hosts":null, "created_at":1}]})
+        }
         SessionAgentNameUpdated => json!({"agent_name":"Vis"}),
         SessionCreated | SessionDeleted => json!({}),
         SessionGoalUpdated => json!({"goal":null}),

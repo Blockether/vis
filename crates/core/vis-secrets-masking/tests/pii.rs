@@ -167,7 +167,7 @@ fn a_group_after_a_short_number_still_counts() {
 fn off_by_default() {
     let text = "mail jan.kowalski@firma.pl, PESEL 44051401458";
     assert_eq!(mask(text), text);
-    assert_eq!(Vault::new(1).mask(text), text);
+    assert_eq!(Vault::new().mask(text), text);
     assert!(scan_with(text, Policy::default()).is_empty());
 }
 
@@ -175,14 +175,14 @@ fn off_by_default() {
 fn mask_and_restore() {
     let text = "Jan <jan.kowalski@firma.pl>, PESEL 44051401458, tel. +48 600 123 456.\n\
                 Again: jan.kowalski@firma.pl";
-    let mut vault = Vault::new(7).with_policy(Policy { pii: true });
+    let mut vault = Vault::new().with_policy(Policy { pii: true });
     let masked = vault.mask(text);
     for value in ["jan.kowalski@firma.pl", "44051401458", "600 123 456"] {
         assert!(!masked.contains(value), "{value} in {masked}");
     }
-    assert_eq!(masked.matches("[REDACTED:email:").count(), 2);
-    assert!(masked.contains("[REDACTED:pesel:"));
-    assert!(masked.contains("[REDACTED:phone:"));
+    assert_eq!(masked.matches("[secret:email_1]").count(), 2);
+    assert!(masked.contains("PESEL [secret:pesel_1]"), "{masked}");
+    assert!(masked.contains("[secret:phone_1]"), "{masked}");
     assert_eq!(vault.restore(&masked), text);
     // A remembered address stays hidden in later output.
     let later = vault.mask("sent to jan.kowalski@firma.pl");
@@ -191,10 +191,10 @@ fn mask_and_restore() {
 
 #[test]
 fn set_policy_turns_pii_on_and_off() {
-    let mut vault = Vault::new(3);
+    let mut vault = Vault::new();
     assert_eq!(vault.mask("PESEL 44051401458"), "PESEL 44051401458");
     vault.set_policy(Policy { pii: true });
-    assert!(vault.mask("PESEL 44051401458").contains("[REDACTED:pesel:"));
+    assert!(vault.mask("PESEL 44051401458").contains("[secret:pesel_1]"));
 }
 
 #[test]

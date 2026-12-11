@@ -20,6 +20,7 @@ pub mod ports;
 pub mod prompt;
 mod protocol;
 mod routes;
+pub mod secrets;
 pub mod services;
 pub mod skills;
 pub mod snapshot;
@@ -132,6 +133,8 @@ pub struct Gateway {
     launches: RefCell<std::collections::BTreeMap<String, u64>>,
     ticket_key: routes::tickets::Key,
     uploads: routes::transcripts::Uploads,
+    secrets: RefCell<secrets::Secrets>,
+    secrets_redact: Cell<bool>,
 }
 
 impl Gateway {
@@ -169,6 +172,8 @@ impl Gateway {
             launches: RefCell::default(),
             ticket_key,
             uploads: Default::default(),
+            secrets: RefCell::default(),
+            secrets_redact: Cell::new(true),
         }
     }
 

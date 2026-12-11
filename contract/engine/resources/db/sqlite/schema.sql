@@ -1458,3 +1458,25 @@ BEGIN
   INSERT INTO session_turn_replay_revision (turn_state_id, revision) VALUES (NEW.session_turn_state_id, hex(randomblob(16)))
   ON CONFLICT(turn_state_id) DO UPDATE SET revision = excluded.revision;
 END;
+
+-- =============================================================================
+-- secret — values that the gateway masks as [secret:NAME] before a model sees
+-- text, and substitutes into tool calls that name them. `sealed` is the value
+-- sealed with ChaCha20-Poly1305 under the gateway secret key (a 0600 file next
+-- to the store), nonce first; no route returns it. session_id NULL: a global
+-- secret. `hosts`: JSON array of the hosts a tool call carrying the value may
+-- reach; NULL: any host the jail allows. Secrets from configuration are not
+-- stored here.
+-- =============================================================================
+CREATE TABLE secret (
+  id          INTEGER PRIMARY KEY,
+  session_id  TEXT REFERENCES session_soul(id) ON DELETE CASCADE,
+  name        TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 64),
+  kind        TEXT NOT NULL CHECK (length(kind) BETWEEN 1 AND 64),
+  source      TEXT NOT NULL CHECK (source IN ('user', 'detected', 'extension')),
+  sealed      BLOB NOT NULL,
+  hosts       TEXT,
+  created_at  INTEGER NOT NULL,
+  updated_at  INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX idx_secret_name ON secret(ifnull(session_id, ''), name);

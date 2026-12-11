@@ -9,6 +9,9 @@ description = "Find secrets in text and replace them with stable markers before 
 # No dependencies: the scanner is hand-written byte code, so the release binary stays under 1 MB.
 [dependencies]
 
+[dev-dependencies]
+serde_json = "1"
+
 [[bin]]
 name = "vis-secrets-masking"
 path = "src/main.rs"

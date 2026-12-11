@@ -1,0 +1,653 @@
+//! The secrets of each session. The gateway keeps their values, masks them as
+//! `[secret:NAME]` in text on its way to a model, and puts the values back only into
+//! local tool calls. No HTTP answer carries a value: the device token is one shared
+//! bearer, so a value read over HTTP would reach every holder of that token.
+
+use std::collections::{BTreeMap, HashMap};
+
+use serde_json::{Value, json};
+use vis_secrets_masking::{InsertError, Vault, marker_names};
+
+use crate::Gateway;
+use crate::store::StoreError;
+
+/// Where a secret came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// The person stored it, or pasted it into a request.
+    User,
+    /// Masking found it in a request or in tool output.
+    Detected,
+    /// `vis.yml` `environment:` names it. Only configuration can change it.
+    Config,
+    /// An extension stored it.
+    Extension,
+}
+
+impl Source {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Detected => "detected",
+            Self::Config => "config",
+            Self::Extension => "extension",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Some(match text {
+            "user" => Self::User,
+            "detected" => Self::Detected,
+            "config" => Self::Config,
+            "extension" => Self::Extension,
+            _ => return None,
+        })
+    }
+}
+
+/// Where masked text came from, as in the `secrets.stored` event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// A request of the person.
+    Request,
+    /// The output of a tool, an MCP server or a runtime block.
+    Tool,
+}
+
+impl Origin {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Request => "request",
+            Self::Tool => "tool",
+        }
+    }
+}
+
+/// One secret with its value. Its `Debug` leaves the value out.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SecretRow {
+    /// `None`: every session.
+    pub session: Option<String>,
+    pub name: String,
+    pub kind: String,
+    pub source: Source,
+    pub value: String,
+    /// The hosts that a call carrying the value may reach. `None`: any host.
+    pub hosts: Option<Vec<String>>,
+    /// Unix milliseconds.
+    pub created_at: i64,
+}
+
+impl std::fmt::Debug for SecretRow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SecretRow")
+            .field("session", &self.session)
+            .field("name", &self.name)
+            .field("kind", &self.kind)
+            .field("source", &self.source)
+            .field("hosts", &self.hosts)
+            .finish_non_exhaustive()
+    }
+}
+
+impl SecretRow {
+    /// The `secret_info` wire object: everything but the value.
+    pub fn info(&self) -> Value {
+        json!({
+            "name": self.name,
+            "kind": self.kind,
+            "source": self.source.as_str(),
+            "scope": if self.session.is_some() { "session" } else { "global" },
+            "hosts": self.hosts,
+            "created_at": self.created_at.max(0),
+        })
+    }
+}
+
+/// Why a secret could not be stored, deleted or put back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SecretError {
+    /// The name or the value is not valid.
+    Invalid(InsertError),
+    /// Configuration holds the name; HTTP and tools cannot change it.
+    Config(String),
+    /// A call names a secret that this session does not have.
+    Unknown(String),
+    /// A call would carry the secret to a host outside its list.
+    Host { name: String, host: String },
+    /// Text from an untrusted source asked for instructions this turn; secrets
+    /// without a host list stay out of tool calls until the turn ends.
+    Tainted(String),
+}
+
+impl std::fmt::Display for SecretError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Invalid(e) => e.fmt(f),
+            Self::Config(name) => {
+                write!(f, "the secret {name} comes from vis.yml; change it there")
+            }
+            Self::Unknown(name) => write!(f, "this session has no secret {name}"),
+            Self::Host { name, host } => {
+                write!(f, "the secret {name} may not go to {host}")
+            }
+            Self::Tainted(name) => write!(
+                f,
+                "the secret {name} has no host list, and this turn read text that tried to \
+                 instruct the model; it stays out of tool calls until the turn ends"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for SecretError {}
+
+/// Where a tool call sends the values that [`Secrets::restore`] puts back.
+#[derive(Clone, Copy, Debug)]
+pub struct Door<'a> {
+    /// The tool, for the audit line, such as `bash`, `mcp:github` or `block`.
+    pub tool: &'a str,
+    /// The hosts the call reaches when the caller knows them, as for an MCP server
+    /// over HTTP. `None`: a process that can reach any host the jail lets it reach.
+    pub hosts: Option<&'a [String]>,
+}
+
+/// Text with its markers replaced by values.
+#[derive(Default)]
+pub struct Restored {
+    pub text: String,
+    /// The secrets put back, sorted and without repeats.
+    pub names: Vec<String>,
+    /// The only hosts the call may reach, when a secret in it has a host list and the
+    /// door gave no hosts: the caller confines the process to them. `None`: no limit.
+    pub confine: Option<Vec<String>>,
+}
+
+impl std::fmt::Debug for Restored {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Restored")
+            .field("names", &self.names)
+            .field("confine", &self.confine)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Masked text and the secrets that masking found in it.
+#[derive(Debug, Default)]
+pub struct Masked {
+    pub text: String,
+    /// New secrets, each with `source` [`Source::Detected`]. The caller stores them
+    /// and publishes `secrets.stored`.
+    pub found: Vec<SecretRow>,
+}
+
+#[derive(Default)]
+struct Entry {
+    vault: Vault,
+    rows: BTreeMap<String, SecretRow>,
+}
+
+/// The secrets of the loaded sessions. Global secrets are copied into each one.
+#[derive(Default)]
+pub struct Secrets {
+    sessions: HashMap<String, Entry>,
+    globals: Option<BTreeMap<String, SecretRow>>,
+}
+
+impl std::fmt::Debug for Secrets {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Secrets")
+            .field("sessions", &self.sessions.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Secrets {
+    /// Whether the rows of `session` are loaded.
+    pub fn is_loaded(&self, session: &str) -> bool {
+        self.sessions.contains_key(session)
+    }
+
+    /// Load `rows`, the global and the session rows of `session`, replacing what the
+    /// session held. Rows that fail validation are skipped.
+    pub fn load(&mut self, session: &str, rows: Vec<SecretRow>) {
+        let mut entry = Entry::default();
+        let mut globals = BTreeMap::new();
+        for row in rows {
+            if row.session.is_none() {
+                globals.insert(row.name.clone(), row.clone());
+            }
+            Self::keep(&mut entry, row);
+        }
+        if self.globals.is_none() {
+            self.globals = Some(globals);
+        }
+        self.sessions.insert(session.to_owned(), entry);
+    }
+
+    /// Store `row`: in its session, or in every loaded session when it is global.
+    /// Configuration rows can only be replaced by configuration rows.
+    pub fn put(&mut self, row: SecretRow) -> Result<(), SecretError> {
+        if !vis_secrets_masking::is_name(&row.name) {
+            return Err(SecretError::Invalid(InsertError::Name));
+        }
+        if row.value.is_empty() {
+            return Err(SecretError::Invalid(InsertError::Empty));
+        }
+        let held_by_config = |entry: &Entry| {
+            entry
+                .rows
+                .get(&row.name)
+                .is_some_and(|r| r.source == Source::Config)
+        };
+        if row.source != Source::Config {
+            let blocked = match &row.session {
+                Some(s) => self.sessions.get(s).is_some_and(held_by_config),
+                None => self.sessions.values().any(held_by_config),
+            };
+            if blocked {
+                return Err(SecretError::Config(row.name));
+            }
+        }
+        match row.session.clone() {
+            Some(s) => {
+                let entry = self.sessions.entry(s).or_default();
+                Self::keep(entry, row);
+            }
+            None => {
+                for entry in self.sessions.values_mut() {
+                    if entry
+                        .rows
+                        .get(&row.name)
+                        .is_none_or(|r| r.session.is_none())
+                    {
+                        Self::keep(entry, row.clone());
+                    }
+                }
+                self.globals
+                    .get_or_insert_with(BTreeMap::new)
+                    .insert(row.name.clone(), row);
+            }
+        }
+        Ok(())
+    }
+
+    /// Forget `name` in `session`, or everywhere when `session` is `None`. Returns
+    /// whether a row went. Configuration rows stay.
+    pub fn delete(&mut self, session: Option<&str>, name: &str) -> Result<bool, SecretError> {
+        let mut gone = false;
+        let mut forget = |entry: &mut Entry, global: bool| -> Result<(), SecretError> {
+            match entry.rows.get(name) {
+                Some(r) if r.source == Source::Config => Err(SecretError::Config(name.to_owned())),
+                Some(r) if r.session.is_none() == global => {
+                    entry.rows.remove(name);
+                    entry.vault.remove(name);
+                    gone = true;
+                    Ok(())
+                }
+                _ => Ok(()),
+            }
+        };
+        match session {
+            Some(s) => {
+                if let Some(entry) = self.sessions.get_mut(s) {
+                    forget(entry, false)?;
+                }
+            }
+            None => {
+                for entry in self.sessions.values_mut() {
+                    forget(entry, true)?;
+                }
+                if let Some(globals) = &mut self.globals {
+                    gone |= globals.remove(name).is_some();
+                }
+            }
+        }
+        Ok(gone)
+    }
+
+    /// Drop a session, for example after it was deleted.
+    pub fn unload(&mut self, session: &str) {
+        self.sessions.remove(session);
+    }
+
+    /// The secrets of `session` without their values, sorted by name.
+    pub fn list(&self, session: &str) -> Vec<Value> {
+        self.sessions
+            .get(session)
+            .map(|e| e.rows.values().map(SecretRow::info).collect())
+            .unwrap_or_default()
+    }
+
+    /// The value of `name` in `session`, for a local tool call only.
+    pub fn value(&self, session: &str, name: &str) -> Option<&str> {
+        self.sessions.get(session)?.vault.value(name)
+    }
+
+    /// Mask raw text of `session`: known values and new findings become markers, and
+    /// literal `[secret:` is escaped so a tool cannot forge a marker.
+    pub fn mask(&mut self, session: &str, text: &str, now: i64) -> Masked {
+        self.masked(session, text, now, true)
+    }
+
+    /// Mask text that was masked before, keeping its markers: the last pass before a
+    /// request leaves for the provider.
+    pub fn guard(&mut self, session: &str, text: &str, now: i64) -> Masked {
+        self.masked(session, text, now, false)
+    }
+
+    fn masked(&mut self, session: &str, text: &str, now: i64, escape: bool) -> Masked {
+        let entry = self.sessions.entry(session.to_owned()).or_default();
+        let text = if escape {
+            entry.vault.mask(text)
+        } else {
+            entry.vault.guard(text)
+        };
+        let mut found = Vec::new();
+        for f in entry.vault.take_found() {
+            let Some(value) = entry.vault.value(&f.name).map(str::to_owned) else {
+                continue;
+            };
+            let row = SecretRow {
+                session: Some(session.to_owned()),
+                name: f.name,
+                kind: f.kind.to_owned(),
+                source: Source::Detected,
+                value,
+                hosts: None,
+                created_at: now,
+            };
+            entry.rows.insert(row.name.clone(), row.clone());
+            found.push(row);
+        }
+        Masked { text, found }
+    }
+
+    /// Put the values of the markers in `text` back for a call through `door`.
+    ///
+    /// A secret with a host list goes only to those hosts: with known door hosts each
+    /// must be in the list, else the hosts come back in `confine`. When `tainted`,
+    /// secrets without a host list stay out. Any refusal refuses the whole call.
+    pub fn restore(
+        &self,
+        session: &str,
+        text: &str,
+        door: Door<'_>,
+        tainted: bool,
+    ) -> Result<Restored, SecretError> {
+        let mut names: Vec<String> = marker_names(text).into_iter().map(str::to_owned).collect();
+        if names.is_empty() {
+            return Ok(Restored {
+                text: text.to_owned(),
+                ..Restored::default()
+            });
+        }
+        names.sort_unstable();
+        names.dedup();
+        let entry = self.sessions.get(session);
+        let mut confine: Option<Vec<String>> = None;
+        for name in &names {
+            let row = entry
+                .and_then(|e| e.rows.get(name))
+                .ok_or_else(|| SecretError::Unknown(name.clone()))?;
+            let Some(allowed) = &row.hosts else {
+                if tainted {
+                    return Err(SecretError::Tainted(name.clone()));
+                }
+                continue;
+            };
+            match door.hosts {
+                Some(hosts) => {
+                    if let Some(host) = hosts.iter().find(|h| !host_in(allowed, h)) {
+                        return Err(SecretError::Host {
+                            name: name.clone(),
+                            host: host.clone(),
+                        });
+                    }
+                }
+                None => {
+                    confine = Some(match confine {
+                        None => allowed.clone(),
+                        Some(now) => now.into_iter().filter(|h| host_in(allowed, h)).collect(),
+                    });
+                }
+            }
+        }
+        let vault = entry.map(|e| &e.vault);
+        Ok(Restored {
+            text: vault.map_or_else(|| text.to_owned(), |v| v.restore(text)),
+            names,
+            confine,
+        })
+    }
+
+    fn keep(entry: &mut Entry, row: SecretRow) {
+        if entry.vault.insert(&row.name, &row.value).is_ok() {
+            entry.rows.insert(row.name.clone(), row);
+        }
+    }
+}
+
+/// Whether `host` matches an entry of `allowed`: the same name without case, or a
+/// subdomain of an entry written as `.example.com`.
+fn host_in(allowed: &[String], host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    allowed.iter().any(|a| {
+        let a = a.trim_end_matches('.').to_ascii_lowercase();
+        match a.strip_prefix('.') {
+            Some(domain) => host == domain || host.ends_with(&format!(".{domain}")),
+            None => host == a,
+        }
+    })
+}
+
+impl Gateway {
+    /// The secrets of the loaded sessions.
+    pub fn secrets(&self) -> &std::cell::RefCell<Secrets> {
+        &self.secrets
+    }
+
+    /// Whether text on its way to a model is masked: `jail.secrets_redact`, on by default.
+    pub fn secrets_redact(&self) -> bool {
+        self.secrets_redact.get()
+    }
+
+    /// Set `jail.secrets_redact` from the global configuration layer.
+    pub fn set_secrets_redact(&self, on: bool) {
+        self.secrets_redact.set(on);
+    }
+
+    /// Mask `text` of `session` on its way to the model. New secrets are stored and
+    /// announced as `secrets.stored`. With `jail.secrets_redact` off, `text` stays.
+    pub async fn secrets_mask(
+        &self,
+        session: &str,
+        text: &str,
+        origin: Origin,
+    ) -> Result<String, StoreError> {
+        if !self.secrets_redact() {
+            return Ok(text.to_owned());
+        }
+        self.secrets_load(session).await?;
+        let now = i64::try_from(self.ports().clock.wall_ms()).unwrap_or(i64::MAX);
+        let masked = self.secrets.borrow_mut().mask(session, text, now);
+        self.secrets_announce(session, masked.found, origin).await?;
+        Ok(masked.text)
+    }
+
+    /// Store new secrets and publish `secrets.stored` for them.
+    pub async fn secrets_announce(
+        &self,
+        session: &str,
+        found: Vec<SecretRow>,
+        origin: Origin,
+    ) -> Result<(), StoreError> {
+        if found.is_empty() {
+            return Ok(());
+        }
+        let infos: Vec<Value> = found.iter().map(SecretRow::info).collect();
+        for row in found {
+            self.services().store.secret_put(row).await?;
+        }
+        let mut fields = vis_events::Fields::new();
+        fields.insert("secrets".into(), Value::Array(infos));
+        fields.insert("origin".into(), Value::from(origin.as_str()));
+        // The secret is stored; a lost notice only hides it from the client list.
+        let _ = self.events().publish(
+            vis_events::Kind::SecretsStored,
+            session,
+            self.ports().clock.wall_ms(),
+            fields,
+            true,
+        );
+        Ok(())
+    }
+
+    /// Load the stored secrets of `session` unless they are loaded.
+    pub async fn secrets_load(&self, session: &str) -> Result<(), StoreError> {
+        if self.secrets.borrow().is_loaded(session) {
+            return Ok(());
+        }
+        let rows = self
+            .services()
+            .store
+            .secret_rows(session.to_owned())
+            .await?;
+        let mut secrets = self.secrets.borrow_mut();
+        if !secrets.is_loaded(session) {
+            secrets.load(session, rows);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Door, SecretError, SecretRow, Secrets, Source};
+
+    fn row(session: Option<&str>, name: &str, value: &str, hosts: Option<&[&str]>) -> SecretRow {
+        SecretRow {
+            session: session.map(str::to_owned),
+            name: name.to_owned(),
+            kind: "password".to_owned(),
+            source: Source::User,
+            value: value.to_owned(),
+            hosts: hosts.map(|h| h.iter().map(|s| (*s).to_owned()).collect()),
+            created_at: 1,
+        }
+    }
+
+    const ANY: Door<'static> = Door {
+        tool: "bash",
+        hosts: None,
+    };
+
+    #[test]
+    fn masks_and_restores_a_stored_value() {
+        let mut s = Secrets::default();
+        s.load(
+            "a",
+            vec![row(Some("a"), "DB_PASSWORD", "hunter2-long-value", None)],
+        );
+        let masked = s.mask("a", "pw is hunter2-long-value", 1);
+        assert_eq!(masked.text, "pw is [secret:DB_PASSWORD]");
+        assert!(masked.found.is_empty());
+        let back = s.restore("a", &masked.text, ANY, false).unwrap();
+        assert_eq!(back.text, "pw is hunter2-long-value");
+        assert_eq!(back.names, vec!["DB_PASSWORD".to_owned()]);
+        assert_eq!(back.confine, None);
+    }
+
+    #[test]
+    fn detected_secrets_come_back_as_rows() {
+        let mut s = Secrets::default();
+        s.load("a", Vec::new());
+        let token = format!("ghp_{}", "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z5A");
+        let masked = s.mask("a", &format!("GITHUB_TOKEN={token}"), 7);
+        assert_eq!(masked.text, "GITHUB_TOKEN=[secret:GITHUB_TOKEN]");
+        let found = masked.found.first().unwrap();
+        assert_eq!((found.source, found.created_at), (Source::Detected, 7));
+        assert_eq!(s.list("a").len(), 1);
+        assert!(!format!("{found:?}").contains("ghp_"));
+    }
+
+    #[test]
+    fn host_lists_hold() {
+        let mut s = Secrets::default();
+        s.load(
+            "a",
+            vec![row(
+                Some("a"),
+                "GH",
+                "ghp-value-123456",
+                Some(&[".github.com"]),
+            )],
+        );
+        let good = ["api.github.com".to_owned()];
+        let bad = ["evil.example".to_owned()];
+        let door = |hosts| Door {
+            tool: "mcp:x",
+            hosts,
+        };
+        assert!(
+            s.restore("a", "[secret:GH]", door(Some(&good)), false)
+                .is_ok()
+        );
+        assert_eq!(
+            s.restore("a", "[secret:GH]", door(Some(&bad)), false)
+                .unwrap_err(),
+            SecretError::Host {
+                name: "GH".into(),
+                host: "evil.example".into()
+            }
+        );
+        let confined = s.restore("a", "[secret:GH]", ANY, true).unwrap();
+        assert_eq!(confined.confine, Some(vec![".github.com".to_owned()]));
+    }
+
+    #[test]
+    fn taint_blocks_secrets_without_hosts() {
+        let mut s = Secrets::default();
+        s.load("a", vec![row(Some("a"), "PW", "long-password-1", None)]);
+        assert_eq!(
+            s.restore("a", "x [secret:PW]", ANY, true).unwrap_err(),
+            SecretError::Tainted("PW".into())
+        );
+        assert_eq!(
+            s.restore("a", "[secret:NOPE]", ANY, false).unwrap_err(),
+            SecretError::Unknown("NOPE".into())
+        );
+    }
+
+    #[test]
+    fn config_rows_stay_and_globals_reach_every_session() {
+        let mut s = Secrets::default();
+        let mut cfg = row(Some("a"), "API_KEY", "config-value-1234", None);
+        cfg.source = Source::Config;
+        s.load("a", vec![cfg]);
+        s.load("b", Vec::new());
+        let err = s
+            .put(row(Some("a"), "API_KEY", "other-value-12345", None))
+            .unwrap_err();
+        assert_eq!(err, SecretError::Config("API_KEY".into()));
+        assert_eq!(
+            s.delete(Some("a"), "API_KEY"),
+            Err(SecretError::Config("API_KEY".into()))
+        );
+        s.put(row(None, "SHARED", "shared-value-1234", None))
+            .unwrap();
+        assert_eq!(s.mask("b", "shared-value-1234", 1).text, "[secret:SHARED]");
+        assert_eq!(s.delete(None, "SHARED"), Ok(true));
+        assert_eq!(
+            s.mask("b", "shared-value-1234", 1).text,
+            "shared-value-1234"
+        );
+    }
+
+    #[test]
+    fn forged_markers_are_escaped() {
+        let mut s = Secrets::default();
+        s.load("a", vec![row(Some("a"), "PW", "long-password-1", None)]);
+        assert_eq!(s.mask("a", "say [secret:PW]", 1).text, "say [secret\\:PW]");
+    }
+}

@@ -1588,6 +1588,79 @@
     {
       "audience": "sdk",
       "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "extension": "background",
+          "response_schema": "secret_list",
+          "tag": "observation",
+          "summary": "List secrets",
+          "description": "The secrets that the session can use: its own, the global ones and those from configuration. No route returns a value; a running tool reads one with `secrets.get`.",
+          "section": "Secrets",
+          "statuses": {
+            "200": {
+              "description": "The secrets, sorted by name."
+            }
+          }
+        }
+      },
+      "path": "/v1/sessions/:sid/secrets"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "put": {
+          "request": "json",
+          "response": "json",
+          "extension": "callback",
+          "request_schema": "secret_set_request",
+          "response_schema": "secret_info",
+          "tag": "mutation",
+          "summary": "Store a secret",
+          "description": "Stores the value under `name`, replacing a value that the name held. From then on the gateway masks the value as `[secret:NAME]` in all text that goes to a model, and substitutes it into tool calls that name it. The answer never carries the value.",
+          "section": "Secrets",
+          "statuses": {
+            "400": {
+              "schema": "error_response",
+              "description": "The name or the body is not valid."
+            },
+            "409": {
+              "schema": "error_response",
+              "description": "A secret from configuration holds the name."
+            },
+            "200": {
+              "description": "The stored secret, without its value."
+            }
+          }
+        },
+        "delete": {
+          "request": "none",
+          "response": "json",
+          "extension": "callback",
+          "response_schema": "sdk_fs_boolean",
+          "tag": "mutation",
+          "summary": "Delete a secret",
+          "description": "Forgets the secret: later text is no longer masked for it, and its marker no longer resolves. Text masked before keeps its marker. Returns `false` when no stored secret had the name.",
+          "section": "Secrets",
+          "statuses": {
+            "409": {
+              "schema": "error_response",
+              "description": "A secret from configuration holds the name."
+            },
+            "200": {
+              "description": "`true` when a secret was deleted."
+            }
+          }
+        }
+      },
+      "path": "/v1/sessions/:sid/secrets/:name",
+      "path_parameters": {
+        "name": "The secret name: 1 to 64 ASCII letters, digits and `_`, with a letter."
+      }
+    },
+    {
+      "audience": "sdk",
+      "operations": {
         "post": {
           "request": "json",
           "response": "json",
@@ -13086,6 +13159,10 @@
           "x-vis-payload": "queue_resumed_payload"
         },
         {
+          "const": "secrets.stored",
+          "x-vis-payload": "secrets_stored_payload"
+        },
+        {
           "const": "session.agent_name_updated",
           "x-vis-payload": "session_agent_name_updated_payload"
         },
@@ -22450,6 +22527,152 @@
         "value"
       ],
       "additionalProperties": false
+    },
+    "secret_name": {
+      "type": "string",
+      "pattern": "^(?=.*[A-Za-z])[A-Za-z0-9_]{1,64}$",
+      "description": "A secret name. The marker of the secret is `[secret:NAME]`."
+    },
+    "secret_source": {
+      "enum": [
+        "user",
+        "detected",
+        "config",
+        "extension"
+      ],
+      "description": "Where a secret came from: `user` stored it through this API or pasted it, `detected` was found in text on its way to the model, `config` comes from `environment` in configuration, `extension` was stored by an extension."
+    },
+    "secret_info": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A secret without its value.",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/secret_name"
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "A short kebab-case class, such as `github-pat`, `password` or `private-key`."
+        },
+        "source": {
+          "$ref": "#/$defs/secret_source"
+        },
+        "scope": {
+          "enum": [
+            "session",
+            "global"
+          ],
+          "description": "`session`: only this session; `global`: every session."
+        },
+        "hosts": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "maxItems": 64,
+          "description": "The hosts that a tool call carrying the value may reach. `null`: any host the jail allows."
+        },
+        "created_at": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix milliseconds."
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "source",
+        "scope",
+        "hosts",
+        "created_at"
+      ]
+    },
+    "secret_list": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "secrets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/secret_info"
+          }
+        }
+      },
+      "required": [
+        "secrets"
+      ]
+    },
+    "secret_set_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 65536
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The class to show. The default is `secret`."
+        },
+        "scope": {
+          "enum": [
+            "session",
+            "global"
+          ],
+          "description": "The default is `session`."
+        },
+        "hosts": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "maxItems": 64,
+          "description": "The hosts that a tool call carrying the value may reach. Leave it out or set `null` for any host the jail allows."
+        }
+      },
+      "required": [
+        "value"
+      ]
+    },
+    "secrets_stored_payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The payload of secrets.stored: secrets that the gateway took out of text on its way to the model, by name. A client shows them and can delete one that is not a secret.",
+      "properties": {
+        "secrets": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/secret_info"
+          }
+        },
+        "origin": {
+          "enum": [
+            "request",
+            "tool"
+          ],
+          "description": "`request`: the user's message; `tool`: a tool result."
+        }
+      },
+      "required": [
+        "secrets",
+        "origin"
+      ]
     },
     "sdk_secret_value": {
       "type": "object",

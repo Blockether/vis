@@ -3112,6 +3112,23 @@
         "body": null
       },
       {
+        "id": "secrets.delete",
+        "kind": "function",
+        "scope": "session",
+        "params": [
+          "name"
+        ],
+        "returns": "bool",
+        "stream": false,
+        "route": "DELETE /v1/sessions/:sid/secrets/:name",
+        "path": {
+          "name": "name"
+        },
+        "query": [],
+        "body": null,
+        "host_mode": "callback"
+      },
+      {
         "id": "secrets.forget",
         "kind": "function",
         "scope": "extension",
@@ -3144,6 +3161,59 @@
         "query": [],
         "body": [],
         "host_mode": "background"
+      },
+      {
+        "id": "secrets.get",
+        "kind": "function",
+        "scope": "call",
+        "params": [
+          "name"
+        ],
+        "returns": "str | None",
+        "stream": false,
+        "route": null,
+        "path": {},
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "secrets.list",
+        "kind": "function",
+        "scope": "session",
+        "params": [],
+        "returns": "list[SecretInfo]",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/secrets",
+        "path": {},
+        "query": [],
+        "body": null,
+        "host_mode": "background"
+      },
+      {
+        "id": "secrets.set",
+        "kind": "function",
+        "scope": "session",
+        "params": [
+          "name",
+          "value",
+          "kind",
+          "scope",
+          "hosts"
+        ],
+        "returns": "SecretInfo",
+        "stream": false,
+        "route": "PUT /v1/sessions/:sid/secrets/:name",
+        "path": {
+          "name": "name"
+        },
+        "query": [],
+        "body": [
+          "value",
+          "kind",
+          "scope",
+          "hosts"
+        ],
+        "host_mode": "callback"
       },
       {
         "id": "secrets.write_file",

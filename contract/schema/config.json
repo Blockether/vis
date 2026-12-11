@@ -773,6 +773,11 @@
         "keychain": {
           "type": "boolean"
         },
+        "secrets_redact": {
+          "type": "boolean",
+          "default": true,
+          "description": "Only in the global configuration. true masks secrets as [secret:NAME] in all text that goes to a model and substitutes them into tool calls. The default is true."
+        },
         "mcp_stdio": {
           "type": "boolean",
           "description": "Only in the global configuration. true runs MCP stdio servers in the OS jail."

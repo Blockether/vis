@@ -1,8 +1,8 @@
 //! Find secrets in text and mask them before a model sees them.
 //!
 //! [`scan`] returns the byte spans of secrets. A [`Vault`] replaces each span with a
-//! stable marker such as `[REDACTED:github-token:3fa9c1]` and keeps the value, so a
-//! tool can still use it locally through [`Vault::restore`] or [`Vault::reveal`].
+//! named marker such as `[secret:DATABASE_URL]` and keeps the value, so a tool can
+//! still use it locally through [`Vault::restore`] or [`Vault::value`].
 //!
 //! Detection has two stages. Rules find candidates: known token formats, private key
 //! blocks, credentials in URLs and values assigned to secret-like names. A small
@@ -21,8 +21,7 @@ mod rules;
 
 pub use detect::{Candidate, THRESHOLD, candidates, scan};
 
-use std::collections::{HashMap, HashSet};
-use std::hash::BuildHasher as _;
+use std::collections::HashMap;
 
 /// One secret in the scanned text.
 #[derive(Clone, Debug, PartialEq)]
@@ -69,53 +68,108 @@ pub fn scan_with(text: &str, policy: Policy) -> Vec<Finding> {
     out
 }
 
-/// Shortest remembered value that [`Vault::mask`] also hides where no rule fires.
-/// Shorter values are too often plain words.
-const MIN_REPEAT: usize = 8;
+/// Shortest value that [`Vault::mask`] also hides where no rule fires, and shortest
+/// encoded form it looks for. Shorter values are too often plain words.
+pub const MIN_REPEAT: usize = 8;
 
-/// Masks secrets and remembers them, so that markers map back to values.
-///
-/// A marker is a keyed hash of the kind and the value. The key is random per vault,
-/// unless [`Vault::new`] gets one, so a marker tells nothing about a short value.
-/// A value seen once is masked wherever it appears again, also where no rule fires,
-/// for example a password that a later command prints without its name.
-pub struct Vault {
-    key: u64,
-    policy: Policy,
-    /// Marker -> value.
-    values: HashMap<String, String>,
-    /// Value -> marker.
-    markers: HashMap<String, String>,
-    /// Values of at least [`MIN_REPEAT`] bytes by their first two bytes, longest first.
-    repeats: HashMap<[u8; 2], Vec<String>>,
+/// Start of every marker. A marker is `[secret:NAME]`.
+pub const MARKER_PREFIX: &str = "[secret:";
+
+/// What [`Vault::mask`] writes for a literal `[secret:` in its input, so text from a
+/// file or a web page cannot pass for a marker.
+pub const ESCAPED_PREFIX: &str = "[secret\\:";
+
+/// Longest secret name.
+pub const MAX_NAME: usize = 64;
+
+/// Whether `name` can name a secret: 1 to [`MAX_NAME`] ASCII letters, digits and `_`,
+/// with at least one letter.
+pub fn is_name(name: &str) -> bool {
+    (1..=MAX_NAME).contains(&name.len())
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && name.bytes().any(|b| b.is_ascii_alphabetic())
 }
 
-impl Default for Vault {
-    fn default() -> Self {
-        Self::new(std::hash::RandomState::new().hash_one(0u64))
+/// The marker of the secret `name`.
+pub fn marker(name: &str) -> String {
+    format!("{MARKER_PREFIX}{name}]")
+}
+
+/// The names of the well-formed markers in `text`, in order, with repeats.
+pub fn marker_names(text: &str) -> Vec<&str> {
+    text.match_indices(MARKER_PREFIX)
+        .filter_map(|(start, _)| {
+            let tail = text.get(start.saturating_add(MARKER_PREFIX.len())..)?;
+            let (name, _) = tail.split_once(']')?;
+            is_name(name).then_some(name)
+        })
+        .collect()
+}
+
+/// Why [`Vault::insert`] refused a secret.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InsertError {
+    /// The name fails [`is_name`].
+    Name,
+    /// The value is empty.
+    Empty,
+}
+
+impl std::fmt::Display for InsertError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Name => "a secret name is 1 to 64 ASCII letters, digits and _, with a letter",
+            Self::Empty => "a secret value is not empty",
+        })
     }
+}
+
+impl std::error::Error for InsertError {}
+
+/// Masks secrets and remembers them by name, so markers map back to values.
+///
+/// A secret found in text is named after the key it is assigned to (`DB_PASSWORD=...`
+/// gives `DB_PASSWORD`), else after its kind and a number (`github_pat_1`). A value
+/// seen once is masked wherever it appears again, also where no rule fires, and so
+/// are its JSON-escaped, percent-encoded and base64 forms.
+#[derive(Default)]
+pub struct Vault {
+    policy: Policy,
+    /// Name -> value.
+    values: HashMap<String, String>,
+    /// Value, or one of its encoded forms -> name.
+    names: HashMap<String, String>,
+    /// Values and forms of at least [`MIN_REPEAT`] bytes by their first [`MIN_REPEAT`]
+    /// bytes, longest first.
+    repeats: HashMap<[u8; MIN_REPEAT], Vec<String>>,
+    /// Next number to try for a name base such as `github_pat`.
+    counters: HashMap<String, u32>,
+    /// Secrets that masking found since the last [`Vault::take_found`].
+    found: Vec<Found>,
+}
+
+/// A secret that [`Vault::mask`] or [`Vault::guard`] found and named.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    /// Its name, as in its marker.
+    pub name: String,
+    /// The class of the finding, such as `github-pat` or `password`.
+    pub kind: &'static str,
 }
 
 impl std::fmt::Debug for Vault {
     // Never print the values: a debug line can reach a log or a model.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Vault")
-            .field("values", &self.values.len())
+            .field("secrets", &self.values.len())
             .finish_non_exhaustive()
     }
 }
 
 impl Vault {
-    /// A vault whose markers depend on `key`. Keep the key private: with it, a short
-    /// value can be guessed from its marker. [`Vault::default`] picks a random key.
-    pub fn new(key: u64) -> Self {
-        Self {
-            key,
-            policy: Policy::default(),
-            values: HashMap::new(),
-            markers: HashMap::new(),
-            repeats: HashMap::new(),
-        }
+    /// An empty vault that masks secrets only.
+    pub fn new() -> Self {
+        Self::default()
     }
 
     /// This vault with `policy`, for example `Policy { pii: true }` to mask personal data.
@@ -130,30 +184,121 @@ impl Vault {
         self.policy = policy;
     }
 
-    /// Replace each secret in `text` with its marker. The same value gets the same
-    /// marker, and values this vault saw before are masked wherever they appear.
-    pub fn mask(&mut self, text: &str) -> String {
-        let findings = scan_with(text, self.policy);
-        let literal = literal_markers(text);
-        for f in &findings {
-            self.remember(f.kind, part(text, f.start, f.end), &literal);
+    /// Keep `value` as the secret `name`, replacing what that name held. A value that
+    /// another name held moves to `name`. Values shorter than [`MIN_REPEAT`] are masked
+    /// only where a rule finds them.
+    pub fn insert(&mut self, name: &str, value: &str) -> Result<(), InsertError> {
+        if !is_name(name) {
+            return Err(InsertError::Name);
         }
+        if value.is_empty() {
+            return Err(InsertError::Empty);
+        }
+        self.remove(name);
+        if let Some(old) = self.names.get(value).cloned() {
+            self.remove(&old);
+        }
+        self.keep(name.to_owned(), value);
+        Ok(())
+    }
+
+    /// Forget the secret `name` and return its value.
+    pub fn remove(&mut self, name: &str) -> Option<String> {
+        let value = self.values.remove(name)?;
+        self.found.retain(|f| f.name != name);
+        for form in forms(&value) {
+            if self.names.get(&form).is_some_and(|n| n == name) {
+                self.names.remove(&form);
+                if let Some(list) = head(form.as_bytes()).and_then(|k| self.repeats.get_mut(&k)) {
+                    list.retain(|v| *v != form);
+                }
+            }
+        }
+        Some(value)
+    }
+
+    /// The value of the secret `name`, for local use only. Never send it to a model.
+    pub fn value(&self, name: &str) -> Option<&str> {
+        self.values.get(name).map(String::as_str)
+    }
+
+    /// The secrets that masking found since the last call, oldest first. The caller
+    /// stores them and tells the person.
+    pub fn take_found(&mut self) -> Vec<Found> {
+        std::mem::take(&mut self.found)
+    }
+
+    /// The names of the secrets, sorted.
+    pub fn names(&self) -> Vec<&str> {
+        let mut names: Vec<&str> = self.values.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        names
+    }
+
+    /// Replace each secret in `text` with its marker, and escape each literal `[secret:`
+    /// as [`ESCAPED_PREFIX`]. Mask raw text once: a second pass escapes the markers.
+    pub fn mask(&mut self, text: &str) -> String {
+        self.mask_with(text, true)
+    }
+
+    /// Like [`Vault::mask`], but markers stay as they are. For text that was masked
+    /// before, such as a request just before it leaves for the provider.
+    pub fn guard(&mut self, text: &str) -> String {
+        self.mask_with(text, false)
+    }
+
+    fn mask_with(&mut self, text: &str, escape: bool) -> String {
+        let findings = scan_with(text, self.policy);
+        let before = self.values.len();
+        let out = self.render(text, &findings, escape);
+        if self.values.len() == before {
+            return out;
+        }
+        // A new secret can also appear before the place where a rule found it.
+        self.render(text, &findings, escape)
+    }
+
+    /// One masking pass. Known values win over findings that overlap them; a finding
+    /// with an unknown value becomes a new secret.
+    fn render(&mut self, text: &str, findings: &[Finding], escape: bool) -> String {
         let bytes = text.as_bytes();
         let mut out = String::with_capacity(text.len());
         let (mut copied, mut i, mut next) = (0, 0, 0);
         while i < bytes.len() {
-            let finding = findings.get(next);
-            if let Some(f) = finding.filter(|f| f.start == i) {
+            while findings.get(next).is_some_and(|f| f.start < i) {
+                next = next.saturating_add(1);
+            }
+            if let Some(value) = self.repeat_at(bytes, i, bytes.len()) {
+                let marker = self.marker_of(value);
                 out.push_str(part(text, copied, i));
-                out.push_str(self.marker_of(part(text, f.start, f.end)));
-                (i, copied, next) = (f.end, f.end, next.saturating_add(1));
+                out.push_str(&marker);
+                i = i.saturating_add(value.len());
+                copied = i;
                 continue;
             }
-            let limit = finding.map_or(bytes.len(), |f| f.start);
-            if let Some(value) = self.repeat_at(bytes, i, limit) {
+            if let Some(f) = findings.get(next).filter(|f| f.start == i) {
+                let value = part(text, f.start, f.end);
+                if !self.names.contains_key(value) {
+                    let name = self.new_name(field_before(text, f.start), f.kind);
+                    self.found.push(Found {
+                        name: name.clone(),
+                        kind: f.kind,
+                    });
+                    self.keep(name, value);
+                }
                 out.push_str(part(text, copied, i));
-                out.push_str(self.marker_of(value));
-                i = i.saturating_add(value.len());
+                out.push_str(&self.marker_of(value));
+                (i, copied) = (f.end, f.end);
+                continue;
+            }
+            if escape
+                && bytes
+                    .get(i..)
+                    .is_some_and(|t| t.starts_with(MARKER_PREFIX.as_bytes()))
+            {
+                out.push_str(part(text, copied, i));
+                out.push_str(ESCAPED_PREFIX);
+                i = i.saturating_add(MARKER_PREFIX.len());
                 copied = i;
                 continue;
             }
@@ -163,27 +308,22 @@ impl Vault {
         out
     }
 
-    /// The value behind `marker`, for local use only. Never send it to a model.
-    pub fn reveal(&self, marker: &str) -> Option<&str> {
-        self.values.get(marker).map(String::as_str)
-    }
-
     /// Replace each marker of this vault in `text` with its value, for a local tool
-    /// call. Text a model wrote can name any marker it saw: restore only what goes to
-    /// a trusted local tool, never what leaves the machine.
+    /// call. Text a model wrote can name any secret: the caller decides which names
+    /// may go where ([`marker_names`]) before it restores.
     pub fn restore(&self, text: &str) -> String {
         let mut out = String::with_capacity(text.len());
         let mut rest = text;
-        while let Some((before, after)) = rest.split_once("[REDACTED:") {
+        while let Some((before, after)) = rest.split_once(MARKER_PREFIX) {
             out.push_str(before);
             let value = after
                 .split_once(']')
-                .and_then(|(body, tail)| Some((self.reveal(&format!("[REDACTED:{body}]"))?, tail)));
+                .and_then(|(name, tail)| Some((self.value(name)?, tail)));
             if let Some((value, tail)) = value {
                 out.push_str(value);
                 rest = tail;
             } else {
-                out.push_str("[REDACTED:");
+                out.push_str(MARKER_PREFIX);
                 rest = after;
             }
         }
@@ -191,50 +331,179 @@ impl Vault {
         out
     }
 
-    /// Give `value` a marker unless it has one. A marker that another value holds, or
-    /// that the text already contains (`literal`), is skipped, so restore never swaps values.
-    fn remember(&mut self, kind: &str, value: &str, literal: &HashSet<&str>) {
-        if self.markers.contains_key(value) {
-            return;
-        }
-        let mut attempt = 0u32;
-        let marker = loop {
-            let h = Keyed(self.key).hash_one((kind, value, attempt));
-            let marker = format!("[REDACTED:{kind}:{:06x}]", h & 0x00ff_ffff);
-            if !self.values.contains_key(&marker) && !literal.contains(marker.as_str()) {
-                break marker;
-            }
-            attempt = attempt.wrapping_add(1);
+    /// A free name for a secret: `field` made a name, else `kind` with a number.
+    fn new_name(&mut self, field: Option<&str>, kind: &str) -> String {
+        let base: String = field
+            .unwrap_or(kind)
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .take(MAX_NAME.saturating_sub(4))
+            .collect();
+        let base = if is_name(&base) {
+            base
+        } else {
+            String::from("secret")
         };
-        self.values.insert(marker.clone(), value.to_owned());
-        self.markers.insert(value.to_owned(), marker);
-        if let [a, b, ..] = *value.as_bytes()
-            && value.len() >= MIN_REPEAT
-        {
-            let list = self.repeats.entry([a, b]).or_default();
-            list.push(value.to_owned());
-            list.sort_by_key(|v| std::cmp::Reverse(v.len()));
+        if field.is_some() && !self.values.contains_key(&base) {
+            return base;
+        }
+        let counter = self.counters.entry(base.clone()).or_insert(1);
+        loop {
+            let name = format!("{base}_{counter}");
+            *counter = counter.saturating_add(1);
+            if !self.values.contains_key(&name) {
+                return name;
+            }
         }
     }
 
-    /// The marker of a remembered value.
-    fn marker_of(&self, value: &str) -> &str {
-        self.markers.get(value).map_or("[REDACTED]", String::as_str)
+    /// Store `value` under `name` with its encoded forms.
+    fn keep(&mut self, name: String, value: &str) {
+        for form in forms(value) {
+            if self.names.contains_key(&form) {
+                continue;
+            }
+            if let Some(k) = head(form.as_bytes()) {
+                let list = self.repeats.entry(k).or_default();
+                let at = list.partition_point(|v| v.len() >= form.len());
+                list.insert(at, form.clone());
+            }
+            self.names.insert(form, name.clone());
+        }
+        self.values.insert(name, value.to_owned());
     }
 
-    /// The longest remembered value that starts at `i` and ends by `limit`.
+    /// The marker of a remembered value or form.
+    fn marker_of(&self, value: &str) -> String {
+        self.names
+            .get(value)
+            .map_or_else(|| marker("secret"), |name| marker(name))
+    }
+
+    /// The longest remembered value or form that starts at `i` and ends by `limit`.
     fn repeat_at(&self, bytes: &[u8], i: usize, limit: usize) -> Option<&str> {
         if self.repeats.is_empty() || i.saturating_add(MIN_REPEAT) > limit {
             return None;
         }
         let tail = bytes.get(i..)?;
-        let [a, b, ..] = *tail else { return None };
         self.repeats
-            .get(&[a, b])?
+            .get(&head(tail)?)?
             .iter()
             .find(|v| i.saturating_add(v.len()) <= limit && tail.starts_with(v.as_bytes()))
             .map(String::as_str)
     }
+}
+
+/// The first [`MIN_REPEAT`] bytes, the key of [`Vault::repeats`].
+fn head(bytes: &[u8]) -> Option<[u8; MIN_REPEAT]> {
+    bytes.get(..MIN_REPEAT)?.try_into().ok()
+}
+
+/// `value` and the encoded forms a tool may print it in: JSON-escaped, percent-encoded
+/// and base64. Forms equal to the value are left out.
+fn forms(value: &str) -> Vec<String> {
+    let mut out = vec![value.to_owned()];
+    for form in [
+        json_escaped(value),
+        percent_encoded(value),
+        base64(value.as_bytes()),
+    ] {
+        if !out.contains(&form) {
+            out.push(form);
+        }
+    }
+    out
+}
+
+fn json_escaped(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if u32::from(c) < 0x20 => out.push_str(&format!("\\u{:04x}", u32::from(c))),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn percent_encoded(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let sym = |n: u32| {
+        char::from(
+            ABC.get(usize::try_from(n & 63).unwrap_or(0))
+                .copied()
+                .unwrap_or(b'A'),
+        )
+    };
+    let mut out = String::with_capacity(bytes.len().div_ceil(3).saturating_mul(4));
+    for chunk in bytes.chunks(3) {
+        let [a, b, c] = [0, 1, 2].map(|k| chunk.get(k).copied().map_or(0, u32::from));
+        let n = (a << 16) | (b << 8) | c;
+        out.push(sym(n >> 18));
+        out.push(sym(n >> 12));
+        out.push(if chunk.len() > 1 { sym(n >> 6) } else { '=' });
+        out.push(if chunk.len() > 2 { sym(n) } else { '=' });
+    }
+    out
+}
+
+/// The key that the value at `start` is assigned to, as in `KEY=value`, `"key": "value"`
+/// or `key => 'value'`. Credentials in a URL (`//user:pass@`) have no key.
+fn field_before(text: &str, start: usize) -> Option<&str> {
+    let bytes = text.as_bytes();
+    let mut i = start;
+    let at = |i: usize| i.checked_sub(1).and_then(|k| bytes.get(k).copied());
+    if matches!(at(i), Some(b'"' | b'\'' | b'`')) {
+        i = i.saturating_sub(1);
+    }
+    while matches!(at(i), Some(b' ' | b'\t')) {
+        i = i.saturating_sub(1);
+    }
+    if at(i) == Some(b'>') {
+        i = i.saturating_sub(1);
+    }
+    match at(i) {
+        Some(b'=') => {
+            i = i.saturating_sub(1);
+            if at(i) == Some(b':') {
+                i = i.saturating_sub(1);
+            }
+        }
+        Some(b':') => i = i.saturating_sub(1),
+        _ => return None,
+    }
+    while matches!(at(i), Some(b' ' | b'\t')) {
+        i = i.saturating_sub(1);
+    }
+    if matches!(at(i), Some(b'"' | b'\'')) {
+        i = i.saturating_sub(1);
+    }
+    let end = i;
+    while at(i).is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-')) {
+        i = i.saturating_sub(1);
+    }
+    if i == end || at(i) == Some(b'/') {
+        return None;
+    }
+    let key = part(text, i, end);
+    key.bytes().any(|b| b.is_ascii_alphabetic()).then_some(key)
 }
 
 /// `text[start..end]`; spans come from [`scan`] and the vault, so they fall on char
@@ -243,31 +512,7 @@ fn part(text: &str, start: usize, end: usize) -> &str {
     text.get(start..end).unwrap_or_default()
 }
 
-/// Every `[REDACTED:...]` text in `text`, so new markers can avoid them.
-fn literal_markers(text: &str) -> HashSet<&str> {
-    text.match_indices("[REDACTED:")
-        .filter_map(|(start, _)| {
-            let tail = text.get(start..)?;
-            // A marker is short; a ']' far away does not close one.
-            let j = tail.bytes().take(96).position(|b| b == b']')?;
-            tail.get(..=j)
-        })
-        .collect()
-}
-
-/// SipHash keyed by the vault key: markers only need to be stable within one process.
-struct Keyed(u64);
-
-impl std::hash::BuildHasher for Keyed {
-    type Hasher = std::hash::DefaultHasher;
-    fn build_hasher(&self) -> Self::Hasher {
-        let mut h = std::hash::DefaultHasher::new();
-        std::hash::Hasher::write_u64(&mut h, self.0);
-        h
-    }
-}
-
-/// Mask `text` with a fresh vault with a random key. Use a [`Vault`] to restore values.
+/// Mask `text` with a fresh vault. Use a [`Vault`] to restore values.
 pub fn mask(text: &str) -> String {
-    Vault::default().mask(text)
+    Vault::new().mask(text)
 }

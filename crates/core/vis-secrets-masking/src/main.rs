@@ -21,7 +21,7 @@ fn main() -> io::Result<()> {
     if !findings {
         let mut text = String::new();
         io::stdin().read_to_string(&mut text)?;
-        let mut vault = vis_secrets_masking::Vault::default().with_policy(policy);
+        let mut vault = vis_secrets_masking::Vault::new().with_policy(policy);
         return stdout.write_all(vault.mask(&text).as_bytes());
     }
     let inputs: Vec<(String, Vec<u8>)> = if paths.is_empty() {

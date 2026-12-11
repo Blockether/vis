@@ -52,6 +52,7 @@ event_kinds! {
     ProviderRetry => ("provider.retry", "provider_retry_payload", true, false),
     QueuePaused => ("queue.paused", "queue_paused_payload", false, false),
     QueueResumed => ("queue.resumed", "queue_resumed_payload", false, false),
+    SecretsStored => ("secrets.stored", "secrets_stored_payload", false, false),
     SessionAgentNameUpdated => ("session.agent_name_updated", "session_agent_name_updated_payload", false, false),
     SessionCreated => ("session.created", "session_created_payload", false, false),
     SessionDeleted => ("session.deleted", "session_deleted_payload", false, false),

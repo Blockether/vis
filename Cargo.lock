@@ -4805,6 +4805,7 @@ dependencies = [
  "vis-contract",
  "vis-events",
  "vis-expr",
+ "vis-secrets-masking",
  "vis-testkit",
 ]
 
@@ -5019,6 +5020,9 @@ dependencies = [
 [[package]]
 name = "vis-secrets-masking"
 version = "1.4.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "vis-store"

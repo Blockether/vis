@@ -336,19 +336,15 @@ fn netrc_and_ampersand_values() {
 fn vault_round_trip_and_stable_markers() {
     let secret = tok("ghp_", MIX, 36);
     let text = format!("a {secret} b {secret} c PASSWORD=Hj7kL9mN2pQ4x\n");
-    let mut vault = Vault::new(7);
+    let mut vault = Vault::new();
     let masked = vault.mask(&text);
-    assert!(!masked.contains(&secret) && !masked.contains("Hj7kL9mN2pQ4x"));
+    assert_eq!(
+        masked,
+        "a [secret:github_pat_1] b [secret:github_pat_1] c PASSWORD=[secret:PASSWORD]\n"
+    );
     assert_eq!(vault.restore(&masked), text);
-    let markers: Vec<&str> = masked
-        .split_whitespace()
-        .filter(|w| w.starts_with("[REDACTED:github-pat:"))
-        .collect();
-    assert_eq!(markers.len(), 2);
-    assert_eq!(markers[0], markers[1]);
-    assert_eq!(vault.reveal(markers[0]), Some(secret.as_str()));
-    assert_eq!(Vault::new(7).mask(&text), masked);
-    assert_ne!(Vault::new(8).mask(&text), masked);
+    assert_eq!(vault.value("github_pat_1"), Some(secret.as_str()));
+    assert_eq!(Vault::new().mask(&text), masked);
 }
 
 #[test]
