@@ -7,8 +7,9 @@
 // the client is a plain object with the members the screen actually calls, and
 // every answer is the empty/no-op one unless a test hands over a fact.
 import { render } from '@testing-library/react';
+import type { Ref } from 'react';
 
-import { SessionScreen } from './SessionScreen';
+import { SessionScreen, type SessionScreenHandle } from './SessionScreen';
 import { attachmentCapabilities } from '../lib/attachment-fixtures';
 import { attached } from '../lib/attach-test-fixture';
 import { retryColdRead } from '../lib/subscriptions';
@@ -55,7 +56,9 @@ export function renderSessionScreen({
   fresh,
   attachIteration,
   attachFrames = [],
+  sessionRef,
 }: {
+  sessionRef?: Ref<SessionScreenHandle>;
   session?: Session;
   client?: Fake;
   subscriptions?: Fake;
@@ -196,6 +199,7 @@ export function renderSessionScreen({
 
   const screenFor = (sid: string) => (
     <SessionScreen
+      ref={sessionRef}
       client={client as never}
       subscriptions={subscriptions as never}
       sid={sid}

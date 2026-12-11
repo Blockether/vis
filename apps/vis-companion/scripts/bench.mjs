@@ -100,7 +100,7 @@ function transcriptPage(turns, search) {
   return { turns: turns.slice(offset, offset + limit), offset, total: turns.length, has_more: offset > 0 };
 }
 
-function makeGateway(protocol, capabilityFixture, frameTemplates, files, { turns, title, preloaded, time }) {
+function makeGateway(protocol, capabilityFixture, frameTemplates, files, { turns, title, preloaded, time, transcriptSearch }) {
   const clock = time === undefined ? Date.now : () => time;
   const root = '/bench/companion';
   const row = {
@@ -218,6 +218,9 @@ function makeGateway(protocol, capabilityFixture, frameTemplates, files, { turns
         : transcriptPage(turns, url.searchParams), live_views: { views: [] },
       input_views: { requests: [] }, model_settings: { model: null, default: null },
     });
+    if (path === `${API}/transcript/search` && transcriptSearch) {
+      return json(transcriptSearch(url.searchParams));
+    }
     if (path === `${API}/transcript`) {
       const page = transcriptPage(turns, url.searchParams);
       if (page.offset === 0) firstPageReads++;
@@ -904,7 +907,7 @@ async function main() {
   }
 }
 
-export async function benchmarkGateway(directory, { turns = history(false), title = TITLE, preloaded = false, time } = {}) {
+export async function benchmarkGateway(directory, { turns = history(false), title = TITLE, preloaded = false, time, transcriptSearch } = {}) {
   const [files, schema, attach, gatewayAnswers] = await Promise.all([
     readBuild(resolve(directory)), contractJson('schema/gateway.json'),
     contractJson('fixtures/attach-stream.json'), contractJson('fixtures/gateway-answers.json'),
@@ -914,7 +917,7 @@ export async function benchmarkGateway(directory, { turns = history(false), titl
     min_gateway: properties.min_gateway.const, version: '0.0.0-bench', build: null };
   const templates = attach.compactions.find(({ name }) => name === 'text deltas merge within one span').log;
   return { files, gateway: makeGateway(protocol, gatewayAnswers.answers['GET /v1/capabilities'], templates, files,
-    { turns, title, preloaded, time }) };
+    { turns, title, preloaded, time, transcriptSearch }) };
 }
 
 export const deltaToken = (index) => `bench-delta-${String(index).padStart(3, '0')}`;

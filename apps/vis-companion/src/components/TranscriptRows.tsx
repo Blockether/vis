@@ -1,5 +1,6 @@
 import { memo, type ComponentProps, type ReactNode } from 'react';
 import { AssistantMessage, TranscriptChunk, UserMessage } from './ChatContent';
+import { TurnDisclosureScope } from '../lib/chunk-hold';
 import { turnChunks } from '../lib/turn-chunks';
 import type { TranscriptTurn } from '../lib/types';
 
@@ -40,31 +41,43 @@ export const OUTLINE_RAIL_CLASS =
  */
 export function StoredTurnRow({
   turn,
+  feedPosition,
+  feedSize,
   ...answer
 }: Omit<ComponentProps<typeof AssistantMessage>, 'turn'> & {
   turn: TranscriptTurn;
+  feedPosition?: number;
+  feedSize?: number;
 }) {
   const request = turn.display_request || turn.request || '';
   // A turn skips its own paint, in `AssistantMessage` (`useMeasuredPaintSkip`), never from
   // this wrapper: the size a skip stands in for has to be the one that turn MEASURED.
+  const Row = feedPosition === undefined ? 'div' : 'article';
   return (
-    <div data-turn-id={turn.turn_id}>
-      {(turn.request_kind === 'council' || request || (turn.attachments?.length ?? 0) > 0) && (
-        <UserMessage
-          position={turn.position}
-          createdAt={turn.created_at}
-          requestKind={turn.request_kind}
-          council={turn.council}
-          attachments={turn.attachments}
-          client={answer.client}
-          sid={answer.sid}
-          turnId={turn.turn_id}
-        >
-          {request}
-        </UserMessage>
-      )}
-      <AssistantMessage turn={turn} {...answer} />
-    </div>
+    <TurnDisclosureScope value={turn.turn_id}>
+      <Row
+        data-turn-id={turn.turn_id}
+        tabIndex={feedPosition === undefined ? undefined : -1}
+        aria-posinset={feedPosition}
+        aria-setsize={feedSize}
+      >
+        {(turn.request_kind === 'council' || request || (turn.attachments?.length ?? 0) > 0) && (
+          <UserMessage
+            position={turn.position}
+            createdAt={turn.created_at}
+            requestKind={turn.request_kind}
+            council={turn.council}
+            attachments={turn.attachments}
+            client={answer.client}
+            sid={answer.sid}
+            turnId={turn.turn_id}
+          >
+            {request}
+          </UserMessage>
+        )}
+        <AssistantMessage turn={turn} {...answer} />
+      </Row>
+    </TurnDisclosureScope>
   );
 }
 
@@ -75,14 +88,33 @@ export function StoredTurnRow({
 export const TurnChunks = memo(function TurnChunks({
   turns,
   rows,
+  pinnedTurnId,
 }: {
-  turns: readonly { position?: number }[];
+  turns: readonly { position?: number; turn_id: string }[];
   rows: readonly ReactNode[];
+  /** The turn a jump is going to: its chunk mounts whatever the band says. */
+  pinnedTurnId?: string | null;
 }) {
   const chunks = turnChunks(turns);
-  return chunks.map((chunk, at) => (
-    <TranscriptChunk key={chunk.key} live={at === chunks.length - 1}>
-      {rows.slice(chunk.start, chunk.start + chunk.turns.length)}
-    </TranscriptChunk>
-  ));
+  const landing = pinnedTurnId == null ? -1 : chunks.findIndex((chunk) =>
+    chunk.turns.some((turn) => turn.turn_id === pinnedTurnId));
+  return chunks.map((chunk, at) => {
+    const live = at === chunks.length - 1;
+    // The short native glide can start in a neighbor. Mount both sides in the
+    // same commit as the target so the glide never aims from a guessed height.
+    const pinned = landing >= 0 && Math.abs(landing - at) <= 1;
+    return (
+      <TranscriptChunk
+        key={chunk.key}
+        live={live}
+        pinned={pinned}
+        // Older chunks start empty and mount when they come near the reader, so a jump or
+        // a page of history does not mount every turn between the reader and the tail.
+        deferred={at > 0}
+        turnIds={chunk.turns.map((turn) => turn.turn_id)}
+      >
+        {rows.slice(chunk.start, chunk.start + chunk.turns.length)}
+      </TranscriptChunk>
+    );
+  });
 });
