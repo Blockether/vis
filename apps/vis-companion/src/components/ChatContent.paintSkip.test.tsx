@@ -547,6 +547,46 @@ describe('the turn beside the one being read is never skipped', () => {
     expect([watched(box), resizing(box), watched(part)]).toEqual([false, false, false]);
   });
 
+  it('empties a far chunk at its measured height and fills it again near the reader', async () => {
+    // Regression: every turn the reader ever reached stayed mounted. 2 000 turns held 77 MB
+    // of heap, and a jump to the first turn mounted all 2 000.
+    const view = render(
+      <TranscriptChunk live={false} turns={2} firstTurnId="t1">
+        <p data-turn-id="t1">one</p>
+        <p data-turn-id="t2">two</p>
+      </TranscriptChunk>,
+    );
+    const chunk = view.container.querySelector('[data-turn-chunk]') as HTMLElement;
+    layout(chunk, 600, 480);
+    const band = (near: boolean) => {
+      for (const neighbour of neighbours.filter((entry) => entry.target === chunk && entry.rootMargin === '200%'))
+        act(() => neighbour.report(near));
+    };
+    band(false);
+    expect(chunk.querySelector('[data-turn-id]')).toBeNull();
+    expect(chunk.style.height).toBe('480px');
+    expect(chunk.dataset.firstTurn).toBe('t1');
+
+    band(true);
+    expect(chunk.querySelectorAll('[data-turn-id]')).toHaveLength(2);
+    expect(chunk.style.height).toBe('');
+  });
+
+  it('keeps a far chunk whole while the reader has something open in it', () => {
+    const view = render(
+      <TranscriptChunk live={false} turns={1}>
+        <details open data-turn-id="t1">
+          <summary>open</summary>
+        </details>
+      </TranscriptChunk>,
+    );
+    const chunk = view.container.querySelector('[data-turn-chunk]') as HTMLElement;
+    layout(chunk, 600, 300);
+    for (const neighbour of neighbours.filter((entry) => entry.target === chunk && entry.rootMargin === '200%'))
+      act(() => neighbour.report(false));
+    expect(chunk.querySelector('details')).not.toBeNull();
+  });
+
   it('keeps the turn order between reports while no turn comes or goes', () => {
     // Regression: each report sorted every turn by DOM position again. A 2 000-turn
     // session that streamed spent most of its main thread there (4.1 s of script for

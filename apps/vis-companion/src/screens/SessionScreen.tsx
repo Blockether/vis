@@ -5991,6 +5991,9 @@ export function SessionScreen({
   // waits until the layout effect below finds its row mounted, and then puts it at
   // the top of the transcript. A turn still on the gateway is paged in first.
   const [jumpTarget, setJumpTarget] = useState<string | null>(null);
+  // The turn a jump glides to. Its chunk stays mounted until the glide ends, or the
+  // chunk empties as the band leaves it behind and the glide loses its row.
+  const [glideTarget, setGlideTarget] = useState<string | null>(null);
   // Stops listening for the end of the last jump's glide.
   const stopJumpGlideRef = useRef<(() => void) | null>(null);
   useEffect(() => () => stopJumpGlideRef.current?.(), []);
@@ -6044,6 +6047,7 @@ export function SessionScreen({
     const viewport = scrollRef.current;
     const row = rowsOfColumn(transcriptRef.current).find((child) => child.dataset.turnId === jumpTarget);
     if (!viewport || !row) return;
+    setGlideTarget(jumpTarget);
     followingRef.current = false;
     const lineOf = () =>
       viewport.scrollTop +
@@ -6061,6 +6065,7 @@ export function SessionScreen({
     stopJumpGlideRef.current?.();
     stopJumpGlideRef.current = glideTo(viewport, lineOf, () => {
       stopJumpGlideRef.current = null;
+      setGlideTarget(null);
       if (!row.isConnected) return;
       // An anchor correction under the glide is a script write, and it stops the glide
       // short of the turn. Put the reader on the turn, unless a hand took the scroller.
@@ -6517,7 +6522,7 @@ export function SessionScreen({
                     </div>
                   )}
 
-                  <TurnChunks turns={visibleTurns} rows={turnRows} />
+                  <TurnChunks turns={visibleTurns} rows={turnRows} pinnedTurnId={jumpTarget ?? glideTarget} />
 
                   {settlingRow}
 
