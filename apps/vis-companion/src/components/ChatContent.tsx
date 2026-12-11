@@ -4843,8 +4843,6 @@ function useMeasuredPaintSkip(live: boolean, memoryKey?: string) {
 // A compositor fling can advance by several screens before JS sees a scroll.
 const CHUNK_MOUNT_MARGIN_PX = 9000;
 const CHUNK_MOUNT_MARGIN = `${CHUNK_MOUNT_MARGIN_PX}px 0px`;
-/** A chunk this many screens from the reader mounts in the same frame that it came near. */
-const CHUNK_MOUNT_NOW_SCREENS = 2;
 /** The mean height of a settled turn, for a turn that was never measured. */
 let turnHeightGuess = 240;
 let settledTurns = 0;
@@ -4933,42 +4931,6 @@ function holdsReader(box: Element): boolean {
 type ChunkReport = (near: boolean, distance?: number) => void;
 const chunkReports = new WeakMap<Element, ChunkReport>();
 
-/** Chunks waiting to mount, with their distance from the screen when they came near. */
-const pendingMounts = new Map<() => boolean, number>();
-let mountTimer: ReturnType<typeof setTimeout> | null = null;
-
-/**
- * Mount a chunk that came into the band but not onto the screen, one chunk a task and
- * the nearest first. Measured on 2 000 turns, a fling that mounted the whole band at each
- * landing mounted two thirds of the session in a second, mostly chunks that the next
- * wheel left behind before anyone saw them. A chunk that left the band meanwhile stays
- * empty; one that the reader reaches first mounts at once.
- */
-function mountSoon(mount: () => boolean, distance: number): void {
-  pendingMounts.set(mount, distance);
-  if (mountTimer === null) mountTimer = setTimeout(mountNext, 0);
-}
-
-function mountNext(): void {
-  mountTimer = null;
-  const pause = lastFling + FLING_MOUNT_PAUSE_MS - Date.now();
-  if (pause > 0) {
-    mountTimer = setTimeout(mountNext, pause);
-    return;
-  }
-  while (pendingMounts.size) {
-    let next: (() => boolean) | null = null;
-    let nearest = Infinity;
-    for (const [mount, distance] of pendingMounts) {
-      if (distance < nearest) [next, nearest] = [mount, distance];
-    }
-    if (!next) return;
-    pendingMounts.delete(next);
-    if (next()) break;
-  }
-  if (pendingMounts.size) mountTimer = setTimeout(mountNext, 0);
-}
-
 /** A fling can outrun the observer. Mount the destination before this scroll paints. */
 function mountLandingChunks(root: Element, low: number, high: number): void {
   const column = root.querySelector(':scope > .transcript-column') ?? root;
@@ -5000,27 +4962,8 @@ const lastScroll = new WeakMap<EventTarget, number>();
 const pendingReleases = new Map<EventTarget, Set<() => void>>();
 let releaseTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** When a scroller last moved by more than its own height in one event. */
-let lastFling = -Infinity;
-/** Band mounts wait this long after a fling step: the next step may leave them behind. */
-const FLING_MOUNT_PAUSE_MS = 150;
-
 function watchScrolling(root: EventTarget): void {
-  const scroller = root instanceof Element ? root : null;
-  let top = scroller?.scrollTop ?? 0;
-  let at = 0;
-  root.addEventListener('scroll', () => {
-    const now = Date.now();
-    if (scroller) {
-      // A wheel animates over several frames: judge the speed, not one step. A screen
-      // in a tenth of a second is past reading.
-      const speed = Math.abs(scroller.scrollTop - top) / Math.max(8, now - (lastScroll.get(root) ?? at));
-      if (speed * 100 > scroller.clientHeight) lastFling = now;
-      top = scroller.scrollTop;
-    }
-    at = now;
-    lastScroll.set(root, now);
-  }, { passive: true });
+  root.addEventListener('scroll', () => lastScroll.set(root, Date.now()), { passive: true });
 }
 
 /**
@@ -5178,16 +5121,9 @@ export function TranscriptChunk({
     const box = paintSkip.current;
     if (!box) return;
     const root: EventTarget | null = scrollerOf(box) ?? (typeof window === 'undefined' ? null : window);
-    const mountLater = () => {
-      if (state.current.far || state.current.mounted) return false;
-      flushSync(() => setMounted(true));
-      return true;
-    };
-    return observeChunk(box, (near, distance) => {
+    return observeChunk(box, (near) => {
       state.current.far = !near;
-      // Within two screens the chunk can be on screen before a task runs.
-      if (near && distance !== undefined && distance > CHUNK_MOUNT_NOW_SCREENS) mountSoon(mountLater, distance);
-      else if (near) setMounted(true);
+      if (near) setMounted(true);
       else if (root) releaseWhenResting(root, release);
       else release();
     });
