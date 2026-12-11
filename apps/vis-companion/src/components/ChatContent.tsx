@@ -5045,6 +5045,15 @@ export function TranscriptChunk({
   );
 }
 
+/**
+ * `toLocaleString('en-GB', { hourCycle: 'h23' })` with the fields that it adds itself.
+ * Each call of `toLocaleString` builds a new formatter; a remounted chunk stamps 32 turns.
+ */
+const turnStampFormat = new Intl.DateTimeFormat('en-GB', {
+  hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric',
+  hour: 'numeric', minute: 'numeric', second: 'numeric',
+});
+
 function TurnStamp({ position, createdAt }: { position?: number; createdAt?: number }) {
   'use no memo'; // The owner caches the stamp; it has no state.
 
@@ -5056,7 +5065,7 @@ function TurnStamp({ position, createdAt }: { position?: number; createdAt?: num
     <span className="ml-auto font-normal text-dialog-hint tabular-nums">
       {hasDate && (
         <time dateTime={date.toISOString()}>
-          {date.toLocaleString('en-GB', { hourCycle: 'h23' })}
+          {turnStampFormat.format(date)}
         </time>
       )}
       {hasPosition && hasDate && ' / '}

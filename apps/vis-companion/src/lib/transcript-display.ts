@@ -25,12 +25,27 @@ export function pinTranscriptDisplay(): void {
   pinned = true;
 }
 
+const listeners = new Set<() => void>();
+
+function notify(): void {
+  for (const changed of [...listeners]) changed();
+}
+
+/**
+ * Every turn reads a switch, so the window keeps one listener for all of them. Measured on
+ * 2 000 turns, a listener pair for each mounted turn made each remount of far history pay
+ * for adding and removing hundreds of window listeners.
+ */
 function subscribe(changed: () => void): () => void {
-  globalThis.addEventListener?.(CHANGE, changed);
-  globalThis.addEventListener?.('storage', changed);
+  if (!listeners.size) {
+    globalThis.addEventListener?.(CHANGE, notify);
+    globalThis.addEventListener?.('storage', notify);
+  }
+  listeners.add(changed);
   return () => {
-    globalThis.removeEventListener?.(CHANGE, changed);
-    globalThis.removeEventListener?.('storage', changed);
+    if (!listeners.delete(changed) || listeners.size) return;
+    globalThis.removeEventListener?.(CHANGE, notify);
+    globalThis.removeEventListener?.('storage', notify);
   };
 }
 
