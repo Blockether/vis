@@ -231,20 +231,29 @@ fn a_quiet_each_is_rebuilt_if_an_earlier_branch_frees_the_copy_budget() {
 #[test]
 #[ignore = "bench"]
 fn bench_client_logic() {
-    let view: Value = serde_json::from_str(&std::fs::read_to_string("/tmp/bench-view.json").unwrap()).unwrap();
+    let view: Value =
+        serde_json::from_str(&std::fs::read_to_string("/tmp/bench-view.json").unwrap()).unwrap();
     let t = std::time::Instant::now();
     let mut pane = Pane::opened(view);
     let open = t.elapsed();
     let n = model::walk(&pane.view["nodes"]).count();
     let t = std::time::Instant::now();
-    for _ in 0..20 { assert!(pane.press("sort-name", 0)); }
+    for _ in 0..20 {
+        assert!(pane.press("sort-name", 0));
+    }
     let sort = t.elapsed() / 20;
     let t = std::time::Instant::now();
-    for _ in 0..20 { assert!(pane.press("flip", 0)); }
+    for _ in 0..20 {
+        assert!(pane.press("flip", 0));
+    }
     let flip = t.elapsed() / 20;
     let big = model::node_at(&pane.view, "big").unwrap().clone();
     let t = std::time::Instant::now();
-    for _ in 0..20 { std::hint::black_box(model::ordered_rows(&big, None)); }
+    for _ in 0..20 {
+        std::hint::black_box(model::ordered_rows(&big, None));
+    }
     let table = t.elapsed() / 20;
-    eprintln!("BENCH tui open={open:?} nodes={n} sort_press={sort:?} flip_press={flip:?} table5000={table:?}");
+    eprintln!(
+        "BENCH tui open={open:?} nodes={n} sort_press={sort:?} flip_press={flip:?} table5000={table:?}"
+    );
 }
