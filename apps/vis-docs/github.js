@@ -388,8 +388,17 @@ export async function inspectRepository(source, env, guard) {
     if (!directories.has(directory)) directories.set(directory, await contents(prefix + directory));
     assert(regular(directories.get(directory), name), `Expected a regular file at ${path}.`);
   }
-  for (const locator of Object.values(contract.implementations))
+  for (const [kind, locator] of Object.entries(contract.implementations)) {
+    if (kind === 'native') {
+      // Native builds ship as release assets, listed by the release index.
+      assert(
+        (release.assets ?? []).some((asset) => asset.name === 'vis-extension-release.json'),
+        'A native extension needs vis-extension-release.json in its GitHub release.',
+      );
+      continue;
+    }
     await checkEntry(locator.split('#', 1)[0]);
+  }
   const skills = (contract.skills ?? []).map(skillPath);
   assert(new Set(skills).size === skills.length, 'vis-extension.json repeats a skills directory.');
   assert(

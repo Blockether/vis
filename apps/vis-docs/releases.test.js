@@ -193,6 +193,24 @@ test('numeric release order keeps a newer stable release when a backport is appr
   expect((await detail()).data.version).toBe('1.10.0');
 });
 
+test('a native package needs the release index of its builds, not an entry in Git', async () => {
+  // vis-spel 0.5.0 to 0.5.2 failed publication: the Center read the native
+  // implementation object as a path.
+  const native = { entry: 'bin/vis-greeter', protocol: { min: 1, max: 1 } };
+  fixture.controls.releases = [];
+  const { revision } = publish('1.0.0', 'a');
+  const contract = { ...fixture.controls.contract, version: '1.0.0', implementations: { native } };
+  fixture.controls.contracts.set(revision, contract);
+  const missing = await post('/api/preview');
+  expect(missing.status).toBe(400);
+  expect((await missing.json()).error).toContain('vis-extension-release.json');
+  fixture.controls.releases[0].assets = [{ name: 'vis-extension-release.json', state: 'uploaded' }];
+  const admitted = await post('/api/preview');
+  const item = await admitted.json();
+  expect(admitted.status, JSON.stringify(item)).toBe(200);
+  expect(item).toMatchObject({ version: '1.0.0', dependencies: [] });
+  expect(fixture.controls.requests.some((url) => url.includes('/contents/plugins/greeting/bin'))).toBe(false);
+});
 test('drafts, missing published releases, invalid tags and manifest mismatches are not admitted', async () => {
   fixture.controls.releases = [];
   expect((await post('/api/preview')).status).toBe(400);
