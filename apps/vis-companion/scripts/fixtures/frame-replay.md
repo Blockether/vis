@@ -34,6 +34,5 @@ search exposure, not browser Find toolbar behavior. The DOM frame guard sees
 missing rows or laid-out text boxes and reading-line drift, but cannot detect
 compositor-only flashes or count frames a browser does not deliver.
 
-Run the gate locally for now. Chromium still reports blank DOM samples in both
-the pre-unmount reference and the reverted build. Identical checkpoints do not
-make a failed guard pass.
+Run the gate locally for now. A comparison to a build with known blank frames
+still exits nonzero even when the candidate is clean and every checkpoint matches.

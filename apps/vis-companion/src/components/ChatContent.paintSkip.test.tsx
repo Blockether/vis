@@ -547,6 +547,37 @@ describe('the turn beside the one being read is never skipped', () => {
     expect([watched(box), resizing(box), watched(part)]).toEqual([false, false, false]);
   });
 
+  it('reveals the landing and the next fling step without waiting for observers', () => {
+    const { container } = render(
+      <div data-keeps-reading-position>
+        {[5000, 6900, 9100].map((start) => (
+          <TranscriptChunk key={start} live={false}>{start}</TranscriptChunk>
+        ))}
+      </div>,
+    );
+    const scroller = container.firstElementChild as HTMLElement;
+    layout(scroller, 600, 800);
+    Object.defineProperty(scroller, 'clientWidth', { value: 600 });
+    const chunks = [...scroller.querySelectorAll<HTMLElement>('[data-turn-chunk]')];
+    for (const chunk of chunks) {
+      layout(chunk, 600, 1000);
+      const rect = chunk.getBoundingClientRect;
+      chunk.getBoundingClientRect = () => {
+        const top = Number(chunk.textContent) - scroller.scrollTop;
+        return { ...rect(), top, bottom: top + 1000 } as DOMRect;
+      };
+    }
+    flushFrames();
+    waitOut();
+    expect(chunks.map((chunk) => chunk.style.contentVisibility)).toEqual(['auto', 'auto', 'auto']);
+
+    scroller.scrollTop = 5000;
+    scroller.dispatchEvent(new Event('scroll'));
+
+    // No IntersectionObserver callback or animation frame has run yet.
+    expect(chunks.map((chunk) => chunk.style.contentVisibility)).toEqual(['', '', 'auto']);
+  });
+
   it('keeps far turns in the document and preserves their controls', () => {
     const view = render(
       <TranscriptChunk live={false}>

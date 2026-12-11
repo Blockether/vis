@@ -4338,6 +4338,8 @@ function scrollerOf(box: Element): Element | null {
   return scroller;
 }
 
+type PaintSkipReport = { near: (near: boolean) => void; reveal: () => void };
+
 /** Track visibility and warm neighbors for all turns sharing one scroller. */
 type Neighbourhood = {
   observer: IntersectionObserver;
@@ -4345,7 +4347,9 @@ type Neighbourhood = {
   seen: Map<Element, boolean>;
   /** What each turn was last told, so nothing is told it twice. */
   told: Map<Element, boolean>;
-  report: Map<Element, (near: boolean) => void>;
+  report: Map<Element, PaintSkipReport>;
+  /** Outermost boxes, including live owners that never skip themselves. */
+  roots: Element[] | null;
   /** The turns top to bottom, from the last sort; new turns wait at the end. */
   order: Element[];
   /** The turns grouped by the turn that holds them, or null after a turn came or went. */
@@ -4412,8 +4416,41 @@ function settle(hood: Neighbourhood): void {
     const near = warm.has(box);
     if (hood.told.get(box) === near) continue;
     hood.told.set(box, near);
-    hood.report.get(box)?.(near);
+    hood.report.get(box)?.near(near);
   }
+}
+
+/** Reveal the destination before paint, rather than waiting for the observer and its next frame. */
+function revealOnScroll(root: Element, hood: Neighbourhood): void {
+  let lastTop = root.scrollTop;
+  root.addEventListener('scroll', () => {
+    const top = root.scrollTop;
+    const delta = top - lastTop;
+    lastTop = top;
+    // The observer's 100% margin is one root width on every side. A small
+    // scroll stays inside that band and needs no synchronous walk.
+    const distance = Math.abs(delta);
+    if (distance <= root.clientWidth || isViewportRotating()) return;
+    const port = root.getBoundingClientRect();
+    // Scroll events precede animation callbacks. Keep the next step of a fling warm as
+    // well. Cap the extra work so an outline jump does not reveal the whole transcript.
+    const ahead = Math.min(distance, port.height * 3);
+    const low = port.top - (delta < 0 ? ahead : 0);
+    const high = port.bottom + (delta > 0 ? ahead : 0);
+    hood.roots ??= [...new Set([...hood.seen.keys(), ...hood.parts.keys()])]
+      .filter((box) => !hood.ownerOf.has(box));
+    let level = hood.roots;
+    while (level.length) {
+      const visible = level.filter((box) => {
+        const rect = box.getBoundingClientRect();
+        return rect.bottom > low && rect.top < high;
+      });
+      // A skipped parent's children have no layout. Drop skips in a batch before
+      // reading the next level, so we never read a child's placeholder position.
+      for (const box of visible) hood.report.get(box)?.reveal();
+      level = visible.flatMap((box) => [...(hood.parts.get(box) ?? [])]);
+    }
+  }, { passive: true });
 }
 
 function neighbourhoodFor(root: Element | null): Neighbourhood | null {
@@ -4422,7 +4459,7 @@ function neighbourhoodFor(root: Element | null): Neighbourhood | null {
   if (known) return known;
   const seen = new Map<Element, boolean>();
   const told = new Map<Element, boolean>();
-  const report = new Map<Element, (near: boolean) => void>();
+  const report: Neighbourhood['report'] = new Map();
   const observer = new IntersectionObserver(
     (entries) => {
       const moved: Element[] = [];
@@ -4440,11 +4477,13 @@ function neighbourhoodFor(root: Element | null): Neighbourhood | null {
     { root, rootMargin: PAINT_SKIP_NEAR_MARGIN },
   );
   const hood: Neighbourhood = {
-    observer, seen, told, report, order: [], groups: null, queued: false,
+    observer, seen, told, report, roots: null, order: [], groups: null, queued: false,
     watched: new Set(), ownerOf: new Map(), parts: new Map(), unplaced: new Set(),
   };
-  if (root) scrollerNeighbourhoods.set(root, hood);
-  else windowNeighbourhood = hood;
+  if (root) {
+    scrollerNeighbourhoods.set(root, hood);
+    if (root.hasAttribute('data-keeps-reading-position')) revealOnScroll(root, hood);
+  } else windowNeighbourhood = hood;
   return hood;
 }
 
@@ -4503,13 +4542,14 @@ function queuePlacement(hood: Neighbourhood, parts: Iterable<Element>): void {
   });
 }
 
-function observeNear(box: Element, onNear: (near: boolean) => void): () => void {
+function observeNear(box: Element, report: PaintSkipReport): () => void {
   const hood = neighbourhoodFor(scrollerOf(box));
   if (!hood) return () => {};
   if (!hood.seen.has(box)) hood.order.push(box);
   hood.seen.set(box, false);
-  hood.report.set(box, onNear);
+  hood.report.set(box, report);
   hood.groups = null;
+  hood.roots = null;
   // A part registers before its turn, and a turn before its chunk: layout effects run
   // from the leaves up.
   const owner = box.parentElement?.closest('[data-transcript-message], [data-turn-chunk]');
@@ -4530,6 +4570,7 @@ function observeNear(box: Element, onNear: (near: boolean) => void): () => void 
     hood.told.delete(box);
     hood.report.delete(box);
     hood.groups = null;
+    hood.roots = null;
     if (owner) {
       const parts = hood.parts.get(owner);
       parts?.delete(box);
@@ -4697,10 +4738,13 @@ function useMeasuredPaintSkip(live: boolean) {
       };
     };
 
-    const unwatchNear = observeNear(box, (isNear) => {
-      if (isNear === near) return;
-      near = isNear;
-      scheduleBoxes([box]);
+    const unwatchNear = observeNear(box, {
+      near: (isNear) => {
+        if (isNear === near) return;
+        near = isNear;
+        scheduleBoxes([box]);
+      },
+      reveal: unarm,
     });
 
     const stop = observeBox(box, measure);
