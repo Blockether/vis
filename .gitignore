@@ -1,5 +1,7 @@
 # Build output. `target/` is the Cargo target folder of each crate and app.
 target/
+# Worktrees made by bin/wt.
+/.worktrees/
 /dist/
 node_modules/
 *.tsbuildinfo

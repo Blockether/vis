@@ -1,0 +1,87 @@
+#!/bin/sh
+# Worktrees that share compiled dependencies and keep their build output in one place.
+#   bin/wt new <name> [base]    worktree <root>/<name> on branch wt/<name>, from origin/main by default
+#   bin/wt run <name> -- cmd    run cmd in the worktree with its build env
+#   bin/wt env <name>           print that env, for `eval "$(bin/wt env <name>)"`
+#   bin/wt rm <name>            remove the worktree, its build dir and its merged branch
+#   bin/wt ls                   worktrees and the size of their build dirs
+#   bin/wt sweep [days]         delete build dirs of gone worktrees and files unused for days (7)
+# The root is $VIS_WT_ROOT, else .worktrees in the main checkout. Build output goes to
+# target/wt/<name> in the main checkout. Incremental caches are off: one-shot builds do not reuse
+# them. sccache, when installed, shares compiled dependencies between worktrees.
+set -eu
+main=$(cd "$(dirname "$0")/.." && git worktree list --porcelain | sed -n '1s/^worktree //p')
+root=${VIS_WT_ROOT:-$main/.worktrees}
+usage() {
+    sed -n '2,8s/^# //p' "$0" >&2
+    exit 2
+}
+[ $# -ge 1 ] || usage
+cmd=$1
+shift
+name_arg() {
+    [ $# -ge 1 ] || usage
+    case "$1" in
+        '' | */* | .*) echo "bin/wt: bad name: $1" >&2; exit 2 ;;
+    esac
+    name=$1
+    dir=$root/$name
+    build=$main/target/wt/$name
+}
+build_env() {
+    echo "export CARGO_TARGET_DIR='$build' CARGO_INCREMENTAL=0"
+    if command -v sccache >/dev/null 2>&1; then
+        echo "export RUSTC_WRAPPER=sccache SCCACHE_CACHE_SIZE=\${SCCACHE_CACHE_SIZE:-30G}"
+    fi
+}
+case "$cmd" in
+    new)
+        name_arg "$@"
+        base=${2:-origin/main}
+        git -C "$main" fetch -q origin
+        mkdir -p "$root"
+        git -C "$main" worktree add -q -b "wt/$name" "$dir" "$base"
+        echo "$dir"
+        build_env
+        ;;
+    env)
+        name_arg "$@"
+        build_env
+        ;;
+    run)
+        name_arg "$@"
+        shift
+        [ "${1:-}" = -- ] && shift
+        [ $# -ge 1 ] || usage
+        [ -d "$dir" ] || { echo "bin/wt: no worktree $dir" >&2; exit 1; }
+        eval "$(build_env)"
+        cd "$dir"
+        exec "$@"
+        ;;
+    rm)
+        name_arg "$@"
+        if [ -d "$dir" ]; then
+            git -C "$main" worktree remove "$dir"
+        fi
+        rm -rf "$build"
+        git -C "$main" branch -d "wt/$name" 2>/dev/null || true
+        ;;
+    ls)
+        git -C "$main" worktree list
+        [ -d "$main/target/wt" ] && du -sh "$main"/target/wt/* 2>/dev/null || true
+        ;;
+    sweep)
+        days=${1:-7}
+        # A build dir stays while any registered worktree, under any root, has its name.
+        names=$(git -C "$main" worktree list --porcelain | sed -n 's|^worktree .*/||p')
+        for build in "$main"/target/wt/*; do
+            [ -d "$build" ] || continue
+            if ! printf '%s\n' "$names" | grep -Fxq "$(basename "$build")"; then
+                rm -rf "$build"
+            elif command -v cargo-sweep >/dev/null 2>&1; then
+                cargo sweep --time "$days" "$build" >/dev/null
+            fi
+        done
+        ;;
+    *) usage ;;
+esac

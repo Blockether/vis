@@ -38,8 +38,10 @@ Each line: situation -> what to do. Commands run from the repo root with 2 jobs 
 - Edit in `contract/schema/`, `contract/engine/` or a file that `xtask gen` reads ->
   `cargo run -q --locked -j2 -p xtask -- gen`; commit its outputs in the same commit.
 - `*.gen.*` conflict in a merge or rebase -> take either side, run `xtask gen`; never merge by hand.
-- Other sessions' uncommitted changes in files you regenerate -> `git worktree add` a clean checkout of
-  `origin/main`, make the change and generate there; delete the worktree after the push.
+- Other sessions' uncommitted changes in files you regenerate -> `bin/wt new <name>` a clean checkout of
+  `origin/main`, make the change and generate there; `bin/wt rm <name>` after the push.
+- Otherwise work in the main checkout. Build in a worktree only through `bin/wt run <name> -- ...`
+  (shared target root, no incremental cache, sccache when installed).
 - Lint exception -> `#[expect(lint, reason = "...")]`; the reason names the invariant
   (`xtask -- reasons` refuses `fix`, `ok`, `temp`).
 - Repo path needed at run time -> look up from the current directory to the workspace `Cargo.toml`; never
