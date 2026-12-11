@@ -1,0 +1,711 @@
+[
+  {
+    "turn_id": "18000000-0000-4000-8000-000000000001",
+    "position": 1,
+    "status": "completed",
+    "created_at": 1767225600000,
+    "request": "Captured request 1. The original request has been removed.",
+    "iterations": [
+      {
+        "id": "18000001-0000-4000-8000-000000001000",
+        "position": 1,
+        "assistant_prose": "Captured reply 1, step 1, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000001001",
+        "position": 2,
+        "assistant_prose": "Captured reply 1, step 2, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000001002",
+        "position": 3,
+        "assistant_prose": "Captured reply 1, step 3, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000001003",
+        "position": 4,
+        "assistant_prose": "Captured reply 1, step 4, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000001004",
+        "position": 5,
+        "assistant_prose": "Captured reply 1, step 5, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000001005",
+        "position": 6
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000001006",
+        "position": 7
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000001007",
+        "position": 8
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000001008",
+        "position": 9
+      }
+    ]
+  },
+  {
+    "turn_id": "18000000-0000-4000-8000-000000000002",
+    "position": 2,
+    "status": "completed",
+    "created_at": 1767225606000,
+    "request": "Captured request 2. The original request has been removed.",
+    "iterations": [
+      {
+        "id": "18000001-0000-4000-8000-000000002000",
+        "position": 1,
+        "assistant_prose": "Captured reply 2, step 1, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002001",
+        "position": 2
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002002",
+        "position": 3,
+        "assistant_prose": "Captured reply 2, step 3, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002003",
+        "position": 4
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002004",
+        "position": 5,
+        "assistant_prose": "Captured reply 2, step 5, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002005",
+        "position": 6
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002006",
+        "position": 7
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002007",
+        "position": 8
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002008",
+        "position": 9,
+        "assistant_prose": "Captured reply 2, step 9, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002009",
+        "position": 10,
+        "assistant_prose": "Captured reply 2, step 10, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002010",
+        "position": 11,
+        "assistant_prose": "Captured reply 2, step 11, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002011",
+        "position": 12,
+        "assistant_prose": "Captured reply 2, step 12, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002012",
+        "position": 13,
+        "assistant_prose": "Captured reply 2, step 13, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002013",
+        "position": 14,
+        "assistant_prose": "Captured reply 2, step 14, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002014",
+        "position": 15
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002015",
+        "position": 16
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002016",
+        "position": 17,
+        "assistant_prose": "Captured reply 2, step 17, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002017",
+        "position": 18
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002018",
+        "position": 19,
+        "assistant_prose": "Captured reply 2, step 19, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002019",
+        "position": 20,
+        "assistant_prose": "Captured reply 2, step 20, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002020",
+        "position": 21
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002021",
+        "position": 22,
+        "assistant_prose": "Captured reply 2, step 22, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002022",
+        "position": 23,
+        "assistant_prose": "Captured reply 2, step 23, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002023",
+        "position": 24,
+        "assistant_prose": "Captured reply 2, step 24, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002024",
+        "position": 25,
+        "assistant_prose": "Captured reply 2, step 25, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002025",
+        "position": 26
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002026",
+        "position": 27
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002027",
+        "position": 28,
+        "assistant_prose": "Captured reply 2, step 28, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002028",
+        "position": 29,
+        "assistant_prose": "Captured reply 2, step 29, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002029",
+        "position": 30,
+        "assistant_prose": "Captured reply 2, step 30, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002030",
+        "position": 31
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002031",
+        "position": 32
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002032",
+        "position": 33,
+        "assistant_prose": "Captured reply 2, step 33, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002033",
+        "position": 34
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002034",
+        "position": 35
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002035",
+        "position": 36
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002036",
+        "position": 37,
+        "assistant_prose": "Captured reply 2, step 37, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002037",
+        "position": 38,
+        "assistant_prose": "Captured reply 2, step 38, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002038",
+        "position": 39
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002039",
+        "position": 40
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002040",
+        "position": 41
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002041",
+        "position": 42
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002042",
+        "position": 43
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002043",
+        "position": 44
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002044",
+        "position": 45
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002045",
+        "position": 46
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002046",
+        "position": 47
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002047",
+        "position": 48
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002048",
+        "position": 49
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002049",
+        "position": 50,
+        "assistant_prose": "Captured reply 2, step 50, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002050",
+        "position": 51
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002051",
+        "position": 52
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002052",
+        "position": 53
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002053",
+        "position": 54,
+        "assistant_prose": "Captured reply 2, step 54, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002054",
+        "position": 55
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002055",
+        "position": 56,
+        "assistant_prose": "Captured reply 2, step 56, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002056",
+        "position": 57,
+        "assistant_prose": "Captured reply 2, step 57, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002057",
+        "position": 58
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002058",
+        "position": 59
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002059",
+        "position": 60
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002060",
+        "position": 61
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002061",
+        "position": 62
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002062",
+        "position": 63,
+        "assistant_prose": "Captured reply 2, step 63, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002063",
+        "position": 64
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002064",
+        "position": 65,
+        "assistant_prose": "Captured reply 2, step 65, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002065",
+        "position": 66
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002066",
+        "position": 67
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002067",
+        "position": 68
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002068",
+        "position": 69
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002069",
+        "position": 70
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002070",
+        "position": 71,
+        "assistant_prose": "Captured reply 2, step 71, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002071",
+        "position": 72,
+        "assistant_prose": "Captured reply 2, step 72, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002072",
+        "position": 73
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002073",
+        "position": 74
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002074",
+        "position": 75
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002075",
+        "position": 76,
+        "assistant_prose": "Captured reply 2, step 76, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002076",
+        "position": 77
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000002077",
+        "position": 78
+      }
+    ]
+  },
+  {
+    "turn_id": "18000000-0000-4000-8000-000000000003",
+    "position": 3,
+    "status": "completed",
+    "created_at": 1767225612000,
+    "request": "Captured request 3. The original request has been removed.",
+    "iterations": [
+      {
+        "id": "18000001-0000-4000-8000-000000003000",
+        "position": 1,
+        "assistant_prose": "Captured reply 3, step 1, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003001",
+        "position": 2
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003002",
+        "position": 3
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003003",
+        "position": 4
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003004",
+        "position": 5,
+        "assistant_prose": "Captured reply 3, step 5, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003005",
+        "position": 6
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003006",
+        "position": 7
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003007",
+        "position": 8
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003008",
+        "position": 9
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003009",
+        "position": 10
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003010",
+        "position": 11
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003011",
+        "position": 12
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003012",
+        "position": 13
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003013",
+        "position": 14
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003014",
+        "position": 15
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003015",
+        "position": 16
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003016",
+        "position": 17
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003017",
+        "position": 18
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003018",
+        "position": 19
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003019",
+        "position": 20
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003020",
+        "position": 21
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003021",
+        "position": 22
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003022",
+        "position": 23
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003023",
+        "position": 24
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003024",
+        "position": 25
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003025",
+        "position": 26
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003026",
+        "position": 27,
+        "assistant_prose": "Captured reply 3, step 27, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003027",
+        "position": 28
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003028",
+        "position": 29
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003029",
+        "position": 30
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003030",
+        "position": 31
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003031",
+        "position": 32
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003032",
+        "position": 33
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003033",
+        "position": 34
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003034",
+        "position": 35
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003035",
+        "position": 36,
+        "assistant_prose": "Captured reply 3, step 36, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003036",
+        "position": 37
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003037",
+        "position": 38
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003038",
+        "position": 39,
+        "assistant_prose": "Captured reply 3, step 39, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003039",
+        "position": 40
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003040",
+        "position": 41
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003041",
+        "position": 42
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003042",
+        "position": 43
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000003043",
+        "position": 44
+      }
+    ]
+  },
+  {
+    "turn_id": "18000000-0000-4000-8000-000000000004",
+    "position": 4,
+    "status": "completed",
+    "created_at": 1767225618000,
+    "request": "Captured request 4. The original request has been removed.",
+    "iterations": [
+      {
+        "id": "18000001-0000-4000-8000-000000004000",
+        "position": 1,
+        "assistant_prose": "Captured reply 4, step 1, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000004001",
+        "position": 2
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000004002",
+        "position": 3
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000004003",
+        "position": 4
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000004004",
+        "position": 5
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000004005",
+        "position": 6
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000004006",
+        "position": 7,
+        "assistant_prose": "Captured reply 4, step 7, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000004007",
+        "position": 8
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000004008",
+        "position": 9
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000004009",
+        "position": 10,
+        "assistant_prose": "Captured reply 4, step 10, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000004010",
+        "position": 11
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000004011",
+        "position": 12
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000004012",
+        "position": 13
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000004013",
+        "position": 14,
+        "assistant_prose": "Captured reply 4, step 14, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000004014",
+        "position": 15
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000004015",
+        "position": 16
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000004016",
+        "position": 17
+      }
+    ]
+  },
+  {
+    "turn_id": "18000000-0000-4000-8000-000000000005",
+    "position": 5,
+    "status": "completed",
+    "created_at": 1767225624000,
+    "request": "Captured request 5. The original request has been removed.",
+    "iterations": [
+      {
+        "id": "18000001-0000-4000-8000-000000005000",
+        "position": 1,
+        "assistant_prose": "Captured reply 5, step 1, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000005001",
+        "position": 2
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000005002",
+        "position": 3,
+        "assistant_prose": "Captured reply 5, step 3, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000005003",
+        "position": 4,
+        "assistant_prose": "Captured reply 5, step 4, paragraph 1. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence. The original reply is replaced with this public filler sentence."
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000005004",
+        "position": 5
+      },
+      {
+        "id": "18000001-0000-4000-8000-000000005005",
+        "position": 6
+      }
+    ]
+  }
+]

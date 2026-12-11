@@ -14,6 +14,7 @@ import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { arch, cpus, platform, release } from 'node:os';
 import { extname, join, relative, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { finished } from 'node:stream/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
@@ -75,8 +76,8 @@ function scriptSizes(files, paths) {
   return sizes;
 }
 
-function history(richHistory) {
-  return Array.from({ length: TURNS }, (_, index) => {
+function history(richHistory, count = TURNS) {
+  return Array.from({ length: count }, (_, index) => {
     const position = index + 1;
     const turn_id = `17000000-0000-4000-8000-${String(position).padStart(12, '0')}`;
     return {
@@ -99,11 +100,11 @@ function transcriptPage(turns, search) {
   return { turns: turns.slice(offset, offset + limit), offset, total: turns.length, has_more: offset > 0 };
 }
 
-function makeGateway(protocol, capabilityFixture, frameTemplates, files, richHistory) {
-  const turns = history(richHistory);
+function makeGateway(protocol, capabilityFixture, frameTemplates, files, { turns, title, preloaded, time }) {
+  const clock = time === undefined ? Date.now : () => time;
   const root = '/bench/companion';
   const row = {
-    id: SESSION, title: TITLE, root, status: 'idle', live: false,
+    id: SESSION, title, root, status: 'idle', live: false,
     channel: 'web', agent_name: 'Vis', goal: null, model: null, created_at: TS,
     project_id: null, project_name: null, project_position: null, group_id: null,
     favorite_rank: null, archived_at: null, origin: null, is_awaiting_input: false,
@@ -154,7 +155,7 @@ function makeGateway(protocol, capabilityFixture, frameTemplates, files, richHis
         if (target === res) target = undefined;
       });
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
-      send(res, { type: 'stream.ready', stream_id: id, epoch: EPOCH, server_time_ms: Date.now(), max_sessions: 32 });
+      send(res, { type: 'stream.ready', stream_id: id, epoch: EPOCH, server_time_ms: clock(), max_sessions: 32 });
       return;
     }
     if (path.startsWith('/v1/attach/') && req.method === 'POST') {
@@ -168,7 +169,7 @@ function makeGateway(protocol, capabilityFixture, frameTemplates, files, richHis
       for (const { attach_id } of attached) {
         target = stream;
         send(stream, { type: 'session.attached', session_id: SESSION,
-          attach_id, epoch: EPOCH, seq: 0, reset: true, is_live: false, server_time_ms: Date.now(), turn: null });
+          attach_id, epoch: EPOCH, seq: 0, reset: true, is_live: false, server_time_ms: clock(), turn: null });
       }
       return json({ attached: attached.map(({ session_id, attach_id }) => ({ session_id, attach_id })),
         detached: detach, missing: [] });
@@ -202,7 +203,7 @@ function makeGateway(protocol, capabilityFixture, frameTemplates, files, richHis
     }
     if (path === `${API}/read` && req.method === 'PUT') {
       req.resume();
-      return json({ session_id: SESSION, reader: 'bench', seen_answers: TURNS, is_unread: false });
+      return json({ session_id: SESSION, reader: 'bench', seen_answers: turns.length, is_unread: false });
     }
     if (path.startsWith(`${API}/turns/`) && path.endsWith('/attachments')) return json({ attachments: [] });
     if (path === '/v1/sessions') {
@@ -213,7 +214,8 @@ function makeGateway(protocol, capabilityFixture, frameTemplates, files, richHis
     }
     if (path === API) return json({
       ...row, attach: { epoch: EPOCH, cursor: 0 }, queued_turns: [], queue_paused: null,
-      transcript: transcriptPage(turns, url.searchParams), live_views: { views: [] },
+      transcript: preloaded ? { turns, offset: 0, total: turns.length, has_more: false }
+        : transcriptPage(turns, url.searchParams), live_views: { views: [] },
       input_views: { requests: [] }, model_settings: { model: null, default: null },
     });
     if (path === `${API}/transcript`) {
@@ -229,6 +231,9 @@ function makeGateway(protocol, capabilityFixture, frameTemplates, files, richHis
     if (path.startsWith(`${API}/turns/`) && url.searchParams.get('include') === 'trace') {
       const turn = turns.find(({ turn_id }) => path.endsWith(`/${turn_id}`));
       return json({ trace: { iterations: turn?.iterations ?? [] } });
+    }
+    if (path === `${API}/turns/${LIVE}` && target) {
+      return json({ turn_id: LIVE, status: 'running', request: 'Benchmark live request' });
     }
     if (path.startsWith('/v1/')) {
       unknown.add(`${req.method} ${path.replace(API, '/v1/sessions/:sid')}`);
@@ -260,30 +265,39 @@ function makeGateway(protocol, capabilityFixture, frameTemplates, files, richHis
       for (const socket of sockets) socket.destroy();
       await closed;
     },
-    async replay() {
+    get attached() { return Boolean(target); },
+    startReplay({ countdown = 0 } = {}) {
       const stream = target;
       assert(stream && !stream.destroyed, 'No active subscription for the benchmark session');
       const [start, block, delta] = frameTemplates;
-      const now = Date.now();
+      const now = clock();
       const block_id = `${LIVE}:assistant-prose:1`;
       let seq = 0;
+      let offset = 0;
+      let index = 0;
       const emit = (event) => {
         assert(!stream.destroyed && target === stream, 'Client lost the session attach during replay');
-        send(stream, { ...event, session_id: SESSION, turn_id: LIVE, ts: Date.now(), seq: ++seq });
+        send(stream, { ...event, session_id: SESSION, turn_id: LIVE, ts: clock(), seq: ++seq });
       };
-      emit({ ...start, position: TURNS + 1, request: 'Benchmark live request', created_at: now, started_at: now });
+      emit({ ...start, position: turns.at(-1).position + 1, request: 'Benchmark live request', created_at: now, started_at: now + countdown });
       emit({ ...block, block: { ...block.block, id: block_id } });
+      return (count) => {
+        for (let n = 0; n < count; n++) {
+          const text = deltaToken(++index) + ' ';
+          emit({ ...delta, block_id, offset, text });
+          offset += text.length;
+        }
+      };
+    },
+    async replay() {
+      const step = this.startReplay();
       const begin = performance.now();
-      let offset = 0;
       for (let index = 1; index <= DELTAS; index++) {
         // Use absolute deadlines so timer drift does not slowly change the workload.
         await sleep(Math.max(0, begin + index * DELTA_MS - performance.now()));
-        const text = `bench-delta-${String(index).padStart(3, '0')} `;
-        emit({ ...delta, block_id, offset, text });
-        offset += text.length;
+        step(1);
       }
-      // Leave the turn live: a terminal frame would replace it with a fetched row
-      // and the correctness check could pass without painting the streamed text.
+      // Leave the turn live: a terminal frame would show the fetched row instead.
     },
   };
 }
@@ -850,15 +864,7 @@ async function main() {
   assert(!startupOnly || !(checkHistoryParity || checkFirstPress || historyIdleMs || PROFILE || TRACE), '--startup-only does not run the history or stream');
   assert(snapshotPrefix === undefined || (snapshotPrefix && runs === 1 && !startupOnly && !checkHistoryParity && !historyIdleMs && !PROFILE && !TRACE),
     '--heap-snapshot needs a path prefix and --runs 1, without other diagnostics');
-  const [files, schema, attach, gatewayAnswers] = await Promise.all([
-    readBuild(resolve(values.dir)), contractJson('schema/gateway.json'),
-    contractJson('fixtures/attach-stream.json'), contractJson('fixtures/gateway-answers.json'),
-  ]);
-  const properties = schema.$defs.handshake.properties;
-  const protocol = { protocol: properties.protocol.const, min_client: properties.min_client.const,
-    min_gateway: properties.min_gateway.const, version: '0.0.0-bench', build: null };
-  const templates = attach.compactions.find(({ name }) => name === 'text deltas merge within one span').log;
-  const gateway = makeGateway(protocol, gatewayAnswers.answers['GET /v1/capabilities'], templates, files, checkDOM);
+  const { files, gateway } = await benchmarkGateway(values.dir, { turns: history(checkDOM) });
   const origin = await gateway.start();
   try {
     const browser = await chromium.launch({ headless: !values.headed, args: ['--enable-precise-memory-info', ...(values.headed ? ['--enable-gpu-rasterization'] : [])] });
@@ -898,4 +904,20 @@ async function main() {
   }
 }
 
-await main();
+export async function benchmarkGateway(directory, { turns = history(false), title = TITLE, preloaded = false, time } = {}) {
+  const [files, schema, attach, gatewayAnswers] = await Promise.all([
+    readBuild(resolve(directory)), contractJson('schema/gateway.json'),
+    contractJson('fixtures/attach-stream.json'), contractJson('fixtures/gateway-answers.json'),
+  ]);
+  const properties = schema.$defs.handshake.properties;
+  const protocol = { protocol: properties.protocol.const, min_client: properties.min_client.const,
+    min_gateway: properties.min_gateway.const, version: '0.0.0-bench', build: null };
+  const templates = attach.compactions.find(({ name }) => name === 'text deltas merge within one span').log;
+  return { files, gateway: makeGateway(protocol, gatewayAnswers.answers['GET /v1/capabilities'], templates, files,
+    { turns, title, preloaded, time }) };
+}
+
+export const deltaToken = (index) => `bench-delta-${String(index).padStart(3, '0')}`;
+export { DELTAS, LIVE, MACHINE, TITLE, VIEWPORT, history };
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();
