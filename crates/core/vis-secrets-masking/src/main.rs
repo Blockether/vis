@@ -6,7 +6,7 @@
 //! `vis-secrets-masking --candidates FILE...` prints every candidate the model scored,
 //! with its features, for `bench/train.py`.
 //! `--pii` also masks or reports personal data: emails, phones, cards, IBANs, PESEL, NIP,
-//! REGON and SSN.
+//! REGON and SSN. `--strict` also masks UUIDs, AWS unique ids and hex salts.
 
 use std::io::{self, Read, Write};
 
@@ -15,7 +15,10 @@ fn main() -> io::Result<()> {
     let flag = |name: &str| args.iter().any(|a| a == name);
     let candidates = flag("--candidates");
     let findings = candidates || flag("--findings");
-    let policy = vis_secrets_masking::Policy { pii: flag("--pii") };
+    let policy = vis_secrets_masking::Policy {
+        pii: flag("--pii"),
+        strict: flag("--strict"),
+    };
     let paths: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
     let mut stdout = io::BufWriter::new(io::stdout().lock());
     if !findings {

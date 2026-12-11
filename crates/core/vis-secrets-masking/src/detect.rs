@@ -439,6 +439,86 @@ fn seed_bit(key: u64) -> usize {
     usize::try_from(key.wrapping_mul(0xD6E8_FEB8_6659_FD93) >> 48).unwrap_or(0)
 }
 
+/// Whether the last segment of `name` sets a value: `setPassword`, `with_password`.
+fn is_setter(name: &[u8]) -> bool {
+    let last = name
+        .iter()
+        .rposition(|&c| matches!(c, b'.' | b'$' | b'-'))
+        .map_or(name, |p| &name[p + 1..]);
+    [&b"set"[..], b"with"]
+        .iter()
+        .any(|w| last.len() > w.len() && last[..w.len()].eq_ignore_ascii_case(w))
+}
+
+fn is_name_byte(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'-' | b'$')
+}
+
+/// The name that a quoted value at `q` belongs to, when no `=` or `:` rule reads it:
+/// `name(`, `name ==`, `name ===`, `name !=`, `['name'] =`, SQL `PASSWORD` and
+/// `IDENTIFIED BY`. Returns the name span and whether it is a call.
+fn quoted_name_before(b: &[u8], q: usize) -> Option<(usize, usize, bool)> {
+    let mut k = q;
+    while k > 0 && q - k < 8 && matches!(b[k - 1], b' ' | b'\t') {
+        k -= 1;
+    }
+    let spaced = k < q;
+    let prev = *b.get(k.checked_sub(1)?)?;
+    let name_end = |mut e: usize| {
+        while e > 0 && matches!(b[e - 1], b' ' | b'\t') {
+            e -= 1;
+        }
+        e
+    };
+    let name_at = |e: usize| {
+        let mut s = e;
+        while s > 0 && e - s < 64 && is_name_byte(b[s - 1]) {
+            s -= 1;
+        }
+        (s < e).then_some((s, e))
+    };
+    match prev {
+        b'(' if !spaced => {
+            let (s, e) = name_at(k - 1)?;
+            Some((s, e, true))
+        }
+        b'=' => {
+            let mut e = k - 1;
+            while e > 0 && k - e < 3 && b[e - 1] == b'=' {
+                e -= 1;
+            }
+            if e > 0 && b[e - 1] == b'!' {
+                e -= 1;
+            }
+            let eqs = k - e;
+            let e = name_end(e);
+            if eqs >= 2 {
+                let (s, e) = name_at(e)?;
+                return Some((s, e, false));
+            }
+            // `['NAME'] =` and `["NAME"] =`.
+            if e < 3 || b[e - 1] != b']' || !matches!(b[e - 2], b'\'' | b'"') {
+                return None;
+            }
+            let close = e - 2;
+            let (s, ne) = name_at(close)?;
+            (s >= 2 && b[s - 1] == b[close] && b[s - 2] == b'[').then_some((s, ne, false))
+        }
+        c if spaced && c.is_ascii_alphabetic() => {
+            let (s, e) = name_at(k)?;
+            let word = &b[s..e];
+            if word.eq_ignore_ascii_case(b"password") {
+                return Some((s, e, false));
+            }
+            let by = word.eq_ignore_ascii_case(b"by")
+                && s >= 11
+                && b[s - 11..s - 1].eq_ignore_ascii_case(b"identified");
+            by.then_some((s, e, false))
+        }
+        _ => None,
+    }
+}
+
 /// Whether lowercase `w` is a common English or filler word: a BIP-39 word or a
 /// filler such as `null`, `test` or `value`.
 pub(crate) fn is_common_word(w: &[u8]) -> bool {
@@ -870,6 +950,7 @@ impl<'a> Scanner<'a> {
         self.urls();
         self.anchored(tables());
         self.bytes();
+        self.quoted_names(tables());
         crate::formats::scan(self.b, &mut self.found);
         let mut found = std::mem::take(&mut self.found);
         // At one start, a fixed format (score 1) wins over a scored value; then the longer.
@@ -965,9 +1046,9 @@ impl<'a> Scanner<'a> {
         } else {
             model::decide(&features)
         };
-        if kind == "password"
-            && score < THRESHOLD
-            && model::password_floor(&b[start..end], &features, &ctx)
+        if score < THRESHOLD
+            && (kind == "password" && model::password_floor(&b[start..end], &features, &ctx)
+                || model::token_floor(&features, &ctx))
         {
             score = THRESHOLD;
         }
@@ -1346,6 +1427,61 @@ impl<'a> Scanner<'a> {
             return vs;
         }
         ve
+    }
+
+    /// Quoted values that no `=` or `:` rule reads: `PASSWORD 'x'` and `IDENTIFIED BY 'x'`
+    /// in SQL, `setPassword("x")`, `env['PGPASSWORD'] = 'x'` and `password === 'x'`.
+    fn quoted_names(&mut self, t: &Tables) {
+        let b = self.b;
+        let mut i = 0;
+        while let Some(q) = b[i..].iter().position(|&c| c == b'\'' || c == b'"') {
+            let q = i + q;
+            i = q + 1;
+            let Some(close) = b[q + 1..b.len().min(q + 130)]
+                .iter()
+                .position(|&c| c == b[q] || c == b'\n')
+                .map(|k| q + 1 + k)
+            else {
+                continue;
+            };
+            if b[close] != b[q] || close == q + 1 {
+                continue;
+            }
+            // A literal without a name may hold quoted values (`psql -c "... PASSWORD 'x'"`),
+            // so the loop goes on inside it.
+            if let Some((ns, ne, setter)) = quoted_name_before(b, q) {
+                i = close + 1;
+                let key = &b[ns..ne];
+                let mut name = self.classify_cached(t, key);
+                // SQL `IDENTIFIED BY 'x'`: the keyword names a password.
+                if key.eq_ignore_ascii_case(b"by") {
+                    name.strength = 1.0;
+                    name.password = true;
+                }
+                let ok = !name.negative
+                    && if setter {
+                        name.password && ends_with_password_word(key) && is_setter(key)
+                    } else {
+                        name.strength >= 1.0
+                    };
+                if ok {
+                    let ctx = Context {
+                        family: Family::Assign,
+                        key_strength: name.strength,
+                        key_negative: false,
+                        quoted: true,
+                    };
+                    let kind = if name.password {
+                        "password"
+                    } else {
+                        "generic-secret"
+                    };
+                    self.name = Some((ns, ne));
+                    self.judge(q + 1, close, kind, ctx);
+                    self.name = None;
+                }
+            }
+        }
     }
 
     /// A `.pgpass` line `host:port:db:user:password` around the `:` at `sep`.

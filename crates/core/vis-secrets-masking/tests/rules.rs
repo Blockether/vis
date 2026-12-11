@@ -573,3 +573,23 @@ fn totp_seeds() {
     clean("MFA_SETTING_NAME_FOR_THE_APP = 1");
     clean("build ABCDEFGH23456ABC finished");
 }
+
+#[test]
+fn quoted_passwords_without_assignment() {
+    finds("CREATE USER blog WITH PASSWORD 'Kx9vQe2Lm';", "Kx9vQe2Lm");
+    finds(
+        "psql -c \"ALTER ROLE app PASSWORD 'Kx9vQe2Lm'\"",
+        "Kx9vQe2Lm",
+    );
+    finds(
+        "CREATE USER 'app'@'%' IDENTIFIED BY 'Kx9vQe2Lm';",
+        "Kx9vQe2Lm",
+    );
+    finds("dataSource.setPassword(\"Kx9vQe2Lm\");", "Kx9vQe2Lm");
+    finds("process.env['PGPASSWORD'] = 'Kx9vQe2Lm'", "Kx9vQe2Lm");
+    finds("if (password === 'Kx9vQe2Lm') {", "Kx9vQe2Lm");
+    // Calls that read or check a password take a user name, not the password.
+    clean("valid, err := ldapClient.CheckUserPassword(\"john\")");
+    clean("hash := util.EncodePassword(\"john\")");
+    clean("label = t('password')");
+}

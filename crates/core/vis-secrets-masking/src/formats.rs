@@ -240,3 +240,77 @@ fn totp(b: &[u8], out: &mut Vec<Finding>) {
         i = e.max(i + 1);
     }
 }
+
+/// Ids that some data sets label as secrets but agents usually need: UUIDs, AWS unique
+/// ids (`AROA…`, `ANPA…`) and hex salts or nonces after such a name. Only for
+/// [`crate::Policy::strict`].
+pub(crate) fn identifiers(b: &[u8], out: &mut Vec<Finding>) {
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if (i > 0 && (b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_'))
+            || !c.is_ascii_alphanumeric()
+        {
+            i += 1;
+            continue;
+        }
+        let e = i + b[i..]
+            .iter()
+            .take(130)
+            .take_while(|&&c| c.is_ascii_alphanumeric() || c == b'-')
+            .count();
+        let v = &b[i..e];
+        if let Some(kind) = identifier_kind(b, i, v) {
+            push(out, i, e, kind);
+        }
+        i = e.max(i + 1);
+    }
+}
+
+fn identifier_kind(b: &[u8], at: usize, v: &[u8]) -> Option<&'static str> {
+    const AWS: &[&[u8]] = &[
+        b"AROA", b"AIDA", b"ANPA", b"ANVA", b"AGPA", b"AIPA", b"APKA", b"ASCA",
+    ];
+    let groups: Vec<usize> = v.split(|&c| c == b'-').map(<[u8]>::len).collect();
+    let hex = v.iter().all(|&c| c.is_ascii_hexdigit() || c == b'-');
+    if hex && groups == [8, 4, 4, 4, 12] {
+        return Some("uuid");
+    }
+    if groups.len() == 1
+        && (20..=21).contains(&v.len())
+        && AWS.iter().any(|p| v.starts_with(p))
+        && v.iter()
+            .all(|&c| c.is_ascii_uppercase() || c.is_ascii_digit())
+    {
+        return Some("aws-unique-id");
+    }
+    if groups.len() == 1 && hex && v.len() >= 16 && salt_name_before(b, at) {
+        return Some("salt");
+    }
+    None
+}
+
+/// Whether a `salt`, `nonce` or `iv` name ends at most a few bytes before `at`.
+fn salt_name_before(b: &[u8], at: usize) -> bool {
+    let from = at.saturating_sub(24);
+    let mut low = [0u8; 24];
+    let w = &b[from..at];
+    for (d, s) in low.iter_mut().zip(w) {
+        *d = s.to_ascii_lowercase();
+    }
+    let low = &low[..w.len()];
+    let Some(end) = low.iter().rposition(u8::is_ascii_alphabetic) else {
+        return false;
+    };
+    let gap = &low[end + 1..];
+    gap.len() <= 4
+        && gap
+            .iter()
+            .all(|c| matches!(c, b' ' | b'=' | b':' | b'"' | b'\''))
+        && [&b"salt"[..], b"nonce", b"iv"].iter().any(|n| {
+            low[..=end].ends_with(n)
+                && (low.len() == n.len() + gap.len()
+                    || !low[end - n.len()].is_ascii_alphabetic()
+                    || low[..=end].ends_with(b"_salt"))
+        })
+}
