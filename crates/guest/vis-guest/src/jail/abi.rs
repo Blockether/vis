@@ -43,12 +43,12 @@ const PLATFORM: (&str, &str) = (
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 const PLATFORM: (&str, &str) = (
     "linux-arm64",
-    "372d3076f1047607c753c5154f48c5c18bd60880d2f63c361ce8f0b2fb577871",
+    "cc023222e865fce471b5e8403e8b5ccd409d82af0e42427dd605c25e4308b79e",
 );
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const PLATFORM: (&str, &str) = (
     "linux-x64",
-    "e79d74fddbd4234ce1c0ab081e4cf9a5b97902adebef1bff34c1c859da4ea79f",
+    "ec4438ef7fc1536986813121441793e12550ac1df6866e01ad4e817249e9db6f",
 );
 
 #[derive(Default)]
