@@ -8,7 +8,7 @@ import tempfile
 import urllib.error
 import urllib.request
 
-from voice import LIVE, ROOT, data
+from voice import LIVE, data
 
 ARCHIVE_SHA = "2dadae0d021fd6bbc16e2529f1798233853a7fb0be65a9a2f60b5b57ea18a790"
 REVISION = "7132dc4561c3f94563c6147e75ffa8ef34c4964a"
@@ -34,7 +34,7 @@ def upload(host, body, length, sha, status):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, default=ROOT / "target/release/vis")
+    parser.add_argument("--binary", type=Path, default=LIVE["BUILD"] / "release/vis")
     parser.add_argument("--sidecars", type=Path, required=True)
     parser.add_argument("--archive", type=Path, required=True, help="Pinned GLiNER fp32 ZIP")
     args = parser.parse_args()

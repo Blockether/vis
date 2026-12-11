@@ -20,7 +20,7 @@ MEDIA = b"RIFF\x08\x00\x00\x00WAVEdata"
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, default=LIVE["ROOT"] / "target/release/vis")
+    parser.add_argument("--binary", type=Path, default=LIVE["BUILD"] / "release/vis")
     for name in ("packages", "resources"):
         parser.add_argument("--" + name, type=Path)
     args = parser.parse_args()

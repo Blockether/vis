@@ -59,7 +59,7 @@ def request(host, method, path, body=None, lease=None, expected=200):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, default=LIVE["ROOT"] / "target/release/vis")
+    parser.add_argument("--binary", type=Path, default=LIVE["BUILD"] / "release/vis")
     for name in ("worker", "sources", "resources"):
         parser.add_argument("--" + name, type=Path, required=True)
     args = parser.parse_args()

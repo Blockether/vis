@@ -50,7 +50,7 @@ def versions(state, runtime_id):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, default=LIVE["ROOT"] / "target/release/vis")
+    parser.add_argument("--binary", type=Path, default=LIVE["BUILD"] / "release/vis")
     parser.add_argument("--packages", type=Path, help="A runtime store with the session package.")
     parser.add_argument("--resources", type=Path, help="The gateway jail resources.")
     parser.add_argument("--older", type=Path, required=True, help="An older runtime release folder.")

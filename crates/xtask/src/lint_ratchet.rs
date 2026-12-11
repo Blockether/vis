@@ -190,7 +190,7 @@ fn scan(root: &Path, target: Option<&str>) -> io::Result<Counts> {
     for lint in LINTS {
         flags.extend(["-W", lint]);
     }
-    let dir = std::env::var("CARGO_TARGET_DIR").unwrap_or_else(|_| "target".into());
+    let dir = crate::build_dir(root).join("lint-ratchet");
     let mut seen = BTreeSet::new();
     let mut counts = Counts::new();
     for run in RUNS {
@@ -198,7 +198,8 @@ fn scan(root: &Path, target: Option<&str>) -> io::Result<Counts> {
         let mut child = Command::new(env!("CARGO"))
             .args(["clippy", "--locked", "--quiet", "--message-format=json"])
             .arg(format!("-j{jobs}"))
-            .arg(format!("--target-dir={dir}/lint-ratchet"))
+            .arg("--target-dir")
+            .arg(&dir)
             .args(
                 target
                     .map(|target| ["--target", target])

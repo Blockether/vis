@@ -696,7 +696,7 @@ exec /bin/sleep 45
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, default=ROOT / "target/release/vis")
+    parser.add_argument("--binary", type=Path, default=LIVE["BUILD"] / "release/vis")
     parser.add_argument("--sidecars", type=Path, required=True)
     parser.add_argument("--cache", type=Path, required=True, help="Model cache outside the checkout")
     parser.add_argument("--wav", type=Path, help="A PCM WAV to test instead of the pinned Kristin sample")

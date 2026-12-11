@@ -541,7 +541,7 @@ def check_leader_terminal(host, project_dir, package, started, parent_ready):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, default=LIVE["ROOT"] / "target/release/vis")
+    parser.add_argument("--binary", type=Path, default=LIVE["BUILD"] / "release/vis")
     parser.add_argument("--resources", type=Path, required=True)
     parser.add_argument("--package", type=Path, required=True, help="Installed runtime package version directory")
     mode = parser.add_mutually_exclusive_group()

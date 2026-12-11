@@ -20,6 +20,8 @@ import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
+# Cargo output; bin/wt worktrees build elsewhere.
+BUILD = ROOT / os.environ.get("CARGO_TARGET_DIR", "target")
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "tools/testenv"))
 from provider import HOLD, MODEL, QUEUED, TEXT, TOOL, provider
@@ -661,7 +663,7 @@ def live_acceptance(args, ids):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     binary = "vis.exe" if os.name == "nt" else "vis"
-    parser.add_argument("--binary", type=Path, default=ROOT / "target/release" / binary)
+    parser.add_argument("--binary", type=Path, default=BUILD / "release" / binary)
     for name in ("resources", "packages"):
         parser.add_argument("--" + name, type=Path)
     parser.add_argument("--style", choices=STYLES, action="append")

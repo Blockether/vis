@@ -69,11 +69,11 @@ def binaries(quick):
     else:
         if quick:
             raise SystemExit(f"Set {var} to the binary to test.")
-        env = dict(os.environ, VIS_RELEASE_STD="stable", CARGO_TARGET_DIR=str(ROOT / "target"))
+        env = dict(os.environ, VIS_RELEASE_STD="stable")
         subprocess.run([
             ROOT / "bin/build", "--release", "-p", "vis-gateway", "--bin", name,
         ], cwd=ROOT, env=env, check=True)
-        yield name, ROOT / "target/release" / name
+        yield name, ROOT / os.environ.get("CARGO_TARGET_DIR", "target") / "release" / name
 
 
 def runtime_store(stage):

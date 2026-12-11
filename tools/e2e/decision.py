@@ -92,7 +92,7 @@ def prepare(root, cache, manifest):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/vis")
+    parser.add_argument("--binary", type=Path, default=LIVE["BUILD"] / "debug/vis")
     parser.add_argument("--sidecars", type=Path, required=True)
     parser.add_argument("--models", type=Path, required=True, help="Installed pinned decision tree")
     args = parser.parse_args()

@@ -679,7 +679,7 @@ def main():
             runtimes = resources / "runtimes"
         else:
             commit = args.commit or bench.checked("git", "rev-parse", "HEAD", cwd=ROOT)
-            binary = (args.binary or (ROOT / "target/release/vis")).resolve(strict=True)
+            binary = (args.binary or (ROOT / os.environ.get("CARGO_TARGET_DIR", "target") / "release/vis")).resolve(strict=True)
             resources = args.resources.resolve(strict=True)
             runtimes = args.runtimes.resolve(strict=True)
         default = 20 if args.quick else 900

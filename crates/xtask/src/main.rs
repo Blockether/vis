@@ -79,6 +79,11 @@ fn contract_documents(root: &Path) -> Vec<u8> {
     serde_json::to_vec(&documents).expect("encode contract schemas")
 }
 
+/// Cargo output: `CARGO_TARGET_DIR` when set (bin/wt worktrees), else `target` in the checkout.
+fn build_dir(root: &Path) -> PathBuf {
+    root.join(std::env::var_os("CARGO_TARGET_DIR").unwrap_or_else(|| "target".into()))
+}
+
 fn fail(error: &std::io::Error) -> ExitCode {
     eprintln!("{error}");
     ExitCode::FAILURE

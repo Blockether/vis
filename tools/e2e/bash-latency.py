@@ -134,7 +134,7 @@ def check_run(host, project_dir):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--binary", type=Path, default=LIVE["ROOT"] / "target/release/vis"
+        "--binary", type=Path, default=LIVE["BUILD"] / "release/vis"
     )
     parser.add_argument(
         "--packages", type=Path, help="A runtime store with the session package."
