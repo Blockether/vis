@@ -50,6 +50,41 @@ it.each([
   expect(row).toHaveAttribute('aria-setsize', '64');
 });
 
+it('puts a landed hit back when the browser clamps the scroller under it', async () => {
+  const turns = Array.from({ length: 8 }, (_, position) => ({
+    turn_id: `t${position}`, position: position + 1, request: `Turn ${position}`,
+    status: 'completed', iterations: [{ assistant_prose: `Reply number ${position}.` }],
+  }));
+  const sessionRef = createRef<SessionScreenHandle>();
+  const { getByRole } = renderSessionScreen({ sessionRef, client: {
+    cachedTranscript: () => turns, transcriptWindow: () => ({ offset: 0, total: turns.length }),
+  } });
+  await screen.findByText('Turn 7');
+  const viewport = getByRole('region', { name: 'Transcript' });
+  Object.defineProperties(viewport, { clientHeight: { value: 500 }, scrollHeight: { value: 5000 } });
+  viewport.scrollTop = 100;
+  vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 800, 500));
+  // The match is 330 px down the content: it moves with the scroller.
+  const createRange = Document.prototype.createRange;
+  vi.spyOn(document, 'createRange').mockImplementation(() => Object.assign(createRange.call(document), {
+    getBoundingClientRect: () => new DOMRect(0, 100 + 430 - viewport.scrollTop, 100, 20),
+  }));
+  let found: boolean | undefined;
+  act(() => { void sessionRef.current!.revealHit({ turnId: 't2', turnPosition: 2, side: 'request', terms: ['Turn 2'] })
+    .then((value) => { found = value; }); });
+  await waitFor(() => expect(found).toBe(true));
+  const landed = 430 - 240;
+  expect(viewport.scrollTop).toBe(landed);
+  fireEvent.scroll(viewport);
+  await act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+  // A chunk leaves for one forced layout, and the browser clamps the scroller. No reader moved it.
+  act(() => { viewport.querySelector('[data-turn-id=t0]')!.append(document.createElement('span')); });
+  viewport.scrollTop = landed - 120;
+  fireEvent.scroll(viewport);
+  await act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+  expect(viewport.scrollTop).toBe(landed);
+});
+
 it('takes Cmd/Ctrl+F only in the session, and Escape restores focus', async () => {
   const transcriptSearch = vi.fn(async () => ({ hits: [], total: 0, next_offset: null }));
   renderSessionScreen({ client: { transcriptSearch } });

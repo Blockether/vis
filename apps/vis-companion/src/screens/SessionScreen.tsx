@@ -5051,6 +5051,15 @@ export function SessionScreen({
       // finished turn handed over to its persisted row. Nobody moved: the follow
       // stands, and a reader following the end is put back on it.
       if (viewport.scrollTop < previousTop && layoutChanged && !readerMayBeScrolling()) {
+        // A landing owns its line for its short hold: put the target back.
+        const landing = outlineLandingRef.current;
+        if (landing && Date.now() <= landing.expires && !followingRef.current) {
+          landing.seat();
+          seenTopRef.current = viewport.scrollTop;
+          seenBottomRef.current = bottomOf(viewport);
+          anchorFrameRef.current = now;
+          return;
+        }
         if (followingRef.current && !submitScrollActiveRef.current && followEnd(viewport)) {
           correctedTopRef.current = viewport.scrollTop;
           seenTopRef.current = viewport.scrollTop;
@@ -6229,16 +6238,24 @@ export function SessionScreen({
           scrollAnchorRef.current = null;
           // The text sits in the middle, as browser find puts it. Text that is not
           // there, such as a reply changed since it was indexed, leaves the turn on top.
-          const port = viewport.getBoundingClientRect().top;
-          const box = ranges[0]?.getBoundingClientRect();
-          seatScroller(viewport, viewport.scrollTop + (box
-            ? box.top - port - (viewport.clientHeight - box.height) / 2
-            : row.getBoundingClientRect().top - port - JUMP_MARGIN));
-          correctedTopRef.current = -1;
-          captureScrollAnchor();
-          correctedTopRef.current = viewport.scrollTop;
+          const seat = () => {
+            if (!row.isConnected) return;
+            const port = viewport.getBoundingClientRect().top;
+            const box = ranges[0]?.getBoundingClientRect();
+            const line = viewport.scrollTop + (box
+              ? box.top - port - (viewport.clientHeight - box.height) / 2
+              : row.getBoundingClientRect().top - port - JUMP_MARGIN);
+            if (Math.abs(viewport.scrollTop - line) >= 0.5) seatScroller(viewport, line);
+            correctedTopRef.current = -1;
+            captureScrollAnchor();
+            correctedTopRef.current = viewport.scrollTop;
+            syncJump();
+          };
+          seat();
+          // Chunks that leave or mount after the landing can clamp the scroller for one
+          // forced layout. As for an outline jump, the hit owns its line for a moment.
+          if (!readerOwnsScroll()) outlineLandingRef.current = { seat, expires: Date.now() + 1_000 };
           paintTranscriptHit(ranges);
-          syncJump();
           pending.done(ranges.length > 0);
         }, () => {
           if (revealRef.current === pending) cancelSearchReveal();
