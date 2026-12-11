@@ -6053,6 +6053,10 @@ export function SessionScreen({
   useEffect(() => () => stopJumpGlideRef.current?.(), []);
   const jumpToTurn = (id: string, index: number, intent?: 'reveal' | 'focus') => {
     jumpToEndRef.current = false;
+    if (disclosureScrollFrameRef.current !== null) {
+      window.cancelAnimationFrame(disclosureScrollFrameRef.current);
+      disclosureScrollFrameRef.current = null;
+    }
     if (intent !== 'reveal') {
       cancelSearchReveal();
       paintTranscriptHit();
@@ -6078,7 +6082,7 @@ export function SessionScreen({
         if (left >= remaining || page.some((turn) => turn.turn_id === id)) break;
         remaining = left;
       }
-      if (!older || signal?.aborted || jumpPagingRef.current !== paging) return false;
+      if (!older || signal?.aborted || earlierSidRef.current !== sid) return false;
       anchorPrepend();
       proveHistory(older);
       setTurns(older);
