@@ -186,8 +186,8 @@ try {
   await mkdir(prefix, { recursive: true });
   const installed = join(prefix, desc.version);
   await cp(pkg, installed, { recursive: true, preserveTimestamps: true });
-  const pinFile = join(installed, "pin-proof.txt");
-  await writeFile(pinFile, "original bytes\n");
+  const sample = join(installed, "review-proof.txt");
+  await writeFile(sample, "original bytes\n");
   await writeFile(join(work, "proof.txt"), "SESSION-ROOT-SERVICE-PROOF\n");
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -209,17 +209,14 @@ providers:
   const path = `/v1/sessions/${session.id}`;
   await check(await submit(path, "Print a text answer."), "Runtime proof text.");
   console.log("Text turn passed.");
-  // Wait for the metadata cache to accept this file on a supported filesystem.
-  await sleep(1100);
-  await check(await submit(path, "Print a text answer. Check the reviewed package."), "Runtime proof text.");
-  await check(await submit(path, "Print a text answer. Use the same reviewed package."), "Runtime proof text.");
-  await writeFile(pinFile, "Original bytes\n");
-  await assert.rejects(submit(path, "Print a text answer. Refuse the changed package."), /HTTP 409:.*runtime-package-unavailable/);
-  await writeFile(pinFile, "original bytes\n");
-  console.log("Admission refused a one-byte change to an installed file.");
-  if (sawPackageSnapshot) console.log("Pinned package snapshot intro passed.");
+  if (sawPackageSnapshot) console.log("Selected package snapshot intro passed.");
   await check(await submit(path, "Write a checkpoint."), "Runtime proof tool.");
   console.log("Tool turn passed.");
+  await writeFile(sample, "Original bytes\n");
+  await check(await submit(path, "Print a text answer. No worker needed."), "Runtime proof text.");
+  const changed = await call(path + "/run", { code: proof.restore });
+  assert.equal(changed.is_error, true, JSON.stringify(changed));
+  await writeFile(sample, "original bytes\n");
   if (proof.service) {
     await check(await submit(path, "Call a host service."), "Runtime proof tool.");
     console.log("Session host service passed.");
@@ -232,7 +229,16 @@ providers:
   await until(async () => (await call(running)).status === "cancelled", "The turn did not cancel.");
   console.log("Turn cancellation passed.");
   await stop();
+  // Only the replacement release exists when the saved session opens again.
+  const version = desc.version === "9.0.0" ? "9.0.1" : "9.0.0";
+  const replacement = join(prefix, version);
+  await cp(installed, replacement, { recursive: true });
+  await writeFile(join(replacement, "vis-runtime.json"), JSON.stringify({ ...desc, version }));
+  await rm(installed, { recursive: true });
   await start();
+  const updated = await call("/v1/runtimes");
+  assert(updated.runtimes.some((row) => row.id === desc.id && row.version === version && row.available));
+  await check(await submit(path, "Print a text answer. Continue after update."), "Runtime proof text.");
   const restored = await call(path + "/run", { code: proof.restore });
   assert.equal(restored.is_error, false, JSON.stringify(restored));
   assert(restored.result.includes(proof.saved), JSON.stringify(restored));

@@ -34,10 +34,12 @@ Approve only code you trust. A bare archive always needs `--sha256 DIGEST`. In a
 `--trust` and `--sha256 DIGEST`, even with a manifest. `--trust` does not approve CLI grants.
 
 Stop the gateway and runtime commands before changing installed versions. Restart the gateway to
-pick up changes. `vis-agent runtime update ID [LINK]` uses the saved source or a new link; the new
-release must have the same ID and a newer semantic version. Existing sessions keep their exact
-package. `vis-agent runtime remove ID VERSION` asks before removing a managed version, and refuses
-bundle-owned versions and versions retained by saved sessions. It does not choose a fallback.
+pick up changes. `vis-agent runtime update ID [LINK]` uses the saved source or a new link.
+The release must have the same ID and a newer semantic version. New and saved sessions use
+the selected release. To restore variables, it must support the saved data format.
+
+`vis-agent runtime remove ID VERSION` asks before removing a managed version. It refuses to
+remove a version owned by a bundle. If you remove the selected release, Vis does not choose a fallback.
 
 ## Test a runtime you are writing
 

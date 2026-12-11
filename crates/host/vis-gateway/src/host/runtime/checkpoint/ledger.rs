@@ -62,11 +62,9 @@ impl CaptureInterrupt<'_> {
     }
 }
 
-/// Supplied only by host policy after approving the exact release for data-only restore.
-/// A codec advertised by a package or peer does not constitute that approval.
+/// Restore only data matching the selected runtime and its negotiated codec.
 pub(crate) struct ApprovedCodec {
     pub runtime: String,
-    pub pin: String,
     pub codec: CheckpointCodec,
 }
 
@@ -85,7 +83,6 @@ pub(crate) struct Generation {
     _lock: File,
     identity: CheckpointIdentity,
     generation: String,
-    pin: Option<String>,
     approved: ApprovedCodec,
     current: Option<RuntimeCheckpoint>,
     local_origin: bool,
@@ -98,7 +95,6 @@ impl Generation {
         store: &NativeStore,
         home: &Path,
         identity: CheckpointIdentity,
-        pin: Option<String>,
         approved: ApprovedCodec,
     ) -> io::Result<Self> {
         approve_codec(&identity, &approved)?;
@@ -110,15 +106,14 @@ impl Generation {
             .map_err(io::Error::other)??;
         let generation = id()?;
         let head = store
-            .claim_runtime_checkpoint(identity.clone(), generation.clone(), pin.clone())
+            .claim_runtime_checkpoint(identity.clone(), generation.clone())
             .await
             .map_err(|error| io::Error::other(format!("Cannot claim checkpoint: {error:?}")))?
-            .ok_or_else(|| io::Error::other("The session owner or pin changed."))?;
+            .ok_or_else(|| io::Error::other("The session owner or runtime changed."))?;
         Ok(Self {
             _lock: lock,
             identity,
             generation,
-            pin,
             approved,
             current: head.current,
             local_origin: head.local_origin,
@@ -135,20 +130,15 @@ impl Generation {
         restore: impl FnOnce(File, RuntimeCheckpoint) -> io::Result<()> + Send + 'static,
     ) -> io::Result<()> {
         self.transition(Phase::Fresh, Phase::Retired)?;
-        if self.pin.as_ref() != Some(&self.approved.pin) {
-            return Err(io::Error::other(
-                "Restore needs the saved and approved pins to match.",
-            ));
-        }
         if let Some(row) = self.current.clone() {
             if !self.local_origin && !matches!(row.provenance, CheckpointProvenance::LocalCapture) {
                 return Err(io::Error::other(
                     "An imported session cannot restore converted state.",
                 ));
             }
-            if row.codec != self.approved.codec || row.pin != self.approved.pin {
+            if row.codec != self.approved.codec {
                 return Err(io::Error::other(
-                    "The saved state does not match the reviewed codec and pin.",
+                    "The saved state does not match the selected codec.",
                 ));
             }
             let dir = self.dir.clone();
@@ -201,13 +191,7 @@ impl Generation {
         interrupt: Option<CaptureInterrupt<'_>>,
         capture: impl FnOnce(&mut (dyn Write + Send)) -> io::Result<Report> + Send + 'static,
     ) -> io::Result<Vec<Omission>> {
-        let pin = self.approved.pin.clone();
-        if self.pin.as_ref() != Some(&pin) {
-            return Err(io::Error::other(
-                "A session capture needs its approved pin.",
-            ));
-        }
-        let row = self.row(turn, pin, CheckpointProvenance::LocalCapture)?;
+        let row = self.row(turn, CheckpointProvenance::LocalCapture)?;
         let dir = self.dir.clone();
         let staged = spawn_blocking(move || {
             let (row, omissions) = stage(&dir, row, capture)?;
@@ -222,17 +206,11 @@ impl Generation {
         Ok(omissions)
     }
 
-    fn row(
-        &self,
-        turn: String,
-        pin: String,
-        provenance: CheckpointProvenance,
-    ) -> io::Result<RuntimeCheckpoint> {
+    fn row(&self, turn: String, provenance: CheckpointProvenance) -> io::Result<RuntimeCheckpoint> {
         Ok(RuntimeCheckpoint {
             identity: self.identity.clone(),
             turn,
             generation: self.generation.clone(),
-            pin,
             codec: self.approved.codec.clone(),
             bytes: 0,
             sha256: String::new(),
@@ -245,13 +223,12 @@ impl Generation {
         let expected = self.current.as_ref().map(|old| old.artifact.clone());
         let row = pending.row.clone();
         if !store
-            .commit_runtime_checkpoint(self.pin.clone(), expected, pending)
+            .commit_runtime_checkpoint(expected, pending)
             .await
             .map_err(|error| io::Error::other(format!("Cannot publish checkpoint: {error:?}")))?
         {
             return Err(io::Error::other("Checkpoint publication lost ownership."));
         }
-        self.pin = Some(row.pin.clone());
         self.current = Some(row);
         self.phase = Phase::Ready;
         Ok(())
@@ -269,7 +246,6 @@ impl Generation {
 fn approve_codec(key: &CheckpointIdentity, approved: &ApprovedCodec) -> io::Result<()> {
     let codec = &approved.codec;
     if key.runtime != approved.runtime
-        || approved.pin.is_empty()
         || codec.id.is_empty()
         || codec.id.len() > 128
         || !(1..=9_007_199_254_740_991).contains(&codec.version)
@@ -308,10 +284,9 @@ impl PendingCheckpoint {
     pub(crate) fn publish(
         mut self,
         store: &dyn vis_store::Store,
-        pin: Option<&str>,
         expected: Option<&str>,
     ) -> vis_store::Result<bool> {
-        let Some(pruned) = store.session_commit_checkpoint(pin, expected, &self.row)? else {
+        let Some(pruned) = store.session_commit_checkpoint(expected, &self.row)? else {
             return Ok(false);
         };
         self.committed = true;

@@ -25,7 +25,6 @@ fn row(id: &str, title: &str, created: i64, active: i64) -> SessionFacts {
             kind: "vis".into(),
             channel: "desktop".into(),
             runtime_id: "test-runtime".into(),
-            runtime_artifact_digest: None,
             external_id: None,
             title: Some(title.into()),
             goal: None,

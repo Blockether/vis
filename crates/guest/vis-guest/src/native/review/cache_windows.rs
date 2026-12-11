@@ -286,7 +286,7 @@ mod tests {
         let package = crate::native::Package::read_at(&root, Target::LinuxArm64)
             .unwrap()
             .with_sha256(count);
-        let digest = package.review_and_pin(&store).unwrap();
+        let digest = package.review(&store).unwrap();
         let admit = || package.verify_admission(&store, &digest);
         admit().unwrap();
         let after_first = HASHES.load(Ordering::Relaxed);

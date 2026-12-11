@@ -208,8 +208,8 @@ impl SqliteStore {
             let Some(last)=turns.iter().position(|id|id==through) else{return Ok(None)};
             let id=new_id(db)?;let state=new_id(db)?;let now=now_ms();
             let root_id = crate::roots::insert_root(db, root)?;
-            db.execute("INSERT INTO session_soul(id,channel,runtime_id,runtime_artifact_digest,owner_id,created_at,claimed_at,forked_from_session_id,forked_from_turn_id,llm_pref_provider,llm_pref_model)
-                SELECT ?2,channel,runtime_id,runtime_artifact_digest,coalesce(owner_id,'local'),?3,?3,id,?4,llm_pref_provider,llm_pref_model FROM session_soul WHERE id=?1",params![sid,id,now,through])?;
+            db.execute("INSERT INTO session_soul(id,channel,runtime_id,owner_id,created_at,claimed_at,forked_from_session_id,forked_from_turn_id,llm_pref_provider,llm_pref_model)
+                SELECT ?2,channel,runtime_id,coalesce(owner_id,'local'),?3,?3,id,?4,llm_pref_provider,llm_pref_model FROM session_soul WHERE id=?1",params![sid,id,now,through])?;
             db.execute("INSERT INTO session_state(id,session_soul_id,root_id,title,version,llm_root_provider,llm_root_model,created_at)
                 SELECT ?2,?3,?4,coalesce(title,'')||' (fork)',0,llm_root_provider,llm_root_model,?5 FROM session_state WHERE id=?1",params![current,state,id,root_id,now])?;
             db.execute("INSERT INTO session_setting(owner_id,setting_id,value) SELECT ?2,setting_id,value FROM session_setting WHERE owner_id=?1",params![sid,id])?;

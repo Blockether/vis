@@ -13,7 +13,6 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     rc::{Rc, Weak},
-    sync::Arc,
     time::{Duration, Instant},
 };
 use tokio::sync::{OnceCell, mpsc};
@@ -23,7 +22,6 @@ use vis_core::{
     store::{SessionFacts, Store},
 };
 use vis_engine::{context, prompt};
-use vis_guest::native::Package;
 use vis_tools::native::SkillView;
 
 /// A part that the watcher cannot see is built again after this time.
@@ -60,7 +58,6 @@ struct Key {
     generation: u64,
     root: Option<String>,
     runtime: String,
-    pin: Option<String>,
     channel: String,
     group: Option<String>,
     project: Option<String>,
@@ -74,7 +71,6 @@ impl Key {
             generation: prompt_watch::generation(),
             root: facts.root.clone(),
             runtime: s.runtime_id.clone(),
-            pin: s.runtime_artifact_digest.clone(),
             channel: s.channel.clone(),
             group: s.group_id.clone(),
             project: s.project_id.clone(),
@@ -84,8 +80,6 @@ impl Key {
 }
 
 type Slot = Rc<OnceCell<Option<Rc<Base>>>>;
-/// A selected package and the generation of its selection.
-type KeptPin = (u64, Arc<Package>);
 
 struct Entry {
     facts: SessionFacts,
@@ -143,8 +137,6 @@ pub(super) struct Cache {
     sessions: RefCell<HashMap<String, Entry>>,
     /// The skill lists that sessions with the same root share.
     found: RefCell<Vec<(FoundKey, Found)>>,
-    /// The package of each runtime pin that a prompt read selected, by generation.
-    pins: RefCell<HashMap<(String, String), KeptPin>>,
     watch: Watch,
     changed: RefCell<Option<mpsc::UnboundedReceiver<()>>>,
     /// Provider counts of whole prompts. A failed count is kept as `None`.
@@ -157,7 +149,6 @@ impl Default for Cache {
         Self {
             sessions: RefCell::default(),
             found: RefCell::default(),
-            pins: RefCell::default(),
             watch: Watch::new(kick),
             changed: RefCell::new(Some(changed)),
             counts: RefCell::default(),
@@ -302,36 +293,6 @@ impl Installed {
         Ok(base)
     }
 
-    /// The package of a session pin for a prompt read. A read does not start a
-    /// worker, so it can use the package that an earlier read selected.
-    pub(super) async fn inspected_pin(
-        &self,
-        id: &str,
-        pin: &str,
-    ) -> Result<Arc<Package>, ApiError> {
-        let generation = prompt_watch::generation();
-        let key = (id.to_owned(), pin.to_owned());
-        if let Some((kept, package)) = self.prompt_cache.pins.borrow().get(&key)
-            && *kept == generation
-        {
-            return Ok(package.clone());
-        }
-        // The turn checks the package bytes before starting a peer.
-        let current = pin.split_once('/').and_then(|(version, _)| {
-            self.package(id)
-                .filter(|p| p.descriptor().version == version && super::can_run(p))
-        });
-        let package = match current {
-            Some(package) => package,
-            None => self.pinned(id, pin).await?,
-        };
-        self.prompt_cache
-            .pins
-            .borrow_mut()
-            .insert(key, (generation, package.clone()));
-        Ok(package)
-    }
-
     /// The prompt input of a turn: the kept parts, the extension projects and
     /// the current standing context.
     pub(super) async fn prompt_parts(
@@ -439,17 +400,12 @@ impl Installed {
         }
     }
 
-    /// Build the prompt parts of a new session and check its runtime package in
-    /// the background.
+    /// Build the prompt parts of a new session in the background.
     pub(crate) fn warm_prompt(self: &Rc<Self>, facts: SessionFacts) {
         let host = Rc::downgrade(self);
         crate::server::spawn_local(Box::pin(async move {
             let Some(host) = host.upgrade() else { return };
             let _ = host.prompt_base(&facts).await;
-            // The first turn checks the package bytes. Check them now.
-            if let Some(pin) = &facts.session.runtime_artifact_digest {
-                let _ = host.pinned(&facts.session.runtime_id, pin).await;
-            }
         }));
     }
 }

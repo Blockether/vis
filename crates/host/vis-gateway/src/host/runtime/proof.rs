@@ -113,7 +113,6 @@ def token():
         configuration: Default::default(),
         packages: vec![Arc::clone(&package)],
         _runtime_store: None,
-        pinned_versions: Default::default(),
         resources: Some(path("VIS_GATEWAY_RESOURCES")),
         resources_error: None,
         active_prompts: Default::default(),
@@ -132,7 +131,6 @@ def token():
     let made = store
         .session_create(NewSession {
             runtime_id: Some(package.descriptor().id.clone()),
-            runtime_artifact_digest: Some("source/pin".into()),
             ..Default::default()
         })
         .await
@@ -156,7 +154,6 @@ def token():
         .await
         .unwrap();
     assert!(created);
-    assert_eq!(facts.session.runtime_artifact_digest, None);
     tokio::task::LocalSet::new()
         .run_until(async {
             let lease = host
@@ -219,7 +216,6 @@ ext.expose(greet, name="greet")
         configuration: Default::default(),
         packages: vec![runtime],
         _runtime_store: None,
-        pinned_versions: Default::default(),
         resources: Some(PathBuf::from(env::var_os("VIS_GATEWAY_RESOURCES").unwrap())),
         resources_error: None,
         active_prompts: Default::default(),

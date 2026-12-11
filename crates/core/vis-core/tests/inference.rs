@@ -43,7 +43,6 @@ impl Store for StoredSession {
                     kind: "normal".into(),
                     channel: "main".into(),
                     runtime_id: "none".into(),
-                    runtime_artifact_digest: None,
                     external_id: None,
                     title: None,
                     goal: None,

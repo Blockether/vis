@@ -88,7 +88,6 @@ pub(crate) struct Installed {
     home: PathBuf,
     configuration: Configuration,
     packages: Vec<Arc<Package>>,
-    pinned_versions: RefCell<BTreeMap<(String, String), Arc<Package>>>,
     active_prompts: RefCell<BTreeMap<String, Weak<crate::turns::LiveCapabilities>>>,
     resources: Option<PathBuf>,
     /// Why `resources` is absent, with the path that the gateway looked for.
@@ -136,7 +135,6 @@ impl Installed {
             configuration,
             packages: packages.into_iter().map(Arc::new).collect(),
             _runtime_store: runtime_store,
-            pinned_versions: Default::default(),
             resources_error: resources.as_ref().err().cloned(),
             resources: resources.ok(),
             active_prompts: Default::default(),
@@ -315,11 +313,7 @@ impl Installed {
             Some(id) => id,
             None => config.runtime().map_err(|_| config_error())?,
         };
-        let package = if let Some(pin) = input.runtime_artifact_digest.take() {
-            let package = self.pinned(&id, &pin).await?;
-            input.runtime_artifact_digest = Some(pin);
-            package
-        } else if let Some(package) = self.package(&id) {
+        let package = if let Some(package) = self.package(&id) {
             if !can_run(&package) {
                 return Err(runtime_unavailable(&id));
             }
@@ -331,17 +325,6 @@ impl Installed {
                 )
                 .extra("runtime_id", id.as_str()));
             }
-            let store = self.home.join("runtimes");
-            let selected = Arc::clone(&package);
-            let pin = crate::host::spawn_blocking(move || {
-                let digest = selected.review_and_pin(&store)?;
-                Ok::<_, io::Error>(format!("{}/{}", selected.descriptor().version, digest))
-            })
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .ok_or_else(|| runtime_unavailable(&id))?;
-            input.runtime_artifact_digest = Some(pin);
             package
         } else {
             return Err(ApiError::new(
@@ -432,11 +415,7 @@ impl Installed {
             return Ok(());
         };
         let id = &facts.session.runtime_id;
-        let selected = if let Some(pin) = &facts.session.runtime_artifact_digest {
-            Some(self.pinned(id, pin).await?)
-        } else {
-            self.package(id)
-        };
+        let selected = self.package(id);
         let Some(package) = selected else {
             return Ok(());
         };
@@ -512,60 +491,6 @@ impl Installed {
             .cloned()
     }
 
-    async fn pinned(&self, id: &str, pin: &str) -> Result<Arc<Package>, ApiError> {
-        let unavailable = || {
-            let digest = pin.rsplit_once('/').map_or(pin, |(_, digest)| digest);
-            let message = format!("Install runtime {id} with digest {digest} to use this session.");
-            ApiError::new(409, "runtime-package-unavailable", &message)
-                .public(message)
-                .extra("runtime_id", id)
-        };
-        let (version, digest) = pin.split_once('/').ok_or_else(unavailable)?;
-        let digest = runtime::Sha256::try_from(digest.to_owned()).map_err(|_| unavailable())?;
-        let digest = digest.as_str();
-        let key = (id.to_owned(), version.to_owned());
-        let same_version = self
-            .package(id)
-            .filter(|p| p.descriptor().version == version)
-            .or_else(|| self.pinned_versions.borrow().get(&key).cloned());
-        let cached = same_version.is_some();
-        let (home, runtime_id, version, digest) = (
-            self.home.clone(),
-            id.to_owned(),
-            version.to_owned(),
-            digest.to_owned(),
-        );
-        let package = crate::host::spawn_blocking(move || {
-            let package = match same_version {
-                Some(package) => package,
-                None => Arc::new(
-                    Package::resolve_at(&home, &runtime_id, &version, Target::host()?)
-                        .ok()?
-                        .with_sha256(digest::sha256),
-                ),
-            };
-            if !can_run(&package) {
-                return None;
-            }
-            package
-                .verify_admission(&home.join("runtimes"), &digest)
-                .ok()?;
-            Some(package)
-        })
-        .await
-        .ok()
-        .flatten()
-        .ok_or_else(unavailable)?;
-        if !cached {
-            let mut versions = self.pinned_versions.borrow_mut();
-            if versions.len() >= 8 {
-                versions.pop_first();
-            }
-            versions.insert(key, package.clone());
-        }
-        Ok(package)
-    }
-
     pub(super) async fn tool(
         &self,
         facts: &SessionFacts,
@@ -574,11 +499,7 @@ impl Installed {
         sampling: Option<Rc<super::mcp::SamplingModel>>,
     ) -> Result<Option<Tool>, ApiError> {
         let id = &facts.session.runtime_id;
-        let package = if let Some(pin) = &facts.session.runtime_artifact_digest {
-            self.pinned(id, pin).await?
-        } else if let Some(package) = self.package(id) {
-            package
-        } else {
+        let Some(package) = self.package(id) else {
             return Ok(None);
         };
         if !can_run(&package) {
@@ -1630,32 +1551,27 @@ impl LazyWorker {
         let root_dir = self.facts.root.as_ref().map(PathBuf::from);
         let sid = self.facts.session.id.clone();
         let files = files.clone();
-        let pinned = self.facts.session.runtime_artifact_digest.as_deref();
         {
             let package = self.package.clone();
             let store = self.home.join("runtimes");
-            let pin = pinned.map(str::to_owned);
-            crate::host::spawn_blocking(move || {
-                session_peer::review(&package, &store, pin.as_deref())
-            })
-            .await
-            .map_err(io::Error::other)??
+            crate::host::spawn_blocking(move || session_peer::review(&package, &store))
+                .await
+                .map_err(io::Error::other)??
         };
         let mut bindings = self.bindings().await;
         let declarations = bindings.declarations();
         let shell_on = shell_on(&self.gateway, &sid).await;
-        let pin = pinned.filter(|_| files.is_null());
+        let reusable = files.is_null();
         let prior = self.prior.take();
         if let Some(mut entry) = prior
-            && let Some(pin) = pin
+            && reusable
             && entry.live()
             // The worker reads attachments through the owner it started with.
             && entry.owner.same(&self.attachment_owner)
             && let Some(saved) = entry.worker.continuity.as_mut()
         {
             let key = &saved.key;
-            if key.pin == pin
-                && key.runtime_id == self.facts.session.runtime_id
+            if key.runtime_id == self.facts.session.runtime_id
                 && key.interpreter == interpreter
                 && key.tool == self.tool_name
                 && key.declarations == declarations
@@ -1743,14 +1659,13 @@ impl LazyWorker {
             self.facts.root.as_ref().map(|_| root_dir.as_path()),
             &policy,
         );
-        let mut continuity = pin.map(|pin| retained::Continuity {
+        let mut continuity = reusable.then(|| retained::Continuity {
             key: retained::Key {
                 home: scope.home.clone(),
                 root: root_dir.clone(),
                 session_root: self.facts.root.clone(),
                 root_inode: retained::inode(&root_dir).ok(),
                 policy: policy.clone(),
-                pin: pin.into(),
                 runtime_id: self.facts.session.runtime_id.clone(),
                 interpreter,
                 tool: self.tool_name.clone(),

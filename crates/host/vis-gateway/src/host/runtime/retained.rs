@@ -74,8 +74,7 @@ impl Cache {
             .filter(|entry| entry.live())?;
         let saved = entry.worker.continuity.as_ref()?;
         let session = &facts.session;
-        if Some(saved.key.pin.as_str()) != session.runtime_artifact_digest.as_deref()
-            || saved.key.runtime_id != session.runtime_id
+        if saved.key.runtime_id != session.runtime_id
             || saved.key.session_root.as_deref() != facts.root.as_deref()
         {
             return None;
@@ -174,7 +173,6 @@ pub(super) struct Key {
     pub session_root: Option<String>,
     pub root_inode: Option<(u64, u64)>,
     pub policy: Policy,
-    pub pin: String,
     pub runtime_id: String,
     pub interpreter: Option<PathBuf>,
     pub tool: String,
@@ -399,7 +397,6 @@ mod tests {
                             session_root: None,
                             root_inode: None,
                             policy: Policy::default(),
-                            pin: "pin".into(),
                             runtime_id: "runtime".into(),
                             interpreter: None,
                             tool: "eval".into(),
@@ -452,7 +449,6 @@ mod tests {
             session_root: None,
             root_inode: None,
             policy: policy.clone(),
-            pin: String::new(),
             runtime_id: String::new(),
             interpreter: None,
             tool: String::new(),

@@ -25,7 +25,6 @@ fn checkpoint_rows_stay_bounded_across_captures() {
         session: store
             .session_create(&vis_store::NewSession {
                 root: "/work".into(),
-                runtime_artifact_digest: Some("peer".into()),
                 runtime_id: Some("toy".into()),
                 ..Default::default()
             })
@@ -35,7 +34,6 @@ fn checkpoint_rows_stay_bounded_across_captures() {
         identity: key.clone(),
         turn: String::new(),
         generation: String::new(),
-        pin: "peer".into(),
         codec: vis_store::CheckpointCodec {
             id: "toy-data".into(),
             version: 1,
@@ -50,7 +48,7 @@ fn checkpoint_rows_stay_bounded_across_captures() {
         row.generation = generation.to_string();
         assert!(
             store
-                .session_claim_checkpoint(&key, &row.generation, Some("peer"))
+                .session_claim_checkpoint(&key, &row.generation)
                 .unwrap()
                 .is_some()
         );
@@ -58,7 +56,7 @@ fn checkpoint_rows_stay_bounded_across_captures() {
             row.artifact = format!("{generation}-{capture}");
             assert!(
                 store
-                    .session_commit_checkpoint(Some("peer"), head.as_deref(), &row)
+                    .session_commit_checkpoint(head.as_deref(), &row)
                     .unwrap()
                     .is_some()
             );
@@ -1185,4 +1183,69 @@ fn matches_fts(store: &SqliteStore, table: &str, term: &str) -> bool {
             )? != 0)
         })
         .unwrap()
+}
+
+#[test]
+fn sessions_and_checkpoints_do_not_pin_runtime_releases() {
+    let store = SqliteStore::memory().unwrap();
+    assert_no_release_columns(&store);
+}
+
+fn assert_no_release_columns(store: &SqliteStore) {
+    let pins = store
+        .read(|db| {
+            Ok(db.query_row(
+                "SELECT count(*) FROM sqlite_schema AS s, pragma_table_info(s.name) AS c
+         WHERE s.name IN ('session_soul','runtime_checkpoint')
+           AND c.name IN ('runtime_artifact_digest','pin','source_pin')",
+                [],
+                |row| row.get::<_, i64>(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(pins, 0);
+}
+
+#[test]
+fn upgrade_keeps_checkpoint_data_when_the_saved_release_is_gone() {
+    let temp = Temp::new();
+    let mut store = SqliteStore::open(&temp.0).unwrap();
+    let session = store
+        .session_create(&vis_store::NewSession {
+            root: "/work".into(),
+            runtime_id: Some("toy".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    store.close();
+    let db = Connection::open(temp.0.join("store.db")).unwrap();
+    db.execute_batch(
+        "ALTER TABLE session_soul ADD COLUMN runtime_artifact_digest TEXT;
+        UPDATE session_soul SET runtime_artifact_digest='missing/digest';
+        ALTER TABLE runtime_checkpoint ADD COLUMN pin TEXT NOT NULL DEFAULT 'missing/digest';
+        ALTER TABLE runtime_checkpoint ADD COLUMN source_pin TEXT CHECK(source_pin <> pin);
+        INSERT INTO runtime_checkpoint(owner_id,session_id,turn_id,generation,runtime_id,codec_id,
+          codec_version,bytes,sha256,artifact,provenance)
+          SELECT owner_id,id,'','previous',runtime_id,'toy-data',1,42,lower(hex(zeroblob(32))),
+                 'saved','local-capture' FROM session_soul;
+        UPDATE vis_schema SET generation=36 WHERE id=1;",
+    )
+    .unwrap();
+    drop(db);
+    let store = SqliteStore::open(&temp.0).unwrap();
+    let key = vis_store::CheckpointIdentity {
+        owner: "local".into(),
+        runtime: "toy".into(),
+        session,
+    };
+    let head = store
+        .session_claim_checkpoint(&key, "new")
+        .unwrap()
+        .unwrap()
+        .current
+        .unwrap();
+    assert_eq!(head.artifact, "saved");
+    assert_eq!(head.identity, key);
+    assert_eq!(head.codec.id, "toy-data");
+    assert_no_release_columns(&store);
 }

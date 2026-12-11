@@ -101,10 +101,7 @@ impl Installed {
             .store
             .settings_read(SettingOwner::Session(session.id.clone()))
             .await?;
-        let runtime = match &session.runtime_artifact_digest {
-            Some(pin) => self.pinned(&session.runtime_id, pin).await,
-            None => self.package(&session.runtime_id).ok_or_else(unavailable),
-        };
+        let runtime = self.package(&session.runtime_id).ok_or_else(unavailable);
         let id = NativeRandom.uuid().map(CallId).ok_or_else(unavailable)?;
         let claim = self
             .store

@@ -11,19 +11,15 @@ const KEEP_TURNS: u32 = 8;
 fn history(db: &Connection, session: &str, limit: u32) -> Result<Vec<RuntimeCheckpoint>> {
     rows(
         db,
-        "SELECT owner_id,turn_id,generation,runtime_id,pin,codec_id,codec_version,bytes,sha256,artifact,
-                source_pin
+        "SELECT owner_id,turn_id,generation,runtime_id,codec_id,codec_version,bytes,sha256,artifact,provenance
            FROM runtime_checkpoint WHERE session_id=?1 ORDER BY sequence DESC LIMIT ?2",
         params![session, limit],
         |r| Ok(RuntimeCheckpoint {
             identity: CheckpointIdentity { owner: r.get(0)?, session: session.into(), runtime: r.get(3)? },
-            turn: r.get(1)?, generation: r.get(2)?, pin: r.get(4)?,
-            codec: CheckpointCodec { id: r.get(5)?, version: r.get(6)? },
-            bytes: r.get(7)?, sha256: r.get(8)?, artifact: r.get(9)?,
-            provenance: r.get::<_, Option<String>>(10)?.map_or(
-                CheckpointProvenance::LocalCapture,
-                |source_pin| CheckpointProvenance::LocalConversion { source_pin },
-            ),
+            turn: r.get(1)?, generation: r.get(2)?,
+            codec: CheckpointCodec { id: r.get(4)?, version: r.get(5)? },
+            bytes: r.get(6)?, sha256: r.get(7)?, artifact: r.get(8)?,
+            provenance: if r.get::<_, String>(9)? == "local-capture" { CheckpointProvenance::LocalCapture } else { CheckpointProvenance::LocalConversion },
         }),
     )
 }
@@ -32,25 +28,21 @@ pub(super) fn claim(
     db: &Connection,
     key: &CheckpointIdentity,
     generation: &str,
-    pin: Option<&str>,
 ) -> Result<Option<CheckpointHead>> {
     let changed = db.execute(
         "INSERT INTO runtime_checkpoint_writer(session_id,generation)
-         SELECT id,?5 FROM session_soul
-         WHERE id=?1 AND owner_id=?2 AND runtime_id=?3 AND runtime_artifact_digest IS ?4
+         SELECT id,?4 FROM session_soul
+         WHERE id=?1 AND owner_id=?2 AND runtime_id=?3
          ON CONFLICT(session_id) DO UPDATE SET generation=excluded.generation",
-        params![key.session, key.owner, key.runtime, pin, generation],
+        params![key.session, key.owner, key.runtime, generation],
     )?;
     if changed == 0 {
         return Ok(None);
     }
     let current = history(db, &key.session, 1)?.pop();
-    if current
-        .as_ref()
-        .is_some_and(|row| row.identity != *key || Some(row.pin.as_str()) != pin)
-    {
+    if current.as_ref().is_some_and(|row| row.identity != *key) {
         return Err(Error::Invalid(
-            "The checkpoint and saved runtime pin disagree.",
+            "The checkpoint belongs to another session or runtime.",
         ));
     }
     let local_origin = db.query_row(
@@ -66,35 +58,24 @@ pub(super) fn claim(
 
 pub(super) fn commit(
     db: &Connection,
-    pin: Option<&str>,
     artifact: Option<&str>,
     row: &RuntimeCheckpoint,
 ) -> Result<Option<Vec<String>>> {
     let key = &row.identity;
-    let converting = matches!(row.provenance, CheckpointProvenance::LocalConversion { .. });
-    let permitted = match &row.provenance {
-        CheckpointProvenance::LocalCapture => pin == Some(row.pin.as_str()),
-        CheckpointProvenance::LocalConversion { source_pin } => {
-            pin == Some(source_pin.as_str()) && source_pin != &row.pin && artifact.is_none()
-        }
-    };
-    if !permitted {
-        return Err(Error::Invalid(
-            "Only a verified legacy conversion can replace a checkpoint pin.",
-        ));
-    }
-    let changed = db.execute(
-        "UPDATE session_soul SET runtime_artifact_digest=?7
-          WHERE id=?1 AND owner_id=?2 AND runtime_id=?3 AND runtime_artifact_digest IS ?4
-            AND (NOT ?9 OR imported_from IS NULL)
-            AND EXISTS (SELECT 1 FROM runtime_checkpoint_writer WHERE session_id=?1 AND generation=?5)
-            AND ((?6 = '' AND NOT ?9) OR EXISTS (SELECT 1 FROM session_turn_soul t
+    let converting = row.provenance == CheckpointProvenance::LocalConversion;
+    let current = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM session_soul
+          WHERE id=?1 AND owner_id=?2 AND runtime_id=?3
+            AND (NOT ?7 OR (imported_from IS NULL AND ?6 IS NULL))
+            AND EXISTS (SELECT 1 FROM runtime_checkpoint_writer WHERE session_id=?1 AND generation=?4)
+            AND ((?5 = '' AND NOT ?7) OR EXISTS (SELECT 1 FROM session_turn_soul t
                         JOIN session_state s ON s.id=t.session_state_id
-                        WHERE t.id=?6 AND s.session_soul_id=?1))
-            AND (SELECT artifact FROM runtime_checkpoint WHERE session_id=?1 ORDER BY sequence DESC LIMIT 1) IS ?8",
-        params![key.session,key.owner,key.runtime,pin,row.generation,row.turn,row.pin,artifact,converting],
+                        WHERE t.id=?5 AND s.session_soul_id=?1))
+            AND (SELECT artifact FROM runtime_checkpoint WHERE session_id=?1 ORDER BY sequence DESC LIMIT 1) IS ?6)",
+        params![key.session,key.owner,key.runtime,row.generation,row.turn,artifact,converting],
+        |r| r.get::<_,bool>(0),
     )?;
-    if changed == 0 {
+    if !current {
         return Ok(None);
     }
     insert(db, row)?;
@@ -206,30 +187,26 @@ fn pruned_after(db: &Connection, turns: &[(String, String)], kept: Option<&str>)
 
 fn insert(db: &Connection, row: &RuntimeCheckpoint) -> Result<()> {
     let key = &row.identity;
-    let (provenance, source_pin) = match &row.provenance {
-        CheckpointProvenance::LocalCapture => ("local-capture", None),
-        CheckpointProvenance::LocalConversion { source_pin } => {
-            ("local-conversion", Some(source_pin.as_str()))
-        }
+    let provenance = match row.provenance {
+        CheckpointProvenance::LocalCapture => "local-capture",
+        CheckpointProvenance::LocalConversion => "local-conversion",
     };
     db.execute(
-        "INSERT INTO runtime_checkpoint(owner_id,session_id,turn_id,generation,runtime_id,pin,
-                                        codec_id,codec_version,bytes,sha256,artifact,provenance,source_pin)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+        "INSERT INTO runtime_checkpoint(owner_id,session_id,turn_id,generation,runtime_id,
+                                        codec_id,codec_version,bytes,sha256,artifact,provenance)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
         params![
             key.owner,
             key.session,
             row.turn,
             row.generation,
             key.runtime,
-            row.pin,
             row.codec.id,
             row.codec.version,
             row.bytes,
             row.sha256,
             row.artifact,
             provenance,
-            source_pin,
         ],
     )?;
     Ok(())

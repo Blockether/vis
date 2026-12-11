@@ -4,7 +4,7 @@ The native loop takes HTTP turns, runs the engine in one local task, saves turns
 
 ## Installed runtime checks
 
-A session pins a runtime version and full package SHA-256. First admission, worker launch, review and pin check every byte. Every admission and retained-worker attach checks the review marker. A changed package returns `409 runtime-package-unavailable`. Vis never substitutes another package for the session.
+A session stores the runtime ID. The gateway uses the selected package for that ID, including after an update. A worker checks the installed package before it runs. The checkpoint records the data format and a checksum of the saved data.
 
 | Digest cache | Requirement |
 | --- | --- |
@@ -12,7 +12,7 @@ A session pins a runtime version and full package SHA-256. First admission, work
 | Key | Path, size, mode, inode, device, nanosecond change and modification times, manifest digest and reviewed package digest. |
 | Fill and miss | Change times at least one second before scan. Cache only after identical scans before and after the full digest. A changed scan, new process or unsupported filesystem forces a full check. |
 
-Text turns leave worker startup and idle age alone. Tool calls can attach a live worker after pin and authority checks. State migration has its own worker path. The idle worker cap still applies. `VIS_ENV_IDLE_TTL_MS` defaults to 30 seconds and disables age eviction at zero or below. `VIS_ENV_REAPER_INTERVAL_MS` defaults to 1 second.
+Text turns leave worker startup and idle age alone. Tool calls can attach a live worker after package and authority checks. State migration has its own worker path. The idle worker cap still applies. `VIS_ENV_IDLE_TTL_MS` defaults to 30 seconds and disables age eviction at zero or below. `VIS_ENV_REAPER_INTERVAL_MS` defaults to 1 second.
 
 ## Checks
 

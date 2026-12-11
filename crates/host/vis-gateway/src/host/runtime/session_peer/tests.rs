@@ -76,23 +76,12 @@ fn peer_wire_is_selected_only_from_the_admitted_session_package() {
         Package::read_at(&dir, super::super::Target::LinuxArm64).unwrap()
     };
     let worker = read(descriptor);
-    let digest = worker.review(store).unwrap();
-    let pin = format!("{}/{digest}", worker.descriptor().version);
-    assert!(review(&worker, store, Some(&pin)).is_err());
-    assert!(review(&worker, store, Some("1/wrong")).is_err());
+    assert!(review(&worker, store).is_err());
     let peer = read(&peer_descriptor());
-    assert!(review(&peer, store, None).is_err());
-    assert!(review(&peer, store, Some(&pin)).is_err());
-    let digest = peer.digest().unwrap();
-    let peer_pin = format!("{}/{digest}", peer.descriptor().version);
-    assert!(review(&peer, store, None).is_err());
-    assert!(review(&peer, store, Some(&peer_pin)).is_err());
-    assert!(review(&peer, store, None).is_err());
-    assert_eq!(peer.review(store).unwrap(), digest);
-    review(&peer, store, None).unwrap();
-    review(&peer, store, Some(&peer_pin)).unwrap();
+    review(&peer, store).unwrap();
+    review(&peer, store).unwrap();
     std::fs::write(peer.root().join("bin/toy"), b"changed after review").unwrap();
-    assert!(review(&peer, store, None).is_err());
+    assert!(review(&peer, store).is_err());
 }
 
 #[test]

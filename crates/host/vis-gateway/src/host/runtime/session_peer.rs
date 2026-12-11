@@ -25,7 +25,7 @@ pub(super) fn available(descriptor: &Descriptor) -> bool {
         && !unqualified_interpreter(descriptor)
 }
 
-pub(super) fn review(package: &Package, store: &Path, pin: Option<&str>) -> io::Result<()> {
+pub(super) fn review(package: &Package, store: &Path) -> io::Result<()> {
     let descriptor = package.descriptor();
     if !available(descriptor) {
         return Err(io::Error::new(
@@ -33,13 +33,7 @@ pub(super) fn review(package: &Package, store: &Path, pin: Option<&str>) -> io::
             "The session protocol is not supported on this platform.",
         ));
     }
-    let digest = package.reviewed_digest(store)?;
-    let expected = (descriptor.version.as_str(), digest.as_str());
-    if pin.is_some_and(|pin| pin.split_once('/') != Some(expected)) {
-        return Err(io::Error::other(
-            "The session pin does not match the reviewed release.",
-        ));
-    }
+    package.review(store)?;
     Ok(())
 }
 

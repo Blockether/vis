@@ -117,7 +117,7 @@ pub fn current(home: &Path, id: &str) -> io::Result<Option<(String, Receipt)>> {
     }))
 }
 
-/// One installed runtime release, whether or not selected for new sessions.
+/// One installed runtime release, whether or not selected for use.
 #[derive(Debug, Serialize)]
 pub struct ListRow {
     pub id: String,
@@ -366,7 +366,7 @@ fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
-/// Remove only managed releases that are neither bundle-owned nor retained.
+/// Remove only managed releases that are not owned by a bundle.
 pub fn remove(home: &Path, bundle: Option<&Path>, id: &str, version: &str) -> io::Result<()> {
     check_id_version(id, version)?;
     let home = home.canonicalize()?;
@@ -375,11 +375,6 @@ pub fn remove(home: &Path, bundle: Option<&Path>, id: &str, version: &str) -> io
     let mut state = read(&store, id)?.unwrap_or_default();
     if store_cleanup::bundle_owns(&home, bundle, id, version)? {
         return Err(invalid("A Vis bundle owns this runtime version."));
-    }
-    if store_cleanup::retained(&home, id, version)? {
-        return Err(invalid(
-            "A saved session or retirement record retains this runtime version.",
-        ));
     }
     if !state.releases.contains_key(version) {
         return Err(invalid(

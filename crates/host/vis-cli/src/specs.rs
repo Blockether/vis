@@ -810,7 +810,7 @@ pub(super) const SPECS: &[Spec] = &[
     },
     Spec {
         path: &["runtime", "update"],
-        doc: "Select a newer release for new sessions.",
+        doc: "Select a newer release for all sessions.",
         usage: Some(
             "vis-agent runtime update ID [LINK] [--sha256 DIGEST] [--trust] [--allow-http]",
         ),
@@ -827,7 +827,7 @@ pub(super) const SPECS: &[Spec] = &[
     },
     Spec {
         path: &["runtime", "remove"],
-        doc: "Remove a managed release that no saved session needs.",
+        doc: "Remove a managed runtime release.",
         usage: Some("vis-agent runtime remove ID VERSION"),
         raw: true,
         runnable: true,

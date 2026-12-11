@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use crate::schema::schema;
 use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
-/// The native store generation. Generation 36 packs model steps and tool forms.
-pub const GENERATION: i64 = 36;
+/// The native store generation. Sessions select a runtime by name.
+pub const GENERATION: i64 = 37;
 // The vendored `schema.sql` must be the generation that this store writes.
 const _: () = assert!(crate::sql::GENERATION == GENERATION);
 const WRITE_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -387,24 +387,59 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
         crate::sql::DISPLAY_REQUEST_FROM => {
             db.execute_batch(crate::sql::DISPLAY_REQUEST_UPGRADE)?
         }
-        32..=35 => (),
+        32..=36 => (),
         _ => return Err(SchemaError::mismatch(Some(stored))),
     }
     let schema = schema()?;
-    let marker = match stored {
-        ..=32 => "-- Runtime checkpoint ledger (generation 33).",
-        33 => "-- Runtime checkpoint pruning (generation 34).",
-        _ => "-- JSON payload compaction (generation 36).",
-    };
-    let (_, upgrade) = schema
-        .split_once(marker)
-        .ok_or(Error::Invalid("Missing schema upgrade."))?;
-    db.execute_batch(upgrade)?;
+    if stored < 36 {
+        let marker = match stored {
+            ..=32 => "-- Runtime checkpoint ledger (generation 33).",
+            33 => "-- Runtime checkpoint pruning (generation 34).",
+            _ => "-- JSON payload compaction (generation 36).",
+        };
+        let (_, upgrade) = schema
+            .split_once(marker)
+            .ok_or(Error::Invalid("Missing schema upgrade."))?;
+        db.execute_batch(upgrade)?;
+    }
+    remove_runtime_pins(db, &schema)?;
     // Leave retired iteration columns in the old layout. SQLite would rewrite every row.
     db.execute(
         "UPDATE vis_schema SET generation=?1,updated_at=?2 WHERE id=1",
         (GENERATION, now_ms()),
     )?;
+    Ok(())
+}
+
+fn remove_runtime_pins(db: &Connection, schema: &str) -> Result<()> {
+    if db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('session_soul') WHERE name='runtime_artifact_digest')", [], |r| r.get::<_, bool>(0))? {
+        db.execute_batch("ALTER TABLE session_soul DROP COLUMN runtime_artifact_digest;")?;
+    }
+    if db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('runtime_checkpoint') WHERE name='pin')",
+        [],
+        |r| r.get::<_, bool>(0),
+    )? {
+        // The old table has a CHECK spanning both pin columns. Rebuild it in this transaction.
+        let ledger = schema
+            .find("CREATE TABLE runtime_checkpoint (")
+            .and_then(|start| schema.get(start..))
+            .ok_or(Error::Invalid("Missing checkpoint table."))?;
+        let (ledger, _) = ledger
+            .split_once("-- Runtime checkpoint pruning")
+            .ok_or(Error::Invalid("Missing checkpoint index."))?;
+        db.execute_batch(
+            "DROP INDEX idx_runtime_checkpoint_session;
+            ALTER TABLE runtime_checkpoint RENAME TO old_checkpoint;",
+        )?;
+        db.execute_batch(ledger)?;
+        db.execute_batch(
+            "INSERT INTO runtime_checkpoint
+            SELECT sequence,owner_id,session_id,turn_id,generation,runtime_id,codec_id,
+                   codec_version,bytes,sha256,artifact,provenance FROM old_checkpoint;
+            DROP TABLE old_checkpoint;",
+        )?;
+    }
     Ok(())
 }
 

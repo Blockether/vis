@@ -192,7 +192,7 @@ bin/stage-runtime-packages <test-vis-home>
 | Build | The packer and staging command read `contract/engine/runtimes.lock`. Each runtime repo builds at its exact pin with unchanged scripts that verify published native assets. The release manifest records pins and marks unavailable Windows packages. `bin/release` prints the missing revisions. |
 | Install | Copy the archive's `runtimes/` tree into the new home. The archive leaves the launcher in place. Standalone staging refuses to replace installed versions. |
 | Discover | `vis_guest::native::discover_installed` calls `Package::discover_at` under `$VIS_HOME/runtimes/<id>/<version>` without executing code or reading `PATH`. List descriptors with `vis runtime list`. |
-| Run a session | Select a package with a session role via `POST /v1/sessions` or the `runtime` setting. Session creation records the version and tree digest. The gateway checks the pin before launching the selected package in a jail. |
+| Run a session | Select a package with a session role via `POST /v1/sessions` or the `runtime` setting. Sessions keep the runtime ID across updates. The gateway checks the selected package before launching it in a jail. |
 | Run a command | `vis runtime ID [ARGS...]` needs a declared command. Proxy-dependent commands are unavailable. |
 | SDK | Use pinned workers. `bin/sdk-source` selects the pinned session runtime's SDK. |
 

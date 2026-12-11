@@ -17,7 +17,6 @@ fn facts(id: String) -> SessionFacts {
             kind: "main".into(),
             channel: "tui".into(),
             runtime_id: "fixture".into(),
-            runtime_artifact_digest: None,
             external_id: None,
             title: None,
             goal: None,

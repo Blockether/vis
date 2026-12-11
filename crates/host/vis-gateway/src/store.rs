@@ -225,21 +225,17 @@ impl NativeStore {
         &self,
         identity: db::CheckpointIdentity,
         generation: String,
-        pin: Option<String>,
     ) -> StoreFuture<'_, Option<db::CheckpointHead>> {
-        self.call(move |w| {
-            w.db.session_claim_checkpoint(&identity, &generation, pin.as_deref())
-        })
+        self.call(move |w| w.db.session_claim_checkpoint(&identity, &generation))
     }
 
     #[cfg(any(unix, windows))]
     pub(crate) fn commit_runtime_checkpoint(
         &self,
-        pin: Option<String>,
         artifact: Option<String>,
         pending: crate::host::runtime::checkpoint::PendingCheckpoint,
     ) -> StoreFuture<'_, bool> {
-        self.call(move |w| pending.publish(&*w.db, pin.as_deref(), artifact.as_deref()))
+        self.call(move |w| pending.publish(&*w.db, artifact.as_deref()))
     }
 
     pub(crate) fn recent_root_sessions(&self, limit: u32) -> StoreFuture<'_, Vec<String>> {
@@ -384,7 +380,6 @@ fn scope(page: db::SessionPageFacts, is_claimed: bool) -> db::Result<SessionFact
         kind: s.kind,
         channel: s.channel,
         runtime_id: s.runtime_id,
-        runtime_artifact_digest: s.runtime_artifact_digest,
         external_id: s.external_id,
         title: s.title,
         goal: s.goal,
@@ -979,7 +974,6 @@ impl Store for NativeStore {
                 title: input.title,
                 channel: input.channel,
                 runtime_id: input.runtime_id,
-                runtime_artifact_digest: input.runtime_artifact_digest,
                 external_id: input.external_id,
                 model: input.model.as_ref().map(|p| p.model.clone()),
                 provider: input.model.as_ref().map(|p| p.provider.clone()),

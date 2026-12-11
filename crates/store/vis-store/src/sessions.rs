@@ -16,7 +16,7 @@ pub struct CheckpointCodec {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CheckpointProvenance {
     LocalCapture,
-    LocalConversion { source_pin: String },
+    LocalConversion,
 }
 
 /// The host seals the artifact before publishing this row. It is not snapshot data.
@@ -26,7 +26,6 @@ pub struct RuntimeCheckpoint {
     /// Empty for a manual block outside a model turn.
     pub turn: String,
     pub generation: String,
-    pub pin: String,
     pub codec: CheckpointCodec,
     pub bytes: u64,
     pub sha256: String,
@@ -47,7 +46,6 @@ pub struct NewSession {
     pub root: String,
     pub channel: Option<String>,
     pub runtime_id: Option<String>,
-    pub runtime_artifact_digest: Option<String>,
     pub external_id: Option<String>,
     pub owner_id: Option<String>,
     pub parent_state_id: Option<String>,
@@ -66,7 +64,6 @@ pub struct Session {
     pub kind: String,
     pub channel: String,
     pub runtime_id: String,
-    pub runtime_artifact_digest: Option<String>,
     pub external_id: Option<String>,
     pub title: Option<String>,
     pub goal: Option<Value>,

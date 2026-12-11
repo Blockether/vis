@@ -21,7 +21,6 @@ fn stopped(id: &str) -> SessionFacts {
             kind: "vis".into(),
             channel: "desktop".into(),
             runtime_id: "test-runtime".into(),
-            runtime_artifact_digest: None,
             external_id: None,
             title: Some("t".into()),
             goal: None,

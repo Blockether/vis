@@ -81,7 +81,6 @@ CREATE TABLE session_soul (
   id           TEXT PRIMARY KEY NOT NULL,
   channel      TEXT NOT NULL DEFAULT 'tui',
   runtime_id   TEXT NOT NULL DEFAULT 'python',
-  runtime_artifact_digest TEXT,
   external_id  TEXT,
   -- Managed subagents belong to the parent's captured state. Ordinary forks
   -- are independent leaders and leave this link NULL. Child sessions are
@@ -1416,16 +1415,12 @@ CREATE TABLE runtime_checkpoint (
   turn_id TEXT NOT NULL,
   generation TEXT NOT NULL,
   runtime_id TEXT NOT NULL,
-  pin TEXT NOT NULL CHECK (pin <> ''),
   codec_id TEXT NOT NULL CHECK (length(CAST(codec_id AS BLOB)) BETWEEN 1 AND 128),
   codec_version INTEGER NOT NULL CHECK (codec_version BETWEEN 1 AND 9007199254740991),
   bytes INTEGER NOT NULL CHECK (bytes BETWEEN 0 AND 268435456),
   sha256 TEXT NOT NULL CHECK (length(sha256) = 64 AND sha256 NOT GLOB '*[^0-9a-f]*'),
   artifact TEXT NOT NULL UNIQUE,
-  provenance TEXT NOT NULL CHECK (provenance IN ('local-capture', 'local-conversion')),
-  source_pin TEXT,
-  CHECK ((provenance = 'local-capture' AND source_pin IS NULL) OR
-         (provenance = 'local-conversion' AND source_pin IS NOT NULL AND source_pin <> pin))
+  provenance TEXT NOT NULL CHECK (provenance IN ('local-capture', 'local-conversion'))
 );
 CREATE INDEX idx_runtime_checkpoint_session ON runtime_checkpoint(session_id, sequence DESC);
 

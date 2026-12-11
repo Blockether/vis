@@ -231,7 +231,7 @@ Keep this text in the manifest."
 }
 
 #[test]
-fn review_and_pin_reads_the_package_once_and_verify_reads_it_again() {
+fn review_reads_the_package_once_and_verify_reads_it_again() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use vis_codec::etag::Sha256Hex;
     use vis_guest::native::PackageDigestInput;
@@ -253,7 +253,7 @@ fn review_and_pin_reads_the_package_once_and_verify_reads_it_again() {
     let package = Package::read_at(&root, Target::LinuxArm64).unwrap();
     let expected = package.digest().unwrap();
     let package = package.with_sha256(sha256);
-    assert_eq!(package.review_and_pin(&store).unwrap(), expected);
+    assert_eq!(package.review(&store).unwrap(), expected);
     assert_eq!(HASHES.load(Ordering::Relaxed), 1);
     assert_eq!(
         fs::read_dir(&store)
@@ -261,7 +261,7 @@ fn review_and_pin_reads_the_package_once_and_verify_reads_it_again() {
             .filter_map(Result::ok)
             .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "pin"))
             .count(),
-        1
+        0
     );
     package.verify(&store, &expected).unwrap();
     fs::write(root.join("bin/example"), "changed").unwrap();

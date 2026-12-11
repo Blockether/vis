@@ -305,12 +305,7 @@ impl Installed {
                 return Ok(false);
             }
             let id = &facts.session.runtime_id;
-            let package = if let Some(pin) = &facts.session.runtime_artifact_digest {
-                self.pinned(id, pin).await.ok()
-            } else {
-                self.package(id)
-            };
-            let Some(package) = package else {
+            let Some(package) = self.package(id) else {
                 return Ok(false);
             };
             let settings = self

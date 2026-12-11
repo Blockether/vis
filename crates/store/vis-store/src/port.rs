@@ -55,13 +55,11 @@ pub trait SessionStore {
         &self,
         identity: &CheckpointIdentity,
         generation: &str,
-        pin: Option<&str>,
     ) -> Result<Option<CheckpointHead>>;
-    /// Publish from the claimed generation and expected pair, returning pruned artifacts.
+    /// Publish from the claimed generation and expected artifact, returning pruned artifacts.
     /// None means publication lost ownership.
     fn session_commit_checkpoint(
         &self,
-        expected_pin: Option<&str>,
         expected_artifact: Option<&str>,
         row: &RuntimeCheckpoint,
     ) -> Result<Option<Vec<String>>>;

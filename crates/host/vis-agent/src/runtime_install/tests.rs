@@ -98,7 +98,7 @@ fn local_manifest_installs_and_removes_without_selecting_a_fallback() {
 }
 
 #[test]
-fn existing_tree_cannot_be_replaced_and_pins_and_bundles_cannot_be_removed() {
+fn existing_tree_cannot_be_replaced_and_only_managed_releases_can_be_removed() {
     let home = Stage::new(&std::env::temp_dir()).unwrap();
     let fixture = Stage::new(&home.0).unwrap();
     let manifest = release(&fixture, "1.0.0", b"worker one");
@@ -117,12 +117,11 @@ fn existing_tree_cannot_be_replaced_and_pins_and_bundles_cannot_be_removed() {
     assert!(error.to_string().contains("bundle"));
     let store = home.0.join("runtimes");
     let installed = Package::resolve_at(&home.0, "toy", "1.0.0", target().unwrap()).unwrap();
-    installed.review_and_pin(&store).unwrap();
-    let error = runtime_store::remove(&home.0, None, "toy", "1.0.0").unwrap_err();
-    assert!(error.to_string().contains("retains"));
+    installed.review(&store).unwrap();
     fs::write(installed.root().join("bin/toy"), b"new bytes").unwrap();
     let reloaded = Package::resolve_at(&home.0, "toy", "1.0.0", target().unwrap()).unwrap();
     assert!(reloaded.review(&store).is_err());
+    runtime_store::remove(&home.0, None, "toy", "1.0.0").unwrap();
 }
 
 #[test]

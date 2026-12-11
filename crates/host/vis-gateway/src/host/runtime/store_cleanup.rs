@@ -1,4 +1,4 @@
-//! Stage the selected runtime packages without changing saved pins.
+//! Stage the selected runtime packages for the gateway.
 
 use super::{Package, Target, digest, session_peer, stage_bundled};
 use std::{
@@ -85,17 +85,6 @@ pub(super) fn bundle_owns(
         if has_release(&bundle?.path()) {
             return Ok(true);
         }
-    }
-    Ok(false)
-}
-
-pub(super) fn retained(home: &Path, id: &str, version: &str) -> io::Result<bool> {
-    let key = vis_codec::etag::sha256_hex(format!("{id}/{version}").as_bytes());
-    let pin = home.join("runtimes").join(format!(".release-{key}.pin"));
-    match fs::symlink_metadata(pin) {
-        Ok(_) => return Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-        Err(error) => return Err(error),
     }
     Ok(false)
 }

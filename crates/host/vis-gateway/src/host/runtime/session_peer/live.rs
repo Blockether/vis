@@ -326,23 +326,15 @@ impl Live {
             session: facts.id.clone(),
             runtime: facts.runtime_id.clone(),
         };
-        let pin = facts
-            .runtime_artifact_digest
-            .clone()
-            .ok_or_else(|| io::Error::other("The session peer needs a reviewed runtime pin."))?;
-        // A live peer is created only after the package review and pin check.
-        // Restore only this package's own host-sealed data, never imported bytes.
         let approved = ledger::ApprovedCodec {
             runtime: identity.runtime.clone(),
-            pin: pin.clone(),
             codec: CheckpointCodec {
                 id: peer.codec.id.clone(),
                 version: peer.codec.version,
             },
         };
         let mut checkpoint =
-            ledger::Generation::claim(&host.store, &host.home, identity, Some(pin), approved)
-                .await?;
+            ledger::Generation::claim(&host.store, &host.home, identity, approved).await?;
         peer.restore(&mut checkpoint).await?;
         Ok(Self { peer, checkpoint })
     }

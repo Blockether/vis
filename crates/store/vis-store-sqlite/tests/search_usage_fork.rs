@@ -254,7 +254,6 @@ fn fork_before_first_checkpoint_stays_empty_even_after_pruning() {
         .session_create(&NewSession {
             root: "/work".into(),
             runtime_id: Some("toy".into()),
-            runtime_artifact_digest: Some("peer".into()),
             ..Default::default()
         })
         .unwrap();
@@ -268,7 +267,6 @@ fn fork_before_first_checkpoint_stays_empty_even_after_pruning() {
         },
         turn: first.clone(),
         generation: "writer".into(),
-        pin: "peer".into(),
         codec: CheckpointCodec {
             id: "toy-data".into(),
             version: 1,
@@ -278,13 +276,13 @@ fn fork_before_first_checkpoint_stays_empty_even_after_pruning() {
         artifact: "first".into(),
         provenance: CheckpointProvenance::LocalCapture,
     };
-    db.session_claim_checkpoint(&row.identity, &row.generation, Some("peer"))
+    db.session_claim_checkpoint(&row.identity, &row.generation)
         .unwrap()
         .unwrap();
     let mut capture = |turn: String, artifact: String, previous: Option<&str>| {
         row.turn = turn;
         row.artifact = artifact;
-        db.session_commit_checkpoint(Some("peer"), previous, &row)
+        db.session_commit_checkpoint(previous, &row)
             .unwrap()
             .unwrap()
     };

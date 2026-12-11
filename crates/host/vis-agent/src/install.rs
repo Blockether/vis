@@ -564,7 +564,7 @@ fn install_runtime(ctx: &Ctx, store: &Path, id: &str, package: &Path) -> io::Res
 }
 
 /// Copy the selected runtime packages to `$VIS_HOME/runtimes/<id>/<version>`.
-/// An installed version is never replaced: sessions pin it.
+/// Keep each installed release intact.
 pub(crate) fn install_runtimes(ctx: &Ctx, bundle: &Path, selection: &str) -> io::Result<()> {
     let packages = bundle.join("runtimes");
     if selection == "none" {

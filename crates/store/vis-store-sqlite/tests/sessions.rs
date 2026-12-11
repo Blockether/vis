@@ -37,12 +37,11 @@ fn recent_roots_include_unclaimed_sessions_and_cover_distinct_roots_first() {
 }
 
 #[test]
-fn checkpoint_pin_commit_is_fenced_and_rolls_back_on_insert_failure() {
+fn checkpoint_commit_is_fenced_and_rolls_back_on_insert_failure() {
     let store = SqliteStore::memory().unwrap();
     let id = store
         .session_create(&NewSession {
             root: "/work".into(),
-            runtime_artifact_digest: Some("old".into()),
             runtime_id: Some("toy".into()),
             ..Default::default()
         })
@@ -58,12 +57,11 @@ fn checkpoint_pin_commit_is_fenced_and_rolls_back_on_insert_failure() {
         session: id.clone(),
         runtime: "toy".into(),
     };
-    let begin = |generation: &str, pin| store.session_claim_checkpoint(&identity, generation, pin);
+    let begin = |generation: &str| store.session_claim_checkpoint(&identity, generation);
     let mut row = RuntimeCheckpoint {
         identity: identity.clone(),
         turn,
         generation: "first".into(),
-        pin: "v2".into(),
         codec: CheckpointCodec {
             id: "toy-data".into(),
             version: 1,
@@ -71,9 +69,7 @@ fn checkpoint_pin_commit_is_fenced_and_rolls_back_on_insert_failure() {
         bytes: 42,
         sha256: "a".repeat(64),
         artifact: "artifact-1".into(),
-        provenance: CheckpointProvenance::LocalConversion {
-            source_pin: "old".into(),
-        },
+        provenance: CheckpointProvenance::LocalConversion,
     };
     let wrong = CheckpointIdentity {
         owner: "other".into(),
@@ -81,49 +77,34 @@ fn checkpoint_pin_commit_is_fenced_and_rolls_back_on_insert_failure() {
     };
     assert!(
         store
-            .session_claim_checkpoint(&wrong, "wrong", Some("old"))
+            .session_claim_checkpoint(&wrong, "wrong")
             .unwrap()
             .is_none()
     );
-    assert!(begin("first", Some("old")).unwrap().is_some());
-    assert!(begin("second", Some("old")).unwrap().is_some());
+    assert!(begin("first").unwrap().is_some());
+    assert!(begin("second").unwrap().is_some());
     assert!(
         !store
-            .session_commit_checkpoint(Some("old"), None, &row)
+            .session_commit_checkpoint(None, &row)
             .unwrap()
             .is_some()
     );
     row.generation = "second".into();
     row.sha256 = "bad".into();
-    assert!(
-        store
-            .session_commit_checkpoint(Some("old"), None, &row)
-            .is_err()
-    );
-    assert_eq!(
-        store
-            .session_get(&id)
-            .unwrap()
-            .unwrap()
-            .runtime_artifact_digest
-            .as_deref(),
-        Some("old")
-    );
+    assert!(store.session_commit_checkpoint(None, &row).is_err());
+    assert!(begin("second").unwrap().unwrap().current.is_none());
     row.sha256 = "a".repeat(64);
     assert!(
         store
-            .session_commit_checkpoint(Some("old"), None, &row)
+            .session_commit_checkpoint(None, &row)
             .unwrap()
             .is_some()
     );
-    assert_eq!(
-        begin("third", Some("v2")).unwrap().unwrap().current,
-        Some(row.clone())
-    );
+    assert_eq!(begin("third").unwrap().unwrap().current, Some(row.clone()));
     row.provenance = CheckpointProvenance::LocalCapture;
     assert!(
         !store
-            .session_commit_checkpoint(Some("v2"), Some("artifact-1"), &row)
+            .session_commit_checkpoint(Some("artifact-1"), &row)
             .unwrap()
             .is_some()
     );
@@ -131,20 +112,17 @@ fn checkpoint_pin_commit_is_fenced_and_rolls_back_on_insert_failure() {
     row.artifact = "artifact-2".into();
     assert!(
         !store
-            .session_commit_checkpoint(Some("v2"), None, &row)
+            .session_commit_checkpoint(None, &row)
             .unwrap()
             .is_some()
     );
     assert!(
         store
-            .session_commit_checkpoint(Some("v2"), Some("artifact-1"), &row)
+            .session_commit_checkpoint(Some("artifact-1"), &row)
             .unwrap()
             .is_some()
     );
-    assert_eq!(
-        begin("fourth", Some("v2")).unwrap().unwrap().current,
-        Some(row)
-    );
+    assert_eq!(begin("fourth").unwrap().unwrap().current, Some(row));
 }
 
 #[test]

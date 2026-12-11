@@ -27,7 +27,6 @@ impl Store for Sessions {
                     kind: "main".into(),
                     channel: "tui".into(),
                     runtime_id: "future-runtime".into(),
-                    runtime_artifact_digest: None,
                     external_id: None,
                     title: None,
                     goal: None,

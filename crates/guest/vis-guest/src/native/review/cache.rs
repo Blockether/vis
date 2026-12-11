@@ -390,7 +390,7 @@ mod tests {
                 .map(|_| {
                     scope.spawn(|| {
                         start.wait();
-                        package.review_and_pin(&store).unwrap()
+                        package.review(&store).unwrap()
                     })
                 })
                 .collect();
@@ -398,10 +398,10 @@ mod tests {
                 caller.join().unwrap();
             }
         });
-        let digest = package.review_and_pin(&store).unwrap();
+        let digest = package.review(&store).unwrap();
         assert_eq!(HASHES.load(Ordering::Relaxed), 1);
         for _ in 0..3 {
-            assert_eq!(package.review_and_pin(&store).unwrap(), digest);
+            assert_eq!(package.review(&store).unwrap(), digest);
         }
         assert_eq!(
             HASHES.load(Ordering::Relaxed),
@@ -436,7 +436,7 @@ mod tests {
         let package = Package::read_at(&root, Target::LinuxArm64)
             .unwrap()
             .with_sha256(count);
-        let digest = package.review_and_pin(&store).unwrap();
+        let digest = package.review(&store).unwrap();
         assert_eq!(HASHES.load(Ordering::Relaxed), 1);
 
         // Use an eligible cutoff even on a test host with an unsupported temp volume.
@@ -527,7 +527,7 @@ mod tests {
             ["value"];
         fs::write(root.join(NAME), serde_json::to_vec(descriptor).unwrap()).unwrap();
         let package = Package::read_at(&root, Target::LinuxArm64).unwrap();
-        let digest = package.review_and_pin(&store).unwrap();
+        let digest = package.review(&store).unwrap();
         let stamp = || {
             scan(
                 &root,

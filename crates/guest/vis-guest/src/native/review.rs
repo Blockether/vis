@@ -111,23 +111,7 @@ impl Package {
         Ok(digest)
     }
 
-    /// Check that the existing review marker matches these package bytes.
-    pub fn reviewed_digest(&self, store: &Path) -> io::Result<String> {
-        let marker = input(&self.marker(store, ".sha256")?)?;
-        let digest = self.digest()?;
-        check_managed_digest(self, store, &digest)?;
-        check_marker(marker, &digest)?;
-        Ok(digest)
-    }
-
-    /// Review and pin the same release from one complete digest.
-    pub fn review_and_pin(&self, store: &Path) -> io::Result<String> {
-        let digest = self.review(store)?;
-        mark(store, &self.marker(store, ".pin")?, &digest)?;
-        Ok(digest)
-    }
-
-    /// Recheck a stored pin without approving any other bytes for its version.
+    /// Recheck a package digest without approving any other bytes for its version.
     pub fn verify(&self, store: &Path, digest: &str) -> io::Result<()> {
         check_managed_digest(self, store, digest)?;
         if self.digest()? != digest {
@@ -136,7 +120,7 @@ impl Package {
         mark(store, &self.marker(store, ".sha256")?, digest)
     }
 
-    /// Recheck a pin during admission. A new or changed package needs a full digest.
+    /// Recheck a digest during admission. A new or changed package needs a full digest.
     pub fn verify_admission(&self, store: &Path, digest: &str) -> io::Result<()> {
         check_managed_digest(self, store, digest)?;
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -162,12 +146,6 @@ impl Package {
             ));
         }
         mark(store, &self.marker(store, ".cli-grants")?, digest)
-    }
-
-    /// Keep a reviewed release available to a stored session.
-    pub fn pin(&self, store: &Path, digest: &str) -> io::Result<()> {
-        self.verify(store, digest)?;
-        mark(store, &self.marker(store, ".pin")?, digest)
     }
 
     fn marker(&self, store: &Path, suffix: &str) -> io::Result<PathBuf> {

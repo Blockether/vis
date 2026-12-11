@@ -156,19 +156,12 @@ impl Installed {
             .as_deref()
             .filter(|s| !s.is_empty())
             .unwrap_or(&own);
-        let mut packages: Vec<_> = self
+        let packages: Vec<_> = self
             .packages
             .iter()
             .filter(|p| can_run(p))
             .cloned()
             .collect();
-        if own == requested
-            && let Some(pin) = &facts.session.runtime_artifact_digest
-        {
-            let package = self.inspected_pin(&own, pin).await?;
-            packages.retain(|p| p.descriptor().id != own);
-            packages.push(package);
-        }
         if !packages.iter().any(|p| p.descriptor().id == requested) {
             let message = format!("Session runtime is not available: {requested}");
             return Err(ApiError::new(400, "runtime-unavailable", &message).public(message));

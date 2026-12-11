@@ -1,7 +1,7 @@
 //! SQL statements of the SQLite store.
 
 /// The generation of the vendored `schema.sql`.
-pub(crate) const GENERATION: i64 = 36;
+pub(crate) const GENERATION: i64 = 37;
 
 // Older stores keep these nullable columns. Dropping them would rewrite each row.
 pub(crate) const RETIRED_ITERATION_FIELDS: &[&str] = &[
@@ -18,8 +18,8 @@ pub(crate) const DISPLAY_REQUEST_UPGRADE: &str =
 pub const CHAIN: &str = "WITH RECURSIVE chain(id,parent_state_id,depth) AS (
     SELECT id,parent_state_id,0 FROM session_state WHERE id=(SELECT id FROM session_state WHERE session_soul_id=?1 ORDER BY version DESC LIMIT 1)
     UNION ALL SELECT s.id,s.parent_state_id,c.depth+1 FROM chain c JOIN session_state s ON s.id=c.parent_state_id)";
-pub const CREATE_SOUL: &str = "INSERT INTO session_soul (id,channel,runtime_id,runtime_artifact_digest,external_id,owner_id,parent_state_id,created_at,claimed_at,origin)
-                VALUES (?1,coalesce(?2,'tui'),coalesce(?3,'python'),?4,?5,coalesce(?6,'local'),?7,?8,?9,?10)";
+pub const CREATE_SOUL: &str = "INSERT INTO session_soul (id,channel,runtime_id,external_id,owner_id,parent_state_id,created_at,claimed_at,origin)
+                VALUES (?1,coalesce(?2,'tui'),coalesce(?3,'python'),?4,coalesce(?5,'local'),?6,?7,?8,?9)";
 pub const CREATE_STATE: &str = "INSERT INTO session_state (id,session_soul_id,root_id,title,version,llm_root_model,llm_root_provider,created_at)
                 VALUES (?1,?2,?3,?4,0,coalesce(?5,''),?6,?7)";
 pub const EMPTY: &str = "SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema)";
@@ -154,8 +154,8 @@ pub const AGENT_LIST: &str = "SELECT * FROM session_agent WHERE ?1 IS NULL OR le
 pub const AGENT_EXTEND: &str = "UPDATE session_agent SET iteration_budget=iteration_budget+?2 WHERE session_id=?1 AND iteration_budget<=9223372036854775807-?2";
 pub const AGENT_ROOT: &str = "INSERT INTO session_root(id,root,created_at)
     SELECT ?2,r.root,?3 FROM session_root r JOIN session_state st ON st.root_id=r.id WHERE st.id=(SELECT id FROM session_state WHERE session_soul_id=?1 ORDER BY version DESC LIMIT 1)";
-pub const AGENT_SOUL: &str = "INSERT INTO session_soul(id,channel,runtime_id,runtime_artifact_digest,owner_id,created_at,claimed_at,project_id,group_id,project_position,parent_state_id,forked_from_session_id,forked_from_turn_id,llm_pref_provider,llm_pref_model)
-    SELECT ?2,s.channel,s.runtime_id,s.runtime_artifact_digest,s.owner_id,?3,?3,s.project_id,s.group_id,
+pub const AGENT_SOUL: &str = "INSERT INTO session_soul(id,channel,runtime_id,owner_id,created_at,claimed_at,project_id,group_id,project_position,parent_state_id,forked_from_session_id,forked_from_turn_id,llm_pref_provider,llm_pref_model)
+    SELECT ?2,s.channel,s.runtime_id,s.owner_id,?3,?3,s.project_id,s.group_id,
     coalesce((SELECT max(project_position)+1 FROM session_soul WHERE project_id=s.project_id),0),st.id,s.id,?4,?5,?6
     FROM session_soul s JOIN session_state st ON st.id=(SELECT id FROM session_state WHERE session_soul_id=s.id ORDER BY version DESC LIMIT 1) WHERE s.id=?1";
 pub const AGENT_ADD: &str = "INSERT INTO session_agent(session_id,parent_id,leader_id,team_id,task,role,title,status,depth,iteration_budget,inherited_turns,allowed_models,fallback_model,files,spawn_key,spawn_fingerprint,checkpoint,created_at,ordinal,after)

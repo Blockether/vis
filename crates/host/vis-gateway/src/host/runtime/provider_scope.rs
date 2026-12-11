@@ -20,7 +20,7 @@ pub(super) struct Scopes {
 
 struct Loaded {
     root: Option<PathBuf>,
-    pin: Option<String>,
+    runtime: String,
     sources: ConfigSources,
     used: Instant,
     lease: Rc<Lease>,
@@ -349,13 +349,12 @@ impl Installed {
             self.provider_scopes.loaded.borrow_mut().remove(session);
             return Ok(None);
         }
-        let pin = facts.session.runtime_artifact_digest.as_deref();
         let scopes = &self.provider_scopes;
         let _load = scopes.loading.lock().await;
         {
             let mut rows = scopes.loaded.borrow_mut();
             if let Some(row) = rows.get_mut(session).filter(|row| {
-                row.pin.as_deref() == pin
+                row.runtime == *runtime
                     && row.root == root
                     && row.sources == sources
                     && row.lease.live()
@@ -366,17 +365,8 @@ impl Installed {
             rows.remove(session);
         }
         let generation = scopes.generation.get();
-        let package = if let Some(pin) = pin {
-            let Ok(package) = self.pinned(runtime, pin).await else {
-                return Ok(None);
-            };
-            package
-        } else {
-            // A snapshot does not bring its old machine's runtime artifact.
-            let Some(package) = self.package(runtime).filter(|package| can_run(package)) else {
-                return Ok(None);
-            };
-            package
+        let Some(package) = self.package(runtime).filter(|package| can_run(package)) else {
+            return Ok(None);
         };
         // Listing providers must not start every extension worker of a session
         // that someone only looks at. Reuse a live scope, or start one only when
@@ -429,7 +419,7 @@ impl Installed {
             session.into(),
             Loaded {
                 root,
-                pin: pin.map(str::to_owned),
+                runtime: runtime.to_owned(),
                 sources,
                 used: Instant::now(),
                 lease: lease.clone(),

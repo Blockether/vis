@@ -35,7 +35,6 @@ fn session_row(r: &Row<'_>) -> rusqlite::Result<Session> {
         kind: "session".into(),
         channel: r.get("channel")?,
         runtime_id: r.get("runtime_id")?,
-        runtime_artifact_digest: r.get("runtime_artifact_digest")?,
         external_id: r.get("external_id")?,
         title: r.get("title")?,
         goal: map_goal(r)?,
@@ -231,7 +230,6 @@ impl SessionStore for SqliteStore {
                     id,
                     input.channel,
                     input.runtime_id,
-                    input.runtime_artifact_digest,
                     input.external_id,
                     input.owner_id,
                     parent,
@@ -403,18 +401,16 @@ impl SessionStore for SqliteStore {
         &self,
         identity: &CheckpointIdentity,
         generation: &str,
-        pin: Option<&str>,
     ) -> vis_store::Result<Option<CheckpointHead>> {
-        self.write(|db| crate::checkpoints::claim(db, identity, generation, pin))
+        self.write(|db| crate::checkpoints::claim(db, identity, generation))
     }
 
     fn session_commit_checkpoint(
         &self,
-        pin: Option<&str>,
         artifact: Option<&str>,
         row: &RuntimeCheckpoint,
     ) -> vis_store::Result<Option<Vec<String>>> {
-        self.write(|db| crate::checkpoints::commit(db, pin, artifact, row))
+        self.write(|db| crate::checkpoints::commit(db, artifact, row))
     }
 
     fn session_reap_checkpoints(&self, session: &str) -> vis_store::Result<Vec<String>> {

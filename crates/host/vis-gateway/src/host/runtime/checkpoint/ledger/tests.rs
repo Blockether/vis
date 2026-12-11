@@ -23,7 +23,6 @@ fn session(db: &SqliteStore) -> (CheckpointIdentity, String) {
     let session = db
         .session_create(&NewSession {
             root: "/work".into(),
-            runtime_artifact_digest: Some("peer".into()),
             runtime_id: Some("toy".into()),
             ..Default::default()
         })
@@ -52,10 +51,9 @@ fn codec() -> CheckpointCodec {
     }
 }
 
-fn approved(pin: &str) -> ApprovedCodec {
+fn approved() -> ApprovedCodec {
     ApprovedCodec {
         runtime: "toy".into(),
-        pin: pin.into(),
         codec: codec(),
     }
 }
@@ -86,15 +84,9 @@ async fn old_checkpoint_does_not_block_the_transcript_or_peer() {
     let (store, opened, worker) =
         NativeStore::start(home.0.to_string_lossy().into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
-    let mut generation = Generation::claim(
-        &store,
-        &home.0,
-        key.clone(),
-        Some("peer".into()),
-        approved("peer"),
-    )
-    .await
-    .unwrap();
+    let mut generation = Generation::claim(&store, &home.0, key.clone(), approved())
+        .await
+        .unwrap();
     generation
         .restore(false, |_, _| panic!("Old state must not reach the peer"))
         .await
@@ -127,11 +119,9 @@ async fn generation_captures_only_settled_state_and_restore_is_one_shot() {
     let (store, opened, worker) =
         NativeStore::start(home.0.to_string_lossy().into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
-    let pin = Some("peer".to_owned());
-    let mut generation =
-        Generation::claim(&store, &home.0, key.clone(), pin.clone(), approved("peer"))
-            .await
-            .unwrap();
+    let mut generation = Generation::claim(&store, &home.0, key.clone(), approved())
+        .await
+        .unwrap();
     assert!(generation.before_eval().is_err());
     assert!(
         generation
@@ -167,7 +157,7 @@ async fn generation_captures_only_settled_state_and_restore_is_one_shot() {
     generation.settled(false).unwrap();
     assert!(generation.before_eval().is_err());
     drop(generation);
-    let mut fresh = Generation::claim(&store, &home.0, key, pin, approved("peer"))
+    let mut fresh = Generation::claim(&store, &home.0, key, approved())
         .await
         .unwrap();
     fresh
@@ -203,15 +193,9 @@ async fn checkpoint_artifacts_stay_bounded_across_captures() {
         NativeStore::start(home.0.to_string_lossy().into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
     for _ in 0..2 {
-        let mut generation = Generation::claim(
-            &store,
-            &home.0,
-            key.clone(),
-            Some("peer".into()),
-            approved("peer"),
-        )
-        .await
-        .unwrap();
+        let mut generation = Generation::claim(&store, &home.0, key.clone(), approved())
+            .await
+            .unwrap();
         generation.restore(false, |_, _| Ok(())).await.unwrap();
         for _ in 0..10 {
             generation.before_eval().unwrap();
@@ -234,10 +218,9 @@ async fn cancelled_capture_discards_the_stage_without_retiring_a_responsive_peer
     let (store, opened, worker) =
         NativeStore::start(home.0.to_string_lossy().into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
-    let mut generation =
-        Generation::claim(&store, &home.0, key, Some("peer".into()), approved("peer"))
-            .await
-            .unwrap();
+    let mut generation = Generation::claim(&store, &home.0, key, approved())
+        .await
+        .unwrap();
     generation.restore(false, |_, _| Ok(())).await.unwrap();
     generation.before_eval().unwrap();
     generation.settled(true).unwrap();
@@ -274,10 +257,9 @@ async fn rejected_publication_discards_only_the_staged_artifact() {
     let (store, opened, worker) =
         NativeStore::start(home.0.to_string_lossy().into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
-    let mut generation =
-        Generation::claim(&store, &home.0, key, Some("peer".into()), approved("peer"))
-            .await
-            .unwrap();
+    let mut generation = Generation::claim(&store, &home.0, key, approved())
+        .await
+        .unwrap();
     generation.restore(false, |_, _| Ok(())).await.unwrap();
     generation.before_eval().unwrap();
     generation.settled(true).unwrap();
@@ -300,11 +282,7 @@ async fn rejected_publication_discards_only_the_staged_artifact() {
         assert!(open_verified(&generation.dir, &head).is_ok());
     }
     let row = generation
-        .row(
-            head.turn.clone(),
-            head.pin.clone(),
-            CheckpointProvenance::LocalCapture,
-        )
+        .row(head.turn.clone(), CheckpointProvenance::LocalCapture)
         .unwrap();
     let (mut row, _) = stage(&generation.dir, row, capture_bytes).unwrap();
     row.sha256 = "rejected by SQLite".into();
@@ -331,7 +309,6 @@ fn checkpoint_rejects_bad_seals_oversized_writes_and_wrong_codec() {
         identity: key.clone(),
         turn: turn.clone(),
         generation: "one".into(),
-        pin: "peer".into(),
         codec: codec(),
         bytes: 0,
         sha256: String::new(),
@@ -361,7 +338,7 @@ fn checkpoint_rejects_bad_seals_oversized_writes_and_wrong_codec() {
         }])
         .is_err()
     );
-    let mut invalid = approved("peer");
+    let mut invalid = approved();
     invalid.codec.version = 0;
     assert!(approve_codec(&key, &invalid).is_err());
     let (row, _) = stage(&dir, row(), capture_bytes).unwrap();
@@ -392,14 +369,11 @@ fn crash_after_artifact_before_checkpoint_row() {
             identity: key,
             turn: "unused".into(),
             generation: "crash".into(),
-            pin: "next".into(),
             codec: codec(),
             bytes: 0,
             sha256: String::new(),
             artifact: id().unwrap(),
-            provenance: CheckpointProvenance::LocalConversion {
-                source_pin: "peer".into(),
-            },
+            provenance: CheckpointProvenance::LocalConversion,
         };
         let (row, _) = stage(&dir, row, capture_bytes).unwrap();
         let ready = home.join("ready");
@@ -414,7 +388,7 @@ fn crash_after_artifact_before_checkpoint_row() {
     let db = SqliteStore::open(&home.0).unwrap();
     let (key, turn) = session(&db);
     let dir = artifact_dir(&home.0, &key.session).unwrap();
-    db.session_claim_checkpoint(&key, "before", Some("peer"))
+    db.session_claim_checkpoint(&key, "before")
         .unwrap()
         .unwrap();
     let (row, _) = stage(
@@ -423,7 +397,6 @@ fn crash_after_artifact_before_checkpoint_row() {
             identity: key.clone(),
             turn,
             generation: "before".into(),
-            pin: "peer".into(),
             codec: codec(),
             bytes: 0,
             sha256: String::new(),
@@ -433,11 +406,7 @@ fn crash_after_artifact_before_checkpoint_row() {
         capture_bytes,
     )
     .unwrap();
-    assert!(
-        db.session_commit_checkpoint(Some("peer"), None, &row)
-            .unwrap()
-            .is_some()
-    );
+    assert!(db.session_commit_checkpoint(None, &row).unwrap().is_some());
     drop(db);
     // Select just this test in the child, then kill it after the stage is durable.
     let mut child = Command::new(std::env::current_exe().unwrap())
@@ -480,15 +449,11 @@ fn crash_after_artifact_before_checkpoint_row() {
     worker.join().unwrap();
     let db = SqliteStore::open(&home.0).unwrap();
     assert_eq!(
-        db.session_get(&key.session)
-            .unwrap()
-            .unwrap()
-            .runtime_artifact_digest
-            .as_deref(),
-        Some("peer")
+        db.session_get(&key.session).unwrap().unwrap().runtime_id,
+        key.runtime
     );
     let head = db
-        .session_claim_checkpoint(&key, "reopen", Some("peer"))
+        .session_claim_checkpoint(&key, "reopen")
         .unwrap()
         .unwrap();
     assert_eq!(head.current, Some(row));
@@ -498,25 +463,18 @@ fn crash_after_artifact_before_checkpoint_row() {
 fn snapshot_cannot_export_or_import_checkpoint_state() {
     let db = SqliteStore::memory().unwrap();
     let (key, turn) = session(&db);
-    db.session_claim_checkpoint(&key, "one", Some("peer"))
-        .unwrap()
-        .unwrap();
+    db.session_claim_checkpoint(&key, "one").unwrap().unwrap();
     let row = RuntimeCheckpoint {
         identity: key.clone(),
         turn,
         generation: "one".into(),
-        pin: "peer".into(),
         codec: codec(),
         bytes: 11,
         sha256: "a".repeat(64),
         artifact: "must-not-export".into(),
         provenance: CheckpointProvenance::LocalCapture,
     };
-    assert!(
-        db.session_commit_checkpoint(Some("peer"), None, &row)
-            .unwrap()
-            .is_some()
-    );
+    assert!(db.session_commit_checkpoint(None, &row).unwrap().is_some());
     let mut tree = db.snapshot_tree(&key.session, 1024).unwrap().unwrap();
     assert!(!tree.to_string().contains(&row.artifact));
     tree["sessions"][0]["soul"]["runtime_artifact_digest"] = serde_json::json!("must-not-import");
@@ -535,15 +493,12 @@ fn snapshot_cannot_export_or_import_checkpoint_state() {
         )
         .unwrap();
     assert_eq!(
-        db.session_get(&session)
-            .unwrap()
-            .unwrap()
-            .runtime_artifact_digest,
-        None
+        db.session_get(&session).unwrap().unwrap().runtime_id,
+        key.runtime
     );
     let destination = CheckpointIdentity { session, ..key };
     let head = db
-        .session_claim_checkpoint(&destination, "new", None)
+        .session_claim_checkpoint(&destination, "new")
         .unwrap()
         .unwrap();
     assert!(head.current.is_none());
