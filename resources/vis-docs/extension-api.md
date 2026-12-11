@@ -33,8 +33,10 @@ def quantity(part: str) -> int:
     return {"gear": 12}.get(part, 0)
 ```
 
-`Extension(name, *, description, ...)` takes `version`, `prompt`, `env`, `activation`, `kind`,
-`prompt_audience`, and `ctx`. Callbacks stay idle at import. Declare filters with `ext.network_filter` and
+`Extension(name, *, description, ...)` takes `version`, `prompt`, `permissions`, `activation`, `kind`,
+`prompt_audience`, and `ctx`. `permissions` has the shape of
+[`permissions` in `vis-extension.json`](extension-packages.md#permissions):
+`{"files": [...], "env": [...], "executables": {...}}`. Callbacks stay idle at import. Declare filters with `ext.network_filter` and
 [providers](provider-extensions.md) with `ext.provider(...)`.
 
 ### Bind Python handlers
@@ -385,7 +387,7 @@ Reuse `notice_id` to replace a message. Use `scope="global"` for all open sessio
 
 ## Environment
 
-Vis resolves required `Extension(..., env=[...])` variables at load.
+Vis resolves required `Extension(..., permissions={"env": [...]})` variables at load.
 
 | Call | Result |
 | --- | --- |
