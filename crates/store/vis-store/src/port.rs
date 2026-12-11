@@ -225,6 +225,15 @@ pub trait AgentStore {
     fn agent_latest_notes(&self, children: &[String]) -> Result<BTreeMap<String, String>>;
     fn team_clocks(&self, leader: &str) -> Result<BTreeMap<String, TeamClock>>;
     fn agent_checkpoint(&self, sid: &str) -> Result<Option<Value>>;
+    /// Project one bounded batch of legacy agent checkpoints. Start `cursor` at zero.
+    /// A busy writer defers the batch without advancing the cursor. Returns true while work remains.
+    fn maintain_agent_checkpoints(
+        &self,
+        _cursor: &mut i64,
+        _project: fn(Value) -> Option<Value>,
+    ) -> Result<bool> {
+        Ok(false)
+    }
     fn agent_update(&self, sid: &str, patch: &AgentPatch) -> Result<Option<Agent>>;
     fn agent_claim_iteration(&self, sid: &str) -> Result<bool>;
     fn agent_extend_budget(&self, sid: &str, iterations: i64) -> Result<Option<Agent>>;

@@ -364,6 +364,89 @@ pub(super) fn run<F: Future<Output = ()>>(test: F) {
 }
 
 #[test]
+fn a_direct_child_retry_has_spawn_context_but_a_follow_up_has_child_history() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        let h = Harness::start(
+            &home,
+            "retry",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            "{}",
+        )
+        .await;
+        let parent = h.session(Some("Parent")).await;
+        let child = NativeRandom.uuid().unwrap();
+        let checkpoint = serde_json::to_value(DelegationCheckpoint::from(vec![
+            text_message(Role::System, "Inherited checkpoint rule."),
+            text_message(Role::User, "Inherited checkpoint dialogue."),
+        ]))
+        .unwrap();
+        h.store
+            .agent_create(vis_core::agents::NewAgent {
+                id: child.clone(),
+                state_id: "child-state".into(),
+                parent,
+                turn: "team".into(),
+                task: "Try once.".into(),
+                session_title: "Child".into(),
+                title: None,
+                role: "research".into(),
+                status: "failed".into(),
+                model: "test-model".into(),
+                provider: "test".into(),
+                budget: 4,
+                inherited_turns: 0,
+                files: None,
+                allowed: None,
+                fallback: None,
+                key: "checkpoint-test".into(),
+                fingerprint: "fixture".into(),
+                checkpoint,
+                created_at: 1,
+                after: None,
+            })
+            .await
+            .unwrap();
+
+        script.reply("Child's previous answer.");
+        let retry = h
+            .submit(&child, json!({"request":"Retry the original task."}))
+            .await;
+        let tid = retry["turn_id"].as_str().unwrap();
+        h.until(async || status(&h, &child, tid).await == "completed")
+            .await;
+        let sent = serde_json::to_string(&script.calls.borrow()[0].request.messages).unwrap();
+        assert!(sent.contains("Inherited checkpoint rule."));
+        assert!(sent.contains("Inherited checkpoint dialogue."));
+
+        h.until(async || {
+            h.store.agent_get(child.clone()).await.unwrap().unwrap()["status"] == "completed"
+        })
+        .await;
+        assert!(
+            h.store
+                .agent_resume(child.clone(), 1, 2000)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        script.reply("Follow-up answer.");
+        let follow_up = h.submit(&child, json!({"request":"Follow up."})).await;
+        let tid = follow_up["turn_id"].as_str().unwrap();
+        h.until(async || status(&h, &child, tid).await == "completed")
+            .await;
+        let sent = serde_json::to_string(&script.calls.borrow()[1].request.messages).unwrap();
+        assert!(sent.contains("Child's previous answer."));
+        assert!(!sent.contains("Inherited checkpoint"));
+        h.stop().await;
+    });
+}
+
+#[test]
 fn the_next_model_request_sees_measured_fold_pressure_until_it_clears() {
     run(async {
         let home = Home::new();

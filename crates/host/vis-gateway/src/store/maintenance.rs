@@ -38,15 +38,17 @@ impl Batch {
 struct Maintenance {
     batches: VecDeque<Batch>,
     last_checkpoint: Instant,
+    agent_checkpoint_cursor: Option<i64>,
 }
 
 impl Maintenance {
     fn new() -> Self {
         let now = Instant::now();
-        let runs: [RunBatch; 3] = [
+        let runs: [RunBatch; 4] = [
             |store, maintenance| store.maintain_storage(maintenance.checkpoint_due()),
             |store, _| store.maintain_request_data(),
             |store, _| store.maintain_json_payloads(),
+            |store, maintenance| maintenance.maintain_agent_checkpoints(store),
         ];
         Self {
             batches: runs
@@ -58,7 +60,20 @@ impl Maintenance {
                 })
                 .collect(),
             last_checkpoint: now,
+            agent_checkpoint_cursor: Some(0),
         }
+    }
+
+    fn maintain_agent_checkpoints(&mut self, store: &dyn db::Store) -> db::Result<bool> {
+        let Some(cursor) = &mut self.agent_checkpoint_cursor else {
+            return Ok(false);
+        };
+        let more =
+            store.maintain_agent_checkpoints(cursor, crate::turns::project_agent_checkpoint)?;
+        if !more {
+            self.agent_checkpoint_cursor = None;
+        }
+        Ok(more)
     }
 
     fn checkpoint_due(&mut self) -> bool {

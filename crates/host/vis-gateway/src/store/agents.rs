@@ -72,7 +72,13 @@ pub(super) fn create(store: &NativeStore, input: NewAgent) -> StoreFuture<'_, Va
             fallback: input.fallback,
             key: input.key,
             fingerprint: input.fingerprint,
-            checkpoint: input.checkpoint,
+            // Alternate turn owners may still submit the full canonical message array.
+            checkpoint: if input.checkpoint.is_array() {
+                crate::turns::project_agent_checkpoint(input.checkpoint)
+                    .ok_or(db::Error::Invalid("Invalid parent checkpoint."))?
+            } else {
+                input.checkpoint
+            },
             created_at: input.created_at,
             after: input.after,
         };
