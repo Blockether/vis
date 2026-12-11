@@ -65,9 +65,9 @@
     "branches": 10511
   },
   "vis-guest": {
-    "files": 54,
-    "loc": 12406,
-    "branches": 2335
+    "files": 53,
+    "loc": 12315,
+    "branches": 2334
   },
   "vis-inference": {
     "files": 20,
@@ -115,7 +115,7 @@
     "branches": 105
   },
   "vis-store-sqlite": {
-    "files": 32,
+    "files": 33,
     "loc": 7392,
     "branches": 1923
   },

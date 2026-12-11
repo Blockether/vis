@@ -64,7 +64,7 @@ fn replay_guest_contract() {
 }
 
 #[test]
-fn file_and_shell_fixture_rows_resolve_to_declarations() {
+fn file_and_shell_fixture_rows_replay() {
     let files: Value = serde_json::from_str(include_str!(
         "../../../../contract/fixtures/file-verbs.json"
     ))
@@ -77,31 +77,11 @@ fn file_and_shell_fixture_rows_resolve_to_declarations() {
         "../../../../contract/fixtures/shell-handle.json"
     ))
     .unwrap();
-    for (fixture, key) in [(&files, "tool"), (&primitives, "tool"), (&shell, "op")] {
+    for fixture in [&files, &primitives, &shell] {
         for case in fixture["cases"].as_array().unwrap() {
             replay::<Value>(case, codec::Framing::Lines);
-            if let Some(id) = case[key].as_str().filter(|id| {
-                matches!(
-                    *id,
-                    "show"
-                        | "edit"
-                        | "ls"
-                        | "send"
-                        | "logs"
-                        | "cancel"
-                        | "snapshot"
-                        | "wait"
-                        | "result"
-                )
-            }) {
-                assert_eq!(verbs::lookup(id).unwrap().dispatch, id);
-            }
         }
     }
-    assert_eq!(
-        verbs::lookup("__vis_ui_events__").unwrap().name,
-        "ui.events"
-    );
 }
 
 #[test]

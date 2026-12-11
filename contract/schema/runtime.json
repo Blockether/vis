@@ -940,7 +940,7 @@
       "required": ["__vis_file_error__"]
     },
     "guest_value": {
-      "description": "A guest tool argument or result is JSON. A reserved key marks a protocol envelope. Decode nested envelopes in arrays and ordinary maps. Send a path as a string. The host sends page, print, bind, and display envelopes. Pass a Task reference to a tool that takes a Task.",
+      "description": "A guest tool argument or result is JSON. A reserved key marks a protocol envelope. Decode nested envelopes in arrays and ordinary maps. Send a path as a string. The host sends page, print, bind, and display envelopes.",
       "oneOf": [
         {"type": ["null", "boolean", "number", "string"]},
         {"type": "array", "items": {"$ref": "#/$defs/guest_value"}},
@@ -962,7 +962,6 @@
                 "__vis_edit_error__",
                 "__vis_file_error__",
                 "__vis_write__",
-                "__vis_handle__",
                 "__vis_display__"
               ]
             }
@@ -974,22 +973,8 @@
         {"$ref": "#/$defs/print_envelope"},
         {"$ref": "#/$defs/bind_envelope"},
         {"$ref": "#/$defs/file_error_envelope"},
-        {"$ref": "#/$defs/task_reference"},
         {"$ref": "#/$defs/display_envelope"}
       ]
-    },
-    "task_reference": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "__vis_handle__": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {"kind": {"const": "task"}, "id": {"type": "string", "minLength": 1}},
-          "required": ["kind", "id"]
-        }
-      },
-      "required": ["__vis_handle__"]
     },
     "display_envelope": {
       "type": "object",

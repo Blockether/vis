@@ -575,15 +575,6 @@
     {
       "definition": "guest_value",
       "value": {
-        "__vis_handle__": {
-          "kind": "task",
-          "id": "task-1"
-        }
-      }
-    },
-    {
-      "definition": "guest_value",
-      "value": {
         "__vis_display__": "Displayed result",
         "value": {
           "original": true
