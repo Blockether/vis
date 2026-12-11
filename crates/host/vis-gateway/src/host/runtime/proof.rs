@@ -157,7 +157,7 @@ def token():
     tokio::task::LocalSet::new()
         .run_until(async {
             let lease = host
-                .provider_scope(&facts.session.id)
+                .provider_scope(&facts.session.id, false)
                 .await
                 .unwrap()
                 .expect("Bind the restored session root");
@@ -172,9 +172,19 @@ def token():
                 })
                 .await
                 .unwrap();
-            let none = host.provider_scope(&plain.facts.session.id).await.unwrap();
+            let none = host
+                .provider_scope(&plain.facts.session.id, false)
+                .await
+                .unwrap();
             assert!(none.is_none());
             assert_eq!(host.extension_scopes.counts().0, 1);
+            // A turn loads the scope once, without a separate review first.
+            let turn = host
+                .provider_scope(&plain.facts.session.id, true)
+                .await
+                .unwrap();
+            assert!(turn.is_some());
+            assert_eq!(host.extension_scopes.counts().0, 2);
         })
         .await;
     drop(host);

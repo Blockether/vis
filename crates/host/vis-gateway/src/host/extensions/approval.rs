@@ -231,10 +231,15 @@ pub(super) fn review_row(dir: &Path, identity: &Value) -> io::Result<Value> {
 /// new runtime version can need another package environment (an interpreter
 /// ABI, for example).
 pub(super) fn carried(dir: &Path, identity: &Value) -> Option<Value> {
-    if receipt_path(dir, identity).symlink_metadata().is_ok() {
+    if has_row(dir, identity) {
         return None;
     }
     carried_row(dir, identity).ok().flatten()
+}
+
+/// Whether `identity` has an approval row of its own.
+pub(super) fn has_row(dir: &Path, identity: &Value) -> bool {
+    receipt_path(dir, identity).symlink_metadata().is_ok()
 }
 
 /// The hidden-name suffix of an installed snapshot that a new preparation

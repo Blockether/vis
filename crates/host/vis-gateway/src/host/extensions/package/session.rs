@@ -557,9 +557,13 @@ fn select_runtime(
             let key = approval::identity(&root, id, version, digest)?;
             approval::check_current(&root)?;
             let catalog = home.join("extension-approvals");
-            rebuild::check(&catalog, &key, (home, user, id), &base);
+            let own = approval::has_row(&catalog, &key);
             let receipt =
                 approval::review_row(&catalog, &key).map_err(|error| approval_gap(error, id))?;
+            if !own {
+                // A runtime update carried the approval: prepare the store again.
+                rebuild::want(home, user, id, &base);
+            }
             legacy::check_receipt(&receipt, &catalog, directory, &name, id)?;
             let (id, path) = crate::host::runtime::scratch::create("vis-ext-")?;
             let scratch = Scratch(path);

@@ -19,21 +19,9 @@ type Want = (PathBuf, PathBuf, String, PathBuf);
 static WANTED: Mutex<BTreeSet<Want>> = Mutex::new(BTreeSet::new());
 static TAKEN: Mutex<BTreeSet<Want>> = Mutex::new(BTreeSet::new());
 
-/// Ask for a rebuild of `store` when a runtime update carried the approval of `key`.
-pub(in crate::host::extensions) fn check(
-    catalog: &Path,
-    key: &Value,
-    (home, user, id): (&Path, &Path, &str),
-    store: &Path,
-) {
-    if approval::carried(catalog, key).is_some() {
-        want(home, user, id, store);
-    }
-}
-
 /// Ask for a rebuild of `store`. A store is rebuilt at most once in a process:
 /// a failed rebuild gives a notice and is not tried again.
-fn want(home: &Path, user: &Path, id: &str, store: &Path) {
+pub(in crate::host::extensions) fn want(home: &Path, user: &Path, id: &str, store: &Path) {
     let row = (
         home.to_owned(),
         user.to_owned(),

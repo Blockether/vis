@@ -352,7 +352,7 @@ impl HostHooks for Hooks {
         Box::pin(async move {
             Ok(self
                 .runtime
-                .provider_scope(session)
+                .provider_scope(session, false)
                 .await?
                 .map(|lease| lease as Rc<dyn vis_core::extensions::ProviderBindings>))
         })
@@ -371,7 +371,7 @@ impl HostHooks for Hooks {
         probe: vis_core::services::Probe,
     ) -> ApiFuture<'a, Vec<vis_model::native::ProjectProviderRow>> {
         Box::pin(async move {
-            let Some(lease) = self.runtime.provider_scope(session).await? else {
+            let Some(lease) = self.runtime.provider_scope(session, false).await? else {
                 return Ok(Vec::new());
             };
             Ok(project::fleet(&lease, probe).await)

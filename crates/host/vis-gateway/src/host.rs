@@ -421,7 +421,7 @@ impl Factories for NativeExecution {
                 all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
             ))]
             let provider =
-                if let Some(lease) = self.runtime.provider_scope(&facts.session.id).await? {
+                if let Some(lease) = self.runtime.provider_scope(&facts.session.id, true).await? {
                     if route.is_none() {
                         route = lease.session_default(facts).map(|pin| Route {
                             provider: pin.provider,

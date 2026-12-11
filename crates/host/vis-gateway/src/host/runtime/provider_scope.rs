@@ -314,9 +314,12 @@ impl ProviderBindings for Lease {
 }
 
 impl Installed {
+    /// The provider lease of a session. A turn (`turn`) loads the extension
+    /// scope anyway, so it starts the scope without a separate review.
     pub(in crate::host) async fn provider_scope(
         &self,
         session: &str,
+        turn: bool,
     ) -> Result<Option<Rc<Lease>>, ApiError> {
         let Some(facts) = self.store.session_scope(session.into()).await? else {
             return Ok(None);
@@ -374,7 +377,8 @@ impl Installed {
         let admitted =
             self.extension_scopes
                 .admitted(session, root.as_deref(), sources, package.root());
-        if admitted.is_none() {
+        let starts = turn && package.descriptor().roles.contains(&Role::Extension);
+        if admitted.is_none() && !starts {
             let resources = self.resources.as_deref().ok_or_else(config_error)?;
             let declares = crate::host::extensions::Installed::declares_providers(
                 self.home.clone(),
