@@ -460,10 +460,12 @@
 }
 
 /* Amber mixed into the dark paper reads as brown. Dark marks the open project, the
-   open session and the chosen machine with a cool blue wash instead. */
+   open session and the chosen machine with a cool blue wash instead; set headers take
+   a neutral wash. */
 [data-theme='blockether-dark'] {
   --project-header-active: color-mix(in oklab, var(--code-syntax-number) 12%, var(--surface));
   --standing: color-mix(in oklab, var(--code-syntax-number) 10%, var(--surface));
+  --set-groups: color-mix(in oklab, var(--fg) 6%, var(--surface));
 }
 
 /* Stable categorical hues still used by artifact chips (`src/components/ArtifactsSheet.tsx`).
