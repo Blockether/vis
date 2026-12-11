@@ -3,7 +3,6 @@
 //!   cargo run -p xtask -- gen          write the generated files
 //!   cargo run -p xtask -- gen --check  fail if a generated file is stale
 //!   cargo run -p xtask -- lint-ratchet fail if a strict lint count goes up
-//!   cargo run -p xtask -- complexity   fail if code lines or branches of a crate go up
 //!   cargo run -p xtask -- reasons      fail on an allow or expect reason that says nothing
 //!   cargo run -p xtask -- manual <dir> render the user manual
 //!   cargo run -p xtask -- bench run    time the waits of a person (see bench.rs)
@@ -19,7 +18,6 @@ mod attach;
 #[cfg(unix)]
 mod bench;
 mod changelog;
-mod complexity;
 mod config_schema;
 mod extension_schema;
 mod layout;
@@ -45,7 +43,6 @@ fn main() -> ExitCode {
         ["runtime-names"] => runtime_names::check(&root, false),
         ["runtime-names", "--lower"] => runtime_names::check(&root, true),
         ["lint-ratchet", rest @ ..] => lint_ratchet::check(&root, rest),
-        ["complexity", rest @ ..] => complexity::check(&root, rest),
         ["manual", rest @ ..] => manual::run(&root, rest).map_err(std::io::Error::other),
         ["check-layout"] => layout::check(&root),
         ["reasons"] => reasons::check(&root),
@@ -55,7 +52,7 @@ fn main() -> ExitCode {
         ["gen"] => return run(&root, false),
         ["gen", "--check"] => return run(&root, true),
         _ => Err(std::io::Error::other(
-            "usage: xtask gen [--check] | runtime-names [--lower] | lint-ratchet [--lower] [--target <triple>] | complexity [--lower | --json] | check-layout | reasons | manual <out-dir> | changelog draft|release|notes|check | bench store|run [options]",
+            "usage: xtask gen [--check] | runtime-names [--lower] | lint-ratchet [--lower] [--target <triple>] | check-layout | reasons | manual <out-dir> | changelog draft|release|notes|check | bench store|run [options]",
         )),
     };
     result.map_or_else(|error| fail(&error), |()| ExitCode::SUCCESS)

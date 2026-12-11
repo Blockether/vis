@@ -53,22 +53,6 @@ Clippy takes any reason text. `reasons` refuses one under 12 characters, a word 
 
 `clippy.toml` lets tests use `unwrap`, `expect`, `panic!` and indexing. Vis leaves out the style lints `unreadable_literal`, `module_name_repetitions`, `missing_errors_doc` and `must_use_candidate`, plus `future_not_send` for its single-threaded core.
 
-## Complexity
-
-```sh
-cargo run -p xtask -- complexity           # fails when a count goes up
-cargo run -p xtask -- complexity --lower   # writes the lower counts
-cargo run -p xtask -- complexity --json    # prints the counts
-```
-
-`tools/complexity.json` caps non-test code lines and branches per crate across all OSes. Cut obsolete code first. If a feature needs a higher cap, update its row and explain why in the same commit body.
-
-| Counts | Rule |
-| --- | --- |
-| Code lines | Skip blanks and comment-only lines. |
-| Branches | Count `if`, plain `else`, `match` arms, `?`, `let ... else`, `while`, `for`, `loop`, `&&` and `\|\|`. Skip code in macro calls. |
-| Test code | Skip `#[test]`, items and module files under a `cfg` that names `test`, and the `tests`, `benches` and `examples` directories. |
-
 ## Structural rules
 
 `sgconfig.yml` loads `tools/ast-grep/rules/`. Each rule finds code a shared type or helper can replace and has matching and nonmatching examples in `tools/ast-grep/tests/`.

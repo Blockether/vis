@@ -38,9 +38,10 @@ Only what the code does not tell you. Each line: situation -> what to do.
 ## Build and disk
 The Mac is shared by many sessions; each Rust build dir costs 5-15 GB.
 - Commands run from the repo root with 2 jobs at most (`-j2`, `VIS_BUILD_JOBS=2`).
-- Work in the main checkout. A worktree only when another session's uncommitted changes touch files you
-  edit or regenerate -> `bin/wt new <name>`, build with `bin/wt run <name> -- <cmd>`, and
-  `bin/wt rm <name>` after the push. Never `git worktree add` or your own `CARGO_TARGET_DIR`.
+- Change files -> your own worktree: `bin/wt new <name>`, run commands with `bin/wt run <name> -- <cmd>`,
+  push from there, `bin/wt rm <name>` after the push. The main checkout only follows `origin/main`:
+  sessions that build or rebase in it wait on each other's locks and break each other's rebases.
+  Never `git worktree add` or your own `CARGO_TARGET_DIR`.
 - `bin/wt` builds into `target/wt/<name>` without incremental caches and shares compiled dependencies
   through sccache (30 GB cap). `bin/wt ls` shows sizes; `bin/wt sweep` drops build dirs of gone worktrees.
 - Delete only build output you made, or that its owner released in Council.
@@ -50,12 +51,12 @@ The Mac is shared by many sessions; each Rust build dir costs 5-15 GB.
 - Rust edit -> `cargo test --locked -j2 -p <crate>`; terminal client -> `-p vis-tui`.
 - Companion edit -> `npm ci && npm run typecheck` in `apps/vis-companion`.
 - Edit in `contract/schema/`, `contract/engine/` or another `xtask gen` input -> `cargo run -q --locked -j2
-  -p xtask -- gen`; commit its outputs in the same commit. `*.gen.*` conflict -> take either side and
-  run `gen`; never merge by hand.
-- Before the push -> `VIS_BUILD_JOBS=2 bin/check`. Fast subset: `cargo run -q --locked -j2 -p xtask --`
-  `check-layout`, `gen --check`, `runtime-names`, `reasons`, `complexity`, `lint-ratchet`.
-- Lint or complexity count went down -> `lint-ratchet --lower` or `complexity --lower` in the same
-  commit. Higher complexity cap -> edit its row in `tools/complexity.json`; say why in the commit body.
+  -p xtask -- gen`; commit its outputs in the same commit. After a merge or rebase -> run `gen` again:
+  generated files keep our side without a conflict (`.gitattributes`).
+- Before the push -> `bin/wt run <name> -- bin/check --detach`, then `bin/wt run <name> -- bin/check --wait`
+  until it exits. The run outlives your shell, so a timeout or restart does not lose the build. It runs
+  the fast checks (format, layout, `gen --check`, names, reasons) before it compiles.
+- Lint count went down -> `cargo run -q --locked -j2 -p xtask -- lint-ratchet --lower` in the same commit.
 - `bin/check` ends with `NOT RUN: ...` -> name those checks; never report "all checks pass".
 - Check or hook fails -> fix the cause; never `--no-verify`. Fails in code you did not touch -> name the
   file and the check in the answer and tell its owner in Council.

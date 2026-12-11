@@ -5731,10 +5731,8 @@ name = "xtask"
 version = "1.4.0"
 dependencies = [
  "libc",
- "proc-macro2",
  "pulldown-cmark",
  "serde_json",
- "syn 2.0.119",
  "vis-codec",
  "zstd",
 ]

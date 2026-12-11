@@ -1,4 +1,11 @@
 #!/bin/sh
 # RUSTC_WRAPPER for bin/wt: sccache with a TMPDIR short enough for its Unix socket.
 # Session TMPDIRs can exceed that limit; tests keep their own TMPDIR.
-TMPDIR=/tmp exec sccache "$@"
+# sccache runs rustc without the rustup proxy, which sets the library path of the
+# toolchain. Without it rust-objcopy cannot load libLLVM and release binaries keep
+# their debug info.
+case "$1" in
+    */rustc | rustc) lib=$("$1" --print sysroot)/lib ;;
+    *) lib= ;;
+esac
+DYLD_FALLBACK_LIBRARY_PATH=${lib:+$lib:}${DYLD_FALLBACK_LIBRARY_PATH:-} TMPDIR=/tmp exec sccache "$@"

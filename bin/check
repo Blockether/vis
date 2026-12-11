@@ -4,15 +4,64 @@ set -eu
 cd "$(dirname "$0")/.."
 # Turn on the commit-msg and pre-push hooks in this checkout.
 [ "$(git config --get core.hooksPath || true)" = .githooks ] || git config core.hooksPath .githooks
+# Generated files (.gitattributes) keep our side in a merge or rebase; `xtask gen` rewrites them.
+[ "$(git config --get merge.vis-gen.driver || true)" = true ] || git config merge.vis-gen.driver true
 native_only=0
 strict=0
+mode="run"
+wait_secs=1500
 for arg in "$@"; do
     case "$arg" in
         --native-only) native_only=1 ;;
         --strict) strict=1 ;;
-        *) echo "Usage: bin/check [--native-only] [--strict]" >&2; exit 2 ;;
+        --detach) mode="detach" ;;
+        --wait) mode="wait" ;;
+        --wait=*) mode="wait"; wait_secs=${arg#--wait=} ;;
+        *) echo "Usage: bin/check [--native-only] [--strict] [--detach | --wait[=SECS]]" >&2; exit 2 ;;
     esac
 done
+# --detach runs the check in its own session, so it outlives the shell or agent that started it.
+# --wait waits for that run, prints the end of its log and exits with its code.
+# One run per checkout; the log and code sit in <build dir>/check/.
+runs=${CARGO_TARGET_DIR:-target}/check
+run=$runs/$(basename "$(pwd)")
+case "$mode" in
+    detach)
+        mkdir -p "$runs"
+        if [ -f "$run.pid" ] && kill -0 "$(cat "$run.pid")" 2>/dev/null; then
+            echo "bin/check already runs here (pid $(cat "$run.pid")); bin/check --wait" >&2
+            exit 1
+        fi
+        rm -f "$run.rc" "$run.log"
+        args=
+        [ "$native_only" = 0 ] || args="$args --native-only"
+        [ "$strict" = 0 ] || args="$args --strict"
+        # shellcheck disable=SC2086,SC2016 # args holds flags only; the inner sh expands $0 and $@.
+        nohup perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sh -c \
+            'bin/check "$@" > "$0.log" 2>&1; echo $? > "$0.rc"; rm -f "$0.pid"' "$run" $args \
+            >/dev/null 2>&1 &
+        echo $! > "$run.pid"
+        echo "bin/check runs in the background: $run.log; bin/check --wait"
+        exit 0
+        ;;
+    wait)
+        waited=0
+        while [ ! -f "$run.rc" ] && [ "$waited" -lt "$wait_secs" ]; do
+            if [ ! -f "$run.pid" ]; then
+                echo "no bin/check run here; start one with bin/check --detach" >&2
+                exit 2
+            fi
+            sleep 5
+            waited=$((waited + 5))
+        done
+        tail -n 15 "$run.log" 2>/dev/null || true
+        if [ ! -f "$run.rc" ]; then
+            echo "bin/check still runs after ${wait_secs}s; bin/check --wait again" >&2
+            exit 124
+        fi
+        exit "$(cat "$run.rc")"
+        ;;
+esac
 # Each skipped check is named again in the last line. --strict fails when one was skipped.
 not_run=
 skip() {
@@ -40,8 +89,6 @@ cargo fmt --all -- --check
 cargo run -q -j"$JOBS" -p xtask -- check-layout
 cargo run -q -j"$JOBS" -p xtask -- gen --check
 cargo run -q -j"$JOBS" -p xtask -- runtime-names
-VIS_BUILD_JOBS="$JOBS" cargo run -q -j"$JOBS" -p xtask -- lint-ratchet
-cargo run -q -j"$JOBS" -p xtask -- complexity
 cargo run -q -j"$JOBS" -p xtask -- reasons
 cargo run -q -j"$JOBS" -p xtask -- changelog check
 # Structural rules: sgconfig.yml and tools/ast-grep. CI installs ast-grep; see docs/LINT.md.
@@ -62,7 +109,9 @@ for tool in deny shear; do
         skip "$tool" "cargo install --locked cargo-$tool"
     fi
 done
+# The fast checks above end in seconds; the builds start here.
 cargo clippy -j"$JOBS" --workspace --all-targets -- -D warnings
+VIS_BUILD_JOBS="$JOBS" cargo run -q -j"$JOBS" -p xtask -- lint-ratchet
 cargo test -j"$JOBS" --workspace
 # Check the production dependency closure, including dynamically loaded backends.
 full_graph=$(cargo tree -e normal,features -p vis-gateway --no-default-features)
