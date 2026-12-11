@@ -14,6 +14,7 @@ use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
 pub const GENERATION: i64 = 35;
 // The vendored `schema.sql` must be the generation that this store writes.
 const _: () = assert!(crate::sql::GENERATION == GENERATION);
+const WRITE_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
 static NEXT_POOL: AtomicU64 = AtomicU64::new(1);
 static POOLS: Mutex<BTreeMap<PathBuf, Weak<Pool>>> = Mutex::new(BTreeMap::new());
 
@@ -244,6 +245,23 @@ impl SqliteStore {
         value.ok_or(Error::Invalid("The store write returned no value."))
     }
 
+    /// Idle work yields to a busy writer instead of waiting or retrying.
+    pub(crate) fn try_write_maintenance<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> Result<T>,
+    ) -> vis_store::Result<Option<T>> {
+        let Ok(mut conn) = self.pool()?.writer.try_lock() else {
+            return Ok(None);
+        };
+        conn.busy_timeout(Duration::ZERO).map_err(Error::from)?;
+        let result = transaction(&mut conn, f);
+        conn.busy_timeout(WRITE_BUSY_TIMEOUT).map_err(Error::from)?;
+        match result {
+            Err(ref error) if is_busy(error) => Ok(None),
+            other => Ok(Some(other?)),
+        }
+    }
+
     #[inline(never)]
     fn write_transaction(&self, f: &mut dyn FnMut(&Connection) -> Result<()>) -> Result<()> {
         let pool = self.pool()?;
@@ -254,12 +272,7 @@ impl SqliteStore {
                 transaction(&mut conn, &mut *f)
             };
             match result {
-                Err(Error::Sqlite(rusqlite::Error::SqliteFailure(ref error, _)))
-                    if matches!(
-                        error.code,
-                        rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
-                    ) =>
-                {
+                Err(ref error) if is_busy(error) => {
                     let Some(gap) = gaps.next() else {
                         return result;
                     };
@@ -272,17 +285,27 @@ impl SqliteStore {
 }
 
 impl vis_store::Store for SqliteStore {
+    fn maintain_request_data(&self) -> vis_store::Result<bool> {
+        self.try_write_maintenance(crate::request_data::maintain)
+            .map(|more| more.unwrap_or(true))
+    }
+
     /// Release this handle. Other handles to the same file remain open.
     fn close(&mut self) {
         self.0 = None;
     }
 }
 
-fn transaction(conn: &mut Connection, f: impl FnOnce(&Connection) -> Result<()>) -> Result<()> {
+fn is_busy(error: &Error) -> bool {
+    matches!(error, Error::Sqlite(rusqlite::Error::SqliteFailure(e, _))
+        if matches!(e.code, rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked))
+}
+
+fn transaction<T>(conn: &mut Connection, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    f(&tx)?;
+    let value = f(&tx)?;
     tx.commit()?;
-    Ok(())
+    Ok(value)
 }
 
 fn pool_id() -> u64 {
@@ -295,7 +318,7 @@ fn configure(connection: Connection) -> Result<Connection> {
     // A max() or newest-row lookup on a bound key otherwise compiles again
     // after each new binding. The plan does not depend on the bound values.
     connection.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
-    connection.busy_timeout(Duration::from_secs(30))?;
+    connection.busy_timeout(WRITE_BUSY_TIMEOUT)?;
     connection.execute_batch(
         "PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=16777216;",
     )?;
@@ -325,7 +348,8 @@ fn install(conn: &mut Connection) -> Result<()> {
                 .flatten()
                 .unwrap_or(0)
         };
-        upgrade(tx, stored)
+        upgrade(tx, stored)?;
+        crate::request_data::install(tx)
     })
 }
 

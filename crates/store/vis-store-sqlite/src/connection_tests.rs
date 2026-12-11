@@ -237,7 +237,12 @@ fn upgrades_old_iteration_layout_without_rewriting_rows() {
     store.close();
 
     let store = SqliteStore::open(&temp.0).unwrap();
-    assert_eq!(store.store_version().unwrap().unwrap().generation, 35);
+    assert_eq!(
+        store
+            .read(|db| Ok(db.query_row(GENERATION_READ, [], |r| r.get::<_, i64>(0))?))
+            .unwrap(),
+        GENERATION,
+    );
     let steps = store
         .turn_iterations(&turn, IterationReadOptions::default())
         .unwrap();
@@ -444,4 +449,82 @@ fn a_turn_list_reads_only_the_turns_of_its_session() {
         })
         .unwrap();
     assert!(steps < 50, "{steps} scan steps for a session without turns");
+}
+
+#[test]
+fn legacy_health_sweep_is_bounded_and_resumes_after_reopen() {
+    use vis_store::{IterationStore as _, NewIteration, Tokens};
+
+    let temp = Temp::new();
+    let db = SqliteStore::open(&temp.0).unwrap();
+    let sid = db
+        .session_create(&vis_store::NewSession {
+            root: "/work".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let turn = db
+        .turn_create(&vis_store::NewTurn {
+            session_id: sid,
+            ..Default::default()
+        })
+        .unwrap();
+    for _ in 0..40 {
+        db.iteration_append(&NewIteration {
+            turn_id: turn.clone(),
+            tokens: Some(Tokens {
+                input: Some(12),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .unwrap();
+    }
+    let old = r#"{"model_input_limit":100,"cache-warms":[{"cost-usd":0.01}]}"#;
+    db.write(|sql| {
+        sql.execute("UPDATE session_turn_iteration SET request_health=?1", [old])?;
+        Ok(())
+    })
+    .unwrap();
+    let full = |db: &SqliteStore| {
+        db.read(|sql| {
+            Ok(sql.query_row(
+                "SELECT count(*) FROM session_turn_iteration WHERE request_health=?1",
+                [old],
+                |r| r.get::<_, i64>(0),
+            )?)
+        })
+        .unwrap()
+    };
+    assert_eq!(full(&db), 40);
+    assert!(db.maintain_request_data().unwrap());
+    assert_eq!(full(&db), 8);
+    drop(db);
+    let db = SqliteStore::open(&temp.0).unwrap();
+    assert_eq!(full(&db), 8, "opening the store must not sweep it");
+    assert!(db.maintain_request_data().unwrap());
+    assert_eq!(full(&db), 1, "resume at the saved rowid");
+    assert!(!db.maintain_request_data().unwrap());
+    let steps = db.turn_iterations(&turn, Default::default()).unwrap();
+    assert_eq!(
+        steps[0].request_health,
+        Some(serde_json::json!({"cache-warms":[{"cost-usd":0.01}]}))
+    );
+    assert_eq!(
+        steps.last().unwrap().request_health,
+        Some(serde_json::from_str(old).unwrap())
+    );
+}
+
+#[test]
+fn idle_maintenance_defers_while_another_writer_is_active() {
+    let temp = Temp::new();
+    let db = SqliteStore::open(&temp.0).unwrap();
+    let mut other = Connection::open(db.path().unwrap()).unwrap();
+    let lock = other
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .unwrap();
+    assert!(db.maintain_request_data().unwrap());
+    drop(lock);
+    assert!(!db.maintain_request_data().unwrap());
 }

@@ -631,6 +631,33 @@ BEGIN
   END;
 END;
 
+-- Begin request health retention.
+-- NULL last_rowid means the one-time sweep has finished.
+CREATE TABLE request_health_sweep (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  last_rowid INTEGER
+);
+
+-- Enforce the same retention for appends, forks, and snapshot restores.
+CREATE TRIGGER trg_request_health_retention
+AFTER INSERT ON session_turn_iteration
+WHEN NEW.input_tokens > 0 OR NEW.request_health IS NOT NULL
+BEGIN
+  UPDATE session_turn_iteration
+  SET request_health = CASE WHEN json_valid(request_health) THEN
+    CASE WHEN json_array_length(request_health, '$."cache-warms"') > 0 THEN
+      json_object('cache-warms', json_extract(request_health, '$."cache-warms"'))
+    END ELSE request_health END
+  WHERE rowid = CASE WHEN NEW.input_tokens > 0 THEN (
+    SELECT rowid FROM session_turn_iteration
+    WHERE session_turn_state_id = NEW.session_turn_state_id
+      AND position < NEW.position AND input_tokens > 0
+    ORDER BY position DESC LIMIT 1
+  ) ELSE NEW.rowid END
+  AND request_health IS NOT NULL;
+END;
+-- End request health retention.
+
 -- One revision per changed turn state. Row -1 supplies the initial revision of
 -- older states, and changes if the store repairs these triggers. No backfill.
 CREATE TABLE session_turn_replay_revision (

@@ -424,6 +424,12 @@ pub trait Store:
     + std::fmt::Debug
     + Send
 {
+    /// On idle, sweep one batch of request health and expired prompt-cache data.
+    /// Return true if more batches may be ready.
+    fn maintain_request_data(&self) -> Result<bool> {
+        Ok(false)
+    }
+
     /// Release the backend. A later call returns [`Error::Closed`].
     fn close(&mut self);
 }

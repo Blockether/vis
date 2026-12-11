@@ -3597,3 +3597,53 @@ async fn show_attachment_reinspection_survives_store_restart() {
     drop(store);
     worker.join().unwrap();
 }
+
+#[tokio::test]
+async fn utilization_uses_latest_measured_input_and_preserves_cache_details() {
+    let home = Shadow::new();
+    let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let cache = json!({"cached_tokens":12});
+    let expected_cache = cache.clone();
+    let turn = store
+        .call(move |w| {
+            let sid = w.db.session_create(&db::NewSession {
+                root: "/work".into(),
+                ..Default::default()
+            })?;
+            let turn = w.db.turn_create(&db::NewTurn {
+                session_id: sid,
+                ..Default::default()
+            })?;
+            for (input, health) in [
+                (10, json!({"model_input_limit":40})),
+                (
+                    25,
+                    json!({"model_input_limit":100,"budget_tokens":90,"prompt_cache":cache}),
+                ),
+                (0, json!({"cache-warms":[{"cost-usd":0.01}]})),
+            ] {
+                w.db.iteration_append(&db::NewIteration {
+                    turn_id: turn.clone(),
+                    tokens: Some(db::Tokens {
+                        input: Some(input),
+                        ..Default::default()
+                    }),
+                    request_health: Some(health),
+                    ..Default::default()
+                })?;
+            }
+            Ok(turn)
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        store.turn_utilization(turn).await.unwrap(),
+        json!({
+            "last_request_tokens":25,"turn_total_tokens":35,"auto_compress_above":90,
+            "model_input_limit":100,"saturation":25,"headroom_tokens":75,"prompt_cache":expected_cache,
+        })
+    );
+    drop(store);
+    worker.join().unwrap();
+}

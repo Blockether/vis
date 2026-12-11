@@ -512,3 +512,95 @@ fn iteration_attachment_identity_uses_shared_fixture() {
         Some(b"x".as_slice())
     );
 }
+
+#[test]
+fn keeps_last_measured_health_per_attempt_and_warms_per_step() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db, "usage");
+    let tid = turn(&db, &sid, "fork point");
+    let warms = json!([{"cost-usd":0.01}]);
+    let health = |input| {
+        json!({
+            "roots":[{"root":"/work"}],
+            "model_input_limit":100,
+            "budget_tokens":90,
+            "prompt_cache":{"input_tokens":input},
+            "cache-warms":warms,
+        })
+    };
+    let step = |turn_id: &str, input, request_health| {
+        db.iteration_append(&NewIteration {
+            turn_id: turn_id.into(),
+            tokens: Some(Tokens {
+                input: Some(input),
+                ..Default::default()
+            }),
+            request_health: Some(request_health),
+            ..Default::default()
+        })
+        .unwrap()
+    };
+    let prior = step(&tid, 5, health(5));
+    db.turn_retry(&tid, None, None, None).unwrap();
+    let old = step(&tid, 9, health(9));
+    let measured = step(&tid, 11, health(11));
+    let warm_only = step(&tid, 0, health(0));
+    let usage = db.session_usage(&sid, false).unwrap().unwrap();
+    assert_eq!(usage.input_tokens, 20);
+    let last = usage.health.unwrap();
+    assert_eq!(last.last_request_tokens, 11);
+    assert_eq!(last.iteration, 2);
+    assert!(last.stale);
+    assert_eq!(last.details["roots"], json!([{"root":"/work"}]));
+    assert_eq!(last.details["prompt_cache"], health(11)["prompt_cache"]);
+    let later = turn(&db, &sid, "after fork");
+    step(&later, 40, health(40));
+    assert_eq!(
+        db.session_usage(&sid, false)
+            .unwrap()
+            .unwrap()
+            .health
+            .unwrap()
+            .last_request_tokens,
+        40
+    );
+
+    let source = db
+        .iterations_exact(
+            &[
+                prior.clone(),
+                old.clone(),
+                measured.clone(),
+                warm_only.clone(),
+            ],
+            IterationReadOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(source[&prior].request_health, Some(health(5)));
+    assert_eq!(
+        source[&old].request_health,
+        Some(json!({"cache-warms":warms}))
+    );
+    assert_eq!(source[&measured].request_health, Some(health(11)));
+    assert_eq!(
+        source[&warm_only].request_health,
+        Some(json!({"cache-warms":warms}))
+    );
+
+    let fork = db
+        .session_fork_with_state(&sid, &tid, "/fork", &mut |_, _| Ok(()))
+        .unwrap()
+        .unwrap();
+    // Copied history supplies the last measurement but is not charged to the fork.
+    assert!(db.session_usage(&fork, false).unwrap().is_none());
+    let turns = db.session_turns(&fork).unwrap();
+    let copied = db
+        .turn_iterations(&turns[0].meta.id, IterationReadOptions::default())
+        .unwrap();
+    assert_eq!(copied[0].request_health, Some(json!({"cache-warms":warms})));
+    assert_eq!(copied[1].request_health, Some(health(11)));
+    assert_eq!(copied[2].request_health, Some(json!({"cache-warms":warms})));
+    let (tokens, measurement) = db.session_last_measurement(&fork).unwrap().unwrap();
+    assert_eq!(tokens, 11);
+    assert_eq!(measurement["prompt_cache"], health(11)["prompt_cache"]);
+}

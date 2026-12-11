@@ -461,16 +461,7 @@ impl SessionStore for SqliteStore {
     }
 
     fn session_prompt_cache(&self, state: &str) -> vis_store::Result<Option<Value>> {
-        self.read(|db| {
-            let bytes = one(
-                db,
-                "SELECT prompt_cache_state FROM session_state WHERE id=?1",
-                [state],
-                |r| r.get::<_, Option<String>>(0),
-            )?
-            .flatten();
-            bytes.as_deref().map(payload::json).transpose()
-        })
+        self.read(|db| crate::request_data::prompt_cache_at(db, state, now_ms()))
     }
 
     /// The caller supplies the provider TTL. This store does not own provider policy.
@@ -505,6 +496,22 @@ mod prompt_cache_tests {
     use super::*;
 
     #[test]
+    fn expired_prompt_cache_is_not_loaded() {
+        let db = SqliteStore::memory().unwrap();
+        let sid = db
+            .session_create(&NewSession {
+                root: "/fixture".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let state = db.session_latest_state_id(&sid).unwrap().unwrap();
+        let expired = serde_json::json!({"route":["test"],"entry":{"at-ms":0}});
+        db.session_set_prompt_cache(&state, Some(&expired), 0)
+            .unwrap();
+        assert_eq!(db.session_prompt_cache(&state).unwrap(), None);
+    }
+
+    #[test]
     fn reads_and_writes_the_stored_prompt_cache_row() {
         let db = SqliteStore::memory().unwrap();
         let sid = db
@@ -514,10 +521,11 @@ mod prompt_cache_tests {
             })
             .unwrap();
         let state = db.session_latest_state_id(&sid).unwrap().unwrap();
+        let captured = now_ms();
         let original = serde_json::json!({
             "route": ["anthropic", "claude-opus-4-7"],
             "entry": {
-                "at-ms": 1000,
+                "at-ms": captured,
                 "messages": [
                     {"role": "system", "content": "s"},
                     {"role": "user", "content": [{"type": "text", "text": "hi", "svar/cache-ttl": "1h"}]}
@@ -527,16 +535,18 @@ mod prompt_cache_tests {
         });
         db.session_set_prompt_cache(&state, Some(&original), 3_600_000)
             .unwrap();
-        let row = db.session_prompt_cache(&state).unwrap().unwrap();
-        assert_eq!(row, original);
+        assert_eq!(
+            db.session_prompt_cache(&state).unwrap(),
+            Some(original.clone())
+        );
         db.read(|sql| {
             let (stored, expiry): (String, i64) = sql.query_row(
                 "SELECT prompt_cache_state,prompt_cache_expires_at FROM session_state WHERE id=?1",
-                [state],
+                [&state],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?;
             assert_eq!(payload::json(&stored)?, original);
-            assert_eq!(expiry, 3_601_001);
+            assert_eq!(expiry, captured + 3_600_001);
             Ok(())
         })
         .unwrap();

@@ -253,12 +253,13 @@ fn request_health(db: &Connection, input: &NewIteration) -> Result<Option<String
         .and_then(|t| t.input)
         .unwrap_or_default()
         <= 0
-        && !health
+    {
+        return health
             .get("cache-warms")
             .and_then(Value::as_array)
-            .is_some_and(|v| !v.is_empty())
-    {
-        return Ok(None);
+            .filter(|warms| !warms.is_empty())
+            .map(|warms| payload::pack(&serde_json::json!({"cache-warms": warms})))
+            .transpose();
     }
     if let Some(obj) = health.as_object_mut()
         && obj
