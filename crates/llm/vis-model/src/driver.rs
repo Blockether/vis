@@ -631,6 +631,20 @@ struct Failed {
     overflow: Option<Box<ContextOverflow>>,
 }
 impl Failed {
+    /// Say how many attempts a slow or retried failure made; an instant one needs no note.
+    fn note_give_up(&mut self, retried: usize, elapsed_ms: u64) {
+        let seconds = elapsed_ms.div_ceil(1000);
+        if retried == 0 && seconds == 0 {
+            return;
+        }
+        let attempts = retried.saturating_add(1);
+        let plural = if attempts == 1 { "" } else { "s" };
+        self.failure.message = format!(
+            "{} Gave up after {attempts} attempt{plural} in {seconds} s.",
+            self.failure.message
+        );
+    }
+
     fn into_failure(self) -> Failure {
         let recovery = self
             .overflow
@@ -1267,6 +1281,9 @@ impl ModelDriver {
         };
         let mut facts = facts_for(style, &resolved);
         let mut retried = 0;
+        // Only the waits between attempts spend the retry budget, as in Codex.
+        // A slow attempt, up to the 300 s wall timeout, must not end the retries.
+        let mut waited = 0;
         let mut auth_retries = 0;
         let mut repaired = false;
         let mut needs_preflight = true;
@@ -1450,14 +1467,13 @@ impl ModelDriver {
             let retry_after = (!stream_failure)
                 .then_some(failed.class.retry_after_ms)
                 .flatten();
-            let Some(delay) =
-                self.0
-                    .retry
-                    .delay(ladder, retried, now.saturating_sub(start), retry_after)
-            else {
+            let Some(delay) = self.0.retry.delay(ladder, retried, waited, retry_after) else {
+                let mut failed = failed;
+                failed.note_give_up(retried, now.saturating_sub(start));
                 return give_up(failed);
             };
             retried += 1;
+            waited = waited.saturating_add(delay);
             self.0.observer.retry(
                 &call.run,
                 call.iteration,

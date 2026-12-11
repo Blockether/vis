@@ -523,6 +523,7 @@ Omit `router` to use these defaults for retries, network timeouts, and budgets.
 router:
   rate_limit:
     same_provider_delays_ms: [1000, 2000, 4000, 8000, 15000, 15000]
+    fallback_after_ms: 180000     # waits between retries, not attempt time
     is_respect_retry_after: true
     is_fallback_provider: true    # may a rate-limited turn move to another provider
   network:

@@ -851,3 +851,50 @@ fn one_failing_call_does_not_cool_the_provider_for_later_calls() {
     assert!(scripted_frames(&driver, one("second")).is_ok());
     assert_eq!(transport.calls.borrow().len(), 6);
 }
+
+/// Each attempt takes 190 s and then drops the connection, before any byte.
+struct SlowDrop(Rc<Time>, Cell<usize>);
+impl HttpPort for SlowDrop {
+    fn send(&self, _: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+        self.1.set(self.1.get() + 1);
+        self.0.0.set(self.0.0.get() + 190_000);
+        Box::pin(async { Err(PortError::Transport) })
+    }
+}
+
+#[test]
+fn slow_dropped_attempts_still_use_the_whole_retry_ladder() {
+    // Session be229bca: one 190 s attempt spent the 180 s budget, so a
+    // dropped connection was never retried. As in Codex, only the waits
+    // between attempts count.
+    let time = Rc::new(Time(Cell::new(0), Cell::new(true)));
+    let transport = Rc::new(SlowDrop(time.clone(), Cell::new(0)));
+    let config = Configured {
+        providers: vec![Definition {
+            id: "p1".into(),
+            base_url: Some("http://p1".into()),
+            style: Some(ApiStyle::Chat),
+            models: vec![Model::from_name("m1")],
+            ..Definition::default()
+        }],
+        ..Configured::default()
+    };
+    let driver = ModelDriver::builder(
+        config,
+        transport.clone(),
+        time.clone(),
+        time,
+        Rc::new(Mock::default()),
+    )
+    .with_retry_policy(RetryPolicy {
+        delays_ms: vec![1000, 1000, 1000],
+        ..RetryPolicy::default()
+    })
+    .build();
+    let failed = scripted_frames(&driver, call(vec![text_message(Role::User, "hi")])).unwrap_err();
+    assert_eq!(transport.1.get(), 4, "{failed}");
+    assert!(
+        failed.contains("Provider connection dropped. Gave up after 4 attempts in 763 s."),
+        "{failed}"
+    );
+}
