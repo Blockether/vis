@@ -8,7 +8,7 @@
 #   bin/wt sweep [days]         delete build dirs of gone worktrees and files unused for days (7)
 # The root is $VIS_WT_ROOT, else .worktrees in the main checkout. Build output goes to
 # target/wt/<name> in the main checkout. Incremental caches are off: one-shot builds do not reuse
-# them. sccache, when installed, shares compiled dependencies between worktrees.
+# them. sccache, when installed, shares compiled dependencies between worktrees (30 GB cap).
 set -eu
 main=$(cd "$(dirname "$0")/.." && git worktree list --porcelain | sed -n '1s/^worktree //p')
 root=${VIS_WT_ROOT:-$main/.worktrees}
@@ -30,8 +30,11 @@ name_arg() {
 }
 build_env() {
     echo "export CARGO_TARGET_DIR='$build' CARGO_INCREMENTAL=0"
+    # One sccache server for all sessions. It starts with a short TMPDIR: a session TMPDIR can
+    # exceed the Unix socket path limit. A session that cannot reach it compiles without it.
     if command -v sccache >/dev/null 2>&1; then
-        echo "export RUSTC_WRAPPER=sccache SCCACHE_CACHE_SIZE=\${SCCACHE_CACHE_SIZE:-30G}"
+        echo "export RUSTC_WRAPPER='$main/bin/sccache-rustc' SCCACHE_IGNORE_SERVER_IO_ERROR=1 SCCACHE_CACHE_SIZE=30G"
+        echo "TMPDIR=/tmp sccache --show-stats >/dev/null 2>&1 || TMPDIR=/tmp sccache --start-server >/dev/null 2>&1 || true"
     fi
 }
 case "$cmd" in
@@ -72,14 +75,15 @@ case "$cmd" in
         ;;
     sweep)
         days=${1:-7}
-        # A build dir stays while any registered worktree, under any root, has its name.
-        names=$(git -C "$main" worktree list --porcelain | sed -n 's|^worktree .*/||p')
+        # A build dir stays while a registered worktree, under any root, has its name.
+        trees=$(git -C "$main" worktree list --porcelain | sed -n 's/^worktree //p')
         for build in "$main"/target/wt/*; do
             [ -d "$build" ] || continue
-            if ! printf '%s\n' "$names" | grep -Fxq "$(basename "$build")"; then
+            tree=$(printf '%s\n' "$trees" | grep "/$(basename "$build")\$" | head -n 1)
+            if [ -z "$tree" ]; then
                 rm -rf "$build"
             elif command -v cargo-sweep >/dev/null 2>&1; then
-                cargo sweep --time "$days" "$build" >/dev/null
+                CARGO_TARGET_DIR="$build" cargo sweep --time "$days" "$tree" >/dev/null
             fi
         done
         ;;

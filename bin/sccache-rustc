@@ -1,0 +1,4 @@
+#!/bin/sh
+# RUSTC_WRAPPER for bin/wt: sccache with a TMPDIR short enough for its Unix socket.
+# Session TMPDIRs can exceed that limit; tests keep their own TMPDIR.
+TMPDIR=/tmp exec sccache "$@"
