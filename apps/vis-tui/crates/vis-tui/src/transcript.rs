@@ -115,7 +115,6 @@ impl Bubble {
         let answer = markdown_content(content);
         let mut user = Self::user(format!("{id}:user"), request);
         user.request_kind = text(turn, "request_kind").to_owned();
-        user.council = turn["council"].clone();
         user.position = turn["position"].as_u64().filter(|n| *n > 0);
         let mut assistant = Self::assistant(id, answer);
         assistant.session = Some(session.to_owned());
@@ -126,7 +125,7 @@ impl Bubble {
         assistant.position = user.position;
         assistant.meta = text(turn, "meta_summary").to_owned();
         assistant.request_kind = user.request_kind.clone();
-        assistant.council = user.council.clone();
+        assistant.council = turn["council"].clone();
         let mut bubbles = Vec::new();
         if !request.is_empty() {
             bubbles.push(user);
@@ -545,12 +544,7 @@ impl TranscriptState {
             let text = bubble::copy_trace(bubble, self.cols);
             return (!text.trim().is_empty()).then(|| clean_copied_text(&text));
         }
-        let source = if bubble.role == Role::User {
-            bubble.council["content"].as_str().unwrap_or(&bubble.text)
-        } else {
-            &bubble.text
-        };
-        (!source.trim().is_empty()).then(|| clean_copied_text(source))
+        (!bubble.text.trim().is_empty()).then(|| clean_copied_text(&bubble.text))
     }
 
     fn select_line(&mut self, point: Point) {

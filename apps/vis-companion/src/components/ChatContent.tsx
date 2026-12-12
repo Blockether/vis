@@ -6447,7 +6447,7 @@ type UserMessageProps = {
 };
 
 /**
- * Most requests are words alone. They mount no council state and no store of attachment
+ * Most requests are words alone. They mount no store of attachment
  * bytes: on 2 000 turns those hooks were a tenth of the fibers and state of a turn.
  */
 export const UserMessage = memo(function UserMessage(props: UserMessageProps) {

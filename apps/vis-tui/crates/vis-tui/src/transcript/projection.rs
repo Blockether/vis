@@ -169,12 +169,11 @@ fn turn_bubbles(
     user.position = turn.position.filter(|n| *n > 0);
     user.time = date(turn.created_ms, offset);
     user.request_kind = turn.request_kind.clone().unwrap_or_default();
-    user.council = turn.council.clone().unwrap_or_default();
     let mut assistant = Bubble::assistant(id, markdown_content(&turn.content));
     assistant.session = turn.id.as_ref().map(|_| session.id.clone());
     assistant.position = user.position;
     assistant.request_kind = user.request_kind.clone();
-    assistant.council = user.council.clone();
+    assistant.council = turn.council.clone().unwrap_or_default();
     assistant.time =
         date(turn.wire["client_completed_at"].as_u64(), offset).or_else(|| user.time.clone());
     assistant.agent_name = nonblank(&session.summary.agent_name)
