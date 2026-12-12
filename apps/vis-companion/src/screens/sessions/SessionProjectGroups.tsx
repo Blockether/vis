@@ -643,7 +643,7 @@ function GroupBand({
   // its own heading; otherwise the next group or set supplies that boundary.
   return (
     <div
-      className={`sticky top-[calc(var(--project-header-height,3.5rem)+var(--groups-header-height,2.75rem))] z-1 flex items-stretch border-t-edge border-b-edge-strong bg-set-groups mouse:static ${isFirst ? '' : 'border-t'} ${hasVisibleRows ? 'border-b' : ''}`}
+      className={`sticky top-[calc(var(--project-header-height,3.5rem)+var(--groups-header-height,0px))] z-1 flex items-stretch border-t-edge border-b-edge-strong bg-set-groups mouse:static ${isFirst ? '' : 'border-t'} ${hasVisibleRows ? 'border-b' : ''}`}
       onContextMenu={(event) => {
         if (!hasHardwarePointer() || event.target instanceof HTMLInputElement) return;
         event.preventDefault();

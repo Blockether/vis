@@ -123,7 +123,7 @@ async function expectSingleLineCounts(counts, name, actions) {
   expect(new Set(metrics.fontSizes)).toEqual(new Set(['8px']));
 }
 
-// Regression: keep project → Groups → current group together throughout a phone scroll.
+// Regression: keep project → current live group together throughout a phone scroll.
 for (const [engine, device] of [[chromium, 'Pixel 7'], [webkit, 'iPhone 13']]) {
   it.runIf(process.env.CI)(`stacks mobile session headings without gaps in ${engine.name()}`, async () => {
     const browser = await engine.launch();
@@ -159,11 +159,10 @@ for (const [engine, device] of [[chromium, 'Pixel 7'], [webkit, 'iPhone 13']]) {
         for (const [name, rowId] of [['Wallet work', 5], ['Receipts', 23]]) {
           await scrollTo(page, project.locator(`[data-session-id="sticky-row-${rowId}"]`), 220);
           const projectBox = await box(header);
-          const groupsBox = await box(groups);
+          expect(await groups.count()).toBe(0);
           const groupBox = await box(project.getByRole('button', { name: 'Collapse ' + name, exact: true }).locator('..'));
           expect(projectBox.top).toBe(48);
-          expect(Math.abs(groupsBox.top - projectBox.bottom), 'project / Groups gap').toBeLessThanOrEqual(1);
-          expect(Math.abs(groupBox.top - groupsBox.bottom), 'Groups / current group gap').toBeLessThanOrEqual(1);
+          expect(Math.abs(groupBox.top - projectBox.bottom), 'project / current group gap').toBeLessThanOrEqual(1);
           const disclosure = project.getByRole('button', { name: 'Collapse ' + name, exact: true });
           const groupCounts = disclosure.getByText('3 HITL', { exact: true }).locator('../..');
           await expectSingleLineCounts(groupCounts, disclosure.getByTitle(name, { exact: true }),
@@ -174,16 +173,16 @@ for (const [engine, device] of [[chromium, 'Pixel 7'], [webkit, 'iPhone 13']]) {
       // A wrapped header changes its children's offsets without a scroll handler.
       await scrollTo(page, project.locator('[data-session-id="sticky-row-5"]'), 220);
       for (const height of [76, 44]) {
-        await groups.evaluate((element, height) => { element.style.minHeight = height + 'px'; }, height);
+        await header.evaluate((element, height) => { element.style.minHeight = height + 'px'; }, height);
         await frame(page);
         const group = project.getByRole('button', { name: 'Collapse Wallet work', exact: true }).locator('..');
-        expect(Math.abs((await box(group)).top - (await box(groups)).bottom)).toBeLessThanOrEqual(1);
+        expect(Math.abs((await box(group)).top - (await box(header)).bottom)).toBeLessThanOrEqual(1);
       }
 
       // The outgoing group cannot cover the next group, set, or project.
       await scrollTo(page, project.locator('[data-session-id="sticky-row-41"]'), 180);
       expect(Math.abs((await box(sessions)).top - (await box(header)).bottom)).toBeLessThanOrEqual(1);
-      expect((await box(groups)).bottom).toBeLessThanOrEqual((await box(header)).bottom);
+      expect(await groups.count()).toBe(0);
       const next = page.locator('[data-project-root="/After"]');
       await scrollTo(page, next.locator('[data-session-id="after-sticky-row-42"]'), 180);
       expect((await box(next.locator('header'))).top).toBe(48);

@@ -27,9 +27,9 @@ function live(): string {
 // claimed the optimistic bubble because that bubble carries no id until
 // `submitTurn` answers, and a bubble that has stopped running drops every delta
 // that arrives after it.
-// Thinking alone folds under a THINKING row; open it to read the work.
+// Thinking alone folds under a RAW EXECUTION row; open it to read the work.
 async function shownWork() {
-  const folded = screen.queryByRole('button', { name: 'Expand steps: THINKING' });
+  const folded = screen.queryByRole('button', { name: 'Expand steps: RAW EXECUTION' });
   if (folded) fireEvent.click(folded);
   return screen.findByText('PARTIAL AGENT WORK');
 }

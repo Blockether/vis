@@ -415,7 +415,7 @@ export function ImageViewer({
         isUnderNotch
         isWindowTop
         // One surface with the footer: the band takes the panel, not the dark title ink.
-        className="absolute inset-x-0 top-0 z-20 border-b border-edge-strong bg-panel text-white"
+        className="absolute inset-x-0 top-0 z-20 shadow-[inset_0_-1px_var(--color-edge-strong)] bg-panel text-white"
       />
       <div className="pointer-events-none absolute inset-x-0 top-[calc(3rem+env(safe-area-inset-top))] z-20 sm:top-12 mouse:top-9 titlebar:top-12">
         {file.notice}
