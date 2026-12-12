@@ -233,6 +233,31 @@ describe('native composer input', () => {
     expect(composer.value).toMatch(/^Before \[Pasted #1[^\]]*\] after$/);
   });
 
+  it('edits and removes a collapsed paste from its chip in the composer', async () => {
+    await act(async () => {
+      renderSessionScreen();
+    });
+    const composer = screen.getByLabelText('Message Vis') as HTMLTextAreaElement;
+    act(() => {
+      fireEvent.input(composer, { target: { value: '' } });
+      composer.setSelectionRange(0, 0);
+      fireEvent.paste(composer, {
+        clipboardData: { files: [], getData: () => 'Many lines of text\n'.repeat(30) },
+      });
+    });
+    await waitFor(() => expect(composer.value).toMatch(/^\[Pasted #\d+:[^\]]*\]$/));
+    // A draft left by an earlier test can advance the paste counter.
+    const id = /^\[Pasted #(\d+)/.exec(composer.value)?.[1];
+    const marks = document.querySelector('[data-composer-marks]') as HTMLElement;
+    expect(marks).not.toBeNull();
+    expect(marks.contains(screen.getByRole('button', { name: `Edit pasted block ${id}` }))).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: `Edit pasted block ${id}` }));
+    expect(await screen.findByLabelText(`Content of pasted block ${id}`)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close paste editor' }));
+    fireEvent.click(screen.getByRole('button', { name: `Remove pasted block ${id}` }));
+    await waitFor(() => expect(composer.value).toBe(''));
+  });
+
   // User report: copying a `[Pasted #N]` token copied the token, not the pasted text.
   it.each(['copy', 'cut'] as const)('puts the pasted text on the clipboard on %s', async (verb) => {
     await act(async () => {

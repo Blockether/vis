@@ -55,7 +55,7 @@ it("inserts an owned image reference at the caret and detaches its shelf item wh
   editor().setSelectionRange(8, 8);
   await pasteImage();
   expect(editor().value).toBe("Compare [IMAGE #1] please");
-  expect(screen.getByText("[IMAGE #1]")).toBeInTheDocument();
+  expect(document.querySelector("[data-composer-marks]")?.textContent).toContain("Image #1");
   fireEvent.input(editor(), { target: { value: "Compare  please" } });
   expect(
     screen.getByRole("button", { name: "Remove photo-1.png" }),
@@ -160,7 +160,8 @@ it("removes all exact shelf references without normalizing authored spaces", asy
   fireEvent.input(editor(), {
     target: { value: "  [IMAGE #1]  x [IMAGE #10] [IMAGE #1]  " },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Remove photo-1.png" }));
+  // Each copy of the marker is a chip, and any of them removes the picture.
+  fireEvent.click(screen.getAllByRole("button", { name: "Remove photo-1.png" })[0]);
   expect(editor().value).toBe("    x [IMAGE #10]   ");
   await pasteImage();
   expect(editor().value).toBe("    x [IMAGE #10]   [IMAGE #11]");
@@ -442,7 +443,27 @@ it("draws an owned image marker in the composer as a chip", async () => {
   const marks = document.querySelector("[data-composer-marks]");
   expect(marks?.textContent).toContain("Image #1");
   // The chip looks as it does in a sent message: bordered, in the small chip type.
-  expect(marks?.querySelector(".border.text-meta")?.textContent).toBe("Image #1");
+  // Its label opens the picture; the × beside it removes it.
+  expect(marks?.querySelector(".border.text-meta button")?.textContent).toBe("Image #1");
   fireEvent.input(editor(), { target: { value: "" } });
   await waitFor(() => expect(document.querySelector("[data-composer-marks]")).toBeNull());
 });
+
+it("opens and removes a picture from its chip in the composer, not from a shelf above", async () => {
+  renderSessionScreen();
+  fireEvent.input(editor(), { target: { value: "Look  here" } });
+  editor().setSelectionRange(5, 5);
+  await pasteImage();
+  const marks = document.querySelector("[data-composer-marks]") as HTMLElement;
+  expect(marks).not.toBeNull();
+  // The picture's only controls are in its chip.
+  expect(screen.getAllByRole("button", { name: "Remove photo-1.png" })).toHaveLength(1);
+  expect(marks.contains(screen.getByRole("button", { name: "Remove photo-1.png" }))).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Open photo-1.png full screen" }));
+  expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  fireEvent.click(screen.getByRole("button", { name: "Remove photo-1.png" }));
+  expect(editor().value).toBe("Look  here");
+  expect(document.querySelector("[data-composer-marks]")).toBeNull();
+});
+

@@ -3,28 +3,23 @@ import type { ComposerComment } from '../lib/composer-comments';
 import { isAudioMediaType, isVideoMediaType } from '../lib/attachments';
 import { artifactMedia } from '../lib/artifacts';
 import { keepKeyboard } from '../lib/keyboard';
-import type { ComposerPaste } from '../lib/paste';
 import { MicIcon } from './icons';
 import { ExpandableImage } from './ImageViewer';
 import { ClipVideo } from './Media';
-import { CloseButton, Button } from '@/components/ui/button';
+import { CloseButton } from '@/components/ui/button';
 
 export type ComposerPayloadCommands = {
-  editPaste: (id: number) => void;
-  removePaste: (id: number) => void;
   editAttachment: (id: string, edited: Blob) => void | Promise<void>;
   removeAttachment: (id: string) => void;
   removeComment?: (comment: ComposerComment) => void;
 };
 
-/** The staged content that will accompany the composer's text. */
+/** Staged content that has no marker in the composer's text: files, clips, recordings and comments. */
 export function ComposerPayloadShelf({
-  pastes,
   attachments,
   comments = [],
   commands,
 }: {
-  pastes: readonly ComposerPaste[];
   attachments: readonly PendingAttachment[];
   /** The saved app comments that the next message adds. */
   comments?: readonly ComposerComment[];
@@ -51,33 +46,6 @@ export function ComposerPayloadShelf({
                 aria-label={`Remove comment on ${comment.label}`}
                 onMouseDown={keepKeyboard}
                 onClick={() => commands.removeComment?.(comment)}
-              />
-            </span>
-          ))}
-        </div>
-      )}
-
-      {pastes.length > 0 && (
-        <div className="flex gap-1 overflow-x-auto overscroll-x-contain border-b border-edge px-1.5 py-1 [scrollbar-width:thin]">
-          {pastes.map((paste) => (
-            <span
-              key={paste.id}
-              className="inline-flex min-h-7 shrink-0 items-center overflow-hidden rounded-none bg-code font-mono text-chip"
-            >
-              <Button
-                variant="link-token"
-                className="max-w-56 shrink"
-                onMouseDown={keepKeyboard}
-                onClick={() => commands.editPaste(paste.id)}
-                aria-label={`Edit pasted block ${paste.id}`}
-                title="Edit this paste"
-              >
-                {paste.token}
-              </Button>
-              <CloseButton
-                aria-label={`Remove pasted block ${paste.id}`}
-                onMouseDown={keepKeyboard}
-                onClick={() => commands.removePaste(paste.id)}
               />
             </span>
           ))}

@@ -19,8 +19,6 @@ afterEach(cleanup);
 // Regression: pasted log files were sent to the image decoder and looked broken.
 it('shows pasted diagnostics as a file, not an image editor', () => {
   const commands = {
-    editPaste: vi.fn(),
-    removePaste: vi.fn(),
     editAttachment: vi.fn(),
     removeAttachment: vi.fn(),
   };
@@ -30,7 +28,7 @@ it('shows pasted diagnostics as a file, not an image editor', () => {
     filename: 'vis-diagnostics.jsonl.gz',
     media_type: 'application/gzip',
   };
-  const view = render(<ComposerPayloadShelf pastes={[]} attachments={[log]} commands={commands} />);
+  const view = render(<ComposerPayloadShelf attachments={[log]} commands={commands} />);
   expect(view.getByText(log.filename)).toHaveAttribute('title', log.filename);
   expect(view.container.querySelector('img, video, audio')).toBeNull();
   expect(view.queryByRole('button', { name: /expand|annotate|edit image/i })).toBeNull();

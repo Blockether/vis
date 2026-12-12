@@ -92,7 +92,7 @@ import { nextActiveFile, withOpenFile, type OpenFile } from '../lib/open-files';
 import { HumanInputPrompt } from '../components/HumanInputPrompt';
 import { TranscriptOutline } from '../components/TranscriptOutline';
 import { PasteEditor } from '../components/PasteEditor';
-import { ComposerMarks } from '../components/ComposerMarks';
+import { ComposerMarks, type ComposerMark, type ComposerMarkCommands } from '../components/ComposerMarks';
 import { BackgroundTasks } from '../components/BackgroundTasks';
 import { QueuedTurnsTray } from '../components/QueuedTurnsTray';
 import { useSessionViews } from '../lib/session-views';
@@ -4450,9 +4450,14 @@ export function SessionScreen({
     }
   }
 
-  const payloadCommands: ComposerPayloadCommands = {
-    editPaste: openPasteEditor,
+  const markCommands: ComposerMarkCommands = {
+    openPaste: openPasteEditor,
     removePaste,
+    editAttachment: applyAttachmentEdit,
+    removeAttachment,
+  };
+
+  const payloadCommands: ComposerPayloadCommands = {
     editAttachment: applyAttachmentEdit,
     removeAttachment,
     removeComment,
@@ -5236,6 +5241,26 @@ export function SessionScreen({
   }
 
   const activePastes = Array.from(pastes.values()).filter((paste) => prompt.includes(paste.token));
+  // A picture or paste whose marker is in the text is a chip there; only the rest stay on the shelf.
+  const promptImages = new Set(prompt.match(/\[IMAGE #\d+\]/g));
+  const isChip = (attachment: PendingAttachment) =>
+    Boolean(attachment.reference && promptImages.has(attachment.reference) && attachment.media_type.startsWith('image/'));
+  const composerMarks: ComposerMark[] = [
+    ...attachments.filter(isChip).map((attachment): ComposerMark => ({
+      kind: 'image',
+      id: attachment.id,
+      token: attachment.reference ?? '',
+      name: attachment.filename,
+      src: attachment.previewUrl,
+    })),
+    ...activePastes.map((paste): ComposerMark => ({
+      kind: 'paste',
+      id: paste.id,
+      token: paste.token,
+      name: `pasted block ${paste.id}`,
+    })),
+  ];
+  const shelvedAttachments = attachments.filter((attachment) => !isChip(attachment));
   const modelLabel = activeProvider && selectedModel ? `${activeProvider}/${selectedModel}` : selectedModel;
   const responseControls: ComposerResponseControlsModel = {
     model: {
@@ -6899,8 +6924,7 @@ export function SessionScreen({
                 className={`relative rounded-none border border-field-edge bg-input transition-colors focus-within:border-accent ${dropActive ? 'ring-1 ring-accent ring-inset' : ''}`}
               >
                 <ComposerPayloadShelf
-                  pastes={activePastes}
-                  attachments={attachments}
+                  attachments={shelvedAttachments}
                   comments={pendingComments}
                   commands={payloadCommands}
                 />
@@ -6964,7 +6988,8 @@ export function SessionScreen({
                   <ComposerMarks
                     editor={composerRef}
                     text={prompt}
-                    markers={attachments.flatMap((attachment) => attachment.reference ? [attachment.reference] : [])}
+                    marks={composerMarks}
+                    commands={markCommands}
                     className="px-1 py-2 text-ui text-dialog-foreground mouse:py-1 mouse:text-title"
                   />
                   <textarea
@@ -7054,6 +7079,18 @@ export function SessionScreen({
                                 setAttachments((current) =>
                                   current.filter((item) => item.id !== attachment.id),
                                 );
+                              editor.setSelectionRange(start, start);
+                              recordComposerDraft(text);
+                              return;
+                            }
+                          }
+                          for (const paste of pastes.values()) {
+                            const token = paste.token;
+                            const start = event.key === 'Backspace' ? caret - token.length : caret;
+                            if (start >= 0 && editor.value.slice(start, start + token.length) === token) {
+                              event.preventDefault();
+                              const text = editor.value.slice(0, start) + editor.value.slice(start + token.length);
+                              setPrompt(text);
                               editor.setSelectionRange(start, start);
                               recordComposerDraft(text);
                               return;
