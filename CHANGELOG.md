@@ -5,6 +5,54 @@ writes each section from the `Changelog:` and `Breaking:` commit trailers.
 
 ## [Unreleased]
 
+## [v1.5.0] - 2026-12-12
+
+### Highlights
+
+- Reload a chat without interrupting other chats in the same project.
+- Press Cmd+F or Ctrl+F to search your messages and replies. Jump straight to a match.
+- Long shell commands and Python subprocesses return a live task after ten seconds. You can wait for it or keep working.
+
+If you are upgrading from 1.3, also review the [1.4 changes](https://github.com/Blockether/vis/blob/v1.5.0/CHANGELOG.md#v140---2026-12-11) to extension permissions and Council.
+
+### Breaking changes
+
+- Run `vis-agent speech models download --gigaam` for live voice and recordings. GigaAM replaces the Parakeet and VibeVoice ASR engines and their flags.
+- Set `jail.enabled` to `true` to keep secrets hidden from the model. Only jailed sessions mask secrets.
+- Start clients with `vis-agent tui`, `vis-agent desktop` or `vis-agent web`. The `gateway` commands are `start`, `status`, `stop` and `pair`.
+- Set the model order in Settings > Subagent models. `Council.spawn` and `Council.run` no longer accept `provider`, `model` or `allowed_models`. Vis removes `Council.route`.
+- Call tools directly or through their domain. Use `bash` or `powershell`. Pass `timeout=None` to Python's `subprocess.run` to wait for exit.
+- In Rust extensions replace `CallContext::shell_*` calls with `cx.bash(cmd)` or `cx.powershell(cmd)` and the returned `ShellTask`.
+- For release size and Windows checks run `bin/check --full`.
+
+### Agents and sessions
+
+- Agents keep their own runtime instructions when a session loads tools or delegates work. Long subagent titles fit automatically without shortening the task.
+- Switch between chats without losing Python helpers after every switch. Vis keeps up to eight idle workers for 30 minutes by default. After a restart, repeat imports and function definitions.
+- Python calls accept pathlib paths and explain invalid arguments, missing awaits and direct gateway access restrictions.
+- Saved chats use the selected runtime after an update. Resumed turns keep tool access on startup and during extension reloads.
+- Stop ends a turn that hung after a failed save. Routine checkpoint notices stay out of chat. Vis still reports lost work.
+- Vis picks subagent models in priority order. GPT-6.3 Astra is a default for both OpenAI Codex and the OpenAI API.
+- The gateway keeps masked secrets for at most three days. Secret storage banners stay out of chats.
+- Rust extensions can keep a REPL between calls and register operation hooks. The official extension list no longer includes the shared language library.
+
+### Companion and terminal
+
+- Messages from other sessions show their text without a click. Image chips in the composer match those in sent messages.
+- Reasoning stays under collapsed execution steps. Search matches your messages and answers, including when a long history is still loading.
+- See session status beside each title and pasted images where you placed them. Mobile group headings stay together while scrolling.
+- Archived chats show how to unarchive them before sending a message. TEAM notes support bold, italics and code.
+
+### Performance
+
+- Long chats keep fewer off-screen turns in memory and scroll with less work.
+- Vis starts extensions faster and reads fewer settings before a turn. Local checks run fewer compiler probes.
+
+### Runtimes
+
+- vis-python-runtime: [b51f90b26 -> e8575c023](https://github.com/Blockether/vis-python-runtime/compare/b51f90b26faf42b90e7ef5b287200bfd6269b540...e8575c023ca88b85a994f257781f9a899732e44e)
+- vis-runtime-babashka: [2687b51e8 -> 3f81c6d5b](https://github.com/Blockether/vis-runtime-babashka/compare/2687b51e8729f0938cda58d64e7b0f7027938c72...3f81c6d5b269f554ffec864100acb2be24a4f65c)
+
 ## [v1.4.0] - 2026-12-11
 
 ### Breaking changes
