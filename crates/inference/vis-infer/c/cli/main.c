@@ -38,7 +38,11 @@ int tstt_serve_main(int argc, char **argv, const char *argv0); /* cli/serve.c */
 
 static double now(void) {
     struct timespec ts;
+#ifdef _WIN32
+    timespec_get(&ts, TIME_UTC);
+#else
     clock_gettime(CLOCK_MONOTONIC, &ts);
+#endif
     return ts.tv_sec + ts.tv_nsec * 1e-9;
 }
 

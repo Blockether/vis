@@ -172,8 +172,8 @@ static void tile_q8u_3x4(const uint8_t *x, int K, const int8_t *w, const int32_t
 #if defined(__GNUC__) && defined(__x86_64__) && !defined(TSTT_NO_ASM)
     __m256i acc[12];
     {
-        const long K32 = (long)(K & ~31);
-        long kk = 0;
+        const int64_t K32 = (int64_t)(K & ~31);
+        int64_t kk = 0;
 #define Q8U_ASM_STEP(LD, R)                                                                                            \
     LD " (%[x0],%[k]), %%" R "12\n\t" LD " (%[x1],%[k]), %%" R "13\n\t" LD " (%[x2],%[k]), %%" R "14\n\t"               \
     LD " (%[w0],%[k]), %%" R "15\n\t"                                                                                  \
@@ -204,7 +204,7 @@ static void tile_q8u_3x4(const uint8_t *x, int K, const int8_t *w, const int32_t
             "vmovdqu %%ymm9, 288(%[acc])\n\tvmovdqu %%ymm10, 320(%[acc])\n\tvmovdqu %%ymm11, 352(%[acc])\n\t"
             : [k] "+r"(kk)
             : [x0] "r"(x0), [x1] "r"(x1), [x2] "r"(x2), [w0] "r"(w0), [w1] "r"(w1), [w2] "r"(w2), [w3] "r"(w3),
-              [kend] "r"(K32), [K] "r"((long)K), [acc] "r"(acc)
+              [kend] "r"(K32), [K] "r"((int64_t)K), [acc] "r"(acc)
             : "cc", "memory", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10",
               "xmm11", "xmm12", "xmm13", "xmm14", "xmm15");
 #undef Q8U_ASM_STEP

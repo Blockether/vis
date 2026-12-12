@@ -23,7 +23,11 @@ void tstt_pool_run(tstt_pool *p, int ntasks, void (*fn)(void *, int, int), void 
     for (int t = 0; t < ntasks; t++) fn(arg, t, 0);
 }
 #else
+#if defined(_WIN32)
+#include "winthreads.h"
+#else
 #include <pthread.h>
+#endif
 #if defined(__APPLE__)
 #include <pthread/qos.h>
 #endif
