@@ -107,6 +107,11 @@
               "title": "Project instructions"
             },
             {
+              "blurb": "See every part of the system prompt with its owner and its tokens. Decide what to keep, ask the auditor, and send the changes to the agent.",
+              "page": "prompt-audit",
+              "title": "Prompt audit"
+            },
+            {
               "blurb": "Give Vis reusable instructions for reviews, releases, and other tasks, with scripts and templates.",
               "page": "skills",
               "title": "Skills"

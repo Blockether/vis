@@ -17,6 +17,7 @@ mod manual;
 mod mcp;
 mod models;
 mod projects;
+mod prompt_audit;
 mod providers;
 mod resources;
 mod routing;
@@ -58,6 +59,7 @@ pub(super) const AREAS: &[Area] = &[
     mcp::ROUTES,
     groups::ROUTES,
     projects::ROUTES,
+    prompt_audit::ROUTES,
     providers::ROUTES,
     models::ROUTES,
     secrets::ROUTES,

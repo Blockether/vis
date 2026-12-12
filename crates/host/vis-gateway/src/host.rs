@@ -272,6 +272,7 @@ pub(crate) async fn join(
             ))]
             runtime,
         }),
+        audit: Rc::new(crate::prompt_audit::AuditFiles),
         routing: providers.routing,
         providers: providers.routes,
         turns: Rc::new(turns.clone()),

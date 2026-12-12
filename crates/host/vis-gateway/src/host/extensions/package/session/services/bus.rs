@@ -180,15 +180,29 @@ impl Bus {
                                         .await
                                         .map(|row| (200, row))
                                 }
+                                Door::SdkRequest if audit_route(&request.payload) => {
+                                    let sid = scope.ok_or_else(denied)?;
+                                    forward(&gateway, audit_request(&request.payload, sid)?).await
+                                }
                                 Door::SdkRequest if own_session_read(&request.payload, scope) => {
-                                    session_read(
-                                        &gateway,
-                                        request
-                                            .payload
-                                            .get("route")
-                                            .and_then(Value::as_str)
-                                            .ok_or_else(invalid)?,
-                                    )
+                                    let route = request
+                                        .payload
+                                        .get("route")
+                                        .and_then(Value::as_str)
+                                        .ok_or_else(invalid)?;
+                                    let mut req =
+                                        vis_core::Request::new("GET", route).owned_stdio();
+                                    forward(&gateway, {
+                                        req.headers.insert(
+                                            "x-vis-protocol",
+                                            gateway
+                                                .protocol()
+                                                .get("protocol")
+                                                .map(Value::to_string)
+                                                .unwrap_or_default(),
+                                        );
+                                        req
+                                    })
                                     .await
                                 }
                                 Door::SdkRequest if request.payload["route"] != "/v1/events" => {
@@ -452,17 +466,56 @@ fn own_session_read(frame: &Value, session: Option<&str>) -> bool {
         })
 }
 
-/// Forward a read admitted by `own_session_read`.
-async fn session_read(gateway: &Gateway, route: &str) -> Result<(u16, Value), ApiError> {
-    let mut req = vis_core::Request::new("GET", route).owned_stdio();
-    req.headers.insert(
-        "x-vis-protocol",
-        gateway
-            .protocol()
-            .get("protocol")
-            .map(Value::to_string)
-            .unwrap_or_default(),
+/// A bound runtime or extension reaches the prompt audit of a session: its own, or the
+/// session that it audits. The route checks which.
+fn audit_route(frame: &Value) -> bool {
+    let text = |key| frame.get(key).and_then(Value::as_str);
+    let audit = |route: &str| {
+        route
+            .strip_prefix("/v1/sessions/")
+            .and_then(|tail| tail.split_once('/'))
+            .is_some_and(|(sid, tail)| {
+                !sid.is_empty() && (tail == "prompt-audit" || tail.starts_with("prompt-audit/"))
+            })
+    };
+    matches!(text("method"), Some("GET" | "POST"))
+        && frame.as_object().is_some_and(|fields| {
+            fields.keys().all(|key| {
+                ["method", "route", "query", "body", "body_json"].contains(&key.as_str())
+            })
+        })
+        && text("route").is_some_and(audit)
+}
+
+/// Forward an audit call of the bound session, marked as a call of an agent.
+fn audit_request(frame: &Value, sid: &str) -> Result<vis_core::Request, ApiError> {
+    let method = frame["method"].as_str().ok_or_else(invalid)?;
+    let route = frame["route"].as_str().ok_or_else(invalid)?;
+    let body = match (frame.get("body"), frame.get("body_json")) {
+        (Some(body), _) => Some(serde_json::to_vec(body).map_err(|_| invalid())?),
+        (None, Some(raw)) => {
+            let row = serde_json::from_str::<Value>(raw.as_str().ok_or_else(invalid)?)
+                .map_err(|_| invalid())?;
+            Some(serde_json::to_vec(&row).map_err(|_| invalid())?)
+        }
+        (None, None) => None,
+    };
+    let mut request = body.map_or_else(
+        || vis_core::Request::new(method, route).owned_stdio(),
+        |bytes| vis_core::Request::new(method, route).with_body(bytes),
     );
+    if let Some(query) = frame.get("query").and_then(Value::as_str) {
+        request.raw_query = Some(query.to_owned());
+    }
+    request.headers.insert("x-vis-caller", "agent");
+    request
+        .headers
+        .insert("x-vis-caller-session", sid.to_owned());
+    Ok(request)
+}
+
+/// Forward a request admitted by the guards above and read its JSON answer.
+async fn forward(gateway: &Gateway, req: vis_core::Request) -> Result<(u16, Value), ApiError> {
     let reply = gateway.handle(req).await;
     let failed = || {
         ApiError::new(
@@ -637,6 +690,51 @@ mod tests {
         assert!(!own_session_read(&read("/v1/sessions/own"), None));
         let post = serde_json::json!({"method": "POST", "route": "/v1/sessions/own", "body": {}});
         assert!(!own_session_read(&post, Some("own")));
+    }
+
+    #[test]
+    fn a_runtime_reaches_the_prompt_audit_of_a_session() {
+        // User report: the prompt audit ran in a bound extension and needed writes.
+        let call = |method: &str, route: &str| serde_json::json!({"method":method,"route":route});
+        for route in [
+            "/v1/sessions/own/prompt-audit",
+            "/v1/sessions/own/prompt-audit/decisions",
+            "/v1/sessions/own/prompt-audit/decisions/abc/resolve",
+            "/v1/sessions/own/prompt-audit/accept",
+            "/v1/sessions/own/prompt-audit/auditor",
+            "/v1/sessions/own/prompt-audit/send",
+            "/v1/sessions/other/prompt-audit",
+        ] {
+            assert!(audit_route(&call("GET", route)), "{route}");
+            assert!(audit_route(&call("POST", route)), "{route}");
+        }
+        assert!(!audit_route(&call(
+            "DELETE",
+            "/v1/sessions/own/prompt-audit"
+        )));
+        assert!(!audit_route(&call("GET", "/v1/sessions/own/prompt")));
+        assert!(!audit_route(&call("GET", "/v1/sessions/own")));
+        assert!(!audit_route(&call("GET", "/v1/sessions//prompt-audit")));
+        let leaked = serde_json::json!({
+            "method": "POST",
+            "route": "/v1/sessions/own/prompt-audit/send",
+            "session": "other",
+        });
+        assert!(!audit_route(&leaked));
+    }
+
+    #[test]
+    fn an_audit_call_carries_the_caller_session() {
+        let frame = serde_json::json!({
+            "method": "POST",
+            "route": "/v1/sessions/own/prompt-audit/decisions",
+            "body": {"variant":"alpha/leader/interactive","key":"vis | Rules","verdict":"keep"},
+        });
+        let request = audit_request(&frame, "own").unwrap();
+        assert_eq!(request.method, "POST");
+        assert_eq!(request.path, "/v1/sessions/own/prompt-audit/decisions");
+        assert_eq!(request.headers.get("x-vis-caller"), Some("agent"));
+        assert_eq!(request.headers.get("x-vis-caller-session"), Some("own"));
     }
     use serde_json::json;
 

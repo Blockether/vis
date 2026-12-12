@@ -4762,6 +4762,140 @@
         "get": {
           "request": "none",
           "response": "json",
+          "response_schema": "prompt_audit",
+          "tag": "observation",
+          "summary": "Read the prompt audit",
+          "description": "Read the system prompt of every variant, part by part, against the audited baseline in `.vis/prompt-audit` of the session root, with the decisions of the ledger. A variant is a runtime, a role and the interactive flag. The session's own runtime as leader comes first.",
+          "section": "Sessions",
+          "statuses": {
+            "200": {
+              "description": "The audited variants and the decisions."
+            }
+          }
+        }
+      },
+      "path": "/v1/sessions/:sid/prompt-audit"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "prompt_audit_decision",
+          "request_schema": "prompt_audit_decision_request",
+          "tag": "mutation",
+          "summary": "Record a prompt decision",
+          "description": "Record a decision about one part of one variant: keep, rewrite, move or question. The gateway sets `by` to `agent` when a runtime or extension bound to a session makes the call, and to `human` otherwise. An unknown verdict, variant or key answers 400.",
+          "section": "Sessions",
+          "statuses": {
+            "200": {
+              "description": "The recorded decision."
+            },
+            "400": {
+              "description": "The verdict, the variant or the key is unknown."
+            }
+          }
+        }
+      },
+      "path": "/v1/sessions/:sid/prompt-audit/decisions"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "prompt_audit_decision",
+          "request_schema": "prompt_audit_resolve_request",
+          "tag": "mutation",
+          "summary": "Close a prompt decision",
+          "description": "Close one decision with a note: the commit that applied it, or why it was rejected. An unknown decision answers 404.",
+          "section": "Sessions",
+          "statuses": {
+            "200": {
+              "description": "The closed decision."
+            },
+            "404": {
+              "description": "Unknown decision."
+            }
+          }
+        }
+      },
+      "path": "/v1/sessions/:sid/prompt-audit/decisions/:id/resolve"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "prompt_audit_accept",
+          "request_schema": "prompt_audit_accept_request",
+          "tag": "mutation",
+          "summary": "Accept the prompt baseline",
+          "description": "Write the current parts of every variant as the audited baseline, so that later changes show as `changed`. Returns the variants it wrote.",
+          "section": "Sessions",
+          "statuses": {
+            "200": {
+              "description": "The variants that the call wrote."
+            }
+          }
+        }
+      },
+      "path": "/v1/sessions/:sid/prompt-audit/accept"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "prompt_audit_auditor",
+          "request_schema": "prompt_audit_auditor_request",
+          "tag": "mutation",
+          "summary": "Open the prompt auditor",
+          "description": "Create the auditor session of this session once, and then return the same session: same root, runtime, provider and model, titled `Prompt audit`, with the role in its system prompt. A popup chats with it through the turn routes.",
+          "section": "Sessions",
+          "statuses": {
+            "200": {
+              "description": "The auditor session."
+            }
+          }
+        }
+      },
+      "path": "/v1/sessions/:sid/prompt-audit/auditor"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "prompt_audit_send",
+          "request_schema": "prompt_audit_send_request",
+          "tag": "mutation",
+          "summary": "Send prompt changes to the agent",
+          "description": "Queue a user turn in the session that asks its agent to apply the open change requests, each with its part text, path and note, and to close each one with the resolve route. Without open requests the call answers 400.",
+          "section": "Sessions",
+          "statuses": {
+            "202": {
+              "description": "The queued turn."
+            },
+            "400": {
+              "description": "No open change request to send."
+            }
+          }
+        }
+      },
+      "path": "/v1/sessions/:sid/prompt-audit/send"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
           "extension": "background",
           "response_schema": "session_inspect",
           "parameters": [
@@ -18987,6 +19121,411 @@
           "type": "string",
           "pattern": "^[0-9a-f]{16}$",
           "description": "The first 16 hex digits of the SHA-256 of the text."
+        }
+      }
+    },
+    "prompt_audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The system prompt of each variant, part by part, against the audited baseline, with the decisions of the ledger in `.vis/prompt-audit`.",
+      "required": [
+        "root",
+        "verdicts",
+        "variants",
+        "decisions",
+        "open",
+        "auditor"
+      ],
+      "properties": {
+        "root": {
+          "type": "string",
+          "description": "The folder that holds `.vis/prompt-audit`."
+        },
+        "verdicts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/prompt_audit_verdict"
+          }
+        },
+        "variants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/prompt_audit_variant"
+          },
+          "description": "Every runtime as leader and as subagent, for the interactive flag of the session. The session's own runtime as leader comes first."
+        },
+        "decisions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/prompt_audit_decision"
+          },
+          "description": "The decisions of the ledger, oldest first."
+        },
+        "open": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The decisions that no one has closed yet."
+        },
+        "auditor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/prompt_audit_auditor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The auditor session of this session, when one was created."
+        }
+      }
+    },
+    "prompt_audit_verdict": {
+      "type": "string",
+      "enum": [
+        "keep",
+        "rewrite",
+        "move",
+        "question"
+      ],
+      "description": "keep: the part stays as it is. rewrite: change its text. move: another owner or another message. question: ask the auditor about it."
+    },
+    "prompt_audit_variant": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One system prompt: a runtime, a role and the interactive flag.",
+      "required": [
+        "variant",
+        "runtime",
+        "audience",
+        "interactive",
+        "tokens",
+        "chars",
+        "digest",
+        "token_source",
+        "baseline_at",
+        "by_owner",
+        "parts",
+        "removed"
+      ],
+      "properties": {
+        "variant": {
+          "type": "string",
+          "description": "`<runtime>/<leader|subagent>/<interactive|cli>`."
+        },
+        "runtime": {
+          "type": "string"
+        },
+        "audience": {
+          "type": "string",
+          "enum": [
+            "leader",
+            "subagent"
+          ]
+        },
+        "interactive": {
+          "type": "boolean"
+        },
+        "tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "chars": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "token_source": {
+          "type": "string",
+          "enum": [
+            "provider",
+            "estimate"
+          ]
+        },
+        "baseline_at": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The time of the accepted baseline of this variant, or null when it has none."
+        },
+        "by_owner": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/prompt_audit_owner"
+          },
+          "description": "Tokens per owner, largest first."
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/prompt_audit_part"
+          }
+        },
+        "removed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The keys that the baseline holds and this prompt does not."
+        }
+      }
+    },
+    "prompt_audit_owner": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "owner",
+        "tokens"
+      ],
+      "properties": {
+        "owner": {
+          "type": "string"
+        },
+        "tokens": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "prompt_audit_part": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One part of one variant. `key` is `owner | label`, and `status` compares the text with the audited baseline.",
+      "required": [
+        "key",
+        "message",
+        "owner",
+        "label",
+        "tokens",
+        "chars",
+        "digest",
+        "content",
+        "status"
+      ],
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string",
+          "description": "The tag of the system message that holds the part."
+        },
+        "owner": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "chars": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "content": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string",
+          "description": "The source file of the part, when the gateway knows it."
+        },
+        "audience": {
+          "type": "string",
+          "enum": [
+            "leader",
+            "subagent"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "new",
+            "changed",
+            "same"
+          ],
+          "description": "new: the baseline has no such key. changed: its digest differs. same: the baseline holds this text."
+        }
+      }
+    },
+    "prompt_audit_decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One decision about one part. `digest` is the text that it is about; a decision is `stale` once that text changes.",
+      "required": [
+        "id",
+        "at",
+        "by",
+        "key",
+        "variant",
+        "digest",
+        "verdict",
+        "note",
+        "resolved",
+        "stale"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "at": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "by": {
+          "type": "string",
+          "enum": [
+            "human",
+            "agent"
+          ]
+        },
+        "key": {
+          "type": "string"
+        },
+        "variant": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "verdict": {
+          "$ref": "#/$defs/prompt_audit_verdict"
+        },
+        "note": {
+          "type": "string"
+        },
+        "resolved": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The note that closed the decision: the commit that applied it, or why it was rejected."
+        },
+        "stale": {
+          "type": "boolean",
+          "description": "The text of the part changed after this decision."
+        }
+      }
+    },
+    "prompt_audit_auditor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_id"
+      ],
+      "properties": {
+        "session_id": {
+          "type": "string"
+        }
+      }
+    },
+    "prompt_audit_accept": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "variants"
+      ],
+      "properties": {
+        "variants": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "prompt_audit_send": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "turn_id"
+      ],
+      "properties": {
+        "turn_id": {
+          "type": "string"
+        }
+      }
+    },
+    "prompt_audit_decision_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "variant",
+        "key",
+        "verdict"
+      ],
+      "properties": {
+        "variant": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "verdict": {
+          "$ref": "#/$defs/prompt_audit_verdict"
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    },
+    "prompt_audit_resolve_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "note"
+      ],
+      "properties": {
+        "note": {
+          "type": "string",
+          "description": "What closed the decision: `done in <sha>`, or `rejected: why`."
+        }
+      }
+    },
+    "prompt_audit_accept_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "note": {
+          "type": "string"
+        }
+      }
+    },
+    "prompt_audit_auditor_request": {
+      "type": "object",
+      "additionalProperties": false
+    },
+    "prompt_audit_send_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The decisions to send. Absent sends every open change request."
+        },
+        "note": {
+          "type": "string"
         }
       }
     },

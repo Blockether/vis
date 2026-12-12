@@ -57,6 +57,11 @@ pub async fn catalog(
                 "Create and open a new session. Optional text starts its first turn.",
             ),
             ("/sessions", "Return to the session list."),
+            (
+                "/prompt-audit",
+                "Open the prompt audit: each system prompt part with its owner and tokens. \
+                 Decide, talk to the auditor, send changes to the agent.",
+            ),
         ] {
             commands.push(json!({"name":name,"doc":doc}));
         }

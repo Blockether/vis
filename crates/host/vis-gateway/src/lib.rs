@@ -34,6 +34,7 @@ mod login_env;
 mod panic_log;
 #[cfg(any(unix, windows))]
 mod policy_settings;
+mod prompt_audit;
 pub mod push;
 mod runtime_dir;
 mod server;

@@ -977,6 +977,7 @@ pub struct Services {
     pub client_extensions: Rc<crate::extensions::client::Registry>,
     pub site: Option<Rc<dyn SiteHost>>,
     pub snapshots: Option<Rc<dyn Snapshots>>,
+    pub audit: Rc<dyn PromptAuditStore>,
 }
 
 impl Default for Services {
@@ -988,6 +989,7 @@ impl Default for Services {
         impl ShellHost for Offline {}
         impl FileHost for Offline {}
         impl crate::turns::Turns for Offline {}
+        impl PromptAuditStore for Offline {}
         Self {
             configuration: Configuration::default(),
             store: Rc::new(UnavailableStore),
@@ -1011,6 +1013,7 @@ impl Default for Services {
             client_extensions: Rc::default(),
             site: None,
             snapshots: None,
+            audit: Rc::new(Offline),
         }
     }
 }
@@ -1018,6 +1021,45 @@ impl Default for Services {
 impl std::fmt::Debug for Services {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Services { .. }")
+    }
+}
+
+/// The prompt audit ledger of a session root: `.vis/prompt-audit`.
+#[derive(Clone, Debug, Default)]
+pub struct AuditLedger {
+    /// The text of `baseline.json`.
+    pub baseline: Option<String>,
+    /// The text of `decisions.jsonl`.
+    pub decisions: Option<String>,
+    /// The id of the auditor session, when one was created.
+    pub auditor: Option<String>,
+}
+
+/// One write of the prompt audit ledger.
+#[derive(Clone, Debug)]
+pub enum AuditWrite {
+    /// Append one decision row to `decisions.jsonl`.
+    Decision(Value),
+    /// Replace `baseline.json`.
+    Baseline(Value),
+    /// Remember the id of the auditor session.
+    Auditor(String),
+}
+
+/// The host reads and writes the ledger files. The core keeps no files.
+pub trait PromptAuditStore {
+    fn audit_read(&self, _session: SessionFacts) -> ApiFuture<'_, AuditLedger> {
+        Box::pin(async { Ok(AuditLedger::default()) })
+    }
+
+    fn audit_write(&self, _session: SessionFacts, _write: AuditWrite) -> ApiFuture<'_, ()> {
+        Box::pin(async {
+            Err(ApiError::new(
+                503,
+                "audit-unavailable",
+                "This gateway keeps no prompt audit ledger.",
+            ))
+        })
     }
 }
 

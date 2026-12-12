@@ -30,6 +30,8 @@ Keep these files in the project's `.vis/` or `~/.vis/`. You can also use [config
 | `SYSTEM.md` | Replaces the built-in prompt and tool descriptions. The project file wins. |
 | `APPEND_SYSTEM.md` | Adds to the prompt and keeps the tool descriptions. Vis reads both files, home first. |
 
+To see each part of the prompt with its owner and its cost, open the [prompt audit](prompt-audit.md).
+
 ## Progress notes and writing style
 
 Keep the built-in progress and reply rules out of `AGENTS.md`. `SYSTEM.md` replaces them too.

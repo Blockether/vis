@@ -18,6 +18,7 @@ mod leases;
 pub mod mcp;
 pub mod ports;
 pub mod prompt;
+pub mod prompt_audit;
 mod protocol;
 mod routes;
 pub mod secrets;
