@@ -1,6 +1,6 @@
 """Convert GigaAM Multilingual v2 (ai-sage/GigaAM-Multilingual-v2, revision rnnt) into a .tstt file (format version 4).
 
-  python tools/convert_gigaam.py <hf snapshot dir> out.tstt --quant f32|q8
+  python tools/convert_gigaam.py <hf snapshot dir> out.tstt --quant f32|q8|q4
 
 Same container as tools/convert.py (header, 128-byte directory, 64-byte aligned data). hparams are unused (zero);
 the model settings are in the raw-bytes tensor "giga.cfg" (u32 words, see CFG below). Exact folds done here:
@@ -15,7 +15,7 @@ import sentencepiece as spm
 
 ap = argparse.ArgumentParser()
 ap.add_argument("src"); ap.add_argument("out")
-ap.add_argument("--quant", choices=["f32", "q8"], default="q8")
+ap.add_argument("--quant", choices=["f32", "q8", "q4"], default="q8")
 a = ap.parse_args()
 cfg = json.load(open(f"{a.src}/config.json"))["cfg"]
 sd = {k.removeprefix("model."): v.float().numpy() for k, v in load_file(f"{a.src}/model.safetensors").items()}
@@ -87,12 +87,31 @@ entries, blobs, off = [], [], 0
 def add_blob(b):
     global off
     off = (off + 63) & ~63; st = off; blobs.append((st, b)); off += len(b); return st
+def q4(W, G=32):
+    N, Kd = W.shape
+    if Kd % G: G = 16
+    Wg = W.reshape(N, Kd // G, G)
+    amax = np.abs(Wg).max(2, keepdims=True); amax[amax == 0] = 1e-8
+    best_s = best_e = None
+    for f in np.linspace(0.70, 1.0, 16):
+        sc = (amax * f / 7.0).astype(np.float16).astype(np.float32)
+        e = ((np.clip(np.round(Wg / sc), -8, 7) * sc - Wg) ** 2).sum(2, keepdims=True)
+        if best_e is None: best_s, best_e = sc, e
+        else:
+            mk = e < best_e; best_s = np.where(mk, sc, best_s); best_e = np.where(mk, e, best_e)
+    qv = np.clip(np.round(Wg / best_s), -8, 7).astype(np.int8).reshape(N, Kd)
+    lo, hi = (qv[:, 0::2] & 0xF).astype(np.uint8), (qv[:, 1::2] & 0xF).astype(np.uint8)
+    return (lo | (hi << 4)).astype(np.uint8), best_s.reshape(N, Kd // G).astype(np.float16), G
 def q8(W):
     s = np.abs(W).max(1) / 127; s[s == 0] = 1
     return np.clip(np.rint(W / s[:, None]), -127, 127).astype(np.int8), s.astype(np.float32)
 n_i8 = n_f32 = 0
 for name, (x, q) in T.items():
-    if q and a.quant == "q8" and x.ndim == 2 and x.shape[1] % 16 == 0:
+    small = name.startswith(("raw.", "e2e.", "fe."))
+    if q and a.quant == "q4" and not small and x.ndim == 2 and x.shape[1] % 16 == 0:
+        qv, s, G = q4(x); o1 = add_blob(qv.tobytes()); o2 = add_blob(s.tobytes())
+        entries.append((name, 2, x.shape, G, o1, qv.nbytes, o2, s.nbytes)); n_i8 += x.size
+    elif q and a.quant in ("q8", "q4") and x.ndim == 2 and x.shape[1] % 16 == 0:
         qv, s = q8(x); o1 = add_blob(qv.tobytes()); o2 = add_blob(s.tobytes())
         entries.append((name, 1, x.shape, x.shape[1], o1, qv.nbytes, o2, s.nbytes)); n_i8 += x.size
     else:
