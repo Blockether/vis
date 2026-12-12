@@ -88,19 +88,16 @@ impl Decoder {
                         .into_iter()
                         .map(|n| f32::from(n) / 32768.0)
                         .collect::<Vec<_>>();
-                    state
-                        .model(assets)?
-                        .feed(&mut stream, &pcm, offset as usize)
-                        .map(|update| {
-                            state.active = Some((id, stream));
-                            update
-                                .into_iter()
-                                .map(|(text, revision)| LiveUpdate::Partial { text, revision })
-                                .collect()
-                        })
+                    stream.feed(&pcm, offset as usize).map(|update| {
+                        state.active = Some((id, stream));
+                        update
+                            .into_iter()
+                            .map(|(text, revision)| LiveUpdate::Partial { text, revision })
+                            .collect()
+                    })
                 }
             }
-            LiveWork::FinishAsr => state.model(assets)?.finish(stream).map(|value| {
+            LiveWork::FinishAsr => stream.finish().map(|value| {
                 vec![LiveUpdate::Final {
                     text: value["text"].as_str().unwrap_or_default().into(),
                 }]

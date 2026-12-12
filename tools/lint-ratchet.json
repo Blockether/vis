@@ -441,8 +441,8 @@
       "vis-events": 11,
       "vis-gateway": 116,
       "vis-guest": 25,
-      "vis-inference": 68,
-      "vis-inference-ffi": 65,
+      "vis-inference": 67,
+      "vis-inference-ffi": 56,
       "vis-mcp": 5,
       "vis-model": 42,
       "vis-policy": 5,
@@ -460,8 +460,8 @@
       "vis-events": 11,
       "vis-gateway": 118,
       "vis-guest": 20,
-      "vis-inference": 63,
-      "vis-inference-ffi": 28,
+      "vis-inference": 60,
+      "vis-inference-ffi": 21,
       "vis-mcp": 1,
       "vis-model": 42,
       "vis-providers": 21,
@@ -483,8 +483,8 @@
       "vis-events": 5,
       "vis-gateway": 31,
       "vis-guest": 3,
-      "vis-inference": 19,
-      "vis-inference-ffi": 11,
+      "vis-inference": 17,
+      "vis-inference-ffi": 8,
       "vis-mcp": 1,
       "vis-model": 15,
       "vis-providers": 9,
@@ -498,7 +498,7 @@
       "vis-gateway": 12,
       "vis-guest": 4,
       "vis-inference": 5,
-      "vis-inference-ffi": 9,
+      "vis-inference-ffi": 8,
       "vis-model": 3,
       "vis-providers": 2,
       "vis-schema": 5,
@@ -511,7 +511,7 @@
       "vis-engine": 13,
       "vis-gateway": 5,
       "vis-inference": 17,
-      "vis-inference-ffi": 4,
+      "vis-inference-ffi": 2,
       "vis-model": 1,
       "vis-providers": 2,
       "vis-tools": 6
@@ -587,8 +587,8 @@
       "vis-core": 33,
       "vis-events": 1,
       "vis-guest": 6,
-      "vis-inference": 88,
-      "vis-inference-ffi": 32,
+      "vis-inference": 79,
+      "vis-inference-ffi": 29,
       "vis-policy": 2,
       "vis-schema": 32,
       "vis-testkit": 2,
@@ -602,7 +602,7 @@
       "vis-events": 29,
       "vis-gateway": 460,
       "vis-guest": 3,
-      "vis-inference": 106,
+      "vis-inference": 100,
       "vis-mcp": 31,
       "vis-model": 50,
       "vis-providers": 136,
@@ -631,7 +631,6 @@
       "vis-gateway": 192,
       "vis-guest": 18,
       "vis-inference": 29,
-      "vis-inference-ffi": 2,
       "vis-mcp": 3,
       "vis-model": 15,
       "vis-providers": 5,
@@ -656,7 +655,7 @@
     },
     "clippy::multiple_unsafe_ops_per_block": {
       "vis-gateway": 1,
-      "vis-inference-ffi": 3
+      "vis-inference-ffi": 2
     },
     "clippy::needless_continue": {
       "vis-gateway": 2
@@ -667,7 +666,7 @@
       "vis-gateway": 30,
       "vis-guest": 5,
       "vis-inference": 10,
-      "vis-inference-ffi": 4,
+      "vis-inference-ffi": 3,
       "vis-model": 5,
       "vis-providers": 3,
       "vis-schema": 2,
@@ -701,7 +700,7 @@
     },
     "clippy::print_stderr": {
       "vis-gateway": 3,
-      "vis-inference-ffi": 3,
+      "vis-inference-ffi": 2,
       "xtask": 4
     },
     "clippy::print_stdout": {
@@ -739,7 +738,7 @@
       "vis-events": 1,
       "vis-gateway": 97,
       "vis-guest": 11,
-      "vis-inference": 13,
+      "vis-inference": 12,
       "vis-inference-ffi": 1,
       "vis-mcp": 4,
       "vis-model": 21,
@@ -756,7 +755,7 @@
     },
     "clippy::undocumented_unsafe_blocks": {
       "vis-guest": 8,
-      "vis-inference-ffi": 7
+      "vis-inference-ffi": 6
     },
     "clippy::unnecessary_wraps": {
       "vis-events": 1,

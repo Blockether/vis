@@ -63,43 +63,55 @@ impl Model {
                 .0
                 .transcribe(&pcm[span.clone()], None)
                 .map_err(failed)?;
-            chunks.push((seconds(span.start), seconds(span.end), text));
-            report(((index + 1) * 100 / spans.len()).min(99) as u32);
+            chunks.push((seconds(span.start, RATE), seconds(span.end, RATE), text));
+            let done = index
+                .saturating_add(1)
+                .saturating_mul(100)
+                .checked_div(spans.len());
+            report(
+                done.and_then(|n| u32::try_from(n).ok())
+                    .unwrap_or(99)
+                    .min(99),
+            );
         }
         Ok(crate::transcript::render_timed(&chunks))
     }
+}
 
+impl Stream {
+    /// Feeds live audio at `LIVE_RATE`; returns the whole text and its revision when new text appears.
     pub(crate) fn feed(
         &mut self,
-        state: &mut Stream,
         samples: &[f32],
         offset: usize,
     ) -> Result<Option<(String, u32)>, String> {
-        if offset != state.received || !samples.iter().all(|n| n.is_finite()) {
+        if offset != self.received || !samples.iter().all(|n| n.is_finite()) {
             return Err("Invalid speech offset or samples".into());
         }
-        let pcm = state.resampler.push(samples);
-        let new = state.inner.feed(&pcm).map_err(failed)?;
-        state.received += samples.len();
+        let pcm = self.resampler.push(samples);
+        let new = self.inner.feed(&pcm).map_err(failed)?;
+        self.received = self.received.saturating_add(samples.len());
         if new.is_empty() {
             return Ok(None);
         }
-        state.revision += 1;
-        Ok(Some((state.inner.text().trim().to_owned(), state.revision)))
+        self.revision = self.revision.saturating_add(1);
+        Ok(Some((self.inner.text().trim().to_owned(), self.revision)))
     }
 
-    pub(crate) fn finish(&mut self, mut state: Stream) -> Result<Value, String> {
-        let tail = state.resampler.flush();
-        state.inner.feed(&tail).map_err(failed)?;
-        state.inner.finish().map_err(failed)?;
-        let text = state.inner.text().to_owned();
-        let end = state.received as f64 / f64::from(LIVE_RATE);
+    /// Decodes the rest of the audio and returns the final transcript.
+    pub(crate) fn finish(mut self) -> Result<Value, String> {
+        let tail = self.resampler.flush();
+        self.inner.feed(&tail).map_err(failed)?;
+        self.inner.finish().map_err(failed)?;
+        let text = self.inner.text().to_owned();
+        let end = seconds(self.received, LIVE_RATE);
         Ok(crate::transcript::render_timed(&[(0.0, end, text)]))
     }
 }
 
-fn seconds(samples: usize) -> f64 {
-    samples as f64 / f64::from(RATE)
+/// Sample count as seconds; a live stream stays far below `u32::MAX` samples.
+fn seconds(samples: usize, rate: u32) -> f64 {
+    f64::from(u32::try_from(samples).unwrap_or(u32::MAX)) / f64::from(rate)
 }
 
 /// Windowed-sinc resampler for audio that arrives in pieces. It keeps the input it still needs, so piece
@@ -191,25 +203,10 @@ pub(crate) fn resample_to(pcm: Vec<f32>, rate: u32, target: u32) -> Vec<f32> {
     if rate == target {
         return pcm;
     }
-    let ratio = f64::from(target) / f64::from(rate);
-    let cutoff = ratio.min(1.0);
-    let width = 16.0 / cutoff;
-    (0..(pcm.len() as f64 * ratio) as usize)
-        .map(|i| {
-            let t = i as f64 / ratio;
-            let lo = (t - width).ceil().max(0.0) as usize;
-            let hi = ((t + width).floor() as usize + 1).min(pcm.len());
-            (lo..hi)
-                .map(|j| {
-                    let d = j as f64 - t;
-                    let x = std::f64::consts::PI * cutoff * d;
-                    let sinc = if x == 0.0 { 1.0 } else { x.sin() / x };
-                    let w = 0.5 + 0.5 * (std::f64::consts::PI * d / width).cos();
-                    f64::from(pcm[j]) * cutoff * sinc * w
-                })
-                .sum::<f64>() as f32
-        })
-        .collect()
+    let mut resampler = Resampler::new(rate, target);
+    let mut out = resampler.push(&pcm);
+    out.extend(resampler.flush());
+    out
 }
 
 #[cfg(test)]
@@ -222,6 +219,7 @@ mod tests {
             .map(|i| (i as f32 * 0.07).sin() * 0.5 + (i as f32 * 0.31).sin() * 0.2)
             .collect();
         let whole = resample_to(pcm.clone(), 24_000, 16_000);
+        assert_eq!(whole.len(), 16_000);
         let mut resampler = Resampler::new(24_000, 16_000);
         let mut pieces = Vec::new();
         for frame in pcm.chunks(480) {

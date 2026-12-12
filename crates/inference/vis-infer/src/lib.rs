@@ -121,7 +121,7 @@ pub fn split(samples: &[f32], max_chunk_s: f32) -> Result<Vec<std::ops::Range<us
     if max_chunk_s.is_nan() || max_chunk_s < 2.0 {
         return Err(Error::Option("chunk length"));
     }
-    let mut starts = vec![0; samples.len() / 16_000 + 4];
+    let mut starts = vec![0; (samples.len() / 16_000).saturating_add(4)];
     let cap = c_int::try_from(starts.len()).map_err(|_| Error::Audio("too long"))?;
     // SAFETY: samples holds n finite floats; starts has cap slots.
     let count = unsafe { tstt_split(samples.as_ptr(), n, max_chunk_s, starts.as_mut_ptr(), cap) };
@@ -134,10 +134,11 @@ pub fn split(samples: &[f32], max_chunk_s: f32) -> Result<Vec<std::ops::Range<us
         .into_iter()
         .map(|s| usize::try_from(s).unwrap_or(0))
         .collect();
+    let ends = starts.iter().skip(1).copied().chain([samples.len()]);
     Ok(starts
         .iter()
-        .enumerate()
-        .map(|(i, &start)| start..starts.get(i + 1).copied().unwrap_or(samples.len()))
+        .zip(ends)
+        .map(|(&start, end)| start..end)
         .collect())
 }
 
@@ -185,11 +186,11 @@ fn text(call: impl Fn(*mut c_char, usize) -> c_int) -> Result<String, Error> {
         let mut buf = vec![0u8; cap];
         let n = call(buf.as_mut_ptr().cast(), cap);
         let n = usize::try_from(n).map_err(|_| Error::Decode)?;
-        if n + 1 < cap {
+        if n.saturating_add(1) < cap {
             buf.truncate(n);
             return Ok(String::from_utf8_lossy(&buf).into_owned());
         }
-        cap *= 4;
+        cap = cap.saturating_mul(4);
         if cap > 64 << 20 {
             return Err(Error::Decode);
         }
@@ -255,8 +256,10 @@ impl Model {
     #[must_use]
     pub fn info(&self) -> String {
         self.with(|m| {
+            // SAFETY: m is a loaded model.
+            let raw = unsafe { tstt_info(m) };
             // SAFETY: tstt_info returns a NUL-terminated string owned by the model.
-            let info = unsafe { CStr::from_ptr(tstt_info(m)) };
+            let info = unsafe { CStr::from_ptr(raw) };
             info.to_string_lossy().into_owned()
         })
     }
@@ -265,11 +268,13 @@ impl Model {
     pub fn transcribe(&self, samples: &[f32], max_chunk_s: Option<f32>) -> Result<String, Error> {
         let n = check(samples)?;
         self.with(|m| {
-            text(|out, cap| match max_chunk_s {
-                // SAFETY: samples holds n finite floats; out has cap bytes.
-                Some(s) => unsafe { tstt_transcribe_chunked(m, samples.as_ptr(), n, s, out, cap) },
-                // SAFETY: as above.
-                None => unsafe { tstt_transcribe(m, samples.as_ptr(), n, out, cap) },
+            text(|out, cap| {
+                max_chunk_s.map_or_else(
+                    // SAFETY: samples holds n finite floats; out has cap bytes.
+                    || unsafe { tstt_transcribe(m, samples.as_ptr(), n, out, cap) },
+                    // SAFETY: as above.
+                    |s| unsafe { tstt_transcribe_chunked(m, samples.as_ptr(), n, s, out, cap) },
+                )
             })
         })
     }
