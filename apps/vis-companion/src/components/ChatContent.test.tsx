@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -380,35 +380,29 @@ describe('turn header identity', () => {
 
 describe('request speaker labels', () => {
 
-  // User request 2026-12-10: a Council message has one header line, "Message from <sender>",
-  // and no four-line clamp. User request 2026-12-12: a subagent must see its task without a
-  // click, so the message starts open and its chevron folds it.
-  it('shows the whole Council message and folds it from its header', () => {
+  // User request 2026-12-12: a Council message has no row of its own. The sender chip
+  // on the reply opens the whole message, with no clamp.
+  it('opens the whole Council message from the sender chip', () => {
     const request = 'Actual request\nLine two\nLine three\nLine four\nLast line';
     const view = render(
-      <UserMessage requestKind="council" council={{ entry_id: 1, thread_id: 6, content: request, author_session_id: 'abcdef1234', author_title: 'Analiza padających workerów sesji' }}>
-        {request}
-      </UserMessage>,
+      <AssistantMessage
+        turn={{ turn_id: 't', request_kind: 'council', council: { entry_id: 1, thread_id: 6, content: request, author_session_id: 'abcdef1234', author_title: 'Analiza padających workerów sesji' } }}
+      />,
     );
-    const toggle = view.getByRole('button', { name: /^Message from Analiza padających…/ });
-    expect(view.getByTitle('Analiza padających workerów sesji')).toHaveTextContent('Analiza padających…');
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(view.queryByText(/Council|Thread #/)).toBeNull();
-    const body = document.getElementById(toggle.getAttribute('aria-controls')!)!;
-    expect([...body.querySelectorAll('p')].map((line) => line.textContent)).toEqual(request.split('\n'));
+    fireEvent.click(view.getByRole('button', { name: /Analiza padających…/ }));
+    const panel = view.getByRole('dialog');
+    expect(within(panel).queryByText(/Thread #/)).toBeNull();
+    expect([...panel.querySelectorAll('[data-council-body] p')].map((line) => line.textContent)).toEqual(request.split('\n'));
     expect(view.queryByRole('button', { name: 'Show full message' })).toBeNull();
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    expect(view.queryByText('Last line')).toBeNull();
   });
 
   it('names the sender by its short session id without a title', () => {
     const view = render(
-      <UserMessage requestKind="council" council={{ entry_id: 1, thread_id: 6, content: 'Hi', author_session_id: '51872f3f-aaaa' }}>
-        Hi
-      </UserMessage>,
+      <AssistantMessage
+        turn={{ turn_id: 't', request_kind: 'council', council: { entry_id: 1, thread_id: 6, content: 'Hi', author_session_id: '51872f3f-aaaa' } }}
+      />,
     );
-    expect(view.getByRole('button', { name: /^Message from 51872f3f/ })).toBeInTheDocument();
+    expect(view.getByRole('button', { name: /51872f3f/ })).toBeInTheDocument();
   });
 
   it('says which Council message a reply answers', () => {
@@ -424,12 +418,14 @@ describe('request speaker labels', () => {
   // User report 2026-10-31, Council thread #8805: the request showed raw backticks and
   // ran a plain line after a list into the last list item.
   it('renders Council Markdown and keeps each authored line as its own block', () => {
+    const content = 'Context: run `npm test`.\nGoals:\n1. First goal\n2. Second goal\nDone: tests pass.';
     const view = render(
-      <UserMessage requestKind="council">
-        {'Context: run `npm test`.\nGoals:\n1. First goal\n2. Second goal\nDone: tests pass.'}
-      </UserMessage>,
+      <AssistantMessage
+        turn={{ turn_id: 't', request_kind: 'council', council: { entry_id: 1, thread_id: 6, content, author_session_id: 's', author_title: 'peer' } }}
+      />,
     );
-    const article = view.container.querySelector('article')!;
+    fireEvent.click(view.getByRole('button', { name: /peer/ }));
+    const article = view.getByRole('dialog').querySelector('[data-council-body]')!;
     expect(article.querySelector('code')).toHaveTextContent('npm test');
     expect([...article.querySelectorAll('li')].map((item) => item.textContent)).toEqual([
       'First goal',

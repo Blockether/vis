@@ -179,15 +179,19 @@ pub fn markdown_content(blocks: &[Value]) -> String {
 pub struct Disclosure {
     all: Option<bool>,
     states: BTreeMap<String, bool>,
+    /// The chip under the pointer: open until the pointer leaves its bubble.
+    peek: Option<String>,
 }
 
 impl Disclosure {
     pub fn open(&self, key: &str, default: bool) -> bool {
-        self.states
-            .get(key)
-            .copied()
-            .or(self.all)
-            .unwrap_or(default)
+        self.peek.as_deref() == Some(key)
+            || self
+                .states
+                .get(key)
+                .copied()
+                .or(self.all)
+                .unwrap_or(default)
     }
     pub fn set(&mut self, key: impl Into<String>, is_open: bool) {
         self.states.insert(key.into(), is_open);
@@ -196,6 +200,11 @@ impl Disclosure {
         self.all = Some(is_open);
         self.states.clear();
     }
+}
+
+/// A chip key: a paste, or the sender of a Council message.
+fn is_chip(key: &str) -> bool {
+    key.ends_with(":council") || key.contains(":paste:")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -293,6 +302,8 @@ pub enum TranscriptMsg {
     OpenFind,
     FindQuery(String),
     Find(FindAction),
+    /// The pointer moved over the transcript.
+    Hover(Point),
     BeginSelection(Point),
     ExtendSelection(Point),
     SelectLine(Point),
@@ -486,6 +497,33 @@ impl TranscriptState {
         })
     }
 
+    /// The key of the chip the pointer holds open.
+    pub fn peeked(&self) -> Option<&str> {
+        self.folds.peek.as_deref()
+    }
+
+    /// The chip a pointer at this point keeps open: the chip under it, or the peeked chip
+    /// while the pointer stays in that chip's bubble.
+    fn peek_at(&self, point: Point) -> Option<String> {
+        let (index, _) = self.lines.bubble_at(point.row)?;
+        let chip = visible(self)
+            .find(|(doc, _)| *doc == point.row)
+            .and_then(|(_, row)| {
+                row.hits.iter().find_map(|(col, w, target)| match target {
+                    Target::Toggle(key) if (*col..col + w).contains(&point.col) && is_chip(key) => {
+                        Some(key.clone())
+                    }
+                    _ => None,
+                })
+            });
+        let id = &self.messages.get(index)?.id;
+        chip.or_else(|| {
+            self.folds.peek.clone().filter(|key| {
+                key.strip_prefix(id.as_str())
+                    .is_some_and(|rest| rest.starts_with(':'))
+            })
+        })
+    }
     pub fn document_point(&self, area: Rect, pos: Position) -> Point {
         Point {
             row: self.scroll.displayed(self.bottom()) + usize::from(pos.y.saturating_sub(area.y)),
@@ -1196,10 +1234,19 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
                 effects.extend(state.read_activity(id, 0, None, Some(query.into())));
             }
         }
+        TranscriptMsg::Hover(point) => {
+            let peek = state.peek_at(point);
+            if peek != state.folds.peek {
+                state.folds.peek = peek;
+                state.layout(None, true);
+            }
+        }
         TranscriptMsg::Activate(target) => match target {
             Target::Toggle(key) => {
                 state.scroll.park(bottom);
-                let value = !state.folds.open(&key, false);
+                // A press on a peeked chip keeps it open.
+                let value = state.folds.peek.take().as_ref() == Some(&key)
+                    || !state.folds.open(&key, false);
                 state.folds.set(key, value);
                 state.layout(None, true);
             }

@@ -1135,6 +1135,7 @@ export function SessionScreen({
   sid,
   onBack,
   onOpenSession,
+  onOpenCouncil,
   onParent,
   onReturn,
   onManageProviders,
@@ -1151,9 +1152,11 @@ export function SessionScreen({
   searchTarget?: TranscriptSearchTarget;
   onBack: () => void;
   onOpenSession: (sid: string, fresh?: boolean) => void;
+  /** Opens the sender of a Council message; that session leads back here. Defaults to onOpenSession. */
+  onOpenCouncil?: (sid: string) => void;
   /** Says the parent of this session, or null: the shell's way back from a subagent session goes there. */
   onParent?: (sid: string, parentId: string | null) => void;
-  /** Back to the session that opened this one, e.g. from a Council reply; absent when none did. */
+  /** Back to the session whose Council reply opened this one; absent otherwise. */
   onReturn?: () => void;
   /** Open this gateway's settings, where provider accounts and OAuth live; an id focuses one provider. */
   onManageProviders?: (providerId?: string) => void;
@@ -5816,8 +5819,6 @@ export function SessionScreen({
           <UserMessage
             position={runningTurn.position}
             createdAt={runningTurn.createdAt ?? runningTurn.startedAt}
-            requestKind={runningTurn.requestKind}
-            council={runningTurn.council}
             attachments={liveAttachments}
             client={client}
             sid={sid}
@@ -5891,8 +5892,6 @@ export function SessionScreen({
           <UserMessage
             position={settlingTurn.position}
             createdAt={settlingTurn.createdAt ?? settlingTurn.startedAt}
-            requestKind={settlingTurn.requestKind}
-            council={settlingTurn.council}
             attachments={attachments}
             client={client}
             sid={sid}
@@ -7327,7 +7326,7 @@ export function SessionScreen({
   return (
     <ActivityHistoryContext.Provider value={activityHistorySource}>
       <OpenPathContext.Provider value={openPath}>
-        <OpenSessionContext.Provider value={onOpenSession}>
+        <OpenSessionContext.Provider value={onOpenCouncil ?? onOpenSession}>
         <ArtifactLinkContext.Provider value={artifactLinks}>
           <ProviderSettingsContext.Provider value={onManageProviders}>
             {screen}

@@ -66,8 +66,6 @@ export function StoredTurnRow({
           <UserMessage
             position={turn.position}
             createdAt={turn.created_at}
-            requestKind={turn.request_kind}
-            council={turn.council}
             attachments={turn.attachments}
             client={answer.client}
             sid={answer.sid}

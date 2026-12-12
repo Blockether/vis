@@ -27,6 +27,7 @@ import {
   saveConnections,
   switchConnectionUrl,
 } from './storage';
+import { nextOpenTarget } from './open-session';
 import type { GatewayConn } from './types';
 
 const makeLocalStorage = () => {
@@ -91,5 +92,24 @@ describe('the transcript a cold start may reopen', () => {
     expect(await loadOpenSession()).toBeNull();
     native.store.set('vis.openSession', 'not json');
     expect(await loadOpenSession()).toBeNull();
+  });
+});
+
+const conn = { url: 'https://gw.example' } as GatewayConn;
+
+// User decision 2026-12-12: only a Council reply leaves a way back in the header.
+describe('nextOpenTarget', () => {
+  it('leads back only from a Council reply', () => {
+    const council = nextOpenTarget({ conn, sid: 'here' }, { conn, sid: 'there', from: 'here', council: true });
+    expect(council.returnTo).toBe('here');
+    const child = nextOpenTarget({ conn, sid: 'here' }, { conn, sid: 'there', from: 'here' });
+    expect(child.from).toBe('here');
+    expect(child.returnTo).toBeUndefined();
+  });
+
+  it('keeps the way back through the hash echo and drops it on the way back', () => {
+    const council = nextOpenTarget({ conn, sid: 'here' }, { conn, sid: 'there', from: 'here', council: true });
+    expect(nextOpenTarget(council, { conn, sid: 'there' }).returnTo).toBe('here');
+    expect(nextOpenTarget(council, { conn, sid: 'here' }).returnTo).toBeUndefined();
   });
 });

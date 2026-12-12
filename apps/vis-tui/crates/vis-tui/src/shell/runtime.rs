@@ -1062,6 +1062,15 @@ impl Runtime {
                     TranscriptMsg::BeginSelection(point)
                 }
             }
+            MouseEventKind::Moved if area.contains(pos) => {
+                // Paint only when the pointer opens or closes a chip.
+                let before = state.peeked().map(str::to_owned);
+                transcript::update(state, TranscriptMsg::Hover(point));
+                return Input {
+                    repaint: state.peeked() != before.as_deref(),
+                    ..Input::default()
+                };
+            }
             MouseEventKind::Drag(MouseButton::Left) if self.selection_line => {
                 return Input::default();
             }

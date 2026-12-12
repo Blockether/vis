@@ -556,6 +556,70 @@ fn council_message_shows_as_a_sender_chip_on_the_reply() {
     );
 }
 
+// User request 2026-12-12: a hover on any chip shows its panel; a press pins it.
+#[test]
+fn hovered_chip_peeks_until_the_pointer_leaves_its_bubble() {
+    let area = Rect::new(0, 0, 60, 30);
+    let mut reply = Bubble::assistant("task", "On it.");
+    reply.request_kind = "council".to_owned();
+    reply.council = json!({"content": "Fix the parser.", "entry_id": 7,
+        "author_title": "anti", "author_session_id": "anti-session"});
+    let mut state = TranscriptState::default();
+    update(
+        &mut state,
+        TranscriptMsg::Resize {
+            columns: 60,
+            rows: 30,
+            answer_band: false,
+        },
+    );
+    update(
+        &mut state,
+        TranscriptMsg::Replace {
+            bubbles: vec![reply, Bubble::assistant("next", "Later answer.")],
+            has_older: false,
+        },
+    );
+    update(&mut state, TranscriptMsg::ScrollTo(0));
+    let at = |state: &TranscriptState, target: &Target| {
+        body_hits(area, state)
+            .into_iter()
+            .find(|hit| &hit.target == target)
+            .map(|hit| state.document_point(area, Position::new(hit.bounds.x, hit.bounds.y)))
+    };
+    let open = Target::OpenCouncil("anti-session".into());
+    let chip = at(&state, &Target::Toggle("task:council".into())).unwrap();
+    assert!(at(&state, &open).is_none());
+
+    update(&mut state, TranscriptMsg::Hover(chip));
+    let button = at(&state, &open).expect("hover opens the chip");
+    update(&mut state, TranscriptMsg::Hover(button));
+    assert!(
+        at(&state, &open).is_some(),
+        "the panel stays under the pointer"
+    );
+    let next = state.lines.start(1).unwrap();
+    update(
+        &mut state,
+        TranscriptMsg::Hover(Point { row: next, col: 0 }),
+    );
+    assert!(
+        at(&state, &open).is_none(),
+        "leaving the bubble closes the peek"
+    );
+
+    update(&mut state, TranscriptMsg::Hover(chip));
+    update(
+        &mut state,
+        TranscriptMsg::Activate(Target::Toggle("task:council".into())),
+    );
+    update(
+        &mut state,
+        TranscriptMsg::Hover(Point { row: next, col: 0 }),
+    );
+    assert!(at(&state, &open).is_some(), "a press pins the peek");
+}
+
 fn session(id: &str) -> SessionState {
     SessionState::new(Session {
         id: id.into(),

@@ -11,6 +11,7 @@ import {
   useState,
 } from 'react';
 import type { GatewayConn, SettingsTarget } from './lib/types';
+import { nextOpenTarget, type OpenTarget } from './lib/open-session';
 import { OpenMachineSettings, OpenScopedSettings } from './lib/open-settings';
 import { type Compat, compatFromHealth, shouldRereadCompat } from './lib/compat';
 import {
@@ -415,15 +416,7 @@ export function App({ launch = null }: AppProps = {}) {
     setQuery('');
   }, []);
   const [searchLanding, setSearchLanding] = useState<{ pane: string; hit: TranscriptSearchTarget }>();
-  const [openTarget, setOpenTarget] = useState<{
-    conn: GatewayConn;
-    sid: string;
-    fresh?: boolean;
-    /** The nonce of a Talk link: a new value requests hands-free voice once. */
-    talk?: string;
-    /** The session that opened this one. On a phone it waits under it until the parent is known. */
-    from?: string;
-  } | null>(null);
+  const [openTarget, setOpenTarget] = useState<OpenTarget | null>(null);
   // A Talk link waits here until the launch route is applied.
   const [talkIntent, setTalkIntent] = useState<TalkLink | null>(null);
   const [settingsDestination, setSettingsDestination] = useState<{
@@ -598,13 +591,9 @@ export function App({ launch = null }: AppProps = {}) {
   // them back, so they are persisted underneath the navigation, not in front of
   // it.
   const openGatewaySession = useCallback(
-    (conn: GatewayConn, sid: string, fresh = false, talk?: string, from?: string) => {
+    (conn: GatewayConn, sid: string, fresh = false, talk?: string, from?: string, council = false) => {
       setActive(conn);
-      // The hash echo of this step opens the same session again: it keeps the session that opened it.
-      setOpenTarget((current) => {
-        const opener = from ?? (current?.sid === sid && current.conn.url === conn.url ? current.from : undefined);
-        return { conn, sid, fresh, ...(talk ? { talk } : {}), ...(opener ? { from: opener } : {}) };
-      });
+      setOpenTarget((current) => nextOpenTarget(current, { conn, sid, fresh, talk, from, council }));
       void rememberOpenSession(conn.url, sid).catch(() => undefined);
     },
     [],
@@ -1654,10 +1643,13 @@ export function App({ launch = null }: AppProps = {}) {
                           onOpenSession={(sid, fresh) =>
                             void openGatewaySession(entry.target!.conn, sid, fresh, undefined, entry.target!.sid)
                           }
+                          onOpenCouncil={(sid) =>
+                            void openGatewaySession(entry.target!.conn, sid, false, undefined, entry.target!.sid, true)
+                          }
                           onParent={reportParent}
                           onReturn={
-                            entry.isTop && entry.target?.from
-                              ? () => openGatewaySession(entry.target!.conn, entry.target!.from!)
+                            entry.isTop && entry.target?.returnTo
+                              ? () => openGatewaySession(entry.target!.conn, entry.target!.returnTo!)
                               : undefined
                           }
                           onManageProviders={openProviderSettings}

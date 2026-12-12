@@ -10,7 +10,6 @@ import {
   useDeferredValue,
   useEffect,
   useLayoutEffect,
-  useId,
   useMemo,
   useRef,
   useState,
@@ -128,7 +127,6 @@ import type {
   TranscriptIteration,
   TranscriptTurn,
   TranscriptionSegment,
-  RequestKind,
   CouncilRequest,
 } from '../lib/types';
 import type { GatewayClient } from '../lib/gateway';
@@ -5897,17 +5895,6 @@ function CouncilChip({ council }: { council?: CouncilRequest }) {
   );
 }
 
-/** The sender of a Council message: its short session title, in italics, with the full title on hover. */
-function CouncilSender({ council }: { council?: CouncilRequest }) {
-  const sender = councilSender(council);
-  if (!sender) return null;
-  return (
-    <span className="truncate font-normal italic text-link" title={sender.full}>
-      {sender.short}
-    </span>
-  );
-}
-
 function UserRequestText({ text, openPath }: { text: string; openPath: OpenPath | null }) {
   // Keep authored breaks and literal spacing. Native justification keeps ordinary lines
   // aligned without collapsing their spaces.
@@ -6426,36 +6413,10 @@ function UserMediaAttachments({
   );
 }
 
-function UserMessageHeading({
-  isCouncil, council, councilOpen, councilDetailsId, onToggleCouncil, position, createdAt,
-}: {
-  isCouncil: boolean;
-  council?: CouncilRequest;
-  councilOpen: boolean;
-  councilDetailsId: string;
-  onToggleCouncil: () => void;
-  position?: number;
-  createdAt?: number;
-}) {
+function UserMessageHeading({ position, createdAt }: { position?: number; createdAt?: number }) {
   return (
     <div className="mb-2 flex min-h-11 flex-wrap items-center justify-between gap-2 font-mono text-meta font-bold text-you-role mouse:min-h-7">
-      {isCouncil ? (
-        <button
-          type="button"
-          className="flex min-w-0 cursor-pointer items-center gap-[1ch] text-left"
-          data-search-toggle
-          aria-expanded={councilOpen}
-          aria-controls={councilDetailsId}
-          onClick={onToggleCouncil}
-        >
-          <span>Message</span>{' '}
-          {councilSender(council) && <><span className="font-normal">from</span>{' '}</>}
-          <CouncilSender council={council} />
-          <ChevronIcon open={councilOpen} className="size-3 shrink-0" />
-        </button>
-      ) : (
-        <span>You</span>
-      )}
+      <span>You</span>
       <TurnStamp position={position} createdAt={createdAt} />
     </div>
   );
@@ -6477,8 +6438,6 @@ function UserCouncilMessageBody({ council, content }: { council?: CouncilRequest
 type UserMessageProps = {
   children: string;
   attachments?: TranscriptAttachment[];
-  requestKind?: RequestKind;
-  council?: CouncilRequest;
   position?: number;
   createdAt?: number;
   /** With `sid` and `turnId`: reads the bytes that a transcript row left in the store. */
@@ -6487,8 +6446,6 @@ type UserMessageProps = {
   turnId?: string;
 };
 
-const NO_COUNCIL_TOGGLE = () => {};
-
 /**
  * Most requests are words alone. They mount no council state and no store of attachment
  * bytes: on 2 000 turns those hooks were a tenth of the fibers and state of a turn.
@@ -6496,21 +6453,14 @@ const NO_COUNCIL_TOGGLE = () => {};
 export const UserMessage = memo(function UserMessage(props: UserMessageProps) {
   'use no memo'; // UserMessage is already memoized by its props.
 
-  const { children, attachments, requestKind = 'user', position, createdAt, sid, turnId } = props;
+  const { children, attachments, position, createdAt, sid, turnId } = props;
   const hasUserAttachments = attachments?.some((a) => (a.source ?? 'user') === 'user') ?? false;
-  if (requestKind === 'council' || hasUserAttachments) return <RichUserMessage {...props} />;
+  if (hasUserAttachments) return <RichUserMessage {...props} />;
   const parts = parseUserMessage(children);
   if (parts.some((part) => part.type !== 'text')) return <RichUserMessage {...props} />;
   return (
     <article className="w-full pt-[1lh]" data-transcript-message data-search-side="request">
-      <UserMessageHeading
-        isCouncil={false}
-        councilOpen={false}
-        councilDetailsId=""
-        onToggleCouncil={NO_COUNCIL_TOGGLE}
-        position={position}
-        createdAt={createdAt}
-      />
+      <UserMessageHeading position={position} createdAt={createdAt} />
       <div
         className={`block whitespace-pre-wrap break-words text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
         data-search-text
@@ -6524,8 +6474,6 @@ export const UserMessage = memo(function UserMessage(props: UserMessageProps) {
 function RichUserMessage({
   children,
   attachments,
-  requestKind = 'user',
-  council,
   position,
   createdAt,
   client,
@@ -6534,10 +6482,6 @@ function RichUserMessage({
 }: UserMessageProps) {
   'use no memo'; // UserMessage is already memoized by its props.
 
-  const isCouncil = requestKind === 'council';
-  const councilContent = isCouncil ? councilRequestContent(council) : undefined;
-  const [councilOpen, setCouncilOpen] = useChunkDisclosure('council', true);
-  const councilDetailsId = useId();
   const parts = parseUserMessage(children);
   const words = parts.some((part) => part.type !== 'text' || part.text.trim() !== '');
   // Persisted user images re-render from DB-owned base64 (survives a restart even
@@ -6560,32 +6504,9 @@ function RichUserMessage({
   // paths and URLs that the renderer cannot scope separately, so `break-words` remains
   // the last-resort overflow guard while hyphenation keeps the rag even.
   return (
-    <article
-      className={isCouncil ? '-mx-3 mt-[1lh] w-[calc(100%+1.5rem)] bg-surface px-3 py-1' : 'w-full pt-[1lh]'}
-      data-transcript-message
-      data-search-side="request"
-    >
-      <UserMessageHeading
-        isCouncil={isCouncil}
-        council={council}
-        councilOpen={councilOpen}
-        councilDetailsId={councilDetailsId}
-        onToggleCouncil={() => setCouncilOpen((open) => !open)}
-        position={position}
-        createdAt={createdAt}
-      />
-      {isCouncil ? (
-        <CollapsibleContent id={councilDetailsId} open={councilOpen}>
-          {() => (
-            <div
-              className={`block whitespace-pre-wrap break-words pb-2.5 text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
-              data-search-text
-            >
-              <UserCouncilMessageBody council={council} content={councilContent ?? children} />
-            </div>
-          )}
-        </CollapsibleContent>
-      ) : hasBody ? (
+    <article className="w-full pt-[1lh]" data-transcript-message data-search-side="request">
+      <UserMessageHeading position={position} createdAt={createdAt} />
+      {hasBody ? (
         <div
           className={`block whitespace-pre-wrap break-words text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
         data-search-text
