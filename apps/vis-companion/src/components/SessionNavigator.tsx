@@ -636,7 +636,6 @@ export function sessionStatusTone(status: string): string {
   switch (status.trim().split(/\s+/, 1)[0]?.toUpperCase()) {
     // One hue per state: a row says its status with a dot alone, so no two may look alike.
     case 'HITL': return 'text-status-input';
-    case 'WAITING': return 'text-warn';
     case 'LIVE': return 'text-ok';
     case 'STOPPED': return 'text-err';
     case 'NEW': return 'text-status-new';

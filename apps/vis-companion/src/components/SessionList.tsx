@@ -790,31 +790,28 @@ export const SessionRow = memo(function SessionRow({
               title, the further right its `NEW` — and a long title pushed them off
               the line entirely. They have their own column now. */}
                 <span className="col-start-1 row-start-1 flex min-w-0 items-center gap-1.5">
-                  {/* THE STATUS is a dot before the title, in a slot every row keeps, so titles
-                      start at one x and the right edge carries only star and age. The word stays
-                      for screen readers and the tooltip; IDLE, the quiet default, leaves it empty. */}
+                  {/* THE STATUS is a dot before the title, so titles start at one x and the right
+                      edge carries only star and age. The word stays for screen readers and the
+                      tooltip. IDLE and ARCHIVED share grey ink, so IDLE's dot is hollow. */}
                   <span
                     data-session-status
                     title={
-                      status === 'IDLE'
-                        ? undefined
-                        : status === 'DIRTY'
+                      status === 'DIRTY'
                         ? "Unsent message waiting in this session's composer"
                         : inputDescription ?? status
                     }
                     className={`grid size-1.5 shrink-0 place-items-center ${sessionStatusTone(status)}`}
                   >
+                    <span
+                      data-session-status-dot
+                      aria-hidden="true"
+                      className={`size-1.5 ${status === 'IDLE' ? 'border border-current' : 'bg-current'} ${live || status.startsWith('HITL') ? 'animate-pulse motion-reduce:animate-none' : ''}`}
+                    />
+                    {/* IDLE is the quiet default: the dot shows it, and a screen reader hears nothing. */}
                     {status !== 'IDLE' && (
-                      <>
-                        <span
-                          data-session-status-dot
-                          aria-hidden="true"
-                          className={`size-1.5 ${status === 'ARCHIVED' || status === 'WAITING' ? 'border border-current' : 'bg-current'} ${live || status.startsWith('HITL') ? 'animate-pulse motion-reduce:animate-none' : ''}`}
-                        />
-                        <span className="sr-only" aria-hidden={inputDescription ? true : undefined}>{status}</span>
-                        {inputDescription && <span className="sr-only">{inputDescription}</span>}
-                      </>
+                      <span className="sr-only" aria-hidden={inputDescription ? true : undefined}>{status}</span>
                     )}
+                    {inputDescription && <span className="sr-only">{inputDescription}</span>}
                   </span>
                   {/* THE LEAF is the one line a human wrote. It keeps the same
                 JetBrains Mono face as the whole app. Its 12px medium type completes
@@ -1311,7 +1308,6 @@ function statusLabel(session: Session, stopped: boolean, hasUnsent: boolean, unr
   // session. It stands where IDLE and DIRTY stand, because it is the same fact about
   // the row: what this conversation is holding for you.
   if (unread > 0) return unread > 1 ? `NEW ×${unread}` : 'NEW';
-  if (session.status === 'suspended') return 'WAITING';
   // Unsent words outrank IDLE and nothing else. What the session is doing is
   // news about the session; this is news about you, and it waits its turn.
   if (hasUnsent) return 'DIRTY';

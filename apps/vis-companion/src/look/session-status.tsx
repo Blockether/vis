@@ -16,7 +16,6 @@ const ROWS: { title: string; minutes: number; session: Partial<Session>; draft?:
   { title: 'New answer', minutes: 0, session: { is_unread: true, unread_answers: 1 } },
   { title: 'Live turn', minutes: 60, session: { live: true, status: 'running', current_turn_id: 't-1' } },
   { title: 'Needs input', minutes: 60, session: { live: true, status: 'running', current_turn_id: 't-1', is_awaiting_input: true } },
-  { title: 'Waiting', minutes: 60, session: { status: 'suspended' } },
   { title: 'Stopped', minutes: 60, session: { was_interrupted: true, is_unread: true, unread_answers: 1 } },
   { title: '', minutes: 29, session: {}, draft: 'Unsent draft in the composer' },
   { title: 'Archived', minutes: 120, session: { archived_at: 1717 } },

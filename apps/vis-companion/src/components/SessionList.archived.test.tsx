@@ -190,8 +190,10 @@ describe('the status dot of a session row', () => {
     // Only the ink differs; the size and place of the slot do not.
     const layout = (element: HTMLElement) => element.className.split(' ').filter((name) => !name.startsWith('text-')).join(' ');
     expect(layout(quiet)).toBe(layout(fresh));
-    expect(quiet.querySelector('[data-session-status-dot]')).toBeNull();
-    expect(fresh.querySelector('[data-session-status-dot]')).not.toBeNull();
+    // IDLE has a dot too, hollow; only a status that is news fills it.
+    expect(quiet.querySelector('[data-session-status-dot]')).toHaveClass('border');
+    expect(fresh.querySelector('[data-session-status-dot]')).toHaveClass('bg-current');
+    expect(quiet.textContent).toBe('');
     // The slot sits before the title, so no label width can move what follows.
     expect(fresh.nextElementSibling?.textContent).toBe(STORY_SESSION_ROW.title);
   });
@@ -207,7 +209,7 @@ describe('the status dot of a session row', () => {
       cell({ is_unread: true, unread_answers: 1 }),
       cell({ live: true, status: 'running', current_turn_id: 't-1' }),
       cell({ live: true, status: 'running', current_turn_id: 't-1', is_awaiting_input: true }),
-      cell({ status: 'suspended' }),
+      cell({}),
       cell({ was_interrupted: true, is_unread: true, unread_answers: 1 }),
       cell({ archived_at: 1717 }),
     ].map((element) => element.className.split(' ').find((name) => name.startsWith('text-')));
