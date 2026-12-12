@@ -1,5 +1,5 @@
 import { keepKeyboard } from '../lib/keyboard';
-import { ImageIcon, PasteIcon } from './icons';
+import { CloseIcon, ImageIcon, PasteIcon } from './icons';
 
 /** One composer marker that stands for staged content: a picture or a long paste. */
 export type ComposerMark = {
@@ -31,7 +31,8 @@ export function MarkChip({
   const Icon = mark.kind === 'image' ? ImageIcon : PasteIcon;
   const label = mark.kind === 'image' ? mark.token.slice(1, -1).replace(/^IMAGE/, 'Image') : `Pasted #${mark.id}`;
   return (
-    // One line of the box, border and all, so a line with a chip is no taller than one without.
+    // One line of the box, border and all, so a line with a chip is no taller than one
+    // without. Both glyphs are 10px in the 14px inside: 2px of room above, below and at the ends.
     <span className="box-border inline-flex h-4 items-center whitespace-nowrap border border-field-edge bg-code align-top font-mono text-meta font-semibold leading-[14px] text-accent-ink">
       <button
         type="button"
@@ -39,9 +40,9 @@ export function MarkChip({
         title={mark.kind === 'image' ? 'Open and edit this picture' : 'Edit this paste'}
         onMouseDown={keepKeyboard}
         onClick={mark.kind === 'image' ? onView : () => commands.openPaste(mark.id)}
-        className="inline-flex cursor-pointer items-center pl-1 hover:text-dialog-foreground"
+        className="inline-flex h-full cursor-pointer items-center gap-1 pl-0.5 hover:text-dialog-foreground"
       >
-        <Icon className="mr-1 size-3 text-dialog-hint" />
+        <Icon className="size-2.5 text-dialog-hint" />
         {label}
       </button>
       <button
@@ -50,9 +51,9 @@ export function MarkChip({
         title="Remove"
         onMouseDown={keepKeyboard}
         onClick={() => (mark.kind === 'image' ? commands.removeAttachment(mark.id) : commands.removePaste(mark.id))}
-        className="cursor-pointer px-1 text-dialog-hint hover:text-err"
+        className="inline-flex h-full cursor-pointer items-center pl-1 pr-0.5 text-dialog-hint hover:text-err"
       >
-        ×
+        <CloseIcon className="size-2.5" />
       </button>
     </span>
   );
