@@ -380,9 +380,10 @@ describe('turn header identity', () => {
 
 describe('request speaker labels', () => {
 
-  // User request 2026-12-10: a Council message is one header line, "Message from <sender>",
-  // closed by default. Its chevron opens the whole message; there is no four-line clamp.
-  it('opens the whole Council message from its header', () => {
+  // User request 2026-12-10: a Council message has one header line, "Message from <sender>",
+  // and no four-line clamp. User request 2026-12-12: a subagent must see its task without a
+  // click, so the message starts open and its chevron folds it.
+  it('shows the whole Council message and folds it from its header', () => {
     const request = 'Actual request\nLine two\nLine three\nLine four\nLast line';
     const view = render(
       <UserMessage requestKind="council" council={{ entry_id: 1, thread_id: 6, content: request, author_session_id: 'abcdef1234', author_title: 'Analiza padających workerów sesji' }}>
@@ -391,14 +392,14 @@ describe('request speaker labels', () => {
     );
     const toggle = view.getByRole('button', { name: /^Message from Analiza padających…/ });
     expect(view.getByTitle('Analiza padających workerów sesji')).toHaveTextContent('Analiza padających…');
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    expect(view.queryByText('Last line')).toBeNull();
-    expect(view.queryByText(/Council|Thread #/)).toBeNull();
-    fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(view.queryByText(/Council|Thread #/)).toBeNull();
     const body = document.getElementById(toggle.getAttribute('aria-controls')!)!;
     expect([...body.querySelectorAll('p')].map((line) => line.textContent)).toEqual(request.split('\n'));
     expect(view.queryByRole('button', { name: 'Show full message' })).toBeNull();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(view.queryByText('Last line')).toBeNull();
   });
 
   it('names the sender by its short session id without a title', () => {
@@ -428,7 +429,6 @@ describe('request speaker labels', () => {
         {'Context: run `npm test`.\nGoals:\n1. First goal\n2. Second goal\nDone: tests pass.'}
       </UserMessage>,
     );
-    fireEvent.click(view.getByRole('button', { name: /^Message/ }));
     const article = view.container.querySelector('article')!;
     expect(article.querySelector('code')).toHaveTextContent('npm test');
     expect([...article.querySelectorAll('li')].map((item) => item.textContent)).toEqual([

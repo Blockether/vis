@@ -80,17 +80,15 @@ describe('Council transcript requests', () => {
     }
     const header = (await screen.findAllByRole('button', { name: /^Message from peer/ }))[0];
     const body = document.getElementById(header.getAttribute('aria-controls')!)!;
-    expect(header).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryByText('Council · Thread #14')).toBeNull();
-    fireEvent.click(header);
     expect(header).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.queryByText('Council · Thread #14')).toBeNull();
     expect(within(body).getByText('Please review the release notes.')).toBeVisible();
   });
 
   it('shows the content of each Council entry when the batch is opened', async () => {
     const turn = councilWake.turns.find(({ turn_id }) => turn_id === 't5')!;
     renderSessionScreen({ client: { transcript: async () => [{ ...turn, status: 'done' }] } });
-    fireEvent.click(await screen.findByRole('button', { name: /^Message from check/ }));
+    await screen.findByRole('button', { name: /^Message from check/ });
     expect(screen.getByText('All parser tests pass.')).toBeVisible();
   });
 

@@ -6465,7 +6465,7 @@ function RichUserMessage({
 
   const isCouncil = requestKind === 'council';
   const councilContent = isCouncil ? councilRequestContent(council) : undefined;
-  const [councilOpen, setCouncilOpen] = useChunkDisclosure('council');
+  const [councilOpen, setCouncilOpen] = useChunkDisclosure('council', true);
   const councilDetailsId = useId();
   const parts = parseUserMessage(children);
   const words = parts.some((part) => part.type !== 'text' || part.text.trim() !== '');
