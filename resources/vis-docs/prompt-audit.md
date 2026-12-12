@@ -33,7 +33,8 @@ The audit keeps its state in the project, next to the code:
 |---|---|
 | `.vis/prompt-audit/baseline.json` | The accepted parts of each variant: `at`, `digest`, `tokens`, `note`, `parts`. |
 | `.vis/prompt-audit/decisions.jsonl` | One decision per line, append-only. A `{"type":"resolve","id":...}` line closes a decision. |
-| `.vis/prompt-audit/auditor.json` | The session id of the auditor, once you opened it. |
+
+The ledger belongs to the project, so it holds no session id. The auditor of a session stays in the store, under the external id `prompt-audit:<sid>`; the session keeps its id in its own settings.
 
 A decision holds `id`, `at`, `by` (`human` or `agent`), `key`, `variant`, `digest`, `verdict` (`keep`, `rewrite`, `move`, `question`) and `note`. The `digest` is the text the decision is about. When that text changes, the decision is `stale` and the panel says so.
 
@@ -41,7 +42,7 @@ Accept the baseline after a prompt change that you reviewed. Later edits then sh
 
 ## Send the change requests
 
-`Send to agent` queues one turn in the session. The turn lists each open change request with its key, variant, verdict, note, source path, the stale flag and the current text of the part. The agent applies each one in its source and closes it with a note: `done in <sha>`, or `rejected: <why>`. With no open request the call answers 400.
+`Send to session` queues one turn in the session. The turn lists each open change request with its key, variant, verdict, note, source path, the stale flag and the current text of the part. The agent applies each one in its source and closes it with a note: `done in <sha>`, or `rejected: <why>`. With no open request the call answers 400.
 
 ## Talk to the auditor
 
@@ -62,7 +63,7 @@ All six calls go under `/v1/sessions/:sid/prompt-audit`.
 | `POST /v1/sessions/:sid/prompt-audit/auditor` | `{}` | `session_id` |
 | `POST /v1/sessions/:sid/prompt-audit/send` | `ids`, `note` | `turn_id` |
 
-A runtime or an extension bound to a session reads and writes the audit of its session, and writes the audit of the session it audits. Another session answers 403. The gateway sets `by` to `agent` for those calls and to `human` for yours.
+A runtime or an extension bound to a session reads and writes the audit of its session. The auditor of a session reads and writes that session's audit, and no other, even when two sessions share a root. Anything else answers 403. The gateway sets `by` to `agent` for those calls and to `human` for yours.
 
 An unknown verdict, variant, or key answers 400. The verdicts are `keep`, `rewrite`, `move` and `question`.
 

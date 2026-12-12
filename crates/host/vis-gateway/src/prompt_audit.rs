@@ -3,8 +3,10 @@
 //! ```text
 //! baseline.json    the audited parts of each variant
 //! decisions.jsonl  one decision per line, append-only
-//! auditor.json     the id of the auditor session
 //! ```
+//!
+//! The ledger belongs to the project, so no session id goes into it. The auditor
+//! of a session is found in the store: its external id is `prompt-audit:<sid>`.
 
 use serde_json::Value;
 use std::{
@@ -62,13 +64,6 @@ impl PromptAuditStore for AuditFiles {
             tokio::task::spawn_blocking(move || AuditLedger {
                 baseline: read(&dir.join("baseline.json")),
                 decisions: read(&dir.join("decisions.jsonl")),
-                auditor: read(&dir.join("auditor.json"))
-                    .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-                    .and_then(|row| {
-                        row.get("session_id")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned)
-                    }),
             })
             .await
             .map_err(|_| failed())
@@ -86,10 +81,6 @@ impl PromptAuditStore for AuditFiles {
                 match write {
                     AuditWrite::Decision(row) => append_line(&dir.join("decisions.jsonl"), &row),
                     AuditWrite::Baseline(doc) => put_json(&dir.join("baseline.json"), &doc),
-                    AuditWrite::Auditor(id) => put_json(
-                        &dir.join("auditor.json"),
-                        &serde_json::json!({"session_id":id}),
-                    ),
                 }
             })
             .await

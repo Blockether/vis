@@ -1031,8 +1031,6 @@ pub struct AuditLedger {
     pub baseline: Option<String>,
     /// The text of `decisions.jsonl`.
     pub decisions: Option<String>,
-    /// The id of the auditor session, when one was created.
-    pub auditor: Option<String>,
 }
 
 /// One write of the prompt audit ledger.
@@ -1042,8 +1040,6 @@ pub enum AuditWrite {
     Decision(Value),
     /// Replace `baseline.json`.
     Baseline(Value),
-    /// Remember the id of the auditor session.
-    Auditor(String),
 }
 
 /// The host reads and writes the ledger files. The core keeps no files.

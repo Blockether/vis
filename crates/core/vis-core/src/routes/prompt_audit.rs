@@ -37,10 +37,15 @@ pub(super) const ROUTES: super::Area = &[
     (Method::Post, "/v1/sessions/:sid/prompt-audit/send", send),
 ];
 
-/// The audit of one session: its facts, its ledger and the parts of every variant.
+/// The setting of an audited session that names its auditor.
+const AUDITOR: &str = "prompt_audit_auditor";
+
+/// The audit of one session: its facts, its ledger, its auditor and the parts of
+/// every variant.
 struct Audit {
     facts: SessionFacts,
     ledger: AuditLedger,
+    auditor: Option<String>,
     variants: Vec<Value>,
 }
 
@@ -88,7 +93,7 @@ impl Audit {
             "variants": self.variants,
             "decisions": decisions,
             "open": open,
-            "auditor": self.ledger.auditor.as_ref().map(|id| json!({"session_id":id})),
+            "auditor": self.auditor.as_ref().map(|id| json!({"session_id":id})),
         })
     }
 }
@@ -192,9 +197,9 @@ fn auditor<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
         let session = sessions::lookup(g, &id)
             .await?
             .ok_or_else(|| not_found("session", &id))?;
-        let ledger = g.services().audit.audit_read(session.clone()).await?;
-        caller(req, &session, &ledger)?;
-        if let Some(id) = &ledger.auditor
+        let stored = stored_auditor(g, &session.session.id).await?;
+        caller(req, &session, stored.as_deref())?;
+        if let Some(id) = &stored
             && g.services().store.session_get(id.clone()).await?.is_some()
         {
             return Ok(Response::json(200, &json!({"session_id": id})));
@@ -229,11 +234,8 @@ fn auditor<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
             g.services().sessions.warm_prompt(&created.facts);
             set_role(g, &created.facts, &session.session.id).await?;
         }
-        if ledger.auditor.as_deref() != Some(auditor.as_str()) {
-            g.services()
-                .audit
-                .audit_write(session.clone(), AuditWrite::Auditor(auditor.clone()))
-                .await?;
+        if stored.as_deref() != Some(auditor.as_str()) {
+            set_auditor(g, &session.session.id, &auditor).await?;
         }
         Ok(Response::json(200, &json!({"session_id": auditor})))
     })
@@ -308,12 +310,14 @@ async fn load(g: &Gateway, req: &Request, id: &str) -> Result<Audit, ApiError> {
         .await?
         .ok_or_else(|| not_found("session", id))?;
     let ledger = g.services().audit.audit_read(facts.clone()).await?;
-    caller(req, &facts, &ledger)?;
+    let auditor = stored_auditor(g, &facts.session.id).await?;
+    caller(req, &facts, auditor.as_deref())?;
     let base = baseline(&ledger);
     let variants = variants(g, &facts, &base).await?;
     Ok(Audit {
         facts,
         ledger,
+        auditor,
         variants,
     })
 }
@@ -398,11 +402,11 @@ async fn rendered(
 
 /// A runtime or an extension passes its bound session. It may read and write the audit
 /// of that session and of the session that it audits.
-fn caller(req: &Request, facts: &SessionFacts, ledger: &AuditLedger) -> Result<(), ApiError> {
+fn caller(req: &Request, facts: &SessionFacts, auditor: Option<&str>) -> Result<(), ApiError> {
     let Some(caller) = req.headers.get("x-vis-caller-session") else {
         return Ok(());
     };
-    if caller == facts.session.id || ledger.auditor.as_deref() == Some(caller) {
+    if caller == facts.session.id || auditor == Some(caller) {
         return Ok(());
     }
     let message = "Use the prompt audit of your own session, or of the session that you audit.";
@@ -445,6 +449,32 @@ fn role_text(id: &str) -> String {
          Answer short. Ask before you change prompt text. The person sends the open change \
          requests to the agent from the same panel."
     )
+}
+
+/// The auditor of a session, from the settings of that session.
+async fn stored_auditor(g: &Gateway, sid: &str) -> Result<Option<String>, ApiError> {
+    let settings = g
+        .services()
+        .store
+        .settings_read(SettingOwner::Session(sid.to_owned()))
+        .await?;
+    Ok(settings
+        .get(AUDITOR)
+        .and_then(Value::as_str)
+        .map(str::to_owned))
+}
+
+/// Name the auditor of a session in the settings of that session.
+async fn set_auditor(g: &Gateway, sid: &str, auditor: &str) -> Result<(), ApiError> {
+    let owner = SettingOwner::Session(sid.to_owned());
+    let expected = g.services().store.settings_read(owner.clone()).await?;
+    let mut changes = BTreeMap::new();
+    changes.insert(AUDITOR.to_owned(), Some(json!(auditor)));
+    g.services()
+        .store
+        .settings_write(owner, expected, changes)
+        .await?;
+    Ok(())
 }
 
 /// Put the role of the auditor in the session settings, so that it is part of the prompt.
@@ -520,15 +550,24 @@ mod tests {
         }
     }
 
+    /// The key of a settings owner in the fake store.
+    fn owner_key(owner: &SettingOwner) -> String {
+        match owner {
+            SettingOwner::Global => "global".into(),
+            SettingOwner::Project(id) => format!("project:{id}"),
+            SettingOwner::Group(id) => format!("group:{id}"),
+            SettingOwner::Session(id) => format!("session:{id}"),
+        }
+    }
+
     /// A gateway with an in-memory ledger, one canned prompt and a turn queue.
     #[derive(Default)]
     struct World {
         rules: RefCell<String>,
         baseline: RefCell<Option<String>>,
         decisions: RefCell<Option<String>>,
-        auditor: RefCell<Option<String>>,
         sessions: RefCell<Vec<SessionFacts>>,
-        settings: RefCell<Settings>,
+        settings: RefCell<BTreeMap<String, Settings>>,
         created: Cell<usize>,
         sent: RefCell<Vec<Value>>,
     }
@@ -573,10 +612,20 @@ mod tests {
             })
         }
 
+        /// The session that the store makes for an auditor: one id per create.
         fn auditor_facts(&self) -> SessionFacts {
-            let mut facts = facts("00000000-0000-4000-8000-0000000000aa");
+            let id = format!("00000000-0000-4000-8000-0000000000a{}", self.created.get());
+            let mut facts = facts(&id);
             facts.session.title = Some("Prompt audit".into());
             facts
+        }
+
+        fn settings_of(&self, owner: &SettingOwner) -> Settings {
+            self.settings
+                .borrow()
+                .get(&owner_key(owner))
+                .cloned()
+                .unwrap_or_default()
         }
     }
 
@@ -624,26 +673,28 @@ mod tests {
             })
         }
 
-        fn settings_read(&self, _owner: SettingOwner) -> StoreFuture<'_, Settings> {
-            let settings = self.settings.borrow().clone();
+        fn settings_read(&self, owner: SettingOwner) -> StoreFuture<'_, Settings> {
+            let settings = self.settings_of(&owner);
             Box::pin(async move { Ok(settings) })
         }
 
         fn settings_write(
             &self,
-            _owner: SettingOwner,
+            owner: SettingOwner,
             expected: Settings,
             changes: BTreeMap<String, Option<Value>>,
         ) -> StoreFuture<'_, Settings> {
-            assert_eq!(&expected, &self.settings.borrow().clone());
-            let mut settings = self.settings.borrow().clone();
+            let mut settings = self.settings_of(&owner);
+            assert_eq!(&expected, &settings);
             for (key, value) in changes {
                 match value {
                     Some(value) => settings.insert(key, value),
                     None => settings.remove(&key),
                 };
             }
-            *self.settings.borrow_mut() = settings.clone();
+            self.settings
+                .borrow_mut()
+                .insert(owner_key(&owner), settings.clone());
             Box::pin(async move { Ok(settings) })
         }
     }
@@ -673,7 +724,6 @@ mod tests {
             let ledger = AuditLedger {
                 baseline: self.baseline.borrow().clone(),
                 decisions: self.decisions.borrow().clone(),
-                auditor: self.auditor.borrow().clone(),
             };
             Box::pin(async move { Ok(ledger) })
         }
@@ -689,7 +739,6 @@ mod tests {
                 AuditWrite::Baseline(doc) => {
                     *self.baseline.borrow_mut() = Some(doc.to_string());
                 }
-                AuditWrite::Auditor(id) => *self.auditor.borrow_mut() = Some(id),
             }
             Box::pin(async { Ok(()) })
         }
@@ -878,29 +927,113 @@ mod tests {
         assert_eq!(status, 400);
     }
 
-    #[test]
-    fn an_auditor_writes_the_audit_of_the_session_that_it_audits() {
-        let world = World::with_rules("rules");
-        *world.auditor.borrow_mut() = Some("00000000-0000-4000-8000-0000000000aa".into());
-        let g = gateway(&world);
-        let path = format!("/v1/sessions/{LEADER}/prompt-audit/decisions");
-        let mut request = Request::new("POST", &path).with_body(
-            serde_json::to_vec(&json!({
-                "variant":"alpha/leader/interactive","key":"vis | Common rules","verdict":"keep"
-            }))
-            .unwrap(),
-        );
+    /// Open the auditor of a session and answer its id.
+    fn open_auditor(g: &Gateway, sid: &str) -> String {
+        let path = format!("/v1/sessions/{sid}/prompt-audit/auditor");
+        let (status, reply) = crate::testing::ready(call(g, "POST", &path, Some(json!({})), None))
+            .expect("the auditor opens");
+        assert_eq!(status, 200);
+        reply["session_id"].as_str().expect("an id").to_owned()
+    }
+
+    /// A call of the auditor `caller` on the audit of `sid`.
+    fn as_caller(
+        g: &Gateway,
+        method: &str,
+        sid: &str,
+        rest: &str,
+        payload: Option<Value>,
+        caller: &str,
+    ) -> Response {
+        let path = format!("/v1/sessions/{sid}/prompt-audit{rest}");
+        let payload = payload.unwrap_or_else(|| json!({}));
+        let mut request =
+            Request::new(method, &path).with_body(serde_json::to_vec(&payload).expect("a body"));
         request
             .headers
             .insert("x-vis-protocol", crate::contract_data::PROTOCOL.to_string());
         request.headers.insert("x-vis-caller", "agent");
-        request.headers.insert(
-            "x-vis-caller-session",
-            "00000000-0000-4000-8000-0000000000aa",
+        request
+            .headers
+            .insert("x-vis-caller-session", caller.to_owned());
+        crate::testing::ready(g.handle(request))
+    }
+
+    #[test]
+    fn an_auditor_writes_the_audit_of_the_session_that_it_audits() {
+        let world = World::with_rules("rules");
+        let g = gateway(&world);
+        let auditor = open_auditor(&g, LEADER);
+        let reply = as_caller(
+            &g,
+            "POST",
+            LEADER,
+            "/decisions",
+            Some(json!({
+                "variant":"alpha/leader/interactive","key":"vis | Common rules","verdict":"keep"
+            })),
+            &auditor,
         );
-        let reply = crate::testing::ready(g.handle(request));
         assert_eq!(reply.status, 200);
         assert_eq!(body(&reply)["by"], "agent");
+    }
+
+    #[test]
+    fn two_sessions_of_one_root_get_their_own_auditor() {
+        let world = World::with_rules("rules");
+        let g = gateway(&world);
+        let first = open_auditor(&g, LEADER);
+        let second = open_auditor(&g, OTHER);
+        assert_ne!(first, second);
+        // The second call of each session answers the same auditor.
+        assert_eq!(open_auditor(&g, LEADER), first);
+        assert_eq!(open_auditor(&g, OTHER), second);
+        assert_eq!(world.created.get(), 2);
+        // Each audit names its own auditor, and each auditor has its own role.
+        for (sid, auditor) in [(LEADER, &first), (OTHER, &second)] {
+            let (status, audit) = crate::testing::ready(call(
+                &g,
+                "GET",
+                &format!("/v1/sessions/{sid}/prompt-audit"),
+                None,
+                None,
+            ))
+            .expect("the audit reads");
+            assert_eq!(status, 200);
+            assert_eq!(audit["auditor"]["session_id"], json!(auditor));
+            let role = world
+                .settings_of(&SettingOwner::Session(auditor.clone()))
+                .get("system_prompt")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .expect("a role");
+            assert!(role.starts_with(&format!("You are the prompt auditor of session {sid}.")));
+        }
+    }
+
+    #[test]
+    fn an_auditor_is_refused_on_the_audit_of_another_session() {
+        let world = World::with_rules("rules");
+        let g = gateway(&world);
+        let first = open_auditor(&g, LEADER);
+        let second = open_auditor(&g, OTHER);
+        // The ledger is per project, but an auditor acts only for its own session.
+        let read = as_caller(&g, "GET", OTHER, "", None, &first);
+        assert_eq!(read.status, 403);
+        let write = as_caller(
+            &g,
+            "POST",
+            OTHER,
+            "/decisions",
+            Some(json!({
+                "variant":"alpha/leader/interactive","key":"vis | Common rules","verdict":"keep"
+            })),
+            &first,
+        );
+        assert_eq!(write.status, 403);
+        // Its own session stays open to it.
+        assert_eq!(as_caller(&g, "GET", LEADER, "", None, &first).status, 200);
+        assert_eq!(as_caller(&g, "GET", OTHER, "", None, &second).status, 200);
     }
 
     #[test]
@@ -1023,8 +1156,9 @@ mod tests {
         assert_eq!(first["session_id"], second["session_id"]);
         assert_eq!(world.created.get(), 1);
         // The auditor knows its role from its own system prompt.
-        let settings = world.settings.borrow();
-        let role = settings["system_prompt"].as_str().unwrap();
+        let auditor = first["session_id"].as_str().expect("an id").to_owned();
+        let settings = world.settings_of(&SettingOwner::Session(auditor));
+        let role = settings["system_prompt"].as_str().expect("a role");
         assert!(role.starts_with(&format!("You are the prompt auditor of session {LEADER}.")));
         assert!(role.contains(&format!("GET /v1/sessions/{LEADER}/prompt-audit")));
 
