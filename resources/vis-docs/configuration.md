@@ -381,11 +381,6 @@ providers:
     reasoning_effort: high      # an exact level, used when simplified modes are off
 ```
 
-GPT-6.3 Astra on the OpenAI API also has the exact level `persistent`. It replaces the
-thinking effort: the model may work up to 24 hours on one turn, checks its own work and gets a
-clock. It uses more tokens. OpenAI marks it as beta. When the 24 hours run out, the turn ends
-with the reason `reasoning_deadline_exceeded`.
-
 The footer applies only to that session. `toggles.reasoning_level` and
 `toggles.reasoning_effort` have no effect.
 
