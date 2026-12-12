@@ -40,6 +40,7 @@ pub(super) struct Cache(Rc<RefCell<State>>);
 #[derive(Default)]
 struct State {
     current: BTreeMap<String, Weak<()>>,
+    generation: u64,
     idle: BTreeMap<String, Entry>,
     reaping: bool,
 }
@@ -49,6 +50,7 @@ pub(super) struct Lease {
     state: Weak<RefCell<State>>,
     id: String,
     mark: Rc<()>,
+    generation: u64,
 }
 
 impl Cache {
@@ -61,6 +63,7 @@ impl Cache {
             state: Rc::downgrade(&self.0),
             id: id.into(),
             mark,
+            generation: state.generation,
         };
         let entry = state.idle.remove(id).filter(Entry::live);
         (lease, entry)
@@ -100,7 +103,9 @@ impl Cache {
 
     pub fn clear(&self) {
         let mut state = self.0.borrow_mut();
-        state.current.clear();
+        // Reload also runs after startup restores pending turns. Keep their calls
+        // live, but never give the next turn a worker with the old bindings.
+        state.generation = state.generation.wrapping_add(1);
         state.idle.clear();
     }
 }
@@ -123,6 +128,9 @@ impl Lease {
             return;
         };
         let mut state = state.borrow_mut();
+        if self.generation != state.generation {
+            return;
+        }
         // A text-only turn can return an older entry without using it.
         if state
             .idle
@@ -281,7 +289,7 @@ mod tests {
     use vis_guest::Namespace;
 
     #[test]
-    fn release_and_reload_invalidate_checked_out_workers() {
+    fn release_revokes_calls_but_reload_preserves_running_turns() {
         let cache = Cache::default();
         let (old, _) = cache.checkout("leader");
         let (child, _) = cache.checkout("child");
@@ -292,7 +300,10 @@ mod tests {
         assert!(!leader.current());
         assert!(child.current());
         cache.clear();
+        assert!(child.current());
+        let (next, _) = cache.checkout("child");
         assert!(!child.current());
+        assert!(next.current());
         assert!(cache.checkout("leader").0.current());
     }
 
@@ -424,7 +435,14 @@ mod tests {
             assert!(entry.live_at(expires - Duration::from_millis(1), Some(ttl)));
             assert!(!entry.live_at(expires, Some(ttl)));
             assert!(entry.live_at(expires, None));
+            if turn == 5 {
+                cache.clear();
+                assert!(lease.current());
+            }
             lease.park(entry);
+            if turn == 5 {
+                assert_eq!(cache.idle(), 0);
+            }
             assert_eq!(starts, 1 + turn.saturating_sub(2));
             if turn == 4 {
                 assert!(cache.checkout("session").1.is_none());
