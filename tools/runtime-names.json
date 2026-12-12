@@ -256,10 +256,6 @@
     ".github/workflows/ci.yml": 6,
     ".github/workflows/docs.yml": 8,
     ".github/workflows/release.yml": 4,
-    ".vis/extensions/fixtures/ops.json": 2,
-    ".vis/extensions/fixtures/run-final.json": 2,
-    ".vis/extensions/fixtures/run-mid.json": 2,
-    ".vis/extensions/fixtures/view.json": 2,
     "SECURITY.md": 1,
     "apps/vis-companion-relay/README.md": 1,
     "apps/vis-companion-relay/package-lock.json": 1,
@@ -492,6 +488,9 @@
     "tools/e2e/tui-managed.py": 2,
     "tools/e2e/voice.py": 1,
     "tools/e2e/web-push.py": 1,
-    "vis.yml": 2
+    "tools/testenv/loose-extensions/fixtures/ops.json": 2,
+    "tools/testenv/loose-extensions/fixtures/run-final.json": 2,
+    "tools/testenv/loose-extensions/fixtures/run-mid.json": 2,
+    "tools/testenv/loose-extensions/fixtures/view.json": 2
   }
 }

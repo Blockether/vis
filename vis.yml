@@ -8,26 +8,3 @@ toggles:
   # Default false. ON here because this repo IS Vis: the agent needs to read its
   # own gateway event journals and session transcripts to debug them.
   introspection: true
-
-# ── Extensions ───────────────────────────────────────────────────────────────
-# Packages from Extension Center (https://vis.blockether.com/extensions/). The
-# Use the package name as the key. Install or
-# refresh what is declared here with:
-#   vis-agent extension sync --project --trust
-extensions:
-  vis-lang-interface:
-    source: https://github.com/Blockether/vis-lang-interface
-    version: "5.3.3"
-  vis-lang-python:
-    source: https://github.com/Blockether/vis-lang-python
-    version: "2.1.4"
-  vis-lang-javascript:
-    source: https://github.com/Blockether/vis-lang-javascript
-    version: "0.4.2"
-  vis-spel:
-    source: https://github.com/Blockether/spel
-    subdirectory: extensions/vis-spel
-    revision: f6e5f2485b16153e225e2f025ae6ece761224ccc
-  vis-review:
-    source: https://github.com/Blockether/vis-review
-    revision: 244eb22d6200fb919b20ddaf1702830a496a308a

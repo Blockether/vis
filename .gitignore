@@ -48,16 +48,13 @@ Thumbs.db
 graphify-out/
 .rift
 
-# Vis state of this project. `.vis/extensions/` holds tracked extensions and fixtures.
+# Vis state of this project.
 /.vis/config.yml
 /.vis/config.yaml
 /.vis/artifacts/
 /.vis/design/
 /.vis/prompt-audit/
-/.vis/extensions/.*
-/.vis/extensions/*/
-!/.vis/extensions/fixtures/
-/.vis/extensions/*.lock
+/.vis/extensions/
 # Old copies of the extension folder
 /.vis/extensions.*/
 
