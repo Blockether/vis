@@ -111,6 +111,9 @@ struct tstt_model {
 #ifdef TSTT_COHERE
     struct cohere_model *cohere;
 #endif
+#ifdef TSTT_GIGAAM
+    struct giga_model *giga;
+#endif
 #ifndef TSTT_NO_STDIO
     char dump_dir[512];
     char info[384];
@@ -136,6 +139,10 @@ struct tstt_state {
 #ifdef TSTT_COHERE
     char cohere_lang[8]; /* "" = auto ("unklang"), else 2-letter code e.g. "en" */
     int cohere_clean;    /* 0 = verbatim (default), 1 = clean */
+#endif
+#ifdef TSTT_GIGAAM
+    int giga_lang; /* language embedding slot, 0 = auto */
+    int giga_raw;  /* 1 = raw head (verbatim), 0 = formatted e2e head */
 #endif
 };
 
@@ -471,6 +478,13 @@ struct cohere_model;
 static int cohere_load(tstt_model *m, const uint32_t *hp, int flags);
 static int cohere_find_lang(const struct cohere_model *c, const char *lang);
 #endif
+#ifdef TSTT_GIGAAM
+struct giga_model;
+static int giga_load(tstt_model *m, int flags);
+static int giga_find_lang(const struct giga_model *g, const char *lang);
+static size_t giga_arena_bytes(const tstt_model *m, int n_samples, int threads);
+static int giga_transcribe_state(const tstt_model *m, tstt_state *st, const float *audio, int n_samples, char *out, size_t out_cap);
+#endif
 
 static tstt_model *init(tstt_model *m, int flags) {
     const uint8_t *b = m->base;
@@ -480,7 +494,7 @@ static tstt_model *init(tstt_model *m, int flags) {
     uint32_t hdr[18];
     memcpy(hdr, b + 4, sizeof hdr);
 #ifdef TSTT_COHERE
-    if (hdr[0] != 1 && hdr[0] != 2 && hdr[0] != 3) { LOG_ERR("tstt: unsupported version %u\n", hdr[0]); tstt_free(m); return NULL; }
+    if (hdr[0] != 1 && hdr[0] != 2 && hdr[0] != 3 && hdr[0] != 4) { LOG_ERR("tstt: unsupported version %u\n", hdr[0]); tstt_free(m); return NULL; }
 #else
     if (hdr[0] != 1 && hdr[0] != 2) { LOG_ERR("tstt: unsupported version %u\n", hdr[0]); tstt_free(m); return NULL; }
 #endif
@@ -500,6 +514,16 @@ static tstt_model *init(tstt_model *m, int flags) {
         if (m->err || cohere_load(m, hp, flags) != 0 || m->err) { tstt_free(m); return NULL; }
         return m;
     }
+#endif
+#ifdef TSTT_GIGAAM
+    if (hdr[0] == 4) {
+        m->dir = (const tdir_t *)(b + HDR_SIZE);
+        for (int i = 0; i < m->n_tensors && !m->err; i++) check_entry(m, &m->dir[i]);
+        if (m->err || giga_load(m, flags) != 0 || m->err) { tstt_free(m); return NULL; }
+        return m;
+    }
+#else
+    if (hdr[0] == 4) { LOG_ERR("tstt: GigaAM support not compiled in\n"); tstt_free(m); return NULL; }
 #endif
     m->n_layers = (int)hp[0]; m->d = (int)hp[1]; m->H = (int)hp[2]; m->dff = (int)hp[3]; m->ksz = (int)hp[4];
     m->n_vocab = (int)hp[9];
@@ -761,6 +785,14 @@ int tstt_set_threads(tstt_model *m, int n) { return m ? tstt_state_set_threads(m
 int tstt_get_threads(const tstt_model *m) { return m ? tstt_state_get_threads(m->def) : 0; }
 int tstt_state_set_language(tstt_state *st, const char *lang) {
     if (!st) return -1;
+#ifdef TSTT_GIGAAM
+    if (st->m && st->m->giga) {
+        const int slot = giga_find_lang(st->m->giga, lang);
+        if (slot < 0) return -1;
+        st->giga_lang = slot;
+        return 0;
+    }
+#endif
 #ifdef TSTT_COHERE
     if (!st->m || !st->m->cohere) return 0;
     if (!lang || !lang[0] || strcmp(lang, "auto") == 0) { st->cohere_lang[0] = 0; return 0; }
@@ -774,6 +806,13 @@ int tstt_state_set_language(tstt_state *st, const char *lang) {
 }
 int tstt_state_set_mode(tstt_state *st, const char *mode) {
     if (!st) return -1;
+#ifdef TSTT_GIGAAM
+    if (st->m && st->m->giga) {
+        if (!mode || !mode[0] || strcmp(mode, "clean") == 0) { st->giga_raw = 0; return 0; }
+        if (strcmp(mode, "verbatim") == 0) { st->giga_raw = 1; return 0; }
+        return -1;
+    }
+#endif
 #ifdef TSTT_COHERE
     if (!st->m || !st->m->cohere) return 0;
     if (!mode || !mode[0] || strcmp(mode, "verbatim") == 0) { st->cohere_clean = 0; return 0; }
@@ -1347,6 +1386,9 @@ static void *carve(uint8_t **p, size_t bytes) {
 #ifdef TSTT_COHERE
 #include "cohere.inc"
 #endif
+#ifdef TSTT_GIGAAM
+#include "gigaam.inc"
+#endif
 
 typedef struct {
     int Tm, T, NH, NT, Tp, kw, fuse, pc_on, pc_hit;
@@ -1423,6 +1465,9 @@ size_t tstt_state_arena_bytes(const tstt_model *m, int n_samples, int threads) {
 #ifdef TSTT_COHERE
     if (m->cohere) return cohere_arena_bytes(m, n_samples, threads < 1 ? 1 : threads);
 #endif
+#ifdef TSTT_GIGAAM
+    if (m->giga) return giga_arena_bytes(m, n_samples, threads < 1 ? 1 : threads);
+#endif
     layout_t lo;
     return calc_layout(m, n_samples, threads < 1 ? 1 : threads, 0, 0, &lo) == 1 ? lo.total : 0;
 }
@@ -1436,6 +1481,9 @@ int tstt_transcribe_state(const tstt_model *m, tstt_state *st, const float *audi
         if (!isfinite(audio[i])) return -1;
 #ifdef TSTT_COHERE
     if (m->cohere) return cohere_transcribe_state(m, st, audio, n_samples, out, out_cap);
+#endif
+#ifdef TSTT_GIGAAM
+    if (m->giga) return giga_transcribe_state(m, st, audio, n_samples, out, out_cap);
 #endif
 #ifdef TSTT_PROFILE
     static int reg = 0; if (!reg) { atexit(prof_dump); reg = 1; }
