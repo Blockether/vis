@@ -41,9 +41,15 @@ The Mac is shared by many sessions; each Rust build dir costs 5-15 GB.
 - Change files -> your own worktree: `bin/wt new <name>`, run commands with `bin/wt run <name> -- <cmd>`,
   push from there, `bin/wt rm <name>` after the push. The main checkout only follows `origin/main`:
   sessions that build or rebase in it wait on each other's locks and break each other's rebases.
-  Never `git worktree add` or your own `CARGO_TARGET_DIR`.
-- `bin/wt` builds into `target/wt/<name>` without incremental caches and shares compiled dependencies
-  through sccache (30 GB cap). `bin/wt ls` shows sizes; `bin/wt sweep` drops build dirs of gone worktrees.
+  Never `git worktree add`, a worktree outside `.worktrees/`, or your own `CARGO_TARGET_DIR`: each
+  makes a private `target/` with incremental caches (one such tree reached 53 GB).
+- `bin/wt` links the worktree's `target` to `target/wt/<name>`, turns incremental caches off and shares
+  compiled dependencies through sccache (30 GB cap), also for plain `cargo` in the worktree.
+  Our own crates are rebuilt per worktree; that is the 5-15 GB.
+- `bin/check` refuses the main checkout and stops when less than 20 GB is free
+  (`VIS_CHECK_MIN_FREE_GB`). After a run it deletes build output the run did not use.
+- Disk low or a check fails with `No space left on device` -> `bin/wt ls`, `bin/wt rm` your finished
+  worktrees, `bin/wt sweep 1`. Never `rm` another session's worktree or build dir.
 - Delete only build output you made, or that its owner released in Council.
 - macOS arm64 CI runs on this Mac. Each job gets its own home, never the user's Vis state.
 

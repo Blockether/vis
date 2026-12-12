@@ -1,5 +1,8 @@
 # Build output. `target/` is the Cargo target folder of each crate and app.
 target/
+# A bin/wt worktree links `target` to its build dir; cargo sweep stamps a run of bin/check.
+/target
+sweep.timestamp
 # Worktrees made by bin/wt.
 /.worktrees/
 /dist/

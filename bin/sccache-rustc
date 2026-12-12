@@ -15,4 +15,7 @@ case "$1" in
     */rustc | rustc) lib=$("$1" --print sysroot)/lib ;;
     *) lib= ;;
 esac
+# Without a server sccache compiles locally instead of failing the build.
+SCCACHE_IGNORE_SERVER_IO_ERROR=${SCCACHE_IGNORE_SERVER_IO_ERROR:-1}
+export SCCACHE_IGNORE_SERVER_IO_ERROR
 DYLD_FALLBACK_LIBRARY_PATH=${lib:+$lib:}${DYLD_FALLBACK_LIBRARY_PATH:-} TMPDIR=/tmp exec sccache "$@"

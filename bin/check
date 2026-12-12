@@ -22,6 +22,21 @@ for arg in "$@"; do
         *) echo "Usage: bin/check [--full] [--native-only] [--strict] [--detach | --wait[=SECS]]" >&2; exit 2 ;;
     esac
 done
+# Builds go to a bin/wt worktree: the main checkout follows origin/main for every session.
+if [ -z "${CI:-}" ] && [ "$mode" != wait ] && [ "$(git rev-parse --git-dir)" = "$(git rev-parse --git-common-dir)" ] \
+    && [ -z "${VIS_CHECK_MAIN:-}" ]; then
+    echo "bin/check: not in the main checkout; bin/wt new <name>, then bin/wt run <name> -- bin/check" >&2
+    exit 2
+fi
+# A full disk fails builds halfway with unclear errors. Stop before they start.
+min_free=${VIS_CHECK_MIN_FREE_GB:-20}
+if [ -z "${CI:-}" ] && [ "$mode" != wait ]; then
+    free=$(df -Pk . | awk 'NR == 2 { print int($4 / 1048576) }')
+    if [ "$free" -lt "$min_free" ]; then
+        echo "bin/check: $free GB free, needs $min_free (VIS_CHECK_MIN_FREE_GB). Free your own build dirs: bin/wt rm, bin/wt sweep 1" >&2
+        exit 2
+    fi
+fi
 # --detach runs the check in its own session, so it outlives the shell or agent that started it.
 # --wait waits for that run, prints the end of its log and exits with its code.
 # One run per checkout; the log and code sit in <build dir>/check/.
@@ -72,6 +87,11 @@ skip() {
     echo "not run: $1 ($2)"
 }
 finish() {
+    # Drop build files this run did not use: old versions of our crates pile up in each build dir.
+    if [ -f sweep.timestamp ]; then
+        cargo sweep --file >/dev/null 2>&1 || true
+        rm -f sweep.timestamp
+    fi
     if [ -z "$not_run" ]; then
         echo "ALL CHECKS RAN"
         exit 0
@@ -109,6 +129,9 @@ for tool in deny shear; do
     fi
 done
 # The fast checks above end in seconds; the builds start here.
+if command -v cargo-sweep >/dev/null 2>&1; then
+    cargo sweep --stamp >/dev/null
+fi
 cargo clippy -j"$JOBS" --workspace --all-targets -- -D warnings
 VIS_BUILD_JOBS="$JOBS" cargo run -q -j"$JOBS" -p xtask -- lint-ratchet
 cargo test -j"$JOBS" --workspace

@@ -7,7 +7,8 @@
 #   bin/wt ls                   worktrees and the size of their build dirs
 #   bin/wt sweep [days]         delete build dirs of gone worktrees and files unused for days (7)
 # The root is $VIS_WT_ROOT, else .worktrees in the main checkout. Build output goes to
-# target/wt/<name> in the main checkout. Incremental caches are off: one-shot builds do not reuse
+# target/wt/<name> in the main checkout; the worktree's `target` links there, so plain cargo in
+# the worktree builds in the same place. Incremental caches are off: one-shot builds do not reuse
 # them. sccache, when installed, shares compiled dependencies between worktrees (30 GB cap).
 set -eu
 main=$(cd "$(dirname "$0")/.." && git worktree list --porcelain | sed -n '1s/^worktree //p')
@@ -44,6 +45,15 @@ case "$cmd" in
         git -C "$main" fetch -q origin
         mkdir -p "$root"
         git -C "$main" worktree add -q -b "wt/$name" "$dir" "$base"
+        mkdir -p "$build"
+        ln -s "$build" "$dir/target"
+        # Cargo reads this file in every worktree under the root: plain cargo there gets no
+        # incremental cache and goes through sccache, like bin/wt run.
+        if command -v sccache >/dev/null 2>&1; then
+            mkdir -p "$root/.cargo"
+            printf '%s\n' '# Written by bin/wt for the worktrees under this directory.' '[build]' \
+                'incremental = false' "rustc-wrapper = \"$main/bin/sccache-rustc\"" >"$root/.cargo/config.toml"
+        fi
         echo "$dir"
         build_env
         ;;
@@ -64,6 +74,8 @@ case "$cmd" in
     rm)
         name_arg "$@"
         if [ -d "$dir" ]; then
+            # The target link is not tracked; git refuses to remove a tree with it in older checkouts.
+            [ -L "$dir/target" ] && rm "$dir/target"
             git -C "$main" worktree remove "$dir"
         fi
         rm -rf "$build"
@@ -85,6 +97,12 @@ case "$cmd" in
             elif command -v cargo-sweep >/dev/null 2>&1; then
                 CARGO_TARGET_DIR="$build" cargo sweep --time "$days" "$tree" >/dev/null
             fi
+        done
+        # Worktrees made without bin/wt keep a build dir of their own.
+        command -v cargo-sweep >/dev/null 2>&1 || exit 0
+        printf '%s\n' "$trees" | while read -r tree; do
+            [ "$tree" != "$main" ] && [ -d "$tree/target" ] && [ ! -L "$tree/target" ] || continue
+            (cd "$tree" && env -u CARGO_TARGET_DIR cargo sweep --time "$days" >/dev/null) || true
         done
         ;;
     *) usage ;;
