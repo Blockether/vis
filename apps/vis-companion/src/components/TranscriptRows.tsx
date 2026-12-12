@@ -61,7 +61,8 @@ export function StoredTurnRow({
         aria-posinset={feedPosition}
         aria-setsize={feedSize}
       >
-        {(turn.request_kind === 'council' || request || (turn.attachments?.length ?? 0) > 0) && (
+        {/* A Council message has no row of its own: the reply names its sender, a chip that opens it. */}
+        {turn.request_kind !== 'council' && (request || (turn.attachments?.length ?? 0) > 0) && (
           <UserMessage
             position={turn.position}
             createdAt={turn.created_at}

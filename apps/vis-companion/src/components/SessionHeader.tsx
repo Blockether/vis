@@ -143,6 +143,8 @@ export type SessionHeaderCommands = Readonly<{
   settings?: () => void;
   /** Open the session that started this subagent session. */
   openParent?: (sid: string) => void;
+  /** Back to the session that opened this one. A subagent goes to its parent instead. */
+  returnTo?: () => void;
 }>;
 
 /**
@@ -263,7 +265,7 @@ export function SessionHeader({
   const goal = model.goal?.status === 'cleared' || model.goal?.status === 'complete' ? null : model.goal;
   const path = model.agentPath;
   const openParent = commands.openParent;
-  const backToParent = path && openParent ? () => openParent(path.parentId) : undefined;
+  const backToParent = path && openParent ? () => openParent(path.parentId) : commands.returnTo;
   return (
     /* On iPhone the entire session row sits below the island, with the header
        background extending behind it. iPad has no island; browsers keep their

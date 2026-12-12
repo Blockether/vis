@@ -16,6 +16,7 @@ import {
   useState,
   type ComponentProps,
   type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
 import { CODE_DEFAULT_CLASS, highlightSegments, type SyntaxSegment } from '../lib/syntax';
@@ -112,6 +113,7 @@ import { fileLinkLabel, fileLocation } from '../lib/file-links';
 import { TEXT_LINK as MARKDOWN_LINK, fileUrlLink, linkedText, WebLink, type OpenPath } from './linked-text';
 import { repeatsUrl } from '../lib/web-links';
 import { useOpenPath } from '../lib/open-path';
+import { useOpenSession } from '../lib/open-session';
 import { formatCost, formatTokens, turnUsage } from '../lib/usage';
 import { isViewportRotating, onViewportRotation } from '../lib/viewport';
 import { untilScrollRests } from '../lib/reader-gesture';
@@ -5442,11 +5444,11 @@ export const AssistantMessage = memo(function AssistantMessage({
       >
         <span className="flex min-w-0 items-center gap-[1ch]">
           <span>{agentName}</span>
-          {turn.request_kind === 'council' && councilSender(turn.council) && (
+          {turn.request_kind === 'council' && (
             <>
               {' '}
               <span className="font-normal text-you-role">in reply to</span>{' '}
-              <CouncilSender council={turn.council} />
+              <CouncilChip council={turn.council} />
             </>
           )}
         </span>
@@ -5870,6 +5872,31 @@ function CouncilRequestBody({ children }: { children: string }) {
   );
 }
 
+/** The sender of a Council message as a chip; it opens the message like a paste chip opens a paste. */
+function CouncilChip({ council }: { council?: CouncilRequest }) {
+  const openSession = useOpenSession();
+  // A message without a known sender still opens from the chip.
+  const sender = councilSender(council) ?? { short: 'Council', full: 'Council' };
+  const authorSid = council?.author_session_id;
+  return (
+    <InlineChip kind="council" label={sender.short}>
+      <div
+        data-council-body
+        className={`min-h-0 flex-1 overflow-auto overscroll-contain px-3 py-2 font-normal text-ui [&>:first-child]:pr-7 mouse:text-title text-you-message-foreground ${PROSE}`}
+      >
+        <UserCouncilMessageBody council={council} content={councilRequestContent(council) ?? ''} />
+      </div>
+      {openSession && authorSid && (
+        <div className="shrink-0 px-3 pb-3 pt-1">
+          <Button variant="default" size="sm" data-council-open onClick={() => openSession(authorSid)}>
+            Open {sender.short}
+          </Button>
+        </div>
+      )}
+    </InlineChip>
+  );
+}
+
 /** The sender of a Council message: its short session title, in italics, with the full title on hover. */
 function CouncilSender({ council }: { council?: CouncilRequest }) {
   const sender = councilSender(council);
@@ -6059,45 +6086,71 @@ function InlineChip({
   label, icon, kind, children, hidden,
 }: {
   label: string;
-  icon: ReactNode;
-  /** `paste` or `image`: the data attribute that copy and tests find the chip by. */
-  kind: 'paste' | 'image';
+  icon?: ReactNode;
+  /** `paste`, `image` or `council`: the data attribute that copy and tests find the chip by. */
+  kind: 'paste' | 'image' | 'council';
   children: ReactNode;
   /** Kept in the DOM beside the chip, e.g. the pasted text for `copyWithPastes`. */
   hidden?: ReactNode;
 }) {
   const [at, setAt] = useState<MenuPosition | null>(null);
+  // A hover opens a peek; a press pins it. Only a pinned panel takes focus and a scrim.
+  const [pinned, setPinned] = useState(false);
   useHoldChunk(at !== null);
   const chipRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const hoverTimer = useRef<number | undefined>(undefined);
   const close = () => {
+    window.clearTimeout(hoverTimer.current);
     setAt(null);
-    chipRef.current?.focus({ preventScroll: true });
+    if (pinned) chipRef.current?.focus({ preventScroll: true });
+    setPinned(false);
   };
   useLayoutEffect(() => {
-    if (at) panelRef.current?.focus({ preventScroll: true });
-  }, [at]);
+    if (at && pinned) panelRef.current?.focus({ preventScroll: true });
+  }, [at, pinned]);
+  useEffect(() => () => window.clearTimeout(hoverTimer.current), []);
+  const later = (ms: number, act: () => void) => {
+    window.clearTimeout(hoverTimer.current);
+    hoverTimer.current = window.setTimeout(act, ms);
+  };
+  const leave = (event: ReactPointerEvent<HTMLElement>) => {
+    if (event.pointerType === 'mouse' && !pinned) later(HOVER_CLOSE_MS, () => setAt(null));
+  };
+  // The panel spans the column of the message, so text wraps and justifies
+  // like the words around it. A narrower panel broke short lines into wide gaps.
+  // It opens under the whole line of the chip, so it never cuts the next line in half.
+  const place = (chip: HTMLElement): MenuPosition => {
+    const box = chip.getBoundingClientRect();
+    const columnElement = chip.closest('[data-transcript-user-input], article') ?? chip.parentElement ?? chip;
+    const column = columnElement.getBoundingClientRect();
+    const line = Number.parseFloat(getComputedStyle(chip.parentElement ?? chip).lineHeight) || box.height;
+    const lineBottom = Math.max(box.bottom, (box.top + box.bottom) / 2 + line / 2);
+    const framed = framedPosition({ top: box.top, right: box.right, bottom: lineBottom }, { left: column.left, width: column.width });
+    // Below the chip, the panel starts at the foot of the line: a gap would show the tops of the next line.
+    return framed.top !== undefined && framed.top >= box.bottom ? { ...framed, top: Math.round(lineBottom) } : framed;
+  };
   return (
-    <span data-paste={kind === 'paste' ? '' : undefined} data-image={kind === 'image' ? '' : undefined} className="inline">
+    <span data-paste={kind === 'paste' ? '' : undefined} data-image={kind === 'image' ? '' : undefined} data-council={kind === 'council' ? '' : undefined} className="inline">
       <button
         ref={chipRef}
         type="button"
         aria-haspopup="dialog"
         aria-expanded={at !== null}
-        title={`Show ${label}`}
-        onClick={(event) => {
-          // The panel spans the column of the message, so text wraps and justifies
-          // like the words around it. A narrower panel broke short lines into wide gaps.
-          // It opens under the whole line of the chip, so it never cuts the next line in half.
+        onPointerEnter={(event) => {
+          if (event.pointerType !== 'mouse' || pinned) return;
           const chip = event.currentTarget;
-          const box = chip.getBoundingClientRect();
-          const columnElement = chip.closest('[data-transcript-user-input], article') ?? chip.parentElement ?? chip;
-          const column = columnElement.getBoundingClientRect();
-          const line = Number.parseFloat(getComputedStyle(chip.parentElement ?? chip).lineHeight) || box.height;
-          const lineBottom = Math.max(box.bottom, (box.top + box.bottom) / 2 + line / 2);
-          const place = framedPosition({ top: box.top, right: box.right, bottom: lineBottom }, { left: column.left, width: column.width });
-          // Below the chip, the panel starts at the foot of the line: a gap would show the tops of the next line.
-          setAt(place.top !== undefined && place.top >= box.bottom ? { ...place, top: Math.round(lineBottom) } : place);
+          later(at ? 0 : HOVER_OPEN_MS, () => setAt(place(chip)));
+        }}
+        onPointerLeave={leave}
+        onClick={(event) => {
+          window.clearTimeout(hoverTimer.current);
+          if (pinned) {
+            close();
+            return;
+          }
+          setAt(place(event.currentTarget));
+          setPinned(true);
         }}
         className="mx-0.5 inline-block cursor-pointer whitespace-nowrap border border-field-edge bg-code px-1 align-baseline font-mono text-meta font-semibold leading-[12px] text-accent-ink transition-colors hover:border-accent-ink aria-expanded:border-accent-ink focus-visible:outline-2 focus-visible:outline-accent"
       >
@@ -6111,7 +6164,10 @@ function InlineChip({
           size="browse"
           label={label}
           at={at}
+          passive={!pinned}
           tabIndex={-1}
+          onPointerEnter={() => window.clearTimeout(hoverTimer.current)}
+          onPointerLeave={leave}
           onKeyDown={(event) => {
             if (event.key !== 'Escape') return;
             event.preventDefault();
@@ -6133,6 +6189,11 @@ function InlineChip({
     </span>
   );
 }
+
+/** A hover peeks after a short rest, so a pointer passing over a chip opens nothing. */
+const HOVER_OPEN_MS = 250;
+/** Time to cross from the chip into its panel. */
+const HOVER_CLOSE_MS = 150;
 
 const CHIP_ICON = 'mr-1 inline size-3 align-[-0.2em] text-dialog-hint';
 

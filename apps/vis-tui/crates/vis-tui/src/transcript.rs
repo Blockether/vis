@@ -209,6 +209,8 @@ pub enum FindAction {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     AgentSession(String),
+    /// The sender session of a Council message; it can lead back here.
+    OpenCouncil(String),
     Toggle(String),
     Copy(Arc<str>),
     CopyActivity(String),
@@ -307,6 +309,7 @@ pub enum ActivityCopyPart {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
     OpenSession(String),
+    OpenCouncil(String),
     ReadBefore {
         first: String,
     },
@@ -1201,6 +1204,7 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
                 state.layout(None, true);
             }
             Target::AgentSession(sid) => effects.push(Effect::OpenSession(sid)),
+            Target::OpenCouncil(sid) => effects.push(Effect::OpenCouncil(sid)),
             Target::Copy(text) => effects.push(Effect::Copy(clean_copied_text(&text))),
             Target::CopyActivity(node) => {
                 if let Some(effect) = state.activity_copy(&node) {

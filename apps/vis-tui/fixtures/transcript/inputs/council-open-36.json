@@ -1,6 +1,7 @@
 {
-  "council":
-  {
+  "council": {
+    "author_session_id": "anti-session",
+    "author_title": "anti",
     "content": "Actual peer request.\nSecond line.\nThird line.\nFourth line.\nLast line remains available.",
     "entry_id": 42,
     "thread_id": 42
@@ -8,7 +9,7 @@
   "id": "council-open",
   "open": true,
   "request_kind": "council",
-  "role": "user",
-  "text": "Actual peer request.\nSecond line.\nThird line.\nFourth line.\nLast line remains available.",
+  "role": "assistant",
+  "text": "On it.",
   "width": 36
 }

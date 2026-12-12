@@ -85,28 +85,25 @@ pub(super) fn layout_with_output(
     };
     let room = right.saturating_sub(width(&meta));
     let has_meta = !meta.is_empty();
+    // The reply that took a Council message shows it; the message has no row of its own.
     if user && !queued && bubble.request_kind == "council" {
-        rows.extend(council_rows(bubble, cols, folds, &meta));
-        rows.push(Row::new());
-        return rows;
+        return Vec::new();
     }
     let end = header.push(0, ellipsize(label, room), bold(ink(PAPER, role_ink)));
-    if !user
-        && bubble.request_kind == "council"
-        && let Some(sender) = council_sender(&bubble.council)
-    {
-        let sender = short_title(&sender);
+    let mut council = None;
+    if !user && bubble.request_kind == "council" {
+        // A message without a known sender still opens from the chip.
+        let sender = council_sender(&bubble.council).unwrap_or_else(|| "Council".to_owned());
+        let chip = format!(" {} ", short_title(&sender));
         let reply = " in reply to ";
-        if end + width(reply) + width(&sender) < room {
+        if end + width(reply) + width(&chip) < room {
             let at = header.push(end, reply, ink(PAPER, "user-role-fg"));
-            header.push(
-                at,
-                sender,
-                Style {
-                    italic: true,
-                    ..ink(PAPER, "link-chrome-fg")
-                },
-            );
+            let key = format!("{}:council", bubble.id);
+            let stop = header.push(at, &chip, bold(CHIP));
+            header.hit(at, stop - at, Target::Toggle(key.clone()));
+            if folds.open(&key, false) {
+                council = Some(sender);
+            }
         }
     }
     if has_meta {
@@ -127,6 +124,9 @@ pub(super) fn layout_with_output(
     }
     let header_ink = header.runs.last().map(|(_, run)| run.style.fg);
     rows.push(header);
+    if let Some(sender) = council {
+        rows.extend(council_rows(bubble, cols, &sender));
+    }
     if user {
         user_body(&mut rows, bubble, cols, queued, folds, native);
     } else if error {
@@ -188,6 +188,9 @@ pub(super) fn layout_with_output(
 /// The paper of a message from another session.
 const MESSAGE_BG: &str = "panel-bg";
 
+/// A chip in a header or a line: a paste, a picture, or the sender of a Council message.
+const CHIP: Style = Style::new("md-summary-fg", "md-summary-bg");
+
 /// The sender of a Council message: the title of its session, or its short id.
 pub(super) fn council_sender(council: &Value) -> Option<String> {
     let title = council["author_title"]
@@ -225,68 +228,42 @@ pub(super) fn short_title(title: &str) -> String {
     format!("{cut}…")
 }
 
-/// A message from another session: its own paper, a header that folds it, and the
-/// whole text, open until the user folds it. One empty row of paper sits above and below.
-fn council_rows(bubble: &Bubble, cols: usize, folds: &Disclosure, meta: &str) -> Vec<Row> {
+/// The Council message under the reply header while its sender chip is open: the text
+/// and a button that opens the sender's session. One empty row of paper sits around each.
+fn council_rows(bubble: &Bubble, cols: usize, sender: &str) -> Vec<Row> {
     let band = Style::new("text-fg", MESSAGE_BG);
-    let id = format!("{}:council", bubble.id);
-    let opened = folds.open(&id, true);
-    let meta_width = width(meta);
-    let room = cols.saturating_sub(2 + meta_width + usize::from(meta_width > 0));
-    let mut parts = vec![("Message".to_owned(), bold(ink(band, "user-role-fg")))];
-    if let Some(sender) = council_sender(&bubble.council) {
-        parts.push((" from ".to_owned(), ink(band, "dialog-hint")));
-        parts.push((
-            short_title(&sender),
-            Style {
-                italic: true,
-                ..ink(band, "link-chrome-fg")
-            },
-        ));
-    }
-    let chevron = if opened { " ▾" } else { " ▸" };
-    parts.push((chevron.to_owned(), ink(band, "user-role-fg")));
-    let mut header = Row::band(cols, band);
-    let mut col = 1;
-    for (text, style) in parts {
-        let left = (1 + room).saturating_sub(col);
-        if left == 0 {
-            break;
+    let mut rows = vec![Row::band(cols, band)];
+    for mut row in prose::rows(&council_text(bubble), cols, 0, LayoutKind::Council) {
+        for (col, run) in &mut row.runs {
+            *col += 1;
+            if matches!(run.style.bg, "answer-bg" | "terminal-bg") {
+                run.style.bg = MESSAGE_BG;
+            }
         }
-        col = header.push(col, ellipsize(&text, left), style);
+        for hit in &mut row.hits {
+            hit.0 += 1;
+        }
+        if row.selection.1 > 0 {
+            row.selection.0 += 1;
+        }
+        row.fill = match row.fill {
+            Some((col, w, style)) if !matches!(style.bg, "answer-bg" | "terminal-bg") => {
+                Some((col + 1, w.min(cols.saturating_sub(col + 2)), style))
+            }
+            _ => Some((0, cols, band)),
+        };
+        rows.push(row);
     }
-    if meta_width > 0 {
-        header.push(
-            cols.saturating_sub(1 + meta_width),
-            meta,
-            ink(band, "dialog-hint"),
-        );
-    }
-    header.hit(0, cols, Target::Toggle(id));
-    let mut rows = vec![Row::band(cols, band), header];
-    if opened {
+    if let Some(sid) = bubble.council["author_session_id"]
+        .as_str()
+        .filter(|sid| !sid.is_empty())
+    {
         rows.push(Row::band(cols, band));
-        for mut row in prose::rows(&council_text(bubble), cols, 0, LayoutKind::Council) {
-            for (col, run) in &mut row.runs {
-                *col += 1;
-                if matches!(run.style.bg, "answer-bg" | "terminal-bg") {
-                    run.style.bg = MESSAGE_BG;
-                }
-            }
-            for hit in &mut row.hits {
-                hit.0 += 1;
-            }
-            if row.selection.1 > 0 {
-                row.selection.0 += 1;
-            }
-            row.fill = match row.fill {
-                Some((col, w, style)) if !matches!(style.bg, "answer-bg" | "terminal-bg") => {
-                    Some((col + 1, w.min(cols.saturating_sub(col + 2)), style))
-                }
-                _ => Some((0, cols, band)),
-            };
-            rows.push(row);
-        }
+        let mut button = Row::band(cols, band);
+        let label = format!(" Open {} ", short_title(sender));
+        let end = button.push(1, ellipsize(&label, cols.saturating_sub(2)), BUTTON);
+        button.hit(1, end - 1, Target::OpenCouncil(sid.to_owned()));
+        rows.push(button);
     }
     rows.push(Row::band(cols, band));
     rows
@@ -448,7 +425,7 @@ fn user_chips(bubble: &Bubble, cols: usize, folds: &Disclosure) -> Option<Vec<Ro
         return None;
     }
     join(&mut text, &bubble.text[start..]);
-    let style = Style::new("md-summary-fg", "md-summary-bg");
+    let style = CHIP;
     let room = cols.saturating_sub(4).max(1);
     let mut rows = Vec::new();
     let mut chips = chips.into_iter().peekable();

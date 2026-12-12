@@ -269,6 +269,7 @@ import { visibleAnsweredTurnCount } from '../lib/unread';
 import { App } from '@capacitor/app';
 
 import { OpenPathContext } from '../lib/open-path';
+import { OpenSessionContext } from '../lib/open-session';
 import { projectPath, sessionIsArchived } from '../lib/fleet';
 import { rootRelativePath } from '../lib/path';
 import { SessionRootsContext } from '../lib/session-roots';
@@ -1135,6 +1136,7 @@ export function SessionScreen({
   onBack,
   onOpenSession,
   onParent,
+  onReturn,
   onManageProviders,
   fresh = false,
   talk,
@@ -1151,6 +1153,8 @@ export function SessionScreen({
   onOpenSession: (sid: string, fresh?: boolean) => void;
   /** Says the parent of this session, or null: the shell's way back from a subagent session goes there. */
   onParent?: (sid: string, parentId: string | null) => void;
+  /** Back to the session that opened this one, e.g. from a Council reply; absent when none did. */
+  onReturn?: () => void;
   /** Open this gateway's settings, where provider accounts and OAuth live; an id focuses one provider. */
   onManageProviders?: (providerId?: string) => void;
   fresh?: boolean;
@@ -5808,7 +5812,7 @@ export function SessionScreen({
         data-turn-id={runningTurn.id}
       >
         {(!hidePendingPrompt || !!runningTurn.id) &&
-          (runningTurn.requestKind === 'council' || runningTurn.request || (liveAttachments?.length ?? 0) > 0) && (
+          runningTurn.requestKind !== 'council' && (runningTurn.request || (liveAttachments?.length ?? 0) > 0) && (
           <UserMessage
             position={runningTurn.position}
             createdAt={runningTurn.createdAt ?? runningTurn.startedAt}
@@ -5883,7 +5887,7 @@ export function SessionScreen({
         aria-setsize={earlierRemaining + paintableTurns.length + 1}
         data-turn-id={settlingTurn.id}
       >
-        {(settlingTurn.requestKind === 'council' || settlingTurn.request || (attachments?.length ?? 0) > 0) && (
+        {settlingTurn.requestKind !== 'council' && (settlingTurn.request || (attachments?.length ?? 0) > 0) && (
           <UserMessage
             position={settlingTurn.position}
             createdAt={settlingTurn.createdAt ?? settlingTurn.startedAt}
@@ -6562,6 +6566,7 @@ export function SessionScreen({
     find,
     back: onBack,
     openParent: (parentId) => onOpenSession(parentId),
+    returnTo: onReturn,
     exportSession: canExport ? askExport : undefined,
     promptAudit: () => setPromptAuditOpen(true),
     settings: () => setSettingsOpen(true),
@@ -7322,11 +7327,13 @@ export function SessionScreen({
   return (
     <ActivityHistoryContext.Provider value={activityHistorySource}>
       <OpenPathContext.Provider value={openPath}>
+        <OpenSessionContext.Provider value={onOpenSession}>
         <ArtifactLinkContext.Provider value={artifactLinks}>
           <ProviderSettingsContext.Provider value={onManageProviders}>
             {screen}
           </ProviderSettingsContext.Provider>
         </ArtifactLinkContext.Provider>
+        </OpenSessionContext.Provider>
         {previewed ? (
           <FilePreview
             client={client}

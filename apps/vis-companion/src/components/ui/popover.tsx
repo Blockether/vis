@@ -28,7 +28,9 @@ export const PopoverContent = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivE
   /** Use the edge margin until the caller can measure its trigger. */
   at: MenuPosition | null;
   asChild?: boolean;
-}>(function PopoverContent({ size, role = 'dialog', label, at, asChild, className, style, onClick, ...props }, ref) {
+  /** A peek, e.g. on hover: no scrim, so the page under it keeps its pointer. */
+  passive?: boolean;
+}>(function PopoverContent({ size, role = 'dialog', label, at, asChild, passive = false, className, style, onClick, ...props }, ref) {
   const popover = useContext(PopoverContext);
   const keyboardInset = useKeyboardInset();
   // Back closes the panel before the screen below it.
@@ -42,7 +44,7 @@ export const PopoverContent = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivE
   const Content = asChild ? Slot : 'div';
   return createPortal(
     <div
-      className="fixed inset-0 z-50"
+      className={passive ? 'pointer-events-none fixed inset-0 z-50' : 'fixed inset-0 z-50'}
       role="presentation"
       onPointerDown={(event) => {
         dismissOnClick.current = event.target === event.currentTarget;
@@ -57,9 +59,9 @@ export const PopoverContent = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivE
         {...props}
         ref={ref}
         role={role}
-        aria-modal={role === 'dialog' ? true : undefined}
+        aria-modal={role === 'dialog' && !passive ? true : undefined}
         aria-label={label}
-        className={cn(popoverVariants({ size: at?.width === undefined ? size : 'anchor' }), className)}
+        className={cn(popoverVariants({ size: at?.width === undefined ? size : 'anchor' }), passive && 'pointer-events-auto', className)}
         style={{ ...popoverPosition(at, keyboardInset, window.innerHeight), ...style }}
         onClick={(event) => {
           event.stopPropagation();

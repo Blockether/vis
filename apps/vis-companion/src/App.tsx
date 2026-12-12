@@ -1655,6 +1655,11 @@ export function App({ launch = null }: AppProps = {}) {
                             void openGatewaySession(entry.target!.conn, sid, fresh, undefined, entry.target!.sid)
                           }
                           onParent={reportParent}
+                          onReturn={
+                            entry.isTop && entry.target?.from
+                              ? () => openGatewaySession(entry.target!.conn, entry.target!.from!)
+                              : undefined
+                          }
                           onManageProviders={openProviderSettings}
                         />
                       </SessionEventsContext.Provider>

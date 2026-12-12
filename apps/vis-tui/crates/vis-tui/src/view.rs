@@ -45,6 +45,26 @@ struct PromptView<'a> {
     starting_queue: Vec<queue::Row>,
 }
 
+/// The way back to the session whose Council chip opened this one.
+fn return_crumb(app: &App, runtime: &Runtime) -> Option<team_model::Breadcrumb> {
+    let (at, to) = runtime.return_to.as_ref()?;
+    if app.opened.as_ref()?.id != *at {
+        return None;
+    }
+    let title = app
+        .sessions
+        .iter()
+        .find(|session| session.id == *to)
+        .and_then(|session| session.title.as_deref())
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+        .map_or_else(|| to.chars().take(8).collect(), label);
+    Some(team_model::Breadcrumb {
+        parent_id: to.clone(),
+        text: title,
+    })
+}
+
 fn queue_status(session: &SessionState, now: u64) -> (Option<queue::Focus>, Option<queue::Pause>) {
     let focus = session.queue.focus.map(|index| queue::Focus {
         index,
@@ -522,7 +542,8 @@ pub fn draw(
     runtime.resize_surfaces(frame.area());
     let breadcrumb = app
         .active_session()
-        .and_then(|s| team_model::breadcrumb(&s.id, &runtime.agents));
+        .and_then(|s| team_model::breadcrumb(&s.id, &runtime.agents))
+        .or_else(|| return_crumb(app, runtime));
     let session = app.active_session();
     let local = app.local_tab();
     let chat = session.is_some() || local.is_some();

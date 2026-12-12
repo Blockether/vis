@@ -76,6 +76,8 @@ pub struct Runtime {
     pub(super) log_search_request: u64,
     pub live_band_area: Option<Rect>,
     pub agents: Vec<Agent>,
+    /// The session a Council chip opened, and the session that leads back from it.
+    pub return_to: Option<(String, String)>,
     pub clocks: Vec<TeamClock>,
     team_leader: Option<model::LeaderTurn>,
     pub background: Background,
@@ -878,6 +880,10 @@ impl Runtime {
                 input.requests.extend(Feature::session_link(sid, url));
             }
             TranscriptEffect::OpenSession(sid) => input.open = Some(sid),
+            TranscriptEffect::OpenCouncil(target) => {
+                self.return_to = Some((target.clone(), sid.into()));
+                input.open = Some(target);
+            }
             TranscriptEffect::OpenTable { title, csv } => {
                 if !self.dialogs.is_active() {
                     dialogs::update(
@@ -1456,6 +1462,22 @@ mod artifact_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn council_open_remembers_the_way_back() {
+        let mut runtime = Runtime::default();
+        let mut input = Input::default();
+        runtime.transcript_effect(
+            &mut input,
+            "here",
+            TranscriptEffect::OpenCouncil("there".into()),
+        );
+        assert_eq!(input.open.as_deref(), Some("there"));
+        assert_eq!(
+            runtime.return_to,
+            Some(("there".to_owned(), "here".to_owned()))
+        );
+    }
 
     #[test]
     fn sidebar_menu_closes_on_its_help_key() {

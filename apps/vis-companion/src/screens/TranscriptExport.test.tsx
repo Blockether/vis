@@ -90,13 +90,14 @@ it('reserves space for all entries of a deferred Council batch without a note', 
   expect(Number.parseFloat(batch.style.height)).toBeGreaterThan(Number.parseFloat(one.style.height));
 });
 
-it('shows the full contents of a Council batch under its one-line note', async () => {
+it('shows the full contents of a Council batch from the sender chip', async () => {
   const turn = councilWake.turns.find(({ turn_id }) => turn_id === 't5')!;
   renderExport({ ...EXPORT, turns: [turn] });
-  const row = screen.getByRole('button', { name: /^Message from check/ }).closest<HTMLElement>('[data-turn-id]')!;
+  fireEvent.click(screen.getByRole('button', { name: /check/ }));
+  const panel = screen.getByRole('dialog');
   for (const entry of turn.council.entries!) {
     for (const line of entry.content.split('\n')) {
-      expect(within(row).getByText(line)).toBeVisible();
+      expect(within(panel).getByText(line)).toBeVisible();
     }
   }
 });

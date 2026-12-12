@@ -472,7 +472,7 @@ fn bubble_render_keeps_speakers_and_content_visible() {
                 .unwrap();
             let expected: &[&str] = match family {
                 "link" => &["You"],
-                "council" => &["Message"],
+                "council" => &["Vis", "anti"],
                 "block" | "result" => &["Vis", "CODE"],
                 "code" => &["Vis", "abab"],
                 "receipt" => &["Vis", "ACTIVITY"],
@@ -510,21 +510,50 @@ fn bubble_render_keeps_speakers_and_content_visible() {
                     .map(|row| row.trim_end())
                     .filter(|row| !row.is_empty())
                     .collect();
-                assert_eq!(text, [" Message ▸",], "{}", theme.name);
+                assert_eq!(text.len(), 2, "{}: {text:?}", theme.name);
+                assert!(
+                    text[0].contains("Vis in reply to  anti"),
+                    "{}: {text:?}",
+                    theme.name
+                );
             }
         }
     }
 }
 
 #[test]
-fn council_message_opens_by_default() {
-    let mut bubble = Bubble::user("task", "Fix the parser.\nThen run the tests.");
-    bubble.request_kind = "council".to_owned();
-    bubble.council = json!({"content": "Fix the parser.\nThen run the tests.", "entry_id": 7});
-    let rows = bubble::layout(&bubble, 40, &Disclosure::default(), false, false);
+fn council_message_shows_as_a_sender_chip_on_the_reply() {
+    let council = json!({"content": "Fix the parser.\nThen run the tests.", "entry_id": 7,
+        "author_title": "anti", "author_session_id": "anti-session"});
+    let mut request = Bubble::user("task", "Fix the parser.\nThen run the tests.");
+    request.request_kind = "council".to_owned();
+    request.council = council.clone();
+    assert!(bubble::layout(&request, 40, &Disclosure::default(), false, false).is_empty());
+
+    let mut reply = Bubble::assistant("task", "On it.");
+    reply.request_kind = "council".to_owned();
+    reply.council = council;
+    let mut folds = Disclosure::default();
+    let rows = bubble::layout(&reply, 40, &folds, false, false);
     let text: String = rows.iter().map(|row| row.text()).collect();
-    assert!(text.contains("Message ▾"), "{text}");
+    assert!(text.contains("Vis in reply to  anti"), "{text}");
+    assert!(!text.contains("Then run the tests."), "{text}");
+    let chip = rows[0].hits.iter().find_map(|(_, _, hit)| match hit {
+        Target::Toggle(key) => Some(key.clone()),
+        _ => None,
+    });
+    assert_eq!(chip.as_deref(), Some("task:council"));
+
+    folds.set("task:council", true);
+    let rows = bubble::layout(&reply, 40, &folds, false, false);
+    let text: String = rows.iter().map(|row| row.text()).collect();
     assert!(text.contains("Then run the tests."), "{text}");
+    assert!(text.contains(" Open anti"), "{text}");
+    assert!(
+        rows.iter()
+            .flat_map(|row| &row.hits)
+            .any(|(_, _, hit)| hit == &Target::OpenCouncil("anti-session".into()))
+    );
 }
 
 fn session(id: &str) -> SessionState {

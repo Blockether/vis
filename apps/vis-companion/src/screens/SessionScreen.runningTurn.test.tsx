@@ -70,26 +70,24 @@ describe('turn header metadata', () => {
 });
 
 describe('Council transcript requests', () => {
-  it('shows each stored Council message closed under its sender and opens it from the header', async () => {
+  it('shows each stored Council message as a sender chip on its reply and opens it from the chip', async () => {
     const turns: TranscriptTurn[] = councilWake.turns.map((turn) => ({ ...turn, request_kind: 'council', status: 'done' }));
     renderSessionScreen({ client: { transcript: async () => turns } });
     for (const { council } of councilWake.turns) {
       const sender = council.author_session_id.slice(0, 8);
-      const headers = await screen.findAllByRole('button', { name: new RegExp(`^Message from ${sender}`) });
-      expect(headers.length).toBeGreaterThan(0);
+      expect((await screen.findAllByRole('button', { name: new RegExp(sender) })).length).toBeGreaterThan(0);
     }
-    const header = (await screen.findAllByRole('button', { name: /^Message from peer/ }))[0];
-    const body = document.getElementById(header.getAttribute('aria-controls')!)!;
-    expect(header).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.queryByText('Council · Thread #14')).toBeNull();
-    expect(within(body).getByText('Please review the release notes.')).toBeVisible();
+    expect(screen.queryByText(/^Message$/)).toBeNull();
+    expect(screen.queryByText('Please review the release notes.')).toBeNull();
+    fireEvent.click((await screen.findAllByRole('button', { name: /peer/ }))[0]);
+    expect(screen.getByRole('dialog')).toHaveTextContent('Please review the release notes.');
   });
 
-  it('shows the content of each Council entry when the batch is opened', async () => {
+  it('shows the content of each Council entry when the chip is opened', async () => {
     const turn = councilWake.turns.find(({ turn_id }) => turn_id === 't5')!;
     renderSessionScreen({ client: { transcript: async () => [{ ...turn, status: 'done' }] } });
-    await screen.findByRole('button', { name: /^Message from check/ });
-    expect(screen.getByText('All parser tests pass.')).toBeVisible();
+    fireEvent.click(await screen.findByRole('button', { name: /check/ }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('All parser tests pass.');
   });
 
   it('shows a live Council wake before the first iteration without attributing it to the user', async () => {
@@ -110,7 +108,7 @@ describe('Council transcript requests', () => {
         },
       },
     });
-    expect(await screen.findByRole('button', { name: /^Message from fix/ })).toBeVisible();
+    expect(await screen.findByRole('button', { name: /fix/ })).toBeVisible();
     expect(screen.getByText('Vis received a Council message')).toBeVisible();
     expect(screen.queryByText('Vis sent your message')).toBeNull();
   });
@@ -145,11 +143,9 @@ describe('Council transcript requests', () => {
         ]),
       },
     });
-    await waitFor(() => {
-      const heading = document.querySelector('article .text-you-role');
-      expect(heading).toHaveTextContent('Message from Analiza padających…');
-      expect(heading).not.toHaveTextContent('Council');
-    });
+    const chip = await screen.findByRole('button', { name: /Analiza padających…/ });
+    expect(chip.closest('article')).toHaveTextContent('in reply to');
+    expect(document.querySelector('article .text-you-role')).not.toHaveTextContent('Council');
   });
 });
 

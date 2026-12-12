@@ -36,6 +36,10 @@ export const SCENES: Record<string, Scene> = {
     states: ['dialog', 'dialog-error', 'bar', 'bar-error', 'busy'],
     load: async () => (await import('./session-archived')).SessionArchivedScene,
   },
+  CouncilReply: {
+    states: ['closed', 'hover', 'open'],
+    load: async () => (await import('./council-reply')).CouncilReplyScene,
+  },
   RunCases: {
     states: ['closed', 'open', 'live'],
     load: async () => (await import('./run-cases')).RunCasesScene,
