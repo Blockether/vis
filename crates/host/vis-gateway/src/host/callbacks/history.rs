@@ -22,14 +22,11 @@ pub(super) fn binding() -> ToolBinding {
         TOOL,
         &[],
         SELECTORS,
-        "Read saved session history. Omit session_id for this session, or pass its UUID or vis_session_id# marker.\n\n\
-         Start with index (default): list turns. For failures, read_session(turn=1) gives the answer and \
-         turn.iterations with error previews. Turn, iteration and block start at 1. \
-         Use view=\"blocks\", turn=1, iteration=2 for code, output and errors (optional block). \
-         In blocks with turn but no iteration, offset and limit page iterations in transcript.turns[0].iterations. \
-         Without turn they page turns. With search they page matches in index or blocks. \
-         Offset starts at 0; continue with next_offset. Other views: usage (whole session), \
-         logs (log, offset, limit).",
+        "Read history for this session or pass a UUID or vis_session_id# marker.\n\
+         index (default): list turns. read_session(turn=1) returns the answer and error previews in turn.iterations.\n\
+         read_session(view=\"blocks\", turn=1, iteration=2): code and output. Optional block. Positions start at 1.\n\
+         limit and offset (0, then next_offset) page turns, iterations within a selected turn in blocks, or search matches.\n\
+         usage: session totals. logs: list files or pass log, offset, limit.",
     )
 }
 
