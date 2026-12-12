@@ -44,6 +44,18 @@ fn main() {
     match arch.as_str() {
         "x86_64" => {
             lib.define("TSTT_DISPATCH_X86", None);
+        }
+        "aarch64" => {
+            lib.define("TSTT_DISPATCH_ARM64", None);
+        }
+        _ => {
+            lib.file("c/src/kernels.c");
+        }
+    }
+    // GNU ld scans archives once. Dispatch must reference the tables before their archives.
+    lib.compile("tstt");
+    match arch.as_str() {
+        "x86_64" => {
             kernel("base", "kernels.c", &[], &[]);
             kernel(
                 "avx2",
@@ -59,7 +71,6 @@ fn main() {
             );
         }
         "aarch64" => {
-            lib.define("TSTT_DISPATCH_ARM64", None);
             kernel(
                 "neon",
                 "kernels.c",
@@ -79,11 +90,8 @@ fn main() {
                 &[],
             );
         }
-        _ => {
-            lib.file("c/src/kernels.c");
-        }
+        _ => {}
     }
-    lib.compile("tstt");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         println!("cargo:rustc-link-lib=m");
         println!("cargo:rustc-link-lib=pthread");
