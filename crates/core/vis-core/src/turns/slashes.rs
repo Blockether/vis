@@ -148,12 +148,13 @@ pub async fn rename(g: &Gateway, sid: &str, title: &str) -> Result<Option<String
     Ok(Some(format!("**Renamed session to '{title}'**")))
 }
 
-pub async fn reload(g: &Gateway, root: Option<String>, args: &str) -> Result<String, ApiError> {
+pub async fn reload(g: &Gateway, sid: &str, args: &str) -> Result<String, ApiError> {
     if !matches!(args, "" | "--all") {
         return Ok("**Usage: /reload [--all]**".into());
     }
     let started = g.ports().clock.wall_ms();
-    let (_, report) = crate::extensions::reload(g, root).await?;
+    let (_, report) =
+        crate::extensions::reload(g, crate::extensions::ReloadTarget::Session(sid.into())).await?;
     let took = g.ports().clock.wall_ms().saturating_sub(started);
     Ok(reload_report(&report, args == "--all", took))
 }

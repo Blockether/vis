@@ -224,8 +224,9 @@ Python uses the package environment or declared uv project.
 
 On Unix, with the jail off, the extensions of one session share one runtime process: installed packages and loose files. They must use the same runtime, and the runtime must support package sharing. Their grants can differ: with the jail off they do not change the process. Each extension keeps its own state, temporary directory and `VIS_EXTENSION_EXECUTABLES`. A loose file keeps its access review, its approved environment and its proxy. An older runtime that cannot share a loose file gives it its own process. With the jail on, each extension runs in its own process.
 
-After source or config edits, run `/reload` in the project session. It reloads that project and shared
-global extensions. Other projects keep their local catalogs.
+After source or config edits, run `/reload` in each session that needs the change. Both `/reload` and
+`/reload --all` refresh global and project extensions for the current session only. Other sessions
+keep their tools and views, even in the same project.
 
 ### Sync packages from the command line
 
@@ -464,7 +465,7 @@ Vis fetches and validates the selected version. Fetch, compatibility, or activat
 version.
 
 Vis records the active version for sync. Edit a pinned version or revision to keep a different version after
-sync. Start Vis or run `/reload` to prepare dependencies and load code into live sessions.
+sync. Start Vis or run `/reload` to prepare dependencies and load code into the current session.
 
 Leave receipts alone. Manage development links and unmanaged directories at the source. `update` skips them.
 Vis can't load or migrate old layouts. Save edits to an installed copy first: a version that is not active is
@@ -533,8 +534,8 @@ Publishing and approval leave installs alone. Project open and `/reload` apply
 | Change a managed GitHub version | Run `extension update`, or pin the version and run `extension sync --trust`, then `/reload` |
 | Uninstall | Run `vis-agent extension remove <name>`, then `/reload`. It deletes the installed versions and keeps linked checkouts |
 
-Install needs a free destination. `/reload` applies declarations and rebuilds extension contexts. Live
-sessions switch next turn. Use `state` across reloads or restarts.
+Install needs a free destination. `/reload` applies declarations and rebuilds extension contexts. The
+current session switches next turn. Use `state` across reloads or restarts.
 
 `vis-agent doctor` shows package name, path, and error on failure. Other extensions and core tools keep
 working. [Stale loads](extension-troubleshooting.md#old-code-or-documentation-after-an-edit) ·
@@ -701,4 +702,4 @@ copies source, and installs dependencies before running the entry.
 | Package index | Set [`runtime_settings.python.index_url` in `vis.yml`](configuration.md#python-package-index). Normal pip authentication and certificate settings apply. Missing wheels and failed installs block the entry. |
 | `requires-python` | Checks embedded Python without downloading another interpreter. |
 | `/reload` | Snapshots source and resolves dependencies for changed or failed extensions. Unchanged scans skip both. Reload rebuilds workers after dependency changes. [In-progress calls](extension-development.md#reload-after-changes) |
-| `/reload --all` | Does both for every extension. |
+| `/reload --all` | Does both for every extension in the current session. |

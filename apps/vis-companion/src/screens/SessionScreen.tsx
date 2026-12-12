@@ -2875,12 +2875,12 @@ export function SessionScreen({
   }, [client, sid]);
   useEffect(() => {
     if (!isActive) return;
-    const off = onExtensionsReloaded(client.base, refreshSlashCommands);
+    const off = onExtensionsReloaded(client.base, refreshSlashCommands, sid);
     return () => {
       off();
       slashRead.current?.abort();
     };
-  }, [client.base, isActive, refreshSlashCommands]);
+  }, [client.base, isActive, refreshSlashCommands, sid]);
   useEffect(() => {
     if (isActive && slashMode) refreshSlashCommands();
   }, [isActive, slashMode, refreshSlashCommands]);

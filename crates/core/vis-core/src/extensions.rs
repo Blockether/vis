@@ -7,10 +7,16 @@ use std::sync::Arc;
 pub mod client;
 pub mod packages;
 
-/// Reload the host catalogs and tell subscribed clients when the reload ends.
+#[derive(Debug)]
+pub enum ReloadTarget {
+    Session(String),
+    Catalog(Option<String>),
+}
+
+/// A session reload belongs only to that session's event stream.
 pub async fn reload(
     g: &crate::Gateway,
-    root: Option<String>,
+    target: ReloadTarget,
 ) -> Result<(String, Reload), ApiError> {
     let id = g.ports().random.uuid().ok_or_else(|| {
         ApiError::new(
@@ -19,17 +25,21 @@ pub async fn reload(
             "The extension runtime is not available",
         )
     })?;
-    let report = g.services().extensions.reload(root).await?;
+    let sid = match &target {
+        ReloadTarget::Session(sid) => Some(sid.clone()),
+        ReloadTarget::Catalog(_) => None,
+    };
+    let report = g.services().extensions.reload(target).await?;
     g.services()
         .events
         .publish_view(
-            None,
+            sid.as_deref(),
             vis_events::Kind::ExtensionsReloaded,
             g.ports().clock.wall_ms(),
             [("reload_id".into(), serde_json::json!(id))]
                 .into_iter()
                 .collect(),
-            false,
+            sid.is_some(),
         )
         .await?;
     Ok((id, report))
@@ -126,7 +136,7 @@ pub trait Host {
     ) -> ApiFuture<'a, Option<Value>> {
         Box::pin(async { Ok(None) })
     }
-    fn reload(&self, _root: Option<String>) -> ApiFuture<'_, Reload> {
+    fn reload(&self, _target: ReloadTarget) -> ApiFuture<'_, Reload> {
         Box::pin(async {
             Err(ApiError::new(
                 503,

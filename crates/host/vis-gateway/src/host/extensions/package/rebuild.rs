@@ -88,7 +88,8 @@ async fn finish(gateway: &Weak<vis_core::Gateway>, lines: &[String]) {
             )
             .await;
     }
-    let _ = vis_core::extensions::reload(&gw, None).await;
+    let _ =
+        vis_core::extensions::reload(&gw, vis_core::extensions::ReloadTarget::Catalog(None)).await;
 }
 
 fn log(text: &str) {

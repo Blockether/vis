@@ -8,7 +8,7 @@ use serde_json::Value;
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::BTreeMap,
     fs, io,
     ops::{Deref, DerefMut},
@@ -39,8 +39,7 @@ pub(super) struct Cache(Rc<RefCell<State>>);
 
 #[derive(Default)]
 struct State {
-    current: BTreeMap<String, Weak<()>>,
-    generation: u64,
+    current: BTreeMap<String, Weak<Cell<bool>>>,
     idle: BTreeMap<String, Entry>,
     reaping: bool,
 }
@@ -49,21 +48,19 @@ struct State {
 pub(super) struct Lease {
     state: Weak<RefCell<State>>,
     id: String,
-    mark: Rc<()>,
-    generation: u64,
+    reusable: Rc<Cell<bool>>,
 }
 
 impl Cache {
     pub fn checkout(&self, id: &str) -> (Lease, Option<Entry>) {
         let mut state = self.0.borrow_mut();
         state.current.retain(|_, mark| mark.strong_count() > 0);
-        let mark = Rc::new(());
-        state.current.insert(id.into(), Rc::downgrade(&mark));
+        let reusable = Rc::new(Cell::new(true));
+        state.current.insert(id.into(), Rc::downgrade(&reusable));
         let lease = Lease {
             state: Rc::downgrade(&self.0),
             id: id.into(),
-            mark,
-            generation: state.generation,
+            reusable,
         };
         let entry = state.idle.remove(id).filter(Entry::live);
         (lease, entry)
@@ -101,11 +98,21 @@ impl Cache {
             .count()
     }
 
+    pub(super) fn reload_session(&self, sid: &str) {
+        let mut state = self.0.borrow_mut();
+        if let Some(reusable) = state.current.get(sid).and_then(Weak::upgrade) {
+            reusable.set(false);
+        }
+        state.idle.remove(sid);
+    }
+
     pub fn clear(&self) {
         let mut state = self.0.borrow_mut();
         // Reload also runs after startup restores pending turns. Keep their calls
         // live, but never give the next turn a worker with the old bindings.
-        state.generation = state.generation.wrapping_add(1);
+        for reusable in state.current.values().filter_map(Weak::upgrade) {
+            reusable.set(false);
+        }
         state.idle.clear();
     }
 }
@@ -116,21 +123,18 @@ impl Lease {
             s.borrow()
                 .current
                 .get(&self.id)
-                .is_some_and(|mark| std::ptr::eq(mark.as_ptr(), Rc::as_ptr(&self.mark)))
+                .is_some_and(|mark| std::ptr::eq(mark.as_ptr(), Rc::as_ptr(&self.reusable)))
         })
     }
 
     pub fn park(&self, entry: Entry) {
-        if !self.current() || !entry.live() {
+        if !self.reusable.get() || !self.current() || !entry.live() {
             return;
         }
         let Some(state) = self.state.upgrade() else {
             return;
         };
         let mut state = state.borrow_mut();
-        if self.generation != state.generation {
-            return;
-        }
         // A text-only turn can return an older entry without using it.
         if state
             .idle
@@ -296,6 +300,10 @@ mod tests {
         let (leader, _) = cache.checkout("leader");
         assert!(!old.current());
         assert!(leader.current());
+        cache.reload_session("leader");
+        assert!(leader.current());
+        assert!(!leader.reusable.get());
+        assert!(child.current() && child.reusable.get());
         cache.release("leader");
         assert!(!leader.current());
         assert!(child.current());
@@ -310,7 +318,6 @@ mod tests {
     #[tokio::test]
     async fn warm_worker_without_task_handles_starts_once_until_it_exits() {
         use super::super::{NativeRandom, Scope, ToolClock, ToolPorts, WorkerAuthority};
-        use std::cell::Cell;
         use vis_guest::runtime::{
             Descriptor, Operation, Role, Runtime, RuntimeFuture, RuntimeWorker,
         };

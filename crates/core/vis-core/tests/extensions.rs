@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use std::rc::Rc;
 use vis_core::{
     Body, Config, Gateway, Ports, Request,
-    extensions::{Channel, Host, Keybinding, Reload},
+    extensions::{Channel, Host, Keybinding, Reload, ReloadTarget},
     ports::Readiness,
     services::{ApiFuture, Services, ShellHost, WorkCall},
     store::{Session, SessionFacts, Store, StoreFuture},
@@ -90,10 +90,17 @@ impl Host for Extensions {
             }])
         })
     }
-    fn reload(&self, root_dir: Option<String>) -> ApiFuture<'_, Reload> {
+    fn reload(&self, target: ReloadTarget) -> ApiFuture<'_, Reload> {
         Box::pin(async move {
-            assert!(root_dir.is_none());
-            Ok(Reload::default())
+            let mut report = Reload::default();
+            match target {
+                ReloadTarget::Session(sid) => {
+                    assert_eq!(sid, SID);
+                    report.loaded = 1;
+                }
+                ReloadTarget::Catalog(root) => assert!(root.is_none()),
+            }
+            Ok(report)
         })
     }
 }
@@ -392,6 +399,24 @@ fn catalogs_use_open_runtime_id_and_reload_returns_event_id() {
         200,
     );
     assert_schema("gateway", "extension_reload", &reply);
+}
+
+#[test]
+fn session_reload_keeps_its_target_even_without_a_project_root() {
+    let g = setup();
+    let reply = call(
+        &g,
+        "POST",
+        "/v1/extensions/reload",
+        "",
+        json!({"scope":"session","target_id":SID}),
+        200,
+    );
+    assert_eq!(reply["loaded"], 1);
+    for args in ["", "--all"] {
+        let report = ready(vis_core::turns::slashes::reload(&g, SID, args)).unwrap();
+        assert!(report.contains("Reloaded 1 extension"), "{report}");
+    }
 }
 
 /// Callback requests in order: method, path, client lease, body, status, reply.

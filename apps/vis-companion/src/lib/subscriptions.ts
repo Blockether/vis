@@ -1144,7 +1144,11 @@ export class SessionSubscriptionHub {
   }
 
   private noteExtensionReload(event: SseEvent): void {
-    if (event.type === 'extensions.reloaded') this.client.extensionsReloaded(typeof event.reload_id === 'string' ? event.reload_id : undefined);
+    if (event.type !== 'extensions.reloaded') return;
+    const id = typeof event.reload_id === 'string' ? event.reload_id : undefined;
+    const sid = event.session_id ?? event.sid;
+    if (sid) this.client.extensionsReloaded(id, sid);
+    else this.client.extensionsReloaded(id);
   }
 
   private applyLive(sid: string, entry: Session, event: SseEvent, epoch: string): void {

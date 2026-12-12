@@ -521,9 +521,10 @@ export function useProviderFleet(
   // fleet that the client read after it, without a second read here.
   useEffect(
     () =>
-      onRouterRefresh(client.base, (rows) => {
+      onRouterRefresh(client.base, (rows, sid) => {
+        if (sid && sid !== contextSessionId) return;
         // These are machine rows. A session context reads its own rows again.
-        if (contextSessionId) {
+        if (!sid && contextSessionId) {
           void reload();
           return;
         }

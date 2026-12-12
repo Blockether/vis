@@ -12,7 +12,7 @@ jail:
   enabled: true
 ```
 
-After edits, run `/reload`. Active sessions apply changes on the next message.
+After edits, run `/reload` in each session that needs the change. Send a message to apply it.
 
 | Inspect or set | Effect |
 | --- | --- |
@@ -357,7 +357,7 @@ jail:
 
 1. Check `vis_context["session"]["access"]["filesystem"]["deny_read"]` and `["deny_write"]`. The map omits empty
    rules and default network settings.
-2. After editing `vis.yml`, run `/reload` and send a message in each session. Vis resolves paths
+2. After editing `vis.yml`, in each session run `/reload` and send a message. Vis resolves paths
    and symlinks when building the session environment. The snapshot can reflect live root changes.
    To widen access after a YAML edit, reload.
 3. If the enforcer is missing, check the selected Python runtime for your platform's `libvisjail`

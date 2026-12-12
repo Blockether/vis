@@ -286,7 +286,7 @@ it('reads providers after a reload on a session attach', async () => {
   hub.subscribeSession('a', vi.fn());
   await vi.waitFor(() => expect(t.control).toHaveBeenCalledOnce());
   t.streams[0].emit({ type: 'extensions.reloaded', session_id: 'a', seq: 1, reload_id: 'r2' });
-  expect(t.methods.extensionsReloaded).toHaveBeenCalledExactlyOnceWith('r2');
+  expect(t.methods.extensionsReloaded).toHaveBeenCalledExactlyOnceWith('r2', 'a');
 });
 
 it('delivers a settings notice to each open view of the same gateway', () => {

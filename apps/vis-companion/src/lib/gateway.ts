@@ -975,15 +975,16 @@ export function onSettingsChanged(base: string, receive: () => void): () => void
 }
 
 /** Mounted provider lists per gateway base URL, given the fleet after an extension reload. */
-const routerRefreshListeners = new Map<string, Set<(rows: RouterProvider[]) => void>>();
-const extensionReloadListeners = new Map<string, Set<() => void>>();
+const routerRefreshListeners = new Map<string, Set<(rows: RouterProvider[], sid?: string) => void>>();
+const extensionReloadListeners = new Map<string, Set<(sid?: string) => void>>();
 
-export function onExtensionsReloaded(base: string, receive: () => void): () => void {
+export function onExtensionsReloaded(base: string, receive: () => void, sessionId?: string): () => void {
   const listeners = extensionReloadListeners.get(base) ?? new Set();
-  listeners.add(receive);
+  const notify = (sid?: string) => { if (!sid || sid === sessionId) receive(); };
+  listeners.add(notify);
   extensionReloadListeners.set(base, listeners);
   return () => {
-    listeners.delete(receive);
+    listeners.delete(notify);
     if (!listeners.size) extensionReloadListeners.delete(base);
   };
 }
@@ -996,7 +997,7 @@ const SEEN_RELOADS_LIMIT = 16;
  * Extension code registers providers, so a reload can add, change or remove one
  * (#393). A mounted list paints the new rows without waiting for `ROUTER_TTL_MS`.
  */
-export function onRouterRefresh(base: string, receive: (rows: RouterProvider[]) => void): () => void {
+export function onRouterRefresh(base: string, receive: (rows: RouterProvider[], sid?: string) => void): () => void {
   let listeners = routerRefreshListeners.get(base);
   if (!listeners) {
     listeners = new Set();
@@ -3326,7 +3327,7 @@ export class GatewayClient {
       reloadId = reload.reload_id;
       return reload;
     } finally {
-      this.extensionsReloaded(reloadId);
+      this.extensionsReloaded(reloadId, target?.scope === 'session' ? target.target_id : undefined);
     }
   }
 
@@ -3616,31 +3617,30 @@ export class GatewayClient {
    * Read the fleet again after an extension reload, and give the rows to mounted
    * provider lists. Settings and the `extensions.reloaded` event both end here.
    *
-   * The gateway sends that event to every client after each reload, also for the
-   * reload that this client requested. A `reloadId` that was seen before is skipped.
+   * A session reload refreshes only the providers for that session. A `reloadId` that was seen before is skipped.
    *
    * The read asks live only the providers that the reload added or changed, so
    * its cost does not grow with the fleet. Until it lands, the old rows still
    * paint but no longer count as fresh.
    */
-  extensionsReloaded(reloadId?: string): void {
+  extensionsReloaded(reloadId?: string, sessionId?: string): void {
     const key = this.base;
     if (reloadId) {
       const seen = seenReloads.get(key) ?? [];
       if (seen.includes(reloadId)) return;
       seenReloads.set(key, [...seen, reloadId].slice(-SEEN_RELOADS_LIMIT));
     }
-    for (const receive of extensionReloadListeners.get(key) ?? []) receive();
+    for (const receive of extensionReloadListeners.get(key) ?? []) receive(sessionId);
     // Session context rows go stale too. Their lists read them again on this refresh.
-    for (const stale of routerKeys(key)) {
+    for (const stale of sessionId ? [routerKey(key, sessionId)] : routerKeys(key)) {
       const entry = routerCache.get(stale);
       if (entry) routerCache.set(stale, { ...entry, at: 0 });
       // A read that started before the reload can carry the old fleet.
       routerInflight.delete(stale);
     }
-    void this.router(undefined, { probe: 'changed' })
+    void this.router(undefined, { probe: 'changed', contextSessionId: sessionId })
       .then((rows) => {
-        for (const receive of routerRefreshListeners.get(key) ?? []) receive(rows);
+        for (const receive of routerRefreshListeners.get(key) ?? []) receive(rows, sessionId);
       })
       .catch(() => undefined);
   }

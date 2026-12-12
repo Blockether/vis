@@ -161,6 +161,15 @@ impl Cache {
         self.sessions.borrow_mut().remove(sid);
     }
 
+    pub(super) fn reload_session(&self, facts: &SessionFacts, sources: ConfigSources) {
+        self.release(&facts.session.id);
+        // Repeat discovery on the next read. Keep other sessions' rendered prompts.
+        let key = FoundKey::new(facts, sources);
+        self.found
+            .borrow_mut()
+            .retain(|(old, _)| old.root != key.root || old.sources != key.sources);
+    }
+
     pub(super) fn found(&self, key: &FoundKey) -> Option<Found> {
         self.found
             .borrow()

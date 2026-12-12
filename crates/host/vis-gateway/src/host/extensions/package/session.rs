@@ -120,6 +120,7 @@ pub(in crate::host) struct Extensions {
     prompts: Vec<Prompt>,
     hooks: Vec<OpHook>,
     pub(in crate::host) guidance_roots: Vec<PathBuf>,
+    pub(in crate::host) project_names: BTreeSet<String>,
 }
 
 /// One declared `before` or `after` hook of an operation, such as `py3`.
@@ -927,6 +928,7 @@ enum Row {
 
 /// Where an admitted package adds its guidance root and nested calls.
 struct Place {
+    from_project: bool,
     project: Option<PathBuf>,
     door: Option<nested::Door>,
 }
@@ -971,6 +973,7 @@ impl<'a> Load<'a> {
         }
         let door = self.dispatcher.map(nested::Dispatcher::door);
         let place = Place {
+            from_project: snapshot.project,
             project: snapshot.nested_project(),
             door: door.clone(),
         };
@@ -1845,6 +1848,11 @@ impl Extensions {
         self.add(tools, worker, bound, &declaration);
         if let Some(project) = place.project {
             self.guidance_roots.push(project);
+        }
+        if place.from_project
+            && let Some(name) = declaration.get("name").and_then(Value::as_str)
+        {
+            self.project_names.insert(name.into());
         }
         admitted.push(declaration);
     }

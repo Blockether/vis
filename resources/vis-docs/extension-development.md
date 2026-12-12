@@ -150,7 +150,7 @@ every extension, including changes outside those inputs.
 | `uv sync --check` | On extension changes. Vis skips sync if the environment is ready. |
 | After successful `uv sync` | Skips uv on next start. Checks when `pyproject.toml`, `uv.lock`, a local path source, or installed packages change. |
 
-The report's `Time` line and gateway's `reload-phases` log show phase times. Live sessions switch next turn.
+The report's `Time` line and gateway's `reload-phases` log show phase times. Only the current session switches next turn.
 Current calls can finish with old code. Vis then restarts those workers, ending threads and releasing locks.
 [Background work and reload](extension-api.md#background-work-and-reload)
 

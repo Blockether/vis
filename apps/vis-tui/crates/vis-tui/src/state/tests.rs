@@ -2718,6 +2718,13 @@ fn a_cold_attach_reads_each_catalog_once_until_invalidated() {
         102,
     );
     assert_eq!(reads(replay), 0);
+    app.reduce(Message::Opened(row("other")));
+    let targeted = push(
+        &mut app,
+        json!({"type":"extensions.reloaded","reload_id":"targeted","seq":2}),
+        103,
+    );
+    assert_eq!(reads(targeted), 3);
 }
 
 #[test]

@@ -203,7 +203,12 @@ fn reload<'a>(g: &'a Gateway, r: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             return Err(invalid());
         }
         let t = settings::request_target(g, r, &b).await?;
-        let (id, loaded) = crate::extensions::reload(g, t.root).await?;
+        let target = if t.scope == "session" {
+            crate::extensions::ReloadTarget::Session(t.id.ok_or_else(invalid)?)
+        } else {
+            crate::extensions::ReloadTarget::Catalog(t.root)
+        };
+        let (id, loaded) = crate::extensions::reload(g, target).await?;
         Ok(ok(
             json!({"loaded":loaded.loaded,"failed":loaded.failed,"scopes":loaded.scopes,"reload_id":id}),
         ))

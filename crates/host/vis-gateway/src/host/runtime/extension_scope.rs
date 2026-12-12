@@ -52,6 +52,56 @@ pub(super) struct Catalog {
     context_digest: Value,
 }
 
+impl Catalog {
+    fn reload_report(
+        &self,
+        home: &Path,
+        user: &Path,
+        root: Option<&Path>,
+        sources: ConfigSources,
+    ) -> vis_core::extensions::Reload {
+        let mut report = vis_core::extensions::Reload::default();
+        let project_dir = root.map(|root| root.join(".vis/extensions"));
+        for (scope, path) in super::super::extensions::directories(home, user, root) {
+            let project = scope == "project";
+            let enabled = if project {
+                sources.project
+            } else {
+                sources.global
+            };
+            if !enabled {
+                continue;
+            }
+            let names: Vec<_> = self
+                .declarations
+                .iter()
+                .filter_map(|row| row.get("name")?.as_str())
+                .filter(|name| self.workers.project_names.contains(*name) == project)
+                .collect();
+            let failed = self
+                .failed
+                .iter()
+                .filter(|failure| {
+                    failure
+                        .file
+                        .as_ref()
+                        .zip(project_dir.as_ref())
+                        .is_some_and(|(file, dir)| file.starts_with(dir))
+                        == project
+                })
+                .count();
+            report.loaded = report
+                .loaded
+                .saturating_add(u64::try_from(names.len()).unwrap_or(u64::MAX));
+            report.failed = report
+                .failed
+                .saturating_add(u64::try_from(failed).unwrap_or(u64::MAX));
+            report.scopes.push(json!({"scope":scope, "dirs":[path], "loaded":names.len(), "failed":failed, "extensions":names}));
+        }
+        report
+    }
+}
+
 pub(super) fn context_digest(catalog: Option<&Catalog>) -> Value {
     catalog.map_or_else(|| extension_digest(&[]), |row| row.context_digest.clone())
 }
@@ -282,6 +332,35 @@ impl Installed {
         })
     }
 
+    pub(crate) async fn reload_session(
+        &self,
+        sid: String,
+    ) -> Result<vis_core::extensions::Reload, ApiError> {
+        let _load = self.extension_reload.lock().await;
+        let facts = self
+            .store
+            .session_get(sid.clone())
+            .await?
+            .ok_or_else(|| ApiError::new(404, "not-found", "Session not found"))?;
+        let runtime = &facts.session.runtime_id;
+        let package = self
+            .package(runtime)
+            .ok_or_else(|| runtime_unavailable(runtime))?;
+        let sources = self.prompt_sources(&facts).await?;
+        let root = facts.root.as_ref().map(PathBuf::from);
+        let (home, user) = host_roots(&self.home).map_err(|_| config_error())?;
+
+        self.retained.reload_session(&sid);
+        self.prompt_cache.reload_session(&facts, sources);
+        super::super::extensions::release_worker_views(&sid);
+        self.release_extension_session(&sid).await;
+        let catalog = self
+            .extension_scope(&sid, root.clone(), sources, package)
+            .await
+            .map_err(|_| runtime_unavailable(runtime))?;
+        Ok(catalog.reload_report(&home, &user, root.as_deref(), sources))
+    }
+
     pub(crate) async fn release_extension_session(&self, sid: &str) {
         self.extension_scopes.release(sid).await;
         self.provider_scopes.release(sid);
@@ -383,6 +462,21 @@ mod tests {
         rows.iter()
             .map(|row| (row.key.session.as_str(), row.key.root.as_deref()))
             .collect()
+    }
+
+    #[tokio::test]
+    async fn reloading_a_session_keeps_its_neighbours_in_the_same_project() {
+        let scopes = Scopes::default();
+        let root = Some("/tmp/worktree");
+        for sid in ["", "one", "two"] {
+            scopes
+                .rows
+                .borrow_mut()
+                .push(row(sid, root, Instant::now()));
+        }
+        scopes.release("one").await;
+        let path = Some(Path::new("/tmp/worktree"));
+        assert_eq!(kept(&scopes.rows.borrow()), [("", path), ("two", path)]);
     }
 
     #[test]

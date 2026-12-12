@@ -894,7 +894,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                         let gateway = gateway.clone();
                         event_tasks.spawn_local(async move {
                             if gateway.services().extensions.automation_runner().is_some() {
-                                let _ = gateway.services().extensions.reload(None).await;
+                                let _ = gateway.services().extensions.reload(vis_core::extensions::ReloadTarget::Catalog(None)).await;
                             }
                             let mut scheduler = vis_core::automation::Scheduler::default();
                             let mut awake = crate::awake::Awake::default();

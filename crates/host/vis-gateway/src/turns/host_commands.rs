@@ -84,7 +84,7 @@ pub(super) async fn run(
             .await
             .map_err(api)?
             .ok_or(RunError::StaleRun)?,
-        Command::Reload => match slashes::reload(&gateway, facts.root, args).await {
+        Command::Reload => match slashes::reload(&gateway, &run.session_id, args).await {
             Ok(text) => text,
             Err(error) => format!(
                 "**Reload failed**\n\n{}",

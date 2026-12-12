@@ -61,6 +61,26 @@ describe('settings catalog revision', () => {
 });
 
 describe('extension reload', () => {
+  it('only refreshes the session that requested a reload', async () => {
+    const fetching = vi.fn((url: RequestInfo | URL) =>
+      Promise.resolve(new URL(String(url)).pathname === '/v1/router'
+        ? json({ providers: [] }) : json({ reload_id: 'only-a' })),
+    );
+    const { GatewayClient, onExtensionsReloaded } = await relaunch(fetching as unknown as typeof fetch);
+    const client = new GatewayClient(conn);
+    const a = vi.fn();
+    const b = vi.fn();
+    const offA = onExtensionsReloaded(client.base, a, 'a/b');
+    const offB = onExtensionsReloaded(client.base, b, 'other');
+    await client.reloadExtensions(target);
+    expect(a).toHaveBeenCalledOnce();
+    expect(b).not.toHaveBeenCalled();
+    const reads = fetching.mock.calls.map(([url]) => new URL(String(url))).filter(u => u.pathname === '/v1/router');
+    expect(reads.map(u => u.searchParams.get('context_session_id'))).toEqual(['a/b']);
+    offA();
+    offB();
+  });
+
   // #302: reload sends only the settings owner; reading the catalog never runs code.
   it('posts the settings target and returns the load counts', async () => {
     const fetching = vi.fn(() => Promise.resolve(json({ loaded: 2, failed: 1 })));
