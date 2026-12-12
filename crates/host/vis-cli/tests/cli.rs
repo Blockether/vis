@@ -45,7 +45,7 @@ fn pinned_usage_errors_use_the_correct_stream() {
             &["gateway", "sttaus", "--help"][..],
             format!(
                 "Unknown command: vis-agent gateway sttaus\n\n{}",
-                include_str!("fixtures/gateway-help.txt")
+                invoke(&["gateway", "--help"]).stdout
             ),
         ),
         (
@@ -92,7 +92,7 @@ fn global_selectors_and_child_arguments_stay_separate() {
     let (globals, command) = parse(
         [
             "--gateway=server",
-            "gateway",
+            "__launch",
             "tui",
             "--runtime",
             "sample-2",
@@ -206,4 +206,32 @@ fn runnable_parent_refuses_an_unknown_subcommand() {
     );
     let out = invoke(&["automations", "bogus", "--zz"]);
     assert!(out.stdout.starts_with("Unknown flag: --zz\n"));
+}
+
+#[test]
+fn gateway_only_manages_the_daemon() {
+    let help = invoke(&["gateway", "--help"]);
+    assert_eq!(help.code, 0);
+    let menu = help.stdout.split_once("SUBCOMMANDS\n").unwrap().1;
+    let names: Vec<_> = menu
+        .lines()
+        .take_while(|line| !line.is_empty())
+        .filter_map(|line| line.split_whitespace().next())
+        .collect();
+    assert_eq!(names, ["start", "status", "stop", "pair"]);
+    for client in ["tui", "desktop", "web"] {
+        assert_eq!(invoke(&["gateway", client]).code, 2);
+        assert_eq!(invoke(&["gateway", client, "--help"]).code, 2);
+    }
+}
+
+#[test]
+fn the_launcher_passes_desktop_arguments_to_the_child() {
+    let (_, command) =
+        parse(["__launch", "desktop", "--", "open", "-W", "Vis.app"].map(str::to_owned));
+    let Command::Gateway(GatewayCommand::Desktop, args) = command else {
+        panic!("expected desktop helper")
+    };
+    assert_eq!(args.raw, ["--", "open", "-W", "Vis.app"]);
+    assert!(!invoke(&["--help"]).stdout.contains("__launch"));
 }

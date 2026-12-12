@@ -54,6 +54,10 @@ fn pinned_built_in_commands_render_help_with_the_registered_flags() {
         } else {
             heading.split_ascii_whitespace().collect::<Vec<_>>()
         };
+        if matches!(words.as_slice(), ["gateway", "tui" | "desktop"]) {
+            assert!(help(&words).is_err(), "{heading} is now a root command");
+            continue;
+        }
         if matches!(words.as_slice(), ["extension", "requests" | "approve"]) {
             continue; // LX4 owns the access review commands and their flags.
         }

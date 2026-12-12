@@ -397,6 +397,11 @@ fn engine_words(
         list.extend(children(&state.path));
         if state.path.is_empty() {
             list.extend(
+                specs::APPS
+                    .iter()
+                    .map(|&(name, doc)| Candidate::new(name, doc)),
+            );
+            list.extend(
                 extra
                     .iter()
                     .map(|e| Candidate::new(e.name, first_line(e.doc))),
@@ -628,6 +633,9 @@ mod tests {
             "sessions",
             "gateway",
             "providers",
+            "desktop",
+            "tui",
+            "web",
             "install",
             "update",
             "help",
@@ -641,6 +649,7 @@ mod tests {
     #[test]
     fn subcommands_flags_and_dynamic_values() {
         for (line, current, expected) in [
+            ("gateway", "", &["start", "status", "stop", "pair"][..]),
             ("gateway", "st", &["start", "status", "stop"][..]),
             ("sessions show", "", &["3a7b2c1d-0000"][..]),
             ("providers status", "op", &["openai"][..]),

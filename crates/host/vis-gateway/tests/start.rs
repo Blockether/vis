@@ -612,7 +612,7 @@ fn launcher_spawns_attaches_leases_and_stops_an_isolated_gateway() {
         .unwrap();
     assert!(before.status.success() && before.stdout.is_empty());
     let mut helper = cli(&root).env("VIS_GATEWAY_START_PORT", "0")
-        .args(["--runtime", "python", "gateway", "tui", "--", "/bin/sh", "-c",
+        .args(["--runtime", "python", "__launch", "tui", "--", "/bin/sh", "-c",
                r#"test -n "$VIS_GATEWAY_TOKEN" && test "$VIS_TUI_LOCAL_GATEWAY" = "$VIS_GATEWAY_URL" && test "$VIS_RUNTIME" = python || exit 3; read -r line; exit 7"#])
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     // Keep the child alive until the status and idle check have observed its lease.
@@ -752,7 +752,7 @@ fn launcher_retries_a_missed_probe_without_spawning() {
     });
     let output = cli(&test.root)
         .env("VIS_GATEWAY_START_PORT", "0")
-        .args(["gateway", "tui", "--", "/usr/bin/true"])
+        .args(["__launch", "tui", "--", "/usr/bin/true"])
         .output()
         .unwrap();
     assert!(
@@ -2006,7 +2006,7 @@ fn invalid_configuration_stops_print_and_tui_with_status_2_and_doctor_names_it()
     );
     for args in [
         &["-p", "hello"][..],
-        &["gateway", "tui", "--", "/usr/bin/true"],
+        &["__launch", "tui", "--", "/usr/bin/true"],
     ] {
         let result = cli(&home.root)
             .current_dir(&project)

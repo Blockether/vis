@@ -835,24 +835,6 @@ pub(super) const SPECS: &[Spec] = &[
         examples: &[],
     },
     Spec {
-        path: &["gateway", "tui"],
-        doc: "Run the terminal client with a local gateway lease (used by the launcher).",
-        usage: None,
-        raw: true,
-        runnable: true,
-        args: &[],
-        examples: &[],
-    },
-    Spec {
-        path: &["gateway", "desktop"],
-        doc: "Open the desktop app with a local gateway that stays up while the app runs (used by the launcher).",
-        usage: None,
-        raw: true,
-        runnable: true,
-        args: &[],
-        examples: &[],
-    },
-    Spec {
         path: &["gateway", "start"],
         doc: "Start the long-lived gateway daemon (HTTP + SSE runtime) in the foreground, always on THIS machine.",
         usage: Some(

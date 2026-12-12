@@ -296,6 +296,24 @@ fn parse_command(args: &[String], run: Vec<String>) -> Command {
     if args.len() == 1 && matches!(word, Some("version" | "-V" | "--version")) {
         return Command::Version;
     }
+    // The launcher supplies the executable. Keep its arguments out of public commands.
+    if let [launch, client, raw @ ..] = args
+        && launch == "__launch"
+        && raw.first().is_some_and(|word| word == "--")
+        && let Some(command) = match client.as_str() {
+            "tui" => Some(GatewayCommand::Tui),
+            "desktop" => Some(GatewayCommand::Desktop),
+            _ => None,
+        }
+    {
+        return Command::Gateway(
+            command,
+            Arguments {
+                raw: raw.to_vec(),
+                ..Arguments::default()
+            },
+        );
+    }
     // Shell completion: hidden from the help, so that the help stays as in Vis.
     if let Some(word @ ("completion" | "__complete")) = word {
         return Command::Local(
@@ -397,8 +415,6 @@ fn parse_command(args: &[String], run: Vec<String>) -> Command {
         ["gateway", "status"] => Command::Gateway(GatewayCommand::Status, parsed),
         ["gateway", "stop"] => Command::Gateway(GatewayCommand::Stop, parsed),
         ["gateway", "pair"] => Command::Gateway(GatewayCommand::Pair, parsed),
-        ["gateway", "tui"] => Command::Gateway(GatewayCommand::Tui, parsed),
-        ["gateway", "desktop"] => Command::Gateway(GatewayCommand::Desktop, parsed),
         ["web"] => Command::Gateway(GatewayCommand::Web, parsed),
         // A bare `automations` lists them, as in Vis.
         ["automations"] => {

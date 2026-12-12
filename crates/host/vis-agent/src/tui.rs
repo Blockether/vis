@@ -8,8 +8,8 @@ const LAUNCHER_FLAGS: [&str; 2] = ["--measure", "--stream-trace"];
 pub(crate) enum Launch {
     /// Run the engine with these arguments.
     Engine(Vec<String>),
-    /// Run the terminal client through the engine: `gateway tui -- <tui> ARGS`.
-    /// `before` goes before `gateway` (the session runtime), `after` after the client.
+    /// Run the terminal client through the engine: `__launch tui -- <tui> ARGS`.
+    /// `before` goes before `__launch` (the session runtime), `after` after the client.
     LocalTui {
         before: Vec<String>,
         after: Vec<String>,
@@ -145,7 +145,7 @@ fn tui(runtime: Vec<String>, args: Vec<String>, remote_gateway_env: bool) -> Lau
 /// The engine arguments that run a local terminal client.
 pub(crate) fn local_tui_args(before: &[String], tui: &str, after: &[String]) -> Vec<String> {
     let mut out: Vec<String> = before.to_vec();
-    out.extend(["gateway", "tui", "--", tui].map(str::to_owned));
+    out.extend(["__launch", "tui", "--", tui].map(str::to_owned));
     out.extend(after.iter().cloned());
     out
 }
@@ -260,7 +260,7 @@ mod tests {
     fn local_tui_engine_arguments() {
         assert_eq!(
             local_tui_args(&args("--runtime x"), "/b/vis-tui", &args("--debug")),
-            args("--runtime x gateway tui -- /b/vis-tui --debug")
+            args("--runtime x __launch tui -- /b/vis-tui --debug")
         );
     }
 }

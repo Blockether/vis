@@ -135,7 +135,7 @@ An update copies the new engine to the command path. Windows first moves the run
 | Asset | `vis-companion-<version>-<platform>.<ext>`. Suffixes are `macos-universal.dmg`, `linux-x64.AppImage`, `linux-arm64.AppImage`, `windows-x64.msi` and `windows-arm64.msi`. |
 | Install | `$VIS_HOME/install/desktop/[beta/\|dev/]<platform>/<version>`. `current` selects the version. Installs without admin access. `hdiutil` and `ditto` copy `Vis.app`. `msiexec /a` unpacks the MSI into an administrative image. |
 | macOS copy | `/Applications` by default. Override with `VIS_APPLICATIONS_DIR` or leave it empty to skip. |
-| Run | `gateway desktop --` keeps the local gateway up while the app runs. |
+| Run | `__launch desktop --` keeps the local gateway up while the app runs. |
 | Update | Refreshes the installed app on the same track, or installs the selected `desktop` component. Failures warn. Dev builds `apps/vis-companion` from dev source with `npm`. |
 
 ### Release workflow

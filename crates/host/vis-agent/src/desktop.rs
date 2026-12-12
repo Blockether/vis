@@ -615,7 +615,7 @@ pub(crate) fn run(ctx: &Ctx, parsed: &Parsed, engine: Option<PathBuf>) -> io::Re
     let open = open_command(&platform, &version_dir, engine.is_some());
     let (program, args) = if let Some(engine) = engine {
         let mut args = launch.debug;
-        args.extend(["gateway", "desktop", "--"].map(str::to_owned));
+        args.extend(["__launch", "desktop", "--"].map(str::to_owned));
         args.extend(open);
         (engine, args)
     } else {
@@ -669,7 +669,7 @@ pub(crate) fn is_other_desktop(
     if command.contains(&format!("{keep}/"))
         || command.starts_with("open ")
         || command.contains("/open ")
-        || command.contains(" gateway desktop -- ")
+        || command.contains(" __launch desktop -- ")
     {
         return false;
     }
@@ -872,7 +872,7 @@ mod tests {
             ("/Applications/Vis Beta.app/Contents/MacOS/pake-vis", true),
             ("/v/install/desktop/linux-x64/0.9.2/Vis.AppImage", false),
             ("open -W -n -a /Applications/Vis.app/", false),
-            ("/b/vis-agent-native gateway desktop -- open", false),
+            ("/b/vis-agent-native __launch desktop -- open", false),
             ("/usr/bin/vim notes", false),
         ] {
             assert_eq!(
