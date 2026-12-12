@@ -450,6 +450,45 @@ fn upgrades_generation_38_without_the_subagent_model_columns() {
 }
 
 #[test]
+fn upgrades_generation_40_without_the_routing_policy_and_keeps_secrets() {
+    let temp = Temp::new();
+    SqliteStore::open(&temp.0).unwrap().close();
+    let conn = Connection::open(temp.0.join("store.db")).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE session_routing_policy (
+           session_id TEXT PRIMARY KEY NOT NULL REFERENCES session_soul(id) ON DELETE CASCADE,
+           locked INTEGER NOT NULL CHECK (locked IN (0, 1)));
+         INSERT INTO secret(name,kind,source,key_id,sealed,created_at,updated_at,expires_at)
+           VALUES('kept','token','user',1,x'00',1,1,9999999999999);
+         UPDATE vis_schema SET generation=40 WHERE id=1;",
+    )
+    .unwrap();
+    drop(conn);
+    let store = SqliteStore::open(&temp.0).unwrap();
+    store
+        .read(|db| {
+            let generation: i64 =
+                db.query_row("SELECT generation FROM vis_schema WHERE id=1", [], |r| {
+                    r.get(0)
+                })?;
+            assert_eq!(generation, GENERATION);
+            let left: i64 = db.query_row(
+                "SELECT count(*) FROM sqlite_schema WHERE name='session_routing_policy'",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(left, 0);
+            let secrets: i64 =
+                db.query_row("SELECT count(*) FROM secret WHERE name='kept'", [], |r| {
+                    r.get(0)
+                })?;
+            assert_eq!(secrets, 1);
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
 fn newest_row_lookups_keep_their_compiled_plan() {
     use rusqlite::StatementStatus;
 

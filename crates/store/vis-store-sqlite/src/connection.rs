@@ -10,10 +10,11 @@ use std::time::Duration;
 
 use crate::schema::schema;
 use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
-/// The native store generation. Generation 40 adds a key and an expiry to each
-/// sealed secret; generation 39 drops the subagent model columns; generation 38
-/// adds the sealed `secret` table; generation 37 lets sessions select a runtime by name.
-pub const GENERATION: i64 = 40;
+/// The native store generation. Generation 41 drops the routing lock table;
+/// generation 40 adds a key and an expiry to each sealed secret; generation 39
+/// drops the subagent model columns; generation 38 adds the sealed `secret`
+/// table; generation 37 lets sessions select a runtime by name.
+pub const GENERATION: i64 = 41;
 // The vendored `schema.sql` must be the generation that this store writes.
 const _: () = assert!(crate::sql::GENERATION == GENERATION);
 const WRITE_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -399,7 +400,7 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
         crate::sql::DISPLAY_REQUEST_FROM => {
             db.execute_batch(crate::sql::DISPLAY_REQUEST_UPGRADE)?
         }
-        32..=39 => (),
+        32..=40 => (),
         _ => return Err(SchemaError::mismatch(Some(stored))),
     }
     let schema = schema()?;
@@ -416,10 +417,15 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
     }
     remove_runtime_pins(db, &schema)?;
     remove_agent_models(db)?;
-    let (_, secrets) = schema
-        .split_once("-- Sealed secrets (generation 40).")
-        .ok_or(Error::Invalid("Missing schema upgrade."))?;
-    db.execute_batch(secrets)?;
+    // Model pins no longer lock routing.
+    db.execute_batch("DROP TABLE IF EXISTS session_routing_policy;")?;
+    // The secret block drops and recreates its table, so it runs only before generation 40.
+    if stored < 40 {
+        let (_, secrets) = schema
+            .split_once("-- Sealed secrets (generation 40).")
+            .ok_or(Error::Invalid("Missing schema upgrade."))?;
+        db.execute_batch(secrets)?;
+    }
     // Leave retired iteration columns in the old layout. SQLite would rewrite every row.
     db.execute(
         "UPDATE vis_schema SET generation=?1,updated_at=?2 WHERE id=1",

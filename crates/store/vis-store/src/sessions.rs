@@ -168,5 +168,4 @@ pub struct SessionPageFacts {
     pub root_id: Option<String>,
     pub agent: Option<Agent>,
     pub team: Option<AgentTeamCounts>,
-    pub is_routing_locked: bool,
 }

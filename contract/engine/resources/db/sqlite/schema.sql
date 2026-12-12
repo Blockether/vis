@@ -146,12 +146,6 @@ CREATE TABLE session_soul (
   imported_from     TEXT CHECK (imported_from IS NULL OR json_valid(imported_from))
 );
 
--- Human model picks lock automatic routing until the user clears the preference.
-CREATE TABLE session_routing_policy (
-  session_id TEXT PRIMARY KEY NOT NULL REFERENCES session_soul(id) ON DELETE CASCADE,
-  locked INTEGER NOT NULL CHECK (locked IN (0, 1))
-);
-
 -- Managed delegation metadata. Context is a model-message snapshot, never runtime handles.
 CREATE TABLE session_agent (
   session_id       TEXT PRIMARY KEY NOT NULL REFERENCES session_soul(id) ON DELETE CASCADE,

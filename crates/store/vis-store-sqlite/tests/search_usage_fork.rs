@@ -216,7 +216,6 @@ fn fork_at_turn_copies_a_prefix_with_fresh_ids_and_settings() {
     turn(&db, &sid, "after fork");
     db.set_scoped_setting(SettingScope::Session, &sid, "sounds", Some(&json!(false)))
         .unwrap();
-    db.session_lock_routing(&sid, true).unwrap();
     let fork = db
         .session_fork_with_state(&sid, &old, "/fork", &mut |_, _| Ok(()))
         .unwrap()
@@ -236,7 +235,6 @@ fn fork_at_turn_copies_a_prefix_with_fresh_ids_and_settings() {
         db.session_turns(&sid).unwrap()[0].meta.status,
         TurnStatus::Running
     );
-    assert!(db.session_routing_locked(&fork).unwrap());
     assert_eq!(
         db.scoped_settings(SettingScope::Session, &fork).unwrap()["sounds"],
         false

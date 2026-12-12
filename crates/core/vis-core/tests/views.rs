@@ -138,7 +138,6 @@ impl Store for ViewSession {
                     is_claimed: false,
                     was_failed: false,
                     was_interrupted: false,
-                    is_routing_locked: false,
                 }),
             )
         })

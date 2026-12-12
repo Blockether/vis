@@ -1,5 +1,5 @@
 pub(crate) use crate::sql::LATEST_STATE;
-use crate::sql::{self, CREATE_SOUL, CREATE_STATE, LOCKED, ROOTS, SESSION_LIST};
+use crate::sql::{self, CREATE_SOUL, CREATE_STATE, ROOTS, SESSION_LIST};
 use crate::types::*;
 use crate::{Error, Result, SqliteStore, json_col, new_id, now_ms, one, payload, rows};
 use rusqlite::{Connection, Row, params};
@@ -121,18 +121,6 @@ impl SqliteStore {
     pub fn session_roots(&self) -> vis_store::Result<BTreeMap<String, String>> {
         self.read(|db| Ok(rows(db,"SELECT s.session_soul_id,r.root FROM session_state s JOIN session_root r ON r.id=s.root_id
             WHERE s.version=(SELECT max(x.version) FROM session_state x WHERE x.session_soul_id=s.session_soul_id) AND r.root<>''",[],|r| Ok((r.get(0)?,r.get(1)?)))?.into_iter().collect()))
-    }
-
-    pub fn session_routing_locked(&self, id: &str) -> vis_store::Result<bool> {
-        self.read(|db| {
-            Ok(one(
-                db,
-                "SELECT locked FROM session_routing_policy WHERE session_id=?1",
-                [id],
-                |r| r.get(0),
-            )?
-            .unwrap_or(false))
-        })
     }
 }
 
@@ -286,9 +274,6 @@ impl SessionStore for SqliteStore {
             })?
             .into_iter()
             .collect::<BTreeMap<_, _>>();
-            let locked = rows(db, LOCKED, [&ids], |r| r.get::<_, String>(0))?
-                .into_iter()
-                .collect::<std::collections::BTreeSet<_>>();
             let mut agents = crate::agents::agent_many(db, &ids)?;
             let mut teams = crate::agents::team_counts(db, &ids)?;
             Ok(sessions
@@ -302,7 +287,6 @@ impl SessionStore for SqliteStore {
                         root_id,
                         agent: agents.remove(&id),
                         team: teams.remove(&id),
-                        is_routing_locked: locked.contains(&id),
                     };
                     (id, facts)
                 })
@@ -459,10 +443,6 @@ impl SessionStore for SqliteStore {
             )?
             .flatten())
         })
-    }
-
-    fn session_lock_routing(&self, id: &str, locked: bool) -> vis_store::Result<()> {
-        self.write(|db| { db.execute("INSERT INTO session_routing_policy VALUES (?1,?2) ON CONFLICT(session_id) DO UPDATE SET locked=excluded.locked",params![id,locked])?; Ok(()) })
     }
 
     fn session_prompt_cache(&self, state: &str) -> vis_store::Result<Option<Value>> {

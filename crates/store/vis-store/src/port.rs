@@ -73,7 +73,6 @@ pub trait SessionStore {
     ) -> Result<()>;
     fn session_set_favorite(&self, id: &str, enabled: bool) -> Result<Option<i64>>;
     fn session_set_archived(&self, id: &str, enabled: bool) -> Result<Option<i64>>;
-    fn session_lock_routing(&self, id: &str, locked: bool) -> Result<()>;
     fn session_prompt_cache(&self, state: &str) -> Result<Option<Value>>;
     /// The caller supplies the provider TTL. This store does not own provider policy.
     fn session_set_prompt_cache(

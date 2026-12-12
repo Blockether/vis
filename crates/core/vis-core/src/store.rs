@@ -144,7 +144,6 @@ pub struct SessionFacts {
     pub is_claimed: bool,
     pub was_failed: bool,
     pub was_interrupted: bool,
-    pub is_routing_locked: bool,
 }
 
 #[derive(Clone, Debug)]

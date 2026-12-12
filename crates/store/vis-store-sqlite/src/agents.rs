@@ -596,7 +596,7 @@ mod tests {
 
     #[test]
     fn page_facts_match_single_session_reads() {
-        let (db, leader, child, other) = sessions();
+        let (db, leader, child, _) = sessions();
         let p = db
             .project_create(&NewProject {
                 name: "facts".into(),
@@ -604,8 +604,6 @@ mod tests {
             })
             .unwrap();
         db.session_set_project(&leader, Some(&p.id)).unwrap();
-        db.session_lock_routing(&child, true).unwrap();
-        db.session_lock_routing(&other, false).unwrap();
         let facts = db
             .session_page_facts(&[
                 leader.clone(),
@@ -626,10 +624,6 @@ mod tests {
                     .unwrap()
                     .remove(id)
             );
-            assert_eq!(
-                row.is_routing_locked,
-                db.session_routing_locked(id).unwrap()
-            );
         }
         assert_eq!(
             facts[&leader].session.project_name.as_deref(),
@@ -642,7 +636,6 @@ mod tests {
                 total: 1
             })
         );
-        assert!(facts[&child].is_routing_locked);
         assert_eq!(
             facts[&child].agent.as_ref().unwrap().files,
             Some(json!({"write":["src/**"]}))

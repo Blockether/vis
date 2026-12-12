@@ -44,8 +44,6 @@ SQLite generation 30 uses `session_root`. Routing logs live at `logs/<date>/rout
 | agent checkpoint | `agent_checkpoint` |
 | agent update | `agent_update` |
 | agent claim iteration | `agent_claim_iteration` |
-| routing locked? | `session_routing_locked` |
-| lock routing | `session_lock_routing` |
 | list session states | `session_states` |
 | latest session state id | `session_latest_state_id` |
 | session roots | `session_roots` |

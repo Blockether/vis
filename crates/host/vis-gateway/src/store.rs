@@ -260,7 +260,6 @@ impl NativeStore {
                 let provider = pin.as_ref().map(|p| p.provider.as_str());
                 let model = pin.as_ref().map(|p| p.model.as_str());
                 w.db.session_set_model_pref(&id, provider, model)?;
-                w.db.session_lock_routing(&id, pin.is_some())?;
             }
             Ok(())
         })
@@ -420,7 +419,6 @@ fn scope(page: db::SessionPageFacts, is_claimed: bool) -> db::Result<SessionFact
         session,
         root: page.root,
         is_claimed,
-        is_routing_locked: page.is_routing_locked,
     })
 }
 

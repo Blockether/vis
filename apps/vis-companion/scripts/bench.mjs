@@ -110,7 +110,7 @@ function makeGateway(protocol, capabilityFixture, frameTemplates, files, { turns
     favorite_rank: null, archived_at: null, origin: null, is_awaiting_input: false,
     awaiting_input_count: 0, current_turn_id: null, was_interrupted: false, was_failed: false,
     team: { active: 0, total: 0 },
-    agent: { role: 'leader', session_id: SESSION, leader_id: SESSION, interactive: true, routing_locked: false },
+    agent: { role: 'leader', session_id: SESSION, leader_id: SESSION, interactive: true },
     turn_count: turns.length, answer_count: turns.length, server_time_ms: TS,
     modified_at: new Date(turns.at(-1).created_at).toISOString(),
   };

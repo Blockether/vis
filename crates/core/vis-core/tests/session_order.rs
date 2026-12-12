@@ -51,7 +51,6 @@ fn row(id: &str, title: &str, created: i64, active: i64) -> SessionFacts {
         is_claimed: false,
         was_failed: false,
         was_interrupted: false,
-        is_routing_locked: false,
     }
 }
 

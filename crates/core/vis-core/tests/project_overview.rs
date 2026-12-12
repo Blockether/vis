@@ -47,7 +47,6 @@ fn stopped(id: &str) -> SessionFacts {
         is_claimed: false,
         was_failed: false,
         was_interrupted: true,
-        is_routing_locked: false,
     }
 }
 

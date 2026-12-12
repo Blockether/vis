@@ -1,7 +1,7 @@
 //! SQL statements of the SQLite store.
 
 /// The generation of the vendored `schema.sql`.
-pub(crate) const GENERATION: i64 = 40;
+pub(crate) const GENERATION: i64 = 41;
 
 // Older stores keep these nullable columns. Dropping them would rewrite each row.
 pub(crate) const RETIRED_ITERATION_FIELDS: &[&str] = &[
@@ -41,7 +41,6 @@ pub const GROUP_MEMBERS: &str =
     "SELECT id FROM session_soul WHERE group_id=?1 ORDER BY created_at DESC";
 pub const LATEST_STATE: &str =
     "SELECT id FROM session_state WHERE session_soul_id=?1 ORDER BY version DESC LIMIT 1";
-pub const LOCKED: &str = "SELECT session_id FROM session_routing_policy WHERE locked=1 AND session_id IN (SELECT value FROM json_each(?1))";
 pub const META: &str = "q.id,q.position,q.created_at,q.request_kind,ts.status";
 pub const ORDER: &str = "ORDER BY c.depth DESC,q.position,q.created_at";
 pub const CREATE_PROJECT: &str = "INSERT INTO project (id,owner_id,name,color,position,root,created_at)
