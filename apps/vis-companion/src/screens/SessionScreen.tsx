@@ -69,7 +69,6 @@ import {
 } from '../lib/artifacts';
 import type { SessionArtifact } from '../lib/artifacts';
 import { ArtifactLinkContext } from '../lib/artifact-links';
-import { useKeptSecrets } from '../lib/kept-secrets';
 import { disclosureAnchor, isDisclosureMoving } from '../lib/clamp-motion';
 import { holdWidthWhileResizing } from '../lib/settled-width';
 import { dropOverlayHandovers } from '../lib/sticky-overlay';
@@ -1419,8 +1418,6 @@ export function SessionScreen({
     () => client.transcriptWindow(sid).offset,
   );
   const [artifactsOpen, setArtifactsOpen] = useState(false);
-  // What masking took, never the values.
-  const keptSecrets = useKeptSecrets(client, sid);
   const [linkedAttachmentId, setLinkedAttachmentId] = useState<string | null>(null);
   const [artifactLookup, setArtifactLookup] = useState<{ name: string; fallback?: () => void } | null>(null);
   // Read the full index only for the gallery or an unresolved file link.
@@ -3498,13 +3495,6 @@ export function SessionScreen({
           case 'session.goal_updated':
             applyLabels(event);
             break;
-          // Masking took a secret out of a message or a tool result on its way to the
-          // model. The composer says what the gateway now holds and offers to forget it.
-          case 'secrets.stored': {
-            const notice = keptSecrets.keep(event);
-            if (notice) setComposerNotice(notice);
-            break;
-          }
           // A child of this leader changed. The row gets the new summary;
           // `useAgentTeam` applies the changed agent rows.
           case 'session.team_updated': {
@@ -3783,7 +3773,6 @@ export function SessionScreen({
     sid,
     subscriptions,
     onBack,
-    keptSecrets.keep,
     noteQueueDelta,
     noteQueueOrder,
     restoreCancelledQueued,
@@ -6933,25 +6922,7 @@ export function SessionScreen({
                         {voiceProgressLabel(voiceProgress)}
                       </>
                     ) : composerNotice ? (
-                      <>
-                        {composerNotice}
-                        {/* The notice slot is pointer-transparent: the action opts back in. */}
-                        {keptSecrets.undo?.notice === composerNotice && (
-                          <Button
-                            variant="link"
-                            size="caption"
-                            className="pointer-events-auto"
-                            onClick={() => {
-                              setComposerNotice(null);
-                              void keptSecrets.undoKept().then((failure) => {
-                                if (failure) setComposerNotice(failure);
-                              });
-                            }}
-                          >
-                            Undo
-                          </Button>
-                        )}
-                      </>
+                      composerNotice
                     ) : voiceStarting ? (
                       <>Starting microphone…</>
                     ) : voiceModel?.status === 'downloading' ? (

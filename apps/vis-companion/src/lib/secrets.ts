@@ -1,18 +1,6 @@
-import type { SecretInfo, SecretSource, SseEvent } from './types';
+import type { SecretInfo, SecretSource } from './types';
 
-/**
- * THE SECRETS A SESSION CAN USE, as the gateway names them and never as values.
- *
- * Every secret reaches a model as the marker `[secret:NAME]`, so masking leaves the
- * person with two facts to see: what the gateway took out of their message, and what
- * the session holds now. This module is the wire-to-screen half of that: it reads the
- * `secret_info` rows of an event or an answer, folds them into one row per name, and
- * writes the sentences the composer and the panel show.
- *
- * A secret from configuration is NOT a row this app may change: `environment` owns it,
- * and its delete comes back as `409 secret-in-config`.
- */
-
+/** Parse secret metadata without retaining values. */
 const SOURCES: readonly SecretSource[] = ['user', 'detected', 'config', 'extension'];
 
 function sourceOf(value: unknown): SecretSource | null {
@@ -47,27 +35,3 @@ export function secretRows(value: unknown): SecretInfo[] {
   const list = Array.isArray(value) ? value : [];
   return list.map(secretRow).filter((row): row is SecretInfo => row !== null);
 }
-
-/** The rows that a `secrets.stored` event carries. */
-export function storedSecrets(event: SseEvent): SecretInfo[] {
-  return secretRows(event.secrets);
-}
-
-/** What the composer says after masking took something out of a request or a result. */
-export function keptNotice(rows: readonly SecretInfo[]): string | null {
-  const names = rows.map((row) => (row.kind ? `${row.name} (${row.kind})` : row.name));
-  if (!names.length) return null;
-  return `Secret kept: ${names.join(', ')}`;
-}
-
-/**
- * The names that an Undo of a kept notice may delete. The gateway took these out of the
- * person's own text, so they are theirs to forget; a secret from configuration is not.
- */
-export function undoNames(rows: readonly SecretInfo[]): string[] {
-  const names = rows
-    .filter((row) => row.source === 'user' || row.source === 'detected')
-    .map((row) => row.name);
-  return [...new Set(names)];
-}
-

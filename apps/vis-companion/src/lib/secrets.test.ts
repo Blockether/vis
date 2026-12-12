@@ -1,13 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  keptNotice,
-  secretRow,
-  secretRows,
-  storedSecrets,
-  undoNames,
-} from './secrets';
-import type { SecretInfo, SseEvent } from './types';
+import { secretRow, secretRows } from './secrets';
+import type { SecretInfo } from './types';
 
 const row = (overrides: Partial<SecretInfo> = {}): SecretInfo => ({
   name: 'GITHUB_TOKEN',
@@ -39,38 +33,5 @@ describe('secret rows', () => {
     expect(secretRow({ name: '', source: 'user' })).toBeNull();
     expect(secretRow({ name: 'TOKEN', source: 'elsewhere' })).toBeNull();
     expect(secretRows([{ name: 'A', source: 'user' }, { name: 'B' }])).toHaveLength(1);
-  });
-
-  it('carries the rows of a secrets.stored frame and ignores any other frame', () => {
-    const event: SseEvent = {
-      type: 'secrets.stored',
-      origin: 'request',
-      secrets: [
-        { name: 'GITHUB_TOKEN', kind: 'github-pat', source: 'detected', scope: 'session', hosts: null, created_at: 1 },
-      ],
-    };
-    expect(storedSecrets(event).map((held) => held.name)).toEqual(['GITHUB_TOKEN']);
-    expect(storedSecrets({ type: 'turn.started' })).toEqual([]);
-  });
-});
-
-describe('the kept notice', () => {
-  it('names what masking took, with its class', () => {
-    expect(keptNotice([row()])).toBe('Secret kept: GITHUB_TOKEN (github-pat)');
-    expect(keptNotice([row(), row({ name: 'NPM_TOKEN', kind: 'token' })])).toBe(
-      'Secret kept: GITHUB_TOKEN (github-pat), NPM_TOKEN (token)',
-    );
-    expect(keptNotice([])).toBeNull();
-  });
-
-  it('offers an Undo for what the person wrote, and never for configuration', () => {
-    const rows = [
-      row(),
-      row({ name: 'PASTED', source: 'user' }),
-      row({ name: 'FROM_CONFIG', source: 'config' }),
-      row({ name: 'FROM_EXTENSION', source: 'extension' }),
-    ];
-    expect(undoNames(rows)).toEqual(['GITHUB_TOKEN', 'PASTED']);
-    expect(undoNames([row({ source: 'config' })])).toEqual([]);
   });
 });

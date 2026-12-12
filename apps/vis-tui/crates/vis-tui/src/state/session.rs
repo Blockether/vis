@@ -1326,7 +1326,6 @@ impl SessionState {
                     self.read_provider_limits(provider, now, out);
                 }
             }
-            EventAction::SecretsStored(data) => self.secrets_stored(&data),
             EventAction::Metadata(data) => self.turn_metadata(&data),
             EventAction::Unknown
             | EventAction::Title { .. }
@@ -2228,17 +2227,6 @@ impl SessionState {
             self.limits_poll = Some((provider.clone(), now));
         }
         self.send(out, SessionRequest::ProviderLimits { provider, revision });
-    }
-
-    /// Masking took something out of a request or a tool result: name what was
-    /// taken, so the person sees what the model no longer holds.
-    fn secrets_stored(&mut self, data: &Value) {
-        let Some(rows) = data["secrets"].as_array() else {
-            return;
-        };
-        if let Some(text) = super::secrets::kept(rows) {
-            self.notice = Some(text);
-        }
     }
 
     fn limits_deadline(&self, now: u64) -> Option<(&str, u64)> {

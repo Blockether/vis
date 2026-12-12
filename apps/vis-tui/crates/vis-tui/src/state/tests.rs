@@ -2765,3 +2765,15 @@ fn bundled_open_uses_the_snapshot_and_requests_no_cold_reads() {
         }
     )));
 }
+
+#[test]
+fn stored_secrets_stay_out_of_notices() {
+    let mut app = open();
+    push(
+        &mut app,
+        json!({"type":"secrets.stored","origin":"request","secrets":[{"name":"GITHUB_TOKEN","kind":"github-pat"}]}),
+        1,
+    );
+    assert!(session(&app).notice.is_none());
+    assert!(app.notices.is_empty());
+}
