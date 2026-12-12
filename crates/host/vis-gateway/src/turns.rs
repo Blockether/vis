@@ -2217,10 +2217,7 @@ impl driver::Policy for TurnPolicy {
             // A store that fails must neither hide the work of the tool nor let a
             // value through: mask with what this gateway holds and its rules.
             let stored = gateway.secrets_mask(session, text, Origin::Tool).await;
-            stored.unwrap_or_else(|_| {
-                let now = i64::try_from(gateway.ports().clock.wall_ms()).unwrap_or(i64::MAX);
-                gateway.secrets().borrow_mut().mask(session, text, now).text
-            })
+            stored.unwrap_or_else(|_| fallback_mask(&gateway, session, text))
         })
     }
 
@@ -3098,4 +3095,15 @@ mod wire_tests {
         assert_eq!(row["is_needs_input"], false);
         assert!(row.get("council").is_none());
     }
+}
+
+/// Mask with what this gateway holds when the store fails. Without the jail nothing
+/// is masked.
+fn fallback_mask(gateway: &Gateway, session: &str, text: &str) -> String {
+    let mut secrets = gateway.secrets().borrow_mut();
+    if !secrets.is_jailed(session) {
+        return text.to_owned();
+    }
+    let now = i64::try_from(gateway.ports().clock.wall_ms()).unwrap_or(i64::MAX);
+    secrets.mask(session, text, now).text
 }

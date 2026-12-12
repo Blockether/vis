@@ -73,6 +73,24 @@ impl NativeStore {
         self.call(move |w| w.db.secret_maintain(now))
     }
 
+    /// Whether the processes of `session` run in the jail: `jail.enabled` of the
+    /// configuration that the session sees. Without the jail nothing is masked.
+    pub(crate) fn secret_jail(&self, session: String) -> StoreFuture<'_, bool> {
+        Box::pin(async move {
+            Ok(self
+                .config_for(Some(session))
+                .await
+                .is_some_and(|(config, _)| {
+                    config
+                        .raw()
+                        .get("jail")
+                        .and_then(|jail| jail.get("enabled"))
+                        .and_then(serde_json::Value::as_bool)
+                        == Some(true)
+                }))
+        })
+    }
+
     /// The configuration that `session` sees, and whether it has a project. A global
     /// secret sees the global configuration only.
     async fn config_for(&self, session: Option<String>) -> Option<(Config, bool)> {

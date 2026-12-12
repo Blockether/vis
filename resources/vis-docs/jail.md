@@ -309,7 +309,8 @@ absolute directory without symlinks, writable only by you. On macOS use `/privat
 ## Secrets
 
 The gateway keeps secrets and shows them to a model only as `[secret:NAME]`. It masks requests,
-tool output, MCP output and each request before it leaves for the provider.
+tool output, MCP output and each request before it leaves for the provider. It does this
+only in a session with the jail on: without the jail there is no masking and no injection check.
 
 - A value goes back only into a jailed process: a runtime block, or bash started from one. With
   the jail off, a call that names a secret fails. An MCP server over HTTP gets a secret only when

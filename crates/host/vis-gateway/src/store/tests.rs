@@ -3781,7 +3781,7 @@ async fn a_vis_yml_reference_is_a_config_secret_that_http_cannot_change() {
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(
         root.join("vis.yml"),
-        "environment:\n  API_TOKEN:\n    dotenv: API_TOKEN\n",
+        "jail:\n  enabled: true\nenvironment:\n  API_TOKEN:\n    dotenv: API_TOKEN\n",
     )
     .unwrap();
     std::fs::write(root.join(".env"), "API_TOKEN=s3cr3t-value-123\n").unwrap();

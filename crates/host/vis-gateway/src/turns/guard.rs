@@ -51,6 +51,10 @@ impl Provider for Guarded {
 
 /// Mask `call` in place. New secrets are stored after the call leaves.
 fn guard_call(gw: &Rc<Gateway>, sid: &str, call: &mut CallRequest) {
+    // Without the jail nothing is masked.
+    if !gw.secrets().borrow().is_jailed(sid) {
+        return;
+    }
     let now = i64::try_from(gw.ports().clock.wall_ms()).unwrap_or(i64::MAX);
     let mut found = Vec::new();
     {

@@ -234,6 +234,8 @@ impl Harness {
         )
         .unwrap();
         opened.await.unwrap().unwrap();
+        // The store reads the configuration from disk, as the gateway does in production.
+        std::fs::write(home.0.join("config.yml"), config).unwrap();
         let store = Rc::new(store);
         let clock = Rc::new(TestClock(Cell::new(1_000)));
         let events = Rc::new(NativeEvents::new(
@@ -1278,7 +1280,7 @@ fn a_secret_of_a_request_is_a_marker_for_the_store_and_the_model() {
                 script: script.clone(),
                 titles: false,
             },
-            "{}",
+            "jail:\n  enabled: true\n",
         )
         .await;
         let sid = h.session(None).await;
@@ -1313,6 +1315,45 @@ fn a_secret_of_a_request_is_a_marker_for_the_store_and_the_model() {
     });
 }
 
+/// Without the jail a session has no masking.
+#[test]
+fn a_session_without_the_jail_is_not_masked() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        script.reply("done");
+        let h = Harness::start(
+            &home,
+            "secrets",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            "{}",
+        )
+        .await;
+        let sid = h.session(None).await;
+        let token = format!("ghp_{}", "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z5A");
+        let turn = h
+            .submit(&sid, json!({"request": format!("GITHUB_TOKEN={token}")}))
+            .await;
+        let tid = turn["turn_id"].as_str().expect("a turn id");
+        h.until(async || status(&h, &sid, tid).await == "completed")
+            .await;
+        // Without the jail nothing is masked: the model sees the request as written.
+        let sent = {
+            let calls = script.calls.borrow();
+            format!("{:?}", calls.first().expect("a provider call").request)
+        };
+        assert!(sent.contains(&token), "{sent}");
+        let (_, secrets) = h
+            .call("GET", &format!("/v1/sessions/{sid}/secrets"), Value::Null)
+            .await;
+        assert_eq!(secrets["secrets"], json!([]), "{secrets}");
+        h.stop().await;
+    });
+}
+
 /// A value stored after it reached the transcript is masked in later provider calls.
 #[test]
 fn a_secret_stored_later_is_masked_in_the_history_sent_to_the_model() {
@@ -1328,7 +1369,7 @@ fn a_secret_stored_later_is_masked_in_the_history_sent_to_the_model() {
                 script: script.clone(),
                 titles: false,
             },
-            "{}",
+            "jail:\n  enabled: true\n",
         )
         .await;
         let sid = h.session(None).await;
@@ -1374,7 +1415,7 @@ fn a_short_stored_value_is_a_marker_for_the_model_and_the_store() {
                 script: script.clone(),
                 titles: false,
             },
-            "{}",
+            "jail:\n  enabled: true\n",
         )
         .await;
         let sid = h.session(None).await;

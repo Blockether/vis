@@ -322,15 +322,16 @@ impl Secrets {
         Ok(gone || global)
     }
 
-    /// Drop a session, for example after it was deleted.
-    /// Drop the values of every session, so the next use reads the store again.
-    /// Whether a session runs jailed stays.
+    /// Drop the values of every session, so the next use reads the store and the
+    /// jail setting again.
     pub fn reset(&mut self) {
         self.sessions.clear();
         self.loaded.clear();
+        self.jailed.clear();
         self.globals = None;
     }
 
+    /// Drop a session, for example after it was deleted.
     pub fn unload(&mut self, session: &str) {
         self.sessions.remove(session);
         self.loaded.remove(session);
@@ -545,7 +546,8 @@ impl Gateway {
     }
 
     /// Mask `text` of `session` on its way to the model. New secrets are stored and
-    /// announced as `secrets.stored`. With `jail.secrets_redact` off, `text` stays.
+    /// announced as `secrets.stored`. Without the jail, or with `jail.secrets_redact`
+    /// off, `text` stays: masking guards only what a jail keeps in.
     pub async fn secrets_mask(
         &self,
         session: &str,
@@ -556,6 +558,9 @@ impl Gateway {
             return Ok(text.to_owned());
         }
         self.secrets_load(session).await?;
+        if !self.secrets.borrow().is_jailed(session) {
+            return Ok(text.to_owned());
+        }
         let now = i64::try_from(self.ports().clock.wall_ms()).unwrap_or(i64::MAX);
         let masked = self.secrets.borrow_mut().mask(session, text, now);
         self.secrets_announce(session, masked.found, origin).await?;
@@ -601,19 +606,21 @@ impl Gateway {
         Ok(gone)
     }
 
-    /// Load the stored secrets of `session` unless they are loaded.
+    /// Load the stored secrets of `session`, and whether it runs jailed, unless they
+    /// are loaded. Later calls read only memory.
     pub async fn secrets_load(&self, session: &str) -> Result<(), StoreError> {
         if self.secrets.borrow().is_loaded(session) {
             return Ok(());
         }
-        let rows = self
-            .services()
-            .store
-            .secret_rows(session.to_owned())
-            .await?;
+        let store = &self.services().store;
+        let jailed = store.secret_jail(session.to_owned()).await.unwrap_or(false);
+        let rows = store.secret_rows(session.to_owned()).await?;
         let mut secrets = self.secrets.borrow_mut();
         if !secrets.is_loaded(session) {
             secrets.load(session, rows);
+            if jailed {
+                secrets.set_jailed(session, true);
+            }
         }
         Ok(())
     }

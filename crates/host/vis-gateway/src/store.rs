@@ -573,6 +573,9 @@ impl Store for NativeStore {
     fn secret_maintain(&self, now: i64) -> StoreFuture<'_, usize> {
         self.secret_maintain(now)
     }
+    fn secret_jail(&self, session: String) -> StoreFuture<'_, bool> {
+        self.secret_jail(session)
+    }
     fn secret_delete(&self, session: Option<String>, name: String) -> StoreFuture<'_, bool> {
         self.secret_delete(session, name)
     }
