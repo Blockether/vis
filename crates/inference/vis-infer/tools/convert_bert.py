@@ -9,21 +9,25 @@ and used in place:
                            u64 offset; u64 nbytes; u64 scale_offset; u64 scale_nbytes }   (128 bytes)
   data     : tensors
 dtype 0 = f32; 1 = i8 (row-major [N][K], f32 scale per (row, group of `group` along K); this converter writes one
-scale per row, group == K); 3 = raw bytes (the vocabulary: NUL-separated WordPiece pieces).
+scale per row, group == K); 3 = raw bytes (the vocabulary: NUL-separated pieces, and for SentencePiece also the
+precompiled charsmap and the added tokens).
 
 hparams[0] layers, [1] d (hidden), [2] heads, [3] dff, [4] vocabulary size, [5] positions, [6] token types (1 or 2),
 [7] pooler (1 = pooler dense + tanh before the classifier, as BERT does), [8] window tokens, [9] window stride,
 [10] max windows, [11..14] the [UNK], [CLS], [SEP] and [PAD] ids, [15] tokenizer flags (1 clean text, 2 lowercase,
-4 strip accents, 8 CJK characters are words).
+4 strip accents, 8 CJK characters are words, 16 SentencePiece unigram, 32 a WhitespaceSplit pre-tokenizer).
 
 Tensors: e.word [V][d], e.pos [P][d], e.type [2][d], e.ln.{g,b} [d], cfg.eps f32[1],
   l<i>.att.ln.{g,b}, l<i>.att.{q,k,v,o}.{w,b}, l<i>.out.ln.{g,b}, l<i>.ffn.{1,2}.{w,b},
-  head.pool.{w,b} [d][d] (only with a pooler), head.{w,b} [1][d], vocab bytes.
+  head.pool.{w,b} [d][d] (only with a pooler), head.{w,b} [1][d], vocab bytes,
+  and for a SentencePiece model spm.scores f32[V], spm.norm (charsmap bytes), spm.added ("id\\ttext\\n" lines).
 
-The tokenizer is the one HuggingFace stores in tokenizer.json (BertNormalizer + BertPreTokenizer + WordPiece); the C
-engine implements exactly that. A model that strips accents must also lowercase: the engine folds both in one table.
+The tokenizer is the one HuggingFace stores in tokenizer.json; the C engine implements exactly that. Two kinds: a
+BertNormalizer + BertPreTokenizer + WordPiece (the MiniLM family), and a SentencePiece unigram model with its
+precompiled charsmap (the XLM-R family: multilingual-e5, paraphrase-multilingual-MiniLM). A WordPiece model that
+strips accents must also lowercase: the engine folds both in one table.
 """
-import argparse, json, os, struct
+import argparse, base64, json, os, struct
 import numpy as np
 
 ap = argparse.ArgumentParser()
@@ -67,38 +71,73 @@ def pick(*names):
 
 
 # ------------------------------------------------------------------ tokenizer
+# Two kinds share the container: WordPiece (BERT uncased, the MiniLM family) and a SentencePiece unigram model with
+# its precompiled charsmap (the XLM-R family: multilingual-e5, paraphrase-multilingual-MiniLM). The tokenizer flags
+# in the header pick one; the SentencePiece kind also stores the piece scores, the charsmap and the added tokens.
+SPM, SPM_WS = 16, 32
 tok_json = os.path.join(d, "tokenizer.json")
-if os.path.exists(tok_json):
-    tj = json.load(open(tok_json))
-    vocab = list(tj["model"]["vocab"].keys())
-    norm = tj.get("normalizer") or {}
-    assert norm.get("type") == "BertNormalizer", f"unsupported normalizer {norm.get('type')}"
-    lowercase = bool(norm.get("lowercase", True))
-    strip = norm.get("strip_accents")
-    strip = lowercase if strip is None else bool(strip)
-    flags = (1 if norm.get("clean_text", True) else 0) | (2 if lowercase else 0) | (4 if strip else 0) | \
-            (8 if norm.get("handle_chinese_chars", True) else 0)
+tj = json.load(open(tok_json)) if os.path.exists(tok_json) else None
+spm_blobs = {}
+if tj is not None and tj["model"]["type"] == "Unigram":
+    pieces = tj["model"]["vocab"]
+    vocab = [p for p, _ in pieces]
+    scores = np.asarray([s for _, s in pieces], dtype=np.float32)
+    unk = int(tj["model"]["unk_id"])
+    flags = SPM
+    pre = tj.get("pre_tokenizer") or {}
+
+    def walk(node, kind):
+        if not node:
+            return None
+        if node.get("type") == kind:
+            return node
+        for sub in (node.get("pretokenizers"), node.get("normalizers")):
+            for s in sub or []:
+                hit = walk(s, kind)
+                if hit:
+                    return hit
+        return None
+
+    if walk(pre, "WhitespaceSplit"):
+        flags |= SPM_WS
+    charsmap = walk(tj.get("normalizer"), "Precompiled")
+    if charsmap:
+        spm_blobs["spm.norm"] = base64.b64decode(charsmap["precompiled_charsmap"])
+    added = "".join(f"{a['id']}\t{a['content']}\n" for a in tj.get("added_tokens") or [])
+    if added:
+        spm_blobs["spm.added"] = added.encode()
+    ids = {a["content"]: a["id"] for a in tj.get("added_tokens") or []}
+    cls, sep, pad = ids.get("<s>", 0), ids.get("</s>", 2), ids.get("<pad>", 1)
 else:
-    vocab = [w.rstrip("\n") for w in open(os.path.join(d, "vocab.txt"), encoding="utf-8")]
-    tc = json.load(open(os.path.join(d, "tokenizer_config.json")))
-    lowercase = bool(tc.get("do_lower_case", True))
-    strip = lowercase
-    flags = 1 | (2 if lowercase else 0) | (4 if strip else 0) | 8
-if strip and not lowercase:
-    raise SystemExit("a tokenizer that strips accents must also lowercase (the engine folds both in one table)")
-assert len(vocab) > 5 and vocab[0] == "[PAD]", "unexpected vocabulary order"
+    if tj is not None:
+        vocab = list(tj["model"]["vocab"].keys())
+        norm = tj.get("normalizer") or {}
+        assert norm.get("type") == "BertNormalizer", f"unsupported normalizer {norm.get('type')}"
+        lowercase = bool(norm.get("lowercase", True))
+        strip = norm.get("strip_accents")
+        strip = lowercase if strip is None else bool(strip)
+        flags = (1 if norm.get("clean_text", True) else 0) | (2 if lowercase else 0) | (4 if strip else 0) | \
+                (8 if norm.get("handle_chinese_chars", True) else 0)
+    else:
+        vocab = [w.rstrip("\n") for w in open(os.path.join(d, "vocab.txt"), encoding="utf-8")]
+        tc = json.load(open(os.path.join(d, "tokenizer_config.json")))
+        lowercase = bool(tc.get("do_lower_case", True))
+        strip = lowercase
+        flags = 1 | (2 if lowercase else 0) | (4 if strip else 0) | 8
+    if strip and not lowercase:
+        raise SystemExit("a tokenizer that strips accents must also lowercase (the engine folds both in one table)")
+    assert len(vocab) > 5 and vocab[0] == "[PAD]", "unexpected vocabulary order"
 
+    def tid(piece):
+        try:
+            return vocab.index(piece)
+        except ValueError:
+            raise SystemExit(f"{piece} is not in the vocabulary")
 
-def tid(piece):
-    try:
-        return vocab.index(piece)
-    except ValueError:
-        raise SystemExit(f"{piece} is not in the vocabulary")
-
-
-unk, cls, sep, pad = tid("[UNK]"), tid("[CLS]"), tid("[SEP]"), tid("[PAD]")
+    unk, cls, sep, pad = tid("[UNK]"), tid("[CLS]"), tid("[SEP]"), tid("[PAD]")
 V = len(vocab)
-assert V == cfg.get("vocab_size", V), f"vocabulary has {V} pieces, config says {cfg.get('vocab_size')}"
+# XLM-R counts the added tokens in vocab_size; the pieces alone are the unigram vocabulary.
+assert V <= cfg.get("vocab_size", V), f"vocabulary has {V} pieces, config says {cfg.get('vocab_size')}"
 
 # ------------------------------------------------------------------ tensors
 T = {}  # name -> (array, quantizable)
@@ -135,7 +174,8 @@ if pooler:
 put("head.w", pick("classifier.weight"))
 put("head.b", pick("classifier.bias"), False)
 assert T["head.w"][0].shape == (1, D), f"classifier shape {T['head.w'][0].shape} (one logit expected)"
-assert T["e.word"][0].shape == (V, D) and T["e.pos"][0].shape[1] == D and D % H == 0
+# XLM-R pads the embedding table up to vocab_size (the loader reads the first V rows).
+assert T["e.word"][0].shape[0] >= V and T["e.word"][0].shape[1] == D and T["e.pos"][0].shape[1] == D and D % H == 0
 
 # ------------------------------------------------------------------ quantization
 def q8(W):
@@ -173,6 +213,14 @@ for name, (a, quant) in T.items():
 vb = b"\0".join(t.encode() for t in vocab) + b"\0"
 o1 = add_blob(vb)
 entries.append(("vocab", 3, (len(vb),), 0, o1, len(vb), 0, 0))
+if flags & SPM:  # the unigram scores, the charsmap and the added tokens
+    o1 = add_blob(scores.astype(np.float32).tobytes())
+    entries.append(("spm.scores", 0, (V,), 0, o1, scores.nbytes, 0, 0))
+    for name in ("spm.norm", "spm.added"):
+        blob = spm_blobs.get(name)
+        if blob:
+            o1 = add_blob(blob)
+            entries.append((name, 3, (len(blob),), 0, o1, len(blob), 0, 0))
 
 hdr = struct.pack("<4sII16I", b"VBRT", 1, len(entries), *hp)
 dir_size = 128 * len(entries)

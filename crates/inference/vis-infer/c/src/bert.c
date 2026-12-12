@@ -3,6 +3,10 @@
  * `win` tokens including [CLS]/[SEP], `stride` tokens apart (at most `maxwin` windows, picked evenly over a longer
  * input, the first and last always kept); the score of the text is the highest window score.
  *
+ * Two tokenizer kinds: WordPiece (bert_tok.c, the MiniLM family) and SentencePiece unigram over a precompiled
+ * charsmap (spm.c, the XLM-R family: multilingual-e5, paraphrase-multilingual-MiniLM). The file's tokenizer flags
+ * choose one; everything below the tokenizer is the same encoder.
+ *
  * The file is a 'VBRT' container (tools/convert_bert.py) with the same header, directory and quantized matrix layout
  * as the speech models, so weights are used in place: one 14 MB int8 model scores any number of texts from any number
  * of threads at once (all mutable state is per call; the model itself never changes after load).
@@ -17,6 +21,7 @@
 #endif
 #include "bert.h"
 #include "internal.h"
+#include "spm.h"
 #include "simd.h"
 #include "tstt.h"
 
@@ -52,7 +57,8 @@ struct vis_bert {
     bln eln;
     blayer l[BERT_MAXL];
     blin pool, head;
-    bert_tok *tok;
+    bert_tok *tok; /* WordPiece */
+    spm *sp;       /* or the SentencePiece unigram tokenizer */
 #ifndef TSTT_NO_STDIO
     char info[256];
 #endif
@@ -298,10 +304,38 @@ static vis_bert *init(vis_bert *b) {
         fail(b, "missing or bad vocab");
         return NULL;
     }
-    b->tok = bert_tok_new((const char *)(b->base + vt->offset), (size_t)vt->nbytes, b->tokflags, b->unk);
-    if (!b->tok) {
-        fail(b, "malformed vocab");
-        return NULL;
+    if (b->tokflags & BERT_TOK_SPM) {
+        const tdir_t *st = find(b, "spm.scores");
+        if (!st || st->dtype != DT_F32 || st->ndim != 1 || (int)st->shape[0] != b->V || st->offset % 64 ||
+            !in_file(b, st->offset, st->nbytes)) {
+            fail(b, "missing or bad spm.scores");
+            return NULL;
+        }
+        const tdir_t *nm = find(b, "spm.norm");
+        const tdir_t *ad = find(b, "spm.added");
+        const uint8_t *nb = NULL, *ab = NULL;
+        size_t nn = 0, an = 0;
+        if (nm && nm->dtype == DT_BYTES && in_file(b, nm->offset, nm->nbytes)) {
+            nb = b->base + nm->offset;
+            nn = (size_t)nm->nbytes;
+        }
+        if (ad && ad->dtype == DT_BYTES && in_file(b, ad->offset, ad->nbytes)) {
+            ab = b->base + ad->offset;
+            an = (size_t)ad->nbytes;
+        }
+        const int ws = (b->tokflags & BERT_TOK_SPM_WS) ? SPM_WS_SPLIT : 0;
+        b->sp = spm_new((const uint8_t *)(b->base + vt->offset), (size_t)vt->nbytes, b->V,
+                        (const float *)(b->base + st->offset), nb, nn, ab, an, ws, b->unk);
+        if (!b->sp) {
+            fail(b, "malformed SentencePiece vocabulary");
+            return NULL;
+        }
+    } else {
+        b->tok = bert_tok_new((const char *)(b->base + vt->offset), (size_t)vt->nbytes, b->tokflags, b->unk);
+        if (!b->tok) {
+            fail(b, "malformed vocab");
+            return NULL;
+        }
     }
 #ifndef TSTT_NO_STDIO
     snprintf(b->info, sizeof b->info, "bert %d layers, d=%d, %d heads, dff=%d, vocab %d, window %d/%d, %s",
@@ -369,6 +403,7 @@ vis_bert *vis_bert_load(const char *path) {
 void vis_bert_free(vis_bert *b) {
     if (!b) return;
     bert_tok_free(b->tok);
+    spm_free(b->sp);
     free(b->owned);
     free(b->image);
     free(b);
@@ -386,6 +421,7 @@ const char *vis_bert_info(const vis_bert *b) {
 /* ------------------------------------------------------------------ tokenizer */
 long vis_bert_tokenize(const vis_bert *b, const char *text, size_t len, int *ids, size_t cap, uint32_t *spans) {
     if (!b || !text) return -1;
+    if (b->sp) return spm_ids(b->sp, text, len, ids, cap, spans);
     return bert_tok_ids(b->tok, text, len, ids, cap, spans);
 }
 
@@ -650,7 +686,8 @@ int vis_bert_score_ex(const vis_bert *b, const char *text, size_t len, float *pr
         free(spans);
         return -1;
     }
-    const long body = bert_tok_ids(b->tok, text, len, ids + 1, idcap - 2, spans + 2);
+    const long body = b->sp ? spm_ids(b->sp, text, len, ids + 1, idcap - 2, spans + 2)
+                            : bert_tok_ids(b->tok, text, len, ids + 1, idcap - 2, spans + 2);
     if (body < 0) {
         free(ids);
         free(spans);

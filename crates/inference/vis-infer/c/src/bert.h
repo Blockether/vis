@@ -9,6 +9,10 @@
 #define BERT_TOK_LOWER 2         /* lowercase (Unicode simple case mapping) */
 #define BERT_TOK_STRIP_ACCENTS 4 /* NFD and drop the combining marks (polish "zażółć" -> "zazolc") */
 #define BERT_TOK_CHINESE 8       /* a CJK character is a word of its own */
+/* A SentencePiece unigram tokenizer instead of WordPiece (spm.c): the model file carries the pieces, their scores, the
+ * precompiled charsmap and the added tokens in place of a plain vocabulary. */
+#define BERT_TOK_SPM 16
+#define BERT_TOK_SPM_WS 32 /* a WhitespaceSplit pre-tokenizer runs before the metaspace */
 
 typedef struct bert_tok bert_tok;
 

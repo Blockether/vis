@@ -2,7 +2,7 @@
 
 use std::env;
 
-const SOURCES: [&str; 7] = [
+const SOURCES: [&str; 8] = [
     "frontend.c",
     "model.c",
     "wav.c",
@@ -10,6 +10,7 @@ const SOURCES: [&str; 7] = [
     "threads.c",
     "bert.c",
     "bert_tok.c",
+    "spm.c",
 ];
 
 fn base() -> cc::Build {
@@ -42,44 +43,34 @@ fn kernel(name: &str, source: &str, flags: &[&str], defines: &[&str]) {
     build.compile(&format!("tstt_kernels_{name}"));
 }
 
-fn main() {
-    // One line per file: a directory's own mtime does not change when a file inside it is edited.
+/// The headers and kernel sources the C files include: a change in any of them rebuilds the library.
+const HEADERS: [&str; 10] = [
+    "kernels.h",
+    "simd.h",
+    "internal.h",
+    "tstt.h",
+    "bert.h",
+    "spm.h",
+    "kernels.c",
+    "kernels_x86_vnni.c",
+    "kernels_arm64_sdot.c",
+    "kernels_arm64_fp16.c",
+];
+
+/// One line per file: a directory's own mtime does not change when a file inside it is edited.
+fn rerun_lines() {
     for source in SOURCES {
         println!("cargo:rerun-if-changed=c/src/{source}");
     }
-    for source in [
-        "kernels.h",
-        "simd.h",
-        "internal.h",
-        "tstt.h",
-        "bert.h",
-        "kernels.c",
-        "kernels_x86_vnni.c",
-        "kernels_arm64_sdot.c",
-        "kernels_arm64_fp16.c",
-    ] {
+    for source in HEADERS {
         println!("cargo:rerun-if-changed=c/src/{source}");
     }
     println!("cargo:rerun-if-changed=build.rs");
-    let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
-    let mut lib = base();
-    for source in SOURCES {
-        lib.file(format!("c/src/{source}"));
-    }
-    match arch.as_str() {
-        "x86_64" => {
-            lib.define("TSTT_DISPATCH_X86", None);
-        }
-        "aarch64" => {
-            lib.define("TSTT_DISPATCH_ARM64", None);
-        }
-        _ => {
-            lib.file("c/src/kernels.c");
-        }
-    }
-    // GNU ld scans archives once. Dispatch must reference the tables before their archives.
-    lib.compile("tstt");
-    match arch.as_str() {
+}
+
+/// The kernel tables for this target, each compiled with its own instruction set flags.
+fn kernel_tables(arch: &str) {
+    match arch {
         "x86_64" => {
             kernel("base", "kernels.c", &[], &[]);
             kernel(
@@ -117,6 +108,29 @@ fn main() {
         }
         _ => {}
     }
+}
+
+fn main() {
+    rerun_lines();
+    let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+    let mut lib = base();
+    for source in SOURCES {
+        lib.file(format!("c/src/{source}"));
+    }
+    match arch.as_str() {
+        "x86_64" => {
+            lib.define("TSTT_DISPATCH_X86", None);
+        }
+        "aarch64" => {
+            lib.define("TSTT_DISPATCH_ARM64", None);
+        }
+        _ => {
+            lib.file("c/src/kernels.c");
+        }
+    }
+    // GNU ld scans archives once. Dispatch must reference the tables before their archives.
+    lib.compile("tstt");
+    kernel_tables(&arch);
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         println!("cargo:rustc-link-lib=m");
         println!("cargo:rustc-link-lib=pthread");

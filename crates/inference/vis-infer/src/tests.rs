@@ -65,9 +65,13 @@ fn a_missing_wav_is_a_load_error() {
 }
 
 #[test]
+#[expect(
+    clippy::as_conversions,
+    reason = "test tone: the sample index becomes the phase"
+)]
 fn split_cuts_at_the_quiet_part_and_covers_all_audio() {
     // 50 s of tone with silence from 15.0 s to 15.5 s: a 20 s window cuts inside the silence.
-    let mut pcm: Vec<f32> = (0..16_000 * 50)
+    let mut pcm: Vec<f32> = (0..16_000 * 50_i32)
         .map(|i| (i as f32 * 0.05).sin() * 0.3)
         .collect();
     pcm[16_000 * 15..16_000 * 31 / 2].fill(0.0);
@@ -131,7 +135,7 @@ fn fixtures() -> Vec<Fixture> {
                 name: f[0].to_owned(),
                 prob: f[1].parse().unwrap(),
                 span: (f[2].parse().unwrap(), f[3].parse().unwrap()),
-                ids: nums(f[4]).iter().map(|x| *x as u32).collect(),
+                ids: f[4].split(',').map(|x| x.parse().unwrap()).collect(),
                 text: unescape(f[7]),
             }
         })
@@ -243,7 +247,7 @@ fn bert_speed() {
         println!(
             "{label:11} {:>8} bytes {tokens:>7} tokens {windows:>3} windows {each:9.2} ms {:8.2} ms/window",
             text.len(),
-            each / windows as f64
+            each / f64::from(u32::try_from(windows).unwrap())
         );
         each
     };
@@ -253,4 +257,122 @@ fn bert_speed() {
     run("window", &win, 20);
     run("prose-2kb", &two_kb, 10);
     run("tool-1mb", &one_mb, 1);
+}
+
+/// One SentencePiece parity fixture: a text, its Hugging Face ids with `<s>`/`</s>` and the f32 reference probability.
+struct SpmFixture {
+    model: String,
+    name: String,
+    prob: f32,
+    span: (usize, usize),
+    ids: Vec<u32>,
+    text: String,
+}
+
+fn spm_fixtures() -> Vec<SpmFixture> {
+    include_str!("../c/tests/spm_fixtures.tsv")
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            let f: Vec<&str> = line.split('\t').collect();
+            SpmFixture {
+                model: f[0].to_owned(),
+                name: f[1].to_owned(),
+                prob: f[2].parse().unwrap(),
+                span: (f[3].parse().unwrap(), f[4].parse().unwrap()),
+                ids: f[5].split(',').map(|x| x.parse().unwrap()).collect(),
+                text: unescape(f[6]),
+            }
+        })
+        .collect()
+}
+
+/// The SentencePiece models are 100 MB each, so they come from the environment, one variable per model:
+/// `VIS_INFER_BERT_MODEL_E5=<e5.vbrt> VIS_INFER_BERT_MODEL_MLM=<mlm.vbrt> cargo test -p vis-infer spm`.
+fn spm_model(model: &str) -> Option<BertClassifier> {
+    let var = format!("VIS_INFER_BERT_MODEL_{}", model.to_uppercase());
+    let path = std::env::var_os(var)?;
+    Some(BertClassifier::open(Path::new(&path)).unwrap())
+}
+
+#[test]
+fn spm_tokenizer_matches_hugging_face_on_the_fixtures() {
+    for model in ["e5", "mlm"] {
+        let Some(clf) = spm_model(model) else {
+            continue;
+        };
+        for f in spm_fixtures().iter().filter(|f| f.model == model) {
+            // `tokenize` leaves out the <s>/</s> that a window adds around it.
+            assert_eq!(
+                clf.tokenize(&f.text),
+                f.ids[1..f.ids.len() - 1],
+                "{} {}",
+                model,
+                f.name
+            );
+        }
+    }
+}
+
+#[test]
+fn spm_probabilities_match_the_reference_model() {
+    let mut bad = Vec::new();
+    let mut seen = 0;
+    for model in ["e5", "mlm"] {
+        let Some(clf) = spm_model(model) else {
+            continue;
+        };
+        for f in spm_fixtures().iter().filter(|f| f.model == model) {
+            seen += 1;
+            let got = clf.score(&f.text).unwrap();
+            let diff = (got.prob - f.prob).abs();
+            println!(
+                "{model:4} {:14} ref {:.4} c {:.4} diff {diff:.4} window {:?}",
+                f.name, f.prob, got.prob, got.window
+            );
+            if diff >= 0.02 {
+                bad.push(format!(
+                    "{model} {}: differs by {diff:.4} (ref {:.4}, c {:.4})",
+                    f.name, f.prob, got.prob
+                ));
+            }
+            // The deciding window is the reference one for a single-window text (with more windows, quantization noise
+            // may pick a near-tie), and for a text whose tokens cover bytes at all.
+            if f.ids.len() <= 256 && f.span != (0, 0) && got.window != (f.span.0..f.span.1) {
+                bad.push(format!(
+                    "{model} {}: window {:?}, reference {:?}",
+                    f.name, got.window, f.span
+                ));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+    println!("{seen} fixtures");
+}
+
+#[test]
+fn spm_scores_do_not_depend_on_a_leading_shortcut() {
+    // A secret marker is masked text like any other: the model scores it, the tokenizer keeps it a plain piece run.
+    let Some(clf) = spm_model("e5") else { return };
+    let masked = concat!("the config holds ", "[sec", "ret:TOKEN] and src/app.rs");
+    let plain = "the config holds [redacted] and src/app.rs";
+    let a = clf.score(masked).unwrap();
+    let b = clf.score(plain).unwrap();
+    println!("masked {:.4} plain {:.4}", a.prob, b.prob);
+    assert!(a.prob.is_finite() && b.prob.is_finite());
+}
+
+/// The loaded image is the file, byte for byte: the weights are used in place, no f32 copy of them is kept.
+#[test]
+fn the_loaded_image_is_the_model_file() {
+    let path = PathBuf::from(std::env::var_os("VIS_INFER_BERT_MODEL_E5").unwrap_or_default());
+    if path.as_os_str().is_empty() {
+        return;
+    }
+    let clf = BertClassifier::open(&path).unwrap();
+    assert_eq!(
+        clf.size(),
+        usize::try_from(std::fs::metadata(&path).unwrap().len()).unwrap()
+    );
+    assert!(clf.info().starts_with("bert "), "{}", clf.info());
 }

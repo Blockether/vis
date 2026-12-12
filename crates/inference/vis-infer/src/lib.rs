@@ -3,7 +3,9 @@
 //! A [`Model`] maps one `.tstt` speech file: [`Model::transcribe`] decodes a whole recording, a [`Stream`] decodes
 //! live audio in fixed chunks and returns only the new text of each feed. Audio is 16 kHz mono `f32`.
 //! A [`BertClassifier`] maps one `.vbrt` text classifier: [`BertClassifier::score`] returns the prompt-injection
-//! probability of a text, one model shared by any number of threads.
+//! probability of a text, one model shared by any number of threads. The model file carries its own tokenizer:
+//! WordPiece for the MiniLM family, a SentencePiece unigram table with the tokenizer's precompiled charsmap for the
+//! XLM-R family (multilingual-e5, paraphrase-multilingual-MiniLM).
 
 use std::alloc::{Layout, alloc, dealloc};
 use std::ffi::{CStr, CString, c_char, c_int, c_long, c_void};
@@ -68,7 +70,7 @@ unsafe extern "C" {
     ) -> c_int;
     fn tstt_stream_free(stream: *mut RawStream);
     fn tstt_read_wav(path: *const c_char, samples: *mut *mut f32, n: *mut c_int) -> c_int;
-    fn free(ptr: *mut std::ffi::c_void);
+    fn free(ptr: *mut c_void);
 }
 
 /// Engine failure.
@@ -123,7 +125,7 @@ unsafe impl Send for Shared {}
 unsafe impl Sync for Shared {}
 
 /// Splits a recording at its quietest pauses into chunks of at most `max_chunk_s` seconds (2 s or more).
-pub fn split(samples: &[f32], max_chunk_s: f32) -> Result<Vec<std::ops::Range<usize>>, Error> {
+pub fn split(samples: &[f32], max_chunk_s: f32) -> Result<Vec<Range<usize>>, Error> {
     let n = check(samples)?;
     if max_chunk_s.is_nan() || max_chunk_s < 2.0 {
         return Err(Error::Option("chunk length"));
@@ -365,6 +367,7 @@ impl Drop for Stream {
 pub struct BertClassifier {
     raw: NonNull<RawBert>,
     _image: Option<Image>,
+    bytes: usize,
 }
 
 #[repr(C)]
@@ -424,13 +427,10 @@ impl Image {
 
 impl Drop for Image {
     fn drop(&mut self) {
+        // SAFETY: the alignment is the one Image::copy allocated.
+        let layout = unsafe { Layout::from_size_align_unchecked(self.len, 64) };
         // SAFETY: the pointer and the layout are the ones Image::copy allocated.
-        unsafe {
-            dealloc(
-                self.ptr.as_ptr(),
-                Layout::from_size_align_unchecked(self.len, 64),
-            )
-        }
+        unsafe { dealloc(self.ptr.as_ptr(), layout) }
     }
 }
 
@@ -460,6 +460,7 @@ impl BertClassifier {
         Ok(Self {
             raw,
             _image: Some(image),
+            bytes: bytes.len(),
         })
     }
 
@@ -470,15 +471,30 @@ impl BertClassifier {
             .map_err(|_| Error::Load(shown.clone()))?;
         // SAFETY: c is a valid NUL-terminated path.
         let raw = NonNull::new(unsafe { vis_bert_load(c.as_ptr()) }).ok_or(Error::Load(shown))?;
-        Ok(Self { raw, _image: None })
+        let bytes = std::fs::metadata(path)
+            .ok()
+            .and_then(|m| usize::try_from(m.len()).ok())
+            .unwrap_or(0);
+        Ok(Self {
+            raw,
+            _image: None,
+            bytes,
+        })
+    }
+
+    /// Size in bytes of the loaded image: the model file itself, used in place.
+    #[must_use]
+    pub fn size(&self) -> usize {
+        self.bytes
     }
 
     /// Token ids of `text` without `[CLS]`/`[SEP]` (add them yourself to build a window by hand).
     #[must_use]
     pub fn tokenize(&self, text: &str) -> Vec<u32> {
         let bytes = text.as_bytes();
-        let cap = bytes.len() + 2;
-        let mut ids = vec![0 as c_int; cap];
+        let cap = bytes.len().saturating_add(2); // one byte per token at least, plus the two specials
+        let zero: c_int = 0;
+        let mut ids = vec![zero; cap];
         // SAFETY: text is bytes.len() bytes; ids has cap slots; one token needs at least one byte.
         let n = unsafe {
             vis_bert_tokenize(
@@ -527,8 +543,10 @@ impl BertClassifier {
     /// Human-readable model summary.
     #[must_use]
     pub fn info(&self) -> String {
-        // SAFETY: raw is a loaded model; the string is owned by the model.
-        let info = unsafe { CStr::from_ptr(vis_bert_info(self.raw.as_ptr())) };
+        // SAFETY: raw is a loaded model.
+        let ptr = unsafe { vis_bert_info(self.raw.as_ptr()) };
+        // SAFETY: the engine keeps the string inside the model, alive as long as self.
+        let info = unsafe { CStr::from_ptr(ptr) };
         info.to_string_lossy().into_owned()
     }
 }
