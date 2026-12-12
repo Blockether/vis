@@ -38,7 +38,7 @@ const CALLS: &[(&str, &[&str], &str)] = &[
     (
         "council.run",
         &["tasks"],
-        "Start children from strings or {\"task\": ..., \"role\": \"research|implement|verify\", \"title\": ...}. Await each Task. Resume via council.publish with ping.",
+        "Start children from strings or {\"task\": ..., \"role\": \"research|implement|verify\", \"title\": ...}. Returns one task handle per child. Resume via council.publish with ping.",
     ),
     (
         "council.cancel",
@@ -48,7 +48,7 @@ const CALLS: &[(&str, &[&str], &str)] = &[
     (
         "council.changed",
         &[],
-        "Watch child requests. Pass the batch cursor as after. Returns a Task.",
+        "Watch child requests. Pass the batch cursor as after. Returns a watch handle.",
     ),
     (
         "council.ask",
@@ -98,7 +98,7 @@ const CALLS: &[(&str, &[&str], &str)] = &[
     (
         "council.publish",
         &["content"],
-        "Post or reply. Ping an ended child by session ID to resume its context. Await the returned `tasks` as for council.run.",
+        "Post or reply. Ping an ended child by session ID to resume its context. Wait on the returned `tasks` as for council.run.",
     ),
     (
         "council.read",

@@ -1059,7 +1059,7 @@ impl LazyWorker {
                 glog!(session = self.facts.session.id; "Cannot bind the session context: {error}");
                 *slot = None;
                 self.live.replace(None);
-                return failed("Cannot bind the session context.".into());
+                return bind_failure(&error);
             }
             let op = call.call.name.clone();
             let mut hook = self
@@ -1265,6 +1265,51 @@ fn checkpoint_failures_only_inform_the_model() {
         settle_notice(&mut ToolResult::default(), false, true, true),
         Some(("runtime-interrupt", INTERRUPT_RESTART_WARNING))
     );
+}
+
+fn bind_failure(error: &io::Error) -> ToolResult {
+    // Host errors can include private paths or context. Keep the detail in the log.
+    let cause = bind_cause(error);
+    failed(format!(
+        "Cannot bind the session context: {cause}. The block did not run. The runtime stopped. The next block starts from the last checkpoint, if any."
+    ))
+}
+
+fn bind_cause(error: &io::Error) -> String {
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    {
+        use vis_guest::native::session_peer::supervise::SessionError;
+        if let Some(peer) = error
+            .get_ref()
+            .and_then(|e| e.downcast_ref::<SessionError>())
+        {
+            return match peer {
+                SessionError::Io(e) => e.kind().to_string(),
+                SessionError::Lost(_) => "runtime connection lost".into(),
+                SessionError::Busy => "runtime busy".into(),
+                SessionError::Peer(_) => "runtime rejected the context".into(),
+            };
+        }
+    }
+    error.kind().to_string()
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+#[test]
+fn lost_runtime_reports_only_the_cause() {
+    use vis_guest::native::session_peer::supervise::SessionError;
+    let error = io::Error::other(SessionError::Lost("private host details".into()));
+    assert_eq!(bind_cause(&error), "runtime connection lost");
+}
+
+#[test]
+fn bind_failure_names_the_reset_without_exposing_host_details() {
+    let error = io::Error::new(io::ErrorKind::TimedOut, "private host details");
+    let report = bind_failure(&error).replay_text();
+    assert!(report.contains("timed out"));
+    assert!(report.contains("did not run"));
+    assert!(report.contains("checkpoint"));
+    assert!(!report.contains("private host details"));
 }
 
 fn failed(error: String) -> ToolResult {

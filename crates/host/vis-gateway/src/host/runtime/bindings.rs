@@ -69,13 +69,13 @@ pub(in crate::host) fn session_services(subagents: bool) -> Vec<ToolBinding> {
                         "session.task_wait",
                         &["handles", "mode"],
                         &["timeout_ms"],
-                        "Wait for an owned Council task without cancelling siblings.",
+                        "Wait for Council handles: mode `one` for one or `first` for several. `done` and `pending` are zero-based indices; `outcomes` follows `done`. A timeout leaves unfinished tasks running.",
                     ),
                     binding(
                         "session.task_operation",
                         &["handle", "operation"],
                         &[],
-                        "Inspect or cancel an owned Council task.",
+                        "Use `snapshot` to inspect a Council handle or `cancel` to stop it.",
                     ),
                 ]
             })

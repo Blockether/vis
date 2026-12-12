@@ -98,9 +98,10 @@ impl BuiltinGuides {
             .into_iter()
             .chain(role)
             .chain(council)
-            .chain(self.history.then_some(
+            .chain(self.history.then(|| runtime.guide(
+                Guide::History,
                 "Pass the full vis_session_id# reference to session history. Narrow by turn or search.",
-            ))
+            )))
             .map(str::trim)
             .filter(|text| !text.is_empty())
             .collect::<Vec<_>>()
@@ -538,6 +539,29 @@ pub(super) fn guidance(home: Option<&Path>, root: Option<&Path>) -> Vec<prompt::
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_examples_follow_the_runtime_and_the_binding() {
+        let mut runtime = prompt::Runtime::default();
+        let example = "Runtime history example";
+        runtime.presentation.guides[prompt::Guide::History as usize] = Some(example.into());
+        for history in [true, false] {
+            let guides = BuiltinGuides {
+                council: false,
+                agents: false,
+                mcp: false,
+                history,
+                skills: None,
+            };
+            let mut input = prompt::PromptInput::default();
+            guides.add(&mut input, &runtime, &context::Fields::default(), false);
+            let shown = input
+                .extensions
+                .iter()
+                .any(|e| e.common.as_deref() == Some(example));
+            assert_eq!(shown, history);
+        }
+    }
 
     #[test]
     fn an_actual_child_gets_the_child_guide_for_a_leader_request() {

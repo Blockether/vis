@@ -1638,10 +1638,10 @@ pub fn role_guide(child: bool) -> &'static str {
         "## Council: lead
 - Delegate only on user request or for 2+ large independent tasks. Keep coupled and critical work.
 - Assign research, implement or verify. Provide facts, paths and success criteria. Children inherit rules and recent dialogue, not tool output. Let reviewers judge the work independently.
-- Work in parallel. Await one child directly. For several, wait for the first child or council.changed. Keep the watch across child completions; cancel when done.
+- Work in parallel. Wait on a single child by its handle. For several, wait for the first child or council.changed. Keep the watch across child completions; cancel when done.
 - Stop one with council.cancel(task) by task or session ID.
 - Check files and tests. Rerun reported failures.
-- Resume any ended child with council.publish(content, ping=[session_id]). Await the returned Task in `tasks` to reuse its context."
+- Resume any ended child with council.publish(content, ping=[session_id]). Wait on the returned handle in `tasks` to reuse its context."
     }
 }
 
