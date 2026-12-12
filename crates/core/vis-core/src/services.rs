@@ -861,7 +861,7 @@ pub struct SettingTarget<'a> {
 }
 
 /// The host can load settings and their external values in one pass.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct HostSettings {
     pub specs: Vec<vis_config::SettingSpec>,
     pub external: vis_config::settings::Values,

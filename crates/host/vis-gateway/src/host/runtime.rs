@@ -104,6 +104,8 @@ pub(crate) struct Installed {
     extension_scopes: extension_scope::Scopes,
     /// The skill view of each session that its worker shares.
     skill_gates: skills::SkillGates,
+    setting_catalogs: setting_owner::CatalogCache,
+    shell_states: ShellStates,
     prompt_cache: prompt_cache::Cache,
     _runtime_store: Option<fs::File>,
 }
@@ -139,6 +141,8 @@ impl Installed {
             resources: resources.ok(),
             active_prompts: Default::default(),
             skill_gates: Default::default(),
+            setting_catalogs: Default::default(),
+            shell_states: Default::default(),
             prompt_counter: Default::default(),
             shells: Default::default(),
             shell_context: Default::default(),
@@ -511,13 +515,8 @@ impl Installed {
         let (mut definition, source_key, language, mut prompt) =
             package_tool(package.descriptor()).ok_or_else(|| runtime_unavailable(id))?;
         let gateway = self.gateway.borrow().clone();
-        shell_rules(
-            &gateway,
-            &facts.session.id,
-            package.descriptor(),
-            &mut prompt,
-        )
-        .await;
+        self.shell_rules(&facts.session.id, package.descriptor(), &mut prompt)
+            .await;
         let base = self.prompt_base(facts).await?;
         let (lease, prior) = self.retained.checkout(&facts.session.id);
         // A block run without a turn uses the kept worker too. Each run saves the state.
@@ -646,25 +645,58 @@ fn public_descriptor(d: &Descriptor, tool_name: &str, persistent: bool, availabl
         "persistence":if persistent { "persistent" } else { "ephemeral" },"available":available})
 }
 
-/// The sandbox rules for a session that turned shell commands off.
-async fn shell_rules(
-    gateway: &Weak<vis_core::Gateway>,
-    sid: &str,
-    desc: &Descriptor,
-    prompt: &mut prompt::Runtime,
-) {
-    if let Some(session) = &desc.session
-        && !shell_on(gateway, sid).await
-    {
-        prompt.sandbox_body = sandbox_rules::render(
-            &session.prompts.capabilities,
-            sandbox_rules::Facts { shell_on: false },
-        );
+/// The session setting `bash` of each session, kept until the configuration changes.
+#[derive(Default)]
+struct ShellStates {
+    rows: RefCell<BTreeMap<String, (u64, bool)>>,
+}
+
+impl ShellStates {
+    /// The kept value for this configuration generation, if the session has one.
+    fn kept(&self, sid: &str, generation: u64) -> Option<bool> {
+        self.rows
+            .borrow()
+            .get(sid)
+            .filter(|(kept, _)| *kept == generation)
+            .map(|(_, value)| *value)
+    }
+
+    fn keep(&self, sid: &str, generation: u64, value: bool) {
+        self.rows
+            .borrow_mut()
+            .insert(sid.into(), (generation, value));
     }
 }
 
-/// Whether the session setting `bash` lets the model run shell commands. Unknown means on.
-async fn shell_on(gateway: &Weak<vis_core::Gateway>, sid: &str) -> bool {
+impl Installed {
+    /// The sandbox rules for a session that turned shell commands off.
+    async fn shell_rules(&self, sid: &str, desc: &Descriptor, prompt: &mut prompt::Runtime) {
+        if let Some(session) = &desc.session
+            && !self.shell_on(sid).await
+        {
+            prompt.sandbox_body = sandbox_rules::render(
+                &session.prompts.capabilities,
+                sandbox_rules::Facts { shell_on: false },
+            );
+        }
+    }
+
+    /// Whether the session setting `bash` lets the model run shell commands.
+    /// Unknown means on. Resolving the setting reads every setting, so the
+    /// answer is kept until a write that can change the prompt ends.
+    async fn shell_on(&self, sid: &str) -> bool {
+        let generation = crate::host::prompt_watch::generation();
+        if let Some(value) = self.shell_states.kept(sid, generation) {
+            return value;
+        }
+        let gateway = self.gateway.borrow().clone();
+        let value = read_shell_on(&gateway, sid).await;
+        self.shell_states.keep(sid, generation, value);
+        value
+    }
+}
+
+async fn read_shell_on(gateway: &Weak<vis_core::Gateway>, sid: &str) -> bool {
     let Some(gateway) = gateway.upgrade() else {
         return true;
     };
@@ -1605,7 +1637,7 @@ impl LazyWorker {
         };
         let mut bindings = self.bindings().await;
         let declarations = bindings.declarations();
-        let shell_on = shell_on(&self.gateway, &sid).await;
+        let shell_on = read_shell_on(&self.gateway, &sid).await;
         let reusable = files.is_null();
         let prior = self.prior.take();
         if let Some(mut entry) = prior
@@ -2738,5 +2770,20 @@ mod state_read_tests {
         assert_eq!(names, ["logs", "vis.log"]);
         assert!(credential("state.yml.bak") && credential("gateway-pair-1.2.0.txt"));
         assert!(!credential("tool-output"));
+    }
+}
+
+#[cfg(test)]
+mod shell_state_tests {
+    use super::ShellStates;
+
+    #[test]
+    fn a_shell_switch_is_read_once_for_each_configuration_generation() {
+        let states = ShellStates::default();
+        assert_eq!(states.kept("s1", 7), None);
+        states.keep("s1", 7, false);
+        assert_eq!(states.kept("s1", 7), Some(false));
+        assert_eq!(states.kept("s1", 8), None);
+        assert_eq!(states.kept("s2", 7), None);
     }
 }

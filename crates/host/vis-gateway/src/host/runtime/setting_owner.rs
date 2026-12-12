@@ -6,6 +6,52 @@ use vis_config::SettingSpec;
 use vis_core::services::{HostSettings, SettingTarget};
 use vis_guest::runtime::Object;
 
+/// The extension settings of one root. A scan reads every extension package,
+/// so it is kept until the packages or the configuration change.
+#[derive(Default)]
+pub(super) struct CatalogCache {
+    row: RefCell<Option<(Key, HostSettings)>>,
+}
+
+struct Key {
+    root: Option<PathBuf>,
+    sources: ConfigSources,
+    generation: u64,
+    packages: u64,
+}
+
+impl Key {
+    fn now(root: Option<&str>, sources: ConfigSources) -> Self {
+        Self {
+            root: root.map(PathBuf::from),
+            sources,
+            generation: crate::host::prompt_watch::generation(),
+            packages: crate::host::prompt_watch::package_generation(),
+        }
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        self.root == other.root
+            && self.sources == other.sources
+            && self.generation == other.generation
+            && self.packages == other.packages
+    }
+}
+
+impl CatalogCache {
+    fn kept(&self, key: &Key) -> Option<HostSettings> {
+        self.row
+            .borrow()
+            .as_ref()
+            .filter(|(kept, _)| kept.same(key))
+            .map(|(_, rows)| rows.clone())
+    }
+
+    fn keep(&self, key: Key, rows: HostSettings) {
+        *self.row.borrow_mut() = Some((key, rows));
+    }
+}
+
 impl Installed {
     async fn settings_catalog(&self, target: SettingTarget<'_>, resources: &Path) -> Catalog {
         Catalog::scan(
@@ -31,10 +77,17 @@ impl Installed {
         let Some(resources) = &self.resources else {
             return HostSettings::default();
         };
-        self.settings_catalog(target, resources)
+        let key = Key::now(target.root, target.sources);
+        if let Some(rows) = self.setting_catalogs.kept(&key) {
+            return rows;
+        }
+        let rows = self
+            .settings_catalog(target, resources)
             .await
             .read(resources, &self.setting_context(), target)
-            .await
+            .await;
+        self.setting_catalogs.keep(key, rows.clone());
+        rows
     }
 
     pub(crate) async fn setting_call(
