@@ -57,6 +57,15 @@ void tstt_free(tstt_model *m);
  * model (or a caller-provided static arena on embedded targets), use tstt_state below. */
 int tstt_transcribe(tstt_model *m, const float *audio, int n_samples, char *out, size_t out_cap);
 
+/* Live transcription (GigaAM models). Feed 16 kHz mono samples as they arrive. chunk_ms (160, 320 or 640) sets the
+ * attention chunk and so the latency. Each feed writes only the new text (NUL-terminated) and returns its byte
+ * length, or -1 on error. final = 1 transcribes the rest; the stream then takes no more samples. Language and
+ * mode come from the model's default state (tstt_set_language, tstt_set_mode). NULL for other models. */
+typedef struct tstt_stream tstt_stream;
+tstt_stream *tstt_stream_new(const tstt_model *m, int chunk_ms, int threads);
+int tstt_stream_feed(tstt_stream *s, const float *pcm, int n_samples, int final, char *out, size_t out_cap);
+void tstt_stream_free(tstt_stream *s);
+
 /* Long-audio chunked transcription: splits audio at low-energy pauses into windows of up to max_chunk_s seconds
  * (default 20.0f if <= 0), transcribes windows concurrently across the model's thread pool on one shared immutable
  * model, and joins transcripts in exact chronological order (deterministic across any thread count). */

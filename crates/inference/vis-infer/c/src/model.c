@@ -1389,6 +1389,15 @@ static void *carve(uint8_t **p, size_t bytes) {
 #ifdef TSTT_GIGAAM
 #include "gigaam.inc"
 #endif
+#ifndef TSTT_GIGAAM
+tstt_stream *tstt_stream_new(const tstt_model *m, int chunk_ms, int threads) { (void)m; (void)chunk_ms; (void)threads; return NULL; }
+int tstt_stream_feed(tstt_stream *s, const float *pcm, int n, int final, char *out, size_t cap) {
+    (void)s; (void)pcm; (void)n; (void)final;
+    if (out && cap) out[0] = 0;
+    return -1;
+}
+void tstt_stream_free(tstt_stream *s) { (void)s; }
+#endif
 
 typedef struct {
     int Tm, T, NH, NT, Tp, kw, fuse, pc_on, pc_hit;

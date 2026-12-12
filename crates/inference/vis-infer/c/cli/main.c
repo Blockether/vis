@@ -4,6 +4,7 @@
  *   tstt -m model.tstt file.wav [file2.wav ...]      print transcripts
  *   tstt -m model.tstt -l list.tsv                    TSV rows "id<TAB>wav_path[<TAB>...]" -> "id<TAB>hyp" on stdout
  *   tstt -m model.tstt --dump DIR file.wav            also write intermediate activations
+ *   tstt -m model.tstt --stream 640 file.wav          live transcription in 640 ms packets (GigaAM; 160, 320, 640)
  * Load options (for A/B measurements; defaults are the fastest measured configuration):
  *   --q4-grouped   keep int4 weights on the grouped kernel      --attn-f32   fp32 attention products
  *   --baseline     no optional CPU features (no dotprod/AVX2)   --dequant    int8/int4 -> fp32 at load
@@ -45,13 +46,48 @@ static double total_audio = 0, total_compute = 0;
 static char text[1 << 16];
 static int use_chunk = 0;
 static float chunk_s = 0.0f; /* 0 = model default (20 s Conformer, 30 s Cohere) */
+static int stream_ms = 0;     /* --stream MS: live transcription in packets of MS milliseconds (GigaAM) */
+static double *lat;           /* time of each stream feed */
+static int nlat, clat;
+
+static int cmp_d(const void *a, const void *b) {
+    const double x = *(const double *)a, y = *(const double *)b;
+    return (x > y) - (x < y);
+}
+
+/* Feeds the samples in packets of stream_ms, then a final flush; the text is the sum of the increments. */
+static int run_stream(tstt_model *m, const float *a, int n) {
+    tstt_stream *s = tstt_stream_new(m, stream_ms, tstt_get_threads(m));
+    if (!s) { fprintf(stderr, "tstt: --stream needs a GigaAM model and 160, 320 or 640 ms\n"); return -1; }
+    const int step = 16 * stream_ms;
+    size_t len = 0;
+    int r = 0;
+    text[0] = 0;
+    for (int i = 0;; i += step) {
+        const int last = i >= n, k = last ? 0 : (n - i < step ? n - i : step);
+        const double t1 = now();
+        r = tstt_stream_feed(s, last ? NULL : a + i, k, last, text + len, sizeof text - len);
+        const double dt = now() - t1;
+        if (nlat == clat) {
+            double *p = (double *)realloc(lat, sizeof *lat * (size_t)(clat ? 2 * clat : 1024));
+            if (p) { lat = p; clat = clat ? 2 * clat : 1024; }
+        }
+        if (nlat < clat) lat[nlat++] = dt;
+        if (r < 0) break;
+        len += (size_t)r;
+        if (last) break;
+    }
+    tstt_stream_free(s);
+    return r < 0 ? -1 : (int)len;
+}
 
 static int run(tstt_model *m, const char *id, const char *path) {
     float *a = NULL;
     int n = 0;
     if (tstt_read_wav(path, &a, &n) != 0) { fprintf(stderr, "cannot read %s\n", path); return 1; }
     double t0 = now();
-    int r = use_chunk ? tstt_transcribe_chunked(m, a, n, chunk_s, text, sizeof text)
+    int r = stream_ms ? run_stream(m, a, n)
+          : use_chunk ? tstt_transcribe_chunked(m, a, n, chunk_s, text, sizeof text)
                       : tstt_transcribe(m, a, n, text, sizeof text);
     total_compute += now() - t0;
     if (r < 0) fprintf(stderr, "%s: transcription failed (invalid samples or out of memory)\n", path);
@@ -89,6 +125,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--lang") && i + 1 < argc) lang = argv[++i];
         else if (!strcmp(argv[i], "--clean")) mode = "clean";
         else if (!strcmp(argv[i], "--verbatim")) mode = "verbatim";
+        else if (!strcmp(argv[i], "--stream") && i + 1 < argc) stream_ms = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-t") && i + 1 < argc) threads = atoi(argv[++i]);
         else { first = i; break; }
     }
@@ -123,6 +160,12 @@ int main(int argc, char **argv) {
     }
     fprintf(stderr, "[tstt] %s threads=%d\n[tstt] load %.1f ms, audio %.2f s, compute %.3f s, RTF %.5f\n", tstt_info(m), tstt_get_threads(m),
             tload * 1e3, total_audio, total_compute, total_audio > 0 ? total_compute / total_audio : 0);
+    if (nlat) {
+        qsort(lat, (size_t)nlat, sizeof *lat, cmp_d);
+        fprintf(stderr, "[tstt] stream %d ms packets: %d feeds, feed time p50 %.1f ms, p95 %.1f ms, max %.1f ms\n", stream_ms, nlat,
+                lat[nlat / 2] * 1e3, lat[(int)(nlat * 0.95)] * 1e3, lat[nlat - 1] * 1e3);
+    }
+    free(lat);
     size_t arena, pcache;
     int pframes;
     tstt_session_bytes(m, &arena, &pcache, &pframes);
