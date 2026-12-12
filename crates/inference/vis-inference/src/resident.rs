@@ -1,6 +1,6 @@
 //! Keep loaded speech models between requests.
 //!
-//! A model load costs much more than one short request (0.7 s for Parakeet v3).
+//! A model load costs much more than one short request (seconds for an ONNX voice).
 //! Each key keeps one loaded model. Requests for the same key take turns on it.
 //! `sweep` drops a model that no request used for the idle time. Under memory
 //! pressure it also drops each model that no request used for `PRESSURE_GRACE`.
@@ -102,13 +102,6 @@ impl<T> Resident<T> {
         };
         let mut model = model.lock().map_err(|_| "The speech worker failed")?;
         work(&mut model)
-    }
-
-    /// True if the model for `key` is loaded.
-    pub(crate) fn loaded(&self, key: &str) -> bool {
-        self.slots
-            .lock()
-            .is_ok_and(|slots| slots.iter().any(|slot| slot.key == key))
     }
 
     /// Drop each model that is not in use and that is idle for the limit.

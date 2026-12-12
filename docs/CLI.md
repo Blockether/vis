@@ -125,12 +125,12 @@ Stage and install sidecars as in [Inference](subsystems/inference.md#release-fil
 
 | Task | Example |
 | --- | --- |
-| Gateway speech models | `vis speech models download --parakeet` or `vis speech models download --piper` |
+| Gateway speech models | `vis speech models download --gigaam` or `vis speech models download --piper` |
 | Gateway batch speech | `vis speech say "Hello" --out hello.wav` or `vis speech transcribe hello.wav` |
 | Pocket voices | `vis speech import clip.wav --name Example` or `vis speech forget example` |
 | Local Laya INT8 | `vis decisions models download --model laya-typed-decisions --precision int8`, then `vis decisions models status` |
 
-`--voice` selects an opt-in Piper voice. Get consent first and send `is_license_accepted=true` to the speech model route. Sherpa runs batch Parakeet, Piper and Pocket. See [model and live media support](subsystems/inference.md#live-media).
+`--voice` selects an opt-in Piper voice. Get consent first and send `is_license_accepted=true` to the speech model route. The Vis C engine runs GigaAM ASR. Sherpa runs Piper and Pocket. See [model and live media support](subsystems/inference.md#live-media).
 
 ## Native host limits
 

@@ -48,7 +48,7 @@ Read the [model and voice terms](#model-and-voice-terms) before downloading. All
 
 ```bash
 vis-agent speech models licenses
-vis-agent speech models download --vibevoice-asr --pocket-tts
+vis-agent speech models download --gigaam --pocket-tts
 vis-agent speech models status
 ```
 
@@ -60,7 +60,7 @@ Keep attribution when redistributing modified weights or clips. Each component h
 
 | Component | Terms and source |
 |---|---|
-| VibeVoice ASR weights | MIT. [Pinned model card](https://huggingface.co/microsoft/VibeVoice-ASR-Streaming-1.5B/blob/4262d23d8a539a6530cf64fbd0b1751ef9a30853/README.md) |
+| GigaAM ASR weights | MIT. [Pinned model card](https://huggingface.co/ai-sage/GigaAM-Multilingual-v2/blob/c21483b5e185ff32f6fb2e2c801f92f4e7fbfee8/README.md) |
 | Pocket weights | CC BY 4.0. Vis exports checkpoint `b6369a24`. [Kyutai Pocket TTS](https://huggingface.co/kyutai/pocket-tts) |
 | Reference clips | Alba and VCTK are CC BY 4.0. Marius and Javert are CC0. The pack excludes noncommercial EARS and Expresso voices. [Pinned voice catalogue](https://huggingface.co/kyutai/tts-voices/blob/323332d33f997de8394f24a193e1a76df720e01a/README.md) |
 | Code | Pocket, VibeVoice, and ONNX Runtime are MIT. sherpa-onnx is Apache 2.0. Weight and voice terms still apply. |

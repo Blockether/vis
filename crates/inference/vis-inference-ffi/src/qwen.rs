@@ -1,6 +1,6 @@
 //! Run the pinned Qwen talker and codec graphs. Cache tensors stay in ORT.
 
-use crate::asr::{session, uniform};
+use crate::graph::{session, uniform};
 use ort::{
     session::{Session, SessionInputValue},
     value::{DynValue, Tensor},

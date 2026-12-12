@@ -95,16 +95,16 @@ describe('every settings band with a body folds', () => {
           <p>Turn finished</p>
         </SettingsPanel>
         <SettingsPanel title="Speech engines" isFoldable>
-          <p>Parakeet</p>
+          <p>GigaAM</p>
         </SettingsPanel>
       </SettingsSection>,
     );
     expect(screen.getByText('Turn finished')).toBeVisible();
-    expect(screen.queryByText('Parakeet')).toBeNull();
+    expect(screen.queryByText('GigaAM')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Show Speech engines' }));
-    expect(screen.getByText('Parakeet')).toBeVisible();
+    expect(screen.getByText('GigaAM')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Hide Speech engines' }));
-    expect(screen.queryByText('Parakeet')).toBeNull();
+    expect(screen.queryByText('GigaAM')).toBeNull();
   });
 
   // Reported: pressing Diagnostics did not open it. It opened below the end of the

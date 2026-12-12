@@ -341,8 +341,10 @@ impl LiveReadiness {
         let available = asr && tts;
         let reason = (!available).then_some("Local ASR model or Pocket voice assets are missing.");
         let mut engines = json!({"available": available,
-            "asr": {"available": asr, "engine": "vibevoice-asr-local", "sample_rate": rate,
-                "max_samples": max_samples, "concurrency": 1, "languages": ["en"], "abort_bound_ms": null},
+            "asr": {"available": asr, "engine": "gigaam-local", "sample_rate": rate,
+                "max_samples": max_samples, "concurrency": 1,
+                "languages": ["az", "ba", "be", "de", "en", "es", "fr", "hy", "it", "ka", "kk", "ky", "nl", "pl", "pt", "ro",
+                    "ru", "tg", "tk", "tt", "uz"], "abort_bound_ms": null},
             "tts": {"available": tts, "engine": "pocket-tts-local", "sample_rate": rate,
                 "max_characters": 600, "concurrency": 1, "abort_bound_ms": null}});
         if let Some(reason) = reason {

@@ -197,10 +197,10 @@ async fn blocking<T: Send + 'static>(
 }
 
 /// A client reads the transcription model state when it shows a voice control.
-/// Start to load a ready Parakeet model then, so that the first recording does
+/// Start to open a ready recognition model then, so that the first recording does
 /// not wait for the load.
 fn preload(worker: &Arc<speech::Worker>, request: &SpeechModel, state: &Value) {
-    if request.engine == "parakeet-local" && state["status"] == "ready" {
+    if request.engine == asr::ENGINE && state["status"] == "ready" {
         worker.preload_recognizer();
     }
 }
@@ -252,10 +252,7 @@ impl Inference for NativeInference {
         Box::pin(async move {
             let (catalog, key): (&[(&str, &str, bool)], _) = match direction {
                 Direction::Transcribe => (
-                    &[
-                        ("parakeet-local", "Parakeet (local)", false),
-                        (asr::ENGINE, "VibeVoice ASR (local)", false),
-                    ],
+                    &[(asr::ENGINE, "GigaAM (local)", false)],
                     "VIS_SPEECH_TRANSCRIPTION_ENGINE",
                 ),
                 Direction::Synthesize => (
@@ -330,9 +327,6 @@ impl Inference for NativeInference {
                 return self
                     .start_live_speech(text, voice)
                     .map(|(updates, _)| updates);
-            }
-            if matches!(work, LiveWork::Abort) {
-                worker.asr.signal_abort(&id);
             }
             let updates = blocking(move || worker.live_asr(id, work)).await?;
             Ok(Box::pin(futures_util::stream::iter(updates.into_iter().map(Ok))) as LiveUpdates)
@@ -426,8 +420,8 @@ mod tests {
             .expect("temporary home needs a spoken PCM WAV as reference.wav");
         let text = port
             .work
-            .transcribe("parakeet-local", &wav, |_| {})
-            .expect("decode with the installed Parakeet model");
+            .transcribe(asr::ENGINE, &wav, |_| {})
+            .expect("decode with the installed GigaAM model");
         assert!(text["text"].as_str().is_some_and(|s| !s.trim().is_empty()));
     }
 

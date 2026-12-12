@@ -430,10 +430,10 @@ pub(super) fn providers(config: &Value, gateway: Option<&Get<'_>>) -> Vec<Messag
 pub(super) fn speech(gateway: Option<&Get<'_>>) -> Vec<Message> {
     let targets = [
         (
-            "parakeet",
-            "parakeet",
-            "Parakeet ASR model",
-            "/v1/voice/model?engine=parakeet-local",
+            "gigaam",
+            "gigaam",
+            "GigaAM ASR model",
+            "/v1/voice/model?engine=gigaam-local",
         ),
         (
             "speech",
@@ -763,10 +763,7 @@ mod tests {
             offline[0].message,
             "Speech runtime: one built-in gateway subsystem"
         );
-        assert_eq!(
-            offline[1].message,
-            "Parakeet ASR model: gateway unavailable"
-        );
+        assert_eq!(offline[1].message, "GigaAM ASR model: gateway unavailable");
         assert_eq!(
             offline[3].remediation.as_deref(),
             Some("Run `vis-agent speech models download --pocket-tts`.")
@@ -786,8 +783,8 @@ mod tests {
             rows[1],
             (
                 Level::Warn,
-                Some("parakeet"),
-                "Parakeet ASR model: missing".into()
+                Some("gigaam"),
+                "GigaAM ASR model: missing".into()
             )
         );
         assert_eq!(

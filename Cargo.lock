@@ -4817,6 +4817,7 @@ dependencies = [
  "tokio",
  "vis-codec",
  "vis-core",
+ "vis-infer",
  "vis-inference-ffi",
 ]
 

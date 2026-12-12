@@ -26,7 +26,7 @@
 #   a later revision of that layer retargets the 2026-04 checkpoint and writes
 #   the Mimi encoder at opset 18 with latents shaped [1, frames, 1024].
 #   sherpa-onnx reads the transposed layout the vendored one emits, so the newer
-#   bundle loads and runs and produces noise — Parakeet transcribed its speech
+#   bundle loads and runs and produces noise — the ASR model transcribed its speech
 #   as an empty string, where this bundle came back verbatim. `--check` below is
 #   that round trip; keep it green before changing anything under scripts/.
 #

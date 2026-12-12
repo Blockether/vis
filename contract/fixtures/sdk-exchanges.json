@@ -525,15 +525,11 @@
                 },
                 "voice": {
                   "transport": "audio/wav",
-                  "selected": "parakeet-local",
+                  "selected": "gigaam-local",
                   "engines": [
                     {
-                      "label": "Parakeet (local)",
-                      "id": "parakeet-local"
-                    },
-                    {
-                      "label": "VibeVoice ASR (local)",
-                      "id": "vibevoice-asr-local"
+                      "label": "GigaAM (local)",
+                      "id": "gigaam-local"
                     }
                   ],
                   "progress": "sse",

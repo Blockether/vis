@@ -2,7 +2,6 @@ use std::sync::Mutex;
 
 use serde_json::Value;
 use vis_core::ports::{LiveReadiness, LiveUpdate, LiveWork};
-use vis_inference_ffi::AsrAbort;
 
 use crate::{
     asr,
@@ -15,7 +14,6 @@ const MAX_SAMPLES: usize = 720_000;
 #[derive(Default)]
 pub(crate) struct Decoder {
     state: Mutex<State>,
-    abort: Mutex<Option<(String, AsrAbort)>>,
 }
 
 impl std::fmt::Debug for Decoder {
@@ -35,7 +33,7 @@ impl State {
         if self.model.is_none() {
             let asset = assets.entry(asr::ASSET);
             if !assets.installed(asset) {
-                return Err("The VibeVoice ASR model is not installed".into());
+                return Err("The GigaAM speech recognition model is not installed".into());
             }
             self.model = Some(asr::Model::open(&assets.dir(asset))?);
         }
@@ -46,14 +44,14 @@ impl State {
 impl Decoder {
     pub(crate) fn prepare(&self, assets: &Assets) -> Result<(), String> {
         let mut state = self.state.lock().map_err(|_| "The ASR worker failed")?;
-        state.model(assets)?.start(true)?;
+        state.model(assets)?;
         Ok(())
     }
 
     pub(crate) fn batch(
         &self,
         assets: &Assets,
-        pcm: Vec<f32>,
+        pcm: &[f32],
         progress: &mut impl FnMut(u32),
     ) -> Result<Value, String> {
         let mut state = self.state.lock().map_err(|_| "The ASR worker failed")?;
@@ -63,30 +61,13 @@ impl Decoder {
         state.model(assets)?.batch(pcm, progress)
     }
 
-    pub(crate) fn signal_abort(&self, id: &str) {
-        if let Ok(abort) = self.abort.lock()
-            && let Some((owner, handle)) = &*abort
-            && owner == id
-        {
-            handle.abort();
-        }
-    }
-
-    fn clear_abort(&self) {
-        if let Ok(mut abort) = self.abort.lock() {
-            *abort = None;
-        }
-    }
-
     fn run(&self, assets: &Assets, id: String, work: LiveWork) -> Result<Vec<LiveUpdate>, String> {
         let mut state = self.state.lock().map_err(|_| "The ASR worker failed")?;
         if matches!(work, LiveWork::OpenAsr) {
             if state.active.is_some() {
                 return Err("Local ASR stream is busy".into());
             }
-            let stream = state.model(assets)?.start(true)?;
-            *self.abort.lock().map_err(|_| "The ASR worker failed")? =
-                Some((id.clone(), stream.abort_handle()));
+            let stream = state.model(assets)?.start()?;
             state.active = Some((id, stream));
             return Ok(vec![LiveUpdate::Opened]);
         }
@@ -98,7 +79,7 @@ impl Decoder {
             };
         }
         let (_, mut stream) = state.active.take().expect("checked stream owner");
-        let result = match work {
+        match work {
             LiveWork::FeedAsr { offset, pcm } => {
                 if (offset as usize).saturating_add(pcm.len()) > MAX_SAMPLES {
                     Err("Invalid speech offset or sample limit".into())
@@ -126,11 +107,7 @@ impl Decoder {
             }),
             LiveWork::Abort => Ok(vec![LiveUpdate::Aborted]),
             _ => Err("Unsupported speech operation".into()),
-        };
-        if state.active.is_none() {
-            self.clear_abort();
         }
-        result
     }
 }
 

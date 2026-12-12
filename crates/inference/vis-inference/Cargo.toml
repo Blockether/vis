@@ -10,6 +10,7 @@ publish.workspace = true
 vis-core = { path = "../../core/vis-core" }
 vis-codec = { path = "../../core/vis-codec" }
 vis-inference-ffi = { path = "../vis-inference-ffi" }
+vis-infer = { path = "../vis-infer" }
 serde_json = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.3"

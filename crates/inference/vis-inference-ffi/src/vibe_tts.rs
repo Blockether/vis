@@ -1,6 +1,6 @@
 //! VibeVoice uses two language graphs, diffusion, and an acoustic decoder.
 
-use crate::asr::{cache_names, gaussian, session};
+use crate::graph::{cache_names, gaussian, session};
 use ort::{
     session::{Session, SessionInputValue},
     value::{DynValue, Tensor},

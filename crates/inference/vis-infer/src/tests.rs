@@ -63,3 +63,24 @@ fn a_missing_wav_is_a_load_error() {
         Err(Error::Load(_))
     ));
 }
+
+#[test]
+fn split_cuts_at_the_quiet_part_and_covers_all_audio() {
+    // 50 s of tone with silence from 15.0 s to 15.5 s: a 20 s window cuts inside the silence.
+    let mut pcm: Vec<f32> = (0..16_000 * 50)
+        .map(|i| (i as f32 * 0.05).sin() * 0.3)
+        .collect();
+    pcm[16_000 * 15..16_000 * 31 / 2].fill(0.0);
+    let spans = split(&pcm, 20.0).unwrap();
+    assert_eq!(spans.first().unwrap().start, 0);
+    assert_eq!(spans.last().unwrap().end, pcm.len());
+    assert!(spans.windows(2).all(|w| w[0].end == w[1].start));
+    let cut = spans[0].end;
+    assert!(
+        (16_000 * 15..16_000 * 31 / 2).contains(&cut),
+        "cut at {cut}"
+    );
+    assert!(spans.iter().all(|s| s.len() <= 16_000 * 20));
+    assert_eq!(split(&pcm[..16_000], 20.0).unwrap(), vec![0..16_000]);
+    assert_eq!(split(&pcm, 1.0), Err(Error::Option("chunk length")));
+}

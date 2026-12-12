@@ -387,14 +387,14 @@ pub(super) const SPECS: &[Spec] = &[
         path: &["speech", "models", "download"],
         doc: "Prepare gateway speech models.",
         usage: Some(
-            "vis-agent speech models download [--parakeet|--piper|--pocket-tts|--vibevoice|--vibevoice-asr|--qwen|--all] [--voice ID]",
+            "vis-agent speech models download [--gigaam|--piper|--pocket-tts|--vibevoice|--qwen|--all] [--voice ID]",
         ),
         raw: false,
         runnable: true,
         args: &[
             Arg {
-                name: "parakeet",
-                doc: "Prepare Parakeet ASR.",
+                name: "gigaam",
+                doc: "Prepare GigaAM ASR (823 MB).",
                 kind: Kind::Bool,
                 flag: true,
                 required: false,
@@ -419,14 +419,6 @@ pub(super) const SPECS: &[Spec] = &[
             Arg {
                 name: "vibevoice",
                 doc: "Prepare VibeVoice speech (1.2 GB).",
-                kind: Kind::Bool,
-                flag: true,
-                required: false,
-                variadic: false,
-            },
-            Arg {
-                name: "vibevoice-asr",
-                doc: "Prepare VibeVoice ASR (2.7 GB).",
                 kind: Kind::Bool,
                 flag: true,
                 required: false,

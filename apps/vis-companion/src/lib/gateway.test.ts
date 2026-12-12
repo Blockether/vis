@@ -2217,14 +2217,14 @@ describe('GatewayClient speech engines', () => {
       .fn()
       .mockImplementation(() =>
         Promise.resolve(
-          new Response(JSON.stringify({ status: 'ready', engine: 'parakeet-local' })),
+          new Response(JSON.stringify({ status: 'ready', engine: 'gigaam-local' })),
         ),
       );
     vi.stubGlobal('fetch', fetchMock);
     const mod = await import('./gateway');
     const client = new mod.GatewayClient(conn);
 
-    expect((await client.voiceModel({ engine: 'parakeet-local' })).status).toBe('ready');
+    expect((await client.voiceModel({ engine: 'gigaam-local' })).status).toBe('ready');
     await client.speechModel({ start: true, engine: 'pocket-tts-local' });
 
     const calls = fetchMock.mock.calls.map((call: unknown[]) => {
@@ -2232,7 +2232,7 @@ describe('GatewayClient speech engines', () => {
       return `${init?.method ?? 'GET'} ${String(call[0])}`;
     });
     expect(calls).toEqual([
-      'GET http://gateway.example.com:7890/v1/voice/model?engine=parakeet-local',
+      'GET http://gateway.example.com:7890/v1/voice/model?engine=gigaam-local',
       'POST http://gateway.example.com:7890/v1/speech/model?engine=pocket-tts-local',
     ]);
     expect(calls.some((call: string) => call.includes('/sessions/'))).toBe(false);

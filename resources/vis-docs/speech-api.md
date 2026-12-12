@@ -79,7 +79,7 @@ An unknown ID returns false.
 ## Transcribe audio
 
 ```python
-transcript = speech.transcribe("out/line.wav", engine="parakeet-local")
+transcript = speech.transcribe("out/line.wav", engine="gigaam-local")
 print(transcript.text)
 ```
 

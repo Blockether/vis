@@ -5,10 +5,7 @@ use crate::ApiError;
 
 pub(super) fn engine(req: &Request, dir: Direction) -> Result<SpeechEngine, ApiError> {
     let entries: &[(&str, &str, bool)] = match dir {
-        Direction::Transcribe => &[
-            ("parakeet-local", "Parakeet (local)", false),
-            ("vibevoice-asr-local", "VibeVoice ASR (local)", false),
-        ],
+        Direction::Transcribe => &[("gigaam-local", "GigaAM (local)", false)],
         Direction::Synthesize => &[
             ("piper-local", "Piper (local)", false),
             ("pocket-tts-local", "Pocket TTS (local)", true),

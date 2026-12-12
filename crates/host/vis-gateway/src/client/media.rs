@@ -135,11 +135,10 @@ fn model_path(area: &str, engine: &str, voice: Option<&str>) -> String {
 
 fn models(endpoint: &Endpoint, args: &Arguments, prepare: bool) -> io::Result<Output> {
     let options = [
-        ("parakeet", "voice", "parakeet-local"),
+        ("gigaam", "voice", "gigaam-local"),
         ("piper", "speech", "piper-local"),
         ("pocket-tts", "speech", "pocket-tts-local"),
         ("vibevoice", "speech", "vibevoice-local"),
-        ("vibevoice-asr", "voice", "vibevoice-asr-local"),
         ("qwen", "speech", "qwen3-tts-local"),
     ];
     let explicit = prepare && options.iter().any(|(flag, _, _)| args.flag(flag));
@@ -168,11 +167,10 @@ fn models(endpoint: &Endpoint, args: &Arguments, prepare: bool) -> io::Result<Ou
                 return Err(io::Error::other("The model is not ready"));
             }
             let label = match *flag {
-                "parakeet" => "Parakeet ASR model",
+                "gigaam" => "GigaAM ASR model",
                 "piper" => "Piper speech voice",
                 "pocket-tts" => "pocket-tts speech voice",
                 "vibevoice" => "VibeVoice speech model",
-                "vibevoice-asr" => "VibeVoice ASR model",
                 _ => "Qwen3-TTS speech model",
             };
             let _ = writeln!(out, "{label}...\n  ready");
@@ -185,8 +183,8 @@ fn models(endpoint: &Endpoint, args: &Arguments, prepare: bool) -> io::Result<Ou
                 Err(error) => return Err(error),
             };
             let state = row["status"].as_str().unwrap_or("unavailable");
-            if *flag == "parakeet" {
-                let _ = writeln!(out, "Parakeet ASR model: {state}");
+            if *flag == "gigaam" {
+                let _ = writeln!(out, "GigaAM ASR model: {state}");
             } else {
                 let suffix = row["progress"]
                     .as_u64()

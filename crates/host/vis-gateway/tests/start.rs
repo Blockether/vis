@@ -124,7 +124,7 @@ fn exercise_speech_cli(home: &std::path::Path, port: u16) {
     assert!(status.status.success(), "{status:?}");
     assert_eq!(
         String::from_utf8(status.stdout).unwrap(),
-        "Parakeet ASR model: absent\nSpeech (piper): absent\nSpeech (pocket-tts): absent\n"
+        "GigaAM ASR model: absent\nSpeech (piper): absent\nSpeech (pocket-tts): absent\n"
     );
     let voices = run(&["speech", "voices"]);
     assert!(voices.status.success(), "{voices:?}");

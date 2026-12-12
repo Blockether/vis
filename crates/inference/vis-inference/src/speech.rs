@@ -1,4 +1,4 @@
-use crate::assets::{Assets, CLIPS, PARAKEET, POCKET, field};
+use crate::assets::{Assets, CLIPS, POCKET, field};
 use crate::resident::{Limits, Resident};
 use serde_json::{Value, json};
 use std::{
@@ -7,14 +7,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 use vis_core::ports::{Audio, SpeechWork};
-use vis_inference_ffi::{Recognizer, Runtime, Voice};
-
-/// A loaded Sherpa model.
-#[derive(Debug)]
-enum Model {
-    Asr(Recognizer),
-    Tts(Voice),
-}
+use vis_inference_ffi::{Runtime, Voice};
 
 /// The bytes of the regular files directly in `dir`: the model files.
 fn model_bytes(dir: &Path) -> u64 {
@@ -33,7 +26,7 @@ pub(crate) struct Worker {
     pub(crate) assets: Arc<Assets>,
     // Loaded Sherpa models. They come before `runtime`, so they drop before
     // the library that owns their destructors.
-    models: Resident<Model>,
+    models: Resident<Voice>,
     limits: Mutex<Limits>,
     preloading: std::sync::atomic::AtomicBool,
     runtime: Runtime,
@@ -67,23 +60,17 @@ impl Worker {
         mut progress: impl FnMut(u32),
     ) -> Result<Value, String> {
         let (rate, pcm) = mono(wav).ok_or("The WAV must contain 16-bit PCM samples")?;
-        if engine == crate::asr::ENGINE {
-            if pcm.len() < rate as usize {
-                return Err("Audio is too short to transcribe (minimum 1 second)".into());
-            }
-            return self
-                .asr
-                .batch(&self.assets, crate::asr::resample(pcm, rate), &mut progress);
+        if engine != crate::asr::ENGINE {
+            return Err("The model engine is not available".into());
         }
-        let asset = self.assets.entry(PARAKEET);
-        if !self.assets.installed(asset) {
-            return Err("The Parakeet model is not installed".into());
+        if pcm.len() < rate as usize {
+            return Err("Audio is too short to transcribe (minimum 1 second)".into());
         }
-        let _batch = self.batch.lock().map_err(|_| "The speech worker failed")?;
-        let chunks = self.recognizer(&self.assets.dir(asset), |recognizer| {
-            self.runtime.transcribe(recognizer, rate, &pcm, progress)
-        })?;
-        crate::transcript::render(chunks)
+        self.asr.batch(
+            &self.assets,
+            &crate::asr::resample(pcm, rate),
+            &mut progress,
+        )
     }
 
     fn limits(&self) -> Limits {
@@ -96,27 +83,6 @@ impl Worker {
         }
     }
 
-    fn recognizer<R>(
-        &self,
-        dir: &Path,
-        work: impl FnOnce(&Recognizer) -> Result<R, String>,
-    ) -> Result<R, String> {
-        self.models.with(
-            &format!("asr:{}", dir.display()),
-            self.limits(),
-            || {
-                Ok((
-                    Model::Asr(self.runtime.open_recognizer(dir)?),
-                    model_bytes(dir),
-                ))
-            },
-            |model| match model {
-                Model::Asr(recognizer) => work(recognizer),
-                Model::Tts(_) => Err("The speech worker failed".into()),
-            },
-        )
-    }
-
     fn voice<R>(
         &self,
         key: &str,
@@ -127,23 +93,18 @@ impl Worker {
         self.models.with(
             key,
             self.limits(),
-            || Ok((Model::Tts(open()?), model_bytes(dir))),
-            |model| match model {
-                Model::Tts(voice) => work(voice),
-                Model::Asr(_) => Err("The speech worker failed".into()),
-            },
+            || Ok((open()?, model_bytes(dir))),
+            |voice| work(voice),
         )
     }
 
-    /// Load the installed Parakeet model in the background, so that the first
-    /// recording does not wait for it. Skip it under memory pressure.
+    /// Open the installed speech recognition model in the background, so that the
+    /// first recording does not wait for it. Skip it under memory pressure.
     pub(crate) fn preload_recognizer(self: &Arc<Self>) {
         use std::sync::atomic::Ordering;
-        let asset = self.assets.entry(PARAKEET);
-        let dir = self.assets.dir(asset);
+        let asset = self.assets.entry(crate::asr::ASSET);
         if !self.assets.installed(asset)
-            || self.models.loaded(&format!("asr:{}", dir.display()))
-            || crate::pressure::would_press(model_bytes(&dir))
+            || crate::pressure::would_press(model_bytes(&self.assets.dir(asset)))
             || self.preloading.swap(true, Ordering::AcqRel)
         {
             return;
@@ -152,7 +113,7 @@ impl Worker {
         let started = std::thread::Builder::new()
             .name("vis-speech-preload".into())
             .spawn(move || {
-                let _ = worker.recognizer(&dir, |_| Ok(()));
+                let _ = worker.asr.prepare(&worker.assets);
                 worker.preloading.store(false, Ordering::Release);
             });
         if started.is_err() {

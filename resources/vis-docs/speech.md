@@ -14,8 +14,7 @@ Companion under [**General**](configuration.md#machine-settings).
 | `qwen3-tts-local` | Expressive speech in ten languages. The 3.7 GB model runs at about playback speed on a CPU. | Built-ins such as `ryan` and `serena`, plus added voices |
 | `pocket-tts-local` | Fast speech | Built-in and added voices |
 | `piper-local` | Small, fast speech | Built-in voices |
-| `parakeet-local` | Default transcription for short and long recordings | None |
-| `vibevoice-asr-local` | Alternative transcription | None |
+| `gigaam-local` | Transcription in 21 languages, for recordings and live voice | None |
 
 ## Memory use
 
@@ -24,7 +23,7 @@ Set these under **General** or in `config.yml`. Changes apply within 30 seconds.
 | Setting | Default | Effect |
 |---|---|---|
 | **Voice model memory limit** | 4 GB | Unloads the least recently used model above the limit. Counts model files only. Total memory use is higher. |
-| **Unload idle voice models** | 1 hour | Unloads an idle model. The next request reloads it, in about 0.7 seconds for Parakeet. |
+| **Unload idle voice models** | 1 hour | Unloads an idle model. The next request reloads it, in under a second for GigaAM. |
 | **Preload the voice model** | Off | Loads transcription at startup and keeps it loaded while idle. |
 
 ```yaml
@@ -34,7 +33,7 @@ speech_preload_model: false
 ```
 
 Vis keeps models in use and the last one used. When a client shows a voice control, it checks
-transcription state, which starts loading installed Parakeet before recording.
+transcription state, which starts loading installed GigaAM before recording.
 
 | Memory pressure before swap | When Vis unloads models idle for 1 minute and skips preloads that would cause it |
 |---|---|
@@ -69,7 +68,7 @@ to delete its recording. Only added voices can be removed.
 
 ## Transcribe a recording
 
-[Send 16-bit PCM WAV](speech-api.md#transcribe-audio) to `parakeet-local`. It decodes long
+[Send 16-bit PCM WAV](speech-api.md#transcribe-audio) to `gigaam-local`. It decodes long
 recordings in parts and returns text and time segments.
 
 ## Model licences

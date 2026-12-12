@@ -11,7 +11,6 @@ use std::{
     time::Duration,
 };
 
-pub(crate) const PARAKEET: &str = "parakeet-tdt-0.6b-v3-int8";
 pub(crate) const POCKET: &str = "pocket-tts-int8";
 pub(crate) const CLIPS: &str = "pocket-voice-clips";
 
@@ -43,11 +42,6 @@ impl Assets {
     }
 
     pub(crate) fn dir(&self, asset: &Value) -> PathBuf {
-        if asset["id"] == PARAKEET
-            && let Some(path) = env_path("VIS_PARAKEET_MODEL_DIR")
-        {
-            return path;
-        }
         self.root.join(field(asset, "install-dir"))
     }
 
@@ -63,7 +57,6 @@ impl Assets {
         voice: Option<&str>,
     ) -> Result<Vec<&Value>, String> {
         let assets = match engine {
-            "parakeet-local" => vec![self.entry(PARAKEET)],
             crate::asr::ENGINE => vec![self.entry(crate::asr::ASSET)],
             "pocket-tts-local" => vec![self.entry(POCKET), self.entry(CLIPS)],
             crate::vibe_tts::ENGINE => vec![crate::vibe_tts::asset(self, voice)?],

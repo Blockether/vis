@@ -1,9 +1,8 @@
 //! Open the release-owned libraries by absolute path. No link-time runtime.
 
 mod abi;
-mod asr;
-pub use asr::{AsrAbort, AsrConfig, AsrModel, AsrRequest};
 mod decision;
+mod graph;
 pub use decision::{DecisionRow, DecisionSession, Heads};
 mod qwen;
 pub use qwen::{Qwen, QwenChunk, QwenReference};
@@ -12,7 +11,7 @@ mod vibe_tts;
 pub use vibe_tts::{VibeTts, VibeVoicePrompt};
 
 use libloading::Library;
-pub use speech::{Chunk, Recognizer, Voice};
+pub use speech::Voice;
 use std::{
     ffi::{CStr, c_char},
     path::Path,

@@ -1,7 +1,7 @@
 //! Sherpa batch calls. The caller runs these calls off the gateway thread.
 use crate::{Runtime, abi::*};
 use std::{
-    ffi::{CStr, CString, c_char, c_void},
+    ffi::{CString, c_char, c_void},
     path::Path,
     slice,
 };
@@ -60,29 +60,6 @@ fn threads() -> i32 {
     std::thread::available_parallelism().map_or(1, |n| n.get().min(4) as i32)
 }
 
-/// One decoded chunk and its offset in the recording.
-#[derive(Debug)]
-pub struct Chunk {
-    pub offset: f64,
-    pub json: String,
-}
-
-fn duration(samples: usize, rate: i32) -> Result<usize, String> {
-    let rate = usize::try_from(rate).map_err(|_| "Invalid WAV sample rate")?;
-    if rate == 0 || samples < rate {
-        return Err("Audio is too short to transcribe (minimum 1 second)".into());
-    }
-    Ok(rate)
-}
-
-/// A loaded Parakeet recognizer. Keep it to skip the model load on the next
-/// request. Drop it before the `Runtime` that opened it.
-pub struct Recognizer {
-    model: Owned<Opaque>,
-    // Sherpa can keep pointers into the configuration strings.
-    _paths: [CString; 4],
-}
-
 /// A loaded Piper or Pocket voice model. Drop it before its `Runtime`.
 pub struct Voice {
     tts: Owned<Opaque>,
@@ -95,19 +72,7 @@ pub struct Voice {
 )]
 // SAFETY: Sherpa handles have no thread affinity. The caller keeps each handle
 // behind a lock, so one thread at a time uses it.
-unsafe impl Send for Recognizer {}
-#[expect(
-    clippy::non_send_fields_in_send_ty,
-    reason = "a lock serializes each handle"
-)]
-// SAFETY: as for `Recognizer`.
 unsafe impl Send for Voice {}
-
-impl std::fmt::Debug for Recognizer {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        out.debug_struct("Recognizer").finish_non_exhaustive()
-    }
-}
 
 impl std::fmt::Debug for Voice {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -116,122 +81,6 @@ impl std::fmt::Debug for Voice {
 }
 
 impl Runtime {
-    /// Load the pinned Parakeet TDT transducer.
-    pub fn open_recognizer(&self, dir: &Path) -> Result<Recognizer, String> {
-        let encoder = path(dir, "encoder.int8.onnx")?;
-        let decoder = path(dir, "decoder.int8.onnx")?;
-        let joiner = path(dir, "joiner.int8.onnx")?;
-        let tokens = path(dir, "tokens.txt")?;
-        let config = OfflineRecognizerConfig {
-            feat_config: FeatureConfig {
-                sample_rate: 16000,
-                feature_dim: 80,
-            },
-            model_config: OfflineModelConfig {
-                transducer: OfflineTransducerModelConfig {
-                    encoder: encoder.as_ptr(),
-                    decoder: decoder.as_ptr(),
-                    joiner: joiner.as_ptr(),
-                },
-                tokens: tokens.as_ptr(),
-                num_threads: threads(),
-                provider: c"cpu".as_ptr(),
-                model_type: c"nemo_transducer".as_ptr(),
-                ..Default::default()
-            },
-            decoding_method: c"greedy_search".as_ptr(),
-            max_active_paths: 4,
-            hotwords_score: 1.5,
-            ..Default::default()
-        };
-        let create = symbol!(
-            self,
-            SherpaOnnxCreateOfflineRecognizer,
-            unsafe extern "C" fn(*const OfflineRecognizerConfig) -> *const Opaque
-        );
-        let destroy = symbol!(
-            self,
-            SherpaOnnxDestroyOfflineRecognizer,
-            unsafe extern "C" fn(*const Opaque)
-        );
-        // SAFETY: the configuration strings move into the handle and outlive the recognizer.
-        let model = Owned::new(unsafe { create(&config) }, destroy)?;
-        Ok(Recognizer {
-            model,
-            _paths: [encoder, decoder, joiner, tokens],
-        })
-    }
-
-    /// Run a loaded recognizer and report consumed audio.
-    pub fn transcribe(
-        &self,
-        recognizer: &Recognizer,
-        rate: u32,
-        pcm: &[f32],
-        mut progress: impl FnMut(u32),
-    ) -> Result<Vec<Chunk>, String> {
-        let sample_rate = i32::try_from(rate).map_err(|_| "Invalid PCM sample rate")?;
-        let samples = pcm.len();
-        let rate = duration(samples, sample_rate)?;
-        let stream = symbol!(
-            self,
-            SherpaOnnxCreateOfflineStream,
-            unsafe extern "C" fn(*const Opaque) -> *const Opaque
-        );
-        let close = symbol!(
-            self,
-            SherpaOnnxDestroyOfflineStream,
-            unsafe extern "C" fn(*const Opaque)
-        );
-        let accept = symbol!(
-            self,
-            SherpaOnnxAcceptWaveformOffline,
-            unsafe extern "C" fn(*const Opaque, i32, *const f32, i32)
-        );
-        let decode = symbol!(
-            self,
-            SherpaOnnxDecodeOfflineStream,
-            unsafe extern "C" fn(*const Opaque, *const Opaque)
-        );
-        let result = symbol!(
-            self,
-            SherpaOnnxGetOfflineStreamResultAsJson,
-            unsafe extern "C" fn(*const Opaque) -> *const c_char
-        );
-        let free = symbol!(
-            self,
-            SherpaOnnxDestroyOfflineStreamResultJson,
-            unsafe extern "C" fn(*const c_char)
-        );
-        let recognizer = &recognizer.model;
-        let mut out = Vec::new();
-        let mut start = 0;
-        while start < samples {
-            let end = (start + rate * 20).min(samples);
-            let end = if samples - end < rate { samples } else { end };
-            // Every range fits the input sample buffer. All objects have matching destructors.
-            let json = unsafe {
-                let decoder = Owned::new(stream(recognizer.ptr), close)?;
-                accept(
-                    decoder.ptr,
-                    sample_rate,
-                    pcm[start..end].as_ptr(),
-                    (end - start) as i32,
-                );
-                decode(recognizer.ptr, decoder.ptr);
-                let json = Owned::new(result(decoder.ptr), free)?;
-                CStr::from_ptr(json.ptr).to_string_lossy().into_owned()
-            };
-            out.push(Chunk {
-                offset: start as f64 / rate as f64,
-                json,
-            });
-            start = end;
-            progress(((100 * end as u64) / samples as u64) as u32);
-        }
-        Ok(out)
-    }
-
     /// Load a Piper voice with its eSpeak data.
     pub fn open_piper(&self, dir: &Path, model_file: &str, espeak: &Path) -> Result<Voice, String> {
         let model = path(dir, model_file)?;

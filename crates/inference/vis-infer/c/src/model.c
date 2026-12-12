@@ -1683,29 +1683,10 @@ static float frame_energy(const float *x, int n) {
     return s / (float)n;
 }
 
-int tstt_transcribe_chunked(tstt_model *m, const float *audio, int n_samples, float max_chunk_s, char *out, size_t out_cap) {
-    if (out && out_cap) out[0] = 0;
-    if (!m || !m->def || n_samples < 0 || n_samples > TSTT_MAX_SAMPLES || (!audio && n_samples > 0) || (!out && out_cap))
-        return -1;
-    if (max_chunk_s <= 0.f) {
-#ifdef TSTT_COHERE
-        max_chunk_s = m->cohere ? 30.0f : 20.0f;
-#else
-        max_chunk_s = 20.0f;
-#endif
-    }
-    if (max_chunk_s < 2.0f) max_chunk_s = 2.0f;
-#ifdef TSTT_COHERE
-    if (m->cohere && max_chunk_s > (float)COHERE_MAX_CLIP_S) max_chunk_s = (float)COHERE_MAX_CLIP_S;
-#endif
-    const int CF = 320; /* 20 ms at 16 kHz */
-    const int max_f = (int)(max_chunk_s * (16000.f / CF));
-    const int max_s = max_f * CF;
-    if (n_samples <= max_s) return tstt_transcribe_state(m, m->def, audio, n_samples, out, out_cap);
-    for (int i = 0; i < n_samples; i++)
-        if (!isfinite(audio[i])) return -1;
-
-    /* Find chunk boundaries at the quietest 300 ms (15-frame) energy dip in the last 40% of each window. */
+/* Chunk boundaries at the quietest 300 ms (15-frame) energy dip in the last 40% of each window of max_f 20 ms frames.
+ * Returns the span count and a malloc'd array in *out, or -1. */
+static int find_spans(const float *audio, int n_samples, int max_f, chunk_span_t **out) {
+    const int CF = 320, max_s = max_f * CF;
     const int nf = n_samples / CF, min_f = max_f * 3 / 5, W = 15;
     int cap_sp = nf / (min_f > 1 ? min_f : 1) + 4, n_sp = 0;
     chunk_span_t *spans = (chunk_span_t *)malloc(sizeof *spans * (size_t)cap_sp);
@@ -1739,6 +1720,52 @@ int tstt_transcribe_chunked(tstt_model *m, const float *audio, int n_samples, fl
         spans[n_sp++] = (chunk_span_t){s0, best_f * CF - s0};
         f0 = best_f;
     }
+    *out = spans;
+    return n_sp;
+}
+
+int tstt_split(const float *audio, int n_samples, float max_chunk_s, int *starts, int cap) {
+    if (n_samples < 0 || (!audio && n_samples > 0) || max_chunk_s < 2.0f || (!starts && cap)) return -1;
+    const int max_f = (int)(max_chunk_s * (16000.f / 320));
+    if (n_samples <= max_f * 320) {
+        if (cap > 0) starts[0] = 0;
+        return 1;
+    }
+    for (int i = 0; i < n_samples; i++)
+        if (!isfinite(audio[i])) return -1;
+    chunk_span_t *spans = NULL;
+    const int n = find_spans(audio, n_samples, max_f, &spans);
+    if (n < 0) return -1;
+    for (int i = 0; i < n && i < cap; i++) starts[i] = spans[i].start;
+    free(spans);
+    return n;
+}
+
+int tstt_transcribe_chunked(tstt_model *m, const float *audio, int n_samples, float max_chunk_s, char *out, size_t out_cap) {
+    if (out && out_cap) out[0] = 0;
+    if (!m || !m->def || n_samples < 0 || n_samples > TSTT_MAX_SAMPLES || (!audio && n_samples > 0) || (!out && out_cap))
+        return -1;
+    if (max_chunk_s <= 0.f) {
+#ifdef TSTT_COHERE
+        max_chunk_s = m->cohere ? 30.0f : 20.0f;
+#else
+        max_chunk_s = 20.0f;
+#endif
+    }
+    if (max_chunk_s < 2.0f) max_chunk_s = 2.0f;
+#ifdef TSTT_COHERE
+    if (m->cohere && max_chunk_s > (float)COHERE_MAX_CLIP_S) max_chunk_s = (float)COHERE_MAX_CLIP_S;
+#endif
+    const int CF = 320; /* 20 ms at 16 kHz */
+    const int max_f = (int)(max_chunk_s * (16000.f / CF));
+    const int max_s = max_f * CF;
+    if (n_samples <= max_s) return tstt_transcribe_state(m, m->def, audio, n_samples, out, out_cap);
+    for (int i = 0; i < n_samples; i++)
+        if (!isfinite(audio[i])) return -1;
+
+    chunk_span_t *spans = NULL;
+    const int n_sp = find_spans(audio, n_samples, max_f, &spans);
+    if (n_sp < 0) return -1;
 
     size_t pos = 0;
     int err = 0;

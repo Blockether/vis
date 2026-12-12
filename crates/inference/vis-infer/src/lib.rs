@@ -42,6 +42,13 @@ unsafe extern "C" {
         out: *mut c_char,
         cap: usize,
     ) -> c_int;
+    fn tstt_split(
+        audio: *const f32,
+        n: c_int,
+        max_chunk_s: f32,
+        starts: *mut c_int,
+        cap: c_int,
+    ) -> c_int;
     fn tstt_set_threads(model: *mut RawModel, n: c_int) -> c_int;
     fn tstt_set_language(model: *mut RawModel, lang: *const c_char) -> c_int;
     fn tstt_set_mode(model: *mut RawModel, mode: *const c_char) -> c_int;
@@ -107,6 +114,32 @@ struct Shared {
 unsafe impl Send for Shared {}
 // SAFETY: see above; mutation of the default state goes through `handle`.
 unsafe impl Sync for Shared {}
+
+/// Splits a recording at its quietest pauses into chunks of at most `max_chunk_s` seconds (2 s or more).
+pub fn split(samples: &[f32], max_chunk_s: f32) -> Result<Vec<std::ops::Range<usize>>, Error> {
+    let n = check(samples)?;
+    if max_chunk_s.is_nan() || max_chunk_s < 2.0 {
+        return Err(Error::Option("chunk length"));
+    }
+    let mut starts = vec![0; samples.len() / 16_000 + 4];
+    let cap = c_int::try_from(starts.len()).map_err(|_| Error::Audio("too long"))?;
+    // SAFETY: samples holds n finite floats; starts has cap slots.
+    let count = unsafe { tstt_split(samples.as_ptr(), n, max_chunk_s, starts.as_mut_ptr(), cap) };
+    let count = usize::try_from(count).map_err(|_| Error::Decode)?;
+    if count > starts.len() {
+        return Err(Error::Decode);
+    }
+    starts.truncate(count);
+    let starts: Vec<usize> = starts
+        .into_iter()
+        .map(|s| usize::try_from(s).unwrap_or(0))
+        .collect();
+    Ok(starts
+        .iter()
+        .enumerate()
+        .map(|(i, &start)| start..starts.get(i + 1).copied().unwrap_or(samples.len()))
+        .collect())
+}
 
 /// Reads a 16 kHz WAV file (16-bit PCM or float32, mono or stereo) as mono samples.
 pub fn read_wav(path: &Path) -> Result<Vec<f32>, Error> {

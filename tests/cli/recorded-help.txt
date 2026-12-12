@@ -578,17 +578,16 @@ DESCRIPTION
 
 @@ speech models download
 USAGE
-  vis-agent speech models download [--parakeet|--piper|--pocket-tts|--vibevoice|--vibevoice-asr|--qwen|--all] [--voice ID]
+  vis-agent speech models download [--gigaam|--piper|--pocket-tts|--vibevoice|--qwen|--all] [--voice ID]
 
 DESCRIPTION
   Prepare gateway speech models.
 
 FLAGS
-  --parakeet          Prepare Parakeet ASR.
+  --gigaam            Prepare GigaAM ASR (823 MB).
   --piper             Prepare Piper speech.
   --pocket-tts        Prepare pocket-tts speech.
   --vibevoice         Prepare VibeVoice speech (1.2 GB).
-  --vibevoice-asr     Prepare VibeVoice ASR (2.7 GB).
   --qwen              Prepare Qwen3-TTS speech (3.7 GB).
   --all               Prepare every model that comes without a name.
   --voice VOICE       Piper voice id.

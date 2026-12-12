@@ -38,7 +38,7 @@ const absent = (message: string, reasons?: string[]) =>
   });
 
 function machine(
-  listen: VoiceModelState | Error = ready('parakeet-local'),
+  listen: VoiceModelState | Error = ready('gigaam-local'),
   speak: VoiceModelState | Error = ready('pocket-tts-local'),
   options: { hasAsr?: boolean; hasTts?: boolean } = {},
 ) {
@@ -53,7 +53,7 @@ function machine(
     options.hasAsr === false
       ? []
       : [
-          { id: 'parakeet-local', label: 'Parakeet (local)' },
+          { id: 'gigaam-local', label: 'GigaAM (local)' },
           { id: 'whisper-local', label: 'Whisper (local)' },
         ];
   const ttsEngines =
@@ -281,7 +281,7 @@ describe('the speech-engines band', () => {
   // group with a "not ready" error. Voices belong to a downloaded model, so only the
   // download action shows until then.
   it('shows no voices for a TTS engine until its model is downloaded', async () => {
-    const { client } = machine(ready('parakeet-local'), {
+    const { client } = machine(ready('gigaam-local'), {
       status: 'absent',
       engine: 'pocket-tts-local',
     });
@@ -312,24 +312,24 @@ describe('the speech-engines band', () => {
             start ? { status: 'downloading', engine, progress: 0 } : { status: 'absent', engine },
           );
         }
-        return Promise.resolve(ready(engine ?? 'parakeet-local'));
+        return Promise.resolve(ready(engine ?? 'gigaam-local'));
       },
     );
     renderOpenBands(<Harness client={client} />);
 
     fireEvent.click(await screen.findByRole('button', { name: /ASR/ }));
     await waitFor(() => expect(asked).toContain('asr:whisper-local:read'));
-    expect(choice(/Parakeet \(gateway\)/)?.getAttribute('aria-pressed')).toBe('true');
+    expect(choice(/GigaAM \(gateway\)/)?.getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(await screen.findByRole('button', { name: 'Download Whisper model' }));
 
     await waitFor(() => expect(asked).toContain('asr:whisper-local:start'));
-    expect(choice(/Parakeet \(gateway\)/)?.getAttribute('aria-pressed')).toBe('true');
+    expect(choice(/GigaAM \(gateway\)/)?.getAttribute('aria-pressed')).toBe('true');
   });
 
   it('reports a failed selected engine and retries only that engine', async () => {
     const { client, asked } = machine({
       status: 'failed',
-      engine: 'parakeet-local',
+      engine: 'gigaam-local',
       error: 'the archive did not match its checksum',
     });
     renderOpenBands(<Harness client={client} />);
@@ -338,9 +338,9 @@ describe('the speech-engines band', () => {
     expect(
       (await screen.findAllByText('the archive did not match its checksum')).length,
     ).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole('button', { name: 'Retry Parakeet model' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry GigaAM model' }));
 
-    await waitFor(() => expect(asked).toContain('asr:parakeet-local:start'));
+    await waitFor(() => expect(asked).toContain('asr:gigaam-local:start'));
     expect(asked.filter((one) => one.startsWith('tts:') && one.endsWith(':start'))).toHaveLength(0);
   });
 

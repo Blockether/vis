@@ -215,8 +215,7 @@ fn no_engine_answers_before_reading_the_body() {
             ])
         } else {
             json!([
-                {"id": "parakeet-local", "label": "Parakeet (local)"},
-                {"id": "vibevoice-asr-local", "label": "VibeVoice ASR (local)"}
+                {"id": "gigaam-local", "label": "GigaAM (local)"}
             ])
         };
         for path in paths {
@@ -254,12 +253,9 @@ fn no_engine_answers_before_reading_the_body() {
 fn no_engine_exposes_the_built_in_read_catalog_only() {
     let g = stub();
     for (route, engine) in [
-        ("voice", "parakeet-local"),
+        ("voice", "gigaam-local"),
         ("speech", "piper-local"),
-        (
-            "voice/model?engine=vibevoice-asr-local",
-            "vibevoice-asr-local",
-        ),
+        ("voice/model?engine=gigaam-local", "gigaam-local"),
     ] {
         let path = if route.contains('/') {
             format!("/v1/{route}")
@@ -304,7 +300,7 @@ fn no_engine_exposes_the_built_in_read_catalog_only() {
         400,
         "unknown-engine",
     );
-    assert_eq!(unknown["engines"][0]["id"], "parakeet-local");
+    assert_eq!(unknown["engines"][0]["id"], "gigaam-local");
 }
 
 #[test]

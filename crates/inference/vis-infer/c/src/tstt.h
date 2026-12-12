@@ -70,6 +70,9 @@ void tstt_stream_free(tstt_stream *s);
  * (default 20.0f if <= 0), transcribes windows concurrently across the model's thread pool on one shared immutable
  * model, and joins transcripts in exact chronological order (deterministic across any thread count). */
 int tstt_transcribe_chunked(tstt_model *m, const float *audio, int n_samples, float max_chunk_s, char *out, size_t out_cap);
+/* Start samples of the chunks tstt_transcribe_chunked would decode (16 kHz). Writes up to cap starts and returns the
+ * chunk count, or -1 for invalid input. Chunk i ends where chunk i+1 starts; the last one ends at n_samples. */
+int tstt_split(const float *audio, int n_samples, float max_chunk_s, int *starts, int cap);
 
 /* Per-session mutable state (work arena, quantization scratch, optional position cache, thread pool).
  * An immutable tstt_model loaded once (e.g. from XIP flash or mmap) can be shared concurrently by multiple states. */

@@ -209,15 +209,11 @@
         },
         "voice": {
           "transport": "audio/wav",
-          "selected": "parakeet-local",
+          "selected": "gigaam-local",
           "engines": [
             {
-              "id": "parakeet-local",
-              "label": "Parakeet (local)"
-            },
-            {
-              "id": "vibevoice-asr-local",
-              "label": "VibeVoice ASR (local)"
+              "id": "gigaam-local",
+              "label": "GigaAM (local)"
             }
           ],
           "progress": "sse",
@@ -2035,12 +2031,32 @@
         "available": true,
         "asr": {
           "available": true,
-          "engine": "vibevoice-asr-local",
+          "engine": "gigaam-local",
           "sample_rate": 24000,
           "max_samples": 720000,
           "concurrency": 1,
           "languages": [
-            "en"
+            "az",
+            "ba",
+            "be",
+            "de",
+            "en",
+            "es",
+            "fr",
+            "hy",
+            "it",
+            "ka",
+            "kk",
+            "ky",
+            "nl",
+            "pl",
+            "pt",
+            "ro",
+            "ru",
+            "tg",
+            "tk",
+            "tt",
+            "uz"
           ],
           "abort_bound_ms": null
         },
@@ -2069,7 +2085,7 @@
     },
     "GET /v1/voice/model": {
       "status": "absent",
-      "engine": "parakeet-local"
+      "engine": "gigaam-local"
     },
     "PATCH /v1/projects/:pid": {
       "root": "/tmp/vis487/ws",
@@ -2349,12 +2365,32 @@
           "available": true,
           "asr": {
             "available": true,
-            "engine": "vibevoice-asr-local",
+            "engine": "gigaam-local",
             "sample_rate": 24000,
             "max_samples": 720000,
             "concurrency": 1,
             "languages": [
-              "en"
+              "az",
+              "ba",
+              "be",
+              "de",
+              "en",
+              "es",
+              "fr",
+              "hy",
+              "it",
+              "ka",
+              "kk",
+              "ky",
+              "nl",
+              "pl",
+              "pt",
+              "ro",
+              "ru",
+              "tg",
+              "tk",
+              "tt",
+              "uz"
             ],
             "abort_bound_ms": null
           },

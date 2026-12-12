@@ -154,14 +154,14 @@ describe('transcribeVoice', () => {
   it('reports the upload, then every pushed frame, and returns the transcript', async () => {
     upload.body = {
       id: 'vj_1',
-      engine: 'parakeet-local',
+      engine: 'gigaam-local',
       phase: 'queued',
       progress: 0,
       is_done: false,
     };
     const done = frame({
       id: 'vj_1',
-      engine: 'parakeet-local',
+      engine: 'gigaam-local',
       phase: 'done',
       progress: 100,
       is_done: true,
@@ -171,14 +171,14 @@ describe('transcribeVoice', () => {
       ': ping\n\n',
       frame({
         id: 'vj_1',
-        engine: 'parakeet-local',
+        engine: 'gigaam-local',
         phase: 'preparing',
         progress: 30,
         is_done: false,
       }),
       frame({
         id: 'vj_1',
-        engine: 'parakeet-local',
+        engine: 'gigaam-local',
         phase: 'transcribing',
         progress: 50,
         is_done: false,
@@ -192,7 +192,7 @@ describe('transcribeVoice', () => {
     const client = new GatewayClient(CONN);
     const transcript = await client.transcribeVoice('s1', wav(), {
       onProgress: (progress) => seen.push(progress),
-      engine: 'parakeet-local',
+      engine: 'gigaam-local',
     });
 
     expect(transcript.text).toBe('add this to the prompt');
@@ -201,7 +201,7 @@ describe('transcribeVoice', () => {
     expect(upload.headers['content-type']).toBe('audio/wav');
     expect(upload.headers['authorization']).toBe('Bearer secret');
     expect(upload.url).toBe(
-      'http://gateway.example.com:7777/v1/sessions/s1/voice?engine=parakeet-local',
+      'http://gateway.example.com:7777/v1/sessions/s1/voice?engine=gigaam-local',
     );
     // SENDING is distinct from TRANSCRIBING, and each carries its own number.
     expect(seen.map((p) => `${p.phase}:${p.progress}`)).toEqual([
@@ -213,7 +213,7 @@ describe('transcribeVoice', () => {
       'transcribing:50',
       'done:100',
     ]);
-    expect(seen.at(-1)?.engine).toBe('parakeet-local');
+    expect(seen.at(-1)?.engine).toBe('gigaam-local');
     // ONE GET, and it is the job's own stream: the client never asks again.
     expect(calls.filter((call) => call.method === 'GET')).toHaveLength(1);
     expect(calls[0]?.url).toBe(
