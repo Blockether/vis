@@ -38,17 +38,17 @@ const CALLS: &[(&str, &[&str], &str)] = &[
     (
         "council.run",
         &["tasks"],
-        "Start new child tasks. tasks: a list of strings or {\"task\": ..., \"role\": \"research|implement|verify\", \"title\": ...}. Returns one Task per child; await it for the answer. To continue a child, use council.publish with ping.",
+        "Start children from strings or {\"task\": ..., \"role\": \"research|implement|verify\", \"title\": ...}. Await each Task. Resume via council.publish with ping.",
     ),
     (
         "council.cancel",
         &["task"],
-        "Stop one child by task ID (such as a18) or session ID. Only its leader can cancel it. A Task handle is not needed.",
+        "Leader: stop a child by task ID (a18) or session ID.",
     ),
     (
         "council.changed",
         &[],
-        "Watch for child questions and requests. Returns a Task; pass the batch cursor as after.",
+        "Watch child requests. Pass the batch cursor as after. Returns a Task.",
     ),
     (
         "council.ask",
@@ -98,7 +98,7 @@ const CALLS: &[(&str, &[&str], &str)] = &[
     (
         "council.publish",
         &["content"],
-        "Publish a message or reply in a Council thread. A ping to your finished, failed or stopped child continues it with its context; tasks in the result are its new Task handles, as from council.run.",
+        "Post or reply. Ping an ended child by session ID to resume its context. Await the returned `tasks` as for council.run.",
     ),
     (
         "council.read",

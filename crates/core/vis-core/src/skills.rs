@@ -236,7 +236,7 @@ pub fn listing(skills: &[Skill], root: Option<&str>) -> Option<String> {
         return None;
     }
     let mut text = String::from(
-        "Available skills. In the runtime, call `doc` with a skill name to read its SKILL.md or `apropos` with a pattern to search skills. Reading a skill has no session effect. A `[project]` tag names the nested project that owns a skill; work in that directory when you use it.",
+        "Skills: search with `apropos`. Read SKILL.md with `doc` by name (read-only). For `[project]` skills, work in the named directory.",
     );
     for skill in skills {
         text.push_str("\n  ");
