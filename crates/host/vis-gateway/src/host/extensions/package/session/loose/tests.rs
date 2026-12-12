@@ -15,7 +15,7 @@ fn pinned_package(home: &Path) -> Package {
         .next()
         .expect("Stage the exact pinned SDK package.");
     assert!(matching.next().is_none(), "Stage only the pinned release.");
-    package
+    interpreter::bind(package, &Value::Null).unwrap()
 }
 
 fn names(declarations: &[Value]) -> Vec<&str> {
@@ -67,7 +67,6 @@ ext.expose(greet, name="greet")
 async fn pinned_discovery_binds_frozen_sources_and_safe_repository_contributions() {
     let home = path("VIS_UPSYNC_RUNTIME_HOME").canonical().unwrap();
     let resources = path("VIS_GATEWAY_RESOURCES").canonical().unwrap();
-    let originals = path("VIS_UPSYNC_LOOSE_SOURCE");
     let root = env::temp_dir()
         .canonical()
         .unwrap()
@@ -102,7 +101,7 @@ async fn pinned_discovery_binds_frozen_sources_and_safe_repository_contributions
     };
     let scan = || pick(&home, &user, Some(&root_dir), realm, &runtime, &resources);
     let (rows, failures) = scan().await.unwrap();
-    assert_eq!((rows.len(), failures.len()), (1, 1));
+    assert_eq!((rows.len(), failures.len()), (1, 1), "{failures:?}");
     let frozen = rows.into_iter().next().unwrap();
     let assert_declaration = |decl: &Value| {
         vis_testkit::validate_root_schema("extension", decl).unwrap();
@@ -170,8 +169,25 @@ async fn pinned_discovery_binds_frozen_sources_and_safe_repository_contributions
 
     let project = scratch.0.join("repository");
     let directory = project.join(".vis/extensions");
-    for name in ["gh.py", "prompt_audit.py", "prompt_audit.html", "uplink.py"] {
-        source(&directory, name, fs::read(originals.join(name)).unwrap());
+    let expected = ["first", "second", "third"];
+    for name in expected {
+        let group = format!(
+            r#"from blockether import vis
+
+ext = vis.Extension({name:?}, description="Grouped test tools.")
+
+class Group:
+    """Example tools."""
+
+    @ext.method()
+    async def greet(self) -> str:
+        """Return the group name."""
+        return {name:?}
+
+ext.expose(Group(), name={name:?})
+"#
+        );
+        source(&directory, &format!("{name}.py"), group);
     }
     let (rows, failures) = pick(&home, &user, Some(&project), realm, &runtime, &resources)
         .await
@@ -185,11 +201,11 @@ async fn pinned_discovery_binds_frozen_sources_and_safe_repository_contributions
         Extensions::load_report(home, Some(project), &resources, realm, runtime, host)
             .await
             .unwrap();
-    assert_eq!(failures.len(), 0);
-    assert_eq!(names(&declarations), ["gh", "prompt-audit", "uplink"]);
-    assert!(extensions.contains("gh.runs"));
-    assert!(extensions.contains("prompt_audit.snapshot"));
-    assert!(extensions.contains("uplink.info"));
+    assert!(failures.is_empty(), "{failures:?}");
+    assert_eq!(names(&declarations), expected);
+    for name in expected {
+        assert!(extensions.contains(&format!("{name}.greet")));
+    }
 }
 
 #[test]

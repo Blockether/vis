@@ -92,7 +92,6 @@ def watch_run(run_id: int) -> dict:
 
 GitHub can return a run before its job list is ready. Omit `total` until jobs appear
 (`total=0` is invalid). Then set `done` and `total`. Update `total` if GitHub adds jobs.
-[Typed results and errors](https://github.com/Blockether/vis/blob/main/tools/testenv/loose-extensions/gh.py).
 
 ## Monitor a fixed build set
 

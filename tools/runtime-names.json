@@ -487,10 +487,6 @@
     "tools/e2e/soak.py": 1,
     "tools/e2e/tui-managed.py": 2,
     "tools/e2e/voice.py": 1,
-    "tools/e2e/web-push.py": 1,
-    "tools/testenv/loose-extensions/fixtures/ops.json": 2,
-    "tools/testenv/loose-extensions/fixtures/run-final.json": 2,
-    "tools/testenv/loose-extensions/fixtures/run-mid.json": 2,
-    "tools/testenv/loose-extensions/fixtures/view.json": 2
+    "tools/e2e/web-push.py": 1
   }
 }
