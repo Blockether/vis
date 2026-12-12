@@ -51,7 +51,7 @@ pub(super) async fn call(
                 .secrets()
                 .borrow_mut()
                 .delete(Some(sid), &name)
-                .map_err(refused)?;
+                .map_err(|e| refused(&e))?;
             if gone {
                 gw.services()
                     .store
@@ -68,7 +68,7 @@ pub(super) async fn call(
             gw.secrets()
                 .borrow_mut()
                 .put(row.clone())
-                .map_err(refused)?;
+                .map_err(|e| refused(&e))?;
             gw.secrets_announce(sid, vec![row.clone()], Origin::Tool)
                 .await?;
             Ok(row.info())
@@ -146,8 +146,8 @@ fn invalid() -> ApiError {
 }
 
 /// The typed refusal of one secret call. The message names no value.
-fn refused(error: SecretError) -> ApiError {
-    let kind = match &error {
+fn refused(error: &SecretError) -> ApiError {
+    let kind = match error {
         SecretError::Invalid(_) => (400, "invalid-request"),
         SecretError::Config(_) => (409, "secret-config"),
         SecretError::Unknown(_) => (404, "secret-unknown"),
@@ -209,7 +209,7 @@ pub(in crate::host) async fn restore_value(
             }
             Ok(())
         }
-        _ => Ok(()),
+        Value::Null | Value::Bool(_) | Value::Number(_) => Ok(()),
     }
 }
 

@@ -2216,13 +2216,11 @@ impl driver::Policy for TurnPolicy {
         Box::pin(async move {
             // A store that fails must neither hide the work of the tool nor let a
             // value through: mask with what this gateway holds and its rules.
-            match gateway.secrets_mask(session, text, Origin::Tool).await {
-                Ok(masked) => masked,
-                Err(_) => {
-                    let now = i64::try_from(gateway.ports().clock.wall_ms()).unwrap_or(i64::MAX);
-                    gateway.secrets().borrow_mut().mask(session, text, now).text
-                }
-            }
+            let stored = gateway.secrets_mask(session, text, Origin::Tool).await;
+            stored.unwrap_or_else(|_| {
+                let now = i64::try_from(gateway.ports().clock.wall_ms()).unwrap_or(i64::MAX);
+                gateway.secrets().borrow_mut().mask(session, text, now).text
+            })
         })
     }
 

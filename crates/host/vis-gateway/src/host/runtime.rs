@@ -983,6 +983,20 @@ impl LazyWorker {
         }));
     }
 
+    /// Put the values of the secret markers in the source of `call` back.
+    async fn restore_secrets(&self, call: &mut Invocation) -> Result<(), String> {
+        if !super::callbacks::secrets::has_marker(&call.source) {
+            return Ok(());
+        }
+        let Some(gw) = self.gateway.upgrade() else {
+            return Ok(());
+        };
+        let sid = call.run.session_id.clone();
+        call.source =
+            super::callbacks::secrets::restore(&gw, &sid, &call.source, "block", None).await?;
+        Ok(())
+    }
+
     fn evaluate<'a>(
         &'a self,
         mut call: Invocation,
@@ -993,17 +1007,9 @@ impl LazyWorker {
                 return failed(error);
             }
             // A model writes markers, never values: the block runs with the values back.
-            // A call that would have to be confined to a host list does not run.
-            if super::callbacks::secrets::has_marker(&call.source) {
-                let sid = call.run.session_id.clone();
-                if let Some(gw) = self.gateway.upgrade() {
-                    match super::callbacks::secrets::restore(&gw, &sid, &call.source, "block", None)
-                        .await
-                    {
-                        Ok(source) => call.source = source,
-                        Err(error) => return failed(error),
-                    }
-                }
+            // A secret with a host list keeps its marker, since a block reaches any host.
+            if let Err(error) = self.restore_secrets(&mut call).await {
+                return failed(error);
             }
             let mut slot = self.worker.lock().await;
             let Ok(files) = self.files().await else {

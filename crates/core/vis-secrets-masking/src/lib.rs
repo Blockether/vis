@@ -212,21 +212,7 @@ impl Vault {
         for form in forms(&value) {
             if self.names.get(&form).is_some_and(|n| n == name) {
                 self.names.remove(&form);
-                match head(form.as_bytes()) {
-                    Some(k) => {
-                        if let Some(list) = self.repeats.get_mut(&k) {
-                            list.retain(|v| *v != form);
-                        }
-                    }
-                    None => {
-                        if let Some(count) = self.shorts.get_mut(&form.len()) {
-                            *count = count.saturating_sub(1);
-                            if *count == 0 {
-                                self.shorts.remove(&form.len());
-                            }
-                        }
-                    }
-                }
+                self.forget_form(&form);
             }
         }
         Some(value)
@@ -296,14 +282,7 @@ impl Vault {
             }
             if let Some(f) = findings.get(next).filter(|f| f.start == i) {
                 let value = part(text, f.start, f.end);
-                if !self.names.contains_key(value) {
-                    let name = self.new_name(field_before(text, f.start), f.kind);
-                    self.found.push(Found {
-                        name: name.clone(),
-                        kind: f.kind,
-                    });
-                    self.keep(name, value);
-                }
+                self.found_new(text, f, value);
                 out.push_str(part(text, copied, i));
                 out.push_str(&self.marker_of(value));
                 (i, copied) = (f.end, f.end);
@@ -373,6 +352,36 @@ impl Vault {
                 return name;
             }
         }
+    }
+
+    /// Drop one form from the lookup tables of repeated values.
+    fn forget_form(&mut self, form: &str) {
+        if let Some(k) = head(form.as_bytes()) {
+            if let Some(list) = self.repeats.get_mut(&k) {
+                list.retain(|v| v != form);
+            }
+            return;
+        }
+        let Some(count) = self.shorts.get_mut(&form.len()) else {
+            return;
+        };
+        *count = count.saturating_sub(1);
+        if *count == 0 {
+            self.shorts.remove(&form.len());
+        }
+    }
+
+    /// Name and keep `value`, which `finding` found in `text`, unless it is known.
+    fn found_new(&mut self, text: &str, finding: &Finding, value: &str) {
+        if self.names.contains_key(value) {
+            return;
+        }
+        let name = self.new_name(field_before(text, finding.start), finding.kind);
+        self.found.push(Found {
+            name: name.clone(),
+            kind: finding.kind,
+        });
+        self.keep(name, value);
     }
 
     /// Store `value` under `name` with its encoded forms.

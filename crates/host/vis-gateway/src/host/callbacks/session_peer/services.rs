@@ -9,6 +9,28 @@ const POLL: Duration = Duration::from_millis(50);
 const RECHECK: Duration = Duration::from_secs(1);
 
 impl Services {
+    /// Put the values of `[secret:NAME]` markers back into what the model wrote, for
+    /// the call that it wrote them in. An MCP call restores its own arguments, with the
+    /// hosts of its server, and a secret call carries no value at all.
+    async fn restore_secrets(
+        &self,
+        gw: &Gateway,
+        tool: &str,
+        args: Object,
+    ) -> Result<Object, ApiError> {
+        if secret_call(tool) || tool == PACKAGE_MCP_CALL {
+            return Ok(args);
+        }
+        let mut value = Value::Object(args);
+        secrets::restore_value(gw, &self.dispatch.sid, &mut value, tool, None)
+            .await
+            .map_err(|message| ApiError::new(403, "secret-refused", message))?;
+        Ok(value
+            .as_object_mut()
+            .map(std::mem::take)
+            .unwrap_or_default())
+    }
+
     pub(super) async fn invoke(
         &self,
         call: Invoke,
@@ -19,26 +41,11 @@ impl Services {
             ticket,
             id,
             tool,
-            mut args,
+            args,
         } = call;
         let (scope, gw) = self.authorize(ticket, &tool).await?;
         scope.catalog.admit(&tool, &args)?;
-        // Put the values of `[secret:NAME]` markers back into what the model wrote,
-        // for the call that it wrote them in. An MCP call restores its own arguments,
-        // with the hosts of its server, and a secret call carries no value at all.
-        if !crate::host::callbacks::secret_call(&tool) && tool != PACKAGE_MCP_CALL {
-            let mut value = Value::Object(args.clone());
-            crate::host::callbacks::secrets::restore_value(
-                &gw,
-                &self.dispatch.sid,
-                &mut value,
-                &tool,
-                None,
-            )
-            .await
-            .map_err(|message| ApiError::new(403, "secret-refused", message))?;
-            args = value.as_object().cloned().unwrap_or_default();
-        }
+        let args = self.restore_secrets(&gw, &tool, args).await?;
         if !reply.live() || cancel.flag.is_cancelled() {
             return Err(stale());
         }

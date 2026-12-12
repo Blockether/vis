@@ -59,15 +59,13 @@ fn resolve(
     dotenv: &mut Option<BTreeMap<String, String>>,
 ) -> Option<String> {
     let text = |key: &str| entry.get(key).and_then(Value::as_str).map(str::trim);
-    let value = if let Some(key) = text("env") {
-        host_value(key)
-    } else if let Some(key) = text("dotenv") {
-        dotenv
+    let value = match (text("env"), text("dotenv")) {
+        (Some(key), _) => host_value(key),
+        (None, Some(key)) => dotenv
             .get_or_insert_with(|| root.map(read_project).unwrap_or_default())
             .get(key)
-            .cloned()
-    } else {
-        None
+            .cloned(),
+        (None, None) => None,
     }?;
     let value = value.trim();
     (!value.is_empty() && !value.contains('\0')).then(|| value.to_owned())

@@ -121,7 +121,8 @@ fn read_key(path: &Path) -> Result<Option<[u8; KEY_LEN]>> {
 /// half a key. Another process that wrote first wins: the file is read back.
 fn write_key(path: &Path, key: &[u8; KEY_LEN]) -> Result<()> {
     let temp = path.with_extension(format!("key.{}.tmp", std::process::id()));
-    let _ = fs::remove_file(&temp);
+    // A temp file left by a crash of this process id; most often there is none.
+    fs::remove_file(&temp).ok();
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]

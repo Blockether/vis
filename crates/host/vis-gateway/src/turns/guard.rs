@@ -41,7 +41,7 @@ impl Provider for Guarded {
             if let Some(gw) = self.gateway.upgrade().filter(|gw| gw.secrets_redact()) {
                 // After a restart the vault of the session is empty until it loads. A
                 // store that fails leaves the rules and what this gateway holds.
-                let _ = gw.secrets_load(&self.sid).await;
+                gw.secrets_load(&self.sid).await.ok();
                 guard_call(&gw, &self.sid, &mut call);
             }
             self.inner.request(call).await
@@ -79,7 +79,7 @@ fn announce(gw: &Rc<Gateway>, sid: &str, found: Vec<SecretRow>) {
     gw.ports().spawner.spawn(Box::pin(async move {
         if let Some(gw) = weak.upgrade() {
             // The value is masked already; a failed write only loses the notice.
-            let _ = gw.secrets_announce(&sid, found, Origin::Tool).await;
+            gw.secrets_announce(&sid, found, Origin::Tool).await.ok();
         }
     }));
 }
@@ -125,7 +125,10 @@ fn guard_content(
                 Content::ToolCall(call)
             })
         }
-        _ => None,
+        Content::Image { .. }
+        | Content::Audio { .. }
+        | Content::Document { .. }
+        | Content::Thinking { .. } => None,
     }
 }
 
@@ -139,7 +142,7 @@ fn guard_value(guard: &mut impl FnMut(&str) -> Option<String>, value: &mut Value
         Value::Object(fields) => fields
             .values_mut()
             .fold(false, |any, item| guard_value(guard, item) | any),
-        _ => false,
+        Value::Null | Value::Bool(_) | Value::Number(_) => false,
     }
 }
 

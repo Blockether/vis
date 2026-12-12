@@ -226,11 +226,10 @@ impl Secrets {
             self.globals = Some(globals);
         }
         // Secrets that masking found before the load stay.
-        if let Some(old) = self.sessions.remove(session) {
-            for (_, row) in old.rows {
-                if !entry.rows.contains_key(&row.name) {
-                    Self::keep(&mut entry, row);
-                }
+        let found = self.sessions.remove(session).map(|old| old.rows);
+        for (name, row) in found.into_iter().flatten() {
+            if !entry.rows.contains_key(&name) {
+                Self::keep(&mut entry, row);
             }
         }
         self.sessions.insert(session.to_owned(), entry);
@@ -261,26 +260,23 @@ impl Secrets {
                 return Err(SecretError::Config(row.name));
             }
         }
-        match row.session.clone() {
-            Some(s) => {
-                let entry = self.sessions.entry(s).or_default();
-                Self::keep(entry, row);
-            }
-            None => {
-                for entry in self.sessions.values_mut() {
-                    if entry
-                        .rows
-                        .get(&row.name)
-                        .is_none_or(|r| r.session.is_none())
-                    {
-                        Self::keep(entry, row.clone());
-                    }
-                }
-                self.globals
-                    .get_or_insert_with(BTreeMap::new)
-                    .insert(row.name.clone(), row);
-            }
+        if let Some(s) = row.session.clone() {
+            Self::keep(self.sessions.entry(s).or_default(), row);
+            return Ok(());
         }
+        // A session secret of the same name wins over a global one.
+        let open = |entry: &&mut Entry| {
+            entry
+                .rows
+                .get(&row.name)
+                .is_none_or(|r| r.session.is_none())
+        };
+        for entry in self.sessions.values_mut().filter(open) {
+            Self::keep(entry, row.clone());
+        }
+        self.globals
+            .get_or_insert_with(BTreeMap::new)
+            .insert(row.name.clone(), row);
         Ok(())
     }
 
@@ -300,22 +296,20 @@ impl Secrets {
                 _ => Ok(()),
             }
         };
-        match session {
-            Some(s) => {
-                if let Some(entry) = self.sessions.get_mut(s) {
-                    forget(entry, false)?;
-                }
+        if let Some(s) = session {
+            if let Some(entry) = self.sessions.get_mut(s) {
+                forget(entry, false)?;
             }
-            None => {
-                for entry in self.sessions.values_mut() {
-                    forget(entry, true)?;
-                }
-                if let Some(globals) = &mut self.globals {
-                    gone |= globals.remove(name).is_some();
-                }
-            }
+            return Ok(gone);
         }
-        Ok(gone)
+        for entry in self.sessions.values_mut() {
+            forget(entry, true)?;
+        }
+        let global = self
+            .globals
+            .as_mut()
+            .is_some_and(|globals| globals.remove(name).is_some());
+        Ok(gone || global)
     }
 
     /// Drop a session, for example after it was deleted.
@@ -399,24 +393,12 @@ impl Secrets {
             let row = entry
                 .and_then(|e| e.rows.get(&name))
                 .ok_or_else(|| SecretError::Unknown(name.clone()))?;
-            match (&row.hosts, door.hosts) {
-                (None, _) if tainted => return Err(SecretError::Tainted(name)),
-                (None, _) => {}
-                (Some(_), None) => {
-                    restored.held.push(name);
-                    continue;
-                }
-                (Some(allowed), Some(hosts)) => {
-                    if let Some(host) = hosts.iter().find(|h| !host_in(allowed, h)) {
-                        return Err(SecretError::Host {
-                            name,
-                            host: host.clone(),
-                        });
-                    }
-                }
+            if admit(&name, row.hosts.as_deref(), door.hosts, tainted)? {
+                out = out.replace(&vis_secrets_masking::marker(&name), &row.value);
+                restored.names.push(name);
+            } else {
+                restored.held.push(name);
             }
-            out = out.replace(&vis_secrets_masking::marker(&name), &row.value);
-            restored.names.push(name);
         }
         restored.text = out;
         Ok(restored)
@@ -441,16 +423,50 @@ pub fn looks_secret(name: &str, value: &str) -> bool {
     ) || !vis_secrets_masking::scan(&format!("{name}={value}")).is_empty()
 }
 
+/// `jail.secrets_redact` of the global configuration layer: on unless it is `false`.
+pub fn redact_setting(global: &Value) -> bool {
+    global
+        .get("jail")
+        .and_then(|jail| jail.get("secrets_redact"))
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
+}
+
+/// Whether a door may carry the secret `name` with the host list `allowed`: `Ok(false)`
+/// keeps its marker, because the door did not name the hosts it reaches.
+fn admit(
+    name: &str,
+    allowed: Option<&[String]>,
+    door: Option<&[String]>,
+    tainted: bool,
+) -> Result<bool, SecretError> {
+    match (allowed, door) {
+        (None, _) if tainted => Err(SecretError::Tainted(name.to_owned())),
+        (None, _) => Ok(true),
+        (Some(_), None) => Ok(false),
+        (Some(allowed), Some(hosts)) => {
+            hosts
+                .iter()
+                .find(|h| !host_in(allowed, h))
+                .map_or(Ok(true), |host| {
+                    Err(SecretError::Host {
+                        name: name.to_owned(),
+                        host: host.clone(),
+                    })
+                })
+        }
+    }
+}
+
 /// Whether `host` matches an entry of `allowed`: the same name without case, or a
 /// subdomain of an entry written as `.example.com`.
 fn host_in(allowed: &[String], host: &str) -> bool {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
     allowed.iter().any(|a| {
         let a = a.trim_end_matches('.').to_ascii_lowercase();
-        match a.strip_prefix('.') {
-            Some(domain) => host == domain || host.ends_with(&format!(".{domain}")),
-            None => host == a,
-        }
+        a.strip_prefix('.').map_or(host == a, |domain| {
+            host == domain || host.ends_with(&format!(".{domain}"))
+        })
     })
 }
 
@@ -506,13 +522,13 @@ impl Gateway {
         fields.insert("secrets".into(), Value::Array(infos));
         fields.insert("origin".into(), Value::from(origin.as_str()));
         // The secret is stored; a lost notice only hides it from the client list.
-        let _ = self.events().publish(
+        drop(self.events().publish(
             vis_events::Kind::SecretsStored,
             session,
             self.ports().clock.wall_ms(),
             fields,
             true,
-        );
+        ));
         Ok(())
     }
 

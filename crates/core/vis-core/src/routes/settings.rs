@@ -518,9 +518,7 @@ impl Resolved {
                 session,
             } = &inputs;
             // `jail.secrets_redact` is one switch for every session, from the global layer.
-            g.set_secrets_redact(
-                config.global_raw()["jail"]["secrets_redact"] != Value::Bool(false),
-            );
+            g.set_secrets_redact(crate::secrets::redact_setting(&config.global_raw()));
             let own = session
                 .as_ref()
                 .or(group.as_ref())

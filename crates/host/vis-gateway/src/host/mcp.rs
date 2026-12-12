@@ -506,7 +506,7 @@ async fn restore_secrets(
         .effective(owners)
         .await?
         .get(server)
-        .and_then(|(_, def)| def.spec["url"].as_str().and_then(url_host))
+        .and_then(|(_, def)| def.spec.get("url")?.as_str().and_then(url_host))
         .map(|host| vec![host]);
     let tool = format!("mcp:{server}");
     super::callbacks::secrets::restore_value(&gw, sid, arguments, &tool, hosts.as_deref())
