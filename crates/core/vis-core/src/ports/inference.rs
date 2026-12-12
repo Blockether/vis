@@ -343,8 +343,7 @@ impl LiveReadiness {
         let mut engines = json!({"available": available,
             "asr": {"available": asr, "engine": "gigaam-local", "sample_rate": rate,
                 "max_samples": max_samples, "concurrency": 1,
-                "languages": ["az", "ba", "be", "de", "en", "es", "fr", "hy", "it", "ka", "kk", "ky", "nl", "pl", "pt", "ro",
-                    "ru", "tg", "tk", "tt", "uz"], "abort_bound_ms": null},
+                "languages": ASR_LANGUAGES, "abort_bound_ms": null},
             "tts": {"available": tts, "engine": "pocket-tts-local", "sample_rate": rate,
                 "max_characters": 600, "concurrency": 1, "abort_bound_ms": null}});
         if let Some(reason) = reason {
@@ -358,13 +357,28 @@ impl LiveReadiness {
     }
 }
 
+/// Languages the live recognizer can be told to expect. Any other start language decodes with detection.
+pub const ASR_LANGUAGES: [&str; 21] = [
+    "az", "ba", "be", "de", "en", "es", "fr", "hy", "it", "ka", "kk", "ky", "nl", "pl", "pt", "ro",
+    "ru", "tg", "tk", "tt", "uz",
+];
+
 /// These facts cross the port when the live coordinator sends audio to a worker.
 #[derive(Clone, Debug)]
 pub enum LiveWork {
-    OpenAsr,
-    FeedAsr { offset: u32, pcm: Vec<i16> },
+    /// `language` is one of `ASR_LANGUAGES`; `None` detects it.
+    OpenAsr {
+        language: Option<String>,
+    },
+    FeedAsr {
+        offset: u32,
+        pcm: Vec<i16>,
+    },
     FinishAsr,
-    Synthesize { text: String, voice: Option<String> },
+    Synthesize {
+        text: String,
+        voice: Option<String>,
+    },
     Abort,
 }
 

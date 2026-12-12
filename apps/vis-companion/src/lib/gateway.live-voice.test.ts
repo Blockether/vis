@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { GatewayClient } from './gateway';
+import { GatewayClient, speechLanguage } from './gateway';
 import { setSpeechGatewayVoice, setSpeechTtsEngine } from './storage';
 import type { LiveVoiceCapabilities } from './live-voice-protocol';
 
@@ -27,7 +27,7 @@ it('uses authenticated HTTP lifecycle requests and sends only the one-use ticket
   expect(JSON.parse(String(calls[1][1].body))).toEqual({
     schema: 1,
     client_id: 'client-id',
-    language: 'en',
+    language: speechLanguage(),
     privacy: 'local_speech',
     muted: true,
   });
@@ -43,6 +43,15 @@ it('uses authenticated HTTP lifecycle requests and sends only the one-use ticket
   expect(prefixed.liveVoiceMediaUrl('/v1/sessions/a/voice/live/v/media')).toBe(
     'wss://gateway.example.com/vis/v1/sessions/a/voice/live/v/media',
   );
+});
+
+it.each([
+  ['pl-PL', 'pl-pl'],
+  ['en', 'en'],
+  ['zh-Hant-TW', 'auto'],
+  ['', 'auto'],
+])('sends the device language as a speech tag: %s', (tag, expected) => {
+  expect(speechLanguage(tag)).toBe(expected);
 });
 
 it.each([

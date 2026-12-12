@@ -754,6 +754,12 @@ const VOICE_TIMEOUT_FLOOR_MS = 60_000;
 const VOICE_BYTES_PER_SECOND = 32_000;
 const VOICE_TIMEOUT_PER_SECOND_MS = 500;
 
+/** Spoken language for live voice: the device language as a lowercase BCP 47 tag, or auto. */
+export function speechLanguage(tag: string | undefined = globalThis.navigator?.language): string {
+  const lower = (tag ?? '').toLowerCase();
+  return /^[a-z]{2,3}(-[a-z]{2,4})?$/.test(lower) ? lower : 'auto';
+}
+
 function voiceTimeoutMs(bytes: number): number {
   return (
     VOICE_TIMEOUT_FLOOR_MS + Math.ceil(bytes / VOICE_BYTES_PER_SECOND) * VOICE_TIMEOUT_PER_SECOND_MS
@@ -2283,7 +2289,7 @@ export class GatewayClient {
       ...(ttsEngine === 'pocket-tts-local' && gatewayVoice ? { pocket_voice_id: gatewayVoice } : {}),
       schema: 1,
       client_id: clientId,
-      language: 'en',
+      language: speechLanguage(),
       privacy: 'local_speech',
       muted,
     });

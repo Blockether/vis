@@ -21,7 +21,7 @@ use tokio::{sync::watch, task::JoinSet, time::Instant};
 use vis_codec::{base64::base64_encode, id::is_uuid};
 use vis_core::{
     ApiError, Gateway,
-    ports::{LiveReadiness, Random},
+    ports::{ASR_LANGUAGES, LiveReadiness, Random},
     services::{ApiFuture, LiveStart, VoiceMedia, VoiceTicket},
     voice_session::{TicketAdmission, close_state, initial_state},
 };
@@ -34,6 +34,12 @@ const RETENTION: Duration = Duration::from_secs(300);
 const MAX_SESSIONS: usize = 16;
 const PATH_PREFIX: &str = "/v1/sessions/";
 const PATH_MARKER: &str = "/voice/live/";
+
+/// The primary subtag when the recognizer knows it; otherwise `None`, which detects the language.
+fn asr_language(tag: &str) -> Option<String> {
+    let primary = tag.split('-').next().unwrap_or_default();
+    ASR_LANGUAGES.contains(&primary).then(|| primary.to_owned())
+}
 
 struct Lease {
     sid: String,
@@ -51,6 +57,8 @@ struct Lease {
     capabilities: Value,
     limits: Value,
     voice: Option<String>,
+    /// Recognizer language; `None` detects it.
+    language: Option<String>,
 }
 
 impl Lease {
@@ -219,6 +227,13 @@ impl VoiceMedia for Registry {
                 capabilities: request.readiness.capabilities(),
                 limits: LiveReadiness::limits(),
                 voice: request.body["pocket_voice_id"].as_str().map(str::to_owned),
+                language: asr_language(
+                    request
+                        .body
+                        .get("language")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
+                ),
             };
             let created = json!({"voice_session_id": id, "client_id": request.body["client_id"],
                 "media_path": format!("{PATH_PREFIX}{}{PATH_MARKER}{id}/media", lease.sid),
@@ -340,6 +355,14 @@ impl Upgrade {
 mod tests {
     use super::*;
     use vis_core::ports::LiveReadiness;
+
+    #[test]
+    fn the_recognizer_gets_a_known_language_or_detects_it() {
+        assert_eq!(asr_language("pl-pl").as_deref(), Some("pl"));
+        assert_eq!(asr_language("en").as_deref(), Some("en"));
+        assert_eq!(asr_language("ja"), None);
+        assert_eq!(asr_language("auto"), None);
+    }
 
     #[tokio::test]
     async fn tickets_are_one_use_origin_bound_and_expire() {

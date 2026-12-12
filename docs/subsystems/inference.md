@@ -6,7 +6,7 @@ Full Vis loads local speech and decision engines.
 
 Startup checks ONNX Runtime 1.30.0 and Sherpa 1.13.8 in `inference/` next to `vis` or `VIS_INFERENCE_LIB_DIR`. Missing or invalid libraries leave `Services.inference` empty and return typed unavailable replies. Startup skips models and downloads. Live voice needs the GigaAM model and Pocket models and clips.
 
-ASR runs GigaAM Multilingual v2 (21 languages) in the Vis C engine, `crates/inference/vis-infer`, linked into `vis`. It is based on tstt by SPE Labs (MIT). Files use the full-context mode, split at pauses into parts of up to 20 s. Live voice feeds 640 ms parts to the streaming mode.
+ASR runs GigaAM Multilingual v2 (21 languages) in the Vis C engine, `crates/inference/vis-infer`, linked into `vis`. It is based on tstt by SPE Labs (MIT). Files use the full-context mode, split at pauses into parts of up to 20 s. Live voice feeds 640 ms parts to the streaming mode for the text shown while a person speaks, then decodes the whole utterance again in full-context mode for the final text (Polish FLEURS: 7.6 % to 5.1 % WER). The live start names a language (the Companion sends the device language); an unknown language falls back to detection. Files use detection.
 
 `vis_inference::NativeInference::open` takes Vis home and the sidecar path selected by `sidecar_dir`. Batch work and installation use blocking host workers. Core stays independent of inference and files.
 

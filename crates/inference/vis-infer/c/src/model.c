@@ -1807,6 +1807,10 @@ int tstt_transcribe_chunked(tstt_model *m, const float *audio, int n_samples, fl
             memcpy(states[i]->cohere_lang, def->cohere_lang, sizeof def->cohere_lang);
             states[i]->cohere_clean = def->cohere_clean;
 #endif
+#ifdef TSTT_GIGAAM
+            states[i]->giga_lang = def->giga_lang;
+            states[i]->giga_raw = def->giga_raw;
+#endif
         }
         if (!err) {
             chunk_job_t job = {m, audio, spans, states, texts};

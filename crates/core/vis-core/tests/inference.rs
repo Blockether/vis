@@ -334,6 +334,11 @@ fn missing_jobs_keep_delete_rules_without_an_engine() {
 fn live_start() -> Value {
     let value = json!({"schema": 1, "client_id": CLIENT, "language": "en", "privacy": "local_speech", "muted": true});
     assert_schema("voice", "start", &value);
+    for language in ["pl", "pl-pl", "auto"] {
+        let mut other = value.clone();
+        other["language"] = json!(language);
+        assert_schema("voice", "start", &other);
+    }
     value
 }
 
@@ -398,6 +403,16 @@ fn live_missing_assets_preserve_protocol_auth_lease_and_readiness_order() {
         400,
         "invalid_request",
     );
+    for language in ["EN", "pl_PL", "english", "pl-pl-x"] {
+        let mut wrong = live_start();
+        wrong["language"] = json!(language);
+        refusal(
+            &g,
+            auth(body(request("POST", &start), &wrong)),
+            400,
+            "invalid_request",
+        );
+    }
     refusal(
         &g,
         auth(body(request("POST", &start), &live_start())),

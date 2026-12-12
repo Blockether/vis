@@ -114,6 +114,18 @@ fn start_body(body: Value) -> Result<Value, ApiError> {
     Ok(Value::Object(normalized))
 }
 
+/// `auto` or a lowercase language tag with an optional region: `contract/schema/voice.json` start.language.
+fn speech_tag(tag: &str) -> bool {
+    let lower = |part: &str, len: std::ops::RangeInclusive<usize>| {
+        len.contains(&part.len()) && part.bytes().all(|b| b.is_ascii_lowercase())
+    };
+    match tag.split_once('-') {
+        _ if tag == "auto" => true,
+        Some((language, region)) => lower(language, 2..=3) && lower(region, 2..=4),
+        None => lower(tag, 2..=3),
+    }
+}
+
 fn valid_start(body: &Value) -> bool {
     body.as_object().is_some_and(|obj| {
         obj.keys().all(|k| {
@@ -123,7 +135,7 @@ fn valid_start(body: &Value) -> bool {
             )
         }) && body["schema"].as_f64() == Some(1.0)
             && body["client_id"].as_str().is_some_and(valid_uuid)
-            && body["language"] == "en"
+            && body["language"].as_str().is_some_and(speech_tag)
             && body["privacy"] == "local_speech"
             && body["muted"].is_boolean()
             && obj.get("pocket_voice_id").is_none_or(|v| {

@@ -172,7 +172,12 @@ impl Media {
                         revision: 0,
                     },
                 );
-                self.input.enqueue(id, LiveWork::OpenAsr)?;
+                self.input.enqueue(
+                    id,
+                    LiveWork::OpenAsr {
+                        language: self.lease.language.clone(),
+                    },
+                )?;
                 self.state("utterance", "open");
             }
             Control::End(generation, id) => {
@@ -713,7 +718,7 @@ async fn asr(
             _ = close.wait_for(Option::is_some) => break,
             command = input.recv() => match command { Some(command) => command, None => break },
         };
-        let opening = matches!(command, LiveWork::OpenAsr);
+        let opening = matches!(command, LiveWork::OpenAsr { .. });
         let finishing = matches!(command, LiveWork::FinishAsr | LiveWork::Abort);
         let owner = asr_id(&lease, id);
         let work = port.live(owner.clone(), command);

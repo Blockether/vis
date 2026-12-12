@@ -63,11 +63,11 @@ impl Decoder {
 
     fn run(&self, assets: &Assets, id: String, work: LiveWork) -> Result<Vec<LiveUpdate>, String> {
         let mut state = self.state.lock().map_err(|_| "The ASR worker failed")?;
-        if matches!(work, LiveWork::OpenAsr) {
+        if let LiveWork::OpenAsr { language } = &work {
             if state.active.is_some() {
                 return Err("Local ASR stream is busy".into());
             }
-            let stream = state.model(assets)?.start()?;
+            let stream = state.model(assets)?.start(language.as_deref())?;
             state.active = Some((id, stream));
             return Ok(vec![LiveUpdate::Opened]);
         }
