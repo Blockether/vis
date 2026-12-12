@@ -142,6 +142,8 @@ the 104-byte limit of macOS. `PATH` contains the approved binary's directory, `/
 names in the entry's `env`, not the rest of the gateway environment. With `home: "user"`, the
 program uses your real home and the standard XDG paths under it.
 
+The Rust SDK's `CallContext::bash` (`CallContext::powershell` on Windows) runs a command in the session jail. Awaiting it waits up to 10 seconds and returns a `ShellTask`. A task that still runs has no `returncode()`; call `wait`, `logs`, `send` or `cancel` on it. `.wait(Some(Duration::ZERO))` returns at once and `.wait(None)` waits for the exit. A wait timeout never stops the command; `.timeout(...)` does. `wait_tasks` waits for the first or for all of up to 64 tasks.
+
 The Rust SDK's `CallContext::host_exec` starts the approved program with an argument list, not shell
 text. `ExecOutput` includes the resolved `path`, `home_mode` and `jailed`. A call can set environment
 values, but cannot override protected names such as `PATH`, `HOME`, `TMPDIR`, `XDG_*`, `LD_*`, `DYLD_*`

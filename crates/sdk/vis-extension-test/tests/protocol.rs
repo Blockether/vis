@@ -375,18 +375,61 @@ async fn host_exec_round_trip() {
 
 #[tool]
 async fn start_shell(cx: &CallContext, _: Empty) -> Result<Value> {
-    let start = vis_extension::services::ShellStart {
-        cwd: Some("/work".into()),
-        env: Some([("NODE_ENV".into(), Some("test".into()))].into()),
-        is_stdin_open: true,
-        ..vis_extension::services::ShellStart::new("node repl.mjs")
-    };
-    let started = cx.shell_start(&start).await?;
-    match cx.shell_stop("sh-1").await {
+    #[cfg(not(windows))]
+    let command = cx.bash("node repl.mjs");
+    #[cfg(windows)]
+    let command = cx.powershell("node repl.mjs");
+    let mut task = command
+        .cwd("/work")
+        .env("NODE_ENV", "test")
+        .stdin_open(true)
+        .wait(Some(std::time::Duration::ZERO))
+        .await?;
+    let running = task.is_running();
+    match task.cancel().await {
         Err(vis_extension::Error::Handler(fault)) => {
-            Ok(json!({"started": started, "stop_error": fault.code}))
+            Ok(json!({"running": running, "stop_error": fault.code}))
         }
         other => Ok(json!({"unexpected": format!("{other:?}")})),
+    }
+}
+
+#[tool]
+async fn run_shell(cx: &CallContext, _: Empty) -> Result<Value> {
+    #[cfg(not(windows))]
+    let task = cx.bash("echo hi").await?;
+    #[cfg(windows)]
+    let task = cx.powershell("echo hi").await?;
+    Ok(json!({"returncode": task.returncode(), "stdout": task.stdout()}))
+}
+
+/// Answer the caller lookup, then each gateway request in order.
+async fn answer_shell(host: &mut vis_extension_test::Host, exchanges: &[(Value, &str, u16)]) {
+    let caller = host.receive_control().await.expect("caller");
+    assert_eq!(caller["service"], "caller");
+    host.answer(
+        &caller,
+        json!({"session_id":"s-1","turn":1,"is_child":false}),
+    )
+    .await
+    .expect("caller reply");
+    for (body, content, status) in exchanges {
+        let request = host.receive_control().await.expect("gateway request");
+        assert_eq!(request["service"], "gateway-request");
+        let mut payload = request["payload"].clone();
+        // A wait sends what is left of its time, so it can be below the full step.
+        if let Some(wait) = payload.pointer_mut("/query/wait_ms") {
+            let left: u64 = wait.as_str().and_then(|w| w.parse().ok()).expect("wait_ms");
+            assert!((1..=10_000).contains(&left), "wait_ms {left}");
+            *wait = json!("10000");
+        }
+        assert_eq!(&payload, body);
+        host.answer(
+            &request,
+            json!({"status":status,"headers":{},"content":content}),
+        )
+        .await
+        .expect("gateway reply");
     }
 }
 
@@ -404,38 +447,67 @@ async fn shell_requests_go_to_the_calling_session() {
                 .call("one", "start_shell", json!({}))
                 .await
                 .expect("call");
-            for (route, body, content, status) in [
-                (
-                    "/v1/sessions/s-1/shell",
-                    json!({"method":"POST","route":"/v1/sessions/s-1/shell",
-                        "body_json":{"command":"node repl.mjs","cwd":"/work",
-                        "env":{"NODE_ENV":"test"},"is_stdin_open":true}}),
-                    "eyJpZCI6InNoLTEiLCJ0b2tlbiI6InQiLCJzbmFwc2hvdCI6eyJzdGF0dXMiOiJydW5uaW5nIn19",
-                    200,
-                ),
-                (
-                    "/v1/sessions/s-1/shell/sh-1/stop",
-                    json!({"method":"POST","route":"/v1/sessions/s-1/shell/sh-1/stop"}),
-                    "eyJlcnJvciI6eyJjb2RlIjoiZm9yYmlkZGVuLXNlc3Npb24iLCJtZXNzYWdlIjoiVXNlIHRoZSBib3VuZCBzZXNzaW9uLiJ9fQ==",
-                    403,
-                ),
-            ] {
-                let caller = host.receive_control().await.expect("caller");
-                assert_eq!(caller["service"], "caller", "{route}");
-                host.answer(&caller, json!({"session_id":"s-1","turn":1,"is_child":false}))
-                    .await
-                    .expect("caller reply");
-                let request = host.receive_control().await.expect("gateway request");
-                assert_eq!(request["service"], "gateway-request");
-                assert_eq!(request["payload"], body);
-                host.answer(&request, json!({"status":status,"headers":{},"content":content}))
-                    .await
-                    .expect("gateway reply");
-            }
+            answer_shell(
+                &mut host,
+                &[
+                    (
+                        json!({"method":"POST","route":"/v1/sessions/s-1/shell",
+                            "body_json":{"command":"node repl.mjs","cwd":"/work",
+                            "env":{"NODE_ENV":"test"},"is_stdin_open":true}}),
+                        "eyJpZCI6InNoLTEiLCJ0b2tlbiI6InQiLCJzbmFwc2hvdCI6eyJzdGF0dXMiOiJydW5uaW5nIn19",
+                        200,
+                    ),
+                    (
+                        json!({"method":"POST","route":"/v1/sessions/s-1/shell/sh-1/stop"}),
+                        "eyJlcnJvciI6eyJjb2RlIjoiZm9yYmlkZGVuLXNlc3Npb24iLCJtZXNzYWdlIjoiVXNlIHRoZSBib3VuZCBzZXNzaW9uLiJ9fQ==",
+                        403,
+                    ),
+                ],
+            )
+            .await;
             assert_eq!(
                 host.success(call).await.expect("result"),
-                json!({"started":{"id":"sh-1","token":"t","snapshot":{"status":"running"}},
-                    "stop_error":"forbidden-session"})
+                json!({"running":true,"stop_error":"forbidden-session"})
+            );
+            host.stop().await.expect("stop");
+        },
+    )
+    .await
+    .expect("worker exit");
+}
+
+#[tokio::test]
+async fn an_awaited_command_waits_for_its_exit() {
+    with_worker(
+        Extension::new().tool(run_shell),
+        TIMEOUT,
+        async |mut host| {
+            host.hello().await.expect("hello");
+            host.bind(json!({"tools":[{"id":"run_shell"}]}))
+                .await
+                .expect("bind");
+            let call = host.call("one", "run_shell", json!({})).await.expect("call");
+            answer_shell(
+                &mut host,
+                &[
+                    (
+                        json!({"method":"POST","route":"/v1/sessions/s-1/shell",
+                            "body_json":{"command":"echo hi"}}),
+                        "eyJpZCI6InNoLTIiLCJ0b2tlbiI6InQiLCJzbmFwc2hvdCI6eyJzdGF0dXMiOiJydW5uaW5nIn19",
+                        200,
+                    ),
+                    (
+                        json!({"method":"GET","route":"/v1/sessions/s-1/shell/sh-2",
+                            "query":{"wait_ms":"10000"}}),
+                        "eyJzdGF0dXMiOiJleGl0ZWQiLCJleGl0IjowLCJzdGRvdXQiOiJoaVxuIn0=",
+                        200,
+                    ),
+                ],
+            )
+            .await;
+            assert_eq!(
+                host.success(call).await.expect("result"),
+                json!({"returncode":0,"stdout":"hi\n"})
             );
             host.stop().await.expect("stop");
         },
