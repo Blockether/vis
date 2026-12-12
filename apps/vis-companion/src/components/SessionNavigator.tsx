@@ -634,12 +634,13 @@ export function HeaderTally({
 /** Use the same status colors in session rows, group headers, and project headers. */
 export function sessionStatusTone(status: string): string {
   switch (status.trim().split(/\s+/, 1)[0]?.toUpperCase()) {
-    case 'HITL':
+    // One hue per state: a row says its status with a dot alone, so no two may look alike.
+    case 'HITL': return 'text-status-input';
     case 'WAITING': return 'text-warn';
     case 'LIVE': return 'text-ok';
     case 'STOPPED': return 'text-err';
-    case 'NEW': return 'text-accent-ink';
-    case 'DIRTY': return 'text-dirty';
+    case 'NEW': return 'text-status-new';
+    case 'DIRTY': return 'text-status-draft';
     case 'ARCHIVED': return 'text-muted';
     default: return 'text-dialog-hint';
   }

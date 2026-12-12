@@ -24,6 +24,10 @@ export const SCENES: Record<string, Scene> = {
     states: ['now', 'polish', 'gap', 'band', 'next', 'chip', 'real', 'rowsA', 'rowsB', 'line', 'tight', 'rail', 'plain', 'ink', 'mark'],
     load: async () => (await import('./sessions-polish')).SessionsPolishScene,
   },
+  SessionStatus: {
+    states: ['rows'],
+    load: async () => (await import('./session-status')).SessionStatusScene,
+  },
   PasteChip: {
     states: ['closed', 'open'],
     load: async () => (await import('./paste-chip')).PasteChipScene,

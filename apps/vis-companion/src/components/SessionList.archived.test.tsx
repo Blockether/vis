@@ -166,3 +166,51 @@ describe('the archive verb on a session row', () => {
     expect(verbs().queryByRole('button', { name: 'Unarchive' })).not.toBeInTheDocument();
   });
 });
+
+// Regression, user report: the status words had different widths, so the dots, stars and
+// ages of the list sat at a different x in every row. The status is now a dot in one slot
+// before the title; the word stays for screen readers and the tooltip.
+describe('the status dot of a session row', () => {
+  const cell = (session: Partial<Session>) =>
+    render(
+      <SessionRow
+        session={{ ...STORY_SESSION_ROW, ...idle, favorite_rank: null, ...session }}
+        group={null}
+        draft={EMPTY_DRAFT_MESSAGE}
+        conn={STORY_GATEWAYS[0]}
+        needle=""
+        commands={{ open: vi.fn(), rename: vi.fn(async () => {}), requestDelete: vi.fn(), toggleStar: vi.fn() }}
+        deletion={null}
+      />,
+    ).container.querySelector<HTMLElement>('[data-session-status]')!;
+
+  it('keeps the same slot before the title whether a row has a status or not', () => {
+    const quiet = cell({});
+    const fresh = cell({ is_unread: true, unread_answers: 1 });
+    // Only the ink differs; the size and place of the slot do not.
+    const layout = (element: HTMLElement) => element.className.split(' ').filter((name) => !name.startsWith('text-')).join(' ');
+    expect(layout(quiet)).toBe(layout(fresh));
+    expect(quiet.querySelector('[data-session-status-dot]')).toBeNull();
+    expect(fresh.querySelector('[data-session-status-dot]')).not.toBeNull();
+    // The slot sits before the title, so no label width can move what follows.
+    expect(fresh.nextElementSibling?.textContent).toBe(STORY_SESSION_ROW.title);
+  });
+
+  it('names its state for screen readers and in the tooltip, not on screen', () => {
+    const fresh = cell({ is_unread: true, unread_answers: 1 });
+    expect(fresh.title).toBe('NEW');
+    expect(within(fresh).getByText('NEW')).toHaveClass('sr-only');
+  });
+
+  it('gives each state its own colour', () => {
+    const tones = [
+      cell({ is_unread: true, unread_answers: 1 }),
+      cell({ live: true, status: 'running', current_turn_id: 't-1' }),
+      cell({ live: true, status: 'running', current_turn_id: 't-1', is_awaiting_input: true }),
+      cell({ status: 'suspended' }),
+      cell({ was_interrupted: true, is_unread: true, unread_answers: 1 }),
+      cell({ archived_at: 1717 }),
+    ].map((element) => element.className.split(' ').find((name) => name.startsWith('text-')));
+    expect(new Set(tones).size).toBe(tones.length);
+  });
+});

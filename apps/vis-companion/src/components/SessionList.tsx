@@ -784,12 +784,38 @@ export const SessionRow = memo(function SessionRow({
               {/* Narrow lists stack metadata under the title. The container, not the
                   viewport, selects the full-width table so desktop sidebars stay readable.
                   The favorite shares the status cluster; no leading mark indents the title. */}
-              <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_2.5rem] items-center gap-x-3 gap-y-0.5">
+              <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-0.5">
                 {/* The NAME, and nothing but the name. The badges used to ride inside this
               cell, so every row started its flags at a different x — the longer the
               title, the further right its `NEW` — and a long title pushed them off
               the line entirely. They have their own column now. */}
                 <span className="col-start-1 row-start-1 flex min-w-0 items-center gap-1.5">
+                  {/* THE STATUS is a dot before the title, in a slot every row keeps, so titles
+                      start at one x and the right edge carries only star and age. The word stays
+                      for screen readers and the tooltip; IDLE, the quiet default, leaves it empty. */}
+                  <span
+                    data-session-status
+                    title={
+                      status === 'IDLE'
+                        ? undefined
+                        : status === 'DIRTY'
+                        ? "Unsent message waiting in this session's composer"
+                        : inputDescription ?? status
+                    }
+                    className={`grid size-1.5 shrink-0 place-items-center ${sessionStatusTone(status)}`}
+                  >
+                    {status !== 'IDLE' && (
+                      <>
+                        <span
+                          data-session-status-dot
+                          aria-hidden="true"
+                          className={`size-1.5 ${status === 'ARCHIVED' || status === 'WAITING' ? 'border border-current' : 'bg-current'} ${live || status.startsWith('HITL') ? 'animate-pulse motion-reduce:animate-none' : ''}`}
+                        />
+                        <span className="sr-only" aria-hidden={inputDescription ? true : undefined}>{status}</span>
+                        {inputDescription && <span className="sr-only">{inputDescription}</span>}
+                      </>
+                    )}
+                  </span>
                   {/* THE LEAF is the one line a human wrote. It keeps the same
                 JetBrains Mono face as the whole app. Its 12px medium type completes
                 the hierarchy below the larger machine, project and set names, while
@@ -883,32 +909,14 @@ export const SessionRow = memo(function SessionRow({
                       </>
                     )}
                   </span>
-                  {/* IDLE is the quiet default, so the row says nothing; every other state stays. */}
-                  {(status !== 'IDLE' || renameBusy) && <span
-                    data-session-status
-                    role={renameBusy ? 'status' : undefined}
-                    title={
-                      status === 'DIRTY'
-                        ? "Unsent message waiting in this session's composer"
-                        : inputDescription
-                    }
-                    className={`inline-flex shrink-0 items-center gap-1 font-mono text-chip font-bold tracking-[0.08em] ${sessionStatusTone(
-                      status,
-                    )}`}
-                  >
-                    <span
-                      data-session-status-dot
-                      aria-hidden="true"
-                      className={`size-1.5 shrink-0 ${status === 'IDLE' ? 'border border-current' : 'bg-current'} ${live || status.startsWith('HITL') ? 'animate-pulse motion-reduce:animate-none' : ''}`}
-                    />
-                    <span aria-hidden={inputDescription ? true : undefined}>
-                      {renameBusy ? (location ? 'SAVING' : 'Saving') : status}
+                  {renameBusy && (
+                    <span role="status" className="font-mono text-chip font-bold tracking-[0.08em] text-dialog-hint">
+                      {location ? 'SAVING' : 'Saving'}
                     </span>
-                    {inputDescription && <span className="sr-only">{inputDescription}</span>}
-                  </span>}
+                  )}
                 </span>
                 <span
-                  className="col-start-3 row-start-1 justify-self-end whitespace-nowrap font-mono text-meta text-dialog-hint tabular-nums"
+                  className="col-start-3 row-start-1 w-[3ch] justify-self-end whitespace-nowrap text-right font-mono text-meta text-dialog-hint tabular-nums"
                   title={formatExact(timestamp)}
                 >
                   {rowAge(timestamp)}

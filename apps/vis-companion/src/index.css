@@ -274,7 +274,11 @@
      is fixed here and then bent toward the theme's own ink the way
      --color-err-ink is — brown on a light page, tan on a dark one, and a 10px
      bold label that clears 4.5:1 in every shipped theme. */
-  --color-dirty: color-mix(in oklab, #a9703f 62%, var(--fg));
+  /* Session status dots: each state its own hue in every theme, taken from the theme's
+     syntax palette (blue, orange, violet) so none repeats ok, warning or err. */
+  --color-status-new: var(--code-syntax-number);
+  --color-status-input: var(--code-syntax-string);
+  --color-status-draft: var(--code-syntax-special);
   --color-err: var(--err);
   /* A destructive answer that lives INSIDE the list cannot wear raw --err.
      Poured full-bleed across half a row, that slab is the heaviest mass on the
