@@ -599,7 +599,8 @@ export function SwipeActions({
             }}
           >
             <span aria-hidden="true">{action.icon}</span>
-            <span className="max-w-full truncate px-0.5">{action.label}</span>
+            {/* The label's box is its ink: a taller line box left more room under it than over the icon. */}
+            <span className="max-w-full truncate px-0.5 leading-none">{action.label}</span>
           </Button>
         ))}
       </div>

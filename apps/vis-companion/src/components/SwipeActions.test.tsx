@@ -32,6 +32,8 @@ it.each([1, 3, 6, 8])(
       expect(button).toHaveClass('min-w-0', 'flex-1');
       expect(button).not.toHaveClass('w-[4.5rem]');
       expect(button.lastElementChild).toHaveClass('max-w-full', 'truncate');
+      // A phone row is barely taller than the verb: the label's line box must not pad its foot.
+      expect(button.lastElementChild).toHaveClass('leading-none');
     }
     const sizing = strip.getAttribute('style');
     act(() => strip.querySelector('button')!.focus());
