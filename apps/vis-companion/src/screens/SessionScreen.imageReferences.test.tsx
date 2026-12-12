@@ -467,3 +467,16 @@ it("opens and removes a picture from its chip in the composer, not from a shelf 
   expect(document.querySelector("[data-composer-marks]")).toBeNull();
 });
 
+
+// The sent message must not draw the bare marker first and its chip once the turn has an id:
+// the line wraps again and the whole transcript moves.
+it("draws the chip of a sent image at once, before the gateway names the turn", async () => {
+  const submitTurn = vi.fn(() => new Promise<never>(() => {}));
+  renderSessionScreen({ client: { submitTurn } });
+  await pasteImage();
+  fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  await waitFor(() => expect(submitTurn).toHaveBeenCalledOnce());
+  const live = document.querySelector('[data-live="true"]');
+  expect(live?.querySelector("[data-image]")).not.toBeNull();
+  expect(live?.textContent).not.toContain("[IMAGE #1]");
+});

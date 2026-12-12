@@ -5800,9 +5800,10 @@ export function SessionScreen({
     if (!runningTurn) return null;
     // A screenshot just sent lives only in this device's memory until the turn
     // is persisted: the live rail and the queue tray ship no attachment bytes.
-    const liveAttachments =
-      runningTurnAttachments ??
-      client.cachedSentAttachments(sid, runningTurn.id);
+    // Before the gateway names the turn, the rail's own copy draws the chips, so the
+    // message does not show the bare marker first and wrap again when the id comes.
+    const cached = runningTurnAttachments ?? client.cachedSentAttachments(sid, runningTurn.id);
+    const liveAttachments = cached?.length ? cached : runningTurn.attachments ?? cached;
     // A restored turn lands still, like the transcript it joins. Only a turn that starts
     // while the reader watches enters with the live animation.
     const restored = runningTurn.createdAt !== undefined && runningTurn.createdAt < openedAt;
