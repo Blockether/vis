@@ -42,7 +42,6 @@ Both Ubuntu 22.04 tool images passed the probe and `unshare --user --map-root-us
 
 The stock x64 v0.2.0 library passed a direct ABI 1 smoke test under Rosetta. `visjail_spawn` with `VISJAIL_CONFINED`, nested user and PID namespaces, `--proc /proc`, `--unshare-net` and a read-only bind started `/bin/sh`. The shell read the fixture, couldn't write it and had a separate network namespace. `visjail_wait` returned exit zero. With `--network none`, rootless defaults failed with `EACCES` at the procfs mount. The two Podman options fixed it.
 
-[Soak results](../SOAK.md).
 
 ## SDK on arm64
 

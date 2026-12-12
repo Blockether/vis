@@ -689,10 +689,7 @@ mod tests {
 
     #[test]
     fn declaration_matches_the_publication_schema() {
-        let row: Value = serde_json::from_str(include_str!(
-            "../../../../../../tools/e2e/fixtures/extension/vis-extension.json"
-        ))
-        .unwrap();
+        let row: Value = serde_json::from_str(include_str!("approval/vis-extension.json")).unwrap();
         vis_testkit::validate_schema("extension.json", "publication", &row).unwrap();
     }
 }

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Stage the offline test inputs, run the scripted test provider and the end-to-end checks. Nothing here uses a live Vis home.
+# Stage the offline test inputs, and run the scripted test provider. Nothing here uses a live Vis home.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
@@ -11,12 +11,6 @@ case "$command" in
     stage-models) run tools/testenv/local_assets.py "$@" ;;
     older-lock) run tools/testenv/older_lock.py "$@" ;;
     provider) run tools/testenv/provider.py "$@" ;;
-    e2e)
-        # Run one end-to-end check from tools/e2e, for example: bin/test-env e2e builtins.py ARGS
-        script=${1:?Name a script in tools/e2e.}
-        shift
-        run "tools/e2e/$script" "$@"
-        ;;
     stage-docs)
         # Render the manual into target/manual/<manual ID>. Add the staged runtime pages when they exist.
         id=$(bin/manual-id)
@@ -33,5 +27,5 @@ case "$command" in
         mv "$out.part" "$out"
         echo "$out"
         ;;
-    *) echo "Usage: bin/test-env stage|stage-docs|stage-models|older-lock|provider|e2e [ARGS]" >&2; exit 2 ;;
+    *) echo "Usage: bin/test-env stage|stage-docs|stage-models|older-lock|provider [ARGS]" >&2; exit 2 ;;
 esac

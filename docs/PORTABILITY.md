@@ -55,15 +55,6 @@ VIS_REQUIRE_LINUX_JAIL=1 \
   cargo test --locked -j2 -p vis-guest --features native --test real_jail -- --nocapture
 ```
 
-The separate smoke test uses `bin/build` for Vis, a loopback provider, text and jailed `py3` turns, SIGTERM and SIGKILL recovery, and SDK 0.9.2 stream, queue and cancel:
-
-```sh
-python3 tools/e2e/live-providers.py --binary target/release/vis \
-  --packages "$stage/runtimes" --resources "$stage"
-```
-
-Add `--restart` or `--graceful` for recovery. Install `vis-agent==0.9.2` in a test Python environment and use `--sdk`.
-
 ## Runtime package selection
 
 The resolver checks `<vis-home>/runtimes/<id>/<version>/vis-runtime.json` against the checked-out descriptor revision. The root, descriptor and executable must be link-free. Discovery picks the newest version per ID. Explicit selection requires that version. Target overrides replace only listed commands. Resolution expands host paths into argv without a shell.

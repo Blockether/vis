@@ -9,7 +9,7 @@
 | vis-codec (`native`) | Worker chunks and streamed seal checks | Already linked by the gateway. |
 | vis-policy (`native`) | File access and jail profiles | Shared Rust policy code. |
 | sha2 (`native`) | Verify the staged jail library | Shared SHA-256 code. |
-| rustix (`native`) | Check the open runtime directory’s filesystem before using change times | Shared. [Measurements](../BENCH.md) |
+| rustix (`native`) | Check the open runtime directory’s filesystem before using change times | Shared. |
 | windows-sys (`native`) | Watch verified Windows package trees (`ReadDirectoryChangesW`) and Windows jail file access | Shared bindings only |
 | uds_windows (`native`) | Local Windows worker sockets | Shared with `vis-tools`. |
 | libc (`native`) | Unix socket ownership, private temp directories, listener polling, jail C ABI, process pipes and directory-relative opens | Types and system calls only |

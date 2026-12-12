@@ -18,12 +18,3 @@ Peers write sealed state files in `runtime-state/<id>.peer`. SQLite’s `runtime
 
 Old worker checkpoints do not carry over. The transcript still loads and can be forked. Running a block in a peer session requires its pinned package.
 
-## Checks
-
-Stage locked packages and jail with `bin/test-env stage` to test a fork after a jailed block:
-
-```sh
-tools/e2e/fork-state.py target/release/vis
-```
-
-The test uses disposable gateways and a scripted loopback provider. It compares historical and latest forks with the parent across restart.

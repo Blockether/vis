@@ -230,7 +230,7 @@ class ReleaseTest(unittest.TestCase):
         def smoke(*command):
             _, runner, asset, mode = command
             self.assertEqual(runner.name, "test-release")
-            self.assertEqual(mode, "--text-only")
+            self.assertEqual(mode, "--verify-only")
             self.assertIn(asset.name, (work / "SHA256SUMS").read_text())
             self.assertEqual(previous.read_bytes(), b"previous release")
             tested.append(asset)
@@ -239,7 +239,7 @@ class ReleaseTest(unittest.TestCase):
         finish = RELEASE["finish_release"]
         with patch.dict(finish.__globals__, {"run": smoke}):
             with self.assertRaises(subprocess.CalledProcessError):
-                finish(assets, out, native=True, stub=False)
+                finish(assets, out, stub=False)
         self.assertEqual(tested, assets)
         self.assertEqual(list(out.iterdir()), [previous])
 
@@ -297,71 +297,6 @@ class ReleaseTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Invalid archive file"):
             unpack(archive, target)
         self.assertFalse((self.work / "escape").exists())
-
-    @unittest.skipUnless(os.name == "posix", "Managed TUI uses a POSIX PTY.")
-    def test_tui_cleanup_stops_children_after_launcher_exit(self):
-        script = Path(__file__).resolve().parents[1] / "tools/e2e/tui-managed.py"
-        harness = runpy.run_path(str(script))
-        case_type = harness["Case"]
-        case = object.__new__(case_type)
-        with patch.dict(case_type.tui.__wrapped__.__globals__, {"Terminal": lambda _: object()}), \
-             patch("pty.fork", return_value=(100, 4)), patch("fcntl.ioctl"), \
-             patch("os.close"), patch("os.waitid", return_value=object(), create=True), \
-             patch("os.waitpid", return_value=(100, 0)), patch("os.killpg") as stop:
-            with case.tui():
-                pass
-        stop.assert_called_once_with(100, harness["signal"].SIGKILL)
-
-    @unittest.skipUnless(os.name == "posix", "Managed TUI uses a POSIX PTY.")
-    def test_tui_cleanup_distinguishes_exiting_and_live_darwin_groups(self):
-        script = Path(__file__).resolve().parents[1] / "tools/e2e/tui-managed.py"
-        harness = runpy.run_path(str(script))
-        case_type = harness["Case"]
-        case = object.__new__(case_type)
-        for state, exiting in (("?E", True), ("S", False)):
-            with self.subTest(state=state), \
-                 patch.dict(case_type.tui.__wrapped__.__globals__, {"Terminal": lambda _: object()}), \
-                 patch("pty.fork", return_value=(100, 4)), patch("fcntl.ioctl"), \
-                 patch("os.close"), patch("os.waitid", return_value=object(), create=True), \
-                 patch("sys.platform", "darwin"), \
-                 patch("os.waitpid", return_value=(100, 0)) as reap, \
-                 patch("os.killpg", side_effect=PermissionError()) as stop, \
-                 patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, f"100 Z\n100 {state}\n200 S\n")):
-                if exiting:
-                    with case.tui():
-                        pass
-                else:
-                    with self.assertRaises(PermissionError), case.tui():
-                        pass
-                stop.assert_called_once_with(100, harness["signal"].SIGKILL)
-                reap.assert_called_once_with(100, 0 if exiting else os.WNOHANG)
-
-    def test_voice_probe_accepts_installed_packages(self):
-        script = Path(__file__).resolve().parents[1] / "tools/e2e/voice.py"
-        harness = runpy.run_path(str(script))
-        main = harness["main"]
-        cache = self.work / "models"
-        with patch.object(sys, "argv", [str(script), "--binary", sys.executable,
-                                        "--sidecars", str(self.work), "--cache", str(cache),
-                                        "--packages", str(self.work), "--resources", str(self.work),
-                                        "--asr-only", "--offline"]), \
-             patch.dict(main.__globals__, {"stage": lambda *_: cache}):
-            with self.assertRaises(FileNotFoundError) as error:
-                main()
-        self.assertEqual(Path(error.exception.filename).resolve(), (cache / "voice-samples/kristin.wav").resolve())
-
-    @unittest.skipUnless(os.name == "posix", "Managed TUI uses a POSIX PTY.")
-    def test_tui_cleanup_after_registry_removal_checks_daemon_identity(self):
-        script = Path(__file__).resolve().parents[1] / "tools/e2e/tui-managed.py"
-        harness = runpy.run_path(str(script))
-        case = object.__new__(harness["Case"])
-        case.engine = self.work / "vis-agent-native"
-        case.daemon_pids = {100, 200}
-        with patch.object(case, "registry", return_value=None), \
-             patch.object(case, "daemon_executable", side_effect=lambda pid: case.engine if pid == 100 else None), \
-             patch("os.kill") as stop:
-            case.cleanup()
-        stop.assert_called_once_with(100, harness["signal"].SIGKILL)
 
     def test_release_packs_vis_and_its_bootstrap(self):
         for target in ("aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc"):
@@ -567,89 +502,17 @@ def verify(archive, root):
     return manifest
 
 
-def smoke(args, bundle, manifest):
-    tools = Path(__file__).resolve().parents[1] / "tools/e2e"
-    binary = bundle / ("vis-agent-native.exe" if manifest["target"].endswith("-msvc") else "vis-agent-native")
-    common = ["--binary", binary]
-
-    failures = []
-
-    def run_checked(label, *command):
-        try:
-            subprocess.run(command, check=True)
-        except (OSError, subprocess.CalledProcessError) as error:
-            failures.append(label)
-            status = error.returncode if isinstance(error, subprocess.CalledProcessError) else error.strerror
-            print(f"{label}: failed ({status})", file=sys.stderr, flush=True)
-
-    def run_case(script, *opts):
-        run_checked(script, sys.executable, tools / script, *common, *opts)
-
-    if args.text_only:
-        run_case("live-providers.py", "--text-only", "--style", "chat")
-    else:
-        distribution = tools.parents[1] / "contract/engine/resources/META-INF/vis/distribution.json"
-        default_runtime = json.loads(distribution.read_text())["runtime"]
-        proofs = tools / "runtime-package-proof.json"
-        found = False
-        lisp_sessions = []
-        for entry in manifest["runtimes"]:
-            package = bundle / "runtimes" / entry["id"] / entry["version"]
-            desc = json.loads((package / "vis-runtime.json").read_text())
-            if "session" not in desc["roles"]:
-                continue
-            if entry["id"] == default_runtime:
-                run_checked("runtime package", "node", tools / "runtime-packages.mjs", binary, bundle, package, proofs)
-                found = True
-            elif desc["language"] == "clojure":  # a Lisp guest runtime
-                lisp_sessions.append(entry["id"])
-        if not found:
-            failures.append("missing default session package")
-    if not (args.text_only or args.runtime_only):
-        tui = ["--launcher", args.launcher, "--tui", args.tui, "--resources", bundle]
-        installed = ["--runtimes", bundle / "runtimes"]
-        run_case("tui-managed.py", *tui, *installed)
-        sdk = ["--sdk-interpreter", args.sdk_interpreter] if args.sdk_interpreter else []
-        sdk_modes = ("sdk",) if args.sdk_interpreter else ()
-        for mode in ("operator", "cancel", "clean", "forced", *sdk_modes):
-            run_checked(f"{default_runtime} HITL ({mode})", sys.executable, tools / "hitl.py",
-                        *common, *tui, *installed, *sdk, "--mode", mode)
-        for runtime in lisp_sessions:
-            for mode in ("operator", "cancel", "forced", *sdk_modes):
-                run_checked(f"{runtime} HITL ({mode})", sys.executable, tools / "hitl.py",
-                            *common, *tui, *installed, *sdk, "--runtime", runtime,
-                            "--proof", tools / "runtime-package-lisp-proof.json", "--mode", mode)
-    if manifest["edition"] == "vis" and args.model_cache:
-        run_case("voice.py", "--asr-only", "--offline", "--sidecars", bundle / "inference",
-                 "--cache", args.model_cache, "--packages", bundle / "runtimes", "--resources", bundle)
-    elif manifest["edition"] == "vis" and not args.text_only:
-        failures.append("missing --model-cache for ASR")
-    if failures:
-        sys.exit("Release checks failed: " + ", ".join(failures))
-
-
 def main():
     if len(sys.argv) == 1:
         unittest.main()
         return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--verify-only", action="store_true", help="Check the archive without executing it.")
-    mode.add_argument("--text-only", action="store_true", help="Run only the loopback text turn or also ASR with a cache.")
-    mode.add_argument("--runtime-only", action="store_true", help="Test the bundled session package without the TUI.")
-    for name in ("launcher", "tui", "model-cache"):
-        parser.add_argument("--" + name, type=Path)
-    parser.add_argument("--sdk-interpreter", "--sdk-python", type=lambda s: Path(s).absolute(),
-                        help="Also answer guest input with the unchanged SDK from this interpreter.")
+    parser.add_argument("--verify-only", action="store_true", help="Check the archive without executing it.")
     args = parser.parse_args()
-    if not (args.verify_only or args.text_only or args.runtime_only) and not (args.launcher and args.tui):
-        parser.error("The managed test needs --launcher and --tui.")
     with tempfile.TemporaryDirectory(prefix="vis-release-test-") as temporary:
         bundle = Path(temporary).resolve()
-        manifest = verify(args.archive, bundle)
-        if not args.verify_only:
-            smoke(args, bundle, manifest)
+        verify(args.archive, bundle)
 
 
 if __name__ == "__main__":

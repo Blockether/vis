@@ -36,23 +36,6 @@ Missing models or libraries fail the offline test. Keep the same home and sideca
 | Pinned Laya INT8 | `VIS_INFERENCE_TEST_DECISION=1` | `cargo test -j2 -p vis-inference offline_laya` |
 | Pinned Pocket model and voices | `VIS_INFERENCE_TEST_POCKET=1` | `cargo test -j2 -p vis-inference offline_pocket` |
 
-Use an external cache for HTTP and WebSocket tests:
-
-```sh
-tools/e2e/voice.py --sidecars "$sidecar_dir" --cache "$model_cache"
-tools/e2e/voice.py --sidecars "$sidecar_dir" --cache "$model_cache" --offline --live
-```
-
-| Mode | Checks |
-| --- | --- |
-| Default | Parakeet, Piper, short WAV, long synthesis jobs and sidecar absence. |
-| `--offline --live` | Also VibeVoice batch and live ASR, partial before utterance end, one-use media ticket, turn admission, Pocket PCM, playback receipts, stop ack and reference voice import, edit, synthesis and removal. |
-| `--decisions` | Pinned Laya INT8 through `/v1/systemone`. |
-| `--qwen-tts` | Pinned speaker and clone, same-seed speaker WAV and Parakeet transcription of both. |
-| `--tui /path/to/vis-tui` | macOS dictation with mic denied and a fixture WAV. |
-
-The test uses a loopback provider and writes only to a temporary home. Missing cache files or unreachable downloads skip with status 77.
-
 ## Live media
 
 HTTP creates, reads and closes voice sessions. The origin-bound, one-use WebSocket ticket works only for its session. The worker uses 24 kHz mono PCM, bounded queues and separate input and output generations. Final transcripts use normal turn admission. The gateway requests typed JSON-line presentation records and speaks only conversation text validated in the final records.
@@ -100,16 +83,10 @@ The pinned speech manifest lists exact revisions, checksums, licenses and voice 
 
 Status endpoints report readiness. Piper and Pocket count the native runtime as a ready component. Curl file sampling and tar buffering can make progress jump.
 
-Vis runs Apache-2.0 Laya, GLiNER, Decision 2.0 and D3 with ORT. The catalog lists FP32, INT8 and training archive sizes. To test three pinned choice responses with real graphs, install `gliner2.5-small` (FP32 and INT8), `decision2.0-kai-0.6b` (INT8) and `d3-edge` (FP32) using `vis decisions models download --model <id> --precision <precision>`:
-
-```sh
-python3 tools/e2e/decision.py --binary target/debug/vis \
-  --sidecars target/inference/aarch64-apple-darwin/inference \
-  --models "$VIS_DECISION_MODELS_DIR"
-```
+Vis runs Apache-2.0 Laya, GLiNER, Decision 2.0 and D3 with ORT. The catalog lists FP32, INT8 and training archive sizes.
 
 Full Vis runs one offline CPU trainer at a time. Set `VIS_DECISION_TRAINING_PYTHON` to an absolute Python path with `blockether.vis_decisions` installed and `VIS_DECISION_TRAINING_DATA_ROOT` to approved inputs. Rust runs `-I -m blockether.vis_decisions._worker` with a private job specification and offline library settings. The process has no OS network jail.
 
 Job routes read path-free status and metrics from the shared model tree. Cancel kills the worker. Restart leaves interrupted jobs stopped. Registration uses host `unzip`, verifies checksums and probes a local classifier before publishing an immutable version. Aliases stay as set.
 
-The E2E substitutes an existing FP32 bundle and checks staging, progress, cancel, registration and restart. Real training, Windows training and caller-supplied bundle uploads remain unverified.
+Real training, Windows training and caller-supplied bundle uploads remain unverified.

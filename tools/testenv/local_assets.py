@@ -26,7 +26,7 @@ def main():
     parser.add_argument("profile", choices=PROFILES)
     parser.add_argument("--offline", action="store_true")
     args = parser.parse_args()
-    voice = runpy.run_path(str(ROOT / "tools/e2e/voice.py"))
+    voice = runpy.run_path(str(ROOT / "tools/testenv/model_packs.py"))
     if args.profile == "decisions":
         voice["stage_laya"](CACHE, args.offline)
     elif args.profile == "decision-register":

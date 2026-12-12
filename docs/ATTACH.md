@@ -28,7 +28,7 @@ Each stream gets at most two workers, with a two-second deadline per wait. Detac
 | R7-1, R8-2, R9-2 | `delete_tree_fences_descendants_and_failed_delete_releases_fence`, `fenced_scope_reports_missing_without_closing_other_watches`, `delete_or_close_wins_while_capture_is_loading` |
 | R7-8 | `body_cap_stream_secret_and_disconnect`, generator check; OpenAPI lists 413 |
 | R8-1, R9-1, R9-4 | `seed_preserves_maximum_length_identity_and_correlation`; `rejects_oversized_start_fields_but_accepts_long_prompt_text` checks HTTP admission and validates the start from a test host and the seed against the payload schema |
-| Stream cleanup | `slow_reader_is_closed_without_affecting_other_streams`, `body_cap_stream_secret_and_disconnect`, `tools/e2e/attach.py` |
+| Stream cleanup | `slow_reader_is_closed_without_affecting_other_streams`, `body_cap_stream_secret_and_disconnect` |
 
 Measure K1 under load. Run K4 and K5 with protocol 25 clients. The native host joins `gateway_pending_turn` before clients capture mirrored turns. The socket check verifies restart with a new epoch.
 

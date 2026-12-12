@@ -1694,20 +1694,6 @@ impl Extensions {
         }
     }
 
-    #[cfg(test)]
-    pub(in crate::host) async fn load(
-        home: PathBuf,
-        root: Option<PathBuf>,
-        resources: &Path,
-        realm: ConfigSources,
-        runtime: Arc<Package>,
-        host: HostContext,
-    ) -> Self {
-        Self::load_report(home, root, resources, realm, runtime, host)
-            .await
-            .map_or_else(|_| Self::default(), |(extensions, _, _)| extensions)
-    }
-
     /// Whether a scope would offer a provider, read from the reviewed
     /// declarations without starting a worker.
     pub(in crate::host) async fn declares_providers(

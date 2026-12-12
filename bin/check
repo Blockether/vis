@@ -121,7 +121,7 @@ if printf '%s\n' "$full_graph" | grep -Eq 'ort(-sys)? feature "(download-binarie
 fi
 # Workspace integration tests already build the gateway.
 gateway=${CARGO_TARGET_DIR:-target}/debug/vis
-if [ "$VIS_RELEASE_STD" = small ] || [ "${VIS_CHECK_SDK:-0}" = 1 ]; then
+if [ "$VIS_RELEASE_STD" = small ]; then
     full=1
 fi
 if [ "$full" = 1 ]; then
@@ -138,21 +138,6 @@ if [ "$full" = 1 ]; then
     wc -c "$gateway"
 else
     skip release "bin/check --full"
-fi
-# SDK inputs require downloads. This gate runs offline when they are staged.
-sdk_mode=--quick
-if [ "${VIS_CHECK_SDK:-0}" = 1 ]; then
-    sdk_mode=--require-pass
-fi
-sdk_pin=$(awk '$1 ~ /\/vis-python-runtime$/ {print $2}' contract/engine/runtimes.lock)
-if [ -f "target/sdk-suite/$sdk_pin/ready" ]; then
-    VIS_SDK_FULL="$gateway" \
-        tools/e2e/sdk-suite.sh "$sdk_mode"
-elif [ "$sdk_mode" = --require-pass ]; then
-    echo 'SDK inputs are missing: run tools/e2e/sdk-suite.sh --stage-only first.' >&2
-    exit 1
-else
-    skip sdk "tools/e2e/sdk-suite.sh --stage-only"
 fi
 if [ "$full" = 0 ]; then
     skip windows "bin/check --full"

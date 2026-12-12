@@ -116,7 +116,6 @@ Tests prove the listed dialect behavior offline. `Open` marks missing proof and 
 
 | Key | Test |
 | --- | --- |
-| P | `tools/e2e/live-providers.py --presets` checks fixture usage and cost on loopback. OAuth uses synthetic endpoint credentials. |
 | S | `vis-model/tests/model.rs::text_and_tool_turns_over_all_five_styles` |
 | A | `vis-providers/tests/provider_wire.rs::messages_keeps_the_hidden_thought_signature` |
 | R | `vis-providers/tests/codecs.rs::responses_separate_summary_parts_and_fill_missing_deltas_once` |
@@ -155,14 +154,14 @@ Tests prove the listed dialect behavior offline. `Open` marks missing proof and 
 | --- | --- |
 | Codex continuation | When the host can supply headers, try WebSocket without prewarm. Reuse the cursor only after checking the encoded suffix. A refused upgrade (426 and other 4xx) and a request too large for the socket (the `x-codex-websocket-max-message-bytes` limit, or close code 1009) use SSE at once. 429, 5xx, lost connections and dropped streams get 5 retries with backoff (0.25 s doubling, or `Retry-After`); then the session stays on SSE, after the last `Retry-After`. A rejected cursor replays full input once. |
 | Anthropic Threads | Check the history suffix before continuing. On a cursor miss, replay once before output. A paused thread rejects input. A refused answer cannot continue. System or tool changes drop old signed thinking on replay. OAuth and explicit server fallback use full Messages. |
-| Threads storage | Keep a bounded cursor in Vis home for five minutes with opaque message ID and request identity and history hashes. Omit text and credentials. Remove before continuing. Expiry or identity or history changes cause a miss. `tools/e2e/prompt-cache.py --threads` starts two gateways with one home. The loopback server gets only the next user message after restart. |
+| Threads storage | Keep a bounded cursor in Vis home for five minutes with opaque message ID and request identity and history hashes. Omit text and credentials. Remove before continuing. Expiry or identity or history changes cause a miss. |
 | Claude refusal fallback | When enabled on supported models, request the server default fallback. Keep response text and serving model and discard the first model's thinking and tools. Trace refusal category and requested and serving model. Price at the serving model's declared rate. |
 | Watchdog | `provider.retry` gives reason, model, attempt, budget, delay and phase. `no-response` waits for headers, `stream-idle` for bytes and `stream-stalled` for model progress. The message distinguishes the first byte from later bytes and omits provider bodies and transport exceptions. A scripted clock checks header timeout and same-route retry. The native journal checks the schema. |
 | Codex pricing | `codex_fast_mode` and legacy `service_tier` apply only to Codex routes. Fast prices each priced token class at 2× and ultrafast at 6×. Token counts stay fixed. |
-| Image attachments | Validate base64, signature, count and size. Complete inline images save with the iteration. Read descriptors from artifacts and bytes from iteration attachments. Skip URLs and partial images. Replay and checkpoints omit bytes. `tools/e2e/provider-image.py` tests bytes and cross-session refusal after restart. |
+| Image attachments | Validate base64, signature, count and size. Complete inline images save with the iteration. Read descriptors from artifacts and bytes from iteration attachments. Skip URLs and partial images. Replay and checkpoints omit bytes. |
 | Utilization | Cache reads use the last eight requests on the same session and route, for five minutes from request start. Save utilization with the iteration. The live meter stays in memory. Cache reads measure past use only. |
 | Saved prefix | Supported Messages routes write the successful prefix to `session_state.prompt_cache_state` after commit, including route, entry and standing context. Reuse requires the same account, route, credential, workspace key, tool shape, standing context and exact stable prefix before expiry. Other namespaces start cold. Save `pcctx-rust-v1`. Stock `anthropic` API-key requests can read `pcctx-v1` and its fixed-prefix weight with zero or ordered neutral runtime tools and the same schema and identity checks. Cases cover zero, one, two and two reversed tools. |
-| Prefix tests | `carries_the_pinned_writer_row_only_for_an_exact_request` uses a saved frame and synthetic turn, rejecting changed key, origin, workspace key or tool description. `tools/e2e/prompt-cache.py` checks the saved row and exact system and message prefix with marks on the next request after a staged tool turn and restart. SQLite decodes fields and expiry from a raw frame. |
+| Prefix tests | `carries_the_pinned_writer_row_only_for_an_exact_request` uses a saved frame and synthetic turn, rejecting changed key, origin, workspace key or tool description. SQLite decodes fields and expiry from a raw frame. |
 | Decode and schemas | `StreamCodec::ended` reads one flag per chunk. Build `FinalResponse` once at terminal. A 4.2 MB Chat reply in 2048-byte chunks took 9.6 ms on macOS arm64 (`--release`, best of five). Keep caller property names. Remove `strict` and `additionalProperties` only at keyword positions, including nested schemas under `properties`, `patternProperties`, `$defs`, `definitions` and `dependentSchemas`. |
 
 The estimate is bytes/4 times a factor that each provider and model learn from usage (`request_health::Calibration`). Before the first reply, assume 2.5 bytes per token. Each reply's input tokens, and each exact count, move the factor 30% toward the sample. Requests under 256 units or with images give no sample. The project drivers share the factors. The native host saves each change to `~/.vis/token-calibration.json` (atomic rename) and loads it at start; a missing or invalid file starts from the prior.
@@ -183,49 +182,8 @@ Above the input limit, return the count and limit for emergency folding before g
 | `HostHooks::project_provider` | Select a trusted installed adapter by session and provider ID. Default uses `HostHooks::project_bindings` to lease approved registrations from reviewed extension workers. Bindings serve status, models, limits, sign-in and logout. Only the scoped driver and host sign-in can call the private credential hook. |
 | `HostHooks::project_fleet` | `GET /v1/router?context_session_id=…` overlays scoped rows by ID. Unknown sessions use the machine fleet. Flow IDs stay with their original worker, even with a different session on follow-up. Reload invalidates old flows. |
 | Managed sign-in | A model request selecting an uncredentialed provider starts sign-in. Explicit sign-in for that registration joins it. The host checks new credentials. `AuthPrint` exposes up to 16 authorized callback lines through poll, including completion, and omits credentials and other callbacks. |
-| Project provider test | `tools/e2e/project-provider.py` uses an approved neutral runtime and local endpoint. Full catalog and quota shaping are open. Entitlement and complete account discovery need a live account. |
 
-`bin/test-env provider` scripts five styles on loopback. Native tests run text and tools plus 429 and dropped-connection fallback without a gateway. `tools/e2e/live-providers.py --presets` runs all 15 on the default release binary, lists and configures routes, signs in with keys where needed and checks usage and turn and iteration costs. Only OpenRouter has a fixture catalog rate. Others use estimates. OAuth uses synthetic keys. All presets passed text and jailed tool turns on macOS with staged packages. HITL and vendor acceptance need separate checks.
-
-Use `--text-only` without a guest or `--preset ID` for one preset. For tools, pass absolute `--packages` and `--resources`. `bin/test-env stage` prints the stage path then package path. Jail files are in the stage's `resources/`.
-
-## Live proof (needs the user)
-
-`bin/provider-live --plan` prints setup without reading credentials or starting a gateway. Use `--preset ID` for one row. `--run` sends a short text turn and a tool turn. It checks provider, reply, trace, usage and cost. Missing setup produces named skips (15 and exit 0 with an empty environment). Probe failure exits nonzero.
-
-Use a disposable account and private environment setup. Requests can cost money, retry or rotate refresh tokens. The script starts with a temporary home and imports no user credentials. Convert the ID to uppercase with underscores for `VIS_ACCEPT_<ID>`. Choose a tool-capable `<prefix>_MODEL`.
-
-| Live test on 2026-12-06 | Result |
-| --- | --- |
-| Text and cache | `anthropic-coding-plan` (`claude-sonnet-5-5`), `openai-codex` (`gpt-6.2-sol`) and `alibaba-token-plan` (`qwen3.8-max`) passed. Cache reads over three turns in one session were 1,886/1,912, 43,008/43,294 and 58,368/58,753 tokens. Qwen reported cost 0. Claude and Qwen sent `py3`, but staging failed with “Cannot start the confined session worker”, also on loopback. |
-| Jailed tools | Release `vis-micro` `1a0b2fff` on `acf6629b` passed text, one `py3` call with printed result, usage and cost on `claude-haiku-5-5`, `gpt-6.2-astra` and `qwen3.8-max`. Point `--resources` to the stage containing `vis-jail` and `--packages` to staged `runtimes`. |
-| Cache warm | `claude-opus-5-5` with a test TTL of five minutes instead of one hour. Tool calls get about 300 seconds, too short for the one-hour TTL. The first request wrote 34,978 tokens. The warm went out 270.0 seconds after the reply, during a 285-second `py3` call. It read 34,975 of 34,979 input tokens, made one output token and cost USD 0.007031. ATIF recorded one `is_cache_warm` step and the turn included its cost. |
-
-Cost classes describe billing and quota.
-
-| Preset | Model variable | Credential variable | Optional variable | Calls | Cost class |
-| --- | --- | --- | --- | --- | --- |
-| openai | `VIS_ACCEPT_OPENAI_MODEL` | `VIS_ACCEPT_OPENAI_KEY` | None | Catalog lookup; one text turn; one tool turn with a follow-up | Token metered; model rate applies |
-| anthropic | `VIS_ACCEPT_ANTHROPIC_MODEL` | `VIS_ACCEPT_ANTHROPIC_KEY` | None | Catalog lookup; one text turn; one tool turn with a follow-up | Token metered; model rate applies |
-| anthropic-coding-plan | `VIS_ACCEPT_ANTHROPIC_CODING_PLAN_MODEL` | `VIS_ACCEPT_ANTHROPIC_CODING_PLAN_AUTH_JSON` | None | Catalog lookup; one text turn; one tool turn with a follow-up; token exchange or refresh if needed | Plan quota; possible overage |
-| openai-codex | `VIS_ACCEPT_OPENAI_CODEX_MODEL` | `VIS_ACCEPT_OPENAI_CODEX_AUTH_JSON` | None | Catalog lookup; one text turn; one tool turn with a follow-up; token exchange or refresh if needed | Plan quota; possible overage |
-| github-copilot | `VIS_ACCEPT_GITHUB_COPILOT_MODEL` | `VIS_ACCEPT_GITHUB_COPILOT_KEY` | None | Catalog lookup; one text turn; one tool turn with a follow-up; token exchange or refresh if needed | Plan quota; possible overage |
-| zai | `VIS_ACCEPT_ZAI_MODEL` | `VIS_ACCEPT_ZAI_KEY` | None | Catalog lookup; one text turn; one tool turn with a follow-up | Token metered; model rate applies |
-| zai-coding-plan | `VIS_ACCEPT_ZAI_CODING_PLAN_MODEL` | `VIS_ACCEPT_ZAI_CODING_PLAN_KEY` | None | Catalog lookup; one text turn; one tool turn with a follow-up | Plan quota; possible overage |
-| alibaba-coding-plan | `VIS_ACCEPT_ALIBABA_CODING_PLAN_MODEL` | `VIS_ACCEPT_ALIBABA_CODING_PLAN_KEY` | None | Catalog lookup; one text turn; one tool turn with a follow-up | Plan quota; possible overage |
-| alibaba-token-plan | `VIS_ACCEPT_ALIBABA_TOKEN_PLAN_MODEL` | `VIS_ACCEPT_ALIBABA_TOKEN_PLAN_KEY` | None | Catalog lookup; one text turn; one tool turn with a follow-up | Token metered; model rate applies |
-| openrouter | `VIS_ACCEPT_OPENROUTER_MODEL` | `VIS_ACCEPT_OPENROUTER_KEY` | None | Catalog lookup; one text turn; one tool turn with a follow-up | Token metered; model rate applies |
-| ollama | `VIS_ACCEPT_OLLAMA_MODEL` | None | None | Catalog lookup; one text turn; one tool turn with a follow-up | Local compute |
-| lmstudio | `VIS_ACCEPT_LMSTUDIO_MODEL` | None | None | Catalog lookup; one text turn; one tool turn with a follow-up | Local compute |
-| antigravity | `VIS_ACCEPT_ANTIGRAVITY_MODEL` | `VIS_ACCEPT_ANTIGRAVITY_AUTH_JSON` | `VIS_ACCEPT_ANTIGRAVITY_CLIENT_SECRET` | Catalog lookup; one text turn; one tool turn with a follow-up; token exchange or refresh if needed | Plan quota; possible overage |
-| mistral | `VIS_ACCEPT_MISTRAL_MODEL` | `VIS_ACCEPT_MISTRAL_KEY` | None | Catalog lookup; one text turn; one tool turn with a follow-up | Token metered; model rate applies |
-| opencode-go | `VIS_ACCEPT_OPENCODE_GO_MODEL` | `VIS_ACCEPT_OPENCODE_GO_KEY` | None | Catalog lookup; one text turn; one tool turn with a follow-up | Plan quota; possible overage |
-
-Pass absolute package and jail resource directories:
-
-```sh
-bin/provider-live --run --packages "$packages" --resources "$resources"
-```
+`bin/test-env provider` scripts five styles on loopback. Native tests run text and tools plus 429 and dropped-connection fallback without a gateway.
 
 ## Manual live checks
 

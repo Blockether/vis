@@ -145,7 +145,6 @@ An update copies the new engine to the command path. Windows first moves the run
 | Build | Manual dispatch or `v*` tag. Uses the same standard library selector as `bin/release` and uploads artifacts for five targets. Bundles `apps/vis-tui` via `--tui` or `VIS_RELEASE_TUI`. |
 | Version | `vX.Y.Z` supplies `X.Y.Z`. Other Actions builds need the `version` input (`VIS_RELEASE_VERSION`) to avoid the `Cargo.toml` placeholder. |
 | Install | Stages a local release folder and runs `install.sh` or `install.ps1` on each OS, including both Windows targets. Linux install does not ask for elevated privileges or change host security settings. Test Linux with and without unprivileged namespaces. When neither namespaces nor Landlock are available, `vis-agent doctor` reports the refusal. |
-| Smoke | `tools/e2e/release-smoke.py` starts the installed gateway on its own port and runs a session text turn and jailed tool turn against a scripted loopback provider. Without a runtime package with `py3`, it runs text only. It also checks a prompt typed before the session opens in a pty (Windows ConPTY via `pywinpty`), then updates and uninstalls. |
 | Publish | On a `v*` tag, `publish` waits for `ready`, which needs the preceding jobs. It attaches archives, both install scripts and one `SHA256SUMS` to the tag's existing draft. Published releases are immutable. Manual runs are dry runs. |
 | Runners | macOS arm64 uses the local `vis-macos-arm64` runner, with a home per job and no cache from the shared user home. CI runs the full check, Linux jail tests and Windows smoke nightly and on manual dispatch. Push and pull request run the small check. |
 
@@ -205,24 +204,3 @@ Use a 3.11+ interpreter with `tomllib`. Put it first on `PATH` on Ubuntu 22.04.
 | Command or flag | Checks |
 | --- | --- |
 | `bin/test-release <archive> --verify-only` | Archive checksum, file manifest, runtime pins and inference sidecars. Keep `SHA256SUMS` beside the archive. |
-| `--text-only` | Also runs a loopback text turn on the target. |
-| `--runtime-only` | Session package, jail and checkpoint restore without the TUI. |
-| `--sdk-python` | An interpreter with the SDK answers guest input. |
-
-Stage a model cache before the full `vis` test. On macOS or Linux, add the launcher and TUI for managed testing.
-
-```sh
-bin/test-release "$archive" --launcher "$launcher" --tui "$tui" \
-  --model-cache "$model_cache"
-```
-
-The managed test extracts to a new directory and checks package discovery, text and jailed tool turns, operator input and restart restore. It also checks Parakeet ASR in `vis` using the staged sidecars and model cache. It uses a loopback provider.
-
-## Local soak check
-
-```sh
-python3 tools/e2e/soak.py "$vis_archive" --turns 180 --seconds 1800 \
-  --output target/soak.json
-```
-
-[Soak setup and reported metrics](SOAK.md).

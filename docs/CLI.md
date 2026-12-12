@@ -117,7 +117,7 @@ These offline cases use the pinned runtime.
 
 `extension bash attach ID [--socket PATH]` opens an owned shell in the operator's terminal. Ctrl-] detaches and leaves the child running. The Bash result gives the command only with a private socket. `VIS_BRIDGE_DIR` overrides the default `bridge` under Vis home.
 
-[`POST /v1/admin/drain` and turn recovery](TURN-JOIN.md#checks)
+[`POST /v1/admin/drain` and turn recovery](TURN-JOIN.md)
 
 ## Local inference
 

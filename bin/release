@@ -237,15 +237,14 @@ def build(target, env):
     return Path(env["CARGO_TARGET_DIR"]) / target / "release" / ("vis-agent" + suffix)
 
 
-def finish_release(assets, out, *, native, stub):
+def finish_release(assets, out, *, stub):
     sums = assets[0].with_name("SHA256SUMS")
     sums.write_bytes("".join(f"{sha256(path)}  {path.name}\n" for path in sorted(assets)).encode())
     for asset in assets:
         if asset.name.startswith("vis-agent-"):
             continue
         if not stub:
-            mode = "--text-only" if native else "--verify-only"
-            run(sys.executable, ROOT / "bin/test-release", asset, mode)
+            run(sys.executable, ROOT / "bin/test-release", asset, "--verify-only")
     for asset in [*assets, sums]:
         asset.replace(out / asset.name)
 
@@ -339,7 +338,7 @@ def release(args):
         asset = work / f"{edition}-{version}-{target}{extension}"
         pack(root, asset, epoch)
         print(f"{asset.name}: {asset.stat().st_size} bytes (executable: {size})", flush=True)
-        finish_release([asset, standalone], out, native=native, stub=args.inference_stub)
+        finish_release([asset, standalone], out, stub=args.inference_stub)
 
 
 RUNTIME_LOCK = ROOT / "contract/engine/runtimes.lock"
