@@ -377,6 +377,7 @@ mod tests {
         for (turns, scopes) in [(vec![1], vec![]), (vec![], vec!["t1/i1".into()])] {
             let fold = Intent {
                 issued_turn: 2,
+                issued_iteration: None,
                 turns: turns.into_iter().collect(),
                 scopes: scopes.into_iter().collect(),
                 gist: Some("pictures reviewed".into()),
@@ -542,6 +543,7 @@ mod tests {
         );
         let fold = Intent {
             issued_turn: 1,
+            issued_iteration: None,
             turns: Default::default(),
             scopes: ["t1/i1".into()].into_iter().collect(),
             gist: Some("folded".into()),

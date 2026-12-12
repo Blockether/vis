@@ -86,12 +86,24 @@ fn fold_key(
     ledger: &[vis_engine::fold::Intent],
 ) -> Option<String> {
     use vis_engine::fold::Scope;
+    // The request that produced a fold measured the old replay. Let the model
+    // do a batch of work before suggesting another fold, not its own receipt.
+    const BATCH: u64 = 4;
+    let last_fold = ledger
+        .iter()
+        .rev()
+        .filter(|intent| intent.issued_turn == turn)
+        .find_map(|intent| intent.issued_iteration);
+    if last_fold.is_some_and(|at| settled.saturating_sub(at) < BATCH) {
+        return None;
+    }
     let covered = ledger
         .iter()
         .flat_map(|intent| &intent.scopes)
         .filter_map(|s| Scope::parse(s))
         .collect::<std::collections::BTreeSet<_>>();
-    let current = (1..=settled).rev().filter(|iteration| {
+    let start = last_fold.unwrap_or_default().saturating_add(1);
+    let current = (start..=settled).rev().filter(|iteration| {
         !covered.contains(&Scope {
             turn,
             iteration: *iteration,
@@ -139,9 +151,24 @@ mod tests {
     use vis_engine::fold::Intent;
 
     #[test]
+    fn do_not_fold_the_fold_receipt() {
+        let saved: Intent = serde_json::from_value(json!({
+            "issued_turn":29,"issued_iteration":1,"turns":[24],"scopes":[]
+        }))
+        .unwrap();
+        let ledger = &[saved];
+        assert_eq!(fold_key(29, 1, [24].into_iter(), ledger), None);
+        assert_eq!(
+            fold_key(29, 5, [24].into_iter(), ledger).as_deref(),
+            Some("t29/i2-i5")
+        );
+    }
+
+    #[test]
     fn recommends_only_settled_work_outside_saved_folds() {
         let saved = Intent {
             issued_turn: 4,
+            issued_iteration: None,
             gist: Some("keep".into()),
             scopes: ["t2/i1".into(), "t4/i3".into()].into_iter().collect(),
             turns: [1].into_iter().collect(),

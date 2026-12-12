@@ -369,6 +369,9 @@ fn window_priority_and_pressure_do_not_mutate_exact_utilization() {
         context::context_budget("claude-5-opus", Limits::default()).auto_compress_above,
         200000
     );
+    let idle = context::utilization(budget, Some(229999), true, || None);
+    assert_eq!(idle.hint, None);
+    assert_eq!(idle.latest_measured_input_tokens, Some(229999));
     let actual = context::utilization(budget, Some(229999), true, || Some("fold(t2-t3)".into()));
     assert!(actual.hint.as_deref().unwrap().starts_with("FOLD NOW"));
     assert!(actual.hint.as_deref().unwrap().contains("fold(t2-t3)"));
@@ -426,6 +429,13 @@ fn fold_open_range_excludes_future_steps_and_keep_live_boundaries() {
         json!(selected.intent),
         json!({"issued_turn":3,"gist":"takeaways","scopes":["t1/i1","t3/i1","t3/i2"],"turns":[1,2]})
     );
+    for turn in ["t1", "t3"] {
+        let marker = format!("{turn}/*");
+        assert_eq!(
+            fold::select(&universe, &json!(marker), None).unwrap(),
+            fold::select(&universe, &json!(turn), None).unwrap()
+        );
+    }
     let error = fold::select(&universe, &json!("-t3/i3"), None).unwrap_err();
     assert_eq!(error.code, "vis/fold-session-active-turn");
     assert_eq!(error.suggested_key.as_deref(), Some("-t3/i2"));

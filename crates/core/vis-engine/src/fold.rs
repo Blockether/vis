@@ -56,7 +56,7 @@ impl Endpoint {
                 });
             }
             return Some(Self {
-                turn: number(turn)?,
+                turn: number(turn.strip_suffix("/*").unwrap_or(turn))?,
                 iteration: None,
             });
         }
@@ -113,6 +113,8 @@ impl Range {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Intent {
     pub issued_turn: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issued_iteration: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gist: Option<String>,
     pub scopes: BTreeSet<String>,
@@ -228,6 +230,7 @@ pub fn select(
     Ok(Some(Fold {
         intent: Intent {
             issued_turn: turn,
+            issued_iteration: None,
             gist,
             scopes,
             turns,

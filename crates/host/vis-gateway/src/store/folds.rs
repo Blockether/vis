@@ -234,11 +234,12 @@ fn fold_session(
             }
         }
     }
-    let selection = match fold::select(&universe, &key, gist.as_ref()) {
+    let mut selection = match fold::select(&universe, &key, gist.as_ref()) {
         Ok(Some(selection)) => selection,
         Ok(None) => return Ok(Ok(("fold_session: nothing to fold".into(), intents))),
         Err(error) => return Ok(Err(error)),
     };
+    selection.intent.issued_iteration = Some(iteration);
     let mut message = format!("folded {}", selection.label);
     if let Some(gist) = &selection.intent.gist {
         message.push_str(" → ");
@@ -259,6 +260,13 @@ fn fold_session(
     let Some(fields) = ctx.as_object_mut() else {
         return Ok(Err(stale()));
     };
+    // The measurement still stands, but its suggested key predates this fold.
+    if let Some(util) = fields
+        .get_mut("session_utilization")
+        .and_then(Value::as_object_mut)
+    {
+        util.shift_remove("hint");
+    }
     fields.insert("session_summaries_revision".into(), json!(revision));
     fields.insert("session_summaries".into(), serde_json::to_value(&intents)?);
     if !db.turn_checkpoint_ctx(&run.turn_id, &run.run_id, &ctx)? {
@@ -398,11 +406,28 @@ mod tests {
             .unwrap_err();
         assert_eq!(active.code, "vis/fold-session-active-turn");
         assert!(db.session_latest_ctx(&sid).unwrap().is_none());
+        assert!(
+            db.turn_merge_ctx(
+                &second,
+                &run.run_id,
+                serde_json::Map::from_iter([(
+                    "session_utilization".into(),
+                    json!({"latest_measured_input_tokens":195000,"hint":"FOLD NOW"})
+                )])
+            )
+            .unwrap()
+        );
         let (reply, selected) =
             fold_session(&*db, &run, 1, json!("t1"), Some(json!("Settled summary")))
                 .unwrap()
                 .unwrap();
         assert_eq!(reply, "folded t1 → Settled summary");
+        let saved = db.session_latest_ctx(&sid).unwrap().unwrap();
+        assert_eq!(
+            saved["session_utilization"],
+            json!({"latest_measured_input_tokens":195000})
+        );
+        assert_eq!(saved["session_summaries"][0]["issued_iteration"], 1);
         assert_eq!(selected[0].turns, BTreeSet::from([1]));
         assert_eq!(
             db.session_turn(&sid, &first).unwrap().unwrap().content,
@@ -459,6 +484,7 @@ mod tests {
         };
         let ledger = [Intent {
             issued_turn: 2,
+            issued_iteration: None,
             gist: Some("Second result".into()),
             turns: BTreeSet::new(),
             scopes: BTreeSet::from(["t1/i2".into()]),
@@ -491,6 +517,7 @@ mod tests {
         };
         let ledger = [Intent {
             issued_turn: 3,
+            issued_iteration: None,
             gist: Some("Settled summary".into()),
             turns: BTreeSet::from([1]),
             scopes: BTreeSet::from(["t1/i1".into(), "t3/i1".into()]),
