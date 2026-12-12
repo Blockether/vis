@@ -20,7 +20,7 @@ describe('councilMarkdown', () => {
 
 // User report 2026-11-22: a quoted `: ping\n\n` read as broken escapes without its backticks.
 describe('councilLine', () => {
-  it('drops Markdown markers but keeps inline code in backticks', () => {
-    expect(councilLine('**Gateway** sends `: ping\\n\\n`;\n- next')).toBe('Gateway sends `: ping\\n\\n`; • next');
+  it('drops block markers but keeps inline Markdown and code in backticks', () => {
+    expect(councilLine('**Gateway** sends `: ping\\n\\n`;\n- next')).toBe('**Gateway** sends `: ping\\n\\n`; • next');
   });
 });

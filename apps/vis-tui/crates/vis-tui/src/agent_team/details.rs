@@ -4,7 +4,7 @@ use super::{
     Effect,
     model::{self, Agent, Row},
 };
-use vis_tui_width::{ellipsize, pad_right, width};
+use vis_tui_width::{ellipsize, is_inline_sentinel, pad_right, width};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Choice {
@@ -160,7 +160,8 @@ fn row_text(row: &Row<'_>, cols: usize, title: usize, status: usize, now: i64) -
     let note_space = status_x.saturating_sub(now_x + 2);
     let two_lines = phone && (!row.role.is_empty() || !row.note.is_empty());
     if !two_lines && note_space > 3 && !row.note.is_empty() {
-        parts.push((now_x, ellipsize(&row.note, note_space).into_owned()));
+        let note = row.note.replace(is_inline_sentinel, "");
+        parts.push((now_x, ellipsize(&note, note_space).into_owned()));
     }
     if two_lines || time_x > status_x + status {
         let time = row.time(now, false);

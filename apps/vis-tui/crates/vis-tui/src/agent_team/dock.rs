@@ -8,7 +8,7 @@ use super::{
 use ratatui::{buffer::Buffer, layout::Rect};
 use serde::Deserialize;
 use vis_tui_theme::Palette;
-use vis_tui_width::{ellipsize, pad_right, width};
+use vis_tui_width::{ellipsize, is_inline_sentinel, pad_right, width};
 
 const MAX_ROWS: usize = 6;
 const PHONE: usize = 70;
@@ -129,6 +129,7 @@ struct Part<'a> {
     text: String,
     ink: Ink<'a>,
     bold: bool,
+    marked: bool,
 }
 type Seg<'a> = (i32, Part<'a>);
 type Cell<'a> = (usize, Vec<Part<'a>>, bool);
@@ -139,6 +140,14 @@ fn text<'a>(s: impl Into<String>, ink: Ink<'a>) -> Part<'a> {
         text: s.into(),
         ink,
         bold: false,
+        marked: false,
+    }
+}
+/// A note: dim text with inline Markdown sentinels.
+fn note<'a>(s: impl Into<String>) -> Part<'a> {
+    Part {
+        marked: true,
+        ..text(s, Dim)
     }
 }
 fn bold<'a>(s: impl Into<String>, ink: Ink<'a>) -> Part<'a> {
@@ -146,6 +155,7 @@ fn bold<'a>(s: impl Into<String>, ink: Ink<'a>) -> Part<'a> {
         text: s.into(),
         ink,
         bold: true,
+        marked: false,
     }
 }
 fn parts_width(parts: &[Part<'_>]) -> usize {
@@ -239,6 +249,7 @@ fn role_part<'a>(row: &Row<'a>) -> Part<'a> {
         text: row.role.clone(),
         ink: Ink::Role(row.role_key),
         bold: row.leader(),
+        marked: false,
     }
 }
 fn status_part<'a>(row: &Row<'a>) -> Part<'a> {
@@ -367,14 +378,34 @@ fn note_width(iw: usize, time: usize) -> Option<usize> {
         .filter(|&n| n >= NOTE)
 }
 
+/// The openers of the inline marks that `s` leaves open, so the next line keeps them.
+fn open_marks(s: &str) -> String {
+    let mut open = 0u8;
+    for c in s.chars().filter(|&c| is_inline_sentinel(c)) {
+        let n = c as u32 - 0xe110;
+        if n & 1 == 0 {
+            open |= 1 << (n >> 1);
+        } else {
+            open &= !(1 << (n >> 1));
+        }
+    }
+    (0..6)
+        .filter(|b| open & (1 << b) != 0)
+        .filter_map(|b| char::from_u32(0xe110 + 2 * b))
+        .collect()
+}
+
 fn wrap_note(s: &str, iw: usize) -> Vec<Line> {
     let mut lines = Vec::new();
     let mut line = String::new();
+    let mut fresh = true;
     for word in s.split_ascii_whitespace() {
-        if !line.is_empty() && line.encode_utf16().count() + 1 + width(word) > iw {
-            lines.push(std::mem::take(&mut line));
+        if !fresh && width(&line) + 1 + width(word) > iw {
+            let open = open_marks(&line);
+            lines.push(std::mem::replace(&mut line, open));
+            fresh = true;
         }
-        if !line.is_empty() {
+        if !std::mem::take(&mut fresh) {
             line.push(' ');
         }
         line.push_str(word);
@@ -718,7 +749,7 @@ impl<'a> Layout<'a> {
                 let row = self.row(None);
                 vec![
                     cell(role, vec![role_part(row)]),
-                    cell(TITLE + note + 3, vec![text(&row.note, Dim)]),
+                    cell(TITLE + note + 3, vec![self::note(&row.note)]),
                     right(time, vec![text(row.time(now, false), Dim)]),
                     cell(STATUS, vec![status_part(row)]),
                 ]
@@ -728,7 +759,7 @@ impl<'a> Layout<'a> {
                 vec![
                     cell(role, vec![role_part(row)]),
                     cell(TITLE, title_parts(row, TITLE, chords)),
-                    cell(note, vec![text(&row.note, Dim)]),
+                    cell(note, vec![self::note(&row.note)]),
                     right(time, vec![text(row.time(now, false), Dim)]),
                     cell(STATUS, vec![status_part(row)]),
                 ]
@@ -793,12 +824,12 @@ impl<'a> Layout<'a> {
                 if row.leader() {
                     cols.push(cell(
                         title + note.map_or(0, |n| n + 3),
-                        vec![text(&row.note, Dim)],
+                        vec![self::note(&row.note)],
                     ));
                 } else {
                     cols.push(cell(title, title_parts(row, title, chords)));
                     if let Some(n) = note {
-                        cols.push(cell(n, vec![text(&row.note, Dim)]));
+                        cols.push(cell(n, vec![self::note(&row.note)]));
                     }
                 }
                 cols
@@ -863,7 +894,7 @@ impl<'a> Layout<'a> {
                 }
                 frame(iw, parts)
             }
-            Line::PhoneNote(note) => frame(iw, vec![(0, text(note, Dim))]),
+            Line::PhoneNote(s) => frame(iw, vec![(0, self::note(s))]),
             Line::Faint => frame(iw, vec![(0, text("┈".repeat(iw), Edge))]),
         };
         (c, None)
@@ -915,7 +946,17 @@ pub fn render(
             if part.bold {
                 style = style.add_modifier(BOLD);
             }
-            p.text(1 + x, y as i32, &part.text, style);
+            if part.marked {
+                p.marked(
+                    1 + x,
+                    y as i32,
+                    &part.text,
+                    style,
+                    ink(p.color("code-block-fg"), bg),
+                );
+            } else {
+                p.text(1 + x, y as i32, &part.text, style);
+            }
         }
         let mut hit = |from: i32, to: i32, action| {
             if to > from {
@@ -1004,5 +1045,17 @@ mod tests {
             .collect();
         assert_eq!(positions.len(), 3);
         assert!(positions.windows(2).all(|pair| pair[1] - pair[0] == 2));
+    }
+    #[test]
+    fn wrapped_note_keeps_bold_on_its_next_line() {
+        let lines = wrap_note("\u{e110}one two three\u{e111} four", 10);
+        let texts: Vec<_> = lines
+            .iter()
+            .map(|line| match line {
+                Line::PhoneNote(s) => s.as_str(),
+                _ => "",
+            })
+            .collect();
+        assert_eq!(texts, ["\u{e110}one two", "\u{e110}three\u{e111} four"]);
     }
 }

@@ -1,6 +1,6 @@
 //! Display models derived from agent rows and turn clocks.
 
-use pulldown_cmark::{Event, Options, Parser, TagEnd};
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -109,16 +109,23 @@ fn one_line(text: &str) -> String {
     text.split_ascii_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// One line of a Markdown note. Inline marks become the zero-width sentinels of `vis_tui_width`.
 fn markdown_line(text: &str) -> String {
     let mut plain = String::new();
     for event in Parser::new_ext(text, Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES) {
         match event {
             Event::Text(s) | Event::Html(s) | Event::InlineHtml(s) => plain.push_str(&s),
             Event::Code(s) => {
-                plain.push('`');
+                plain.push('\u{e116}');
                 plain.push_str(&s);
-                plain.push('`');
+                plain.push('\u{e117}');
             }
+            Event::Start(Tag::Strong) => plain.push('\u{e110}'),
+            Event::End(TagEnd::Strong) => plain.push('\u{e111}'),
+            Event::Start(Tag::Emphasis) => plain.push('\u{e112}'),
+            Event::End(TagEnd::Emphasis) => plain.push('\u{e113}'),
+            Event::Start(Tag::Strikethrough) => plain.push('\u{e114}'),
+            Event::End(TagEnd::Strikethrough) => plain.push('\u{e115}'),
             Event::SoftBreak
             | Event::HardBreak
             | Event::End(
@@ -601,5 +608,19 @@ pub fn observation_label(child: bool, checked: bool, stale: bool, agents: &[Agen
             agents.iter().filter(|a| a.active()).count(),
             agents.len()
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // User report: TEAM notes showed Markdown as plain text.
+    #[test]
+    fn note_keeps_inline_markdown_as_sentinels() {
+        assert_eq!(
+            markdown_line("## Done\n**Fixing** the `parser`, *not* ~~tests~~"),
+            "Done \u{e110}Fixing\u{e111} the \u{e116}parser\u{e117}, \u{e112}not\u{e113} \u{e114}tests\u{e115}"
+        );
     }
 }

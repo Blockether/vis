@@ -11,13 +11,13 @@ import {
 import agentsSchema from '../../../../contract/schema/agents.json';
 import { mergeAgents, type GatewayClient } from '../lib/gateway';
 import type { Subagent, TeamClock, TranscriptIteration, TranscriptTurn } from '../lib/types';
-import { councilLine, councilMarkdown, leadLine } from '../lib/council-markdown';
+import { councilLine, councilMarkdown, escapeMarkdown, leadLine } from '../lib/council-markdown';
 import { outlineStatus } from '../lib/transcript-outline';
 import { SessionEventsContext } from '../lib/session-events';
 import { useClock } from '../lib/clock';
 import { axisLabel, axisMarks, formatDuration as formatAgentTime } from '../lib/time-axis';
 export { axisMarks, formatAgentTime };
-import { Markdown } from './ChatContent';
+import { InlineMarkdown, Markdown } from './ChatContent';
 import { ChevronIcon, MARK_NUDGE, TimelineIcon } from './icons';
 import { Button } from '@/components/ui/button';
 import { Tooltip } from '@/components/ui/tooltip';
@@ -145,14 +145,15 @@ export function agentTime(agent: Subagent, now: number): number | undefined {
 /**
  * The update of a row. While the agent works: its newest progress note, the note that its
  * leader also reads, else its latest Activity line, else the lead line of its task. After
- * its task: its result, else the reason of its end. A note, a result and a task are Markdown,
- * so the row shows them without their markers.
+ * its task: its result, else the reason of its end. One line of inline Markdown: a note, a
+ * result and a task keep their marks, and plain text is escaped.
  */
 export function agentUpdate(agent: Subagent, agents: readonly Subagent[] = []): string | undefined {
-  if (!hasStarted(agent)) return waitLine(agent, agents);
-  if (!isLive(agent)) return agent.result == null ? END_REASON[agent.status] : councilLine(agent.result);
+  const plain = (text: string | undefined) => text === undefined ? undefined : escapeMarkdown(text);
+  if (!hasStarted(agent)) return plain(waitLine(agent, agents));
+  if (!isLive(agent)) return agent.result == null ? plain(END_REASON[agent.status]) : councilLine(agent.result);
   if (agent.note != null) return councilLine(agent.note);
-  return agent.activity ?? (leadLine(agent.task) || undefined);
+  return agent.activity == null ? leadLine(agent.task) || undefined : escapeMarkdown(agent.activity);
 }
 
 const marks = (values: readonly (number | null | undefined)[]) => values.filter((mark): mark is number => typeof mark === 'number');
@@ -562,6 +563,11 @@ interface TableProps {
   leader?: LeaderLane;
 }
 
+// The note of a row: one line of inline Markdown (see `agentUpdate`).
+function RowNote({ children }: { children?: string }) {
+  return children ? <InlineMarkdown>{children}</InlineMarkdown> : null;
+}
+
 // The table of one team. A row opens the session of its agent; a task that did not start has no
 // session yet, so its row is disabled. A wide screen shows the note of
 // each agent beside its title. The time bars of the team on one axis show on every screen.
@@ -592,8 +598,8 @@ function PhoneLeaderRow({ leader, now }: { leader: LeaderLane; now: number }) {
     <li className={PHONE_ROW} data-leader-row data-hover-note-frame>
       <span className={`order-1 font-bold uppercase ${LEADER_INK}`}>{LEADER_ROLE}</span>
       {leader.note && (
-        <Tooltip className="order-5 col-span-2 min-w-0" content={leader.note}>
-          <span className="line-clamp-2 text-dialog-hint [overflow-wrap:anywhere]">{leader.note}</span>
+        <Tooltip className="order-5 col-span-2 min-w-0" content={<RowNote>{leader.note}</RowNote>}>
+          <span className="line-clamp-2 text-dialog-hint [overflow-wrap:anywhere]"><RowNote>{leader.note}</RowNote></span>
         </Tooltip>
       )}
       <PhoneEnd status={status} time={leaderTime(times)} />
@@ -626,8 +632,8 @@ function PhoneAgentTable({ rows, now, onSelect, leader }: TableProps) {
                 <span className="font-bold [overflow-wrap:anywhere] group-enabled:group-hover:underline">{agentLabel(agent, rows)}</span>
               </Tooltip>
               {update && (
-                <Tooltip className="order-5 col-span-2 min-w-0" content={update}>
-                  <span className="line-clamp-2 text-dialog-hint [overflow-wrap:anywhere]">{update}</span>
+                <Tooltip className="order-5 col-span-2 min-w-0" content={<RowNote>{update}</RowNote>}>
+                  <span className="line-clamp-2 text-dialog-hint [overflow-wrap:anywhere]"><RowNote>{update}</RowNote></span>
                 </Tooltip>
               )}
               <PhoneEnd status={status} time={time === undefined ? undefined : formatAgentTime(time)} />
@@ -664,8 +670,8 @@ function WideAgentTable(props: TableProps) {
                 <Tooltip className={`min-w-0 ${CELL_RULE}`} content={taskNote(agent.task)}>
                   <span className="font-bold [overflow-wrap:anywhere] group-enabled:group-hover:underline">{agentLabel(agent, rows)}</span>
                 </Tooltip>
-                <Tooltip className={`min-w-0 ${CELL_RULE}`} content={update}>
-                  <span className="line-clamp-1 [overflow-wrap:anywhere] text-dialog-hint">{update ?? ''}</span>
+                <Tooltip className={`min-w-0 ${CELL_RULE}`} content={update && <RowNote>{update}</RowNote>}>
+                  <span className="line-clamp-1 [overflow-wrap:anywhere] text-dialog-hint"><RowNote>{update}</RowNote></span>
                 </Tooltip>
                 <span className={`whitespace-nowrap text-right text-dialog-hint tabular-nums ${CELL_RULE}`}>{time === undefined ? '' : formatAgentTime(time)}</span>
                 <StatusWord status={status} />
@@ -686,8 +692,8 @@ function WideLeaderRow({ leader, now }: { leader: LeaderLane; now: number }) {
   return (
     <li className={`border-b border-edge py-1 ${WIDE_ROW}`} data-leader-row data-hover-note-frame>
       <span className={`font-bold uppercase ${CELL_RULE} ${LEADER_INK}`}>{LEADER_ROLE}</span>
-      <Tooltip className={`col-span-2 min-w-0 ${CELL_RULE}`} content={leader.note}>
-        <span className="line-clamp-1 [overflow-wrap:anywhere] text-dialog-hint">{leader.note ?? ''}</span>
+      <Tooltip className={`col-span-2 min-w-0 ${CELL_RULE}`} content={leader.note && <RowNote>{leader.note}</RowNote>}>
+        <span className="line-clamp-1 [overflow-wrap:anywhere] text-dialog-hint"><RowNote>{leader.note}</RowNote></span>
       </Tooltip>
       <span className={`whitespace-nowrap text-right text-dialog-hint tabular-nums ${CELL_RULE}`}>{leaderTime(times)}</span>
       <StatusWord status={leaderStatus(leader)} />
@@ -775,8 +781,8 @@ function TeamChart({ rows, now, onSelect, leader }: TableProps) {
             <span className={`font-bold ${CELL_RULE} ${LEADER_INK}`}>{LEADER_KEY}</span>
             <span className={`font-bold uppercase ${CELL_RULE} ${LEGEND_LAST} ${LEADER_INK}`}>{LEADER_ROLE}</span>
             {times.waited > 0 && <span className="whitespace-nowrap text-dialog-hint sm:hidden">{leaderWaited(times)}</span>}
-            <Tooltip className={`${LEGEND_NOTE} sm:col-span-2`} content={leader.note}>
-              <span className="line-clamp-1 [overflow-wrap:anywhere] text-dialog-hint">{leader.note ?? ''}</span>
+            <Tooltip className={`${LEGEND_NOTE} sm:col-span-2`} content={leader.note && <RowNote>{leader.note}</RowNote>}>
+              <span className="line-clamp-1 [overflow-wrap:anywhere] text-dialog-hint"><RowNote>{leader.note}</RowNote></span>
             </Tooltip>
           </li>
         )}
@@ -790,8 +796,8 @@ function TeamChart({ rows, now, onSelect, leader }: TableProps) {
               <Tooltip className={`min-w-0 ${CELL_RULE} ${LEGEND_LAST}`} content={taskNote(agent.task)}>
                 <span className="font-bold [overflow-wrap:anywhere]">{agentLabel(agent, rows)}</span>
               </Tooltip>
-              <Tooltip className={LEGEND_NOTE} content={update}>
-                <span className="line-clamp-1 [overflow-wrap:anywhere] text-dialog-hint">{update ?? ''}</span>
+              <Tooltip className={LEGEND_NOTE} content={update && <RowNote>{update}</RowNote>}>
+                <span className="line-clamp-1 [overflow-wrap:anywhere] text-dialog-hint"><RowNote>{update}</RowNote></span>
               </Tooltip>
             </li>
           );

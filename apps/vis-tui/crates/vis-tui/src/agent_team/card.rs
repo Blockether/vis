@@ -333,7 +333,12 @@ impl<'a> Table<'a> {
             } else {
                 ink(c, bg)
             };
-            clipped(p, x - w as i32 - 1 + offset as i32, y, &text, style);
+            let at = x - w as i32 - 1 + offset as i32;
+            if key == Key::Detail && row.is_some() {
+                p.marked(at, y, &text, style, ink(p.color("code-block-fg"), bg));
+            } else {
+                clipped(p, at, y, &text, style);
+            }
         }
     }
 }

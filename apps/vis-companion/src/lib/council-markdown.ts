@@ -66,22 +66,36 @@ type MarkdownNode = { type: string; value?: string; alt?: string | null; childre
 
 // The nodes that end a run of text on a one-line row.
 const LINE_BREAKS = new Set(['paragraph', 'heading', 'code', 'listItem', 'blockquote', 'thematicBreak', 'break']);
+// Inline marks a row keeps, with the marker it writes again.
+const MARKS: Record<string, string> = { strong: '**', emphasis: '*', delete: '~~' };
+
+/** Text as Markdown that reads as itself. */
+export function escapeMarkdown(text: string): string {
+  return text.replace(/[\\`*_~[\]<>]/g, '\\$&');
+}
+
+/** A code span that holds `value`, also when it contains backticks. */
+function codeSpan(value: string): string {
+  const ticks = '`'.repeat(Math.max(0, ...Array.from(value.matchAll(/`+/g), (run) => run[0].length)) + 1);
+  const pad = value.startsWith('`') || value.endsWith('`') ? ' ' : '';
+  return `${ticks}${pad}${value}${pad}${ticks}`;
+}
 
 /**
- * Council text on one line without its Markdown markers, as a row shows it. A space parts
- * two blocks, a list item starts with `• ` and inline code keeps its backticks. Mirrors the
- * row text of the TUI agent team.
+ * Council text as one line of inline Markdown, as a row shows it: blocks become one line, a
+ * space parts two blocks and a list item starts with `• `. Bold, italic, struck text and code
+ * keep their marks, so the row renders them. Mirrors the row text of the TUI agent team.
  */
 export function councilLine(text: string): string {
-  let out = '';
-  const walk = (node: MarkdownNode) => {
-    if (node.type === 'listItem') out += ' • ';
-    if (node.type === 'image') out += node.alt ?? '';
-    else if (node.type === 'inlineCode') out += `\`${node.value}\``;
-    else if (node.type !== 'html' && typeof node.value === 'string') out += node.value;
-    node.children?.forEach(walk);
-    if (LINE_BREAKS.has(node.type)) out += ' ';
+  const walk = (node: MarkdownNode): string => {
+    let out = node.type === 'listItem' ? ' • ' : '';
+    if (node.type === 'image') out += escapeMarkdown(node.alt ?? '');
+    else if (node.type === 'inlineCode') out += codeSpan(node.value ?? '');
+    else if (node.type !== 'html' && typeof node.value === 'string') out += escapeMarkdown(node.value);
+    const inner = node.children?.map(walk).join('') ?? '';
+    const mark = MARKS[node.type];
+    out += mark && inner.trim() ? `${mark}${inner.trim()}${mark}` : inner;
+    return LINE_BREAKS.has(node.type) ? `${out} ` : out;
   };
-  walk(fromMarkdown(councilMarkdown(text)) as MarkdownNode);
-  return out.replace(/\s+/g, ' ').trim();
+  return walk(fromMarkdown(councilMarkdown(text)) as MarkdownNode).replace(/\s+/g, ' ').trim();
 }

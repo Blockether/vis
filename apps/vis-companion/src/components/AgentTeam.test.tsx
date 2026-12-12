@@ -185,7 +185,7 @@ describe('agent rows', () => {
     ];
     expect(leaderLane(T0, undefined, steps)?.note).toBe('Both run; I read the dock code meanwhile.');
     expect(leaderLane(T0, T0 + 9_000, steps)?.note).toBe('Both reviews pass.');
-    expect(leaderLane(T0, undefined, [steps[0]])?.note).toBe('I start two reviewers.');
+    expect(leaderLane(T0, undefined, [steps[0]])?.note).toBe('I start **two** reviewers.');
   });
 
   it('splits the leader lane into work and waits, cut to the lane, an overlap counted once', () => {
@@ -286,7 +286,8 @@ describe('agent rows', () => {
   it('shows what a working agent does now: its newest note, its activity or its task, then its result', () => {
     const asks = { question: 'Keep the old API?', budget_request: { iterations: 8, reason: 'Slow tests' } };
     expect(agentUpdate({ ...child, ...asks, note: 'The bug is in tokenize', activity: 'Read ~/a.rs' })).toBe('The bug is in tokenize');
-    expect(agentUpdate({ ...child, activity: 'Read ~/a.rs' })).toBe('Read ~/a.rs');
+    // The update is Markdown: plain activity text is escaped.
+    expect(agentUpdate({ ...child, activity: 'Read ~/a.rs' })).toBe('Read \\~/a.rs');
     expect(agentUpdate({ ...child, status: 'queued', task: '  Check the links.\nReport the dead ones.' })).toBe('Check the links.');
     expect(agentUpdate({ ...child, status: 'completed', note: 'Old note', result: 'All pass' })).toBe('All pass');
     // Without a result, the update gives the end that `failed` hides.
@@ -350,13 +351,21 @@ describe('agent rows', () => {
 
 describe('agent row notes', () => {
   // User report 2026-11-02: a row showed the Markdown markers of a note.
-  it('shows a Markdown note in its row without the markers', () => {
-    expect(agentUpdate({ ...child, note: '## Done\n**Fixing** the `parser`' })).toBe('Done Fixing the `parser`');
+  it('keeps one line of inline Markdown in a note, without block markers', () => {
+    expect(agentUpdate({ ...child, note: '## Done\n**Fixing** the `parser`' })).toBe('Done **Fixing** the `parser`');
+  });
+
+  // User report: TEAM notes showed raw text, not rendered Markdown.
+  it('renders the inline Markdown of a note in its row', () => {
+    renderOpen(<TurnAgents {...props} agents={[{ ...child, note: '**Fixing** the `parser`' }]} />);
+    expect(screen.getByText('Fixing').tagName).toBe('STRONG');
+    expect(screen.getByText('parser').tagName).toBe('CODE');
+    expect(rowTexts()[0]).not.toContain('**');
   });
 
   // User report 2026-11-27: a task that starts with `# Goal` showed only `Goal` in its row.
   it('shows the line under the heading of a task, not the heading', () => {
-    expect(agentUpdate({ ...child, status: 'queued', task: '# Goal\nFix the **parser**.\n## Files\n- a.rs' })).toBe('Fix the parser.');
+    expect(agentUpdate({ ...child, status: 'queued', task: '# Goal\nFix the **parser**.\n## Files\n- a.rs' })).toBe('Fix the **parser**.');
   });
 });
 

@@ -4,7 +4,7 @@ use ratatui::{
     style::{Color, Modifier, Style},
 };
 use vis_tui_theme::Palette;
-use vis_tui_width::graphemes;
+use vis_tui_width::{graphemes, width};
 
 pub(super) fn color(p: &dyn Palette, role: &str) -> Color {
     p.color(role).unwrap_or(Color::Reset)
@@ -60,6 +60,27 @@ impl Paint<'_> {
                 }
             }
             x += cols as i32;
+        }
+    }
+
+    /// Paint text with inline Markdown sentinels over `base`; inline code takes `code`.
+    pub fn marked(&mut self, mut x: i32, y: i32, text: &str, base: Style, code: Style) {
+        let mark = vis_tui_text::Style::new("", "");
+        let code_mark = vis_tui_text::Style::new("code", "");
+        for run in vis_tui_text::ansi::inline_runs(text, mark, code_mark) {
+            let mut style = if run.style.fg == "code" { code } else { base };
+            for (on, m) in [
+                (run.style.bold, Modifier::BOLD),
+                (run.style.italic, Modifier::ITALIC),
+                (run.style.strike, Modifier::CROSSED_OUT),
+                (run.style.underline, Modifier::UNDERLINED),
+            ] {
+                if on {
+                    style = style.add_modifier(m);
+                }
+            }
+            self.text(x, y, &run.text, style);
+            x += width(&run.text) as i32;
         }
     }
 
