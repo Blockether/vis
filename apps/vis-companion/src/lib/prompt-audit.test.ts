@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import gatewaySchema from '../../../../contract/schema/gateway.json';
 import {
   auditedLabel,
+  day,
   decisionsAbout,
   PROMPT_AUDIT_AUDIENCES,
   PROMPT_AUDIT_VERDICTS,
@@ -195,5 +196,20 @@ describe('the gateway schema', () => {
     expectShape('prompt_audit_part', part());
     expectShape('prompt_audit_decision', decision());
     expectShape('prompt_audit_owner', { owner: 'vis', tokens: 1 });
+  });
+});
+
+describe('ledger dates', () => {
+  // The gateway writes Unix seconds, the format that the extension wrote before it.
+  it('reads a decision time as seconds', () => {
+    expect(day(1_700_000_000)).toBe('14/11/2023');
+  });
+
+  it('reads the accepted baseline as seconds', () => {
+    expect(auditedLabel(variant({ baseline_at: 1_700_000_000 }))).toBe('audited 14/11/2023');
+  });
+
+  it('would land in the year 58917 if it read the time as milliseconds', () => {
+    expect(day(1_797_101_858_695)).toContain('58917');
   });
 });

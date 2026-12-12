@@ -119,6 +119,29 @@ describe('/prompt-audit', () => {
     expect(screen.getByText('120')).toBeVisible();
     expect(screen.getByText('changed')).toBeVisible();
     expect(screen.getByText('1 open · all open')).toBeVisible();
+    // How the gateway counted the tokens is part of the price that the person reads.
+    expect(screen.getByText(/estimate count/)).toBeVisible();
+  });
+
+  it('stands above the session footer, so its own footer can be clicked', async () => {
+    const { dialog } = await openAudit({ promptAudit: async () => audit() });
+
+    // The composer sits at z-10 and its jump button at z-20: a layer below them swallows
+    // the clicks of the popup's own Accept and Send marks.
+    const layer = dialog.parentElement;
+    expect(layer?.className).toContain('z-30');
+    expect(layer?.className).toContain('inset-0');
+  });
+
+  it('keeps its footer outside the scrolling body', async () => {
+    const { dialog } = await openAudit({ promptAudit: async () => audit() });
+
+    const accept = await screen.findByRole('button', { name: 'Accept baseline' });
+    // A footer inside the scroll area scrolls out of the window on a long list.
+    const body = dialog.querySelector('[role="region"][aria-label="Prompt parts"]');
+    expect(body).not.toBeNull();
+    expect(body?.contains(accept)).toBe(false);
+    expect(accept.closest('.shrink-0')).not.toBeNull();
   });
 
   it('puts the popup away on Escape', async () => {
@@ -192,6 +215,32 @@ describe('/prompt-audit', () => {
     await waitFor(() =>
       expect(promptAuditResolve).toHaveBeenCalledWith('s1', 'd-1', 'done in abc1234'),
     );
+  });
+
+  it('keeps the decision text wide enough for the note field', async () => {
+    await openAudit({ promptAudit: async () => audit() });
+    fireEvent.click(await screen.findByRole('tab', { name: 'Ledger (1)' }));
+
+    // A row checkbox fills the flex row that it sits in. Beside a decision it must keep its
+    // own width, or the text column collapses and the note field is a sliver off the edge.
+    const mark = await screen.findByRole('checkbox', { name: 'Send the decision about vis | Rules' });
+    expect(mark.className).toContain('w-8');
+    expect(mark.className).toContain('shrink-0');
+    const column = mark.parentElement?.children[1];
+    expect(column?.className).toContain('min-w-0');
+    expect(column?.className).toContain('flex-1');
+  });
+
+  it('keeps the note field clear of the close mark', async () => {
+    await openAudit({ promptAudit: async () => audit() });
+    fireEvent.click(await screen.findByRole('tab', { name: 'Ledger (1)' }));
+
+    const note = await screen.findByLabelText('Close the decision about vis | Rules');
+    const mark = screen.getByRole('button', { name: 'Close' });
+    // The touch hit area of a small button reaches 7px beyond it; on a column that area
+    // covers the row's gap, not the field.
+    expect(note.parentElement?.parentElement?.className).toContain('flex-col');
+    expect(mark.className).toContain('after:content-none');
   });
 
   it('makes the auditor session once for the whole popup', async () => {

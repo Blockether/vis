@@ -1,7 +1,9 @@
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -9,6 +11,7 @@ import {
 import { createPortal } from 'react-dom';
 
 import { useMediaMatch } from '../../lib/fit-rows';
+import { inside, openingBox, type Box, type Room } from '../../lib/floating-box';
 import { cn } from '../../lib/utils';
 import { CloseButton } from './button';
 import { floatingWindowBarVariants, floatingWindowVariants } from './floating-window-variants';
@@ -17,33 +20,28 @@ import { Text } from './text';
 
 /** There is room for a window over the page, not only for the page itself: `sm:` in `index.css`. */
 const ROOM = '(width >= 40rem)';
-/** A window keeps a header and a strip of its body on screen, however far it is dragged. */
-const REACH_X = 240;
-const REACH_Y = 120;
-const MIN_W = 420;
-const MIN_H = 320;
 
-/** Where the window stands and how big it is, in CSS pixels of the pane it floats in. */
-type Box = { x: number; y: number; w: number; h: number };
-
-function openingBox(): Box {
-  const w = Math.min(1_040, Math.max(MIN_W, Math.round(window.innerWidth * 0.78)));
-  const h = Math.min(780, Math.max(MIN_H, Math.round(window.innerHeight * 0.78)));
-  return {
-    x: Math.max(8, Math.round((window.innerWidth - w) / 2)),
-    y: Math.max(8, Math.round((window.innerHeight - h) / 2)),
-    w,
-    h,
-  };
-}
-
-/** Keep the window inside the pane: the bar and a strip of the body stay reachable. */
-function inside(box: Box, edge: { w: number; h: number }): Box {
-  return {
-    ...box,
-    x: Math.min(Math.max(0, box.x), Math.max(0, edge.w - REACH_X)),
-    y: Math.min(Math.max(0, box.y), Math.max(0, edge.h - REACH_Y)),
-  };
+/**
+ * The size of the pane that the popup is mounted in. It is read from the portal host and not
+ * from `window`: the host starts beside the session list, and a box measured from the whole
+ * window hangs off its right edge.
+ */
+function useRoom(host: HTMLElement): Room {
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      const watch = new ResizeObserver(onChange);
+      watch.observe(host);
+      window.addEventListener('resize', onChange);
+      return () => {
+        watch.disconnect();
+        window.removeEventListener('resize', onChange);
+      };
+    },
+    [host],
+  );
+  const w = useSyncExternalStore(subscribe, () => host.clientWidth, () => 0);
+  const h = useSyncExternalStore(subscribe, () => host.clientHeight, () => 0);
+  return { w, h };
 }
 
 /**
@@ -67,11 +65,14 @@ export function FloatingWindow({
   children: ReactNode;
 }) {
   const { host, position } = sessionLayer();
-  const room = useMediaMatch(ROOM);
+  const desk = useMediaMatch(ROOM);
+  const room = useRoom(host);
   const [box, setBox] = useState<Box | null>(null);
   const frame = useRef<HTMLDivElement>(null);
   // A window that is dragged keeps what the person gave it; until then it opens centred.
-  const shown = box ?? (room ? openingBox() : null);
+  // Reading it back through `inside` clamps it on both paths — a drag past the edge and a
+  // pane that shrank under the window end at the pane, and the footer stays in view.
+  const shown = desk && room.w > 0 && room.h > 0 ? inside(box ?? openingBox(room), room) : null;
   const mode = shown ? 'float' : 'pane';
 
   useEffect(() => {
@@ -93,11 +94,9 @@ export function FloatingWindow({
     if (!shown || (event.target as HTMLElement).closest('button')) return;
     event.preventDefault();
     const start = { x: event.clientX, y: event.clientY, box: shown };
-    const edge = { w: frame.current?.parentElement?.clientWidth ?? window.innerWidth,
-      h: frame.current?.parentElement?.clientHeight ?? window.innerHeight };
     const follow = (pointer: PointerEvent) =>
-      setBox(inside({ ...start.box, x: start.box.x + pointer.clientX - start.x,
-        y: start.box.y + pointer.clientY - start.y }, edge));
+      setBox({ ...start.box, x: start.box.x + pointer.clientX - start.x,
+        y: start.box.y + pointer.clientY - start.y });
     const stop = () => {
       window.removeEventListener('pointermove', follow);
       window.removeEventListener('pointerup', stop);
@@ -114,8 +113,8 @@ export function FloatingWindow({
     event.preventDefault();
     const start = { x: event.clientX, y: event.clientY, box: shown };
     const follow = (pointer: PointerEvent) =>
-      setBox({ ...start.box, w: Math.max(MIN_W, start.box.w + pointer.clientX - start.x),
-        h: Math.max(MIN_H, start.box.h + pointer.clientY - start.y) });
+      setBox({ ...start.box, w: start.box.w + pointer.clientX - start.x,
+        h: start.box.h + pointer.clientY - start.y });
     const stop = () => {
       window.removeEventListener('pointermove', follow);
       window.removeEventListener('pointerup', stop);
@@ -133,11 +132,15 @@ export function FloatingWindow({
     const taller = event.key === 'ArrowDown' ? step : event.key === 'ArrowUp' ? -step : 0;
     if (!wider && !taller) return;
     event.preventDefault();
-    setBox({ ...shown, w: Math.max(MIN_W, shown.w + wider), h: Math.max(MIN_H, shown.h + taller) });
+    setBox({ ...shown, w: shown.w + wider, h: shown.h + taller });
   };
 
   return createPortal(
-    <div className={cn('flex min-h-0', position === 'absolute' ? 'absolute inset-0' : 'fixed inset-0')}>
+    <div
+      // The session footer and its jump button carry z-10 and z-20, so a popup that covers the
+      // pane has to stand at z-30 or its own footer lands under the composer.
+      className={cn('z-30 flex min-h-0', position === 'absolute' ? 'absolute inset-0' : 'fixed inset-0')}
+    >
       <div
         ref={frame}
         role="dialog"

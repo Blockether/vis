@@ -5,6 +5,7 @@ import {
   attemptStep,
   auditedLabel,
   auditorRoom,
+  day,
   audiencesOf,
   decisionsAbout,
   filterParts,
@@ -61,10 +62,6 @@ type Scope = { runtime?: string; audience?: string };
 /** The label without the role that the gateway appends to a part that only one role gets. */
 function partLabel(part: PromptAuditPart): string {
   return part.label.replace(/ \((leader|subagent)\)$/, '');
-}
-
-function day(at: number): string {
-  return new Date(at * 1000).toLocaleDateString('en-GB');
 }
 
 /**
@@ -315,7 +312,8 @@ function PromptSummary({
           {formatTokens(variant.tokens)}
         </Text>
         <Text variant="meta" as="span">
-          tokens · {formatTokens(variant.chars)} characters · {auditedLabel(variant)}
+          tokens · {formatTokens(variant.chars)} characters · {variant.token_source} count ·{' '}
+          {auditedLabel(variant)}
         </Text>
         <span className="min-w-2 flex-1" />
         <Select
@@ -572,6 +570,10 @@ function PromptLedger({
       {decisions.map((decision) => (
         <div key={decision.id} className="flex items-start gap-2 border-b border-edge px-3 py-2">
           <Checkbox
+            // A row checkbox fills the flex row that it sits in; here it shares the row with
+            // the decision, so it keeps its own width and the text keeps the rest.
+            variant="icon"
+            className="w-8 shrink-0 self-start"
             aria-label={`Send the decision about ${decision.key}`}
             checked={chosen.has(decision.id)}
             disabled={decision.resolved !== null || busy}
@@ -590,8 +592,11 @@ function PromptLedger({
             {decision.note && (
               <p className="mt-0.5 font-mono text-ui whitespace-pre-wrap text-white">{decision.note}</p>
             )}
+            {/* A touch face gives a small button a taller hit area, so the note field and
+                the Close mark stand in a column there; a mouse has no such area and they
+                share a row. */}
             {decision.resolved === null && (
-              <div className="mt-1 flex items-center gap-2">
+              <div className="mt-1 flex flex-col gap-2 mouse:flex-row mouse:items-center mouse:gap-2">
                 <Input
                   aria-label={`Close the decision about ${decision.key}`}
                   placeholder="Done in <sha>, or why not"
@@ -599,7 +604,13 @@ function PromptLedger({
                   value={closing[decision.id] ?? ''}
                   onChange={(event) => onClosing(decision.id, event.target.value)}
                 />
-                <Button size="sm" variant="outline" disabled={busy} onClick={() => onClose(decision)}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="self-start after:content-none mouse:self-auto"
+                  disabled={busy}
+                  onClick={() => onClose(decision)}
+                >
                   Close
                 </Button>
               </div>
