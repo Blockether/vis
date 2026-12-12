@@ -39,7 +39,25 @@ pub struct Call {
     pub query: Query,
 }
 
+/// What reaches the provider after the host inspects untrusted text.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Inspection {
+    Pass,
+    Withhold,
+    Unavailable,
+}
+
 pub trait Turns {
+    /// Inspect masked tool output before the provider sees it.
+    fn inspect_tool<'a>(&'a self, _session: &'a str, _text: &'a str) -> ApiFuture<'a, Inspection> {
+        Box::pin(async { Ok(Inspection::Pass) })
+    }
+
+    /// Remains set until this run ends, including across provider retries.
+    fn injection_risk(&self, _session: &str) -> bool {
+        false
+    }
+
     fn parent_context(&self, _session: &str) -> Option<crate::agents::ParentContext> {
         None
     }

@@ -1,5 +1,7 @@
 //! Native model state and work. Code that calls a C API lives in vis-inference-ffi.
 
+pub use vis_infer::BertClassifier;
+
 mod asr;
 mod assets;
 mod catalog;

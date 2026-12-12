@@ -43,6 +43,14 @@ pub(super) async fn call(
                     "A secret goes only into a jailed block, and the jail of this session is off.",
                 ));
             }
+            // Direct reads have no destination host to check.
+            if gw.services().turns.injection_risk(sid) {
+                return Err(ApiError::new(
+                    403,
+                    "secret-tainted",
+                    "This turn cannot read secrets directly.",
+                ));
+            }
             let value = gw.secrets().borrow().value(sid, name).map(str::to_owned);
             Ok(value.map_or(Value::Null, Value::String))
         }
@@ -97,7 +105,7 @@ pub(in crate::host) async fn restore(
     let door = vis_core::secrets::Door { tool, hosts };
     gw.secrets()
         .borrow()
-        .restore(sid, text, door, false)
+        .restore(sid, text, door, gw.services().turns.injection_risk(sid))
         .map(|restored| restored.text)
         .map_err(|error| error.to_string())
 }
@@ -151,7 +159,11 @@ mod tests {
     const SID: &str = "s";
 
     fn gateway() -> Gateway {
-        let gw = Gateway::new(
+        gateway_with(Default::default())
+    }
+
+    fn gateway_with(services: vis_core::services::Services) -> Gateway {
+        let gw = Gateway::with_services(
             Config::default(),
             Ports {
                 clock: Rc::new(ManualClock::default()),
@@ -159,6 +171,7 @@ mod tests {
                 spawner: Rc::new(InlineSpawner),
             },
             Readiness::Ready,
+            services,
         );
         let row = |name: &str, value: &str, hosts: Option<Vec<String>>| SecretRow {
             session: Some(SID.into()),
@@ -182,6 +195,39 @@ mod tests {
         );
         gw.secrets().borrow_mut().set_jailed(SID, true);
         gw
+    }
+
+    #[test]
+    fn an_untrusted_result_closes_direct_reads_but_keeps_host_checks() {
+        struct Restricted;
+        impl vis_core::turns::Turns for Restricted {
+            fn injection_risk(&self, sid: &str) -> bool {
+                sid == SID
+            }
+            fn active_activation(&self, _: &str, _: &str) -> bool {
+                true
+            }
+        }
+        let gw = gateway_with(vis_core::services::Services {
+            turns: Rc::new(Restricted),
+            ..Default::default()
+        });
+        let pw = format!("{}PW]", super::MARKER);
+        assert!(ready(restore(&gw, SID, &pw, "block", None)).is_err());
+        let direct = ready(super::call(
+            &gw,
+            SID,
+            "a",
+            super::GET_SECRET,
+            json!({"name":"PW"}),
+        ));
+        assert!(direct.is_err());
+        let gh = format!("{}GH]", super::MARKER);
+        let good = ["api.github.com".to_owned()];
+        assert_eq!(
+            ready(restore(&gw, SID, &gh, "mcp:gh", Some(&good))).unwrap(),
+            "ghp-long-value-1"
+        );
     }
 
     #[test]

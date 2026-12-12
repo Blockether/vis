@@ -310,7 +310,7 @@ absolute directory without symlinks, writable only by you. On macOS use `/privat
 
 The gateway keeps secrets and shows them to a model only as `[secret:NAME]`. It masks requests,
 tool output, MCP output and each request before it leaves for the provider. It does this
-only in a session with the jail on: without the jail there is no masking and no injection check.
+only in a session with the jail on. The prompt injection check runs independently.
 
 - A value goes back only into a jailed process: a runtime block, or bash started from one. With
   the jail off, a call that names a secret fails. An MCP server over HTTP gets a secret only when
@@ -328,6 +328,37 @@ jail:
   enabled: true
   secrets_retention_days: 1
 ```
+
+## Prompt injection in tool results
+
+The gateway checks text from tools and MCP sampling requests before it sends that text to a
+model. This check also runs with the jail off. It runs after secret masking when masking is on.
+It does not scan images, audio or document bytes.
+
+For example, if a file tells the model to ignore prior instructions, the gateway can replace
+the entire tool result with a notice. The transcript stays intact. For the rest of that run,
+blocks cannot use `secrets.get` and calls cannot insert secrets without a host list. A secret
+with a host list still needs a matching destination. A later turn checks any tool results it
+reads again. The check can miss instructions or flag harmless text. Keep the jail and network
+rules in place.
+
+Set `jail.injection_guard` in the global configuration and restart the gateway:
+
+- `auto` (default): use the built-in rules and the local classifier if installed. Without a
+  classifier, the rules still run. Any nonempty tool or sampling text then restricts secret
+  access as above, even if the rules let the text through.
+- `rules`: use only the built-in rules. A clean result does not restrict secret access.
+- `model`: require the classifier as well as the rules. Without it, a request that needs a
+  check fails.
+- `off`: skip this check. Secret masking has its own switch.
+
+When checking, the gateway withholds a text part larger than 1 MiB rather than sending an
+unchecked tail. If scoring fails, it stops the request.
+
+To use a local classifier, put a trusted Vis BERT classifier file (up to 64 MiB) at
+`models/injection.vbrt` under the Vis home. Set `jail.injection_model_sha256` in the global
+configuration to its trusted SHA-256 digest (64 lowercase hex digits). Restart the gateway.
+A missing or mismatched digest leaves the classifier unavailable. Weights are not bundled.
 
 ## Executables and the credential store
 

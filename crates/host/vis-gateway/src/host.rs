@@ -457,7 +457,7 @@ impl Factories for NativeExecution {
                 // model of this turn.
                 let sampling = Rc::new(mcp::SamplingModel {
                     // Masked with the secrets of the session, as the turn is.
-                    provider: crate::turns::guard::guarded(
+                    provider: crate::turns::guard::sampling(
                         provider.clone(),
                         self.gateway.borrow().clone(),
                         &facts.session.id,

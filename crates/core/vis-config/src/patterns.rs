@@ -56,6 +56,11 @@ pub(crate) fn matches(re: &str, s: &str) -> bool {
     let portable = |b: u8| b.is_ascii_alphanumeric() || b"_-".contains(&b);
     let identifier = |s: &str| !s.is_empty() && identifier_prefix(s) == s.len();
     match re {
+        r"^[a-f0-9]{64}$" => {
+            s.len() == 64
+                && s.bytes()
+                    .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+        }
         r".*\S.*" => !s.trim().is_empty(),
         r"^(?:.*_)?(?:[Kk][Ee][Yy]|[Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Aa][Ss][Ss][Pp][Hh][Rr][Aa][Ss][Ee]|[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll]|[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll][Ss])$" => {
             secret_name(s)

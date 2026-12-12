@@ -11,6 +11,7 @@ use delegation::{DelegationCheckpoint, StoredCheckpoint, delegation_history};
 pub(crate) mod fixture;
 pub(crate) mod goals;
 mod host_commands;
+mod injection;
 mod media;
 mod pressure;
 mod restart;
@@ -226,6 +227,7 @@ struct ActiveRun {
     run_id: String,
     cancel: Rc<Cancel>,
     landed: bool,
+    inspection: injection::Run,
 }
 
 struct Inner {
@@ -237,6 +239,7 @@ struct Inner {
     warmers: RefCell<HashMap<String, CacheWarmer>>,
     /// The run of each live step, per session. The saved trace uses the same rule.
     runs: RefCell<HashMap<String, vis_core::trace_run::Live>>,
+    injection: std::cell::OnceCell<injection::Guard>,
     contexts: RefCell<HashMap<String, CouncilRun>>,
     suspended: RefCell<HashMap<String, String>>,
     gateway: RefCell<Weak<Gateway>>,
@@ -279,6 +282,7 @@ impl NativeTurns {
             sessions: Default::default(),
             warmers: Default::default(),
             runs: Default::default(),
+            injection: Default::default(),
             contexts: Default::default(),
             suspended: Default::default(),
             gateway: Default::default(),
@@ -512,12 +516,16 @@ impl NativeTurns {
         state: Rc<Mutex<Session>>,
         turn: Turn,
         run_id: String,
-        execution: Execution,
+        mut execution: Execution,
         replay: Option<Vec<vis_engine::transcript::Step>>,
     ) -> oneshot::Receiver<()> {
         let (ready, started) = oneshot::channel();
         let this = self.clone();
         let sid = facts.session.id.clone();
+        // Both normal launches and recovered turns pass through this boundary.
+        if let Some(gw) = self.gateway() {
+            execution.provider = guard::guarded(execution.provider, Rc::downgrade(&gw), &sid);
+        }
         let warmer = self.warmer(&sid);
         warmer.disarm();
         let cancel = Rc::new(Cancel::default());
@@ -531,6 +539,7 @@ impl NativeTurns {
                 run_id: run_id.clone(),
                 cancel: cancel.clone(),
                 landed: false,
+                inspection: Default::default(),
             },
         );
         let mut tasks = self.0.tasks.borrow_mut();
@@ -936,16 +945,11 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 Some(host_commands::execution())
             }
             Some(turn) if !self.0.draining.get() => {
-                let mut execution = self
+                let execution = self
                     .0
                     .factories
                     .build(facts, turn, self.warmer(sid))
                     .await?;
-                // Mask secrets in every request of the turn before it leaves.
-                if let Some(gw) = self.gateway() {
-                    execution.provider =
-                        guard::guarded(execution.provider, Rc::downgrade(&gw), sid);
-                }
                 Some(execution)
             }
             _ => None,
@@ -1121,6 +1125,22 @@ pub(super) fn saved(sid: &str, turn: vis_store::Turn) -> Value {
     wire
 }
 impl Turns for NativeTurns {
+    fn inspect_tool<'a>(
+        &'a self,
+        sid: &'a str,
+        text: &'a str,
+    ) -> ApiFuture<'a, vis_core::turns::Inspection> {
+        Box::pin(async move { Ok(self.inspect(sid, text).await) })
+    }
+
+    fn injection_risk(&self, sid: &str) -> bool {
+        self.0
+            .active
+            .borrow()
+            .get(sid)
+            .is_some_and(|run| run.inspection.restricted())
+    }
+
     fn update_goal(&self, sid: String, activation: String, status: String) -> ApiFuture<'_, Value> {
         Box::pin(goals::update(self, sid, activation, status))
     }
@@ -2816,6 +2836,7 @@ mod tests {
                 run_id: run.run_id.clone(),
                 cancel: Rc::new(Cancel::default()),
                 landed: false,
+                inspection: Default::default(),
             },
         );
         assert_eq!(turns.status_running_count(), 1);

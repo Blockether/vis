@@ -773,6 +773,17 @@
         "keychain": {
           "type": "boolean"
         },
+        "injection_guard": {
+          "type": "string",
+          "enum": ["off", "rules", "auto", "model"],
+          "default": "auto",
+          "description": "Global gateway setting, independent of jail.enabled. Scan tool results and MCP sampling text before sending them to a model. Restart after changing."
+        },
+        "injection_model_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "Global SHA-256 pin for models/injection.vbrt under the Vis home. Restart after changing."
+        },
         "secrets_redact": {
           "type": "boolean",
           "default": true,
