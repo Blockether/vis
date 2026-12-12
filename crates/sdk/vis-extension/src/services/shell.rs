@@ -140,7 +140,7 @@ impl<'a> Shell<'a> {
         let caller: Caller = self.cx.host_call("caller", ()).await?;
         let route = format!("/v1/sessions/{}/shell", segment(&caller.session_id)?);
         let body = serde_json::to_value(&self.start).map_err(|_| Error::BadArguments)?;
-        let started = request(self.cx, "POST", route.clone(), Map::new(), Some(body)).await?;
+        let started = request(self.cx, "POST", route.clone(), None, Some(body)).await?;
         let id = started
             .get("id")
             .and_then(Value::as_str)
@@ -175,7 +175,39 @@ pub struct ShellTask<'a> {
     row: Value,
 }
 
+/// An opaque task kept between tool calls in this worker. The host checks
+/// the calling session and extension on every operation.
+pub struct ShellHandle {
+    route: String,
+    row: Value,
+}
+
+impl std::fmt::Debug for ShellHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ShellHandle").finish_non_exhaustive()
+    }
+}
+
+impl ShellHandle {
+    /// Bind to the current call. Wait to refresh the last observed status.
+    pub fn attach(self, cx: &CallContext) -> ShellTask<'_> {
+        ShellTask {
+            cx,
+            route: self.route,
+            row: self.row,
+        }
+    }
+}
+
 impl ShellTask<'_> {
+    /// Keep a task without keeping its call context alive.
+    pub fn detach(self) -> ShellHandle {
+        ShellHandle {
+            route: self.route,
+            row: self.row,
+        }
+    }
+
     /// Whether the command still runs.
     #[must_use]
     pub fn is_running(&self) -> bool {
@@ -233,8 +265,7 @@ impl ShellTask<'_> {
         let mut text = String::new();
         let mut start: u64 = 0;
         for _ in 0..MAX_LOG_PAGES {
-            let mut query = Map::new();
-            query.insert("start".into(), json!(start.to_string()));
+            let query = Some(format!("start={start}"));
             let page = request(self.cx, "GET", format!("{}/log", self.route), query, None).await?;
             if let Some(out) = page.get("out").and_then(Value::as_str) {
                 text.push_str(out);
@@ -250,14 +281,7 @@ impl ShellTask<'_> {
 
     /// Stop the command.
     pub async fn cancel(&mut self) -> Result<()> {
-        request(
-            self.cx,
-            "POST",
-            format!("{}/stop", self.route),
-            Map::new(),
-            None,
-        )
-        .await?;
+        request(self.cx, "POST", format!("{}/stop", self.route), None, None).await?;
         self.refresh(Duration::ZERO).await
     }
 
@@ -268,7 +292,7 @@ impl ShellTask<'_> {
             self.cx,
             "POST",
             format!("{}/input", self.route),
-            Map::new(),
+            None,
             Some(body),
         )
         .await
@@ -276,9 +300,8 @@ impl ShellTask<'_> {
     }
 
     async fn refresh(&mut self, wait: Duration) -> Result<()> {
-        let mut query = Map::new();
         let millis = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
-        query.insert("wait_ms".into(), json!(millis.to_string()));
+        let query = Some(format!("wait_ms={millis}"));
         self.row = snapshot(request(self.cx, "GET", self.route.clone(), query, None).await?);
         Ok(())
     }
@@ -366,17 +389,17 @@ async fn request(
     cx: &CallContext,
     method: &str,
     route: String,
-    query: Map<String, Value>,
+    query: Option<String>,
     body: Option<Value>,
 ) -> Result<Value> {
     let mut request = Map::new();
     request.insert("method".into(), json!(method));
     request.insert("route".into(), json!(route));
-    if !query.is_empty() {
-        request.insert("query".into(), Value::Object(query));
+    if let Some(query) = query {
+        request.insert("query".into(), Value::String(query));
     }
     if let Some(body) = body {
-        request.insert("body_json".into(), body);
+        request.insert("body".into(), body);
     }
     let reply: GatewayReply = cx
         .host_call("gateway-request", Value::Object(request))

@@ -813,7 +813,7 @@
       "vis-gateway": 34,
       "vis-model": 3,
       "vis-schema": 5,
-      "vis-store-sqlite": 66,
+      "vis-store-sqlite": 65,
       "vis-tools": 7
     },
     "unused_qualifications": {

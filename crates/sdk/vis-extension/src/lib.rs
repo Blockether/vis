@@ -53,6 +53,7 @@ pub struct Extension {
     tools: BTreeMap<String, Rc<dyn Tool>>,
     prompt: Option<String>,
     prompt_callback: Option<Handler>,
+    hooks: BTreeMap<String, Handler>,
     duplicates: BTreeSet<String>,
 }
 
@@ -74,6 +75,18 @@ impl Extension {
         let id = target(tool.namespace(), tool.id());
         if self.tools.insert(id.clone(), Rc::new(tool)).is_some() {
             self.duplicates.insert(id);
+        }
+        self
+    }
+
+    /// Bind an operation hook declared by ID in the package manifest.
+    #[must_use]
+    pub fn hook<F>(mut self, id: &str, handler: F) -> Self
+    where
+        F: for<'a> Fn(&'a CallContext, Value) -> HandlerFuture<'a> + 'static,
+    {
+        if self.hooks.insert(id.to_owned(), Rc::new(handler)).is_some() {
+            self.duplicates.insert(format!("hooks/{id}"));
         }
         self
     }
@@ -122,6 +135,9 @@ impl Extension {
                 "Expected at most 256 distinct tool identifiers.".into(),
             ));
         }
+        if self.hooks.keys().any(|id| !identifier(id)) {
+            return Err(Error::Declaration("Expected a hook identifier.".into()));
+        }
         if self.prompt_callback.is_some() && self.tools.contains_key("prompt") {
             return Err(Error::Declaration(
                 "A prompt callback and a tool cannot share the same ID.".into(),
@@ -157,9 +173,20 @@ impl Extension {
                 None,
             ));
         }
-        let mut bound: Vec<_> = self.tools.keys().map(String::as_str).collect();
+        let mut hooks: Vec<_> =
+            declaration_rows(declaration.get("hooks").unwrap_or(&Value::Null), None).collect();
+        hooks.sort_unstable();
+        if !self.hooks.keys().eq(&hooks) {
+            return Err(Error::fault(
+                "missing-hook",
+                "The declared and registered hook sets differ.",
+                None,
+            ));
+        }
+        let mut bound: Vec<_> = self.tools.keys().cloned().collect();
+        bound.extend(hooks.iter().map(|id| format!("hooks/{id}")));
         if self.prompt_callback.is_some() {
-            bound.push("prompt");
+            bound.push("prompt".into());
         }
         Ok(self.prompt.as_ref().map_or_else(
             || json!({"bound": bound}),

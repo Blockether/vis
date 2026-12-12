@@ -74,7 +74,7 @@ async fn answer_run(
     let start = host.receive_control().await.expect("start");
     let payload = &start["payload"];
     assert_eq!(payload["route"], "/v1/sessions/s-1/shell");
-    let body = &payload["body_json"];
+    let body = &payload["body"];
     assert_eq!(body["args"], json!(["ruff", "check", "a b.py"]));
     assert_eq!(body["cwd"], "/work");
     assert_eq!(body["timeout"], json!(300.0));

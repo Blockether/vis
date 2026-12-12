@@ -379,12 +379,15 @@ async fn start_shell(cx: &CallContext, _: Empty) -> Result<Value> {
     let command = cx.bash("node repl.mjs");
     #[cfg(windows)]
     let command = cx.powershell("node repl.mjs");
-    let mut task = command
+    let task = command
         .cwd("/work")
         .env("NODE_ENV", "test")
         .stdin_open(true)
         .wait(Some(std::time::Duration::ZERO))
         .await?;
+    let handle = task.detach();
+    assert!(!format!("{handle:?}").contains("s-1"));
+    let mut task = handle.attach(cx);
     let running = task.is_running();
     match task.cancel().await {
         Err(vis_extension::Error::Handler(fault)) => {
@@ -418,10 +421,13 @@ async fn answer_shell(host: &mut vis_extension_test::Host, exchanges: &[(Value, 
         assert_eq!(request["service"], "gateway-request");
         let mut payload = request["payload"].clone();
         // A wait sends what is left of its time, so it can be below the full step.
-        if let Some(wait) = payload.pointer_mut("/query/wait_ms") {
-            let left: u64 = wait.as_str().and_then(|w| w.parse().ok()).expect("wait_ms");
+        if let Some(wait) = payload.get_mut("query") {
+            let left: u64 = wait
+                .as_str()
+                .and_then(|w| w.strip_prefix("wait_ms=")?.parse().ok())
+                .expect("wait_ms");
             assert!((1..=10_000).contains(&left), "wait_ms {left}");
-            *wait = json!("10000");
+            *wait = json!("wait_ms=10000");
         }
         assert_eq!(&payload, body);
         host.answer(
@@ -452,7 +458,7 @@ async fn shell_requests_go_to_the_calling_session() {
                 &[
                     (
                         json!({"method":"POST","route":"/v1/sessions/s-1/shell",
-                            "body_json":{"command":"node repl.mjs","cwd":"/work",
+                            "body":{"command":"node repl.mjs","cwd":"/work",
                             "env":{"NODE_ENV":"test"},"is_stdin_open":true}}),
                         "eyJpZCI6InNoLTEiLCJ0b2tlbiI6InQiLCJzbmFwc2hvdCI6eyJzdGF0dXMiOiJydW5uaW5nIn19",
                         200,
@@ -492,13 +498,13 @@ async fn an_awaited_command_waits_for_its_exit() {
                 &[
                     (
                         json!({"method":"POST","route":"/v1/sessions/s-1/shell",
-                            "body_json":{"command":"echo hi"}}),
+                            "body":{"command":"echo hi"}}),
                         "eyJpZCI6InNoLTIiLCJ0b2tlbiI6InQiLCJzbmFwc2hvdCI6eyJzdGF0dXMiOiJydW5uaW5nIn19",
                         200,
                     ),
                     (
                         json!({"method":"GET","route":"/v1/sessions/s-1/shell/sh-2",
-                            "query":{"wait_ms":"10000"}}),
+                            "query":"wait_ms=10000"}),
                         "eyJzdGF0dXMiOiJleGl0ZWQiLCJleGl0IjowLCJzdGRvdXQiOiJoaVxuIn0=",
                         200,
                     ),
@@ -514,4 +520,18 @@ async fn an_awaited_command_waits_for_its_exit() {
     )
     .await
     .expect("worker exit");
+}
+
+#[tokio::test]
+async fn operation_hooks_bind_and_receive_callback_arguments() {
+    let extension = Extension::new().hook("repair", |_, args| Box::pin(async move { Ok(args) }));
+    with_worker(extension, TIMEOUT, async |mut host| {
+        host.hello().await.expect("hello");
+        let declaration = json!({"tools":[],"hooks":[{"id":"repair","phase":"before","ops":["block"]}]});
+        assert_eq!(host.bind(declaration).await.expect("bind"), json!({"bound":["hooks/repair"]}));
+        let args = json!({"code":"(+ 2 3)"});
+        let id = host.request(json!({"op":"call","call":"repair","target":"hooks/repair","kind":"callback","arguments":args,"context":{}})).await.expect("callback");
+        assert_eq!(host.success(id).await.expect("reply"),args);
+        host.stop().await.expect("stop");
+    }).await.expect("worker exit");
 }
