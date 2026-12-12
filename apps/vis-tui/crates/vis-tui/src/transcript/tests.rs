@@ -1280,19 +1280,20 @@ fn thinking_fold_is_independent_and_preserves_heading_breaks() {
     ];
     let mut folds = Disclosure::default();
     let rows = bubble::layout(&bubble, 80, &folds, false, false);
-    // Regression, user report: thinking without code showed THINKING twice, a digest row and
-    // the label of the band under it. It is one band, as inside a digest with code.
+    assert!(rows.iter().any(|r| r.text().contains("RAW EXECUTION")));
+    assert!(
+        !rows
+            .iter()
+            .any(|r| r.text().contains("THINKING") || r.text().contains("Plan"))
+    );
+    folds.set("thought:1:digest", true);
+    let rows = bubble::layout(&bubble, 80, &folds, false, false);
     assert_eq!(
         rows.iter()
             .filter(|r| r.text().contains("THINKING"))
             .count(),
         1
     );
-    assert!(!rows.iter().any(|r| {
-        r.hits
-            .iter()
-            .any(|(_, _, t)| matches!(t, Target::Toggle(id) if id == "thought:1:digest"))
-    }));
     let header = rows
         .iter()
         .find(|r| r.text().contains("THINKING ▸"))

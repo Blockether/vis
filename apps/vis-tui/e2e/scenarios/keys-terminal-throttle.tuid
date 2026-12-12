@@ -5,7 +5,7 @@ wait-text "No git" 60000
 tick 1
 keys "Show the sample result"
 keys Enter
-wait-text "THINKING" 60000
+wait-text "RAW EXECUTION" 60000
 tick 3310
 release 1
 wait-text "The sample adds two and two." 60000

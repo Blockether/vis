@@ -6,7 +6,7 @@ tick 1
 keys "Show the sample result"
 wait-text "Show the sample result" 60000
 keys Enter
-wait-text "THINKING" 60000
+wait-text "RAW EXECUTION" 60000
 # Wait for the gateway start clock, not the optimistic placeholder.
 wait-text "79ms" 60000
 tick 210

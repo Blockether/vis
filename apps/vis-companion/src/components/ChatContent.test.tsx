@@ -1964,18 +1964,17 @@ describe('steps between progress notes', () => {
     expect(painted.container.textContent).not.toContain('wait_for_seal()');
   });
 
-  // Regression, user report: thinking without code showed THINKING twice, a digest row and the
-  // label of the band under it. It is one band, as it looks inside a digest with code.
-  it.each([false, true])('paints thinking without code as one THINKING band (live: %s)', (live) => {
+  it.each([false, true])('folds thinking before the first code arrives (live: %s)', (live) => {
     const thought = 'Plan the queue change.';
     const painted = render(
       <IterationTrace whole showCode live={live} iterations={[{ id: 'think', thinking: thought, forms: [] }]} />,
     );
-    expect(painted.container.querySelectorAll('[data-step-digest]')).toHaveLength(0);
+    expect(painted.queryByText('THINKING')).toBeNull();
+    expect(painted.container.textContent).not.toContain(thought);
+    fireEvent.click(painted.getByRole('button', { name: 'Expand steps: RAW EXECUTION' }));
     expect(painted.getAllByText('THINKING')).toHaveLength(1);
-    const band = painted.container.querySelector('.bg-thinking-surface')!;
-    expect(band).toHaveTextContent('THINKING');
-    expect(band).toHaveTextContent(thought);
+    expect(painted.container.textContent).toContain(thought);
+    fireEvent.click(painted.getByRole('button', { name: 'Collapse steps: RAW EXECUTION' }));
     painted.rerender(
       <IterationTrace
         whole
@@ -1989,6 +1988,13 @@ describe('steps between progress notes', () => {
     expect(painted.container.textContent).not.toContain(thought);
   });
 
+  it('folds a reasoning content block when displayed outside an iteration', () => {
+    const view = render(<ContentBlockView block={{ id: 'r', type: 'reasoning', text: 'Hidden plan' }} />);
+    expect(view.container.textContent).not.toContain('Hidden plan');
+    fireEvent.click(view.getByRole('button', { name: 'Expand steps: RAW EXECUTION' }));
+    expect(view.container.textContent).toContain('Hidden plan');
+  });
+
   // Regression, user report: a provider 401 showed an empty RAW EXECUTION step above its error.
   it('paints no execution step for a failed model call', () => {
     const failed = { id: 'failed', position: 1, status: 'error', code: '', duration_ms: 0 };
@@ -1997,9 +2003,9 @@ describe('steps between progress notes', () => {
     painted.rerender(
       <IterationTrace whole showCode iterations={[{ ...failed, thinking: 'Plan the call.' }]} />,
     );
-    expect(painted.container.querySelectorAll('[data-step-digest]')).toHaveLength(0);
+    expect(painted.container.textContent).not.toContain('Plan the call.');
+    fireEvent.click(painted.getByRole('button', { name: 'Expand steps: RAW EXECUTION' }));
     expect(painted.getAllByText('THINKING')).toHaveLength(1);
-    expect(painted.container.textContent).not.toContain('RAW EXECUTION');
   });
 
   it('opens a digest to show the thinking, code and Activity of its steps', () => {

@@ -30,8 +30,9 @@ describe('a queued message delivered into the turn', () => {
     // User report: `You` sat on its own row below `Queued`; it now leads the header row.
     expect(band?.querySelectorAll(':scope > div')).toHaveLength(2);
     expect(band?.textContent).toContain('Also check the lint config.');
+    expect(container.textContent).not.toContain('Checking the lint config too.');
+    fireEvent.click(container.querySelectorAll('[data-step-digest]')[1]!);
     const text = container.textContent ?? '';
-    // The reasoning is its own THINKING band, below the message.
     expect(text.indexOf('Also check the lint config.')).toBeLessThan(text.indexOf('Checking the lint config too.'));
     expect(text.indexOf('Also check the lint config.')).toBeLessThan(text.lastIndexOf('THINKING'));
     expect(text.indexOf('I read the test.')).toBeLessThan(text.indexOf('Also check the lint'));

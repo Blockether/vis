@@ -7,7 +7,7 @@ keys "Wait for a stop"
 wait-text "Wait for a stop" 60000
 keys Enter
 release 1
-wait-text "THINKING" 60000
+wait-text "RAW EXECUTION" 60000
 keys "Save this for later" Enter
 release 2
 wait-text "QUEUED · 1" 60000

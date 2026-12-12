@@ -7,6 +7,8 @@ keys "Wait for a stop"
 wait-text "Wait for a stop" 60000
 keys Enter
 release 1
+wait-text "RAW EXECUTION" 60000
+keys C-x Tab
 wait-text "THINKING" 60000
 keys "Save this for later" Enter
 release 2
@@ -15,8 +17,11 @@ wait-text "Send (C-x q 1)" 60000
 tick 654
 keys C-x b z
 tick 1
-# Thinking without code has no digest row, so the first label goes to the queue control.
-snap queue-labels 12 5 "THINKING" 32 103 "ASend (C-x q 1)"
+# The digest gets the first jump label and the queue control gets the second.
+wait-at 11 3 "A RAW EXECUTION" 60000
+wait-at 14 5 "THINKING" 60000
+wait-at 32 103 "SSend (C-x q 1)" 60000
+snap queue-labels
 keys C-g
 wait-text "THINKING"
 tick 1

@@ -10,7 +10,7 @@ wait-text "C-g / Esc cancel" 60000
 wait-text "Vis is calling the provider..."
 snap pending
 release 1
-wait-text "THINKING" 60000
+wait-text "RAW EXECUTION" 60000
 # Wait for the gateway start clock, not the optimistic placeholder.
 wait-text "79ms" 60000
 tick 210
