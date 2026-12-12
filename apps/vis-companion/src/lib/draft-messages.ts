@@ -37,6 +37,11 @@ export interface DraftMessage {
   attachments: PendingAttachment[];
   /** Last touched, for pruning. */
   at: number;
+  /**
+   * Readers only: no draft, but the message just sent. It names an untitled row
+   * until the gateway titles the session. It is not unsent work.
+   */
+  sending?: true;
 }
 
 export type DraftMessageStore = Record<string, DraftMessage>;
@@ -78,7 +83,11 @@ let snapshot: DraftMessageStore = {};
 const listeners = new Set<() => void>();
 
 function announce(): void {
-  snapshot = { ...(store ?? {}) };
+  const next = { ...(store ?? {}) };
+  for (const [key, name] of sendingNames) {
+    if (!draftMessageHasUnsent(next[key])) next[key] = { ...EMPTY_DRAFT_MESSAGE, text: name, sending: true };
+  }
+  snapshot = next;
   for (const listener of listeners) listener();
 }
 
@@ -301,7 +310,9 @@ export function clearDraftMessage(key: string): void {
  * a list that only looks at `text` drops the session holding it.
  */
 export function draftMessageHasUnsent(message: DraftMessage | undefined): boolean {
-  return Boolean(message && (message.text.trim() || message.attachments.length > 0));
+  return Boolean(
+    message && !message.sending && (message.text.trim() || message.attachments.length > 0),
+  );
 }
 
 /**
@@ -332,17 +343,29 @@ export function dirtySessionIds(gatewayBase: string): string[] {
 // untitled new session would then drop out of the list and come back a moment
 // later. So a send in flight keeps the session in the overlay, like a draft.
 const sending = new Map<string, number>();
+// The text of the newest message on its way, by draft key. The gateway titles the
+// session when it starts the turn, before the POST answers. Until then the row of
+// an untitled session keeps the name its draft gave it, not "Untitled session".
+const sendingNames = new Map<string, string>();
 
-/** Keep the session listed while its message is sent. Call the result when the POST settles. */
-export function holdSending(key: string): () => void {
+/** Keep the session listed and named while its message is sent. Call the result when the POST settles. */
+export function holdSending(key: string, name = ''): () => void {
   sending.set(key, (sending.get(key) ?? 0) + 1);
+  if (name.trim()) {
+    sendingNames.set(key, name);
+    announce();
+  }
   let held = true;
   return () => {
     if (!held) return;
     held = false;
     const left = (sending.get(key) ?? 1) - 1;
-    if (left > 0) sending.set(key, left);
-    else sending.delete(key);
+    if (left > 0) {
+      sending.set(key, left);
+      return;
+    }
+    sending.delete(key);
+    if (sendingNames.delete(key)) announce();
   };
 }
 function prune(current: DraftMessageStore): DraftMessageStore {

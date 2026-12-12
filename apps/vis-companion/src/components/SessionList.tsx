@@ -431,10 +431,11 @@ export const SessionRow = memo(function SessionRow({
   // say why it is worth opening. It is also the row's STATUS: the mark on the
   // right reads DIRTY where it would otherwise read IDLE, because a session
   // holding words you have not sent is not idle.
+  // A message on its way keeps that name until the gateway titles the session.
   const hasUnsent = draftMessageHasUnsent(draft);
   const title =
     session.title?.trim() ||
-    (hasUnsent ? firstLine(draft.text) || attachmentSummary(draft.attachments) : '') ||
+    (hasUnsent || draft.sending ? firstLine(draft.text) || attachmentSummary(draft.attachments) : '') ||
     'Untitled session';
   const live = sessionIsLive(session);
   // Opening a session marks its answers read on the gateway. Its list row and its

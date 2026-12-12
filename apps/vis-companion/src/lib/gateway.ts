@@ -6492,8 +6492,11 @@ export class GatewayClient {
     this.submissionKeys.set(sid, clientId);
     // Send clears the draft at once, but the gateway may not count the turn until
     // this POST answers. Keep an untitled session in the list overlay until then,
-    // or its row drops out and comes back.
-    const releaseSending = holdSending(draftMessageKey(this.base, sid));
+    // or its row drops out and comes back. Its text names the row until the title.
+    const releaseSending = holdSending(
+      draftMessageKey(this.base, sid),
+      options.displayRequest ?? request,
+    );
     // The gateway answers only after it starts the turn, so the list hears the send now.
     for (const listener of turnSendingListeners) listener(sid, this.base, true);
     try {
