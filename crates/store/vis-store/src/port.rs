@@ -33,6 +33,7 @@ pub trait SessionStore {
         &self,
         id: &str,
         query: &str,
+        mode: FindMode,
         offset: usize,
         limit: usize,
     ) -> Result<TranscriptSearchPage>;

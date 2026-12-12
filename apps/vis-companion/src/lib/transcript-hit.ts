@@ -1,4 +1,5 @@
 import { flushSync } from 'react-dom';
+import type { FindMode } from './gateway';
 
 export type TranscriptHit = {
   turnId: string;
@@ -8,7 +9,26 @@ export type TranscriptHit = {
   /** Which match of its part the hit names, from 0. */
   occurrence?: number;
   terms: readonly string[];
+  mode?: FindMode;
 };
+
+/**
+ * The pattern of one find term, or null when the browser cannot read it. A regex runs in
+ * the browser's syntax; the gateway reads Rust `regex` syntax, which agrees for common patterns.
+ */
+export function findPattern(term: string, mode?: FindMode): RegExp | null {
+  const source = mode?.regex ? term : term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  try {
+    return new RegExp(source, mode?.matchCase ? 'gu' : 'giu');
+  } catch {
+    return null;
+  }
+}
+
+/** Where a pattern matches `text`, without empty matches, which mark nothing. */
+export function patternMatches(text: string, pattern: RegExp): RegExpExecArray[] {
+  return Array.from(text.matchAll(pattern)).filter((match) => match[0].length > 0);
+}
 
 const BLOCK = 'p,pre,li,td,th,h1,h2,h3,h4,h5,h6,div,section,article';
 const CHROME = '[hidden],[inert],[aria-hidden=true],.sr-only,button,summary,footer';
@@ -39,7 +59,7 @@ export function activeRange(ranges: readonly Range[], hit: TranscriptHit): Range
 export function transcriptHitRanges(row: HTMLElement, hit: TranscriptHit): Range[] {
   const scope = scopeFor(row, hit) ?? row;
   const walker = row.ownerDocument.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
-  const terms = hit.terms.filter(Boolean).map((term) => new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu'));
+  const terms = hit.terms.filter(Boolean).flatMap((term) => findPattern(term, hit.mode) ?? []);
   const ranges: Range[] = [];
   let block: Element | null = null;
   let nodes: Text[] = [];
@@ -54,7 +74,7 @@ export function transcriptHitRanges(row: HTMLElement, hit: TranscriptHit): Range
       const last = nodes[nodes.length - 1];
       return [last, last.length];
     };
-    const matches = terms.flatMap((term) => Array.from(text.matchAll(term)));
+    const matches = terms.flatMap((term) => patternMatches(text, term));
     matches.sort((a, b) => a.index - b.index);
     for (const match of matches) {
       const range = row.ownerDocument.createRange();

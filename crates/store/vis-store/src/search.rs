@@ -96,6 +96,13 @@ pub struct TranscriptSearchHit {
     pub offsets: Vec<SearchOffset>,
 }
 
+/// How session find matches its query. The default folds case and reads the query as text.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct FindMode {
+    pub match_case: bool,
+    pub regex: bool,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct TranscriptSearchPage {
     pub hits: Vec<TranscriptSearchHit>,

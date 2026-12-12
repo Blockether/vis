@@ -3757,6 +3757,37 @@ async fn transcript_search_wire_is_scoped_and_paginated() {
     .await;
     assert_eq!(page["hits"][0]["turn_position"], 1);
     assert!(page["next_offset"].is_null());
+    let page = call(
+        &g,
+        "GET",
+        &format!("{path}?q=NEEDLE&case=true"),
+        Value::Null,
+        200,
+        Some("transcript_search"),
+    )
+    .await;
+    assert_eq!(page["total"], 1);
+    let page = call(
+        &g,
+        "GET",
+        &format!("{path}?q=ne%2Bdle%7Csecond&regex=true"),
+        Value::Null,
+        200,
+        Some("transcript_search"),
+    )
+    .await;
+    assert_eq!(page["total"], 3);
+    for bad in ["q=(&regex=true", "q=needle&case=yes"] {
+        call(
+            &g,
+            "GET",
+            &format!("{path}?{bad}"),
+            Value::Null,
+            400,
+            Some("error_response"),
+        )
+        .await;
+    }
     call(
         &g,
         "GET",

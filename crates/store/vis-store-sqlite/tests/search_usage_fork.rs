@@ -631,7 +631,9 @@ fn transcript_search_pages_display_text_in_transcript_order() {
     )
     .unwrap();
     let second = turn(&db, &sid, "needle in second turn");
-    let page = db.transcript_search(&sid, "needle", 0, 2).unwrap();
+    let page = db
+        .transcript_search(&sid, "needle", FindMode::default(), 0, 2)
+        .unwrap();
     // Thinking and tool output are not what the person reads, so find skips them.
     assert_eq!(page.total, 3);
     assert_eq!(page.next_offset, Some(2));
@@ -645,10 +647,69 @@ fn transcript_search_pages_display_text_in_transcript_order() {
             .iter()
             .all(|hit| hit.part.as_deref() != Some(step.as_str()))
     );
-    let page = db.transcript_search(&sid, "needle", 2, 10).unwrap();
+    let page = db
+        .transcript_search(&sid, "needle", FindMode::default(), 2, 10)
+        .unwrap();
     assert_eq!(page.next_offset, None);
     assert_eq!(page.hits[0].turn_id, second);
     assert_eq!(page.hits[0].turn_position, 1);
+}
+
+#[test]
+fn transcript_search_matches_case_and_patterns() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db, "modes");
+    turn(&db, &sid, "Needle needle NEEDLE, ünï 42 and 7");
+    let find = |query: &str, match_case: bool, regex: bool| {
+        let page = db
+            .transcript_search(&sid, query, FindMode { match_case, regex }, 0, 10)
+            .unwrap();
+        let offsets = page
+            .hits
+            .iter()
+            .map(|hit| hit.offsets.len())
+            .collect::<Vec<_>>();
+        (
+            page.total,
+            page.hits.first().map(|hit| hit.offsets[0].clone()),
+            offsets,
+        )
+    };
+    assert_eq!(find("needle", false, false).0, 3);
+    assert_eq!(find("Needle", true, false).0, 1);
+    assert_eq!(
+        find("needle", true, false).1,
+        Some(SearchOffset { start: 7, end: 13 })
+    );
+    assert_eq!(find(r"\d+", false, true).0, 2);
+    assert_eq!(
+        find("n[eE]+dle", true, false).0,
+        0,
+        "text find reads brackets as text"
+    );
+    assert_eq!(find("n[e]+dle", false, true).0, 3);
+    assert_eq!(find("n[e]+dle", true, true).0, 1);
+    assert_eq!(
+        find("ÜNÏ", false, true).1,
+        Some(SearchOffset { start: 22, end: 25 })
+    );
+    // Every hit sees all matches in its window, so the active one is among them.
+    assert_eq!(find("needle", false, true).2, vec![3, 3, 3]);
+    // Empty matches mark no text.
+    assert_eq!(find("x*", false, true).0, 0);
+    assert!(matches!(
+        db.transcript_search(
+            &sid,
+            "(",
+            FindMode {
+                match_case: false,
+                regex: true
+            },
+            0,
+            10
+        ),
+        Err(vis_store::Error::Invalid(_))
+    ));
 }
 
 #[test]
@@ -725,7 +786,9 @@ fn transcript_search_reads_messages_and_prose_once_per_match() {
             ..Default::default()
         })
         .unwrap();
-    let page = db.transcript_search(&sid, "needle", 0, 10).unwrap();
+    let page = db
+        .transcript_search(&sid, "needle", FindMode::default(), 0, 10)
+        .unwrap();
     let hits = page
         .hits
         .iter()
@@ -742,6 +805,9 @@ fn transcript_search_reads_messages_and_prose_once_per_match() {
             ]
         )
     );
-    let second = &db.transcript_search(&sid, "needle", 1, 1).unwrap().hits[0];
+    let second = &db
+        .transcript_search(&sid, "needle", FindMode::default(), 1, 1)
+        .unwrap()
+        .hits[0];
     assert_eq!(second.occurrence, 1);
 }

@@ -31,6 +31,14 @@ impl From<StoreError> for ApiError {
     }
 }
 
+/// One find in a transcript: the query, and whether it matches case or reads as a regex.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TranscriptFind {
+    pub query: String,
+    pub match_case: bool,
+    pub regex: bool,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Archive {
     #[default]
@@ -313,7 +321,7 @@ pub trait Store {
         session_get(id: String) -> Option<SessionFacts>;
         session_list(filter: SessionLookup) -> Vec<SessionFacts>;
         session_search(channel: Option<String>, query: String, scope: Option<Vec<String>>) -> BTreeMap<String, Value>;
-        transcript_search(id: String, query: String, offset: usize, limit: usize) -> Option<Value>;
+        transcript_search(id: String, find: TranscriptFind, offset: usize, limit: usize) -> Option<Value>;
         session_usage(id: String) -> Option<Value>;
         session_turns(id: String) -> Vec<Value>;
         session_turn(id: String, turn: String) -> Option<Value>;

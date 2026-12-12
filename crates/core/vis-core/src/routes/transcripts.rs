@@ -2,7 +2,7 @@ use super::{common::*, sessions};
 use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
     services::ApiFuture,
-    store::{ForkOutcome, TranscriptAttachments, TranscriptQuery, TranscriptTurn},
+    store::{ForkOutcome, TranscriptAttachments, TranscriptFind, TranscriptQuery, TranscriptTurn},
 };
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -124,14 +124,45 @@ fn search<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
                 "Search text must be at most 256 characters",
             ));
         }
+        let match_case = search_flag(req, "case")?;
+        let regex = search_flag(req, "regex")?;
+        if regex {
+            check_pattern(&query, match_case)?;
+        }
+        let find = TranscriptFind {
+            query,
+            match_case,
+            regex,
+        };
         let page = g
             .services()
             .store
-            .transcript_search(id.to_ascii_lowercase(), query, offset, limit)
+            .transcript_search(id.to_ascii_lowercase(), find, offset, limit)
             .await?
             .ok_or_else(|| not_found("session", &id))?;
         answer(200, page)
     })
+}
+
+fn search_flag(req: &Request, key: &str) -> Result<bool, ApiError> {
+    match req.query_raw(key).as_deref() {
+        None | Some("false") => Ok(false),
+        Some("true") => Ok(true),
+        Some(_) => Err(ApiError::new(
+            400,
+            "invalid-query",
+            "case and regex must be true or false",
+        )),
+    }
+}
+
+/// The store compiles the same pattern; a bad one is the caller's error, so it is refused here.
+fn check_pattern(query: &str, match_case: bool) -> Result<(), ApiError> {
+    regex_automata::meta::Regex::builder()
+        .syntax(regex_automata::util::syntax::Config::new().case_insensitive(!match_case))
+        .build(query)
+        .map(drop)
+        .map_err(|error| ApiError::new(400, "invalid-pattern", format!("Invalid regex: {error}")))
 }
 
 fn search_bound(req: &Request, key: &str) -> Result<Option<usize>, ApiError> {

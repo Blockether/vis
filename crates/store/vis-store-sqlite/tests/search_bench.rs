@@ -82,7 +82,11 @@ fn search_latency() {
     }
     let big_id = big.clone();
     for query in ["needle", "report"] {
-        let samples = sample(|| db.transcript_search(&big_id, query, 0, 50).unwrap().total);
+        let samples = sample(|| {
+            db.transcript_search(&big_id, query, FindMode::default(), 0, 50)
+                .unwrap()
+                .total
+        });
         report(&format!("find:{query}"), &samples);
     }
 }

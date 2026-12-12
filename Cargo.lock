@@ -4672,6 +4672,7 @@ dependencies = [
  "jiff",
  "jsonschema 0.46.10",
  "miniz_oxide 0.8.9",
+ "regex-automata",
  "serde",
  "serde_json",
  "vis-codec",
@@ -4933,6 +4934,7 @@ version = "1.5.0"
 dependencies = [
  "base64 0.22.1",
  "memchr",
+ "regex-automata",
  "ring",
  "rusqlite",
  "serde",

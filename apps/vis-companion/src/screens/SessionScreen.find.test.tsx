@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest';
 import { SessionFind } from '../components/SessionFind';
 import { useSessionFind } from '../lib/use-session-find';
+import { GatewayError } from '../lib/gateway';
 import { JUMP_MARGIN } from '../lib/transcript-outline';
 import type { SessionScreenHandle } from './SessionScreen';
 import { renderSessionScreen } from './session-screen-harness';
@@ -60,7 +61,7 @@ it('takes Cmd/Ctrl+F and Alt+F anywhere in the app, and Escape restores focus', 
   expect(document.activeElement).toBe(find);
   fireEvent.change(find, { target: { value: 'sample' } });
   expect(await screen.findByText('No matches')).toBeTruthy();
-  expect(transcriptSearch).toHaveBeenCalledWith(expect.any(String), 'sample', 0, expect.any(AbortSignal));
+  expect(transcriptSearch).toHaveBeenCalledWith(expect.any(String), 'sample', { matchCase: false, regex: false }, 0, expect.any(AbortSignal));
   expect(fireEvent.keyDown(find, { key: 'Escape' })).toBe(false);
   expect(screen.queryByRole('searchbox')).toBeNull();
   expect(document.activeElement).toBe(composer);
@@ -77,7 +78,7 @@ it('pages the result set and wraps with Enter and Shift+Enter', async () => {
     turn_id: `turn-${n}`, turn_position: n, side: 'request' as const, occurrence: 0,
     snippet: 'sample', offsets: [{ start: 0, end: 6 }],
   });
-  const transcriptSearch = vi.fn(async (_sid: string, _q: string, offset: number) => ({
+  const transcriptSearch = vi.fn(async (_sid: string, _q: string, _mode: unknown, offset: number) => ({
     hits: offset === 0 ? Array.from({ length: 100 }, (_, i) => hit(i)) : [hit(100)],
     total: 101,
     next_offset: offset === 0 ? 100 : null,
@@ -111,7 +112,39 @@ it('finds text that has only streamed to the client', async () => {
   fireEvent.click(screen.getByText('Open find'));
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'unique' } });
   await screen.findByText('1 of 1');
-  expect(reveal).toHaveBeenCalledWith({ turnId: 'stream', side: 'reply', part: 'live-answer', occurrence: 0, terms: ['unique'] });
+  expect(reveal).toHaveBeenCalledWith({ turnId: 'stream', side: 'reply', part: 'live-answer', occurrence: 0, terms: ['unique'],
+    mode: { matchCase: false, regex: false } });
+});
+
+it('matches case and reads regex when the toggles are on, and names a bad pattern', async () => {
+  const transcriptSearch = vi.fn(async (_sid: string, q: string, mode: { regex: boolean }) => {
+    if (mode.regex && q === '(') throw new GatewayError(400, 'Invalid regex');
+    return { hits: [], total: 0, next_offset: null };
+  });
+  const reveal = vi.fn(async () => true);
+  function Probe() {
+    const find = useSessionFind({ client: { transcriptSearch }, sid: 'session', isActive: true, reveal,
+      live: { id: 'stream', request: 'foo', answer: 'Stream 42, stream 7', iterations: [], startedAt: 0, status: 'running' },
+    });
+    return <section><button onClick={find.open}>Open find</button><SessionFind find={find} /></section>;
+  }
+  render(<Probe />);
+  fireEvent.click(screen.getByText('Open find'));
+  const find = screen.getByRole('searchbox');
+  fireEvent.change(find, { target: { value: 'stream' } });
+  await screen.findByText('1 of 2');
+  const matchCase = screen.getByRole('button', { name: 'Match case' });
+  fireEvent.click(matchCase);
+  expect(matchCase).toHaveAttribute('aria-pressed', 'true');
+  expect(await screen.findByText('1 of 1')).toBeTruthy();
+  fireEvent.change(find, { target: { value: '\\d+' } });
+  expect(await screen.findByText('No matches')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Use regular expression' }));
+  expect(await screen.findByText('1 of 2')).toBeTruthy();
+  await vi.waitFor(() => expect(transcriptSearch).toHaveBeenLastCalledWith('session', '\\d+', { matchCase: true, regex: true }, 0, expect.any(AbortSignal)));
+  expect(reveal).toHaveBeenLastCalledWith(expect.objectContaining({ terms: ['\\d+'], mode: { matchCase: true, regex: true } }));
+  fireEvent.change(find, { target: { value: '(' } });
+  expect(await screen.findByText('Invalid regex')).toBeTruthy();
 });
 
 it('seats the picked find match in the session and clears its highlight on close', async () => {

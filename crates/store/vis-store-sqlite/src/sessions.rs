@@ -188,10 +188,11 @@ impl SessionStore for SqliteStore {
         &self,
         id: &str,
         query: &str,
+        mode: FindMode,
         offset: usize,
         limit: usize,
     ) -> vis_store::Result<TranscriptSearchPage> {
-        SqliteStore::transcript_search(self, id, query, offset, limit)
+        SqliteStore::transcript_search(self, id, query, mode, offset, limit)
     }
     fn session_create(&self, input: &NewSession) -> vis_store::Result<String> {
         if input.root.is_empty() {

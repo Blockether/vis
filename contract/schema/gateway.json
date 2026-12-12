@@ -6333,7 +6333,23 @@
                 "type": "string",
                 "maxLength": 256
               },
-              "description": "Case-insensitive text to find."
+              "description": "Text to find. Case-insensitive unless `case` is true."
+            },
+            {
+              "name": "case",
+              "in": "query",
+              "schema": {
+                "type": "boolean"
+              },
+              "description": "Match case. Defaults to false."
+            },
+            {
+              "name": "regex",
+              "in": "query",
+              "schema": {
+                "type": "boolean"
+              },
+              "description": "Read `q` as a regular expression in Rust `regex` syntax. Defaults to false. An invalid pattern returns 400 `invalid-pattern`."
             },
             {
               "name": "offset",
@@ -6365,7 +6381,7 @@
             },
             "400": {
               "schema": "error_response",
-              "description": "Invalid query or window."
+              "description": "Invalid query, pattern or window."
             },
             "404": {
               "schema": "error_response",

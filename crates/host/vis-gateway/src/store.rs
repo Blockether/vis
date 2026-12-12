@@ -862,7 +862,7 @@ impl Store for NativeStore {
     fn transcript_search(
         &self,
         id: String,
-        query: String,
+        find: TranscriptFind,
         offset: usize,
         limit: usize,
     ) -> StoreFuture<'_, Option<Value>> {
@@ -870,9 +870,17 @@ impl Store for NativeStore {
             if w.db.session_get(&id)?.is_none() {
                 return Ok(None);
             }
-            Ok(Some(serde_json::to_value(
-                w.db.transcript_search(&id, &query, offset, limit)?,
-            )?))
+            let mode = db::FindMode {
+                match_case: find.match_case,
+                regex: find.regex,
+            };
+            Ok(Some(serde_json::to_value(w.db.transcript_search(
+                &id,
+                &find.query,
+                mode,
+                offset,
+                limit,
+            )?)?))
         })
     }
     fn session_usage(&self, id: String) -> StoreFuture<'_, Option<Value>> {

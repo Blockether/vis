@@ -2,20 +2,24 @@ use crate::sql::{CHAIN, ORDER, TURN_JOIN};
 use crate::types::*;
 use crate::{Result, SqliteStore, blob_text, json_col, turns::read_council};
 use memchr::memmem;
+use regex_automata::{meta::Regex, util::syntax};
 use rusqlite::{Row, Statement};
 use serde_json::Value;
+use std::ops::Range;
 
 impl SqliteStore {
     pub fn transcript_search(
         &self,
         id: &str,
         query: &str,
+        mode: FindMode,
         offset: usize,
         limit: usize,
     ) -> vis_store::Result<TranscriptSearchPage> {
         if query.trim().is_empty() {
             return Ok(TranscriptSearchPage::default());
         }
+        let mut page = Page::new(query, mode, offset, limit)?;
         self.read(|db| {
             let mut turns = db.prepare_cached(&format!(
                 "{CHAIN} SELECT q.id,ts.id,q.request_kind,q.display_request,q.user_request,ts.content_json
@@ -26,7 +30,6 @@ impl SqliteStore {
                  FROM session_turn_iteration WHERE session_turn_state_id=?1 ORDER BY position",
             )?;
             let mut turns = turns.query([id])?;
-            let mut page = Page::new(query, offset, limit);
             let mut position = 0_usize;
             while let Some(row) = turns.next()? {
                 let turn_id: String = row.get(0)?;
@@ -142,9 +145,17 @@ struct Target<'a> {
     position: usize,
 }
 
+/// Folded text keeps the fast path of plain find. Matching case or a pattern reads the text as stored.
+enum Matcher {
+    Folded,
+    Exact,
+    Pattern(Regex),
+}
+
 struct Page {
     query: String,
     finder: memmem::Finder<'static>,
+    matcher: Matcher,
     /// Reused buffer for lowercased ASCII text.
     folded: Vec<u8>,
     offset: usize,
@@ -152,31 +163,80 @@ struct Page {
     answer: TranscriptSearchPage,
 }
 
+/// The pattern of a regex find. Unicode classes; case folds unless the find matches case.
+fn find_regex(
+    query: &str,
+    match_case: bool,
+) -> std::result::Result<Regex, Box<regex_automata::meta::BuildError>> {
+    Regex::builder()
+        .syntax(syntax::Config::new().case_insensitive(!match_case))
+        .build(query)
+        .map_err(Box::new)
+}
+
 impl Page {
-    fn new(query: &str, offset: usize, limit: usize) -> Self {
-        let query = query.to_lowercase();
-        Self {
+    fn new(query: &str, mode: FindMode, offset: usize, limit: usize) -> vis_store::Result<Self> {
+        let (query, matcher) = match mode {
+            FindMode {
+                regex: true,
+                match_case,
+            } => {
+                let regex = find_regex(query, match_case)
+                    .map_err(|_| Error::Invalid("search/invalid-pattern"))?;
+                (query.to_owned(), Matcher::Pattern(regex))
+            }
+            FindMode {
+                match_case: true, ..
+            } => (query.to_owned(), Matcher::Exact),
+            FindMode { .. } => (query.to_lowercase(), Matcher::Folded),
+        };
+        Ok(Self {
             finder: memmem::Finder::new(query.as_bytes()).into_owned(),
             query,
+            matcher,
             folded: Vec::new(),
             offset,
             limit,
             answer: TranscriptSearchPage::default(),
-        }
+        })
     }
 
     /// One hit for each match, so the counter and Enter step through matches, not texts.
     fn add(&mut self, target: Target<'_>, side: SearchSide, part: Option<&str>, text: &str) {
-        let starts = self.find(text);
+        let ranges = match &self.matcher {
+            Matcher::Folded => {
+                let starts = self.find(text);
+                let len = self.query.len();
+                starts
+                    .into_iter()
+                    .map(|start| start..start.saturating_add(len))
+                    .collect()
+            }
+            Matcher::Exact => self
+                .finder
+                .find_iter(text.as_bytes())
+                .map(|start| start..start.saturating_add(self.query.len()))
+                .collect(),
+            // An empty match marks no text, so it is not a hit.
+            Matcher::Pattern(regex) => regex
+                .find_iter(text)
+                .filter(|found| !found.is_empty())
+                .map(|found| found.range())
+                .collect::<Vec<_>>(),
+        };
         let mut folded = None;
-        for (occurrence, start) in starts.into_iter().enumerate() {
+        for (occurrence, range) in ranges.iter().enumerate() {
             let index = self.answer.total;
             self.answer.total = index.saturating_add(1);
             if index < self.offset || self.answer.hits.len() >= self.limit {
                 continue;
             }
-            let folded = folded.get_or_insert_with(|| text.to_lowercase());
-            let (snippet, offsets) = excerpt(text, folded, start, &self.query);
+            let (snippet, offsets) = if matches!(self.matcher, Matcher::Folded) {
+                let folded = folded.get_or_insert_with(|| text.to_lowercase());
+                excerpt(text, folded, range.start, &self.query)
+            } else {
+                excerpt_stored(text, &ranges, occurrence)
+            };
             self.answer.hits.push(TranscriptSearchHit {
                 turn_id: target.turn_id.into(),
                 turn_position: target.position,
@@ -266,9 +326,45 @@ fn excerpt(text: &str, folded: &str, first: usize, query: &str) -> (String, Vec<
     )
 }
 
+/// The window around one match of the stored text, with each match inside it in UTF-16 units.
+fn excerpt_stored(text: &str, ranges: &[Range<usize>], pick: usize) -> (String, Vec<SearchOffset>) {
+    let Some(first) = ranges.get(pick) else {
+        return (String::new(), Vec::new());
+    };
+    let before = text.get(..first.start).unwrap_or_default();
+    let after = text.get(first.end..).unwrap_or_default();
+    let lo = before.char_indices().rev().nth(49).map_or(0, |(at, _)| at);
+    let hi = after
+        .char_indices()
+        .nth(100)
+        .map_or(text.len(), |(at, _)| first.end.saturating_add(at));
+    let prefix = if lo == 0 { "" } else { "…" };
+    let suffix = if hi == text.len() { "" } else { "…" };
+    let utf16 = |at| {
+        text.get(lo..at)
+            .unwrap_or_default()
+            .encode_utf16()
+            .count()
+            .saturating_add(prefix.len().min(1))
+    };
+    let offsets = ranges
+        .iter()
+        .filter(|range| range.start >= lo && range.end <= hi)
+        .map(|range| SearchOffset {
+            start: utf16(range.start),
+            end: utf16(range.end),
+        })
+        .collect();
+    (
+        format!("{prefix}{}{suffix}", text.get(lo..hi).unwrap_or_default()),
+        offsets,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::Page;
+    use vis_store::FindMode;
 
     #[test]
     fn find_matches_lowercased_text() {
@@ -281,7 +377,7 @@ mod tests {
             "",
         ];
         for query in ["needle", "NeEdLe", "é", "i̇stan", "a", "  needle"] {
-            let mut page = Page::new(query, 0, 10);
+            let mut page = Page::new(query, FindMode::default(), 0, 10).unwrap();
             for text in texts {
                 assert_eq!(
                     page.find(text).first().copied(),

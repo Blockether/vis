@@ -393,6 +393,13 @@ export interface TranscriptSearchTarget {
   part?: string;
   occurrence?: number;
   terms: readonly string[];
+  mode?: FindMode;
+}
+
+/** How transcript find reads its query: case, and text or a regular expression. */
+export interface FindMode {
+  matchCase: boolean;
+  regex: boolean;
 }
 
 /** A search row's `match`, in the shape the app paints. */
@@ -5169,8 +5176,10 @@ export class GatewayClient {
     };
   }
 
-  transcriptSearch(sid: string, query: string, offset: number, signal?: AbortSignal): Promise<TranscriptSearchPage> {
+  transcriptSearch(sid: string, query: string, mode: FindMode, offset: number, signal?: AbortSignal): Promise<TranscriptSearchPage> {
     const params = new URLSearchParams({ q: query, offset: String(offset) });
+    if (mode.matchCase) params.set('case', 'true');
+    if (mode.regex) params.set('regex', 'true');
     return this.request('GET', `/v1/sessions/${encodeURIComponent(sid)}/transcript/search?${params}`, undefined, signal);
   }
 
