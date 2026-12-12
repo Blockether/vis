@@ -25,3 +25,10 @@ it('keeps a marker that no sent picture backs as text', () => {
   const view = render(<UserMessage>{'Literal [IMAGE #4] here'}</UserMessage>);
   expect(view.getByText(/\[IMAGE #4\]/)).toBeInTheDocument();
 });
+
+// User report: the chip grew a size once the bytes came, so the line wrapped again.
+it('names the picture without its size', () => {
+  const view = render(<UserMessage attachments={[shot]}>{'[IMAGE #1] look'}</UserMessage>);
+  const chip = view.getByRole('button', { name: /Image #1/ });
+  expect(chip.textContent).toBe('Image #1 · image.png');
+});

@@ -224,6 +224,29 @@ describe('a queued message delivered into the turn', () => {
         await vi.advanceTimersByTimeAsync(ms);
       });
 
+    // User report: the band showed `[IMAGE #1]` as text, then the chip once the bytes came.
+    it('draws the marker as its chip before the bytes come', async () => {
+      const fetchTurnAttachments = vi.fn(() => new Promise<never>(() => {}));
+      const client = { fetchTurnAttachments } as unknown as GatewayClient;
+      const marked: TranscriptIteration[] = [
+        {
+          position: 2,
+          user_input: [
+            {
+              queued_turn_id: 'q-2',
+              request: '[IMAGE #1] look',
+              attachment_previews: [{ filename: 'shot.png', media_type: 'image/png', reference: '[IMAGE #1]' }],
+            },
+          ],
+        },
+      ];
+      const { container } = render(<IterationTrace iterations={marked} client={client} sid="s-1" whole />);
+      const [band] = bands(container);
+      expect(band?.textContent).not.toContain('[IMAGE #1]');
+      expect(band?.querySelectorAll('[data-image]')).toHaveLength(1);
+      expect(band?.querySelector('[data-image]')?.textContent).toBe('Image #1 · shot.png');
+    });
+
     it('paints the stored pictures and asks again while the step stores them', async () => {
       vi.useFakeTimers();
       const fetchTurnAttachments = vi.fn().mockResolvedValueOnce([]).mockResolvedValue([shot]);

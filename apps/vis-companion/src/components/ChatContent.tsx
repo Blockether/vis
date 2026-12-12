@@ -3328,6 +3328,26 @@ function useDeliveredPictures(
   return pictures;
 }
 
+/** The pictures of a delivered message: each image preview, with its stored bytes once read. */
+function deliveredPictures(
+  previews: Array<Record<string, unknown>>,
+  fetched: GatewayAttachment[],
+): TranscriptAttachment[] {
+  const images = previews.filter(
+    (preview) => typeof preview.media_type !== 'string' || preview.media_type.startsWith('image/'),
+  );
+  if (!images.length) return fetched;
+  const left = [...fetched];
+  return images.map((preview) => {
+    const filename = typeof preview.filename === 'string' ? preview.filename : 'image';
+    const reference = typeof preview.reference === 'string' ? preview.reference : undefined;
+    const at = left.findIndex((att) => (reference && att.reference === reference) || att.filename === filename);
+    if (at >= 0) return left.splice(at, 1)[0];
+    const media_type = typeof preview.media_type === 'string' ? preview.media_type : 'image/png';
+    return { filename, media_type, source: 'user', ...(reference ? { reference } : {}) };
+  });
+}
+
 /** One delivered message: its text, its stored pictures once read, else its chips. */
 function DeliveredMessage({
   message,
@@ -3340,9 +3360,12 @@ function DeliveredMessage({
   client?: GatewayClient;
   sid?: string;
 }) {
-  const pictures = useDeliveredPictures(client, sid, message);
+  const fetched = useDeliveredPictures(client, sid, message);
+  const previews = message.attachment_previews ?? [];
+  // Each picture is its chip from the first frame: the preview names it, the bytes come later.
+  const pictures = deliveredPictures(previews, fetched);
   const painted = new Set(pictures.map((att) => att.filename));
-  const chips = (message.attachment_previews ?? []).filter(
+  const chips = previews.filter(
     (preview) => typeof preview.filename !== 'string' || !painted.has(preview.filename),
   );
   return (
@@ -6197,12 +6220,9 @@ function StoredImageChip({
   );
 }
 
-/** `Image #1: shot.png` plus the stored size, e.g. `Image #1 · shot.png · 84KB`. */
+/** `Image #1: shot.png` as `Image #1 · shot.png`. No size: it comes with the bytes and would widen the chip. */
 function imageChipLabel(summary: string, attachment?: TranscriptAttachment): string {
-  const base = summary.replace(/^\[|\]$/g, '').replace(/: |, /g, ' · ').trim()
-    || attachment?.filename || 'Image';
-  const size = attachment?.size ?? (attachment?.base64 ? Math.floor((attachment.base64.length * 3) / 4) : undefined);
-  return size ? `${base} · ${attachmentBytes(size)}` : base;
+  return summary.replace(/^\[|\]$/g, '').replace(/: |, /g, ' · ').trim() || attachment?.filename || 'Image';
 }
 
 function UserAttachments({
