@@ -1192,6 +1192,25 @@ fn checkpoint_failure(result: &mut ToolResult, warning: &str) {
     result.model_text = Some(format!("{text}{separator}Warning: {warning}"));
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn settle_notice(
+    result: &mut ToolResult,
+    checkpoint_failed: bool,
+    retire: bool,
+    interrupted: bool,
+) -> Option<(&'static str, &'static str)> {
+    if checkpoint_failed {
+        let warning = if retire {
+            CHECKPOINT_RESTART_WARNING
+        } else {
+            CHECKPOINT_WARNING
+        };
+        checkpoint_failure(result, warning);
+        return None;
+    }
+    (retire && interrupted).then_some(("runtime-interrupt", INTERRUPT_RESTART_WARNING))
+}
+
 #[cfg(all(test, any(target_os = "macos", target_os = "linux", windows)))]
 #[test]
 fn checkpoint_failure_keeps_the_settled_block_result() {
@@ -1209,6 +1228,20 @@ fn checkpoint_failure_keeps_the_settled_block_result() {
     assert!(report.contains("printed before capture"));
     result.model_text = original.model_text.clone();
     assert_eq!(result, original);
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "linux", windows)))]
+#[test]
+fn checkpoint_failures_only_inform_the_model() {
+    for retire in [false, true] {
+        let mut result = ToolResult::default();
+        assert_eq!(settle_notice(&mut result, true, retire, false), None);
+        assert!(result.replay_text().contains("checkpoint did not advance"));
+    }
+    assert_eq!(
+        settle_notice(&mut ToolResult::default(), false, true, true),
+        Some(("runtime-interrupt", INTERRUPT_RESTART_WARNING))
+    );
 }
 
 fn failed(error: String) -> ToolResult {
@@ -1334,18 +1367,11 @@ impl LazyWorker {
             .await;
         let interrupted = peer.peer.interrupted();
         let retire = !reusable_before_capture || !reusable(worker);
-        if let Err(error) = saved {
+        if let Err(error) = &saved {
             glog!(session = self.facts.session.id; "Cannot save the session peer state: {error}");
-            let warning = if retire {
-                CHECKPOINT_RESTART_WARNING
-            } else {
-                CHECKPOINT_WARNING
-            };
-            checkpoint_failure(result, warning);
-            self.warn_runtime("runtime-checkpoint", warning).await;
-        } else if retire && interrupted {
-            self.warn_runtime("runtime-interrupt", INTERRUPT_RESTART_WARNING)
-                .await;
+        }
+        if let Some((id, warning)) = settle_notice(result, saved.is_err(), retire, interrupted) {
+            self.warn_runtime(id, warning).await;
         }
         retire
     }
