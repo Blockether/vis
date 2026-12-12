@@ -121,6 +121,17 @@ def run_suite(stage, pin, name, binary, quick):
         fcntl.flock(lease, fcntl.LOCK_EX)
         print(ROOT, file=lease, flush=True)
         root = Path(temp)
+        # Session creation needs a model even when the test sends no turn.
+        config = root / "config.yml"
+        config.write_text("""providers:
+  - id: script
+    base_url: http://127.0.0.1:9/v1
+    api_style: openai-compatible-chat
+    api_key: loopback-fixture
+    models:
+      - name: script-chat
+        is_tools_supported: true
+""")
         launch = root / "launch"
         launch.write_text(
             'set -eu\n'
@@ -129,6 +140,7 @@ def run_suite(stage, pin, name, binary, quick):
             '    mkdir -p "$store"\n'
             f'    cp {copy_flags} {packages} "$store/"\n'
             'fi\n'
+            f'if [ ! -e "$HOME/.vis/config.yml" ]; then cp {shlex.quote(str(config))} "$HOME/.vis/config.yml"; fi\n'
             f'exec {shlex.quote(str(binary))} "$@"\n'
         )
         home = root / "home"

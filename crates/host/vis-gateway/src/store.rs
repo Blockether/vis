@@ -140,7 +140,7 @@ impl Worker {
                 glog!(session = id; "Cannot remove a deleted session checkpoint: {error}");
             }
             // Logs of a deleted session go at once, not at the next log maintenance.
-            crate::session_logs::remove(&self.home.join("logs"), id);
+            crate::session_logs::remove(&crate::runtime_dir::logs(&self.home), id);
         }
         Ok(deleted)
     }
@@ -947,7 +947,7 @@ impl Store for NativeStore {
             }
             transcript::trace(
                 &*w.db,
-                &w.home.join("logs"),
+                &crate::runtime_dir::logs(&w.home),
                 &id,
                 &turn,
                 before,
@@ -1121,7 +1121,7 @@ impl Store for NativeStore {
         self.call(move |w| w.db.session_seed_read_marks(&reader, &marks))
     }
     fn transcript(&self, id: String, query: TranscriptQuery) -> StoreFuture<'_, TranscriptPage> {
-        self.call(move |w| transcript::load(&*w.db, &w.home.join("logs"), &id, query))
+        self.call(move |w| transcript::load(&*w.db, &crate::runtime_dir::logs(&w.home), &id, query))
     }
     fn activity_page(
         &self,

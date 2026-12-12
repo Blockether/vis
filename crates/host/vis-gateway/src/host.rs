@@ -121,12 +121,13 @@ pub(crate) async fn join(
     let native_http = NativeHttp::from_env()?;
     let http: Rc<dyn HttpPort> = Rc::new(native_http.clone());
     let callbacks = Rc::new(crate::push::NativeCallbacks::new(http.clone()));
+    let push = crate::runtime_dir::prepare_push(&home)?;
     let devices = Rc::new(crate::store::devices::NativeDevices::new(
         store.clone(),
-        home.clone(),
+        push.clone(),
         Some(Rc::new(crate::push::NativePush::with_state(
             native_http,
-            home.clone(),
+            push,
         ))),
     ));
     #[cfg(any(
@@ -201,7 +202,7 @@ pub(crate) async fn join(
         NativeTurns::with_factories(store.clone(), events.clone(), clock, Rc::new(execution));
     let sessions = crate::server::NativeSessionHost {
         turns: Some(turns.clone()),
-        logs: Some(home.join("logs")),
+        logs: Some(crate::runtime_dir::logs(&home)),
         #[cfg(any(
             all(
                 any(target_os = "macos", target_os = "linux"),

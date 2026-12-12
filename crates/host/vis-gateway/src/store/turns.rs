@@ -185,7 +185,7 @@ fn log_routing(home: &Path, run: &Run, iteration: &str, events: Vec<Value>) {
             }
         })
         .collect();
-    if let Err(error) = db::logs::append_routing(&home.join("logs"), &lines) {
+    if let Err(error) = db::logs::append_routing(&crate::runtime_dir::logs(home), &lines) {
         glog!("vis: cannot write the routing log: {error}");
     }
 }

@@ -732,6 +732,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
         discovery::token(&options.token_file)?,
     );
     let port = listeners.0.local_addr()?.port();
+    crate::runtime_dir::log_service_start(port)?;
     let clock = Rc::new(NativeClock(Instant::now()));
     let registry = Registry::new(
         &options.home,
@@ -848,7 +849,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                         });
                         events.recover().await;
                         // Log maintenance: delete old logs by age and total size.
-                        let logs = options.home.join("logs");
+                        let logs = crate::runtime_dir::logs(&options.home);
                         let outputs = options.home.join(crate::log_retention::OUTPUT_DIR);
                         event_tasks.spawn_local(async move {
                             let policy = crate::log_retention::Policy::from_env();

@@ -1150,7 +1150,7 @@ pub(crate) fn worker_log_dir(home: &Path) -> Option<PathBuf> {
         .as_millis() as u64;
     let id = NativeRandom.uuid()?;
     Some(
-        home.join("logs")
+        crate::runtime_dir::logs(home)
             .join(crate::client::utc_date(now))
             .join(format!("runtime-{id}")),
     )

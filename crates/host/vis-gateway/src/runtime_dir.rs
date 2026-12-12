@@ -5,6 +5,55 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// A local SDK service supplies a private runtime directory beside its database.
+/// A managed CLI gateway normally shares the user's logs and devices.
+fn service_home() -> Option<&'static Path> {
+    static SERVICE: std::sync::LazyLock<Option<PathBuf>> = std::sync::LazyLock::new(|| {
+        if env::var("VIS_GATEWAY_MANAGED").as_deref() != Ok("1") {
+            return None;
+        }
+        let db = PathBuf::from(env::var_os("VIS_DB_PATH")?);
+        let runtime = PathBuf::from(env::var_os("VIS_RUNTIME_DIR")?);
+        let cwd = env::current_dir().ok()?;
+        service_directory(&cwd, &db, &runtime).then_some(cwd)
+    });
+    SERVICE.as_deref()
+}
+
+fn service_directory(cwd: &Path, db: &Path, runtime: &Path) -> bool {
+    cwd.is_absolute() && db.parent() == Some(cwd) && runtime == cwd.join("runtime")
+}
+
+pub(crate) fn logs(home: &Path) -> PathBuf {
+    service_home().unwrap_or(home).join("logs")
+}
+
+pub(crate) fn prepare_push(home: &Path) -> io::Result<PathBuf> {
+    let Some(folder) = service_home() else {
+        return Ok(home.to_owned());
+    };
+    let push = folder.join("push");
+    std::fs::create_dir_all(push.join("web-push"))?;
+    Ok(push)
+}
+
+pub(crate) fn log_service_start(port: u16) -> io::Result<()> {
+    let Some(folder) = service_home() else {
+        return Ok(());
+    };
+    let now = crate::server::wall_ms();
+    let dir = folder.join("logs").join(crate::client::utc_date(now));
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join(format!("gateway-{}-{now}.log", std::process::id()));
+    let line = vis_guest::log::format(
+        i64::try_from(now).unwrap_or(i64::MAX),
+        None,
+        format_args!("Managed gateway listening on port {port}"),
+    );
+    io::Write::write_all(&mut std::fs::File::create_new(path)?, line.as_bytes())?;
+    Ok(())
+}
+
 pub(crate) fn prepare() -> io::Result<Option<PathBuf>> {
     let Some(setting) = env::var_os("VIS_RUNTIME_DIR").filter(|p| !p.is_empty()) else {
         return Ok(None);
@@ -78,4 +127,18 @@ fn check(path: &Path) -> io::Result<PathBuf> {
 #[cfg(not(unix))]
 fn check(path: &Path) -> io::Result<PathBuf> {
     Err(refusal(path, "cannot be checked on this platform"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_a_service_with_its_own_database_and_runtime_gets_private_logs_and_push() {
+        let cwd = env::current_dir().unwrap();
+        let db = cwd.join("sessions.sqlite");
+        let runtime = cwd.join("runtime");
+        assert!(service_directory(&cwd, &db, &runtime));
+        assert!(!service_directory(&cwd, &cwd.join("other/db"), &runtime));
+        assert!(!service_directory(&cwd, &db, &cwd.join("other/runtime")));
+    }
 }
