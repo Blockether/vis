@@ -129,7 +129,7 @@ if [ "$workspace$full$native_only" = 000 ] && [ -z "${CI:-}" ] && [ "$VIS_RELEAS
             '') continue ;;
             apps/vis-companion/*) group=companion ;;
             docs/*.md|README.md|AGENTS.md|SECURITY.md|PRIVACY.md) group=docs ;;
-            bin/check|bin/test-check|bin/wt|bin/wt-seed|bin/test-wt-seed|bin/xtask) group=checks ;;
+            .gitignore|bin/check|bin/test-check|bin/wt|bin/wt-seed|bin/test-wt-seed|bin/xtask) group=checks ;;
             *) scope=workspace; break ;;
         esac
         case "$scope:$group" in

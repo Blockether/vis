@@ -5,6 +5,7 @@ repo=$(mktemp -d)
 trap 'rm -rf "$repo"' EXIT
 mkdir -p "$repo/bin" "$repo/apps/vis-companion"
 cp bin/check bin/xtask "$repo/bin/"
+cp .gitignore "$repo/"
 cd "$repo"
 unset CI VIS_RELEASE_STD GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 export VIS_CHECK_MAIN=1 VIS_CHECK_MIN_FREE_GB=0
@@ -21,7 +22,6 @@ if [ "$1" = ci ]; then mkdir -p node_modules; fi
 echo npm "$@"
 EOF
 chmod +x bin/cargo bin/npm
-echo node_modules/ >.gitignore
 touch apps/vis-companion/package.json apps/vis-companion/package-lock.json apps/vis-companion/.npmrc
 touch core.rs apps/vis-companion/a.ts
 git add .
@@ -44,6 +44,12 @@ frontend() {
     echo "$out" | grep -q '^npm run typecheck'
 }
 workspace
+# Local build output must not turn a frontend check into a workspace build.
+for dir in target-s2 .worktree-docs-174 .wt .npm-cache; do
+    mkdir "$dir"
+    touch "$dir/output"
+done
+touch proof.log
 echo change >apps/vis-companion/a.ts
 frontend
 echo "$out" | grep -q '^npm ci'
