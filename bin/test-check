@@ -1,0 +1,83 @@
+#!/bin/sh
+# Exercise the real dispatcher without compiling the workspace.
+set -eu
+repo=$(mktemp -d)
+trap 'rm -rf "$repo"' EXIT
+mkdir -p "$repo/bin" "$repo/apps/vis-companion"
+cp bin/check bin/xtask "$repo/bin/"
+cd "$repo"
+unset CI VIS_RELEASE_STD GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+export VIS_CHECK_MAIN=1 VIS_CHECK_MIN_FREE_GB=0
+git init -q
+export PATH="$repo/bin:$PATH"
+cat >bin/cargo <<'EOF'
+#!/bin/sh
+echo cargo "$@"
+exit 42
+EOF
+cat >bin/npm <<'EOF'
+#!/bin/sh
+if [ "$1" = ci ]; then mkdir -p node_modules; fi
+echo npm "$@"
+EOF
+chmod +x bin/cargo bin/npm
+echo node_modules/ >.gitignore
+touch apps/vis-companion/package.json apps/vis-companion/package-lock.json apps/vis-companion/.npmrc
+touch core.rs apps/vis-companion/a.ts
+git add .
+commit() {
+    git -c user.name=test -c user.email=test@example.org commit -qm test
+}
+commit
+git update-ref refs/remotes/origin/main HEAD
+workspace() {
+    code=0
+    bin/check "$@" >.git/log.tmp || code=$?
+    if [ "$code" != 42 ] || ! grep -q '^cargo fmt' .git/log.tmp; then
+        cat .git/log.tmp
+        exit 1
+    fi
+    rm .git/log.tmp
+}
+frontend() {
+    out=$(bin/check) || { echo "$out"; exit 1; }
+    echo "$out" | grep -q '^npm run typecheck'
+}
+workspace
+echo change >apps/vis-companion/a.ts
+frontend
+echo "$out" | grep -q '^npm ci'
+workspace --workspace
+workspace --strict
+(export CI=1; workspace)
+git add .
+frontend
+if echo "$out" | grep -q '^npm ci'; then exit 1; fi
+echo changed >apps/vis-companion/package-lock.json
+frontend
+echo "$out" | grep -q '^npm ci'
+git add .
+commit
+frontend
+touch other.rs
+workspace
+rm other.rs
+git mv core.rs apps/vis-companion/b.ts
+workspace
+
+# A second run uses the binary; dirty path dependencies invalidate it.
+unset CARGO_BUILD_TARGET CARGO_TARGET_DIR
+export VIS_XTASK_CACHE="$repo/.git/tools"
+mkdir -p crates/core/vis-codec target/debug
+echo first >crates/core/vis-codec/lib.rs
+cat >bin/cargo <<'EOF'
+#!/bin/sh
+echo build >>.git/builds
+cp bin/npm target/debug/xtask
+EOF
+bin/xtask check >/dev/null
+bin/xtask check >/dev/null
+[ "$(cat .git/builds)" = build ]
+echo second >crates/core/vis-codec/lib.rs
+bin/xtask check >/dev/null
+[ "$(wc -l <.git/builds)" -eq 2 ]

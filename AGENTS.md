@@ -55,14 +55,16 @@ The Mac is shared by many sessions; each Rust build dir costs 5-15 GB.
 
 ## Checks
 - Rust edit -> `cargo test --locked -j2 -p <crate>`; terminal client -> `-p vis-tui`.
-- Companion edit -> `npm ci && npm run typecheck` in `apps/vis-companion`.
-- Edit in `contract/schema/`, `contract/engine/` or another `xtask gen` input -> `cargo run -q --locked -j2
-  -p xtask -- gen`; commit its outputs in the same commit. After a merge or rebase -> run `gen` again:
-  generated files keep our side without a conflict (`.gitattributes`).
+- Companion-only edit -> `bin/check` installs and typechecks the app. For mixed edits also run
+  `npm ci && npm run typecheck` in `apps/vis-companion`.
+- Edit in `contract/schema/`, `contract/engine/` or another `xtask gen` input -> `bin/xtask gen`; commit
+  its outputs in the same commit. After a merge or rebase -> run `gen` again: generated files keep
+  our side without a conflict (`.gitattributes`).
 - Before the push -> `bin/wt run <name> -- bin/check --detach`, then `bin/wt run <name> -- bin/check --wait`
-  until it exits. The run outlives your shell, so a timeout or restart does not lose the build. It runs
-  the fast checks (format, layout, `gen --check`, names, reasons) before it compiles.
-- Lint count went down -> `cargo run -q --locked -j2 -p xtask -- lint-ratchet --lower` in the same commit.
+  until it exits. The run outlives your shell, so a timeout or restart does not lose the build.
+  Local checks use changes since the fork from `origin/main`. `--workspace` forces the Rust checks.
+  `bin/xtask` shares the built tool across worktrees; each runs it in its own checkout.
+- Lint count went down -> `bin/xtask lint-ratchet --lower` in the same commit.
 - `bin/check` ends with `NOT RUN: ...` -> name those checks; never report "all checks pass".
 - Check or hook fails -> fix the cause; never `--no-verify`. Fails in code you did not touch -> name the
   file and the check in the answer and tell its owner in Council.

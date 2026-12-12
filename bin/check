@@ -6,6 +6,7 @@ cd "$(dirname "$0")/.."
 [ "$(git config --get core.hooksPath || true)" = .githooks ] || git config core.hooksPath .githooks
 # Generated files (.gitattributes) keep our side in a merge or rebase; `xtask gen` rewrites them.
 [ "$(git config --get merge.vis-gen.driver || true)" = true ] || git config merge.vis-gen.driver true
+workspace=0
 full=0
 native_only=0
 strict=0
@@ -14,12 +15,13 @@ wait_secs=1500
 for arg in "$@"; do
     case "$arg" in
         --native-only) native_only=1 ;;
+        --workspace) workspace=1 ;;
         --full) full=1 ;;
         --strict) strict=1; full=1 ;;
         --detach) mode="detach" ;;
         --wait) mode="wait" ;;
         --wait=*) mode="wait"; wait_secs=${arg#--wait=} ;;
-        *) echo "Usage: bin/check [--full] [--native-only] [--strict] [--detach | --wait[=SECS]]" >&2; exit 2 ;;
+        *) echo "Usage: bin/check [--workspace] [--full] [--native-only] [--strict] [--detach | --wait[=SECS]]" >&2; exit 2 ;;
     esac
 done
 # Builds go to a bin/wt worktree: the main checkout follows origin/main for every session.
@@ -51,6 +53,7 @@ case "$mode" in
         fi
         rm -f "$run.rc" "$run.log"
         args=
+        [ "$workspace" = 0 ] || args="$args --workspace"
         [ "$full" = 0 ] || args="$args --full"
         [ "$native_only" = 0 ] || args="$args --native-only"
         [ "$strict" = 0 ] || args="$args --strict"
@@ -69,8 +72,8 @@ case "$mode" in
                 echo "no bin/check run here; start one with bin/check --detach" >&2
                 exit 2
             fi
-            sleep 5
-            waited=$((waited + 5))
+            sleep 1
+            waited=$((waited + 1))
         done
         tail -n 15 "$run.log" 2>/dev/null || true
         if [ ! -f "$run.rc" ]; then
@@ -88,7 +91,7 @@ skip() {
 }
 finish() {
     # Drop build files this run did not use: old versions of our crates pile up in each build dir.
-    if [ -f sweep.timestamp ]; then
+    if [ "$scope" = workspace ] && [ -f sweep.timestamp ]; then
         cargo sweep --file >/dev/null 2>&1 || true
         rm -f sweep.timestamp
     fi
@@ -108,8 +111,70 @@ git ls-files -z | xargs -0 wc -c | awk '$2 != "total" && $1 > 1048576 { print "t
 git ls-files -s | awk '$1 == "100755" { print $4 }' | while read -r f; do
     [ "$(head -c 2 "$f")" = "#!" ] || { echo "tracked executable is not a script: $f"; exit 1; }
 done
+# Include local commits, the index, working edits and new files. A rename out of
+# Rust must report the old path too. Unknown paths or no base keep the workspace.
+scope=workspace
+if [ "$workspace$full$native_only" = 000 ] && [ -z "${CI:-}" ] && [ "$VIS_RELEASE_STD" = stable ] &&
+    base=$(git merge-base HEAD origin/main 2>/dev/null); then
+    staged=$(git diff --cached --name-only --no-renames "$base" --)
+    tracked=$(git diff --name-only --no-renames --)
+    new=$(git ls-files --others --exclude-standard)
+    scope=empty
+    while IFS= read -r path; do
+        case "$path" in
+            '') continue ;;
+            apps/vis-companion/*) group=companion ;;
+            docs/*.md|README.md|AGENTS.md|SECURITY.md|PRIVACY.md) group=docs ;;
+            bin/check|bin/test-check|bin/wt|bin/xtask) group=checks ;;
+            *) scope=workspace; break ;;
+        esac
+        case "$scope:$group" in
+            empty:*|docs:*) scope=$group ;;
+            *:docs|companion:companion|checks:checks) ;;
+            *) scope=workspace; break ;;
+        esac
+    done <<EOF
+$staged
+$tracked
+$new
+EOF
+    [ "$scope" != empty ] || scope=workspace
+fi
+echo "bin/check: $scope"
+case "$scope" in
+    companion)
+        (
+            cd apps/vis-companion
+            stamp=node_modules/.vis-ci
+            inputs=$(shasum -a 256 package.json package-lock.json .npmrc)
+            key="$inputs $(node -v) $(npm -v)"
+            if [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$key" ]; then
+                npm ci --prefer-offline --no-audit
+                printf '%s\n' "$key" >"$stamp"
+            fi
+            npm run typecheck
+        )
+        ;;
+    checks)
+        bin/test-check
+        if command -v shellcheck >/dev/null 2>&1; then
+            shellcheck bin/check bin/test-check bin/wt bin/xtask
+        else
+            skip shellcheck "install shellcheck"
+        fi
+        bin/xtask check
+        ;;
+    docs) bin/xtask check ;;
+esac
+if [ "$scope" != workspace ]; then
+    skip workspace "bin/check --workspace"
+    skip release "bin/check --full"
+    skip windows "bin/check --full"
+    finish
+fi
 cargo fmt --all -- --check
-cargo run --locked -q -j"$JOBS" -p xtask -- check
+bin/test-check
+bin/xtask check
 # Structural rules: sgconfig.yml and tools/ast-grep. CI installs ast-grep; see docs/LINT.md.
 if command -v ast-grep >/dev/null 2>&1; then
     ast-grep test --skip-snapshot-tests
@@ -133,7 +198,7 @@ if command -v cargo-sweep >/dev/null 2>&1; then
     cargo sweep --stamp >/dev/null
 fi
 cargo clippy -j"$JOBS" --workspace --all-targets -- -D warnings
-VIS_BUILD_JOBS="$JOBS" cargo run -q -j"$JOBS" -p xtask -- lint-ratchet
+VIS_BUILD_JOBS="$JOBS" bin/xtask lint-ratchet
 cargo test -j"$JOBS" --workspace
 # Check the production dependency closure, including dynamically loaded backends.
 full_graph=$(cargo tree -e normal,features -p vis-gateway --no-default-features)
@@ -180,7 +245,7 @@ if command -v rustup >/dev/null 2>&1; then
                 cargo check --locked -j"$JOBS" --target "$target" --workspace --all-targets --all-features
                 cargo clippy --locked -j"$JOBS" --target "$target" --workspace --all-targets --all-features -- -D warnings
                 if [ "$target" = x86_64-pc-windows-gnullvm ]; then
-                    VIS_BUILD_JOBS="$JOBS" cargo run -q -j"$JOBS" -p xtask -- lint-ratchet --target "$target"
+                    VIS_BUILD_JOBS="$JOBS" bin/xtask lint-ratchet --target "$target"
                 fi
             else
                 skip "$target" "${target%%-*}-w64-mingw32-clang is not on PATH"

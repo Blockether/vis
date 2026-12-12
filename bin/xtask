@@ -1,0 +1,26 @@
+#!/bin/bash
+# Share only the finished tool. Cargo builds and xtask outputs stay in this worktree.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+jobs=${VIS_BUILD_JOBS:-2}
+if [[ -z ${VIS_XTASK_CACHE:-} || -n ${CARGO_BUILD_TARGET:-} ]]; then
+    exec cargo run --locked -q -j"$jobs" -p xtask -- "$@"
+fi
+# Include dirty and new sources, not just the index. Keep the path dependencies here.
+key=$({
+    rustc -vV
+    printf '%s\n' "${RUSTFLAGS:-}" "${CARGO_ENCODED_RUSTFLAGS:-}" "${CARGO_BUILD_RUSTFLAGS:-}"
+    git ls-files -z --cached --others --exclude-standard -- Cargo.lock Cargo.toml .cargo \
+        crates/xtask crates/core/vis-codec crates/core/vis-contract | xargs -0 shasum -a 256
+} | git hash-object --stdin) || exec cargo run --locked -q -j"$jobs" -p xtask -- "$@"
+tool=$VIS_XTASK_CACHE/$key
+if [[ ! -x $tool ]]; then
+    cargo build --locked -q -j"$jobs" -p xtask
+    mkdir -p "$VIS_XTASK_CACHE"
+    tmp=$(mktemp "$VIS_XTASK_CACHE/.build.XXXXXXXX")
+    trap 'rm -f "$tmp"' EXIT
+    cp "${CARGO_TARGET_DIR:-target}/debug/xtask" "$tmp"
+    chmod +x "$tmp"
+    mv -f "$tmp" "$tool"
+fi
+exec "$tool" "$@"

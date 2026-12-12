@@ -31,6 +31,7 @@ name_arg() {
 }
 build_env() {
     echo "export CARGO_TARGET_DIR='$build' CARGO_INCREMENTAL=0"
+    echo "export VIS_XTASK_CACHE='$main/target/xtask-cache'"
     # One sccache server for all sessions. It starts with a short TMPDIR: a session TMPDIR can
     # exceed the Unix socket path limit. A session that cannot reach it compiles without it.
     if command -v sccache >/dev/null 2>&1; then
