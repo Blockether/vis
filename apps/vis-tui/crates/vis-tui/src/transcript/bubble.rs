@@ -712,15 +712,13 @@ pub(super) fn runs(steps: &[Value]) -> Vec<Vec<(usize, &Value)>> {
     runs
 }
 
-/// Whether a run shows a digest row: a gateway run with reasoning, code or errors.
+/// Whether a run shows a digest row: a gateway run of steps with code or errors.
 fn digested(run: &[(usize, &Value)]) -> bool {
     run.iter()
         .all(|(_, s)| s["run"]["kind"].as_str() == Some("steps"))
-        && run.iter().any(|(_, s)| {
-            !list(s, "forms").is_empty()
-                || !list(s, "errors").is_empty()
-                || nonblank(text(s, "thinking")).is_some()
-        })
+        && run
+            .iter()
+            .any(|(_, s)| !list(s, "forms").is_empty() || !list(s, "errors").is_empty())
 }
 
 /// Whether a step paints something above its digest: prose or delivered user input.
@@ -949,7 +947,17 @@ fn iteration(
         .filter_map(|(_, s)| nonblank(text(s, "thinking")))
         .collect::<Vec<_>>()
         .join("\n\n");
-    if forms.is_empty() && errors.is_empty() && thinking.is_empty() {
+    if forms.is_empty() && errors.is_empty() {
+        // Thinking without code is its own THINKING band, with no digest row above it that
+        // would repeat the label. Mirrors the Companion (`TraceSegment`).
+        if !thinking.is_empty() {
+            rows.extend(super::thinking::rows(
+                &thinking,
+                cols,
+                folds,
+                &format!("{}:{}:thinking", bubble.id, head + 1),
+            ));
+        }
         for &(index, step) in run {
             artifact::recorded_rows(rows, step, cols);
             artifact::files(rows, bubble, step, index, cols, folds);
@@ -988,7 +996,11 @@ fn iteration(
     let mut parts = activity::cost(&receipts);
     parts.extend(activity::summary(states));
     let caption = if parts.is_empty() {
-        "RAW EXECUTION".into()
+        if forms.is_empty() {
+            "THINKING".into()
+        } else {
+            "RAW EXECUTION".into()
+        }
     } else {
         parts.join(" · ")
     };

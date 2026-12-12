@@ -2991,7 +2991,7 @@ function runHead(entry: TraceEntry): string {
 }
 
 function digested(entry: TraceEntry): boolean {
-  return entry.iteration.run?.kind === 'steps' && (entry.forms.length > 0 || !!entry.thinking);
+  return entry.iteration.run?.kind === 'steps' && entry.forms.length > 0;
 }
 
 // A page of the transcript can hold a run without its head step. Two digests with
@@ -3162,7 +3162,7 @@ function StepDigest({
         : [],
     ),
   ];
-  if (!parts.length) parts.push({ text: 'RAW EXECUTION', tone: '' });
+  if (!parts.length) parts.push({ text: forms.length ? 'RAW EXECUTION' : 'THINKING', tone: forms.length ? '' : THINKING_LABEL });
   // Total measured time of the steps, not wall time across concurrent calls.
   const measured = forms.reduce(
     (total, form) => total + (formatDuration(form.duration_ms) == null ? 0 : form.duration_ms!),
@@ -3499,8 +3499,10 @@ const TraceSegment = memo(function TraceSegment({
         .join('\n\n'),
     [segment],
   );
-  // Reasoning may arrive before the first tool call. Keep the same disclosure throughout.
-  const digest = summarize && (chunks.length > 0 || !!thinking);
+  // Summarized, the steps under a note fold into one digest row. Opening it shows their
+  // thinking, code and Activity. Thinking without code is its own THINKING band, with no
+  // row above it that would repeat the label. Mirrors the TUI (`render/render-step-digests`).
+  const digest = summarize && chunks.length > 0;
   const expanded = !digest || open;
   // A closed digest shows no steps, the running step too: its row counts that step as
   // running. A step painted below the row flashed its code until it folded in.
@@ -3562,6 +3564,7 @@ const TraceSegment = memo(function TraceSegment({
       {segment.head.iteration.partial && (
         <p className="text-ui text-vis-muted">Step data is incomplete.</p>
       )}
+      {!digest && thinking && <ThinkingBand railed>{thinking}</ThinkingBand>}
       {segment.head.presentation.map((block) => (
         <div key={block.id} data-search-parts={block.id} className="py-2.5 text-ui text-vis-message first:pt-0 last:pb-0 mouse:text-title">
           <ContentBlockView block={block} />
@@ -3585,7 +3588,7 @@ const TraceSegment = memo(function TraceSegment({
           )}
         </StepDigest>
       )}
-      {expanded && thinking && <ThinkingBand railed>{thinking}</ThinkingBand>}
+      {digest && open && thinking && <ThinkingBand railed>{thinking}</ThinkingBand>}
       {/* Chunk-to-chunk breathing room: each chunk is one call (its program
           glued to its own results), so the ONLY whitespace in the stack
           falls BETWEEN calls. */}
@@ -4183,19 +4186,6 @@ export function ErrorBlockCard({ block }: { block: ContentBlock }) {
     </section>
   );
 }
-function ReasoningBlock({ id, text }: { id: string; text: string }) {
-  const summarize = useStepsSummarized();
-  const [open, setOpen] = useChunkDisclosure(`reasoning:${id}`);
-  return (
-    <>
-      {summarize && (
-        <StepDigest chunks={[]} live={false} isOpen={open} onToggle={() => setOpen((value) => !value)} />
-      )}
-      {(!summarize || open) && <ThinkingBand searchPart={id}>{text}</ThinkingBand>}
-    </>
-  );
-}
-
 export const ContentBlockView = memo(function ContentBlockView({
   block,
   onOpenAttachment,
@@ -4226,7 +4216,7 @@ export const ContentBlockView = memo(function ContentBlockView({
         </Markdown>
       );
     case 'reasoning':
-      return block.text ? <ReasoningBlock id={block.id} text={block.text} /> : null;
+      return block.text ? <ThinkingBand searchPart={block.id}>{block.text}</ThinkingBand> : null;
     case 'tool': {
       const output = block.output == null ? '' : jsonText(block.output);
       const status = typeof block.status === 'string' ? block.status.trim() : '';
