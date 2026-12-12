@@ -2,6 +2,15 @@
 
 What each TestFlight build changed. Edit before uploading; the release script never rewrites an existing entry.
 
+## 1.5.0 (12359) — 2026-12-12
+<!-- commit: a15b0a68632e14fd6fb120e077ea76f18f194c24 -->
+
+- Find text in your messages and replies and jump to a match.
+- Images appear where you paste them in the message.
+- Expand Raw execution to see reasoning and tool calls.
+- Live groups stay under the project heading as you scroll.
+- Reload one chat without interrupting other chats.
+
 ## 1.1.0 (11848) — 2026-12-08
 <!-- commit: 239bb1d18511b625ec1f799d6b249d9a00ccc7f5 -->
 
