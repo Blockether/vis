@@ -28,6 +28,14 @@ manifest. Keep the checked-in manifest with the package; never execute a worker
 at install time to read its metadata. The greet manifest uses a placeholder
 implementation entry; it is not an installable native package.
 
+`vis-lang` is what every language worker shares. `run` starts a project
+toolchain in the session jail and reads its whole output from files in the
+worker scratch, so a long test log is never clipped. `project_root` and
+`source_files` find the project and its sources, and `line_changes` counts a
+formatter's edit as `git diff --minimal --numstat` does. The types in
+`vis_lang::results` give lint, format, test, coverage, build and REPL answers
+the same keys in every language.
+
 `vis-extension-test` runs a worker on in-memory pipes, scripts service replies,
 and replays frames. Its `handshake` example measures spawn through Hello on
 real stdio pipes, then checks Bind, Call and Stop. It does not launch a jail.

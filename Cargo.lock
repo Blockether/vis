@@ -4948,6 +4948,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "vis-lang"
+version = "1.4.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "tokio",
+ "vis-extension",
+ "vis-extension-test",
+]
+
+[[package]]
 name = "vis-mcp"
 version = "1.4.0"
 dependencies = [

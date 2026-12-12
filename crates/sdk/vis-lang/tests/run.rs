@@ -1,0 +1,144 @@
+//! `run` against a fake host: the worker asks for its scratch, starts a jailed
+//! shell with the argv as words, and reads the complete output from files.
+
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use vis_extension::{CallContext, Extension, ExtensionArgs, Result, tool};
+use vis_extension_test::with_worker;
+use vis_lang::{RunError, run};
+
+const TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(serde::Deserialize, ExtensionArgs)]
+#[expect(
+    clippy::empty_structs_with_brackets,
+    reason = "The wire carries an empty argument object, not null."
+)]
+struct Empty {}
+
+#[tool]
+async fn lint(cx: &CallContext, _: Empty) -> Result<Value> {
+    match run(cx, ["ruff", "check", "a b.py"]).cwd("/work").await {
+        Ok(done) => Ok(
+            json!({"exit": done.exit_code, "out": done.out, "err": done.err,
+                              "command": done.command}),
+        ),
+        Err(RunError::Missing(program)) => Ok(json!({"missing": program})),
+        Err(other) => Ok(json!({"error": other.to_string()})),
+    }
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const ABC: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = u32::from(b[0]) << 16 | u32::from(b[1]) << 8 | u32::from(b[2]);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(char::from(ABC[(n >> (18 - 6 * i) & 63) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// Answer one toolchain run: write `out` and `err` where the worker asked, exit with `code`.
+async fn answer_run(
+    host: &mut vis_extension_test::Host,
+    scratch: &str,
+    out: &str,
+    err: &str,
+    code: i32,
+) {
+    let temp = host.receive_control().await.expect("temp-dir");
+    assert_eq!(temp["service"], "temp-dir");
+    host.answer(&temp, json!(scratch))
+        .await
+        .expect("temp reply");
+    let caller = host.receive_control().await.expect("caller");
+    assert_eq!(caller["service"], "caller");
+    host.answer(
+        &caller,
+        json!({"session_id":"s-1","turn":1,"is_child":false}),
+    )
+    .await
+    .expect("caller reply");
+    let start = host.receive_control().await.expect("start");
+    let payload = &start["payload"];
+    assert_eq!(payload["route"], "/v1/sessions/s-1/shell");
+    let body = &payload["body_json"];
+    assert_eq!(body["args"], json!(["ruff", "check", "a b.py"]));
+    assert_eq!(body["cwd"], "/work");
+    assert_eq!(body["timeout"], json!(300.0));
+    if cfg!(windows) {
+        assert!(body["command"].as_str().unwrap().contains("vis-run"));
+    } else {
+        assert_eq!(
+            body["command"],
+            r#"exec >"$VIS_LANG_OUT" 2>"$VIS_LANG_ERR";"#
+        );
+    }
+    for (key, text) in [("VIS_LANG_OUT", out), ("VIS_LANG_ERR", err)] {
+        let path = body["env"][key].as_str().expect(key);
+        assert!(path.starts_with(scratch), "{path}");
+        std::fs::write(path, text).unwrap();
+    }
+    let started = json!({"id":"sh-1","token":"t","snapshot":{"status":"exited","exit":code}});
+    host.answer(
+        &start,
+        json!({"status":200,"headers":{},
+        "content": base64(started.to_string().as_bytes())}),
+    )
+    .await
+    .expect("start reply");
+}
+
+async fn lint_once(out: &'static str, err: &'static str, code: i32) -> Value {
+    let scratch = std::env::temp_dir().join(format!("vis-lang-run-{}-{code}", std::process::id()));
+    std::fs::create_dir_all(&scratch).unwrap();
+    let dir = scratch.to_string_lossy().into_owned();
+    let mut result = Value::Null;
+    with_worker(Extension::new().tool(lint), TIMEOUT, async |mut host| {
+        host.hello().await.expect("hello");
+        host.bind(json!({"tools":[{"id":"lint"}]}))
+            .await
+            .expect("bind");
+        let call = host.call("one", "lint", json!({})).await.expect("call");
+        answer_run(&mut host, &dir, out, err, code).await;
+        result = host.success(call).await.expect("result");
+        host.stop().await.expect("stop");
+    })
+    .await
+    .expect("worker exit");
+    let left: Vec<_> = std::fs::read_dir(scratch.join("vis-lang"))
+        .unwrap()
+        .collect();
+    assert!(left.is_empty(), "the run directory is removed");
+    std::fs::remove_dir_all(&scratch).unwrap();
+    result
+}
+
+#[tokio::test]
+async fn a_run_reads_all_output_from_its_files() {
+    let long = "x".repeat(200_000);
+    let out: &'static str = Box::leak(format!("{long}\nend\n").into_boxed_str());
+    let result = lint_once(out, "warn\n", 1).await;
+    assert_eq!(result["exit"], 1);
+    assert_eq!(result["out"].as_str().unwrap().len(), out.len());
+    assert_eq!(result["err"], "warn\n");
+    assert_eq!(result["command"], json!(["ruff", "check", "a b.py"]));
+}
+
+#[tokio::test]
+async fn a_missing_program_is_named() {
+    let result = lint_once("", "bash: ruff: command not found\n", 127).await;
+    assert_eq!(result, json!({"missing":"ruff"}));
+}

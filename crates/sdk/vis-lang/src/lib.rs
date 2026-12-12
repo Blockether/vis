@@ -1,0 +1,17 @@
+//! What every Vis language extension shares: result shapes, toolchain runs,
+//! project discovery and line counts.
+//!
+//! A language worker calls its toolchain with [`run`], finds files with
+//! [`project_root`] and [`source_files`], and answers with the types in
+//! [`results`]. All workers return the same keys, so a model reads a lint or a
+//! test run the same way in every language.
+
+mod changes;
+mod project;
+pub mod results;
+mod run;
+
+pub use changes::line_changes;
+pub use project::{IGNORED_DIRECTORIES, OneOrMany, project_root, source_files};
+pub use results::*;
+pub use run::{DEFAULT_TIMEOUT, Run, RunError, ToolRun, run};

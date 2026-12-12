@@ -1,0 +1,25 @@
+[package]
+name = "vis-lang"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+manifest = ["dep:schemars", "vis-extension/manifest"]
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+vis-extension = { path = "../vis-extension", default-features = false }
+schemars = { version = "1", optional = true }
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["rt", "macros", "time"] }
+vis-extension = { path = "../vis-extension" }
+vis-extension-test = { path = "../vis-extension-test" }
+
+[lints]
+workspace = true

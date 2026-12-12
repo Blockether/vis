@@ -1,0 +1,249 @@
+//! Run a project toolchain in the session jail and read all of its output.
+
+use std::{
+    fmt,
+    future::IntoFuture,
+    io,
+    path::{Path, PathBuf},
+    pin::Pin,
+    time::{Duration, Instant},
+};
+use vis_extension::{CallContext, Error};
+
+/// How long a toolchain run may take unless the caller sets [`Run::timeout`].
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(300);
+
+#[cfg(not(windows))]
+/// Bash: send both streams to files, then run the words that follow as one command.
+const BASH: &str = r#"exec >"$VIS_LANG_OUT" 2>"$VIS_LANG_ERR";"#;
+
+#[cfg(windows)]
+/// PowerShell: the same, and exit 127 like Bash when the program is missing.
+const POWERSHELL: &str = "function vis-run { $p, $r = $args; \
+if (-not (Get-Command -Name $p -CommandType Application -ErrorAction Ignore)) { \
+\"${p}: command not found\" > $env:VIS_LANG_ERR; exit 127 }; \
+& $p @r > $env:VIS_LANG_OUT 2> $env:VIS_LANG_ERR; exit $LASTEXITCODE }; vis-run";
+
+/// A finished toolchain run. The output is complete, not clipped.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ToolRun {
+    pub command: Vec<String>,
+    pub exit_code: i32,
+    pub out: String,
+    pub err: String,
+    pub duration_ms: u64,
+}
+
+impl ToolRun {
+    #[must_use]
+    pub fn is_ok(&self) -> bool {
+        self.exit_code == 0
+    }
+}
+
+/// Why a toolchain run gave no result.
+#[derive(Debug)]
+pub enum RunError {
+    /// The program is not installed or not on `PATH`.
+    Missing(String),
+    /// The run passed its time limit and was stopped.
+    Timeout { program: String, limit: Duration },
+    /// The host refused or lost the run.
+    Host(Error),
+}
+
+impl fmt::Display for RunError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Missing(program) => write!(f, "{program} is not installed or not on PATH."),
+            Self::Timeout { program, limit } => {
+                write!(
+                    f,
+                    "{program} ran longer than {} s and was stopped.",
+                    limit.as_secs()
+                )
+            }
+            Self::Host(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for RunError {}
+
+impl From<Error> for RunError {
+    fn from(error: Error) -> Self {
+        Self::Host(error)
+    }
+}
+
+impl From<io::Error> for RunError {
+    fn from(error: io::Error) -> Self {
+        Self::Host(Error::Transport(error))
+    }
+}
+
+impl From<RunError> for Error {
+    fn from(error: RunError) -> Self {
+        match error {
+            RunError::Host(error) => error,
+            RunError::Missing(_) => Self::fault("tool-missing", error.to_string(), None),
+            RunError::Timeout { .. } => Self::fault("tool-timeout", error.to_string(), None),
+        }
+    }
+}
+
+/// Run `argv` in the session jail: `run(cx, ["ruff", "check", "."]).cwd(root).await`.
+pub fn run<I, S>(cx: &CallContext, argv: I) -> Run<'_>
+where
+    I: IntoIterator<Item = S>,
+    S: Into<String>,
+{
+    Run {
+        cx,
+        argv: argv.into_iter().map(Into::into).collect(),
+        cwd: None,
+        env: Vec::new(),
+        env_remove: Vec::new(),
+        stdin: None,
+        timeout: DEFAULT_TIMEOUT,
+    }
+}
+
+/// A toolchain run to start. Await it for the [`ToolRun`].
+#[must_use = "a run starts only when awaited"]
+#[derive(Debug)]
+pub struct Run<'a> {
+    cx: &'a CallContext,
+    argv: Vec<String>,
+    cwd: Option<String>,
+    env: Vec<(String, String)>,
+    env_remove: Vec<String>,
+    stdin: Option<String>,
+    timeout: Duration,
+}
+
+impl Run<'_> {
+    pub fn cwd(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.cwd = Some(dir.into().to_string_lossy().into_owned());
+        self
+    }
+
+    pub fn env(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        self.env.push((name.into(), value.into()));
+        self
+    }
+
+    pub fn env_remove(mut self, name: impl Into<String>) -> Self {
+        self.env_remove.push(name.into());
+        self
+    }
+
+    pub fn stdin(mut self, text: impl Into<String>) -> Self {
+        self.stdin = Some(text.into());
+        self
+    }
+
+    pub fn timeout(mut self, limit: Duration) -> Self {
+        self.timeout = limit;
+        self
+    }
+
+    async fn start(self) -> Result<ToolRun, RunError> {
+        let program = self
+            .argv
+            .first()
+            .cloned()
+            .ok_or_else(|| RunError::Missing(String::new()))?;
+        let work = Work::new(&self.cx.temp_dir().await?)?;
+        let (out, err) = (work.0.join("out"), work.0.join("err"));
+        #[cfg(windows)]
+        let shell = self.cx.powershell(POWERSHELL);
+        #[cfg(not(windows))]
+        let shell = self.cx.bash(BASH);
+        let mut shell = shell
+            .args(self.argv.iter().cloned())
+            .env("VIS_LANG_OUT", out.to_string_lossy())
+            .env("VIS_LANG_ERR", err.to_string_lossy())
+            .timeout(self.timeout)
+            .wait(None);
+        if let Some(dir) = self.cwd {
+            shell = shell.cwd(dir);
+        }
+        for (name, value) in self.env {
+            shell = shell.env(name, value);
+        }
+        for name in self.env_remove {
+            shell = shell.env_remove(name);
+        }
+        if let Some(text) = self.stdin {
+            shell = shell.stdin(text);
+        }
+        let started = Instant::now();
+        let task = shell.await?;
+        let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if task.timed_out() {
+            return Err(RunError::Timeout {
+                program,
+                limit: self.timeout,
+            });
+        }
+        let read = |path: &PathBuf| {
+            std::fs::read(path)
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                .unwrap_or_default()
+        };
+        let (out, err) = (read(&out), read(&err));
+        let exit_code = task.returncode().unwrap_or(-1);
+        if exit_code == 127 && err.contains("not found") {
+            return Err(RunError::Missing(program));
+        }
+        Ok(ToolRun {
+            command: self.argv,
+            exit_code,
+            out,
+            err,
+            duration_ms,
+        })
+    }
+}
+
+impl<'a> IntoFuture for Run<'a> {
+    type Output = Result<ToolRun, RunError>;
+    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + 'a>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(self.start())
+    }
+}
+
+/// A private directory for one run's output, removed when the run ends.
+struct Work(PathBuf);
+
+impl Work {
+    fn new(scratch: &Path) -> io::Result<Self> {
+        let base = scratch.join("vis-lang");
+        std::fs::create_dir_all(&base)?;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        for attempt in 0..16_u32 {
+            let path = base.join(format!("run-{}-{nanos}-{attempt}", std::process::id()));
+            match std::fs::create_dir(&path) {
+                Ok(()) => return Ok(Self(path)),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "no free run directory",
+        ))
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        // A run directory left behind is scratch the host clears with the worker.
+        std::fs::remove_dir_all(&self.0).ok();
+    }
+}
