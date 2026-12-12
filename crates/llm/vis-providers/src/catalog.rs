@@ -599,6 +599,10 @@ fn seed(p: Preset, m: &mut Model) {
         if m.name == "gpt-6-luna" {
             m.effort_options.insert(0, "none".into());
         }
+        // Persistent reasoning is a beta of GPT-6.3 Astra only.
+        if m.name == "gpt-6.3-astra" {
+            m.effort_options.push("persistent".into());
+        }
         m.pricing = Some(
             json!({"input":rates[0],"output":rates[1],"cache_read":rates[2],"cache_write":rates[3],"tiers":[{"above_tokens":272_000,"input":wide[0],"output":wide[1],"cache_read":wide[2],"cache_write":wide[3]}]}),
         );

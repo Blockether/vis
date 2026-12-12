@@ -797,3 +797,63 @@ fn gpt_6_2_and_later_send_the_system_prompt_as_the_first_developer_input() {
         assert_eq!(old["input"][0]["content"][0]["text"], "session");
     }
 }
+
+// Persistent reasoning replaces the effort with a 24-hour deadline and the hosted
+// clock. Its timing items go back in order, or drop out with the bound state.
+#[test]
+fn persistent_reasoning_sends_the_deadline_and_replays_timing_items() {
+    let deadline = json!({"type":"reasoning_deadline","id":"rd_1","deadline":"2026-12-13T10:00:00Z","reason":"activated"});
+    let clock = json!({"type":"clock_call","id":"cc_1","call_id":"c1"});
+    let request = CanonicalRequest {
+        model: "gpt-6.3-astra".into(),
+        reasoning_effort: Some("persistent".into()),
+        messages: vec![
+            Message::new(Role::User, vec![text("migrate")]),
+            Message::new(
+                Role::Assistant,
+                vec![
+                    thinking("", &deadline.to_string()),
+                    thinking("", &clock.to_string()),
+                    text("working"),
+                ],
+            ),
+            Message::new(Role::User, vec![text("go on")]),
+        ],
+        ..CanonicalRequest::default()
+    };
+    let api = ProviderFacts {
+        provider: "openai".into(),
+        base_url: "https://api.openai.com/v1".into(),
+        ..ProviderFacts::default()
+    };
+    let wire = body(responses::build_request(&request, &api));
+    assert!(wire["reasoning"].get("effort").is_none(), "{wire}");
+    assert_eq!(
+        wire["reasoning"]["experimental"]["persistent"]["deadline"],
+        "24h"
+    );
+    assert!(
+        wire["tools"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({"type":"clock"})),
+        "{wire}"
+    );
+    let kinds: Vec<_> = wire["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["type"].as_str())
+        .filter(|kind| kind.starts_with("reasoning_deadline") || kind.starts_with("clock"))
+        .collect();
+    assert_eq!(kinds, ["reasoning_deadline", "clock_call"]);
+    let stateless = ProviderFacts {
+        stateless_items: true,
+        ..api
+    };
+    let wire = body(responses::build_request(&request, &stateless));
+    assert!(
+        !wire.to_string().contains("rd_1") && !wire.to_string().contains("cc_1"),
+        "{wire}"
+    );
+}

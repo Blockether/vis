@@ -37,15 +37,49 @@ fn eligible(p: &Part) -> bool {
 fn cache(v: &mut Value) {
     v["prompt_cache_breakpoint"] = json!({"mode":"explicit"});
 }
+/// The reasoning level that asks for persistent reasoning instead of an effort.
+const PERSISTENT: &str = "persistent";
+/// The output items of persistent reasoning. The API needs them back, in order.
+const TIMING: [&str; 4] = [
+    "reasoning_deadline",
+    "current_time_reminder",
+    "clock_call",
+    "clock_call_output",
+];
+
+/// Ask for persistent reasoning: a 24-hour deadline under `reasoning.experimental`.
+fn set_persistent(body: &mut Value) {
+    if let Some(reasoning) = body
+        .as_object_mut()
+        .map(|fields| fields.entry("reasoning").or_insert_with(|| json!({})))
+        .and_then(Value::as_object_mut)
+    {
+        reasoning.insert(
+            "experimental".into(),
+            json!({"persistent":{"deadline":"24h"}}),
+        );
+    }
+}
+
+fn is_timing(item: &Value) -> bool {
+    item.get("type")
+        .and_then(Value::as_str)
+        .is_some_and(|t| TIMING.contains(&t))
+}
+
 fn reasoning_item(text: &str, signature: Option<String>, stateless: bool) -> Option<Value> {
     let mut item = signature
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .filter(|v| v["type"] == "reasoning")
+        .filter(|v| v.get("type").and_then(Value::as_str) == Some("reasoning") || is_timing(v))
         .or_else(|| {
             (!text.trim().is_empty()).then(
                 || json!({"type":"reasoning","summary":[{"type":"summary_text","text":text}]}),
             )
         })?;
+    if is_timing(&item) {
+        // Timing items carry no text and only mean something with their ids.
+        return (!stateless).then_some(item);
+    }
     if let Some(id) = item["id"].as_str() {
         if !id.starts_with("rs_") {
             return None;
@@ -230,7 +264,12 @@ pub fn build_request(request: &CanonicalRequest, facts: &ProviderFacts) -> HttpR
         if !body["reasoning"].is_object() {
             body["reasoning"] = json!({});
         }
-        body["reasoning"]["effort"] = json!(effort);
+        if effort == PERSISTENT {
+            // OpenAI refuses an effort beside persistent reasoning.
+            set_persistent(&mut body);
+        } else {
+            body["reasoning"]["effort"] = json!(effort);
+        }
     }
     let verbosity = facts
         .extra_body
@@ -270,6 +309,20 @@ pub fn build_request(request: &CanonicalRequest, facts: &ProviderFacts) -> HttpR
         Style::Responses,
         codex || facts.strip_additional_properties,
     );
+    // Persistent reasoning needs the hosted clock on every request of the turn.
+    if body
+        .pointer("/reasoning/experimental/persistent")
+        .is_some_and(Value::is_object)
+        && let Some(fields) = body.as_object_mut()
+    {
+        let tools = fields.entry("tools").or_insert_with(|| json!([]));
+        if !tools.is_array() {
+            *tools = json!([]);
+        }
+        if let Some(tools) = tools.as_array_mut() {
+            tools.push(json!({"type":"clock"}));
+        }
+    }
     // The ChatGPT backend keys cache affinity on `session-id`, not on `prompt_cache_key`.
     let mut defaults = Headers::new();
     if codex && let Some(key) = cache_key::cache_key(request) {
@@ -673,6 +726,12 @@ impl Stream {
                 if complete {
                     self.output.complete_tool(i, Some(args), events);
                 }
+            }
+            // Persistent reasoning timing items: keep each one so the next
+            // request sends it back in its place.
+            kind if complete && TIMING.contains(&kind) => {
+                self.output.fill_text(i, "", true, events);
+                self.output.signature(i, &item.to_string(), false, false);
             }
             _ => {}
         }

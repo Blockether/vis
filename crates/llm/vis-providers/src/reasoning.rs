@@ -2,7 +2,17 @@
 use crate::{catalog::Model, presets::ApiStyle};
 use serde_json::{Map, Value, json};
 
-const RUNGS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+/// `persistent` is last: no thinking level maps to it, only an exact pick.
+const RUNGS: [&str; 8] = [
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "persistent",
+];
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Wire {
@@ -287,6 +297,26 @@ mod tests {
                 Some("deep"),
                 Some("xhigh"),
                 json!({"reasoning_effort":"high"}),
+            ),
+            (
+                "openai",
+                ApiStyle::Responses,
+                "gpt-6.3-astra",
+                "none high xhigh max persistent",
+                false,
+                Some("deep"),
+                Some("persistent"),
+                json!({"reasoning_effort":"persistent"}),
+            ),
+            (
+                "openai",
+                ApiStyle::Responses,
+                "gpt-6.2-astra",
+                "none high xhigh max",
+                false,
+                Some("deep"),
+                Some("persistent"),
+                json!({"reasoning_effort":"max"}),
             ),
             (
                 "github-copilot",

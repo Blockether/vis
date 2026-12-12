@@ -72,7 +72,8 @@
       "medium",
       "high",
       "xhigh",
-      "max"
+      "max",
+      "persistent"
     ]
   },
   {
