@@ -280,11 +280,12 @@ interface StagedTurnAttachment {
 const turnSendingListeners = new Set<(sid: string, gateway: string, isSending: boolean) => void>();
 
 /**
- * Hear a message whose attachments upload before the gateway can see its turn.
+ * Hear a message before the gateway can see its turn.
  *
- * A recording from a phone can take minutes to upload, and the gateway has no turn
- * to mark as live until then. `isSending` is true when the upload starts, and false
- * only when the message failed: an accepted message is heard by `onTurnSubmitted`.
+ * The gateway answers a message only after it starts the turn, which takes seconds
+ * on a cold session, and a recording from a phone can take minutes to upload.
+ * `isSending` is true when the send starts, and false only when the message
+ * failed: an accepted message is heard by `onTurnSubmitted`.
  */
 export function onTurnSending(
   listener: (sid: string, gateway: string, isSending: boolean) => void,
@@ -6507,37 +6508,36 @@ export class GatewayClient {
     // this POST answers. Keep an untitled session in the list overlay until then,
     // or its row drops out and comes back.
     const releaseSending = holdSending(draftMessageKey(this.base, sid));
+    // The gateway answers only after it starts the turn, so the list hears the send now.
+    for (const listener of turnSendingListeners) listener(sid, this.base, true);
     try {
       const files = options.attachments ?? [];
       if (!files.length) return await this.postTurn(sid, request, options, clientId, []);
-      for (const listener of turnSendingListeners) listener(sid, this.base, true);
-      try {
-        for (let attempt = 0; ; attempt += 1) {
-          const batch = await this.uploadTurnAttachments(sid, files, options.onUploadProgress);
-          try {
-            const rows = batch.map(({ row }) => row);
-            const submitted = await this.postTurn(sid, request, options, clientId, rows);
-            for (const { upload } of batch) upload.discard();
-            return submitted;
-          } catch (cause) {
-            const error = cause instanceof GatewayError && cause.status === 400
-              ? (cause.body as { error?: { type?: string; upload_ids?: string[] } } | null)?.error
-              : undefined;
-            if (error?.type !== 'invalid-upload') {
-              // A retry can still use the uploads that the gateway accepted.
-              throw cause;
-            }
-            const ids = Array.isArray(error.upload_ids) ? new Set(error.upload_ids) : undefined;
-            const missing = ids ? batch.filter(({ row }) => ids.has(row.upload_id)) : [];
-            // Older gateways do not identify the files. Refresh all IDs in that case.
-            for (const { upload } of missing.length ? missing : batch) upload.discard();
-            if (attempt > 0) throw cause;
+      for (let attempt = 0; ; attempt += 1) {
+        const batch = await this.uploadTurnAttachments(sid, files, options.onUploadProgress);
+        try {
+          const rows = batch.map(({ row }) => row);
+          const submitted = await this.postTurn(sid, request, options, clientId, rows);
+          for (const { upload } of batch) upload.discard();
+          return submitted;
+        } catch (cause) {
+          const error = cause instanceof GatewayError && cause.status === 400
+            ? (cause.body as { error?: { type?: string; upload_ids?: string[] } } | null)?.error
+            : undefined;
+          if (error?.type !== 'invalid-upload') {
+            // A retry can still use the uploads that the gateway accepted.
+            throw cause;
           }
+          const ids = Array.isArray(error.upload_ids) ? new Set(error.upload_ids) : undefined;
+          const missing = ids ? batch.filter(({ row }) => ids.has(row.upload_id)) : [];
+          // Older gateways do not identify the files. Refresh all IDs in that case.
+          for (const { upload } of missing.length ? missing : batch) upload.discard();
+          if (attempt > 0) throw cause;
         }
-      } catch (cause) {
-        for (const listener of turnSendingListeners) listener(sid, this.base, false);
-        throw cause;
       }
+    } catch (cause) {
+      for (const listener of turnSendingListeners) listener(sid, this.base, false);
+      throw cause;
     } finally {
       releaseSending();
     }

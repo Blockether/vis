@@ -480,6 +480,9 @@ export function SessionsScreen({
   useLayoutEffect(() => { activeScope.current = scope; }, [scope]);
   const wakeHeadFallback = useRef<number | undefined>(undefined);
   const lastReady = useRef<{ gateway: string; at: number } | null>(null);
+  // Messages on their way, by gateway and session. Until the gateway answers, it
+  // reads these rows idle, so every list read in that time keeps them live.
+  const sendingRows = useRef(new Set<string>());
   // Only in-flight reads retain newer frames; settled snapshots need no overlay cache.
   // null parks a row until the post-terminal read has warmed its transcript.
   const fleetReads = useRef(
@@ -640,6 +643,10 @@ export function SessionsScreen({
       const key = machineKey(conn);
       const api = clientFor(conn);
       const updates = new Map<string, Partial<Session> | null>();
+      for (const sending of sendingRows.current) {
+        const [gateway, sid] = sending.split('\u0000');
+        if (gateway === api.base) updates.set(sid, { live: true });
+      }
       const startedAt = Date.now();
       const cadence = { startedAt, round: ++headRound.current, unchanged: headCadence.current.get(key)?.unchanged ?? 0 };
       headCadence.current.set(key, cadence);
@@ -1285,18 +1292,28 @@ export function SessionsScreen({
   // now: the reader goes back to a list that already shows the new order. This is one
   // read for each message, not a poll, so a hidden list still does no repeated work.
   useEffect(
-    () => onTurnSubmitted((_sid, gateway) => refreshGateway(gateway)),
+    () =>
+      onTurnSubmitted((sid, gateway) => {
+        sendingRows.current.delete(`${gateway}\u0000${sid}`);
+        refreshGateway(gateway);
+      }),
     [refreshGateway],
   );
 
-  // A message with attachments has no gateway turn until its uploads end, which can
-  // take minutes from a phone. Its row shows LIVE at once; a failed upload reads the
-  // gateway's own state back.
+  // A message has no gateway turn until the gateway starts it, seconds later, or
+  // minutes when a phone uploads a recording first. Its row shows LIVE at once; a
+  // failed message reads the gateway's own state back.
   useEffect(
     () =>
       onTurnSending((sid, gateway, isSending) => {
-        if (!isSending) refreshGateway(gateway);
-        else applyFleetFrame({ type: 'session.status', session_id: sid, is_live: true }, gateway);
+        const key = `${gateway}\u0000${sid}`;
+        if (!isSending) {
+          sendingRows.current.delete(key);
+          refreshGateway(gateway);
+          return;
+        }
+        sendingRows.current.add(key);
+        applyFleetFrame({ type: 'session.status', session_id: sid, is_live: true }, gateway);
       }),
     [applyFleetFrame, refreshGateway],
   );
