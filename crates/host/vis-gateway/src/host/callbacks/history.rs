@@ -23,9 +23,13 @@ pub(super) fn binding() -> ToolBinding {
         &[],
         SELECTORS,
         "Read saved session history. Omit session_id for this session, or pass its UUID or vis_session_id# marker.\n\n\
-         view: index (default; turn, offset, limit, search), blocks (code and output; turn, iteration, block, \
-         offset, limit, search), diagnosis or usage (turn), council (turn, iteration, offset, limit), \
-         events or full (turn, offset, limit), logs (log, offset, limit).",
+         Start with index (default): list turns. For failures, read_session(turn=1) gives the answer and \
+         turn.iterations with error previews. Turn, iteration and block start at 1. \
+         Use view=\"blocks\", turn=1, iteration=2 for code, output and errors (optional block). \
+         In blocks with turn but no iteration, offset and limit page iterations in transcript.turns[0].iterations. \
+         Without turn they page turns. With search they page matches in index or blocks. \
+         Offset starts at 0; continue with next_offset. Other views: usage (whole session), \
+         logs (log, offset, limit).",
     )
 }
 
@@ -40,6 +44,7 @@ fn arguments(args: HostArguments) -> Result<Arguments, ApiError> {
     {
         return Err(bad("Pass session_id only once."));
     }
+    fields.retain(|_, v| !v.is_null());
     let id = fields
         .remove("session_id")
         .map(|v| {
@@ -60,7 +65,19 @@ fn arguments(args: HostArguments) -> Result<Arguments, ApiError> {
             };
             Ok((key, value))
         })
-        .collect::<Result<_, _>>()?;
+        .collect::<Result<BTreeMap<_, _>, _>>()?;
+    if let Some(view) = fields.get("view") {
+        match view.trim() {
+            "index" | "blocks" | "logs" => (),
+            "usage" if !fields.contains_key("turn") => (),
+            "usage" => return Err(bad("Use view=\"usage\" without turn for session totals.")),
+            _ => {
+                return Err(bad(
+                    "Use index, blocks, usage or logs. For errors, use read_session(turn=1).",
+                ));
+            }
+        }
+    }
     Ok((id, fields))
 }
 
@@ -88,8 +105,11 @@ pub(super) async fn read(
     }
     let (id, fields) = arguments(args)?;
     let page = vis_core::read_agent_history(gw, actor, id.as_deref(), &fields).await?;
-    // Leave room for the reply envelope. An oversized frame would close the worker.
-    check_size(&page, vis_guest::runtime::FRAME_BYTES - 1024)?;
+    // A tool reply has its own byte limit, even when sent as a blob.
+    check_size(
+        &page,
+        vis_guest::native::session_peer::wire::Limits::default().tool_result_bytes,
+    )?;
     Ok(page)
 }
 
@@ -100,7 +120,7 @@ fn check_size(page: &Value, bytes: usize) -> Result<(), ApiError> {
         Err(ApiError::new(
             413,
             "history-too-large",
-            "Session history exceeds the worker frame limit. Select a turn, iteration or block, or request a smaller page.",
+            "History is too large. Use view=\"blocks\" with turn and iteration, or narrow the search.",
         ))
     }
 }
@@ -109,6 +129,15 @@ fn check_size(page: &Value, bytes: usize) -> Result<(), ApiError> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn history_omits_unset_optional_selectors() {
+        let input =
+            serde_json::from_value(json!({"args":[],"kwargs":{"offset":null,"limit":5}})).unwrap();
+        let (_, fields) = arguments(input).unwrap();
+        assert!(!fields.contains_key("offset"));
+        assert_eq!(fields["limit"], "5");
+    }
 
     #[test]
     fn large_pages_return_an_error_before_the_frame_is_written() {
@@ -133,5 +162,6 @@ mod tests {
         assert!(arguments(input(json!(["a"]), json!({"session_id":"b"}))).is_err());
         assert!(arguments(input(json!([]), json!({"route":"/v1/settings"}))).is_err());
         assert!(arguments(input(json!([]), json!({"limit":false}))).is_err());
+        assert!(arguments(input(json!([]), json!({"view":"diagnosis"}))).is_err());
     }
 }

@@ -1205,7 +1205,7 @@ fn display_snapshot(snapshot: Value, home: Option<&std::path::Path>) -> Value {
     {
         let _ = write!(
             display,
-            "\n{count} log chars omitted by the host. Read logs from offset 0 using the saved shell handle or the log_path in this result."
+            "\n{count} log chars omitted by the host. Read logs from offset 0 using the saved shell handle."
         );
     }
     if snapshot["is_eof"] == false {
@@ -1216,6 +1216,13 @@ fn display_snapshot(snapshot: Value, home: Option<&std::path::Path>) -> Value {
         );
     }
     json!({"snapshot":snapshot,"display":display})
+}
+
+#[test]
+fn omitted_logs_point_only_to_the_handle() {
+    let result = display_snapshot(json!({"out_omitted_chars":8}), None);
+    let text = result["display"].as_str().unwrap();
+    assert!(text.contains("handle") && !text.contains("log_path"));
 }
 
 fn session_service_call(

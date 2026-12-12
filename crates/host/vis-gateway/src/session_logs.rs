@@ -44,7 +44,7 @@ fn entry(root: &Path, name: String, kind: &'static str) -> Option<Entry> {
     })
 }
 
-fn dates(root: &Path) -> Vec<String> {
+pub(crate) fn dates(root: &Path) -> Vec<String> {
     fs::read_dir(root)
         .into_iter()
         .flatten()

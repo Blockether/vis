@@ -118,7 +118,7 @@ mod native {
         native::{ProcessLog, open_process_log},
     };
 
-    fn safe_name(raw: &str) -> String {
+    pub(crate) fn safe_name(raw: &str) -> String {
         let mut name: String = raw
             .chars()
             .take(100)
@@ -701,7 +701,7 @@ mod native {
     }
 }
 
-pub(crate) use native::{Shells, log_files};
+pub(crate) use native::{Shells, log_files, safe_name};
 
 #[cfg(test)]
 mod tests {

@@ -335,6 +335,15 @@ async fn inspect(g: &Gateway, id: &str, fields: &Selectors) -> Result<Value, Api
             )
             .await?;
             select_blocks(&mut page.rows, iteration, block);
+            block_cursor(
+                &mut result,
+                &mut page.rows,
+                turn,
+                iteration,
+                offset,
+                limit,
+                facts.turn_count,
+            );
             result["transcript"] = json!({"turns":page.rows.into_iter().map(|row| super::hydrate(row,None)).collect::<Vec<_>>()});
         }
         _ => {
@@ -346,6 +355,42 @@ async fn inspect(g: &Gateway, id: &str, fields: &Selectors) -> Result<Value, Api
         }
     }
     Ok(result)
+}
+
+fn block_cursor(
+    result: &mut Value,
+    rows: &mut [TranscriptTurn],
+    turn: Option<i64>,
+    iteration: Option<i64>,
+    offset: i64,
+    limit: i64,
+    turns: i64,
+) {
+    let next = match (turn, iteration) {
+        (None, _) => {
+            let next = offset.saturating_add(limit);
+            json!((next < turns).then_some(next))
+        }
+        (Some(_), None) => json!(
+            rows.first_mut()
+                .and_then(|row| page_iterations(row, offset, limit))
+        ),
+        _ => return,
+    };
+    if let Some(fields) = result.as_object_mut() {
+        fields.insert("next_offset".into(), next);
+    }
+}
+
+fn page_iterations(row: &mut TranscriptTurn, offset: i64, limit: i64) -> Option<usize> {
+    let count = row.iterations.len();
+    let start = usize::try_from(offset).unwrap_or(count).min(count);
+    let end = start
+        .saturating_add(usize::try_from(limit).unwrap_or(count))
+        .min(count);
+    row.iterations.truncate(end);
+    row.iterations.drain(..start);
+    (end < count).then_some(end)
 }
 
 fn select_blocks(rows: &mut [TranscriptTurn], iteration: Option<i64>, block: Option<i64>) {
@@ -650,6 +695,19 @@ mod tests {
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
         checked_view(&fields).unwrap_err().envelope().to_string()
+    }
+
+    #[test]
+    fn blocks_page_the_iterations_of_a_selected_turn() {
+        let mut row = TranscriptTurn {
+            id: "t".into(),
+            fields: json!({}),
+            iterations: (1..=8).map(|p| json!({"position":p})).collect(),
+        };
+        let next = page_iterations(&mut row, 2, 3);
+        assert_eq!(next, Some(5));
+        assert_eq!(row.iterations.len(), 3);
+        assert_eq!(row.iterations[0]["position"], 3);
     }
 
     #[test]

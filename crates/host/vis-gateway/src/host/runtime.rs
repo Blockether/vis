@@ -1827,6 +1827,14 @@ impl LazyWorker {
                 json!({"name":"project_root_path","path":root_dir,"mode":if can_write { "read-write" } else { "read-only" }}),
             ];
             rows.extend(named_roots.0);
+            for (i, path) in worker_reads(&self.home, &self.facts.session.id, &policy)
+                .into_iter()
+                .enumerate()
+            {
+                rows.push(
+                    json!({"name":format!("session_read_{i}"),"path":path,"mode":"read-only"}),
+                );
+            }
             rows
         } else {
             vec![]
@@ -1898,6 +1906,40 @@ pub(super) fn prepare(
 fn turn_scratch() -> io::Result<(Namespace, PathBuf)> {
     let (id, scratch) = scratch::create("vis-turn-")?;
     Ok((Namespace(id), scratch))
+}
+
+/// Read grants for the runtime, not project search roots. Never grant a shared log parent.
+fn worker_reads(state: &Path, session: &str, policy: &Policy) -> Vec<PathBuf> {
+    let root = state.join(crate::log_retention::OUTPUT_DIR);
+    let today = crate::client::utc_date(crate::server::wall_ms());
+    let session = sdk_shell::safe_name(session);
+    let mut paths = vec![root.join(&today).join("shell").join(&session)];
+    for date in crate::session_logs::dates(&root) {
+        let path = root.join(&date).join("shell").join(&session);
+        if date != today && path.is_dir() {
+            paths.push(path);
+        }
+    }
+    #[cfg(unix)]
+    if let Ok(tmp) = canonicalize("/tmp")
+        && !state.starts_with(&tmp)
+    {
+        paths.push(tmp);
+    }
+    paths.retain(|path| {
+        policy
+            .file_refusal(
+                vis_policy::Scope {
+                    root: Path::new(""),
+                    scratch: None,
+                },
+                path,
+                Access::Read,
+                false,
+            )
+            .is_none()
+    });
+    paths
 }
 
 /// The `Path` bindings of the declared roots that the worker policy grants.
@@ -2361,6 +2403,24 @@ mod file_gate_tests {
         ];
         let _ = fs::remove_dir_all(&dir);
         assert_eq!(enabled, [false, false, true, true]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn worker_reads_system_temp_and_its_own_shell_logs_only() {
+        let tmp = canonicalize("/tmp").unwrap();
+        let state = Path::new("/home/test/.vis");
+        let mut policy = Policy::default();
+        let roots = worker_reads(state, "one", &policy);
+        assert!(roots.contains(&tmp));
+        assert!(roots.iter().any(|path| path.ends_with("shell/one")));
+        assert!(
+            !roots
+                .iter()
+                .any(|path| path.ends_with("shell") || path.ends_with("shell/two"))
+        );
+        policy.deny_read.push(Rule::literal(tmp.clone()).unwrap());
+        assert!(!worker_reads(state, "one", &policy).contains(&tmp));
     }
 
     #[test]
