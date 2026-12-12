@@ -510,10 +510,44 @@ fn shape(def: &str, value: &Value) -> Result<bool, ApiError> {
         .map_err(|_| failed())
 }
 
+/// Refuses `value` with the contract fault lines, so the caller sees which field broke.
 fn require_shape(def: &str, value: &Value) -> Result<(), ApiError> {
-    shape(def, value)?.then_some(()).ok_or_else(invalid)
+    let problems = crate::host::extensions::contract_problems("session-services", def, value)
+        .map_err(|_| failed())?;
+    if problems.is_empty() {
+        return Ok(());
+    }
+    Err(ApiError::new(
+        400,
+        "invalid-arguments",
+        format!("Invalid session service arguments: {}", problems.join("; ")),
+    ))
 }
 
 fn response_shape(def: &str, value: Value) -> Answer {
     shape(def, &value)?.then_some(value).ok_or_else(failed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn refusal(args: Value) -> String {
+        let error = require_shape("task_wait_request", &args).unwrap_err();
+        error.envelope().to_string()
+    }
+
+    #[test]
+    fn a_refused_task_wait_names_the_field_and_its_bound() {
+        let handle = json!({"id": "a18", "token": "t"});
+        let ok = json!({"handles": [handle], "mode": "one", "timeout_ms": 1_800_000});
+        assert!(require_shape("task_wait_request", &ok).is_ok());
+        let long = refusal(json!({"handles": [handle], "mode": "one", "timeout_ms": 3_600_000}));
+        assert!(
+            long.contains("/timeout_ms") && long.contains("1800000"),
+            "{long}"
+        );
+        let bare = refusal(json!({"handles": ["a18"], "mode": "one"}));
+        assert!(bare.contains("/handles/0"), "{bare}");
+    }
 }

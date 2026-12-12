@@ -41,7 +41,7 @@
       "properties": {
         "handles": {"type": "array", "minItems": 1, "maxItems": 64, "items": {"$ref": "#/$defs/handle"}},
         "timeout_ms": {
-          "anyOf": [{"type": "integer", "minimum": 0, "maximum": 9223372036854775807}, {"type": "null"}]
+          "anyOf": [{"type": "integer", "minimum": 0, "maximum": 1800000}, {"type": "null"}]
         },
         "mode": {"enum": ["one", "first"]}
       },
