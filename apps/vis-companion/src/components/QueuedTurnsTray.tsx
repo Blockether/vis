@@ -50,7 +50,7 @@ export function QueuedTurnsTray({
   const [resuming, setResuming] = useState(false);
   const [sendingAll, setSendingAll] = useState(false);
   const canMove = queued.length > 1;
-  const markable = running ? queued.filter(canSendNow) : [];
+  const markable = running ? queued.filter((item) => !item.sending && canSendNow(item)) : [];
   const unmarked = markable.filter((item) => item.deliver !== 'next_iteration');
   const list = useRef<HTMLDivElement>(null);
   // A moved row slides to its new place, so the eye can follow it. The rows have no
@@ -138,7 +138,7 @@ export function QueuedTurnsTray({
             <ul role="list" className="m-0 list-none p-0">
               {queued.map((item, index) => {
                 const isBusy = busyIds.has(item.turnId);
-                const actionsDisabled = isBusy || moving;
+                const actionsDisabled = isBusy || moving || !!item.sending;
                 const isMarked = item.deliver === 'next_iteration';
                 const sendNow = running && canSendNow(item);
                 return (
@@ -156,7 +156,7 @@ export function QueuedTurnsTray({
                           title="Move up"
                           variant="ghost"
                           className="h-5! w-7! after:content-none disabled:opacity-25"
-                          disabled={moving || busyIds.size > 0 || index === 0}
+                          disabled={moving || busyIds.size > 0 || !!item.sending || index === 0}
                           onClick={() => onMove(item, index)}
                         >
                           <ChevronIcon open className="size-4 rotate-180" />
@@ -167,7 +167,7 @@ export function QueuedTurnsTray({
                           title="Move down"
                           variant="ghost"
                           className="h-5! w-7! after:content-none disabled:opacity-25"
-                          disabled={moving || busyIds.size > 0 || index === queued.length - 1}
+                          disabled={moving || busyIds.size > 0 || !!item.sending || index === queued.length - 1}
                           onClick={() => onMove(item, index + 2)}
                         >
                           <ChevronIcon open className="size-4" />

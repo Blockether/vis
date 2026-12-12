@@ -9,6 +9,7 @@ import {
 } from "../lib/draft-messages";
 import { renderSessionScreen, subscriptionHub } from "./session-screen-harness";
 import type { SseEvent } from "../lib/types";
+import { attached } from "../lib/attach-test-fixture";
 
 const photo = (id = "image-reference") => ({
   id,
@@ -479,4 +480,51 @@ it("draws the chip of a sent image at once, before the gateway names the turn", 
   const live = document.querySelector('[data-live="true"]');
   expect(live?.querySelector("[data-image]")).not.toBeNull();
   expect(live?.textContent).not.toContain("[IMAGE #1]");
+});
+
+// A queued send cleared the composer at once, but the tray row came only with the gateway's
+// reply: the footer shrank and grew back, so the transcript slid down and up.
+it("keeps a queued image send in the tray while the gateway answers", async () => {
+  const events = subscriptionHub();
+  let accept!: (turn: { turn_id: string; status: string }) => void;
+  const submitTurn = vi.fn(
+    () => new Promise<{ turn_id: string; status: string }>((resolve) => { accept = resolve; }),
+  );
+  renderSessionScreen({
+    client: {
+      submitTurn,
+      cachedRunningTurn: () => ({
+        turn: { id: "turn-1", request: "Check", answer: "", iterations: [], startedAt: Date.now(), status: "running" },
+        seq: 1,
+      }),
+    },
+    subscriptions: events,
+  });
+  await act(async () =>
+    events.emit(
+      attached("s1", {
+        seq: 1,
+        turn: {
+          turn_id: "turn-1",
+          iteration: 1,
+          is_truncated: false,
+          frames: [{ type: "turn.started", session_id: "s1", turn_id: "turn-1", request: "Check", seq: 1 }],
+        },
+      } as never),
+    ),
+  );
+  await pasteImage();
+  fireEvent.click(screen.getByRole("button", { name: "Queue message" }));
+  await waitFor(() => expect(submitTurn).toHaveBeenCalledOnce());
+  const tray = screen.getByRole("region", { name: "Queued messages" });
+  expect(tray.textContent).toContain("[IMAGE #1]");
+  expect(screen.getByRole("button", { name: "Remove queued message 1" })).toBeDisabled();
+  await act(async () => accept({ turn_id: "queued-1", status: "queued" }));
+  // Still the stand-in: the reply alone does not show the row.
+  expect(screen.getAllByRole("button", { name: /^Remove queued message/ })).toHaveLength(1);
+  await act(async () => {
+    events.emit({ type: "turn.queued", session_id: "s1", seq: 2, turn_id: "queued-1", request: "[IMAGE #1]" } as unknown as SseEvent);
+  });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Remove queued message 1" })).toBeEnabled());
+  expect(screen.getAllByRole("button", { name: /^Remove queued message/ })).toHaveLength(1);
 });

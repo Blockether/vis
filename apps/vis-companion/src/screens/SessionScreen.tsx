@@ -508,6 +508,20 @@ const HANDOVER_FOLLOW_MAX_MS = 1_500;
 const IN_FLIGHT_ROW_STATUSES = new Set(['running', 'streaming', 'queued', 'pending']);
 
 /** Decide queue ownership from the returned turn status, never lagging local state. */
+/** The stand-ins that no row of the queue answers yet; the same array when none ended. */
+function endedStandIns(queued: QueuedTurn[], standIns: QueuedTurn[]): QueuedTurn[] {
+  const ids = new Set(queued.map((row) => row.turnId));
+  const texts = queued.map((row) => row.request);
+  const left = standIns.filter((row) => {
+    if (row.boundId) return !ids.has(row.boundId);
+    const at = texts.indexOf(row.request);
+    if (at < 0) return true;
+    texts.splice(at, 1);
+    return false;
+  });
+  return left.length === standIns.length ? standIns : left;
+}
+
 function isQueuedSubmission(turn: SubmittedTurn): boolean {
   const status = String(turn.status ?? '');
   if (status) return status === 'queued';
@@ -1325,11 +1339,31 @@ export function SessionScreen({
   const queueOrderRef = useRef<QueueOrderDelta | null>(null);
   // Preview a move without changing the order used to recover from a refusal.
   const [queueMove, setQueueMove] = useState<{ order: string[]; preview: boolean } | null>(null);
-  const visibleQueue = queueMove?.preview ? reorderQueuedTurns(queued, queueMove.order) : queued;
+  // A queued send clears the composer at once, but the gateway names the row later. Its
+  // stand-in keeps the tray in place meanwhile, so the transcript does not slide down and back.
+  const [sendingQueued, setSendingQueued] = useState<QueuedTurn[]>([]);
+  const sendingQueuedCountRef = useRef(0);
+  const orderedQueue = queueMove?.preview ? reorderQueuedTurns(queued, queueMove.order) : queued;
+  const visibleQueue = sendingQueued.length ? [...orderedQueue, ...sendingQueued] : orderedQueue;
+  // A row the gateway shows, by a frame or a read, ends its stand-in for good: by id once
+  // the reply named it, else the first unnamed stand-in with the same text.
+  useLayoutEffect(() => {
+    if (!sendingQueued.length) return;
+    const left = endedStandIns(queued, sendingQueued);
+    if (left !== sendingQueued) setSendingQueued(left);
+  }, [queued, sendingQueued]);
   const noteQueueDelta = useCallback(
     (tid: string, row: QueuedTurn | null) => {
       if (!tid) return;
       queueDeltasRef.current.set(tid, { at: ++queueRevisionRef.current, row });
+      // The gateway's word on a turn replaces its stand-in: by id once the reply named it,
+      // else the first unnamed one with the same text.
+      setSendingQueued((current) => {
+        if (!current.length) return current;
+        const at = current.findIndex((item) => item.boundId === tid);
+        const match = at >= 0 ? at : row ? current.findIndex((item) => !item.boundId && item.request === row.request) : -1;
+        return match < 0 ? current : current.filter((_, index) => index !== match);
+      });
       if (!row) client.forgetQueuedTurn(sid, tid);
     },
     [client, sid],
@@ -1929,6 +1963,7 @@ export function SessionScreen({
     queueOrderRef.current = null;
     setQueued(client.cachedQueuedTurns(sid) ?? []);
     setQueueMove(null);
+    setSendingQueued([]);
     setQueuePaused(null);
     runningTurnRef.current = seed ?? null;
     const seededTurn = seed;
@@ -4772,16 +4807,38 @@ export function SessionScreen({
       setError(null);
       const previous = runningTurnRef.current;
       const checkAttach = subscriptions.recovery(sid)?.beginSubmit() ?? (() => undefined);
+      const standIn: QueuedTurn = {
+        turnId: `sending:${++sendingQueuedCountRef.current}`,
+        request: authoredRequest,
+        preview: displayRequest,
+        attachments: sent.map((attachment) => ({
+          filename: attachment.filename,
+          mediaType: attachment.media_type,
+          sizeLabel: '',
+        })),
+        sending: true,
+      };
+      const dropStandIn = () => setSendingQueued((current) => current.filter((row) => row.turnId !== standIn.turnId));
+      setSendingQueued((current) => [...current, standIn]);
       const send = async () => {
         const submitted = await client.submitTurn(sid, request, {
           displayRequest,
           attachments: sent,
           comments: sentComments,
+        }).catch((cause: unknown) => {
+          dropStandIn();
+          throw cause;
         });
         if (visit !== intakeGenerationRef.current) return;
         if (comments.length) hideComments(comments);
         const queuedId = submitted.turn_id;
         const proof = checkAttach(queuedId);
+        // A queued row keeps its stand-in until the gateway's own frame or read names it.
+        if (!isQueuedSubmission(submitted) || proof === 'removed' || queueDeltasRef.current.has(queuedId)) dropStandIn();
+        else
+          setSendingQueued((current) =>
+            current.map((row) => (row.turnId === standIn.turnId ? { ...row, boundId: queuedId } : row)),
+          );
         if (proof === 'removed' && isQueuedSubmission(submitted)) return;
         rememberSent(queuedId, sent);
         // Keep the AUTHORED shape (raw text, pastes, image bytes) so a cancel can

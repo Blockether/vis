@@ -1851,6 +1851,10 @@ export interface QueuedTurn {
   attachments: QueuedAttachment[];
   /** The gateway's delivery mode; a cached row from before the field means `turn_end`. */
   deliver?: QueuedTurnDeliver;
+  /** A stand-in shown while the gateway has not named the row; it takes no actions. */
+  sending?: boolean;
+  /** The turn the gateway named for a stand-in, before its row arrives. */
+  boundId?: string;
 }
 
 /** The gateway paused distinct queued requests after a turn failed. */
