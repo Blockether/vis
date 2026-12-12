@@ -29,7 +29,6 @@ export const firstPartyExtensions = [
     subdirectory: 'extension',
     name: 'vis-lang-clojure',
   },
-  { repository: 'blockether/vis-lang-interface', subdirectory: '', name: 'vis-lang-interface' },
   {
     repository: 'blockether/vis-lang-javascript',
     subdirectory: '',
