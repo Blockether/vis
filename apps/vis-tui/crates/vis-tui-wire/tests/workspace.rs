@@ -61,5 +61,5 @@ fn terminal_depends_only_on_its_workspace_and_registry_crates() {
             }
         }
     }
-    assert!(clients >= 9, "{clients} client crates");
+    assert!(clients >= 8, "{clients} client crates");
 }

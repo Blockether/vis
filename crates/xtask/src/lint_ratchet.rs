@@ -76,8 +76,6 @@ const RUNS: &[&[&str]] = &[&[
     "--exclude",
     "vis-tui",
     "--exclude",
-    "tuidiff",
-    "--exclude",
     "vis-tui-wire",
     "--exclude",
     "vis-tui-grid",

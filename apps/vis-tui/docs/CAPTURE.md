@@ -33,24 +33,6 @@ done
 | `shell-activity.png` | Rows closed |
 | `shell-activity-open.png` | Details open |
 
-## Capture the full terminal for the manual
-
-Replay with a fixed clock in a fresh directory to capture the Rust client's cells.
-
-```sh
-CARGO_INCREMENTAL=0 cargo build --locked -j2 -p tuidiff -p vis-tui
-mkdir -p "$TMPDIR/vis-docs-replay"
-TUIDIFF_COLS=114 TUIDIFF_ROWS=30 \
-TUIDIFF_ROOT="$TMPDIR/vis-docs-replay/project" \
-TUIDIFF_SCENARIO="$PWD/e2e/scenarios/docs-capture.tuid" \
-  e2e/candidate.sh session dark "$TMPDIR/vis-docs-replay"
-CARGO_INCREMENTAL=0 cargo run --locked -j2 -p vis-tui --example capture -- grid --theme blockether-dark --no-crop \
-  --out "$TMPDIR/vis-docs-png" "$TMPDIR/vis-docs-replay/"tui-*.json
-```
-
-Review the PNGs before replacing `tui-conversation.png`, `tui-sessions.png`,
-or `tui-settings.png`. Keep the documentation links.
-
 ## Select and compare frames
 
 | Option | Effect |
