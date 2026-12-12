@@ -90,6 +90,8 @@ pub struct TranscriptSearchHit {
     pub side: SearchSide,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,
+    /// Which match of its part this hit is, from 0.
+    pub occurrence: usize,
     pub snippet: String,
     pub offsets: Vec<SearchOffset>,
 }

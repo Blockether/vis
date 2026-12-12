@@ -1814,7 +1814,13 @@ header .icon-control:focus-visible * {
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='18' r='3'/%3E%3Ccircle cx='6' cy='6' r='3'/%3E%3Ccircle cx='18' cy='6' r='3'/%3E%3Cpath d='M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9'/%3E%3Cpath d='M12 12v3'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 
+/* Find in transcript: every match in the found part, and the one the counter names. */
 ::highlight(transcript-hit) {
-  background-color: #f6d565;
+  background-color: #f6e39a;
   color: #201900;
+}
+
+::highlight(transcript-hit-active) {
+  background-color: #ff9632;
+  color: #1a0d00;
 }

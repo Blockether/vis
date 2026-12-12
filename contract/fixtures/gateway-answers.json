@@ -6,6 +6,7 @@
           "turn_id": "aaaabbbb-cccc-4ddd-8eee-ffff00001111",
           "turn_position": 0,
           "side": "request",
+          "occurrence": 0,
           "snippet": "🌱 NEEDLE",
           "offsets": [{ "start": 3, "end": 9 }]
         }

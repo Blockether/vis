@@ -1,6 +1,6 @@
 use crate::sql::{CHAIN, ORDER, TURN_JOIN};
 use crate::types::*;
-use crate::{Result, SqliteStore, blob_text, json_col, packed_json, turns::read_council};
+use crate::{Result, SqliteStore, blob_text, json_col, turns::read_council};
 use memchr::memmem;
 use rusqlite::{Row, Statement};
 use serde_json::Value;
@@ -22,7 +22,7 @@ impl SqliteStore {
                  FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id {TURN_JOIN} {ORDER}"
             ))?;
             let mut steps = db.prepare_cached(
-                "SELECT id,llm_thinking,llm_assistant_prose,code,tool_calls,user_input
+                "SELECT id,llm_assistant_prose,user_input
                  FROM session_turn_iteration WHERE session_turn_state_id=?1 ORDER BY position",
             )?;
             let mut turns = turns.query([id])?;
@@ -71,9 +71,13 @@ fn read_council_request(
         return Ok(());
     };
     if let Some(entries) = council.entries {
-        for entry in entries {
-            page.add(target, SearchSide::Request, None, &entry.content);
-        }
+        // One text, so each match counts in the order the request shows them.
+        let content = entries
+            .iter()
+            .map(|entry| entry.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        page.add(target, SearchSide::Request, None, &content);
     } else {
         page.add(target, SearchSide::Request, None, &council.content);
     }
@@ -89,6 +93,8 @@ fn read_blocks(row: &Row<'_>, target: Target<'_>, page: &mut Page) -> Result<()>
     Ok(())
 }
 
+/// Find reads what people read: the requests, the prose of each step and the answer.
+/// Thinking, code, tool output and notices stay out.
 fn read_steps(
     steps: &mut Statement<'_>,
     state: &str,
@@ -100,49 +106,17 @@ fn read_steps(
         let step: String = row.get(0)?;
         let part = Some(step.as_str());
         if let Some(Value::Array(inputs)) = json_col(row, "user_input")? {
-            for text in inputs
+            let requests = inputs
                 .iter()
                 .filter_map(|input| first_text(input, &["display_request", "request"]))
-            {
-                page.add(target, SearchSide::Request, part, text);
+                .collect::<Vec<_>>();
+            if !requests.is_empty() {
+                page.add(target, SearchSide::Request, part, &requests.join("\n\n"));
             }
         }
-        for (field, side) in [
-            ("llm_thinking", SearchSide::Thinking),
-            ("llm_assistant_prose", SearchSide::Reply),
-        ] {
-            if let Some(text) = blob_text(row, field)? {
-                page.add(target, side, part, &text);
-            }
+        if let Some(text) = blob_text(row, "llm_assistant_prose")? {
+            page.add(target, SearchSide::Reply, part, &text);
         }
-        read_forms(row, target, page, part)?;
-    }
-    Ok(())
-}
-
-fn read_forms(
-    row: &Row<'_>,
-    target: Target<'_>,
-    page: &mut Page,
-    part: Option<&str>,
-) -> Result<()> {
-    let code = blob_text(row, "code")?.unwrap_or_default();
-    if let Some(Value::Array(forms)) = packed_json::json(row, "tool_calls")? {
-        for form in &forms {
-            if form["silent"].as_bool() == Some(true) {
-                continue;
-            }
-            if let Some(source) = first_text(form, &["display_code", "code", "source", "src"])
-                .or((forms.len() == 1).then_some(code.as_str()))
-            {
-                page.add(target, SearchSide::Reply, part, source);
-            }
-            for key in ["comment", "stdout", "error"] {
-                page.value(target, SearchSide::Reply, part, &form[key]);
-            }
-        }
-    } else {
-        page.add(target, SearchSide::Reply, part, &code);
     }
     Ok(())
 }
@@ -152,21 +126,13 @@ fn first_text<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a str> {
 }
 
 fn read_block(block: &Value, target: Target<'_>, page: &mut Page) {
-    let (side, fields): (_, &[_]) = match block["type"].as_str() {
-        Some("prose" | "visual") => (SearchSide::Reply, &["markdown"]),
-        Some("speech" | "conversation" | "code") => (SearchSide::Reply, &["text"]),
-        Some("reasoning") => (SearchSide::Thinking, &["text"]),
-        Some("tool") => (SearchSide::Reply, &["tool", "status", "output", "error"]),
-        Some("notice") => (SearchSide::Reply, &["message"]),
-        Some("error") => (
-            SearchSide::Reply,
-            &["title", "explanation", "next_step", "body", "message"],
-        ),
-        Some("attachment") => (SearchSide::Reply, &["name", "media_type"]),
+    let key = match block["type"].as_str() {
+        Some("prose") => "markdown",
+        Some("speech" | "conversation") => "text",
         _ => return,
     };
-    for key in fields {
-        page.value(target, side, block["id"].as_str(), &block[key]);
+    if let Some(text) = block[key].as_str() {
+        page.add(target, SearchSide::Reply, block["id"].as_str(), text);
     }
 }
 
@@ -199,50 +165,42 @@ impl Page {
         }
     }
 
-    fn value(&mut self, target: Target<'_>, side: SearchSide, part: Option<&str>, value: &Value) {
-        match value {
-            Value::Null => (),
-            Value::String(text) => self.add(target, side, part, text),
-            Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_) => self.add(
-                target,
-                side,
-                part,
-                &serde_json::to_string_pretty(value).unwrap_or_default(),
-            ),
-        }
-    }
-
+    /// One hit for each match, so the counter and Enter step through matches, not texts.
     fn add(&mut self, target: Target<'_>, side: SearchSide, part: Option<&str>, text: &str) {
-        let Some(first) = self.find(text) else {
-            return;
-        };
-        let index = self.answer.total;
-        self.answer.total = index.saturating_add(1);
-        if index < self.offset || self.answer.hits.len() >= self.limit {
-            return;
+        let starts = self.find(text);
+        let mut folded = None;
+        for (occurrence, start) in starts.into_iter().enumerate() {
+            let index = self.answer.total;
+            self.answer.total = index.saturating_add(1);
+            if index < self.offset || self.answer.hits.len() >= self.limit {
+                continue;
+            }
+            let folded = folded.get_or_insert_with(|| text.to_lowercase());
+            let (snippet, offsets) = excerpt(text, folded, start, &self.query);
+            self.answer.hits.push(TranscriptSearchHit {
+                turn_id: target.turn_id.into(),
+                turn_position: target.position,
+                side,
+                part: part.map(str::to_owned),
+                occurrence,
+                snippet,
+                offsets,
+            });
         }
-        let folded = text.to_lowercase();
-        let (snippet, offsets) = excerpt(text, &folded, first, &self.query);
-        self.answer.hits.push(TranscriptSearchHit {
-            turn_id: target.turn_id.into(),
-            turn_position: target.position,
-            side,
-            part: part.map(str::to_owned),
-            snippet,
-            offsets,
-        });
     }
 
-    /// Byte offset of the first match in `text.to_lowercase()`. ASCII text lowercases
-    /// byte for byte, so it is folded into a reused buffer instead of a new string.
-    fn find(&mut self, text: &str) -> Option<usize> {
+    /// Byte offsets of the matches in `text.to_lowercase()`, without overlaps. ASCII text
+    /// lowercases byte for byte, so it is folded into a reused buffer instead of a new string.
+    fn find(&mut self, text: &str) -> Vec<usize> {
         if text.is_ascii() {
             self.folded.clear();
             self.folded
                 .extend(text.bytes().map(|byte| byte.to_ascii_lowercase()));
-            self.finder.find(&self.folded)
+            self.finder.find_iter(&self.folded).collect()
         } else {
-            self.finder.find(text.to_lowercase().as_bytes())
+            self.finder
+                .find_iter(text.to_lowercase().as_bytes())
+                .collect()
         }
     }
 
@@ -326,7 +284,7 @@ mod tests {
             let mut page = Page::new(query, 0, 10);
             for text in texts {
                 assert_eq!(
-                    page.find(text),
+                    page.find(text).first().copied(),
                     text.to_lowercase().find(&query.to_lowercase()),
                     "{query:?} in {text:?}"
                 );

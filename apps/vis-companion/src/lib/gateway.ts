@@ -369,6 +369,8 @@ export interface TranscriptSearchHit {
   turn_position: number;
   side: SessionMatchHit['side'];
   part?: string;
+  /** Which match of its part this hit is, from 0. */
+  occurrence: number;
   snippet: string;
   offsets: { start: number; end: number }[];
 }
@@ -384,6 +386,7 @@ export interface TranscriptSearchTarget {
   turnPosition?: number;
   side: SessionMatchHit['side'];
   part?: string;
+  occurrence?: number;
   terms: readonly string[];
 }
 

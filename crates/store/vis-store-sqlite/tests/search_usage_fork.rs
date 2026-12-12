@@ -631,19 +631,23 @@ fn transcript_search_pages_display_text_in_transcript_order() {
     .unwrap();
     let second = turn(&db, &sid, "needle in second turn");
     let page = db.transcript_search(&sid, "needle", 0, 2).unwrap();
-    assert_eq!(page.total, 5);
+    // Thinking and tool output are not what the person reads, so find skips them.
+    assert_eq!(page.total, 3);
     assert_eq!(page.next_offset, Some(2));
     assert_eq!(page.hits[0].turn_id, first);
     assert_eq!(page.hits[0].turn_position, 0);
     assert_eq!(page.hits[0].offsets[0], SearchOffset { start: 3, end: 9 });
-    assert_eq!(page.hits[1].side, SearchSide::Thinking);
-    assert_eq!(page.hits[1].part.as_deref(), Some(step.as_str()));
+    assert_eq!(page.hits[1].side, SearchSide::Reply);
+    assert_eq!(page.hits[1].part.as_deref(), Some("answer"));
+    assert!(
+        page.hits
+            .iter()
+            .all(|hit| hit.part.as_deref() != Some(step.as_str()))
+    );
     let page = db.transcript_search(&sid, "needle", 2, 10).unwrap();
     assert_eq!(page.next_offset, None);
-    assert_eq!(page.hits[0].part.as_deref(), Some(step.as_str()));
-    assert_eq!(page.hits[1].part.as_deref(), Some("answer"));
-    assert_eq!(page.hits[2].turn_id, second);
-    assert_eq!(page.hits[2].turn_position, 1);
+    assert_eq!(page.hits[0].turn_id, second);
+    assert_eq!(page.hits[0].turn_position, 1);
 }
 
 #[test]
@@ -701,4 +705,42 @@ fn search_hit_positions_follow_the_transcript_across_branches() {
         hits.iter().map(|h| h.turn_position).collect::<Vec<_>>(),
         [3]
     );
+}
+
+/// Find in a transcript reads requests and prose, not thinking, code or tool output,
+/// and gives each match its own hit.
+#[test]
+fn transcript_search_reads_messages_and_prose_once_per_match() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db, "Find");
+    let tid = turn(&db, &sid, "needle and NEEDLE");
+    let step = db
+        .iteration_append(&NewIteration {
+            turn_id: tid.clone(),
+            code: "print('needle')".into(),
+            forms: vec![json!({"code": "print('needle')", "stdout": "needle"})],
+            thinking: Some("a needle in thought".into()),
+            assistant_prose: Some("Found the `needle`.".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let page = db.transcript_search(&sid, "needle", 0, 10).unwrap();
+    let hits = page
+        .hits
+        .iter()
+        .map(|hit| (hit.side, hit.part.as_deref(), hit.occurrence))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        (page.total, hits),
+        (
+            3,
+            vec![
+                (SearchSide::Request, None, 0),
+                (SearchSide::Request, None, 1),
+                (SearchSide::Reply, Some(step.as_str()), 0),
+            ]
+        )
+    );
+    let second = &db.transcript_search(&sid, "needle", 1, 1).unwrap().hits[0];
+    assert_eq!(second.occurrence, 1);
 }

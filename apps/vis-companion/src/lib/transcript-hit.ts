@@ -5,22 +5,39 @@ export type TranscriptHit = {
   turnPosition?: number;
   side: 'request' | 'reply' | 'thinking';
   part?: string;
+  /** Which match of its part the hit names, from 0. */
+  occurrence?: number;
   terms: readonly string[];
 };
 
 const BLOCK = 'p,pre,li,td,th,h1,h2,h3,h4,h5,h6,div,section,article';
 const CHROME = '[hidden],[inert],[aria-hidden=true],.sr-only,button,summary,footer';
 const HIGHLIGHT = 'transcript-hit';
+const ACTIVE = 'transcript-hit-active';
 
-function scopeFor(row: HTMLElement, part?: string): HTMLElement | null {
+function partScope(row: HTMLElement, part?: string): HTMLElement | null {
   if (!part) return null;
   return Array.from(row.querySelectorAll<HTMLElement>('[data-search-parts]')).find((partNode) =>
     partNode.dataset.searchParts?.split(' ').includes(part)) ?? null;
 }
 
-/** Find literal text, including across inline markup. The Range does not change DOM or selection. */
+/** The element that holds a hit: its part, else the request or the reply of the row. */
+function scopeFor(row: HTMLElement, hit: TranscriptHit): HTMLElement | null {
+  return partScope(row, hit.part) ??
+    row.querySelector<HTMLElement>(`[data-search-side=${hit.side === 'request' ? 'request' : 'reply'}]`);
+}
+
+/** The match a hit names among the matches of its part. */
+export function activeRange(ranges: readonly Range[], hit: TranscriptHit): Range | undefined {
+  return ranges[Math.min(hit.occurrence ?? 0, ranges.length - 1)];
+}
+
+/**
+ * Find literal text, including across inline markup. Only text marked `data-search-text`
+ * counts: messages and answers, not tool output. The Range does not change DOM or selection.
+ */
 export function transcriptHitRanges(row: HTMLElement, hit: TranscriptHit): Range[] {
-  const scope = scopeFor(row, hit.part) ?? row;
+  const scope = scopeFor(row, hit) ?? row;
   const walker = row.ownerDocument.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
   const terms = hit.terms.filter(Boolean).map((term) => new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu'));
   const ranges: Range[] = [];
@@ -51,7 +68,8 @@ export function transcriptHitRanges(row: HTMLElement, hit: TranscriptHit): Range
     const text = walker.currentNode as Text;
     const parent = text.parentElement;
     const side = parent?.closest<HTMLElement>('[data-search-side]');
-    if (!parent || side?.dataset.searchSide !== hit.side || parent.closest(CHROME) || parent.closest('details:not([open])')) continue;
+    if (!parent || side?.dataset.searchSide !== hit.side || !parent.closest('[data-search-text]') ||
+      parent.closest(CHROME) || parent.closest('details:not([open])')) continue;
     const nextBlock = parent.closest(BLOCK);
     if (block !== nextBlock) collect();
     block = nextBlock;
@@ -61,10 +79,50 @@ export function transcriptHitRanges(row: HTMLElement, hit: TranscriptHit): Range
   return ranges;
 }
 
-export function paintTranscriptHit(ranges: Range[] = []): void {
+function paint(ranges: readonly Range[], active?: Range): void {
   if (!globalThis.CSS?.highlights) return;
-  if (!ranges.length || typeof Highlight === 'undefined') CSS.highlights.delete(HIGHLIGHT);
-  else CSS.highlights.set(HIGHLIGHT, new Highlight(...ranges));
+  const others = ranges.filter((range) => range !== active);
+  if (!others.length || typeof Highlight === 'undefined') CSS.highlights.delete(HIGHLIGHT);
+  else CSS.highlights.set(HIGHLIGHT, new Highlight(...others));
+  if (!active || typeof Highlight === 'undefined') CSS.highlights.delete(ACTIVE);
+  else CSS.highlights.set(ACTIVE, new Highlight(active));
+}
+
+let held: { observer: MutationObserver; frame: number } | null = null;
+
+/** Clear the painted hit and stop following its row. */
+export function clearTranscriptHit(): void {
+  if (held) {
+    held.observer.disconnect();
+    cancelAnimationFrame(held.frame);
+    held = null;
+  }
+  paint([]);
+}
+
+/**
+ * Paint every match of the hit's part and the one it names in its own color. A paragraph
+ * can replace its text nodes after the paint (justified prose composes its lines once it
+ * nears the screen), which empties the ranges, so the row is searched again after each
+ * change. Returns the named match.
+ */
+export function holdTranscriptHit(row: HTMLElement, hit: TranscriptHit, ranges = transcriptHitRanges(row, hit)): Range | undefined {
+  clearTranscriptHit();
+  const active = activeRange(ranges, hit);
+  paint(ranges, active);
+  if (typeof MutationObserver === 'undefined') return active;
+  const state = { frame: 0, observer: new MutationObserver(() => {
+    if (state.frame) return;
+    state.frame = requestAnimationFrame(() => {
+      state.frame = 0;
+      if (held !== state) return;
+      const next = transcriptHitRanges(row, hit);
+      paint(next, activeRange(next, hit));
+    });
+  }) };
+  state.observer.observe(row, { childList: true, subtree: true, characterData: true });
+  held = state;
+  return active;
 }
 
 function readable(range: Range): boolean {
@@ -85,9 +143,9 @@ export async function revealRenderedHit(row: HTMLElement, hit: TranscriptHit, si
   const nextFrame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
   while (row.isConnected && !signal.aborted) {
     const ranges = transcriptHitRanges(row, hit);
-    if (ranges.length && readable(ranges[0])) return ranges;
-    const scope = scopeFor(row, hit.part) ?? (hit.side === 'request'
-      ? row.querySelector('[data-search-side=request]') : row.querySelector('[data-search-side=reply]'));
+    const active = activeRange(ranges, hit);
+    if (active && readable(active)) return ranges;
+    const scope = scopeFor(row, hit);
     const openers = scope?.querySelectorAll<HTMLElement>(
       '[data-step-digest][aria-expanded=false], [data-search-toggle][aria-expanded=false], details:not([open]) > summary',
     );

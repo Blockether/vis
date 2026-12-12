@@ -16129,6 +16129,11 @@
               "part": {
                 "type": "string"
               },
+              "occurrence": {
+                "description": "Which match of its part this hit is, from 0. One hit for each match.",
+                "type": "integer",
+                "minimum": 0
+              },
               "side": {
                 "enum": [
                   "request",
@@ -16165,6 +16170,7 @@
               "turn_id",
               "turn_position",
               "side",
+              "occurrence",
               "snippet",
               "offsets"
             ]

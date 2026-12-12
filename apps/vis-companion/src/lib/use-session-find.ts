@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { GatewayClient, TranscriptSearchHit, TranscriptSearchPage, TranscriptSearchTarget } from '../lib/gateway';
 import type { RunningTurn } from '../lib/running-turn';
 import { isLayerUp } from '../lib/edge-back';
@@ -16,36 +16,39 @@ function findLive(turn: RunningTurn | null, query: string): TranscriptSearchHit[
   const needle = query.toLowerCase();
   const add = (side: TranscriptSearchHit['side'], text?: string, part?: string) => {
     if (!text) return;
-    const start = text.toLowerCase().indexOf(needle);
-    if (start < 0) return;
-    hits.push({ turn_id: turnId, turn_position: turn.position ?? 0, side, part,
-      snippet: text, offsets: [{ start, end: start + needle.length }] });
+    const folded = text.toLowerCase();
+    for (let start = folded.indexOf(needle), occurrence = 0; start >= 0;
+      start = folded.indexOf(needle, start + needle.length), occurrence += 1) {
+      hits.push({ turn_id: turnId, turn_position: turn.position ?? 0, side, part, occurrence,
+        snippet: text, offsets: [{ start, end: start + needle.length }] });
+    }
   };
   // The gateway already searches committed steps and the request. The partial
   // step and streamed blocks exist only in this pane until they are committed.
+  // Like the gateway, find reads messages and answers, not thinking or tool output.
   for (const step of turn.iterations ?? []) {
-    if (!step.partial) continue;
-    add('thinking', step.thinking, step.id);
-    add('reply', step.assistant_prose, step.id);
-    add('reply', step.code, step.id);
-    for (const form of step.forms ?? []) {
-      if (form.silent) continue;
-      add('reply', form.stdout, step.id);
-    }
+    if (step.partial) add('reply', step.assistant_prose, step.id);
   }
   if (!turn.content) add('reply', turn.answer, 'live-answer');
   for (const block of turn.content ?? []) {
-    add(block.type === 'reasoning' ? 'thinking' : 'reply', block.markdown ?? block.text, block.id);
+    if (block.type === 'prose') add('reply', block.markdown, block.id);
+    else if (block.type === 'speech' || block.type === 'conversation') add('reply', block.text, block.id);
   }
   return hits;
 }
 
-function useFindKeys(surface: RefObject<HTMLElement | null>, isActive: boolean, isOpen: boolean, open: () => void, close: () => void) {
+function useFindKeys(isActive: boolean, isOpen: boolean, open: () => void, close: () => void) {
   useEffect(() => {
     if (!isActive) return;
     const keydown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isLayerUp() || !(event.target instanceof Node) || !surface.current?.contains(event.target)) return;
-      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
+      if (event.defaultPrevented || isLayerUp()) return;
+      // App views and diffs have their own find.
+      if (event.target instanceof Element && event.target.closest('[data-app-surface], .app-diff')) return;
+      // Cmd/Ctrl+F or Alt+F anywhere in the app, not only with focus in the session.
+      // `code` because Option+F on a Mac types `ƒ`.
+      const command = event.ctrlKey || event.metaKey;
+      const key = event.code === 'KeyF' || event.key.toLowerCase() === 'f';
+      if (command !== event.altKey && !event.shiftKey && key) {
         event.preventDefault();
         event.stopPropagation();
         open();
@@ -57,7 +60,7 @@ function useFindKeys(surface: RefObject<HTMLElement | null>, isActive: boolean, 
     };
     window.addEventListener('keydown', keydown, true);
     return () => window.removeEventListener('keydown', keydown, true);
-  }, [close, isActive, isOpen, open, surface]);
+  }, [close, isActive, isOpen, open]);
 }
 
 function useMatchPage(client: SearchClient, sid: string, needle: string, live: RunningTurn | null, index: number) {
@@ -98,10 +101,9 @@ function findStatus(query: string, error: boolean, ready: boolean, index: number
   return ready ? 'No matches' : 'Searching…';
 }
 
-export function useSessionFind({ client, sid, surface, isActive, live, reveal, clearReveal }: {
+export function useSessionFind({ client, sid, isActive, live, reveal, clearReveal }: {
   client: SearchClient;
   sid: string;
-  surface: RefObject<HTMLElement | null>;
   isActive: boolean;
   live: RunningTurn | null;
   reveal: (hit: TranscriptSearchTarget) => Promise<boolean>;
@@ -134,23 +136,24 @@ export function useSessionFind({ client, sid, surface, isActive, live, reveal, c
   useLayoutEffect(() => {
     if (isOpen) input.current?.focus();
   }, [isOpen]);
-  useFindKeys(surface, isActive, isOpen, open, close);
+  useFindKeys(isActive, isOpen, open, close);
   const revealSelected = useEffectEvent(async (hit: TranscriptSearchTarget) => reveal(hit));
   const turn = selected?.turn_id;
   const side = selected?.side;
   const part = selected?.part;
+  const occurrence = selected?.occurrence;
   const position = picked < saved ? selected?.turn_position : undefined;
-  const selectedKey = JSON.stringify([needle, picked, turn, side, part]);
+  const selectedKey = JSON.stringify([needle, picked, turn, side, part, occurrence]);
   useEffect(() => {
     if (!isOpen || !isActive || !turn || !side) return;
     let waiting = true;
     // The effect reports whether the async reveal succeeded for this exact pick.
     // react-doctor-disable-next-line react-doctor/no-pass-live-state-to-parent
-    void revealSelected({ turnId: turn, side, part, turnPosition: position, terms: [needle] }).then((ok) => {
+    void revealSelected({ turnId: turn, side, part, occurrence, turnPosition: position, terms: [needle] }).then((ok) => {
       if (waiting && ok) setLanded(selectedKey);
     }, () => undefined);
     return () => { waiting = false; };
-  }, [isOpen, isActive, needle, part, position, selectedKey, side, turn]);
+  }, [isActive, isOpen, needle, occurrence, part, position, selectedKey, side, turn]);
   const move = (step: number) => {
     if (total === 0) return;
     setIndex((picked + step + total) % total);

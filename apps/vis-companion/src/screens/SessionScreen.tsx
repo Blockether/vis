@@ -205,7 +205,7 @@ import {
   untilScrollRests,
 } from '../lib/reader-gesture';
 import { glideTo } from '../lib/scroll-glide';
-import { paintTranscriptHit, revealRenderedHit, type TranscriptHit } from '../lib/transcript-hit';
+import { clearTranscriptHit as unpaintTranscriptHit, holdTranscriptHit, revealRenderedHit, type TranscriptHit } from '../lib/transcript-hit';
 import {
   arrivedAtEnd,
   bottomOf,
@@ -6087,14 +6087,14 @@ export function SessionScreen({
   }, []);
   const clearTranscriptHit = useCallback(() => {
     cancelSearchReveal();
-    paintTranscriptHit();
+    unpaintTranscriptHit();
   }, [cancelSearchReveal]);
   useEffect(() => () => {
     const pending = revealRef.current;
     revealRef.current = null;
     pending?.stop.abort();
     pending?.done(false);
-    paintTranscriptHit();
+    unpaintTranscriptHit();
   }, [sid]);
   // The turn a jump glides to. Its chunk stays mounted until the glide ends, or the
   // chunk empties as the band leaves it behind and the glide loses its row.
@@ -6111,7 +6111,7 @@ export function SessionScreen({
     }
     if (intent !== 'reveal') {
       cancelSearchReveal();
-      paintTranscriptHit();
+      unpaintTranscriptHit();
     }
     if (intent !== 'focus') feedFocusRef.current = null;
     jumpPagingRef.current = { id, index, attempted: false };
@@ -6250,12 +6250,12 @@ export function SessionScreen({
           }
           followingRef.current = false;
           scrollAnchorRef.current = null;
-          seatScroller(viewport, viewport.scrollTop + ranges[0].getBoundingClientRect().top -
+          const active = holdTranscriptHit(row, pending.hit, ranges) ?? ranges[0];
+          seatScroller(viewport, viewport.scrollTop + active.getBoundingClientRect().top -
             viewport.getBoundingClientRect().top - JUMP_MARGIN);
           correctedTopRef.current = -1;
           captureScrollAnchor();
           correctedTopRef.current = viewport.scrollTop;
-          paintTranscriptHit(ranges);
           syncJump();
           pending.done(true);
         }, () => {
@@ -6542,7 +6542,7 @@ export function SessionScreen({
   const canExport = turns.length > 0;
   const liveFindTurn = paintedRunningTurn ?? runningTurn;
   const find = useSessionFind({
-    client, sid, surface: surfaceRef, isActive, live: liveFindTurn,
+    client, sid, isActive, live: liveFindTurn,
     reveal: revealTranscriptHit, clearReveal: clearTranscriptHit,
   });
   const revealSearchTarget = useEffectEvent((hit: TranscriptSearchTarget) => void revealTranscriptHit(hit));

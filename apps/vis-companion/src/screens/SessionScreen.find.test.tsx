@@ -50,7 +50,7 @@ it.each([
   expect(row).toHaveAttribute('aria-setsize', '64');
 });
 
-it('takes Cmd/Ctrl+F only in the session, and Escape restores focus', async () => {
+it('takes Cmd/Ctrl+F and Alt+F anywhere in the app, and Escape restores focus', async () => {
   const transcriptSearch = vi.fn(async () => ({ hits: [], total: 0, next_offset: null }));
   renderSessionScreen({ client: { transcriptSearch } });
   const composer = await screen.findByLabelText('Message Vis');
@@ -64,12 +64,17 @@ it('takes Cmd/Ctrl+F only in the session, and Escape restores focus', async () =
   expect(fireEvent.keyDown(find, { key: 'Escape' })).toBe(false);
   expect(screen.queryByRole('searchbox')).toBeNull();
   expect(document.activeElement).toBe(composer);
-  expect(fireEvent.keyDown(document.body, { key: 'f', ctrlKey: true })).toBe(true);
+  expect(fireEvent.keyDown(document.body, { key: 'f', code: 'KeyF', ctrlKey: true })).toBe(false);
+  expect(screen.getByRole('searchbox', { name: 'Find in transcript' })).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole('searchbox'), { key: 'Escape' });
+  // Option+F on a Mac types `ƒ`; the key code still names F.
+  expect(fireEvent.keyDown(document.body, { key: 'ƒ', code: 'KeyF', altKey: true })).toBe(false);
+  expect(screen.getByRole('searchbox', { name: 'Find in transcript' })).toBeTruthy();
 });
 
 it('pages the result set and wraps with Enter and Shift+Enter', async () => {
   const hit = (n: number) => ({
-    turn_id: `turn-${n}`, turn_position: n, side: 'request' as const,
+    turn_id: `turn-${n}`, turn_position: n, side: 'request' as const, occurrence: 0,
     snippet: 'sample', offsets: [{ start: 0, end: 6 }],
   });
   const transcriptSearch = vi.fn(async (_sid: string, _q: string, offset: number) => ({
@@ -97,7 +102,7 @@ it('finds text that has only streamed to the client', async () => {
   const reveal = vi.fn(async () => true);
   function Probe() {
     const surface = useRef<HTMLElement>(null);
-    const find = useSessionFind({ client, sid: 'session', surface, isActive: true, reveal,
+    const find = useSessionFind({ client, sid: 'session', isActive: true, reveal,
       live: { id: 'stream', request: 'foo', answer: 'Streaming a unique answer', iterations: [], startedAt: 0, status: 'running' },
     });
     return <section ref={surface}><button onClick={find.open}>Open find</button><SessionFind find={find} /></section>;
@@ -106,7 +111,7 @@ it('finds text that has only streamed to the client', async () => {
   fireEvent.click(screen.getByText('Open find'));
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'unique' } });
   await screen.findByText('1 of 1');
-  expect(reveal).toHaveBeenCalledWith({ turnId: 'stream', side: 'reply', part: 'live-answer', terms: ['unique'] });
+  expect(reveal).toHaveBeenCalledWith({ turnId: 'stream', side: 'reply', part: 'live-answer', occurrence: 0, terms: ['unique'] });
 });
 
 it('seats the picked find match in the session and clears its highlight on close', async () => {
@@ -115,7 +120,7 @@ it('seats the picked find match in the session and clears its highlight on close
     status: 'completed', iterations: [{ assistant_prose: `Reply number ${position}.` }],
   }));
   const transcriptSearch = vi.fn(async () => ({
-    hits: [{ turn_id: 't2', turn_position: 2, side: 'reply' as const, snippet: 'number 2', offsets: [{ start: 0, end: 8 }] }],
+    hits: [{ turn_id: 't2', turn_position: 2, side: 'reply' as const, occurrence: 0, snippet: 'number 2', offsets: [{ start: 0, end: 8 }] }],
     total: 1, next_offset: null,
   }));
   const highlights = { set: vi.fn(), delete: vi.fn() };
@@ -140,9 +145,9 @@ it('seats the picked find match in the session and clears its highlight on close
   await screen.findByText('1 of 1');
   await vi.waitFor(() => expect(bar.getAttribute('data-find-visible')).toBe('true'));
   expect(viewport.scrollTop).toBe(100 + 330 - 100 - JUMP_MARGIN);
-  expect(highlights.set).toHaveBeenCalledWith('transcript-hit', expect.anything());
+  expect(highlights.set).toHaveBeenCalledWith('transcript-hit-active', expect.anything());
   highlights.delete.mockClear();
   fireEvent.keyDown(find, { key: 'Escape' });
-  expect(highlights.delete).toHaveBeenCalledWith('transcript-hit');
+  expect(highlights.delete).toHaveBeenCalledWith('transcript-hit-active');
   vi.unstubAllGlobals();
 });

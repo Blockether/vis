@@ -1034,11 +1034,12 @@ function useMarkdownPieces(text: string): readonly SplitPiece[] {
 export const Markdown = memo(function Markdown({
   children,
   searchPart,
+  searchText,
   ...options
-}: MarkdownOptions & { children: string; searchPart?: string }) {
+}: MarkdownOptions & { children: string; searchPart?: string; searchText?: boolean }) {
   const pieces = useMarkdownPieces(children);
   return (
-    <div data-search-parts={searchPart} className="min-w-0 break-words [&>:first-child]:mt-0 [&>:last-child]:mb-0">
+    <div data-search-parts={searchPart} data-search-text={searchText ? '' : undefined} className="min-w-0 break-words [&>:first-child]:mt-0 [&>:last-child]:mb-0">
       {pieces.map((piece, index) => (
         <Fragment key={piece.start}>
           {/* The whole text also separates its blocks with a newline. */}
@@ -3390,6 +3391,7 @@ function DeliveredUserInputBand({
       </div>
       <div
         className="text-ui text-you-message-foreground mouse:text-title"
+        data-search-text
       >
         {messages.map((message, index) => (
           <DeliveredMessage
@@ -3568,7 +3570,7 @@ const TraceSegment = memo(function TraceSegment({
       {segment.head.prose && (
         // The trace owns outer gaps; prose only separates bands within this segment.
         <div className="py-2.5 text-ui text-vis-message first:pt-0 last:pb-0 mouse:text-title [&+*]:mt-0">
-          <Markdown>{segment.head.prose}</Markdown>
+          <Markdown searchText>{segment.head.prose}</Markdown>
         </div>
       )}
       {digest && (
@@ -4197,22 +4199,26 @@ function ReasoningBlock({ id, text }: { id: string; text: string }) {
 export const ContentBlockView = memo(function ContentBlockView({
   block,
   onOpenAttachment,
+  searchText,
 }: {
   block: ContentBlock;
   onOpenAttachment?: OpenAttachment;
+  /** Find in transcript searches this block: the answer, not a tool's output. */
+  searchText?: boolean;
 }) {
+  const text = searchText ? '' : undefined;
   switch (block.type) {
     case 'prose':
     case 'visual':
       return block.markdown ? (
-        <Markdown searchPart={block.id} onOpenAttachment={onOpenAttachment}>{block.markdown}</Markdown>
+        <Markdown searchPart={block.id} searchText={searchText && block.type === 'prose'} onOpenAttachment={onOpenAttachment}>{block.markdown}</Markdown>
       ) : null;
     case 'conversation':
-      return block.text ? <p data-search-parts={block.id} className="whitespace-pre-wrap break-words">{block.text}</p> : null;
+      return block.text ? <p data-search-parts={block.id} data-search-text={text} className="whitespace-pre-wrap break-words">{block.text}</p> : null;
     case 'silence':
       return null;
     case 'speech':
-      return block.text ? <SpeechBlock text={block.text} /> : null;
+      return block.text ? <div data-search-parts={block.id} data-search-text={text} className="contents"><SpeechBlock text={block.text} /></div> : null;
     case 'code':
       return (
         <Markdown searchPart={block.id} onOpenAttachment={onOpenAttachment}>
@@ -5476,7 +5482,7 @@ export const AssistantMessage = memo(function AssistantMessage({
             data-transcript-part
           >
             {shownBlocks.map((block) => (
-              <ContentBlockView key={block.id} block={block} onOpenAttachment={onOpenAttachment} />
+              <ContentBlockView key={block.id} block={block} onOpenAttachment={onOpenAttachment} searchText />
             ))}
             {fallback && <Markdown onOpenAttachment={onOpenAttachment}>{fallback}</Markdown>}
             {emptyStatus && <span>{emptyStatus}</span>}
@@ -6436,6 +6442,7 @@ export const UserMessage = memo(function UserMessage(props: UserMessageProps) {
       />
       <div
         className={`block whitespace-pre-wrap break-words text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
+        data-search-text
       >
         <UserMessageParts parts={parts} sid={sid} turnId={turnId} />
       </div>
@@ -6501,6 +6508,7 @@ function RichUserMessage({
           {() => (
             <div
               className={`block whitespace-pre-wrap break-words pb-2.5 text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
+              data-search-text
             >
               <UserCouncilMessageBody council={council} content={councilContent ?? children} />
             </div>
@@ -6509,6 +6517,7 @@ function RichUserMessage({
       ) : hasBody ? (
         <div
           className={`block whitespace-pre-wrap break-words text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
+        data-search-text
         >
           <UserMessageParts parts={parts} pictures={pictures} stored={stored} sid={sid} turnId={turnId} />
         </div>
