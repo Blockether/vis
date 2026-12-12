@@ -1011,3 +1011,20 @@ fn java_queue_reference_frames() {
         }
     }
 }
+
+#[test]
+fn an_image_marker_in_the_composer_has_the_colours_of_a_sent_chip() {
+    let palette = Theme::by_id("vis-dark").unwrap();
+    let state = walk("see [IMAGE #1] here", &[]);
+    let mut term = Terminal::new(TestBackend::new(40, 6)).unwrap();
+    term.draw(|f| composer::render(Rect::new(0, 0, 40, 6), f.buffer_mut(), &state, palette))
+        .unwrap();
+    let buf = term.backend().buffer();
+    let cell = buf
+        .content
+        .iter()
+        .find(|cell| cell.symbol() == "#")
+        .expect("the marker is drawn");
+    assert_eq!(cell.bg, palette.color("md-summary-bg"));
+    assert_eq!(cell.fg, palette.color("md-summary-fg"));
+}

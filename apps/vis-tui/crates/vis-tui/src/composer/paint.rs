@@ -148,8 +148,9 @@ pub fn render(area: Rect, buffer: &mut Buffer, state: &ComposerState, palette: &
         );
     }
     let normal = p.style("box-fg", "box-bg");
+    // The chip of a sent message, so a marker looks the same before and after the send.
     let chip = p
-        .style("dialog-fg", "input-field-bg")
+        .style("md-summary-fg", "md-summary-bg")
         .add_modifier(Modifier::BOLD);
     let tokens: Vec<_> = paste::tokens(state.editor.text()).collect();
     let selected = state.editor.selection();
