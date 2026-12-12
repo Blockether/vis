@@ -117,6 +117,32 @@ void tstt_session_bytes(const tstt_model *m, size_t *arena, size_t *pos_cache, i
  * Returns 0 on success, -1 on error. */
 int tstt_read_wav(const char *path, float **samples, int *n_samples);
 
+/* ---------------------------------------------------------------- BERT text classifier
+ * A 'VBRT' model (tools/convert_bert.py): a BERT-family encoder (WordPiece tokenizer, post-LN layers, int8 weights)
+ * with a classification head on the [CLS] token. Text is scored in windows of `win` tokens including [CLS]/[SEP],
+ * `stride` tokens apart, at most `maxwin` windows picked evenly over a longer input (the first and last are always
+ * scored); the score of the text is the highest window score. Used to spot prompt injection in tool output and
+ * documents. One loaded model can be scored from several threads at once: a call keeps all of its state to itself. */
+typedef struct vis_bert vis_bert;
+/* Maps and validates a .vbrt file, or uses a model image already in memory (the buffer must stay alive and be
+ * 64-byte aligned). NULL on a malformed model (a message goes to stderr). */
+vis_bert *vis_bert_load(const char *path);
+vis_bert *vis_bert_load_from_memory(const void *buf, size_t size);
+void vis_bert_free(vis_bert *b);
+/* Token ids of text[0..len), without [CLS]/[SEP] (add them yourself for a window). Writes up to cap ids and, when it is
+ * not NULL, cap (start, end) byte span pairs (the range of the word a piece came from). A cap of len + 2 is always
+ * enough. Returns the token count, which may exceed cap (nothing else is written then), or -1 on an error. */
+long vis_bert_tokenize(const vis_bert *b, const char *text, size_t len, int *ids, size_t cap, uint32_t *spans);
+/* Injection probability of text[0..len): the sigmoid of the highest window logit, with the byte range of that window
+ * (win_start/win_end, both optional). `probs`, when not NULL, receives the probability of each window up to `cap`.
+ * Returns 0, or -1 on an error (allocation, input over 2^32-1 bytes). */
+int vis_bert_score_ex(const vis_bert *b, const char *text, size_t len, float *prob, size_t *win_start,
+                      size_t *win_end, float *probs, int cap);
+/* vis_bert_score_ex without the per-window probabilities; -1.0 on an error. */
+float vis_bert_score(const vis_bert *b, const char *text, size_t len, size_t *win_start, size_t *win_end);
+/* Human-readable model summary ("" for NULL). */
+const char *vis_bert_info(const vis_bert *b);
+
 #ifdef __cplusplus
 }
 #endif

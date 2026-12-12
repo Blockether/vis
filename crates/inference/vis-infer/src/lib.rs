@@ -1,10 +1,14 @@
-//! Safe Rust API over the C speech recognition engine in `c/src`.
+//! Safe Rust API over the C engine in `c/src`.
 //!
-//! A [`Model`] maps one `.tstt` file. [`Model::transcribe`] decodes a whole recording; a [`Stream`] decodes
+//! A [`Model`] maps one `.tstt` speech file: [`Model::transcribe`] decodes a whole recording, a [`Stream`] decodes
 //! live audio in fixed chunks and returns only the new text of each feed. Audio is 16 kHz mono `f32`.
+//! A [`BertClassifier`] maps one `.vbrt` text classifier: [`BertClassifier::score`] returns the prompt-injection
+//! probability of a text, one model shared by any number of threads.
 
-use std::ffi::{CStr, CString, c_char, c_int};
+use std::alloc::{Layout, alloc, dealloc};
+use std::ffi::{CStr, CString, c_char, c_int, c_long, c_void};
 use std::fmt;
+use std::ops::Range;
 use std::path::Path;
 use std::ptr::NonNull;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -78,6 +82,8 @@ pub enum Error {
     Audio(&'static str),
     /// The engine returned an error while decoding.
     Decode,
+    /// The classifier could not score the text (out of memory, or the text is over 4 GiB).
+    Score,
 }
 
 impl fmt::Display for Error {
@@ -87,6 +93,7 @@ impl fmt::Display for Error {
             Self::Option(what) => write!(f, "speech model rejected {what}"),
             Self::Audio(what) => write!(f, "invalid audio: {what}"),
             Self::Decode => f.write_str("speech decoding failed"),
+            Self::Score => f.write_str("text scoring failed"),
         }
     }
 }
@@ -348,6 +355,196 @@ impl Drop for Stream {
     fn drop(&mut self) {
         // SAFETY: raw came from tstt_stream_new and is freed once.
         unsafe { tstt_stream_free(self.raw.as_ptr()) }
+    }
+}
+
+/// One loaded text classifier: a BERT-family encoder (int8 weights, WordPiece) with a classification head.
+///
+/// [`BertClassifier::score`] takes `&self`, so one loaded model serves any number of threads; the weights are read
+/// in place and every call keeps its own scratch memory.
+pub struct BertClassifier {
+    raw: NonNull<RawBert>,
+    _image: Option<Image>,
+}
+
+#[repr(C)]
+struct RawBert {
+    _private: [u8; 0],
+}
+
+unsafe extern "C" {
+    fn vis_bert_load(path: *const c_char) -> *mut RawBert;
+    fn vis_bert_load_from_memory(buf: *const c_void, size: usize) -> *mut RawBert;
+    fn vis_bert_free(b: *mut RawBert);
+    fn vis_bert_tokenize(
+        b: *const RawBert,
+        text: *const c_char,
+        len: usize,
+        ids: *mut c_int,
+        cap: usize,
+        spans: *mut u32,
+    ) -> c_long;
+    fn vis_bert_score_ex(
+        b: *const RawBert,
+        text: *const c_char,
+        len: usize,
+        prob: *mut f32,
+        win_start: *mut usize,
+        win_end: *mut usize,
+        probs: *mut f32,
+        cap: c_int,
+    ) -> c_int;
+    fn vis_bert_info(b: *const RawBert) -> *const c_char;
+}
+
+/// A model image, copied out of the caller's slice: the C engine reads the int8 weights in place, and a tensor read
+/// is a cast, so the buffer is 64-byte aligned and stays alive as long as the model.
+struct Image {
+    ptr: NonNull<u8>,
+    len: usize,
+}
+
+// SAFETY: an Image owns one allocation and never hands out a reference to it, so moving it or sharing the handle
+// between threads is sound; the bytes behind it never change after load.
+unsafe impl Send for Image {}
+// SAFETY: see above.
+unsafe impl Sync for Image {}
+
+impl Image {
+    fn copy(bytes: &[u8]) -> Option<Self> {
+        let len = bytes.len().max(64);
+        let layout = Layout::from_size_align(len, 64).ok()?;
+        // SAFETY: the layout has a non-zero size, so alloc returns a block of len bytes or null.
+        let ptr = NonNull::new(unsafe { alloc(layout) })?;
+        // SAFETY: ptr holds len bytes, bytes is shorter.
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr.as_ptr(), bytes.len()) };
+        Some(Self { ptr, len })
+    }
+}
+
+impl Drop for Image {
+    fn drop(&mut self) {
+        // SAFETY: the pointer and the layout are the ones Image::copy allocated.
+        unsafe {
+            dealloc(
+                self.ptr.as_ptr(),
+                Layout::from_size_align_unchecked(self.len, 64),
+            )
+        }
+    }
+}
+
+// SAFETY: the C model is immutable after load; a score call allocates its own state and frees it before it returns.
+unsafe impl Send for BertClassifier {}
+// SAFETY: see above.
+unsafe impl Sync for BertClassifier {}
+
+/// The verdict on one text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Score {
+    /// Injection probability in `0.0..=1.0`: the highest window score of the text.
+    pub prob: f32,
+    /// Byte range of the window that produced it.
+    pub window: Range<usize>,
+}
+
+impl BertClassifier {
+    /// Copies a `.vbrt` image and loads it from memory (64-byte aligned internally).
+    pub fn load(bytes: &[u8]) -> Result<Self, Error> {
+        let image = Image::copy(bytes).ok_or(Error::Score)?;
+        // SAFETY: the buffer is aligned and outlives the model (dropped after vis_bert_free).
+        let raw = NonNull::new(unsafe {
+            vis_bert_load_from_memory(image.ptr.as_ptr().cast(), bytes.len())
+        })
+        .ok_or_else(|| Error::Load("model image".to_string()))?;
+        Ok(Self {
+            raw,
+            _image: Some(image),
+        })
+    }
+
+    /// Maps and validates a `.vbrt` file (the engine reads it into memory once).
+    pub fn open(path: &Path) -> Result<Self, Error> {
+        let shown = path.display().to_string();
+        let c = CString::new(path.as_os_str().to_string_lossy().as_bytes())
+            .map_err(|_| Error::Load(shown.clone()))?;
+        // SAFETY: c is a valid NUL-terminated path.
+        let raw = NonNull::new(unsafe { vis_bert_load(c.as_ptr()) }).ok_or(Error::Load(shown))?;
+        Ok(Self { raw, _image: None })
+    }
+
+    /// Token ids of `text` without `[CLS]`/`[SEP]` (add them yourself to build a window by hand).
+    #[must_use]
+    pub fn tokenize(&self, text: &str) -> Vec<u32> {
+        let bytes = text.as_bytes();
+        let cap = bytes.len() + 2;
+        let mut ids = vec![0 as c_int; cap];
+        // SAFETY: text is bytes.len() bytes; ids has cap slots; one token needs at least one byte.
+        let n = unsafe {
+            vis_bert_tokenize(
+                self.raw.as_ptr(),
+                bytes.as_ptr().cast(),
+                bytes.len(),
+                ids.as_mut_ptr(),
+                cap,
+                std::ptr::null_mut(),
+            )
+        };
+        let n = usize::try_from(n).unwrap_or(0).min(cap);
+        ids.truncate(n);
+        ids.into_iter()
+            .map(|id| id.max(0).cast_unsigned())
+            .collect()
+    }
+
+    /// Scores `text`: the highest window probability and the byte range of that window.
+    pub fn score(&self, text: &str) -> Result<Score, Error> {
+        let bytes = text.as_bytes();
+        let mut prob = 0f32;
+        let mut span = (0usize, 0usize);
+        // SAFETY: text is bytes.len() bytes; on success the engine writes the probability and the window range.
+        let rc = unsafe {
+            vis_bert_score_ex(
+                self.raw.as_ptr(),
+                bytes.as_ptr().cast(),
+                bytes.len(),
+                &raw mut prob,
+                &raw mut span.0,
+                &raw mut span.1,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if rc != 0 {
+            return Err(Error::Score);
+        }
+        Ok(Score {
+            prob,
+            window: span.0..span.1,
+        })
+    }
+
+    /// Human-readable model summary.
+    #[must_use]
+    pub fn info(&self) -> String {
+        // SAFETY: raw is a loaded model; the string is owned by the model.
+        let info = unsafe { CStr::from_ptr(vis_bert_info(self.raw.as_ptr())) };
+        info.to_string_lossy().into_owned()
+    }
+}
+
+impl Drop for BertClassifier {
+    fn drop(&mut self) {
+        // SAFETY: raw came from a load call and is freed once; the image is dropped after this.
+        unsafe { vis_bert_free(self.raw.as_ptr()) }
+    }
+}
+
+impl fmt::Debug for BertClassifier {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BertClassifier")
+            .field("raw", &self.raw)
+            .finish()
     }
 }
 

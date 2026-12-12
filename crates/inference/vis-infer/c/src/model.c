@@ -28,7 +28,6 @@
 #define NFFT 512
 #define HOP 160
 #define WIN 400
-#define HDR_SIZE 76  /* 'TSTT' + version + n_tensors + 16 hparams */
 enum { SUB_STRIDING = 0, SUB_DW_STRIDING = 1 }; /* hparams[13] */
 
 #ifdef TSTT_PROFILE /* coarse per-stage timers, printed at exit */
@@ -45,15 +44,6 @@ static void prof_dump(void) { double s = 0; for (int i = 0; i < NPROF; i++) s +=
 #define PB(i)
 #define PE(i)
 #endif
-enum { DT_F32 = 0, DT_I8 = 1, DT_Q4 = 2, DT_BYTES = 3, DT_F16 = 4 };
-
-#pragma pack(push, 1)
-typedef struct {
-    char name[64];
-    uint32_t dtype, ndim, shape[4], group, pad;
-    uint64_t offset, nbytes, scale_offset, scale_nbytes;
-} tdir_t;
-#pragma pack(pop)
 typedef char tdir_size_check[sizeof(tdir_t) == 128 ? 1 : -1];
 
 typedef struct { const float *g, *b; } ln_t;

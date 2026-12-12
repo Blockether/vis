@@ -2,7 +2,15 @@
 
 use std::env;
 
-const SOURCES: [&str; 5] = ["frontend.c", "model.c", "wav.c", "dispatch.c", "threads.c"];
+const SOURCES: [&str; 7] = [
+    "frontend.c",
+    "model.c",
+    "wav.c",
+    "dispatch.c",
+    "threads.c",
+    "bert.c",
+    "bert_tok.c",
+];
 
 fn base() -> cc::Build {
     let mut build = cc::Build::new();
@@ -35,7 +43,24 @@ fn kernel(name: &str, source: &str, flags: &[&str], defines: &[&str]) {
 }
 
 fn main() {
-    println!("cargo:rerun-if-changed=c/src");
+    // One line per file: a directory's own mtime does not change when a file inside it is edited.
+    for source in SOURCES {
+        println!("cargo:rerun-if-changed=c/src/{source}");
+    }
+    for source in [
+        "kernels.h",
+        "simd.h",
+        "internal.h",
+        "tstt.h",
+        "bert.h",
+        "kernels.c",
+        "kernels_x86_vnni.c",
+        "kernels_arm64_sdot.c",
+        "kernels_arm64_fp16.c",
+    ] {
+        println!("cargo:rerun-if-changed=c/src/{source}");
+    }
+    println!("cargo:rerun-if-changed=build.rs");
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let mut lib = base();
     for source in SOURCES {

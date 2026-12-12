@@ -7,6 +7,20 @@
 #error "tstt reads the little-endian .tstt format by pointer cast; big-endian targets are not supported"
 #endif
 
+/* Container header and directory entry, shared by the speech models (model.c) and the text models (bert.c). One
+ * flat little-endian file: 'TSTT'/'VBRT' u32 version, u32 n_tensors, u32 hparams[16], then one 128-byte directory
+ * entry per tensor, then the tensor data at 64-byte-aligned offsets. */
+#define HDR_SIZE 76
+enum { DT_F32 = 0, DT_I8 = 1, DT_Q4 = 2, DT_BYTES = 3, DT_F16 = 4 };
+
+#pragma pack(push, 1)
+typedef struct {
+    char name[64];
+    uint32_t dtype, ndim, shape[4], group, pad;
+    uint64_t offset, nbytes, scale_offset, scale_nbytes;
+} tdir_t;
+#pragma pack(pop)
+
 /* A weight matrix W[N][K] (row-major, PyTorch Linear layout). Either f32, f16 (IEEE half, used by the f16 GEMM), or
  * int8 with one f32 scale per (row, group of G along K). Per-channel int8 is simply G == K. */
 typedef struct {
