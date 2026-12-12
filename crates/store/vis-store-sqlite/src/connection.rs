@@ -10,9 +10,10 @@ use std::time::Duration;
 
 use crate::schema::schema;
 use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
-/// The native store generation. Generation 38 adds the sealed `secret` table;
-/// generation 37 lets sessions select a runtime by name.
-pub const GENERATION: i64 = 38;
+/// The native store generation. Generation 39 drops the subagent model columns;
+/// generation 38 adds the sealed `secret` table; generation 37 lets sessions
+/// select a runtime by name.
+pub const GENERATION: i64 = 39;
 // The vendored `schema.sql` must be the generation that this store writes.
 const _: () = assert!(crate::sql::GENERATION == GENERATION);
 const WRITE_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -398,7 +399,7 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
         crate::sql::DISPLAY_REQUEST_FROM => {
             db.execute_batch(crate::sql::DISPLAY_REQUEST_UPGRADE)?
         }
-        32..=37 => (),
+        32..=38 => (),
         _ => return Err(SchemaError::mismatch(Some(stored))),
     }
     let schema = schema()?;
@@ -414,6 +415,7 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
         db.execute_batch(upgrade)?;
     }
     remove_runtime_pins(db, &schema)?;
+    remove_agent_models(db)?;
     let (_, secrets) = schema
         .split_once("-- Sealed secrets (generation 38).")
         .ok_or(Error::Invalid("Missing schema upgrade."))?;
@@ -423,6 +425,20 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
         "UPDATE vis_schema SET generation=?1,updated_at=?2 WHERE id=1",
         (GENERATION, now_ms()),
     )?;
+    Ok(())
+}
+
+/// The gateway picks subagent models from settings, so the agent row keeps none.
+fn remove_agent_models(db: &Connection) -> Result<()> {
+    for column in ["allowed_models", "fallback_model"] {
+        if db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('session_agent') WHERE name=?1)",
+            [column],
+            |r| r.get::<_, bool>(0),
+        )? {
+            db.execute_batch(&format!("ALTER TABLE session_agent DROP COLUMN {column};"))?;
+        }
+    }
     Ok(())
 }
 

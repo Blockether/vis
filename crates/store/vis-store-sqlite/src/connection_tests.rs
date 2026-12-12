@@ -395,13 +395,47 @@ fn upgrades_generation_37_with_the_secret_table() {
                 db.query_row("SELECT generation FROM vis_schema WHERE id=1", [], |r| {
                     r.get(0)
                 })?;
-            assert_eq!(generation, 38);
+            assert_eq!(generation, GENERATION);
             let secret: i64 = db.query_row(
                 "SELECT count(*) FROM sqlite_schema WHERE name IN ('secret','idx_secret_name')",
                 [],
                 |r| r.get(0),
             )?;
             assert_eq!(secret, 2);
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn upgrades_generation_38_without_the_subagent_model_columns() {
+    let temp = Temp::new();
+    SqliteStore::open(&temp.0).unwrap().close();
+    let conn = Connection::open(temp.0.join("store.db")).unwrap();
+    conn.execute_batch(
+        "ALTER TABLE session_agent ADD COLUMN allowed_models TEXT
+           CHECK (allowed_models IS NULL OR json_valid(allowed_models));
+         ALTER TABLE session_agent ADD COLUMN fallback_model TEXT
+           CHECK (fallback_model IS NULL OR json_valid(fallback_model));
+         UPDATE vis_schema SET generation=38 WHERE id=1;",
+    )
+    .unwrap();
+    drop(conn);
+    let store = SqliteStore::open(&temp.0).unwrap();
+    store
+        .read(|db| {
+            let generation: i64 =
+                db.query_row("SELECT generation FROM vis_schema WHERE id=1", [], |r| {
+                    r.get(0)
+                })?;
+            assert_eq!(generation, GENERATION);
+            let left: i64 = db.query_row(
+                "SELECT count(*) FROM pragma_table_info('session_agent')
+                 WHERE name IN ('allowed_models','fallback_model')",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(left, 0);
             Ok(())
         })
         .unwrap();
