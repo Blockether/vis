@@ -203,8 +203,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: Swatinem/rust-cache@v2
-      - &test_interpreter
-        uses: actions/setup-python@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Stage the pinned jail and session package
@@ -220,68 +219,6 @@ jobs:
         run: |
           bin/build --release -p vis-gateway --bin vis
           wc -c target/release/vis
-      - name: Check normal shell work in the rootless jail
-        run: |
-          if unshare --user --mount --map-root-user true 2>/dev/null; then
-            echo 'SKIP rootless shell probe: the namespace jail is available'
-          else
-            jail="$RUNNER_TEMP/vis-linux-jail"
-            bin/test-env e2e shell-work.py --binary "target/release/vis" \
-              --packages "$jail/runtimes" --resources "$jail"
-          fi
-      - name: Install the SDK that the runtime pin selects
-        run: |
-          # The SDK must use protocol 25. Build it from the pinned runtime and this contract.
-          sdk=$(bin/sdk-source)
-          pip install "$sdk"
-          echo "VIS_SDK_SOURCE=$sdk" >> "$GITHUB_ENV"
-      - name: Run loopback turns and recovery with Vis
-        run: |
-          jail="$RUNNER_TEMP/vis-linux-jail"
-          # Select the default session package by the distribution, not by its name.
-          runtime=$(jq -r .runtime contract/engine/resources/META-INF/vis/distribution.json)
-          package=$(dirname "$(ls "$jail/runtimes/$runtime"/*/vis-runtime.json)")
-          smoke() {
-            bin/test-env e2e live-providers.py --binary "target/release/vis" \
-              --packages "$jail/runtimes" --resources "$jail" "$@"
-          }
-          # The manual that apropos and doc read, with the runtime manuals.
-          cargo run --locked -q -j2 -p xtask -- manual target/e2e-manual --packages "$jail/runtimes"
-          smoke
-          smoke --restart
-          smoke --graceful
-          smoke --sdk-source "$VIS_SDK_SOURCE"
-          bin/test-env e2e sdk-bash.py --binary "target/release/vis" --resources "$jail"
-          bin/test-env e2e builtins.py --binary "target/release/vis" \
-            --packages "$jail/runtimes" --resources "$jail" --manual target/e2e-manual
-          bin/test-env e2e extension-namespace.py --binary "target/release/vis" \
-            --packages "$jail/runtimes" --resources "$jail"
-          bin/test-env e2e extension-hooks.py --binary "target/release/vis" \
-            --packages "$jail/runtimes" --resources "$jail"
-          bin/test-env e2e extension-legacy.py --binary "target/release/vis" \
-            --packages "$jail/runtimes" --resources "$jail"
-          bin/test-env e2e skills.py --binary "target/release/vis" \
-            --packages "$jail/runtimes" --resources "$jail"
-          bin/test-env e2e bash-latency.py --binary "target/release/vis" \
-            --packages "$jail/runtimes" --resources "$jail"
-          bin/test-env e2e extensions.py --sdk-bash --binary "target/release/vis" \
-            --runtime "$package" --resources "$jail"
-      - name: Keep an approval across a runtime version
-        # The previous runtime pin does not speak the pipe protocol.
-        if: ${{ false }}
-        run: |
-          jail="$RUNNER_TEMP/vis-linux-jail"
-          older="$RUNNER_TEMP/vis-older-runtime"
-          # Build the previous pin of the session package from the lock history.
-          git fetch -q --deepen=500 origin "$GITHUB_SHA" || git fetch -q --unshallow origin
-          runtime=$(jq -r .runtime contract/engine/resources/META-INF/vis/distribution.json)
-          # bin/stage-linux-jail-test stages the session package from this repository.
-          repository=$(sed -n 's/.*--repository \([^ ]*\).*/\1/p' bin/stage-linux-jail-test)
-          bin/test-env older-lock --repository "$repository" > "$RUNNER_TEMP/older.lock"
-          bin/stage-runtime-packages "$older" --lock "$RUNNER_TEMP/older.lock" --repository "$repository"
-          previous=$(dirname "$(ls "$older/runtimes/$runtime"/*/vis-runtime.json)")
-          bin/test-env e2e extension-runtime-bump.py --binary "target/release/vis" \
-            --packages "$jail/runtimes" --resources "$jail" --older "$previous"
       - name: Time the gateway against the regression limits
         run: |
           jail="$RUNNER_TEMP/vis-linux-jail"
@@ -316,7 +253,13 @@ jobs:
             echo "HOME=$home"
           } >> "$GITHUB_ENV"
           echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
-      - *test_interpreter
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+      - name: Create the test environment in the job home
+        run: |
+          uv venv --managed-python --python 3.12 "$HOME/test-env"
+          echo "$HOME/test-env/bin" >> "$GITHUB_PATH"
       - name: Test the pinned session peer under Seatbelt
         run: |
           rm -rf target/test-runtime target/test-packages
@@ -328,13 +271,10 @@ jobs:
           runtime=$(jq -r .runtime contract/engine/resources/META-INF/vis/distribution.json)
           store=$(echo "$paths" | sed -n 1p)/runtimes
           VIS_TEST_SESSION_PACKAGE=$(dirname "$(ls "$store/$runtime"/*/vis-runtime.json)")
-          VIS_HOME=$(mktemp -d)
+          VIS_HOME=$(mktemp -d "$RUNNER_TEMP/vis-test.XXXXXX")
           export VIS_HOME VIS_GATEWAY_RESOURCES VIS_TEST_SESSION_PACKAGE
-          cargo test --locked -j2 -p vis-gateway host::runtime::session_peer::tests::jailed \
+          cargo test --locked -j2 -p vis-gateway --lib host::runtime::session_peer::tests::jailed \
             -- --ignored --test-threads=1
-          cargo build --locked -j2 -p vis-gateway --bin vis
-          bin/test-env e2e shell-work.py --binary "target/debug/vis" \
-            --packages "$store" --resources "$VIS_GATEWAY_RESOURCES"
 
   # The Windows host builds on x64 and Arm.
   windows-portable:

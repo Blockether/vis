@@ -139,6 +139,11 @@ fn grants(profile: &Profile, home: &Path, temp: &Path) -> io::Result<Grants> {
         }
         grant(&mut grants, path, EXECUTE)?;
     }
+    grant_writable(&mut grants, profile, temp)?;
+    Ok(grants)
+}
+
+fn grant_writable(grants: &mut Grants, profile: &Profile, temp: &Path) -> io::Result<()> {
     let mut missing = Vec::new();
     for path in profile
         .read_write
@@ -146,7 +151,7 @@ fn grants(profile: &Profile, home: &Path, temp: &Path) -> io::Result<Grants> {
         .map(PathBuf::as_path)
         .chain([temp])
     {
-        if !grant(&mut grants, path, WRITE | EXECUTE)? {
+        if !grant(grants, path, WRITE | EXECUTE)? {
             missing.push((path, resolve_missing(path)?));
         }
     }
@@ -164,7 +169,7 @@ fn grants(profile: &Profile, home: &Path, temp: &Path) -> io::Result<Grants> {
             ));
         }
     }
-    Ok(grants)
+    Ok(())
 }
 
 fn grant(grants: &mut Grants, path: &Path, rights: u8) -> io::Result<bool> {

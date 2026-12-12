@@ -616,7 +616,9 @@ impl Child {
             } == 0
             {
                 // SAFETY: waitid succeeded. Zero si_pid means no child was ready.
-                let ready = unsafe { info.assume_init().si_pid() } != 0;
+                let status = unsafe { info.assume_init() };
+                // SAFETY: waitid reports child status in the SIGCHLD fields.
+                let ready = unsafe { status.si_pid() } != 0;
                 if ready {
                     // SAFETY: WNOWAIT keeps the child slot and its private group ID reserved.
                     unsafe { libc::kill(-self.pid, libc::SIGKILL) };
