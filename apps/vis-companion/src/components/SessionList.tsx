@@ -224,7 +224,11 @@ function SessionRowSurface({
 }) {
   const layout =
     // A grouped row stands beside its 4px rail (`--row-rail`); its text still starts 16px from the edge.
-    'flex min-h-10 min-w-0 flex-1 items-center py-1 pl-[calc(1rem-var(--row-rail,0px))] pr-2 text-left mouse:min-h-7 mouse:py-0';
+    // EVEN GAPS on the right: star, age, chevron and menu stand 28px apart, ink to ink.
+    // The chevron and menu pitch belongs to HeaderActions, shared with every header, so
+    // the row matches it: the age fits its text, a 27px grid gap plus the star's 1px inset
+    // before it, and 14px (16px with a mouse) plus the chevron button's padding after it.
+    'flex min-h-10 min-w-0 flex-1 items-center py-1 pl-[calc(1rem-var(--row-rail,0px))] pr-3.5 text-left mouse:min-h-7 mouse:py-0 mouse:pr-4';
   const [isPressed, setIsPressed] = useState(false);
   useEffect(() => {
     if (!isPressed) return;
@@ -784,7 +788,7 @@ export const SessionRow = memo(function SessionRow({
               {/* Narrow lists stack metadata under the title. The container, not the
                   viewport, selects the full-width table so desktop sidebars stay readable.
                   The favorite shares the status cluster; no leading mark indents the title. */}
-              <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-0.5">
+              <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-[27px] gap-y-0.5">
                 {/* The NAME, and nothing but the name. The badges used to ride inside this
               cell, so every row started its flags at a different x — the longer the
               title, the further right its `NEW` — and a long title pushed them off
@@ -913,7 +917,7 @@ export const SessionRow = memo(function SessionRow({
                   )}
                 </span>
                 <span
-                  className="col-start-3 row-start-1 w-[3ch] justify-self-end whitespace-nowrap text-right font-mono text-meta text-dialog-hint tabular-nums"
+                  className="col-start-3 row-start-1 justify-self-end whitespace-nowrap font-mono text-meta text-dialog-hint tabular-nums"
                   title={formatExact(timestamp)}
                 >
                   {rowAge(timestamp)}

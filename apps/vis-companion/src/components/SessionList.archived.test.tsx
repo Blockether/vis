@@ -216,3 +216,26 @@ describe('the status dot of a session row', () => {
     expect(new Set(tones).size).toBe(tones.length);
   });
 });
+
+// Regression, user report: the star, the age, the chevron and the menu stood 12-20px,
+// 20px and 28px apart, because the age sat right-aligned in a fixed column. jsdom has no layout, so this pins the classes the even gaps
+// come from; `npm run look -- SessionStatus` shows them.
+describe('the right edge of a session row', () => {
+  it('spaces star, age and chevron at the menu pitch', () => {
+    const { container } = render(
+      <SessionRow
+        session={{ ...STORY_SESSION_ROW, ...idle }}
+        group={null}
+        draft={EMPTY_DRAFT_MESSAGE}
+        conn={STORY_GATEWAYS[0]}
+        needle=""
+        commands={{ open: vi.fn(), rename: vi.fn(async () => {}), requestDelete: vi.fn(), toggleStar: vi.fn() }}
+        deletion={null}
+      />,
+    );
+    const age = container.querySelector<HTMLElement>('.tabular-nums[title]')!;
+    expect(age.className).not.toMatch(/\bw-\[/);
+    expect(age.parentElement).toHaveClass('gap-x-[27px]');
+    expect(container.querySelector('[data-session-id]')).toHaveClass('pr-3.5', 'mouse:pr-4');
+  });
+});
