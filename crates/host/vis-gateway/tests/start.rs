@@ -379,6 +379,13 @@ fn vis_starts_on_its_assigned_port_and_cleans_up_on_term() {
     assert_eq!(data["port"], port);
     assert_eq!(data["machine_name"], "Fixture Machine");
     assert_eq!(data["secret_match"], false);
+    assert_eq!(
+        data["protocol"]["version"],
+        option_env!("VIS_VERSION")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(env!("CARGO_PKG_VERSION"))
+    );
     let revision = option_env!("VIS_BUILD_ID").map(str::to_owned).or_else(|| {
         let output = Command::new("git")
             .args(["rev-parse", "--verify", "HEAD"])

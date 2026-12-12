@@ -7,10 +7,10 @@ pub const HELP: &str = include_str!("../../../fixtures/cli/help.txt");
 const SCREEN_USAGE: &str = "vis-agent [--runtime ID] tui [--gateway HOST[:PORT]] [--gateway-token TOKEN] [--session-id ID | --resume | --continue] [--no-global] [--no-project] [--vanilla] [--extensions LIST] [--tools LIST] [--debug]";
 
 pub fn version() -> &'static str {
-    option_env!("VIS_TUI_RELEASE")
+    option_env!("VIS_VERSION")
         .map(str::trim)
         .filter(|v| !v.is_empty())
-        .unwrap_or("dev")
+        .unwrap_or(env!("CARGO_PKG_VERSION"))
 }
 
 #[derive(PartialEq, Eq)]

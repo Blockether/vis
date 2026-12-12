@@ -247,7 +247,7 @@ fn index(entries: &[Entry]) -> String {
         .map(|entry| format!("  {} — {}", entry.name, entry.summary()))
         .collect();
     let mut out = format!(
-        "Tools of this session. `await doc(\"name\")` gives one page, `await apropos(\"pattern\")` searches.\n{}",
+        "Functions bound inside this session. Call `doc` with a name to read one page or `apropos` with a pattern to search.\n{}",
         rows.join("\n")
     );
     for (kind, title) in [("guide", "Guides"), ("skill", "Skills")] {
@@ -304,7 +304,7 @@ pub(crate) fn doc(facts: &Value, target: &str, live: &Value, guides: Vec<Guide>)
         ));
     }
     json!(format!(
-        "doc: no entry for {target:?}. Search with `await apropos({:?})`.",
+        "doc: no entry for {target:?}. Call `apropos` with {:?} to search.",
         target
     ))
 }

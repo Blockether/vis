@@ -54,6 +54,6 @@ Call `terminal.draw(|frame| view::draw(frame, &app))` and check
 |---|---|
 | Audio diagnostics | Native device lists are unavailable. |
 | Terminal scheme | Unix reads the startup report or falls back to system checks. Live DSR/OSC updates and Windows reports need an input reader that forwards them to the scheme handler. |
-| Version | Set `VIS_TUI_RELEASE` to the release version at build time. The default is `dev`. |
+| Version | The TUI and gateway use the workspace version. Release builds set `VIS_VERSION`. |
 | Default gateway | `vis-agent gateway tui` starts or finds the local daemon and holds the parent lease. Without the launcher, a development checkout can connect to an existing daemon at the default loopback address. |
 | Explicit gateway address | Connects directly without starting a daemon. |

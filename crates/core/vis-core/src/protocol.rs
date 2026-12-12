@@ -114,11 +114,14 @@ impl<'a> Verdict<'a> {
                 ],
             ),
             _ => (
-                "Update this client",
+                "Missing or invalid Vis protocol",
                 format!(
-                    "This {name} did not advertise the current Vis wire protocol and is unsupported."
+                    "This {name} sent no valid X-Vis-Protocol header. The gateway speaks protocol {PROTOCOL}. In a Vis session, use the functions bound in your runtime instead of calling the gateway over HTTP."
                 ),
-                client_remedy,
+                [
+                    "Open Companion or connect with the Vis client.",
+                    "For an API integration, use the Vis SDK or advertise the protocol your client implements.",
+                ],
             ),
         };
         let message = format!("{title} — {summary}");

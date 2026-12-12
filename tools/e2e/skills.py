@@ -160,7 +160,7 @@ def check(host, args, root, session_root, bodies):
     for name in ("/skill:root-review", "/skill:web-check", "/skill:fixture-skills/browse"):
         assert name in names, names
     row, system, user = run_turn(host, sid, "/skill:web-check fix the build", bodies)
-    assert user.startswith('Use the skill "web-check" for this task: read it with `await doc("web-check")`'), user
+    assert user.startswith('Use the skill "web-check" for this task: call the bound `doc` function with "web-check"'), user
     assert f"belongs to the project at {session_root / 'apps/web'}." in user, user
     assert str(session_root / "apps/web/.claude/skills/web-check/scripts/check.sh") in user, user
     assert user.endswith("Task: fix the build"), user

@@ -202,6 +202,12 @@ fn lifecycle_handler_answers_match_their_contracts() {
     }
     let refused = ready(gateway.handle(Request::new("GET", "/v1/admin/status")));
     assert_eq!(refused.status, 426);
+    let body = data(&refused);
+    assert_eq!(body["error"]["title"], "Missing or invalid Vis protocol");
+    let message = body["error"]["message"].as_str().unwrap();
+    assert!(message.contains("X-Vis-Protocol"));
+    assert!(message.contains("session"));
+    assert!(!message.contains("Update this client"));
     validate("incompatible_protocol", &data(&refused), &registry);
 }
 

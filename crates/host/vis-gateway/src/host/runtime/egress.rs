@@ -170,6 +170,17 @@ mod tests {
         let proxy = start(live.clone(), std::env::temp_dir().join("vis-egress-home"))
             .await
             .unwrap();
+        for request in [
+            "GET http://127.0.0.1:7890/ HTTP/1.1",
+            "CONNECT 127.0.0.1:7890 HTTP/1.1",
+        ] {
+            let (status, body) = send(&proxy, request).await;
+            assert_eq!(status, 403);
+            assert!(
+                body.contains("gateway") && body.contains("session"),
+                "{body}"
+            );
+        }
         let get = format!("GET http://127.0.0.1:{port}/data HTTP/1.1");
         let post = format!("POST http://127.0.0.1:{port}/data HTTP/1.1");
         assert_eq!(send(&proxy, &get).await, (200, "yes".into()));

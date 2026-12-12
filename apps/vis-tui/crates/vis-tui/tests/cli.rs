@@ -31,10 +31,10 @@ fn help_aliases_show_usage_and_options_on_stdout() {
 
 #[test]
 fn version_aliases_work_without_a_tty() {
-    let version = option_env!("VIS_TUI_RELEASE")
+    let version = option_env!("VIS_VERSION")
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or("dev");
+        .unwrap_or(env!("CARGO_PKG_VERSION"));
     for arg in ["--version", "-V", "version"] {
         let output = run(&[arg]);
         assert!(output.status.success());

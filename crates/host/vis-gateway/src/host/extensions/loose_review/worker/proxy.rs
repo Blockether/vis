@@ -307,11 +307,27 @@ async fn proxy(
         TcpStream::connect(SocketAddr::new(ip, port)).await
     })
     .await;
-    let Ok(Ok(socket)) = connected else {
-        return Ok(answer(
-            StatusCode::BAD_GATEWAY,
-            "Cannot connect to the approved address.",
-        ));
+    let socket = match connected {
+        Ok(Ok(socket)) => socket,
+        Ok(Err(error))
+            if matches!(
+                error
+                    .get_ref()
+                    .and_then(|e| e.downcast_ref::<vis_policy::NetworkRefusal>()),
+                Some(vis_policy::NetworkRefusal::ReservedPort)
+            ) =>
+        {
+            return Ok(answer(
+                StatusCode::FORBIDDEN,
+                "The jail blocks direct access to Vis gateway and proxy ports. Use the functions bound in your session. Do not retry through another HTTP client.",
+            ));
+        }
+        _ => {
+            return Ok(answer(
+                StatusCode::BAD_GATEWAY,
+                "Cannot connect to the approved address.",
+            ));
+        }
     };
     if request.method() == Method::CONNECT {
         let response = if upgrade

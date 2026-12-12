@@ -211,7 +211,7 @@ pub fn nested<'a>(skill: &'a Skill, root: Option<&str>) -> Option<&'a str> {
 pub fn request_text(skill: &Skill, task: &str, root: Option<&str>) -> String {
     let name = &skill.name;
     let mut text = format!(
-        "Use the skill \"{name}\" for this task: read it with `await doc(\"{name}\")` unless its SKILL.md is already in this conversation, then follow it as written."
+        "Use the skill \"{name}\" for this task: call the bound `doc` function with \"{name}\" unless its SKILL.md is already in this conversation, then follow it as written."
     );
     if let Some(owner) = owner(skill, root) {
         text.push_str(&format!(
@@ -236,7 +236,7 @@ pub fn listing(skills: &[Skill], root: Option<&str>) -> Option<String> {
         return None;
     }
     let mut text = String::from(
-        "Available skills. `await doc(\"name\")` prints one whole SKILL.md, and `await apropos(pattern)` finds skills by name and text. Reading a skill has no session effect. A `[project]` tag names the nested project that owns a skill; work in that directory when you use it.",
+        "Available skills. In the runtime, call `doc` with a skill name to read its SKILL.md or `apropos` with a pattern to search skills. Reading a skill has no session effect. A `[project]` tag names the nested project that owns a skill; work in that directory when you use it.",
     );
     for skill in skills {
         text.push_str("\n  ");
@@ -314,7 +314,7 @@ mod tests {
         nested.resources = vec!["scripts/check.sh".into()];
         assert_eq!(
             request_text(&nested, "fix it", Some("/repo")),
-            "Use the skill \"web\" for this task: read it with `await doc(\"web\")` unless its SKILL.md is already in this conversation, then follow it as written.\n\nThis skill belongs to the project at /repo/apps/web. Work under that directory: its paths, guidance and tools are relative to it.\n\nBundled resources (read them with the file tools as necessary):\n- /repo/.agents/skills/web/scripts/check.sh\n\nTask: fix it"
+            "Use the skill \"web\" for this task: call the bound `doc` function with \"web\" unless its SKILL.md is already in this conversation, then follow it as written.\n\nThis skill belongs to the project at /repo/apps/web. Work under that directory: its paths, guidance and tools are relative to it.\n\nBundled resources (read them with the file tools as necessary):\n- /repo/.agents/skills/web/scripts/check.sh\n\nTask: fix it"
         );
         assert!(!request_text(&skill("own", Some("/repo")), "", Some("/repo")).contains("belongs"));
     }

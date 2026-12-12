@@ -9,7 +9,7 @@ Vis sets these globals in entry files and `py3`.
 
 | Global | Meaning |
 |---|---|
-| `VIS_VERSION` | Loaded Vis version. A source build can report `dev`. |
+| `VIS_VERSION` | Loaded Vis version. Source builds use the workspace version. |
 | `VIS_SHA_RELEASE` | Build commit, or `None` if unknown. A local build can include `-dirty`. |
 | `VIS_PYTHON_RUNTIME_VERSION` | Embedded Python runtime library version. For CPython itself, read its own version. |
 | `VIS_PYTHON_SDK_VERSION` | SDK version bundled with the engine, regardless of pip installs. |

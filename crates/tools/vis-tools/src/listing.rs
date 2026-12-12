@@ -444,9 +444,9 @@ pub(crate) fn ls(
             let start = if batch {
                 String::new()
             } else {
-                format!("await ls(..., offset={first}), ")
+                format!("resume at offset {first}, ")
             };
-            text.push_str(&format!("\n… stopped after {n} pages — more entries remain: {start}a higher max_pages, or limit=None."));
+            text.push_str(&format!("\n… stopped after {n} pages — more entries remain. {start}increase max_pages or remove the limit."));
         }
         return Ok(Window::Value(json!(text)));
     }

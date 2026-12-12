@@ -88,7 +88,6 @@ pub const SESSION_GREP: &str = "session.grep";
 /// The page of `doc("grep")`. Each key that the search reads is listed.
 pub const GREP_DOC: &str = "Search text in the session root.
 
-await grep({\"query\": [r\"def \\w+\"], \"paths\": [\"src\"], \"include\": [\"*.py\"]})
 query: regex or list; any match wins. Lowercase query ignores case.
 is_literal: match plain text, not a regex.
 paths: files or directories (default \".\").
@@ -112,20 +111,18 @@ pub fn grep_binding() -> ToolBinding {
     }
 }
 
-/// The page that `doc(name)` shows for a file service. Each call returns an awaitable.
+/// The shared description. The runtime supplies the call syntax.
 fn file_summary(service: &str) -> &'static str {
     match service {
-        "session.ls" => "List files and folders. `await ls(path)`.",
-        "session.show" => {
-            "Read a file with line numbers. `await show(path, start, end)`; lines are 1-based and inclusive."
-        }
+        "session.ls" => "List files and folders at the given path.",
+        "session.show" => "Read a file with line numbers. Start and end are 1-based and inclusive.",
         "session.edit" => {
-            "Replace text that occurs once, or write a new file. `await edit(path, old, new)` or `await edit(path, [(old, new), ...])`."
+            "Replace text that occurs once, or write a new file. Supply one old and new pair or a list of pairs."
         }
         "session.doc" => {
-            "Print the page of a tool, guide or skill. `await doc(name)`; no name lists the tools."
+            "Read the page of a tool, guide or skill by name. Omit the name to list tools."
         }
-        "session.apropos" => "Search tools, guides and skills by regex. `await apropos(pattern)`.",
+        "session.apropos" => "Search tools, guides and skills by regex.",
         "session.attach" => "Attach a file, bytes or a figure to the reply.",
         "session.list_attachments" => "List the attachments of this session.",
         "session.get_attachment" => "Read the metadata of one attachment.",

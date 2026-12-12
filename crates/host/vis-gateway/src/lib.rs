@@ -136,11 +136,14 @@ impl Options {
     }
 }
 
-pub(crate) fn release_version() -> &'static str {
+fn release_tag() -> Option<&'static str> {
     option_env!("VIS_VERSION")
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or("dev")
+}
+
+pub(crate) fn release_version() -> &'static str {
+    release_tag().unwrap_or(env!("CARGO_PKG_VERSION"))
 }
 
 /// The build that a loose extension worker reads from `VIS_HOST_BUILD`.
@@ -198,7 +201,8 @@ pub fn main_with(args: Vec<String>) -> io::Result<()> {
     };
     let code = vis_cli::run(
         args,
-        release_version(),
+        // The installer uses this marker to distinguish an untagged executable.
+        release_tag().unwrap_or("dev"),
         &mut client::Client { temp },
         &mut NativeLocal,
     )?;

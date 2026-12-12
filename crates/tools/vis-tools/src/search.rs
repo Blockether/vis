@@ -546,7 +546,7 @@ pub(crate) fn grep(
             if maximum.is_some_and(|max| pages >= max) {
                 let _ = write!(
                     text,
-                    "\n… stopped after {pages} pages — more hits remain: await grep({{..., \"offset\": {at}}}), a higher max_pages, or a narrower search."
+                    "\n… stopped after {pages} pages — more hits remain. Repeat the search with offset {at}, increase max_pages or narrow the search."
                 );
                 break;
             }
