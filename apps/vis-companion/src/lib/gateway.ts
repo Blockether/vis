@@ -30,6 +30,11 @@ import {
   readCachedAttachment,
   writeCachedAttachment,
 } from './attachment-cache';
+import type {
+  PromptAuditDecision,
+  PromptAuditState,
+  PromptAuditVerdict,
+} from './prompt-audit';
 import {
   clearDraftMessage,
   dirtySessionIds,
@@ -4152,6 +4157,55 @@ export class GatewayClient {
       signal,
     );
     return response.slashes.commands;
+  }
+
+  /**
+   * The prompt audit of a session: each variant of its system prompt part by part, the
+   * baseline that a person accepted, and the decisions about those parts. The route also
+   * names the auditor session once route 5 made one.
+   */
+  promptAudit(sid: string, signal?: AbortSignal): Promise<PromptAuditState> {
+    return this.request(
+      'GET',
+      `/v1/sessions/${encodeURIComponent(sid)}/prompt-audit`,
+      undefined,
+      signal,
+    );
+  }
+
+  /** One verdict about one part. The gateway marks it as the agent's or the person's. */
+  promptAuditDecision(
+    sid: string,
+    input: { variant: string; key: string; verdict: PromptAuditVerdict; note?: string },
+  ): Promise<PromptAuditDecision> {
+    return this.request('POST', `/v1/sessions/${encodeURIComponent(sid)}/prompt-audit/decisions`, input);
+  }
+
+  /** Close one decision with the commit that applied it, or the reason it is dropped. */
+  promptAuditResolve(sid: string, id: string, note: string): Promise<PromptAuditDecision> {
+    return this.request(
+      'POST',
+      `/v1/sessions/${encodeURIComponent(sid)}/prompt-audit/decisions/${encodeURIComponent(id)}/resolve`,
+      { note },
+    );
+  }
+
+  /** Write the current parts of every variant as the baseline that a person audited. */
+  promptAuditAccept(sid: string, note?: string): Promise<{ variants: string[] }> {
+    return this.request('POST', `/v1/sessions/${encodeURIComponent(sid)}/prompt-audit/accept`, note ? { note } : {});
+  }
+
+  /** The auditor session of this audit: made once, the same one after that. */
+  promptAuditAuditor(sid: string): Promise<{ session_id: string }> {
+    return this.request('POST', `/v1/sessions/${encodeURIComponent(sid)}/prompt-audit/auditor`, {});
+  }
+
+  /** Queue a user turn in the session that asks the agent to apply the open changes. */
+  promptAuditSend(
+    sid: string,
+    input: { ids?: string[]; note?: string } = {},
+  ): Promise<{ turn_id: string }> {
+    return this.request('POST', `/v1/sessions/${encodeURIComponent(sid)}/prompt-audit/send`, input);
   }
 
   // GET /v1/sessions/:sid/suggest?kind=file&q= — the SHARED fuzzy file index

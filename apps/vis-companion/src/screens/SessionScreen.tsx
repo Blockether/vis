@@ -32,6 +32,7 @@ import {
   TurnChunks,
 } from '../components/TranscriptRows';
 import { ArtifactsSheet } from '../components/ArtifactsSheet';
+import { PromptAudit } from '../components/PromptAudit';
 import { TurnAgents, agentsByTurn, currentTurn, dockTeams, leaderLane, storedAgents, storedClocks, storedLeaderLane, useAgentTeam, waitLine, type LeaderLane } from '../components/AgentTeam';
 import { agentPath } from '../components/AgentCrumb';
 import { SessionFind } from '../components/SessionFind';
@@ -1418,6 +1419,7 @@ export function SessionScreen({
     () => client.transcriptWindow(sid).offset,
   );
   const [artifactsOpen, setArtifactsOpen] = useState(false);
+  const [promptAuditOpen, setPromptAuditOpen] = useState(false);
   const [linkedAttachmentId, setLinkedAttachmentId] = useState<string | null>(null);
   const [artifactLookup, setArtifactLookup] = useState<{ name: string; fallback?: () => void } | null>(null);
   // Read the full index only for the gallery or an unresolved file link.
@@ -4701,6 +4703,15 @@ export function SessionScreen({
       }
     };
 
+    if (command === '/prompt-audit') {
+      // The audit is a popup over this session, so the turn is never sent.
+      setPrompt('');
+      setSlashDismissed(false);
+      setError(null);
+      setPromptAuditOpen(true);
+      return;
+    }
+
     if (command === '/sessions') {
       setPrompt('');
       onBack();
@@ -5176,7 +5187,7 @@ export function SessionScreen({
   const selectedSlash = slashMatches[Math.min(slashIndex, Math.max(0, slashMatches.length - 1))];
 
   function completeSlash(command: SlashCommand) {
-    const noArgs = new Set(['/help', '/sessions']);
+    const noArgs = new Set(['/help', '/sessions', '/prompt-audit']);
     const completed = command.name + (noArgs.has(command.name) ? '' : ' ');
     setPrompt(completed);
     setSlashIndex(0);
@@ -6572,6 +6583,7 @@ export function SessionScreen({
     back: onBack,
     openParent: (parentId) => onOpenSession(parentId),
     exportSession: canExport ? askExport : undefined,
+    promptAudit: () => setPromptAuditOpen(true),
     settings: () => setSettingsOpen(true),
     toggleArtifacts: () => {
       setLinkedAttachmentId(null);
@@ -6632,6 +6644,9 @@ export function SessionScreen({
           {sessionExport.menu}
           {settingsOpen && (
             <ScopedSettingsScreen client={client} target={{ ...settingsTarget, label: headerModel.title }} onClose={() => setSettingsOpen(false)} />
+          )}
+          {promptAuditOpen && (
+            <PromptAudit client={client} sid={sid} onClose={() => setPromptAuditOpen(false)} />
           )}
           <SessionHeader
               model={headerModel}

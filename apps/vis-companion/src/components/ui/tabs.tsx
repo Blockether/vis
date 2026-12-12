@@ -3,17 +3,21 @@ import { cn } from '@/lib/utils';
 
 type Choice = { id: string; label: string; hint?: string };
 
-export function Tabs({ label, choices, selected, onSelect, children }: {
+export function Tabs({ label, choices, selected, onSelect, children, className, panelClassName }: {
   label?: string;
   choices: readonly Choice[];
   selected?: string;
   onSelect: (id: string) => void;
   children: ReactNode;
+  /** A screen that owns the layout of the whole tab set passes the column it needs. */
+  className?: string;
+  /** The panel that holds the chosen tab; a screen that scrolls inside it sizes it here. */
+  panelClassName?: string;
 }) {
   const id = useId();
   const selectedAt = choices.findIndex((choice) => choice.id === selected);
   return (
-    <div data-slot="tabs" className="min-w-0 space-y-3">
+    <div data-slot="tabs" className={cn('min-w-0 space-y-3', className)}>
       <div role="tablist" aria-label={label || 'Tabs'} className="flex gap-1 overflow-x-auto border-b border-edge-strong">
         {choices.map((choice, index) => (
           <button
@@ -46,7 +50,11 @@ export function Tabs({ label, choices, selected, onSelect, children }: {
           </button>
         ))}
       </div>
-      {selectedAt >= 0 && <div id={id} role="tabpanel" aria-labelledby={`${id}-${selectedAt}`}>{children}</div>}
+      {selectedAt >= 0 && (
+        <div id={id} role="tabpanel" className={cn('min-w-0', panelClassName)} aria-labelledby={`${id}-${selectedAt}`}>
+          {children}
+        </div>
+      )}
     </div>
   );
 }
