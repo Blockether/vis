@@ -1,0 +1,325 @@
+//! Safe Rust API over the C speech recognition engine in `c/src`.
+//!
+//! A [`Model`] maps one `.tstt` file. [`Model::transcribe`] decodes a whole recording; a [`Stream`] decodes
+//! live audio in fixed chunks and returns only the new text of each feed. Audio is 16 kHz mono `f32`.
+
+use std::ffi::{CStr, CString, c_char, c_int};
+use std::fmt;
+use std::path::Path;
+use std::ptr::NonNull;
+use std::sync::{Arc, Mutex, PoisonError};
+
+/// Sample rate of all audio passed to the engine.
+pub const SAMPLE_RATE: u32 = 16_000;
+/// Longest recording one [`Model::transcribe`] call accepts (one hour).
+pub const MAX_SAMPLES: usize = 16_000 * 3_600;
+
+#[repr(C)]
+struct RawModel {
+    _private: [u8; 0],
+}
+
+#[repr(C)]
+struct RawStream {
+    _private: [u8; 0],
+}
+
+unsafe extern "C" {
+    fn tstt_load(path: *const c_char) -> *mut RawModel;
+    fn tstt_free(model: *mut RawModel);
+    fn tstt_transcribe(
+        model: *mut RawModel,
+        audio: *const f32,
+        n: c_int,
+        out: *mut c_char,
+        cap: usize,
+    ) -> c_int;
+    fn tstt_transcribe_chunked(
+        model: *mut RawModel,
+        audio: *const f32,
+        n: c_int,
+        max_chunk_s: f32,
+        out: *mut c_char,
+        cap: usize,
+    ) -> c_int;
+    fn tstt_set_threads(model: *mut RawModel, n: c_int) -> c_int;
+    fn tstt_set_language(model: *mut RawModel, lang: *const c_char) -> c_int;
+    fn tstt_set_mode(model: *mut RawModel, mode: *const c_char) -> c_int;
+    fn tstt_info(model: *const RawModel) -> *const c_char;
+    fn tstt_stream_new(model: *const RawModel, chunk_ms: c_int, threads: c_int) -> *mut RawStream;
+    fn tstt_stream_feed(
+        stream: *mut RawStream,
+        pcm: *const f32,
+        n: c_int,
+        last: c_int,
+        out: *mut c_char,
+        cap: usize,
+    ) -> c_int;
+    fn tstt_stream_free(stream: *mut RawStream);
+    fn tstt_read_wav(path: *const c_char, samples: *mut *mut f32, n: *mut c_int) -> c_int;
+    fn free(ptr: *mut std::ffi::c_void);
+}
+
+/// Engine failure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Error {
+    /// The file is missing, unreadable or not a valid model.
+    Load(String),
+    /// The model rejected an option (unknown language or mode, bad chunk size, model without streaming).
+    Option(&'static str),
+    /// Audio longer than [`MAX_SAMPLES`] or with a non-finite sample.
+    Audio(&'static str),
+    /// The engine returned an error while decoding.
+    Decode,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Load(path) => write!(f, "cannot load speech model {path}"),
+            Self::Option(what) => write!(f, "speech model rejected {what}"),
+            Self::Audio(what) => write!(f, "invalid audio: {what}"),
+            Self::Decode => f.write_str("speech decoding failed"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+struct Handle(NonNull<RawModel>);
+
+// SAFETY: the C model is immutable after load except through the calls below, which take the Mutex.
+unsafe impl Send for Handle {}
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        // SAFETY: the pointer came from tstt_load and is freed once; streams hold an Arc to the Model.
+        unsafe { tstt_free(self.0.as_ptr()) }
+    }
+}
+
+struct Shared {
+    handle: Mutex<Handle>,
+    raw: NonNull<RawModel>,
+}
+
+// SAFETY: `raw` is only read by tstt_stream_new, which copies the default state and reads immutable weights.
+unsafe impl Send for Shared {}
+// SAFETY: see above; mutation of the default state goes through `handle`.
+unsafe impl Sync for Shared {}
+
+/// Reads a 16 kHz WAV file (16-bit PCM or float32, mono or stereo) as mono samples.
+pub fn read_wav(path: &Path) -> Result<Vec<f32>, Error> {
+    let shown = path.display().to_string();
+    let c = CString::new(path.as_os_str().to_string_lossy().as_bytes())
+        .map_err(|_| Error::Load(shown.clone()))?;
+    let mut ptr = std::ptr::null_mut();
+    let mut n: c_int = 0;
+    // SAFETY: c is a valid path; on success the engine returns a malloc'd buffer of n floats.
+    if unsafe { tstt_read_wav(c.as_ptr(), &raw mut ptr, &raw mut n) } != 0 || ptr.is_null() {
+        return Err(Error::Load(shown));
+    }
+    let len = usize::try_from(n).unwrap_or(0);
+    // SAFETY: ptr holds len floats; copied before the buffer is freed once.
+    let samples = unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec();
+    // SAFETY: ptr came from malloc in tstt_read_wav.
+    unsafe { free(ptr.cast()) };
+    Ok(samples)
+}
+
+/// One loaded speech model. Clones share the mapped weights.
+#[derive(Clone)]
+pub struct Model(Arc<Shared>);
+
+fn cstring(value: &str, what: &'static str) -> Result<CString, Error> {
+    CString::new(value).map_err(|_| Error::Option(what))
+}
+
+fn check(samples: &[f32]) -> Result<c_int, Error> {
+    if samples.len() > MAX_SAMPLES {
+        return Err(Error::Audio("longer than one hour"));
+    }
+    if samples.iter().any(|s| !s.is_finite()) {
+        return Err(Error::Audio("non-finite sample"));
+    }
+    c_int::try_from(samples.len()).map_err(|_| Error::Audio("too long"))
+}
+
+/// Calls an engine function that writes UTF-8 into a buffer and returns its length or -1.
+fn text(call: impl Fn(*mut c_char, usize) -> c_int) -> Result<String, Error> {
+    let mut cap = 4096;
+    loop {
+        let mut buf = vec![0u8; cap];
+        let n = call(buf.as_mut_ptr().cast(), cap);
+        let n = usize::try_from(n).map_err(|_| Error::Decode)?;
+        if n + 1 < cap {
+            buf.truncate(n);
+            return Ok(String::from_utf8_lossy(&buf).into_owned());
+        }
+        cap *= 4;
+        if cap > 64 << 20 {
+            return Err(Error::Decode);
+        }
+    }
+}
+
+impl Model {
+    /// Maps and validates a `.tstt` file.
+    pub fn open(path: &Path) -> Result<Self, Error> {
+        let shown = path.display().to_string();
+        let c = CString::new(path.as_os_str().to_string_lossy().as_bytes())
+            .map_err(|_| Error::Load(shown.clone()))?;
+        // SAFETY: c is a valid NUL-terminated path.
+        let raw = NonNull::new(unsafe { tstt_load(c.as_ptr()) }).ok_or(Error::Load(shown))?;
+        Ok(Self(Arc::new(Shared {
+            handle: Mutex::new(Handle(raw)),
+            raw,
+        })))
+    }
+
+    fn with<T>(&self, f: impl FnOnce(*mut RawModel) -> T) -> T {
+        let handle = self.0.handle.lock().unwrap_or_else(PoisonError::into_inner);
+        f(handle.0.as_ptr())
+    }
+
+    /// Sets decoder threads for later calls and new streams.
+    pub fn set_threads(&self, threads: usize) -> Result<(), Error> {
+        let n = c_int::try_from(threads.clamp(1, 64)).unwrap_or(1);
+        // SAFETY: valid model pointer under the lock.
+        let rc = self.with(|m| unsafe { tstt_set_threads(m, n) });
+        if rc < 0 {
+            Err(Error::Option("thread count"))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Sets the language code, or automatic detection for `None` or `"auto"`.
+    pub fn set_language(&self, language: Option<&str>) -> Result<(), Error> {
+        let code = cstring(language.unwrap_or("auto"), "language")?;
+        // SAFETY: valid model pointer under the lock; the engine copies the code.
+        let rc = self.with(|m| unsafe { tstt_set_language(m, code.as_ptr()) });
+        if rc < 0 {
+            Err(Error::Option("language"))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Selects punctuated (`"clean"`) or raw (`"verbatim"`) output.
+    pub fn set_mode(&self, mode: &str) -> Result<(), Error> {
+        let mode = cstring(mode, "mode")?;
+        // SAFETY: valid model pointer under the lock; the engine copies the mode.
+        let rc = self.with(|m| unsafe { tstt_set_mode(m, mode.as_ptr()) });
+        if rc < 0 {
+            Err(Error::Option("mode"))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Human-readable model summary.
+    #[must_use]
+    pub fn info(&self) -> String {
+        self.with(|m| {
+            // SAFETY: tstt_info returns a NUL-terminated string owned by the model.
+            let info = unsafe { CStr::from_ptr(tstt_info(m)) };
+            info.to_string_lossy().into_owned()
+        })
+    }
+
+    /// Transcribes a whole recording. Long audio is split at pauses into windows of `max_chunk_s` seconds.
+    pub fn transcribe(&self, samples: &[f32], max_chunk_s: Option<f32>) -> Result<String, Error> {
+        let n = check(samples)?;
+        self.with(|m| {
+            text(|out, cap| match max_chunk_s {
+                // SAFETY: samples holds n finite floats; out has cap bytes.
+                Some(s) => unsafe { tstt_transcribe_chunked(m, samples.as_ptr(), n, s, out, cap) },
+                // SAFETY: as above.
+                None => unsafe { tstt_transcribe(m, samples.as_ptr(), n, out, cap) },
+            })
+        })
+    }
+
+    /// Starts a live stream that decodes `chunk_ms` (160, 320 or 640) at a time.
+    pub fn stream(&self, chunk_ms: u32, threads: usize) -> Result<Stream, Error> {
+        let chunk = c_int::try_from(chunk_ms).map_err(|_| Error::Option("chunk size"))?;
+        let threads = c_int::try_from(threads.clamp(1, 64)).unwrap_or(1);
+        // Hold the lock so no setter changes the default state while the stream copies it.
+        let raw = self.with(|m| {
+            // SAFETY: valid model; the stream keeps a read-only pointer, kept alive by the Arc in Stream.
+            unsafe { tstt_stream_new(m, chunk, threads) }
+        });
+        let raw = NonNull::new(raw).ok_or(Error::Option("streaming or chunk size"))?;
+        Ok(Stream {
+            raw,
+            _model: self.clone(),
+            out: String::new(),
+        })
+    }
+}
+
+impl fmt::Debug for Model {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Model").field("raw", &self.0.raw).finish()
+    }
+}
+
+/// Live decoding state for one utterance stream.
+pub struct Stream {
+    raw: NonNull<RawStream>,
+    _model: Model,
+    out: String,
+}
+
+// SAFETY: a stream is used by one owner at a time (`&mut self`); its model weights are immutable.
+unsafe impl Send for Stream {}
+
+impl Stream {
+    fn call(&mut self, samples: &[f32], last: bool) -> Result<String, Error> {
+        let n = check(samples)?;
+        let raw = self.raw.as_ptr();
+        // SAFETY: raw is a live stream; samples holds n finite floats; out has cap bytes.
+        text(|out, cap| unsafe {
+            tstt_stream_feed(raw, samples.as_ptr(), n, c_int::from(last), out, cap)
+        })
+    }
+
+    /// Feeds audio; returns only text recognised since the last call.
+    pub fn feed(&mut self, samples: &[f32]) -> Result<String, Error> {
+        let new = self.call(samples, false)?;
+        self.out.push_str(&new);
+        Ok(new)
+    }
+
+    /// Flushes buffered audio; returns the remaining text. Feeding after this starts a new utterance.
+    pub fn finish(&mut self) -> Result<String, Error> {
+        let new = self.call(&[], true)?;
+        self.out.push_str(&new);
+        Ok(new)
+    }
+
+    /// All text of this stream so far.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.out
+    }
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        // SAFETY: raw came from tstt_stream_new and is freed once.
+        unsafe { tstt_stream_free(self.raw.as_ptr()) }
+    }
+}
+
+impl fmt::Debug for Stream {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Stream")
+            .field("chars", &self.out.len())
+            .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,91 @@
+//! Builds the C engine in `c/src` into one static library with run-time kernel dispatch.
+
+use std::env;
+
+const SOURCES: [&str; 5] = ["frontend.c", "model.c", "wav.c", "dispatch.c", "threads.c"];
+
+fn base() -> cc::Build {
+    let mut build = cc::Build::new();
+    build
+        .std("c99")
+        .opt_level(3)
+        .warnings(false)
+        .define("TSTT_COHERE", None)
+        .define("TSTT_GIGAAM", None)
+        .define("TSTT_NO_SERVE", None);
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        // The engine uses GCC atomic builtins; MSVC cl lacks them.
+        build.compiler("clang-cl");
+    }
+    build
+}
+
+fn kernel(name: &str, source: &str, flags: &[&str], defines: &[&str]) {
+    let mut build = base();
+    build
+        .file(format!("c/src/{source}"))
+        .define("TSTT_KNAME", format!("tstt_kernels_{name}").as_str());
+    for flag in flags {
+        build.flag(flag);
+    }
+    for define in defines {
+        build.define(define, None);
+    }
+    build.compile(&format!("tstt_kernels_{name}"));
+}
+
+fn main() {
+    println!("cargo:rerun-if-changed=c/src");
+    let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+    let mut lib = base();
+    for source in SOURCES {
+        lib.file(format!("c/src/{source}"));
+    }
+    match arch.as_str() {
+        "x86_64" => {
+            lib.define("TSTT_DISPATCH_X86", None);
+            kernel("base", "kernels.c", &[], &[]);
+            kernel(
+                "avx2",
+                "kernels.c",
+                &["-mavx2", "-mfma"],
+                &["TSTT_EMIT_X86_VNNI_TABLE"],
+            );
+            kernel(
+                "vnni",
+                "kernels_x86_vnni.c",
+                &["-mavx2", "-mfma", "-mavxvnni"],
+                &[],
+            );
+        }
+        "aarch64" => {
+            lib.define("TSTT_DISPATCH_ARM64", None);
+            kernel(
+                "neon",
+                "kernels.c",
+                &["-march=armv8-a"],
+                &["TSTT_NO_DOTPROD", "TSTT_EMIT_ARM64_TABLES"],
+            );
+            kernel(
+                "dotprod",
+                "kernels_arm64_sdot.c",
+                &["-march=armv8.2-a+dotprod"],
+                &[],
+            );
+            kernel(
+                "fp16",
+                "kernels_arm64_fp16.c",
+                &["-march=armv8.2-a+dotprod+fp16"],
+                &[],
+            );
+        }
+        _ => {
+            lib.file("c/src/kernels.c");
+        }
+    }
+    lib.compile("tstt");
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        println!("cargo:rustc-link-lib=m");
+        println!("cargo:rustc-link-lib=pthread");
+    }
+}

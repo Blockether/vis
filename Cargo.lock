@@ -4799,6 +4799,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "vis-infer"
+version = "1.4.0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "vis-inference"
 version = "1.4.0"
 dependencies = [
