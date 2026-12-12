@@ -5,36 +5,31 @@ import { describe, expect, it, vi } from 'vitest';
 
 import * as sessionHeader from '../components/SessionHeader';
 import { draftMessageKey, peekDraftMessage } from '../lib/draft-messages';
-import { renderSessionScreen, sessionFixture } from './session-screen-harness';
+import type { ComposerEditorElement } from '../components/ComposerEditor';
+import { editNatively, renderSessionScreen, sessionFixture } from './session-screen-harness';
 
 // Regression: typing lag was reported with both English and Polish keyboards.
-// Native edits must not also rewrite the textarea's reset text on every input:
-// React's controlled textarea mirrors the value into defaultValue / child text.
+// Native edits must not also rebuild the box on every input: the screen reads the
+// text the browser typed and leaves the box's own text node alone.
 describe('native composer input', () => {
   it.each(['The keyboard is still slow', 'Klawiatura nadal się zacina'])(
-    'does not rewrite the reset text while typing %s',
+    'does not rebuild the box while typing %s',
     (text) => {
       renderSessionScreen();
-      const composer = screen.getByLabelText('Message Vis') as HTMLTextAreaElement;
+      const composer = screen.getByLabelText('Message Vis') as ComposerEditorElement;
       composer.focus();
-      const observer = new MutationObserver(() => {});
-      observer.observe(composer, {
-        childList: true,
-        characterData: true,
-        subtree: true,
-      });
+      editNatively(composer, text.slice(0, 1));
+      const typed = composer.firstChild;
+      const writes = vi.spyOn(composer, 'value', 'set');
 
-      for (let length = 1; length <= text.length; length += 1) {
-        fireEvent.input(composer, {
-          target: { value: text.slice(0, length) },
-          inputType: 'insertText',
-        });
+      for (let length = 2; length <= text.length; length += 1) {
+        editNatively(composer, text.slice(0, length));
       }
 
       expect(composer.value).toBe(text);
-      const resetMutations = observer.takeRecords();
-      observer.disconnect();
-      expect(resetMutations).toHaveLength(0);
+      expect([...composer.childNodes]).toEqual([typed]);
+      expect(writes).not.toHaveBeenCalled();
+      writes.mockRestore();
     },
   );
 
@@ -42,22 +37,14 @@ describe('native composer input', () => {
     'keeps the native value and selection during %s',
     (inputType) => {
       const view = renderSessionScreen();
-      const composer = screen.getByLabelText('Message Vis') as HTMLTextAreaElement;
+      const composer = screen.getByLabelText('Message Vis') as ComposerEditorElement;
       composer.focus();
-      fireEvent.input(composer, { target: { value: 'We are writng text' } });
+      editNatively(composer, 'We are writng text');
       const valueWrites = vi.spyOn(composer, 'value', 'set');
       const composing = inputType === 'insertCompositionText';
       if (composing) fireEvent.compositionStart(composer);
 
-      fireEvent.input(composer, {
-        target: {
-          value: 'We are writing text',
-          selectionStart: 14,
-          selectionEnd: 14,
-        },
-        inputType,
-        isComposing: composing,
-      });
+      editNatively(composer, 'We are writing text', { caret: 14, inputType });
       view.rerenderSession('s1');
       if (composing) fireEvent.compositionEnd(composer);
 
@@ -248,7 +235,7 @@ describe('native composer input', () => {
     await waitFor(() => expect(composer.value).toMatch(/^\[Pasted #\d+:[^\]]*\]$/));
     // A draft left by an earlier test can advance the paste counter.
     const id = /^\[Pasted #(\d+)/.exec(composer.value)?.[1];
-    const marks = document.querySelector('[data-composer-marks]') as HTMLElement;
+    const marks = composer.querySelector('[data-mark]') as HTMLElement;
     expect(marks).not.toBeNull();
     expect(marks.contains(screen.getByRole('button', { name: `Edit pasted block ${id}` }))).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: `Edit pasted block ${id}` }));

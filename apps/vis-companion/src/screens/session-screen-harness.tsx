@@ -214,3 +214,21 @@ export function renderSessionScreen({
     rerenderSession: (sid: string) => view.rerender(screenFor(sid)),
   });
 }
+
+/**
+ * Edits the message box as a browser does: its own text node changes and the caret moves,
+ * with no write to `value`. `quiet` leaves out the input event, as a keyboard that has not
+ * reported its last change yet.
+ */
+export function editNatively(
+  composer: HTMLElement,
+  text: string,
+  { caret = text.length, inputType = 'insertText', quiet = false }: { caret?: number; inputType?: string; quiet?: boolean } = {},
+): void {
+  const only = composer.childNodes.length === 1 && composer.firstChild instanceof Text ? composer.firstChild : null;
+  const node = only ?? composer.ownerDocument.createTextNode('');
+  if (!only) composer.replaceChildren(node);
+  node.data = text;
+  composer.ownerDocument.getSelection()?.setBaseAndExtent(node, caret, node, caret);
+  if (!quiet) composer.dispatchEvent(new InputEvent('input', { bubbles: true, inputType }));
+}

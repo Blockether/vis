@@ -35,6 +35,8 @@ export function isKeyboardInputElement(element: Element | null): element is HTML
   return (
     tag === 'TEXTAREA' ||
     element.isContentEditable ||
+    // jsdom has no `isContentEditable`; the attribute says the same of the box itself.
+    (element.getAttribute('contenteditable') ?? 'false') !== 'false' ||
     (tag === 'INPUT' && !NON_TEXT_INPUT_TYPES.has((element as HTMLInputElement).type.toLowerCase()))
   );
 }

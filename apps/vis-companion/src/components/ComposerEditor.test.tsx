@@ -1,0 +1,110 @@
+// @vitest-environment jsdom
+import { act, fireEvent, render } from '@testing-library/react';
+import { useRef } from 'react';
+import { describe, expect, it, vi } from 'vitest';
+
+import { ComposerEditor, type ComposerEditorElement } from './ComposerEditor';
+import type { ComposerMark } from './ComposerMarks';
+
+const commands = { openPaste: () => {}, removePaste: () => {}, editAttachment: () => {}, removeAttachment: () => {} };
+const image: ComposerMark = { token: '[IMAGE #1]', name: 'image.png', kind: 'image', id: 'a', src: '' };
+
+function Composer({ marks = [image], onEdit = () => {} }: { marks?: ComposerMark[]; onEdit?: (editor: ComposerEditorElement) => void }) {
+  const editor = useRef<ComposerEditorElement>(null);
+  return (
+    <ComposerEditor
+      editorRef={editor}
+      marks={marks}
+      commands={commands}
+      disabled={false}
+      placeholder="Message Vis"
+      className=""
+      onEdit={onEdit}
+      onCaret={() => {}}
+      onKeyDown={() => {}}
+      onPaste={() => {}}
+      onCopy={() => {}}
+      onFocus={() => {}}
+      aria-label="Message Vis"
+      aria-autocomplete="list"
+      aria-haspopup="listbox"
+    />
+  );
+}
+
+function mount(text: string, props: Parameters<typeof Composer>[0] = {}) {
+  const view = render(<Composer {...props} />);
+  const editor = view.getByRole('textbox', { name: 'Message Vis' }) as ComposerEditorElement;
+  act(() => {
+    editor.value = text;
+  });
+  return { ...view, editor };
+}
+
+describe('ComposerEditor', () => {
+  // User report: the chip was drawn over the marker's unseen characters, so a long
+  // marker left a gap and a wide chip covered the words beside it.
+  it('puts the chip in the text in place of its marker', () => {
+    const { editor, getByRole } = mount('see [IMAGE #1] here');
+    const [before, chip, after] = [...editor.childNodes];
+    expect(editor.childNodes).toHaveLength(3);
+    expect(before.textContent).toBe('see ');
+    expect((chip as HTMLElement).dataset.mark).toBe('[IMAGE #1]');
+    expect(chip.contains(getByRole('button', { name: 'Open image.png full screen' }))).toBe(true);
+    expect(after.textContent).toBe(' here');
+    expect(editor.textContent).not.toContain('[IMAGE');
+    expect(editor.value).toBe('see [IMAGE #1] here');
+  });
+
+  it('keeps the caret off the middle of a marker', () => {
+    const { editor } = mount('see [IMAGE #1] here');
+    editor.focus();
+    editor.setSelectionRange(14, 14);
+    expect(editor.selectionStart).toBe(14);
+    const selection = document.getSelection()!;
+    expect(selection.anchorNode?.textContent).toBe(' here');
+    editor.setSelectionRange(6, 6);
+    document.getSelection()!.setBaseAndExtent(editor, 1, editor, 1);
+    expect(editor.selectionStart).toBe(4);
+  });
+
+  it('turns a marker into its chip once the chip is known', () => {
+    const { editor, rerender } = mount('a [IMAGE #1]', { marks: [] });
+    expect(editor.querySelector('[data-mark]')).toBeNull();
+    act(() => rerender(<Composer marks={[image]} />));
+    expect(editor.querySelector('[data-mark]')).not.toBeNull();
+    expect(editor.value).toBe('a [IMAGE #1]');
+  });
+
+  it('types a line break as a newline and keeps the last line open', () => {
+    const onEdit = vi.fn();
+    const { editor } = mount('one', { onEdit });
+    editor.focus();
+    editor.setSelectionRange(3, 3);
+    fireEvent(editor, new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertParagraph' }));
+    expect(editor.value).toBe('one\n');
+    expect(editor.lastChild?.nodeName).toBe('BR');
+    expect(editor.selectionStart).toBe(4);
+    expect(onEdit).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps pasted markup out: the box holds plain text and chips', () => {
+    const { editor } = mount('a [IMAGE #1]');
+    const bold = document.createElement('b');
+    bold.textContent = ' bold';
+    editor.append(bold);
+    fireEvent.input(editor);
+    expect(editor.querySelector('b')).toBeNull();
+    expect(editor.value).toBe('a [IMAGE #1] bold');
+    expect(editor.querySelector('[data-mark]')).not.toBeNull();
+  });
+
+  it('pastes plain text at the caret', () => {
+    const { editor } = mount('ab');
+    editor.focus();
+    editor.setSelectionRange(1, 1);
+    fireEvent.paste(editor, { clipboardData: { files: [], getData: () => '<x>\r\n' } });
+    expect(editor.value).toBe('a<x>\nb');
+    expect(editor.selectionStart).toBe(5);
+  });
+});

@@ -2,7 +2,7 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { renderSessionScreen } from './session-screen-harness';
+import { editNatively, renderSessionScreen } from './session-screen-harness';
 
 const keyboardHide = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 
@@ -43,10 +43,7 @@ describe('sending from the native composer', () => {
       renderSessionScreen({ client: { submitTurn } });
       const composer = await screen.findByLabelText('Message Vis');
       const send = screen.getByRole('button', { name: 'Send message' });
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
-        composer,
-        'Native keyboard text',
-      );
+      editNatively(composer, 'Native keyboard text', { quiet: true });
 
       if (press === 'touch') {
         fireEvent(send, new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
@@ -67,10 +64,7 @@ describe('sending from the native composer', () => {
     const send = screen.getByRole('button', { name: 'Send message' });
     fireEvent.click(send);
     fireEvent.change(composer, { target: { value: 'Visible before native deletion' } });
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
-      composer,
-      '   ',
-    );
+    editNatively(composer, '   ', { quiet: true });
     fireEvent.click(send);
     expect(submitTurn).not.toHaveBeenCalled();
   });

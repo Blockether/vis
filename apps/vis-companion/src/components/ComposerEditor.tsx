@@ -1,0 +1,539 @@
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ClipboardEvent as ReactClipboardEvent,
+  type FocusEvent as ReactFocusEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
+} from 'react';
+import { createPortal } from 'react-dom';
+
+import { ImageViewer } from './ImageViewer';
+import { MarkChip, type ComposerMark, type ComposerMarkCommands } from './ComposerMarks';
+
+/**
+ * The composer field as the screen reads it: the text and caret of a textarea on an
+ * editable box. A marker is one string in `value` and one chip in the box.
+ */
+export interface ComposerEditorElement extends HTMLDivElement {
+  value: string;
+  readonly textLength: number;
+  selectionStart: number;
+  selectionEnd: number;
+  setSelectionRange(start: number, end: number): void;
+  readonly disabled: boolean;
+}
+
+type Span = { start: number; end: number };
+
+/** What the box holds, in order: runs of text, chips and the closing line break. */
+type Shape = string[];
+
+/**
+ * The message box. A textarea cannot draw a chip inside its text, so this is an editable
+ * box whose markers are chips the caret steps over. Its text is a plain string with the
+ * markers in it, so the screen, the drafts and the wire still see `[IMAGE #1]`.
+ */
+export function ComposerEditor({
+  editorRef,
+  marks,
+  commands,
+  disabled,
+  placeholder,
+  className,
+  onEdit,
+  onCaret,
+  onKeyDown,
+  onPaste,
+  onCopy,
+  onFocus,
+  ...aria
+}: {
+  editorRef: RefObject<ComposerEditorElement | null>;
+  marks: ComposerMark[];
+  commands: ComposerMarkCommands;
+  disabled: boolean;
+  placeholder: string;
+  className: string;
+  /** The person changed the text. */
+  onEdit: (editor: ComposerEditorElement) => void;
+  /** The caret or the selection moved. */
+  onCaret: (editor: ComposerEditorElement) => void;
+  onKeyDown: (event: ReactKeyboardEvent<ComposerEditorElement>) => void;
+  /** Runs first; the box inserts plain text unless it prevents the default. */
+  onPaste: (event: ReactClipboardEvent<ComposerEditorElement>) => void;
+  /** Runs first for copy and cut; the box copies its text unless it prevents the default. */
+  onCopy: (event: ReactClipboardEvent<ComposerEditorElement>) => void;
+  onFocus: (event: ReactFocusEvent<ComposerEditorElement>) => void;
+  'aria-label': string;
+  'aria-controls'?: string;
+  'aria-autocomplete': 'list';
+  'aria-haspopup': 'listbox';
+}) {
+  const [chips, setChips] = useState<ChipHost[]>([]);
+  const [viewing, setViewing] = useState<string | null>(null);
+  const boxRef = useRef<Box | null>(null);
+  const latest = useRef({ marks, onEdit, onCaret, setChips });
+  // First of the layout effects: the box reads the newest marks and handlers.
+  useLayoutEffect(() => {
+    latest.current = { marks, onEdit, onCaret, setChips };
+  });
+  const markKey = marks.map((mark) => mark.token).join('\n');
+
+  useLayoutEffect(() => {
+    const element = editorRef.current;
+    if (!element) return;
+    const box = new Box(element, latest);
+    boxRef.current = box;
+    return () => {
+      box.dispose();
+      boxRef.current = null;
+    };
+  }, [editorRef]);
+
+  // A marker typed before its chip is known turns into the chip once it is.
+  useLayoutEffect(() => {
+    boxRef.current?.normalize();
+  }, [markKey]);
+
+  const byToken = new Map(marks.map((mark) => [mark.token, mark]));
+  const viewed = viewing ? byToken.get(viewing) : undefined;
+  return (
+    <>
+      <div
+        ref={editorRef as RefObject<HTMLDivElement | null>}
+        role="textbox"
+        aria-multiline="true"
+        aria-disabled={disabled || undefined}
+        aria-placeholder={placeholder}
+        data-placeholder={placeholder}
+        contentEditable={!disabled}
+        // WebKit also disables smart quotes and dashes when spellcheck is off.
+        spellCheck={false}
+        autoCorrect="off"
+        autoCapitalize="none"
+        tabIndex={disabled ? -1 : 0}
+        className={className}
+        onKeyDown={onKeyDown}
+        onFocus={onFocus}
+        onPaste={(event) => {
+          onPaste(asEditor(event));
+          if (event.defaultPrevented) return;
+          event.preventDefault();
+          const text = event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
+          if (text) boxRef.current?.insert(text);
+        }}
+        onCopy={(event) => {
+          onCopy(asEditor(event));
+          if (!event.defaultPrevented) boxRef.current?.copy(event.clipboardData, false) && event.preventDefault();
+        }}
+        onCut={(event) => {
+          onCopy(asEditor(event));
+          if (!event.defaultPrevented) boxRef.current?.copy(event.clipboardData, true) && event.preventDefault();
+        }}
+        {...aria}
+      />
+      {chips.map((chip) => {
+        const mark = byToken.get(chip.token);
+        return mark
+          ? createPortal(
+              <MarkChip mark={mark} commands={commands} onView={() => setViewing(mark.token)} />,
+              chip.host,
+              chip.key,
+            )
+          : null;
+      })}
+      {viewed?.kind === 'image' && (
+        <ImageViewer
+          src={viewed.src}
+          name={viewed.name}
+          onApply={(edited) => commands.editAttachment(viewed.id, edited)}
+          onClose={() => {
+            setViewing(null);
+            editorRef.current?.focus({ preventScroll: true });
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/** The box's events carry the box: its element is the editor the screen reads. */
+function asEditor(event: ReactClipboardEvent<HTMLDivElement>): ReactClipboardEvent<ComposerEditorElement> {
+  return event as ReactClipboardEvent<ComposerEditorElement>;
+}
+
+type ChipHost = { key: string; token: string; host: HTMLElement };
+
+type Latest = RefObject<{
+  marks: ComposerMark[];
+  onEdit: (editor: ComposerEditorElement) => void;
+  onCaret: (editor: ComposerEditorElement) => void;
+  setChips: (chips: ChipHost[]) => void;
+}>;
+
+/**
+ * The box's text, caret and chips. The browser edits the text; the box only rebuilds its
+ * children when they stop matching the text: a new chip, a line break, pasted markup.
+ */
+class Box {
+  private saved: Span = { start: 0, end: 0 };
+  private composing = false;
+  private pointer = false;
+  private hosts = new Map<string, HTMLElement>();
+  private chipKeys = '';
+  private readonly undo: Array<() => void> = [];
+
+  private readonly root: HTMLElement;
+  private readonly latest: Latest;
+
+  constructor(root: HTMLElement, latest: Latest) {
+    this.root = root;
+    this.latest = latest;
+    const box = this;
+    const editor = root as ComposerEditorElement;
+    Object.defineProperties(root, {
+      value: {
+        configurable: true,
+        get: () => box.read(),
+        set: (text: string) => box.write(String(text)),
+      },
+      textLength: { configurable: true, get: () => box.read().length },
+      selectionStart: {
+        configurable: true,
+        get: () => box.selection().start,
+        set: (start: number) => box.select(start, Math.max(start, box.selection().end)),
+      },
+      selectionEnd: {
+        configurable: true,
+        get: () => box.selection().end,
+        set: (end: number) => box.select(Math.min(end, box.selection().start), end),
+      },
+      setSelectionRange: {
+        configurable: true,
+        value: (start: number, end: number) => box.select(start, end),
+      },
+      disabled: { configurable: true, get: () => root.getAttribute('aria-disabled') === 'true' },
+    });
+    const document = root.ownerDocument;
+    const listen = <K extends keyof HTMLElementEventMap>(type: K, run: (event: HTMLElementEventMap[K]) => void) => {
+      root.addEventListener(type, run);
+      this.undo.push(() => root.removeEventListener(type, run));
+    };
+    listen('beforeinput', (event) => this.beforeInput(event));
+    listen('input', () => this.edited());
+    // A test or an autofill sets `value` and fires change, as it would on a textarea.
+    listen('change', () => this.edited());
+    listen('compositionstart', () => {
+      this.composing = true;
+    });
+    listen('compositionend', () => {
+      this.composing = false;
+      this.edited();
+    });
+    listen('pointerdown', () => {
+      this.pointer = true;
+    });
+    listen('focus', () => {
+      // A tap or a click puts the caret where it lands; focus from code restores the old one.
+      if (!this.pointer) this.place(this.saved);
+      this.pointer = false;
+    });
+    listen('drop', (event) => {
+      // Files are the screen's; the box would draw them as markup.
+      if (event.dataTransfer?.files.length) event.preventDefault();
+    });
+    const moved = () => {
+      const live = this.live();
+      if (!live) return;
+      this.saved = live;
+      this.latest.current.onCaret(editor);
+    };
+    document.addEventListener('selectionchange', moved);
+    this.undo.push(() => document.removeEventListener('selectionchange', moved));
+  }
+
+  dispose() {
+    for (const run of this.undo) run();
+  }
+
+  /** The text: runs of text, each chip as its marker, each line break as `\n`. */
+  read(): string {
+    return piecesOf(this.root, this.root.childNodes.length, this.root);
+  }
+
+  write(text: string) {
+    if (text === this.read()) return;
+    this.build(text);
+    this.saved = { start: text.length, end: text.length };
+    if (this.focused()) this.place(this.saved);
+  }
+
+  /** Puts `text` in place of the selection, as typing would. */
+  insert(text: string) {
+    const document = this.root.ownerDocument;
+    // The browser's own insertion keeps its undo history; jsdom has none.
+    if (this.focused() && typeof document.execCommand === 'function' && document.execCommand('insertText', false, text)) return;
+    const { start, end } = this.selection();
+    const value = this.read();
+    this.build(value.slice(0, start) + text + value.slice(end));
+    this.select(start + text.length, start + text.length);
+    this.latest.current.onEdit(this.root as ComposerEditorElement);
+  }
+
+  /** Copies the selected text, markers as markers. True when it did. */
+  copy(clipboard: DataTransfer, cut: boolean): boolean {
+    const { start, end } = this.selection();
+    if (start === end) return false;
+    clipboard.setData('text/plain', this.read().slice(start, end));
+    if (cut) this.insert('');
+    return true;
+  }
+
+  selection(): Span {
+    const live = this.live();
+    if (live) this.saved = live;
+    const length = this.read().length;
+    return { start: Math.min(this.saved.start, length), end: Math.min(this.saved.end, length) };
+  }
+
+  select(start: number, end: number) {
+    const length = this.read().length;
+    const from = clamp(start, length);
+    this.saved = { start: from, end: Math.max(from, clamp(end, length)) };
+    if (this.focused()) this.place(this.saved);
+  }
+
+  /** Rebuilds the children when they no longer match the text. Never while composing. */
+  normalize() {
+    if (this.composing) return;
+    const text = this.read();
+    if (sameShape(this.shape(), shapeOf(text, this.pattern()))) {
+      this.syncChips();
+      return;
+    }
+    const live = this.live();
+    this.build(text);
+    if (live && this.focused()) this.place(live);
+  }
+
+  private beforeInput(event: InputEvent) {
+    const type = event.inputType;
+    if (type === 'insertParagraph' || type === 'insertLineBreak') {
+      event.preventDefault();
+      this.insert('\n');
+    } else if (type.startsWith('format')) {
+      event.preventDefault();
+    }
+  }
+
+  private edited() {
+    if (this.composing) return;
+    this.normalize();
+    const live = this.live();
+    if (live) this.saved = live;
+    this.latest.current.onEdit(this.root as ComposerEditorElement);
+  }
+
+  private focused(): boolean {
+    return this.root.ownerDocument.activeElement === this.root;
+  }
+
+  private pattern(): RegExp | null {
+    const tokens = this.latest.current.marks.map((mark) => mark.token).filter(Boolean);
+    return tokens.length ? new RegExp(tokens.map(escape).join('|'), 'g') : null;
+  }
+
+  /** The children as a shape, to compare with the shape the text asks for. */
+  private shape(): Shape {
+    const shape: Shape = [];
+    const nodes = this.root.childNodes;
+    for (let index = 0; index < nodes.length; index++) {
+      const node = nodes[index];
+      if (node.nodeType === Node.TEXT_NODE) {
+        const data = (node as Text).data;
+        if (!data) continue;
+        if (shape.length && shape[shape.length - 1].startsWith('t')) shape[shape.length - 1] += data;
+        else shape.push(`t${data}`);
+      } else if (node instanceof HTMLElement && node.dataset.mark !== undefined && this.hosts.get(node.dataset.key ?? '') === node) {
+        shape.push(`m${node.dataset.mark}`);
+      } else if (node instanceof HTMLBRElement && index === nodes.length - 1) {
+        shape.push('b');
+      } else {
+        // Markup the browser or a paste put here: rebuild.
+        shape.push('?');
+      }
+    }
+    return shape;
+  }
+
+  private build(text: string) {
+    const document = this.root.ownerDocument;
+    const pattern = this.pattern();
+    const used = new Map<string, HTMLElement>();
+    const children: Node[] = [];
+    const seen = new Map<string, number>();
+    for (const piece of piecesOfText(text, pattern)) {
+      if (piece.mark === undefined) {
+        children.push(document.createTextNode(piece.text));
+        continue;
+      }
+      const count = (seen.get(piece.mark) ?? 0) + 1;
+      seen.set(piece.mark, count);
+      const key = `${piece.mark}#${count}`;
+      const host = this.hosts.get(key) ?? chipHost(document, piece.mark, key);
+      used.set(key, host);
+      children.push(host);
+    }
+    // A closing line break shows only above one more line break.
+    if (text.endsWith('\n')) children.push(document.createElement('br'));
+    this.root.replaceChildren(...children);
+    this.hosts = used;
+    this.syncChips();
+  }
+
+  private syncChips() {
+    const keys = [...this.hosts.keys()].join('\n');
+    if (keys === this.chipKeys) return;
+    this.chipKeys = keys;
+    this.latest.current.setChips(
+      [...this.hosts].map(([key, host]) => ({ key, token: host.dataset.mark ?? '', host })),
+    );
+  }
+
+  /** The selection in text offsets, when it is in this box. */
+  private live(): Span | null {
+    const selection = this.root.ownerDocument.getSelection();
+    if (!selection?.rangeCount) return null;
+    const range = selection.getRangeAt(0);
+    if (!this.root.contains(range.startContainer) || !this.root.contains(range.endContainer)) return null;
+    return {
+      start: offsetAt(this.root, range.startContainer, range.startOffset),
+      end: offsetAt(this.root, range.endContainer, range.endOffset),
+    };
+  }
+
+  private place(span: Span) {
+    const selection = this.root.ownerDocument.getSelection();
+    if (!selection) return;
+    const [startNode, startOffset] = pointAt(this.root, span.start);
+    const [endNode, endOffset] = pointAt(this.root, span.end);
+    try {
+      selection.setBaseAndExtent(startNode, startOffset, endNode, endOffset);
+    } catch {
+      // A point that moved under a rebuild: the caret stays where the browser put it.
+    }
+  }
+}
+
+function chipHost(document: Document, token: string, key: string): HTMLElement {
+  const host = document.createElement('span');
+  host.contentEditable = 'false';
+  host.dataset.mark = token;
+  host.dataset.key = key;
+  host.className = 'mx-px select-none';
+  return host;
+}
+
+/** The text of the first `count` children of `parent`. */
+function piecesOf(parent: Node, count: number, root: Node): string {
+  let text = '';
+  const nodes = parent.childNodes;
+  for (let index = 0; index < count; index++) text += pieceOf(nodes[index], index, root);
+  return text;
+}
+
+function pieceOf(node: Node, index: number, root: Node): string {
+  if (node.nodeType === Node.TEXT_NODE) return (node as Text).data;
+  if (!(node instanceof HTMLElement)) return '';
+  if (node.dataset.mark !== undefined) return node.dataset.mark;
+  if (node instanceof HTMLBRElement) {
+    // The last break of the box or of a line block only holds the line open.
+    return node === node.parentNode?.lastChild && (node.parentNode === root || isBlock(node.parentNode)) ? '' : '\n';
+  }
+  const inner = piecesOf(node, node.childNodes.length, root);
+  return isBlock(node) && index > 0 ? `\n${inner}` : inner;
+}
+
+function isBlock(node: Node | null): boolean {
+  return node instanceof HTMLDivElement || node instanceof HTMLParagraphElement;
+}
+
+/** The text offset of a DOM point in `root`. A point inside a chip counts as after it. */
+function offsetAt(root: HTMLElement, node: Node, offset: number): number {
+  const element = node instanceof HTMLElement ? node : node.parentElement;
+  const chip = element?.closest<HTMLElement>('[data-mark]');
+  if (chip && root.contains(chip) && chip.parentNode) {
+    node = chip.parentNode;
+    offset = indexOf(chip) + 1;
+  }
+  let length = node.nodeType === Node.TEXT_NODE ? offset : piecesOf(node, offset, root).length;
+  for (let child = node; child !== root && child.parentNode; child = child.parentNode) {
+    const index = indexOf(child);
+    length += piecesOf(child.parentNode, index, root).length;
+    if (isBlock(child) && index > 0) length += 1;
+  }
+  return length;
+}
+
+/** The DOM point of a text offset in a rebuilt box. An offset inside a marker snaps to its nearer side. */
+function pointAt(root: HTMLElement, offset: number): [Node, number] {
+  let at = 0;
+  const nodes = root.childNodes;
+  for (let index = 0; index < nodes.length; index++) {
+    const node = nodes[index];
+    const length = pieceOf(node, index, root).length;
+    if (node.nodeType === Node.TEXT_NODE) {
+      if (offset <= at + length) return [node, offset - at];
+    } else if (offset <= at) {
+      return [root, index];
+    } else if (offset < at + length) {
+      return [root, offset - at < length / 2 ? index : index + 1];
+    }
+    at += length;
+  }
+  const last = root.lastChild;
+  return [root, last instanceof HTMLBRElement ? nodes.length - 1 : nodes.length];
+}
+
+function indexOf(node: Node): number {
+  return Array.prototype.indexOf.call(node.parentNode?.childNodes ?? [], node);
+}
+
+/** The shape the text asks for. */
+function shapeOf(text: string, pattern: RegExp | null): Shape {
+  const shape: Shape = [];
+  for (const piece of piecesOfText(text, pattern)) {
+    if (piece.mark !== undefined) shape.push(`m${piece.mark}`);
+    else if (piece.text) shape.push(`t${piece.text}`);
+  }
+  if (text.endsWith('\n')) shape.push('b');
+  return shape;
+}
+
+function sameShape(left: Shape, right: Shape): boolean {
+  return left.length === right.length && left.every((part, index) => part === right[index]);
+}
+
+function piecesOfText(text: string, pattern: RegExp | null): Array<{ text: string; mark?: string }> {
+  if (!pattern) return text ? [{ text }] : [];
+  const pieces: Array<{ text: string; mark?: string }> = [];
+  let offset = 0;
+  for (const match of text.matchAll(pattern)) {
+    const at = match.index ?? 0;
+    if (at > offset) pieces.push({ text: text.slice(offset, at) });
+    pieces.push({ text: match[0], mark: match[0] });
+    offset = at + match[0].length;
+  }
+  if (offset < text.length) pieces.push({ text: text.slice(offset) });
+  return pieces;
+}
+
+function clamp(value: number, length: number): number {
+  return Math.max(0, Math.min(Number.isFinite(value) ? value : length, length));
+}
+
+function escape(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}

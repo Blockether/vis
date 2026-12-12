@@ -1037,6 +1037,9 @@ it('keeps an unbound local send when a queue read drops bound rows', async () =>
   expect(screen.getAllByText('Local pending message')).toHaveLength(1);
 });
 
+// A cancelled row's text goes back to the message box; these look at the rows.
+const NOT_COMPOSER = { ignore: 'script, style, [role="textbox"]' };
+
 it.each([false, true])('does not resurrect a removed row when the queued send reply is late: elided=%s', async (elided) => {
   const { submitTurn, accept } = delayedSubmit();
   const queued = { turnId: 'b', request: 'Message B', preview: 'Message B', attachments: [] };
@@ -1054,9 +1057,9 @@ it.each([false, true])('does not resurrect a removed row when the queued send re
     type: 'turn.queued.deleted', seq: 12, session_id: 's1', turn_id: 'b', request: 'Message B', reason: 'cancelled',
   }));
   await tick(200);
-  expect(screen.queryByText('Message B')).not.toBeInTheDocument();
+  expect(screen.queryByText('Message B', NOT_COMPOSER)).not.toBeInTheDocument();
   await act(async () => accept('b', 'queued'));
-  expect(screen.queryByText('Message B')).not.toBeInTheDocument();
+  expect(screen.queryByText('Message B', NOT_COMPOSER)).not.toBeInTheDocument();
   await reconnect(t);
   expect(t.control.mock.calls.at(-1)?.[1].attach).toEqual([{ session_id: 's1', attach_id: 1, after: 12, epoch: 'epoch-1' }]);
 });
@@ -1082,7 +1085,7 @@ it.each([false, true])('does not move a removed edited row when the queued reply
     type: 'turn.queued.deleted', seq: 12, session_id: 's1', turn_id: 'b', request: 'Edited message', reason: 'cancelled',
   }));
   await tick(200);
-  expect(screen.queryByText('Edited message')).not.toBeInTheDocument();
+  expect(screen.queryByText('Edited message', NOT_COMPOSER)).not.toBeInTheDocument();
   await act(async () => accept('b', 'queued'));
   expect(moveQueuedTurn).not.toHaveBeenCalled();
 });

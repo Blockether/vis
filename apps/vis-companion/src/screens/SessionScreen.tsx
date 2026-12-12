@@ -93,7 +93,8 @@ import { nextActiveFile, withOpenFile, type OpenFile } from '../lib/open-files';
 import { HumanInputPrompt } from '../components/HumanInputPrompt';
 import { TranscriptOutline } from '../components/TranscriptOutline';
 import { PasteEditor } from '../components/PasteEditor';
-import { ComposerMarks, type ComposerMark, type ComposerMarkCommands } from '../components/ComposerMarks';
+import { ComposerEditor, type ComposerEditorElement } from '../components/ComposerEditor';
+import { type ComposerMark, type ComposerMarkCommands } from '../components/ComposerMarks';
 import { BackgroundTasks } from '../components/BackgroundTasks';
 import { QueuedTurnsTray } from '../components/QueuedTurnsTray';
 import { useSessionViews } from '../lib/session-views';
@@ -1214,7 +1215,7 @@ export function SessionScreen({
   const voiceMailboxId = draftMessageId;
   // The composer footer carries `--safe-bottom` itself; see `useSafeBottomStyle`.
   const safeBottomStyle = useSafeBottomStyle();
-  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const composerRef = useRef<ComposerEditorElement>(null);
   // Staged files are part of the unsent message, not a side effect of the screen:
   // they are seeded from the stored draft message on the FIRST frame, exactly like
   // its text, so leaving and reopening a session does not eat the picture.
@@ -4079,84 +4080,6 @@ export function SessionScreen({
     if (textarea) return watchComposerInputDiagnostics(textarea, sid);
   }, [sid]);
 
-  // Autosize the composer WITHOUT thrashing layout. The naive pattern
-  // (`height='auto'` then read `scrollHeight` on every keystroke) invalidates
-  // the footer → section → chat scroller and forces a synchronous reflow of
-  // the ENTIRE transcript per keypress — that was the typing lag. With the box
-  // height left untouched, reading `scrollHeight` only lays out the textarea's
-  // own content, so the common case (no height change) costs nothing upstream.
-  const promptLengthRef = useRef(0);
-  const composerWidthRef = useRef(0);
-  // Growth uses the live scrollHeight; shrinking measures outside document flow
-  // so deleting within a wrapped line never collapses the editor or transcript.
-  const fitComposer = useCallback((remeasure: boolean) => {
-    const textarea = composerRef.current;
-    if (!textarea) return;
-    // Sending clears the composer outright. Measuring `scrollHeight` on that
-    // commit forces a synchronous layout of the whole footer → section →
-    // transcript chain in the very frame that mounts the optimistic bubble —
-    // the hitch you feel on send. An empty box has exactly one height, the
-    // class's own, so drop the inline override and measure nothing. It is also
-    // the only correct answer: an empty box measures its PLACEHOLDER, which
-    // wraps to two lines on a phone, so a measurement here would size the
-    // composer around text nobody typed.
-    if (!textarea.value) {
-      if (textarea.style.height) textarea.style.height = '';
-      return;
-    }
-    // 80px is `max-h-20`, the class's own ceiling: measuring past it only wrote
-    // a height the stylesheet clamps away, every keystroke, forever.
-    const contentHeight = textarea.scrollHeight;
-    const needed = Math.min(contentHeight, 80);
-    if (needed > textarea.clientHeight + 1) {
-      // Content wrapped past the current box — grow (one cheap targeted write).
-      textarea.style.height = `${needed}px`;
-      return;
-    }
-    // An overflowing box still needs the maximum height after a deletion or
-    // autocorrection. Resetting it to `auto` only reflows the transcript twice.
-    if (contentHeight > 80 || !remeasure || !textarea.style.height) return;
-    // Use the same typography and width without changing the live editor's height.
-    // A readonly, hidden sibling does not participate in focus, spellcheck or layout
-    // of the transcript. Remove it before returning, including on a failed measure.
-    const measure = textarea.ownerDocument.createElement('textarea');
-    measure.className = `${textarea.className} invisible pointer-events-none absolute top-0 left-0`;
-    measure.rows = 1;
-    measure.readOnly = true;
-    measure.tabIndex = -1;
-    measure.setAttribute('aria-hidden', 'true');
-    measure.style.width = `${textarea.clientWidth}px`;
-    measure.value = textarea.value;
-    textarea.parentElement?.appendChild(measure);
-    const height = `${Math.min(measure.scrollHeight, 80)}px`;
-    if (textarea.style.height !== height) textarea.style.height = height;
-    measure.remove();
-  }, []);
-
-  useEffect(() => {
-    const length = composerRef.current?.value.length ?? 0;
-    const shrunk = length < promptLengthRef.current;
-    promptLengthRef.current = length;
-    fitComposer(shrunk);
-  }, [fitComposer, prompt]);
-
-  // Width changes can rewrap unchanged text, so refit through `ResizeObserver`. Ignore
-  // height writes to avoid feedback.
-  useEffect(() => {
-    const textarea = composerRef.current;
-    if (!textarea || typeof ResizeObserver === 'undefined') return;
-
-    const observer = new ResizeObserver(() => {
-      const width = textarea.clientWidth;
-      if (width === composerWidthRef.current) return;
-      composerWidthRef.current = width;
-      fitComposer(true);
-    });
-    observer.observe(textarea);
-
-    return () => observer.disconnect();
-  }, [fitComposer]);
-
   // Cold start: read the stored draft message and adopt it only while the
   // composer is still untouched, so typing that raced the read is never
   // overwritten. Until it resolves nothing is recorded — writing the empty
@@ -4516,7 +4439,7 @@ export function SessionScreen({
       });
   }
 
-  function handlePaste(event: ReactClipboardEvent<HTMLTextAreaElement>) {
+  function handlePaste(event: ReactClipboardEvent<ComposerEditorElement>) {
     // Media paste (screenshots, copied pictures, a clip) — works on web and in
     // the iOS/Android WKWebView, which surface pasted media as clipboard files.
     // The gateway's own list is the authority; this only keeps text out.
@@ -4549,7 +4472,7 @@ export function SessionScreen({
   }
 
   // The composer shows a long paste as its token. Copy and cut carry the pasted text.
-  function handleComposerCopy(event: ReactClipboardEvent<HTMLTextAreaElement>) {
+  function handleComposerCopy(event: ReactClipboardEvent<ComposerEditorElement>) {
     const input = event.currentTarget;
     const start = input.selectionStart ?? 0;
     const end = input.selectionEnd ?? start;
@@ -7057,21 +6980,11 @@ export function SessionScreen({
                     or Shift+Enter. */}
                   {renderVoiceControl()}
 
-                  <div className="relative min-w-0 flex-1 [&:has([data-composer-marks])>textarea]:text-transparent [&:has([data-composer-marks])>textarea]:caret-dialog-foreground">
-                  <ComposerMarks
-                    editor={composerRef}
-                    text={prompt}
+                  <div className="relative min-w-0 flex-1">
+                  <ComposerEditor
+                    editorRef={composerRef}
                     marks={composerMarks}
                     commands={markCommands}
-                    className="px-1 py-2 text-ui text-dialog-foreground mouse:py-1 mouse:text-title"
-                  />
-                  <textarea
-                    ref={composerRef}
-                    rows={1}
-                    // WebKit also disables smart quotes/dashes when spellcheck is off.
-                    spellCheck={false}
-                    autoCorrect="off"
-                    autoCapitalize="none"
                     disabled={voicePhase === 'recording' || isArchived}
                     placeholder={
                       voicePhase === 'recording'
@@ -7081,7 +6994,7 @@ export function SessionScreen({
                           : `Message ${sessionAgentName ?? 'Vis'} or type / or @`
                     }
                     aria-label={`Message ${sessionAgentName ?? 'Vis'}`}
-                    // Both completion menus are anchored to this textarea and are mutually
+                    // Both completion menus are anchored to this box and are mutually
                     // exclusive (`fileMention` is only computed while the slash menu is shut),
                     // so the announced popup must name whichever one is actually open.
                     aria-controls={
@@ -7093,18 +7006,19 @@ export function SessionScreen({
                     }
                     aria-autocomplete="list"
                     aria-haspopup="listbox"
-                    className="h-8 min-h-8 max-h-20 block w-full resize-none overflow-y-auto border-0 bg-transparent px-1 py-2 text-ui text-dialog-foreground outline-none placeholder:whitespace-nowrap placeholder:text-dialog-hint disabled:text-cancelled-foreground mouse:h-7 mouse:min-h-7 mouse:py-1 mouse:text-title"
+                    // The box grows with its text up to 80px, then scrolls. Its own height is
+                    // one line: 16px between 8px paddings, 28px with a mouse.
+                    className="block max-h-20 min-h-8 w-full cursor-text overflow-y-auto whitespace-pre-wrap break-words border-0 bg-transparent px-1 py-2 text-ui leading-4 text-dialog-foreground outline-none empty:before:pointer-events-none empty:before:whitespace-nowrap empty:before:text-dialog-hint empty:before:content-[attr(data-placeholder)] aria-disabled:text-cancelled-foreground mouse:min-h-7 mouse:py-1 mouse:text-title"
                     onPaste={handlePaste}
                     onCopy={handleComposerCopy}
-                    onCut={handleComposerCopy}
                     onFocus={handleComposerFocus}
-                    onSelect={(event) => {
-                      const position = event.currentTarget.selectionStart ?? 0;
+                    onCaret={(editor) => {
+                      const position = editor.selectionStart;
                       startTransition(() => setCaret(position));
                     }}
-                    onChange={(event) => {
-                      const text = event.currentTarget.value;
-                      const position = event.currentTarget.selectionStart ?? text.length;
+                    onEdit={(editor) => {
+                      const text = editor.value;
+                      const position = editor.selectionStart;
                       const detached = detachLostReferences(text, attachmentsRef.current);
                       if (detached !== attachmentsRef.current) {
                         setAttachments(detached);

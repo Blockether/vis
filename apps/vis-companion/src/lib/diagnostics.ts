@@ -285,7 +285,7 @@ export function recordDiagnostic(
  * unfinished frame samples on exit so background suspension is not reported as lag.
  */
 export function watchComposerInputDiagnostics(
-  textarea: HTMLTextAreaElement,
+  textarea: HTMLElement & { readonly textLength: number },
   sessionId: string,
 ): () => void {
   const document = textarea.ownerDocument;
