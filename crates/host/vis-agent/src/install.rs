@@ -1026,6 +1026,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn prune_keeps_the_bundle_of_a_running_gateway() {
+        if std::env::var_os("VIS_TEST_BUNDLE_CHILD").is_some() {
+            let _ = io::stdin().read_exact(&mut [0]);
+            return;
+        }
         let dir = std::env::temp_dir().join(format!("vis-agent-running-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let layout = Layout::at(dir.clone());
@@ -1034,8 +1038,15 @@ mod tests {
             fs::create_dir_all(layout.bundle(name)).unwrap();
         }
         let program = layout.bundle("running").join("gateway");
-        fs::copy("/bin/sleep", &program).unwrap();
-        let mut gateway = Command::new(&program).arg("30").spawn().unwrap();
+        // macOS can kill a copy of /bin/sleep for an invalid code signature.
+        fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+        let mut gateway = Command::new(&program)
+            .arg("prune_keeps_the_bundle_of_a_running_gateway")
+            .env("VIS_TEST_BUNDLE_CHILD", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
         let registry = dir.join("gateway/registry");
         fs::create_dir_all(&registry).unwrap();
         let entry = format!(
