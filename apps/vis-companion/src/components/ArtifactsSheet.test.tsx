@@ -359,7 +359,10 @@ describe('an opened artifact', () => {
       expect(await screen.findByRole('list', { name: 'Files in results.zip' })).toBeVisible();
       await userEvent.click(screen.getByText('report/summary.txt'));
       expect(await screen.findByText('All checks passed.')).toBeVisible();
-      expect(screen.getByRole('button', { name: 'Download' })).toBeVisible();
+      const download = screen.getByRole('button', { name: 'Download' });
+      expect(download).toBeVisible();
+      // A file verb is one of its band's equals, never an accent cell.
+      expect(download).not.toHaveClass('bg-accent');
     } finally {
       view.unmount();
     }

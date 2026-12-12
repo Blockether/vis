@@ -325,10 +325,9 @@ export function useFileActions(source: ArtifactShareSource | null): {
       })
       .finally(() => setBusy(false));
   };
-  const cells = verbs.map((verb, at) => {
+  const cells = verbs.map((verb) => {
     const isPressed = press?.verb === verb;
     const isFailed = isPressed && press.isFailed;
-    const isPrimary = at === verbs.length - 1 && (verb === 'Save…' || verb === 'Download');
     const text = isFailed
       ? 'Try again'
       : isPressed && isBusy
@@ -339,7 +338,7 @@ export function useFileActions(source: ArtifactShareSource | null): {
     return (
       <Button
         key={verb}
-        variant={isPrimary && !isFailed ? 'band-primary' : 'band'}
+        variant="band"
         disabled={isBusy}
         aria-busy={isPressed && isBusy}
         title={text}
