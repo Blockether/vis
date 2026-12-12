@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type RefObject } from 'react';
+import { useEffect, useState, type RefObject } from 'react';
 
 import { keepKeyboard } from '../lib/keyboard';
 import { ImageIcon, PasteIcon } from './icons';
@@ -51,12 +51,15 @@ export function ComposerMarks({
   const isShown = pattern !== null && typed.search(pattern) >= 0;
   const viewed = viewing ? byToken.get(viewing) : undefined;
 
-  useLayoutEffect(() => {
+  // A passive effect: this layer comes before the textarea, so in the layout phase its ref is
+  // still empty and the layer would never follow a scroll.
+  useEffect(() => {
     const textarea = editor.current;
     if (!textarea) return;
     // Typing reaches this layer at once: the screen's own copy follows at transition priority.
     const input = () => setTyped(textarea.value);
     const scrolled = () => setScroll(textarea.scrollTop);
+    scrolled();
     textarea.addEventListener('input', input);
     textarea.addEventListener('scroll', scrolled);
     return () => {
