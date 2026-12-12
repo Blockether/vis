@@ -111,8 +111,6 @@ pub enum SecretError {
     Invalid(InsertError),
     /// Configuration holds the name; HTTP and tools cannot change it.
     Config(String),
-    /// A call names a secret that this session does not have.
-    Unknown(String),
     /// A call would carry the secret to a host outside its list.
     Host { name: String, host: String },
     /// Text from an untrusted source asked for instructions this turn; secrets
@@ -130,7 +128,6 @@ impl std::fmt::Display for SecretError {
             Self::Config(name) => {
                 write!(f, "the secret {name} comes from vis.yml; change it there")
             }
-            Self::Unknown(name) => write!(f, "this session has no secret {name}"),
             Self::Host { name, host } => {
                 write!(f, "the secret {name} may not go to {host}")
             }
@@ -410,7 +407,8 @@ impl Secrets {
     /// must be in the list; without them its marker stays in the text, named in `held`,
     /// for a later door that knows its hosts. When `tainted`, secrets without a host
     /// list stay out. A door without hosts is a local process: it gets values only
-    /// when the session runs in the jail. Any refusal refuses the whole call.
+    /// when the session runs in the jail. Any refusal refuses the whole call. A marker
+    /// of a name this session does not have stays as text: it carries no value.
     pub fn restore(
         &self,
         session: &str,
@@ -425,9 +423,9 @@ impl Secrets {
         let mut out = text.to_owned();
         let mut restored = Restored::default();
         for name in names {
-            let row = entry
-                .and_then(|e| e.rows.get(&name))
-                .ok_or_else(|| SecretError::Unknown(name.clone()))?;
+            let Some(row) = entry.and_then(|e| e.rows.get(&name)) else {
+                continue;
+            };
             if door.hosts.is_none() && !self.jailed.contains(session) {
                 return Err(SecretError::Unjailed(name));
             }
@@ -723,10 +721,9 @@ mod tests {
             s.restore("a", "x [secret:PW]", ANY, true).unwrap_err(),
             SecretError::Tainted("PW".into())
         );
-        assert_eq!(
-            s.restore("a", "[secret:NOPE]", ANY, false).unwrap_err(),
-            SecretError::Unknown("NOPE".into())
-        );
+        let unknown = s.restore("a", "[secret:NOPE]", ANY, false).unwrap();
+        assert_eq!(unknown.text, "[secret:NOPE]");
+        assert!(unknown.names.is_empty() && unknown.held.is_empty());
     }
 
     #[test]

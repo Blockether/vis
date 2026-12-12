@@ -224,9 +224,9 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_name_is_refused() {
+    fn an_unknown_name_stays_as_text() {
         let gw = gateway();
-        let error = ready(restore(&gw, SID, "[secret:NOPE]", "block", None)).unwrap_err();
-        assert!(error.contains("NOPE"), "{error}");
+        let text = "fixture: [secret:NOPE]";
+        assert_eq!(ready(restore(&gw, SID, text, "block", None)).unwrap(), text);
     }
 }
