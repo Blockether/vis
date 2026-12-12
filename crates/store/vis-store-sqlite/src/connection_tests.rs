@@ -378,13 +378,19 @@ fn upgrades_generation_33_without_inventing_pruned_history() {
 }
 
 #[test]
-fn upgrades_generation_37_with_the_secret_table() {
+fn upgrades_generation_39_to_secrets_with_a_key_and_an_expiry() {
     let temp = Temp::new();
     SqliteStore::open(&temp.0).unwrap().close();
     let conn = Connection::open(temp.0.join("store.db")).unwrap();
+    // Generations 38 and 39 kept secrets without a key id and without an expiry.
     conn.execute_batch(
         "DROP TABLE secret;
-         UPDATE vis_schema SET generation=37 WHERE id=1;",
+         CREATE TABLE secret(id INTEGER PRIMARY KEY, session_id TEXT, name TEXT NOT NULL,
+           kind TEXT NOT NULL, source TEXT NOT NULL, sealed BLOB NOT NULL, hosts TEXT,
+           created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+         INSERT INTO secret(session_id,name,kind,source,sealed,created_at,updated_at)
+           VALUES(NULL,'OLD','password','user',x'00',1,1);
+         UPDATE vis_schema SET generation=39 WHERE id=1;",
     )
     .unwrap();
     drop(conn);
@@ -396,12 +402,14 @@ fn upgrades_generation_37_with_the_secret_table() {
                     r.get(0)
                 })?;
             assert_eq!(generation, GENERATION);
-            let secret: i64 = db.query_row(
-                "SELECT count(*) FROM sqlite_schema WHERE name IN ('secret','idx_secret_name')",
+            let columns: i64 = db.query_row(
+                "SELECT count(*) FROM pragma_table_info('secret') WHERE name IN ('key_id','expires_at')",
                 [],
                 |r| r.get(0),
             )?;
-            assert_eq!(secret, 2);
+            assert_eq!(columns, 2);
+            let rows: i64 = db.query_row("SELECT count(*) FROM secret", [], |r| r.get(0))?;
+            assert_eq!(rows, 0, "rows without an expiry go");
             Ok(())
         })
         .unwrap();

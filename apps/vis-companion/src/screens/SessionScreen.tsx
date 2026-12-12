@@ -32,7 +32,6 @@ import {
   TurnChunks,
 } from '../components/TranscriptRows';
 import { ArtifactsSheet } from '../components/ArtifactsSheet';
-import { SecretsSheet } from '../components/SecretsSheet';
 import { TurnAgents, agentsByTurn, currentTurn, dockTeams, leaderLane, storedAgents, storedClocks, storedLeaderLane, useAgentTeam, waitLine, type LeaderLane } from '../components/AgentTeam';
 import { agentPath } from '../components/AgentCrumb';
 import { SessionFind } from '../components/SessionFind';
@@ -1420,7 +1419,7 @@ export function SessionScreen({
     () => client.transcriptWindow(sid).offset,
   );
   const [artifactsOpen, setArtifactsOpen] = useState(false);
-  // The secrets this session can use, never their values.
+  // What masking took, never the values.
   const keptSecrets = useKeptSecrets(client, sid);
   const [linkedAttachmentId, setLinkedAttachmentId] = useState<string | null>(null);
   const [artifactLookup, setArtifactLookup] = useState<{ name: string; fallback?: () => void } | null>(null);
@@ -6530,7 +6529,6 @@ export function SessionScreen({
     },
     goal: sessionGoal,
     agentPath: isSubagent && session?.agent ? agentPath(sid, session.agent, team.agents, title) : undefined,
-    secrets: { count: keptSecrets.rows.length, isOpen: keptSecrets.isOpen },
   };
   // The export formats hang under `anchor`: the header menu gives its own control. The key and
   // the palette use the header, or the top of the pane.
@@ -6564,7 +6562,6 @@ export function SessionScreen({
       setLinkedAttachmentId(null);
       setArtifactsOpen((was) => !was);
     },
-    toggleSecrets: keptSecrets.toggle,
   };
   const togglePanel = () => {
     if (pickedApp?.slot === 'sidebar') setPickedAppId(null);
@@ -6684,15 +6681,6 @@ export function SessionScreen({
             {/* The gallery belongs to this session but not to this transcript rectangle:
             it portals into the viewport-pinned shell, so its full-screen contract includes
             the session header and every detail opened from it inherits the whole glass. */}
-            {keptSecrets.isOpen && (
-              <SecretsSheet
-                rows={keptSecrets.rows}
-                error={keptSecrets.error}
-                busy={keptSecrets.busy}
-                onDelete={(name) => void keptSecrets.remove(name)}
-                onClose={keptSecrets.close}
-              />
-            )}
             {artifactsOpen && (
               <ArtifactsSheet
                 client={client}
@@ -6953,7 +6941,6 @@ export function SessionScreen({
                             variant="link"
                             size="caption"
                             className="pointer-events-auto"
-                            disabled={keptSecrets.busy !== null}
                             onClick={() => {
                               setComposerNotice(null);
                               void keptSecrets.undoKept().then((failure) => {

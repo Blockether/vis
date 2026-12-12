@@ -22,6 +22,7 @@ fn row(name: &str, value: &str) -> SecretRow {
 fn vault(name: &str, value: &str) -> Secrets {
     let mut secrets = Secrets::default();
     secrets.load("a", vec![row(name, value)]);
+    secrets.set_jailed("a", true);
     secrets
 }
 

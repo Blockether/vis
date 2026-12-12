@@ -22,7 +22,7 @@ fn row(s: db::SecretRow) -> SecretRow {
     }
 }
 
-fn stored(s: &SecretRow) -> db::SecretRow {
+fn stored(s: &SecretRow, expires_at: i64) -> db::SecretRow {
     db::SecretRow {
         session: s.session.clone(),
         name: s.name.clone(),
@@ -31,6 +31,7 @@ fn stored(s: &SecretRow) -> db::SecretRow {
         value: s.value.clone(),
         hosts: s.hosts.clone(),
         created_at: s.created_at,
+        expires_at,
     }
 }
 
@@ -38,14 +39,64 @@ impl NativeStore {
     /// The secrets of `session` and the global ones, with their values open.
     pub(crate) fn secret_rows(&self, session: String) -> StoreFuture<'_, Vec<SecretRow>> {
         self.call(move |w| {
-            let rows = w.db.secret_rows(&session)?;
+            let now = i64::try_from(crate::server::wall_ms()).unwrap_or(i64::MAX);
+            let rows = w.db.secret_rows(&session, now)?;
             Ok(rows.into_iter().map(row).collect())
         })
     }
 
-    /// Store `secret`, replacing the value that its session and name held.
+    /// Store `secret`, replacing the value that its session and name held. It lives
+    /// for `jail.secrets_retention_days` after it was stored: the shorter of the global
+    /// and the project setting, at most 3 days.
     pub(crate) fn secret_put(&self, secret: SecretRow) -> StoreFuture<'_, ()> {
-        self.call(move |w| w.db.secret_put(&stored(&secret)))
+        Box::pin(async move {
+            let config = self.config_for(secret.session.clone()).await;
+            let lifetime = config.as_ref().map_or(
+                vis_core::secrets::MAX_RETENTION_DAYS * 86_400_000,
+                |(config, project)| {
+                    let project_raw = config.project_raw();
+                    vis_core::secrets::retention_ms(
+                        &config.global_raw(),
+                        project.then_some(&project_raw),
+                    )
+                },
+            );
+            let now = i64::try_from(crate::server::wall_ms()).unwrap_or(i64::MAX);
+            let expires_at = now.saturating_add(lifetime);
+            self.call(move |w| w.db.secret_put(&stored(&secret, expires_at)))
+                .await
+        })
+    }
+
+    /// Delete expired secrets and rotate the key, see `SecretStore::secret_maintain`.
+    pub(crate) fn secret_maintain(&self, now: i64) -> StoreFuture<'_, usize> {
+        self.call(move |w| w.db.secret_maintain(now))
+    }
+
+    /// The configuration that `session` sees, and whether it has a project. A global
+    /// secret sees the global configuration only.
+    async fn config_for(&self, session: Option<String>) -> Option<(Config, bool)> {
+        let root = match session {
+            Some(id) => self
+                .session_scope(id)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|facts| facts.root),
+            None => None,
+        };
+        let project = root.is_some();
+        let config = Config::read(
+            Rc::new(NativeConfigFiles::default()),
+            ConfigPaths {
+                home: self.home.to_string_lossy().into_owned(),
+                root,
+            },
+            ConfigSources::default(),
+        )
+        .await
+        .ok()?;
+        Some((config, project))
     }
 
     /// The `environment:` references of `vis.yml` for `session`, resolved now.

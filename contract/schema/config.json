@@ -778,6 +778,13 @@
           "default": true,
           "description": "Only in the global configuration. true masks secrets as [secret:NAME] in all text that goes to a model and substitutes them into tool calls. The default is true."
         },
+        "secrets_retention_days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3,
+          "default": 3,
+          "description": "How many days the gateway keeps a stored secret before it deletes it, 1 to 3. The global and the project configuration can set it; the shorter one wins. The default is 3."
+        },
         "mcp_stdio": {
           "type": "boolean",
           "description": "Only in the global configuration. true runs MCP stdio servers in the OS jail."

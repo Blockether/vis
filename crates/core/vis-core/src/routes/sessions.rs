@@ -743,6 +743,8 @@ pub(super) async fn delete_tree(g: &Gateway, id: String) -> Result<(), ApiError>
     let deleted = store.session_delete(id).await?;
     g.services().events.deleted(&deleted).await;
     for id in deleted {
+        // The store deleted the secrets of the session with it.
+        g.secrets().borrow_mut().unload(&id);
         release_deleted(g, id).await;
     }
     Ok(())

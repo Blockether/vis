@@ -201,8 +201,6 @@ pub struct SessionState {
     pub slashes: Value,
     /// The `session_vc` answer or event. Null until the first answer.
     pub vc: Value,
-    /// The `secret_info` rows this session keeps. No answer carries a value.
-    pub secrets: Vec<Value>,
     pub keybindings: Vec<Value>,
     pub notice: Option<String>,
     pub turns: Vec<Turn>,
@@ -285,7 +283,6 @@ impl SessionState {
             provider_limits: BTreeMap::new(),
             slashes: Value::Null,
             vc: Value::Null,
-            secrets: Vec::new(),
             keybindings: Vec::new(),
             notice: None,
             turns: Vec::new(),
@@ -799,18 +796,6 @@ impl SessionState {
         }
         if self.queue.duplicate(draft, now) {
             self.notice = Some("This message is already queued.".into());
-            return;
-        }
-        let words = draft.text.trim().to_owned();
-        let secrets = super::secrets::command(&words);
-        if secrets.is_some() || super::secrets::malformed(&words) {
-            if bare.is_none() {
-                self.draft = Draft::default();
-            }
-            match secrets {
-                Some(command) => self.secrets_command(command, out),
-                None => self.notice = Some(super::secrets::USAGE.to_owned()),
-            }
             return;
         }
         let draft = bare.unwrap_or_else(|| {
@@ -2245,40 +2230,12 @@ impl SessionState {
         self.send(out, SessionRequest::ProviderLimits { provider, revision });
     }
 
-    /// Run a local `/secrets` command: ask the gateway for the rows, or delete one.
-    fn secrets_command(&mut self, command: super::secrets::Command, out: &mut Update) {
-        match command {
-            super::secrets::Command::List => self.send(out, SessionRequest::Secrets),
-            super::secrets::Command::Delete(name) => {
-                self.send(out, SessionRequest::SecretDelete { name });
-            }
-        }
-    }
-
-    /// Keep the `secret_info` rows of an answer or an event, newest row per name.
-    fn keep_secrets(&mut self, rows: &[Value]) {
-        for row in rows {
-            let Some(name) = row["name"].as_str() else {
-                continue;
-            };
-            match self
-                .secrets
-                .iter_mut()
-                .find(|have| have["name"].as_str() == Some(name))
-            {
-                Some(have) => *have = row.clone(),
-                None => self.secrets.push(row.clone()),
-            }
-        }
-    }
-
-    /// Masking took something out of a request or a tool result: keep the rows and
-    /// name what was taken, so the person sees what the model no longer holds.
+    /// Masking took something out of a request or a tool result: name what was
+    /// taken, so the person sees what the model no longer holds.
     fn secrets_stored(&mut self, data: &Value) {
         let Some(rows) = data["secrets"].as_array() else {
             return;
         };
-        self.keep_secrets(rows);
         if let Some(text) = super::secrets::kept(rows) {
             self.notice = Some(text);
         }
@@ -2446,24 +2403,6 @@ impl SessionState {
                     self.vc = vc;
                 }
             }
-            SessionRequest::Secrets => {
-                if let Ok(list) = result
-                    && let Some(rows) = list["secrets"].as_array()
-                {
-                    self.secrets.clear();
-                    self.keep_secrets(rows);
-                    self.notice = Some(super::secrets::line(&self.secrets));
-                }
-            }
-            SessionRequest::SecretDelete { name } => match result {
-                Ok(Value::Bool(true)) => {
-                    self.secrets
-                        .retain(|row| row["name"].as_str() != Some(name.as_str()));
-                    self.notice = Some(format!("secret removed: {name}"));
-                }
-                Ok(_) => self.notice = Some(format!("No secret named {name}.")),
-                Err(error) => self.notice = Some(error),
-            },
             SessionRequest::ProbeOwnedTurn {
                 owner_key,
                 generation,

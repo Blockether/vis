@@ -18,6 +18,8 @@ pub struct SecretRow {
     pub hosts: Option<Vec<String>>,
     /// Unix milliseconds.
     pub created_at: i64,
+    /// Unix milliseconds. The store deletes the row then and lists it no more.
+    pub expires_at: i64,
 }
 
 impl std::fmt::Debug for SecretRow {
@@ -29,6 +31,7 @@ impl std::fmt::Debug for SecretRow {
             .field("source", &self.source)
             .field("hosts", &self.hosts)
             .field("created_at", &self.created_at)
+            .field("expires_at", &self.expires_at)
             .finish_non_exhaustive()
     }
 }

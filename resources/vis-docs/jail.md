@@ -65,7 +65,7 @@ except for [runtime grants](#runtime-grants), [tool caches](#tool-caches), and V
 | --- | --- |
 | `when.os`, `when.exists`, `optional: true` | Allow roots that exist only on some hosts. Their IDs can stay in `allow` when absent. Unknown IDs raise errors. |
 | `search: false` | `grep` skips the root by default. Search it by path. |
-| `VIS_HOME` | State directory, read-write and skipped in default searches. Defaults to `~/.vis`. An override grants only the new directory. Declare it to change its access. |
+| `VIS_HOME` | State directory, `~/.vis` by default. Jailed commands can read it but not write to it. Credentials, keys, `state.yml` and the database stay closed. `grep` skips it by default. |
 
 ### Tool caches
 
@@ -305,6 +305,28 @@ absolute directory without symlinks, writable only by you. On macOS use `/privat
 | Other files | Stay in place. Logs and other worker state stay under `HOME`. |
 | Host tools like `git` and `uv` | Keep their environment. Set their `TMPDIR` separately. |
 | Socket path | Up to 102 bytes. Vis tries a path relative to its working directory if the full path is too long. Use a shorter directory if the relative path still exceeds the limit. |
+
+## Secrets
+
+The gateway keeps secrets and shows them to a model only as `[secret:NAME]`. It masks requests,
+tool output, MCP output and each request before it leaves for the provider.
+
+- A value goes back only into a jailed process: a runtime block, or bash started from one. With
+  the jail off, a call that names a secret fails. An MCP server over HTTP gets a secret only when
+  the host of its URL is on the host list of that secret.
+- A block can list secrets with `secrets.list` and read one with `secrets.get`. A model cannot
+  store or delete a secret. The person can, through the Companion or the HTTP routes.
+- Values sit in the database, sealed with ChaCha20-Poly1305. The key file `secret.key` sits next
+  to it with owner-only access. The gateway moves the values to a new key every 2 days.
+- A secret lives at most 3 days. Set `jail.secrets_retention_days` (1 to 3) globally or per
+  project; the shorter one wins. Deleting a session deletes its secrets; archiving keeps them.
+- `jail.secrets_redact: false` in the global configuration turns masking off.
+
+```yaml
+jail:
+  enabled: true
+  secrets_retention_days: 1
+```
 
 ## Executables and the credential store
 

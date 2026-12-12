@@ -118,6 +118,9 @@ pub enum SecretError {
     /// Text from an untrusted source asked for instructions this turn; secrets
     /// without a host list stay out of tool calls until the turn ends.
     Tainted(String),
+    /// The call runs in a process outside the jail, where code could carry the value
+    /// anywhere in a form that masking does not know.
+    Unjailed(String),
 }
 
 impl std::fmt::Display for SecretError {
@@ -135,6 +138,11 @@ impl std::fmt::Display for SecretError {
                 f,
                 "the secret {name} has no host list, and this turn read text that tried to \
                  instruct the model; it stays out of tool calls until the turn ends"
+            ),
+            Self::Unjailed(name) => write!(
+                f,
+                "the secret {name} goes only into jailed processes, and the jail of this \
+                 session is off"
             ),
         }
     }
@@ -194,6 +202,8 @@ pub struct Secrets {
     /// Sessions whose stored rows are in `sessions`. Masking an unloaded session
     /// creates an entry, which must not count as loaded.
     loaded: std::collections::HashSet<String>,
+    /// Sessions whose processes run in the jail. Only they get values.
+    jailed: std::collections::HashSet<String>,
     globals: Option<BTreeMap<String, SecretRow>>,
 }
 
@@ -313,9 +323,32 @@ impl Secrets {
     }
 
     /// Drop a session, for example after it was deleted.
+    /// Drop the values of every session, so the next use reads the store again.
+    /// Whether a session runs jailed stays.
+    pub fn reset(&mut self) {
+        self.sessions.clear();
+        self.loaded.clear();
+        self.globals = None;
+    }
+
     pub fn unload(&mut self, session: &str) {
         self.sessions.remove(session);
         self.loaded.remove(session);
+        self.jailed.remove(session);
+    }
+
+    /// Record whether the processes of `session` run in the jail.
+    pub fn set_jailed(&mut self, session: &str, on: bool) {
+        if on {
+            self.jailed.insert(session.to_owned());
+        } else {
+            self.jailed.remove(session);
+        }
+    }
+
+    /// Whether the processes of `session` run in the jail.
+    pub fn is_jailed(&self, session: &str) -> bool {
+        self.jailed.contains(session)
     }
 
     /// The secrets of `session` without their values, sorted by name.
@@ -375,7 +408,8 @@ impl Secrets {
     /// A secret with a host list goes only to those hosts: with known door hosts each
     /// must be in the list; without them its marker stays in the text, named in `held`,
     /// for a later door that knows its hosts. When `tainted`, secrets without a host
-    /// list stay out. Any refusal refuses the whole call.
+    /// list stay out. A door without hosts is a local process: it gets values only
+    /// when the session runs in the jail. Any refusal refuses the whole call.
     pub fn restore(
         &self,
         session: &str,
@@ -393,6 +427,9 @@ impl Secrets {
             let row = entry
                 .and_then(|e| e.rows.get(&name))
                 .ok_or_else(|| SecretError::Unknown(name.clone()))?;
+            if door.hosts.is_none() && !self.jailed.contains(session) {
+                return Err(SecretError::Unjailed(name));
+            }
             if admit(&name, row.hosts.as_deref(), door.hosts, tainted)? {
                 out = out.replace(&vis_secrets_masking::marker(&name), &row.value);
                 restored.names.push(name);
@@ -430,6 +467,27 @@ pub fn redact_setting(global: &Value) -> bool {
         .and_then(|jail| jail.get("secrets_redact"))
         .and_then(Value::as_bool)
         .unwrap_or(true)
+}
+
+/// The longest time the gateway keeps a stored secret: 3 days.
+pub const MAX_RETENTION_DAYS: i64 = 3;
+
+/// The days that `jail.secrets_retention_days` of `layer` asks for, within 1..=3.
+fn retention_days(layer: &Value) -> i64 {
+    layer
+        .get("jail")
+        .and_then(|jail| jail.get("secrets_retention_days"))
+        .and_then(Value::as_i64)
+        .map_or(MAX_RETENTION_DAYS, |days| days.clamp(1, MAX_RETENTION_DAYS))
+}
+
+/// How long a secret lives, in milliseconds: the shorter of the global and the
+/// project setting. A global secret takes the global setting only.
+pub fn retention_ms(global: &Value, project: Option<&Value>) -> i64 {
+    let days = project.map_or(retention_days(global), |p| {
+        retention_days(global).min(retention_days(p))
+    });
+    days.saturating_mul(86_400_000)
 }
 
 /// Whether a door may carry the secret `name` with the host list `allowed`: `Ok(false)`
@@ -532,6 +590,17 @@ impl Gateway {
         Ok(())
     }
 
+    /// Delete expired secrets and move the rest to a new key when the old one is two
+    /// days old. When a secret went, every session reads its secrets again.
+    pub async fn secrets_maintain(&self) -> Result<usize, StoreError> {
+        let now = i64::try_from(self.ports().clock.wall_ms()).unwrap_or(i64::MAX);
+        let gone = self.services().store.secret_maintain(now).await?;
+        if gone > 0 {
+            self.secrets.borrow_mut().reset();
+        }
+        Ok(gone)
+    }
+
     /// Load the stored secrets of `session` unless they are loaded.
     pub async fn secrets_load(&self, session: &str) -> Result<(), StoreError> {
         if self.secrets.borrow().is_loaded(session) {
@@ -578,6 +647,7 @@ mod tests {
             "a",
             vec![row(Some("a"), "DB_PASSWORD", "hunter2-long-value", None)],
         );
+        s.set_jailed("a", true);
         let masked = s.mask("a", "pw is hunter2-long-value", 1);
         assert_eq!(masked.text, "pw is [secret:DB_PASSWORD]");
         assert!(masked.found.is_empty());
@@ -591,6 +661,7 @@ mod tests {
     fn detected_secrets_come_back_as_rows() {
         let mut s = Secrets::default();
         s.load("a", Vec::new());
+        s.set_jailed("a", true);
         let token = format!("ghp_{}", "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z5A");
         let masked = s.mask("a", &format!("GITHUB_TOKEN={token}"), 7);
         assert_eq!(masked.text, "GITHUB_TOKEN=[secret:GITHUB_TOKEN]");
@@ -612,6 +683,7 @@ mod tests {
                 Some(&[".github.com"]),
             )],
         );
+        s.set_jailed("a", true);
         let good = ["api.github.com".to_owned()];
         let bad = ["evil.example".to_owned()];
         let door = |hosts| Door {
@@ -639,6 +711,7 @@ mod tests {
     fn taint_blocks_secrets_without_hosts() {
         let mut s = Secrets::default();
         s.load("a", vec![row(Some("a"), "PW", "long-password-1", None)]);
+        s.set_jailed("a", true);
         assert_eq!(
             s.restore("a", "x [secret:PW]", ANY, true).unwrap_err(),
             SecretError::Tainted("PW".into())
@@ -655,6 +728,7 @@ mod tests {
         let mut cfg = row(Some("a"), "API_KEY", "config-value-1234", None);
         cfg.source = Source::Config;
         s.load("a", vec![cfg]);
+        s.set_jailed("a", true);
         s.load("b", Vec::new());
         let err = s
             .put(row(Some("a"), "API_KEY", "other-value-12345", None))
@@ -680,6 +754,7 @@ mod tests {
         s.mask("a", "nothing here", 1);
         assert!(!s.is_loaded("a"));
         s.load("a", vec![row(Some("a"), "PW", "long-password-1", None)]);
+        s.set_jailed("a", true);
         assert!(s.is_loaded("a"));
         assert_eq!(s.mask("a", "long-password-1", 1).text, "[secret:PW]");
     }
@@ -700,6 +775,38 @@ mod tests {
     fn forged_markers_are_escaped() {
         let mut s = Secrets::default();
         s.load("a", vec![row(Some("a"), "PW", "long-password-1", None)]);
+        s.set_jailed("a", true);
         assert_eq!(s.mask("a", "say [secret:PW]", 1).text, "say [secret\\:PW]");
+    }
+
+    #[test]
+    fn retention_is_the_shorter_setting_and_at_most_three_days() {
+        use serde_json::json;
+        let day = 86_400_000;
+        let none = json!({});
+        assert_eq!(super::retention_ms(&none, None), 3 * day);
+        let one = json!({"jail": {"secrets_retention_days": 1}});
+        let ten = json!({"jail": {"secrets_retention_days": 10}});
+        assert_eq!(super::retention_ms(&ten, None), 3 * day);
+        assert_eq!(super::retention_ms(&none, Some(&one)), day);
+        assert_eq!(super::retention_ms(&one, Some(&ten)), day);
+    }
+
+    #[test]
+    fn values_go_only_into_jailed_processes() {
+        let mut s = Secrets::default();
+        s.load("a", vec![row(Some("a"), "PW", "long-password-1", None)]);
+        let marker = vis_secrets_masking::marker("PW");
+        assert_eq!(
+            s.restore("a", &marker, ANY, false).unwrap_err(),
+            SecretError::Unjailed("PW".into())
+        );
+        s.set_jailed("a", true);
+        assert_eq!(
+            s.restore("a", &marker, ANY, false).unwrap().text,
+            "long-password-1"
+        );
+        s.unload("a");
+        assert!(!s.is_jailed("a"));
     }
 }

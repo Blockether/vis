@@ -40,7 +40,6 @@ import {
 } from './draft-messages';
 import { approxBytes, registerMemoryOwner, registerMemorySource, type MemoryCell } from './perf';
 import { flattenSettings, replaceSetting } from './setting-tree';
-import { secretRows } from './secrets';
 import { randomUuid } from './uuid';
 import type {
   ArchiveView,
@@ -68,7 +67,6 @@ import type {
   GatewayConn,
   FileSuggestion,
   GatewayStatus,
-  SecretInfo,
   SessionArtifactRow,
   Session,
   SessionCreated,
@@ -6130,21 +6128,6 @@ export class GatewayClient {
    * gateway indexes the whole session instead; the bytes stay lazy behind
    * `attachmentUrl`.
    */
-  /**
-   * The secrets this session can use — its own, the global ones and those from
-   * configuration — WITHOUT a value. No route returns one: the gateway substitutes a
-   * value into a tool call alone, so the app lists names and never holds the secret.
-   */
-  async sessionSecrets(sid: string, signal?: AbortSignal): Promise<SecretInfo[]> {
-    const response = await this.request<{ secrets?: unknown }>(
-      'GET',
-      `/v1/sessions/${encodeURIComponent(sid)}/secrets`,
-      undefined,
-      signal,
-    );
-    return secretRows(response.secrets);
-  }
-
   /**
    * Forget one stored secret. `false` when no stored secret had the name; a name that
    * configuration owns refuses instead (`409 secret-in-config`).

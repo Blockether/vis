@@ -1,12 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  deletable,
-  hostsLabel,
   keptNotice,
-  mergeSecrets,
-  removedNotice,
-  secretFacts,
   secretRow,
   secretRows,
   storedSecrets,
@@ -77,36 +72,5 @@ describe('the kept notice', () => {
     ];
     expect(undoNames(rows)).toEqual(['GITHUB_TOKEN', 'PASTED']);
     expect(undoNames([row({ source: 'config' })])).toEqual([]);
-  });
-});
-
-describe('the panel', () => {
-  it('says the class, the scope and the hosts of one row', () => {
-    expect(secretFacts(row())).toBe('github-pat · this session · any host');
-    expect(secretFacts(row({ scope: 'global', hosts: ['github.com', 'api.github.com'] }))).toBe(
-      'github-pat · every session · github.com, api.github.com',
-    );
-    expect(hostsLabel([])).toBe('no host');
-  });
-
-  it('keeps one row per name, the newest first by name', () => {
-    const merged = mergeSecrets(
-      [row({ name: 'B' }), row({ name: 'A', kind: 'token' })],
-      [row({ name: 'A', kind: 'password' }), row({ name: 'C' })],
-    );
-    expect(merged.map((held) => held.name)).toEqual(['A', 'B', 'C']);
-    expect(merged[0].kind).toBe('password');
-  });
-
-  it('deletes every stored secret but leaves the configured one', () => {
-    expect(deletable('user')).toBe(true);
-    expect(deletable('detected')).toBe(true);
-    expect(deletable('extension')).toBe(true);
-    expect(deletable('config')).toBe(false);
-  });
-
-  it('reports a delete, and a name that held nothing', () => {
-    expect(removedNotice('GITHUB_TOKEN', true)).toBe('Secret removed: GITHUB_TOKEN');
-    expect(removedNotice('GITHUB_TOKEN', false)).toBe('No secret named GITHUB_TOKEN.');
   });
 });

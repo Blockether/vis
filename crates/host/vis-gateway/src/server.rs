@@ -81,6 +81,9 @@ thread_local! {
     static DETACHED: RefCell<JoinSet<()>> = RefCell::new(JoinSet::new());
 }
 
+/// How often the gateway deletes expired secrets and checks the age of their key.
+const SECRET_MAINTENANCE_MS: u64 = 3_600_000;
+
 // Keep one task allocation and scheduling path for these host services.
 #[inline(never)]
 pub(crate) fn spawn_local(work: LocalBoxFuture<'static, ()>) {
@@ -862,6 +865,15 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                                     crate::log_retention::sweep_output(&outputs, now);
                                 }).await;
                                 tokio::time::sleep(Duration::from_millis(crate::log_retention::PERIOD_MS)).await;
+                            }
+                        });
+                        // Secrets: delete expired ones and rotate the key, now and each hour.
+                        let keeper = gateway.clone();
+                        event_tasks.spawn_local(async move {
+                            loop {
+                                // A failed pass leaves the rows; the next pass tries again.
+                                keeper.secrets_maintain().await.ok();
+                                keeper.ports().clock.sleep(SECRET_MAINTENANCE_MS).await;
                             }
                         });
                         let tail = events.clone();

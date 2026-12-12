@@ -42,7 +42,7 @@ export function secretRow(value: unknown): SecretInfo | null {
   };
 }
 
-/** The rows of a `GET /v1/sessions/:sid/secrets` answer or a `secrets.stored` frame. */
+/** The `secret_info` rows of a list. */
 export function secretRows(value: unknown): SecretInfo[] {
   const list = Array.isArray(value) ? value : [];
   return list.map(secretRow).filter((row): row is SecretInfo => row !== null);
@@ -51,34 +51,6 @@ export function secretRows(value: unknown): SecretInfo[] {
 /** The rows that a `secrets.stored` event carries. */
 export function storedSecrets(event: SseEvent): SecretInfo[] {
   return secretRows(event.secrets);
-}
-
-/** The held rows with `rows` folded in: one row per name, and the newest row wins. */
-export function mergeSecrets(held: readonly SecretInfo[], rows: readonly SecretInfo[]): SecretInfo[] {
-  const merged = [...held];
-  for (const row of rows) {
-    const at = merged.findIndex((have) => have.name === row.name);
-    if (at >= 0) merged[at] = row;
-    else merged.push(row);
-  }
-  return merged.sort((left, right) => left.name.localeCompare(right.name));
-}
-
-/** Whether this app may forget the secret: configuration owns a `config` one. */
-export function deletable(source: SecretSource): boolean {
-  return source !== 'config';
-}
-
-/** Where a value may travel: `null` is any host the jail allows. */
-export function hostsLabel(hosts: readonly string[] | null): string {
-  if (!hosts) return 'any host';
-  return hosts.length ? hosts.join(', ') : 'no host';
-}
-
-/** One line of the panel: the class, the scope and the hosts the value may reach. */
-export function secretFacts(row: SecretInfo): string {
-  const scope = row.scope === 'global' ? 'every session' : 'this session';
-  return `${row.kind} · ${scope} · ${hostsLabel(row.hosts)}`;
 }
 
 /** What the composer says after masking took something out of a request or a result. */
@@ -99,7 +71,3 @@ export function undoNames(rows: readonly SecretInfo[]): string[] {
   return [...new Set(names)];
 }
 
-/** The notice after a delete: the gateway answers `false` when no stored secret had the name. */
-export function removedNotice(name: string, removed: boolean): string {
-  return removed ? `Secret removed: ${name}` : `No secret named ${name}.`;
-}

@@ -120,10 +120,6 @@ const CALLS: &[(&str, &[&str], &str)] = &[
 
 /// List the secrets of the session. No value comes back.
 const LIST_SECRETS: &str = "secrets.list";
-/// Store a secret. The gateway then shows it to a model only as `[secret:NAME]`.
-const SET_SECRET: &str = "secrets.set";
-/// Forget a secret of the session. A secret from `vis.yml` stays.
-const DELETE_SECRET: &str = "secrets.delete";
 /// Read one value, inside the block that asked.
 const GET_SECRET: &str = "secrets.get";
 const SECRET_CALLS: &[(&str, &[&str], &str)] = &[
@@ -131,16 +127,6 @@ const SECRET_CALLS: &[(&str, &[&str], &str)] = &[
         LIST_SECRETS,
         &[],
         "List the secrets of this session: name, kind, source, scope and hosts. No value comes back.",
-    ),
-    (
-        SET_SECRET,
-        &["name", "value", "kind", "scope", "hosts"],
-        "Store a secret under a name. From then on a model sees only [secret:NAME], and the gateway puts the value into the tool calls of this session. hosts limits the call to those hosts. scope is session or global.",
-    ),
-    (
-        DELETE_SECRET,
-        &["name"],
-        "Forget a secret of this session. A secret that comes from vis.yml stays.",
     ),
     (
         GET_SECRET,
@@ -174,17 +160,6 @@ fn secret_bindings() -> Vec<ToolBinding> {
     };
     vec![
         binding(LIST_SECRETS, vec![]),
-        binding(
-            SET_SECRET,
-            vec![
-                parameter("name", true),
-                parameter("value", true),
-                parameter("kind", false),
-                parameter("scope", false),
-                parameter("hosts", false),
-            ],
-        ),
-        binding(DELETE_SECRET, vec![parameter("name", true)]),
         binding(GET_SECRET, vec![parameter("name", true)]),
     ]
 }

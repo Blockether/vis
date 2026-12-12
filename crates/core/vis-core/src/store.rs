@@ -283,6 +283,7 @@ pub trait Store {
         secret_rows(session: String) -> Vec<crate::secrets::SecretRow>;
         secret_put(row: crate::secrets::SecretRow) -> ();
         secret_delete(session: Option<String>, name: String) -> bool;
+        secret_maintain(now: i64) -> usize;
         automations() -> Vec<crate::automation::Automation>;
         automation_get(id: String) -> Option<crate::automation::Automation>;
         automation_put(row: crate::automation::Automation) -> ();

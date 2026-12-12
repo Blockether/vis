@@ -3112,23 +3112,6 @@
         "body": null
       },
       {
-        "id": "secrets.delete",
-        "kind": "function",
-        "scope": "session",
-        "params": [
-          "name"
-        ],
-        "returns": "bool",
-        "stream": false,
-        "route": "DELETE /v1/sessions/:sid/secrets/:name",
-        "path": {
-          "name": "name"
-        },
-        "query": [],
-        "body": null,
-        "host_mode": "callback"
-      },
-      {
         "id": "secrets.forget",
         "kind": "function",
         "scope": "extension",
@@ -3188,32 +3171,6 @@
         "query": [],
         "body": null,
         "host_mode": "background"
-      },
-      {
-        "id": "secrets.set",
-        "kind": "function",
-        "scope": "session",
-        "params": [
-          "name",
-          "value",
-          "kind",
-          "scope",
-          "hosts"
-        ],
-        "returns": "SecretInfo",
-        "stream": false,
-        "route": "PUT /v1/sessions/:sid/secrets/:name",
-        "path": {
-          "name": "name"
-        },
-        "query": [],
-        "body": [
-          "value",
-          "kind",
-          "scope",
-          "hosts"
-        ],
-        "host_mode": "callback"
       },
       {
         "id": "secrets.write_file",

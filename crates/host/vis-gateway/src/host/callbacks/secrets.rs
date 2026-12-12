@@ -1,14 +1,11 @@
-//! The `secrets.*` host calls. A block lists, stores, deletes and reads the secrets
-//! of its session. No answer carries a value: only `secrets.get` returns one, to the
+//! The `secrets.*` host calls. A block lists and reads the secrets of its session; it
+//! cannot store or delete one, so a model cannot unmask a value or plant one. No answer carries a value: only `secrets.get` returns one, to the
 //! block that asked, and the boundary masks the block's own printed output.
 
 use serde_json::{Map, Value, json};
-use vis_core::{
-    ApiError, Gateway,
-    secrets::{Origin, SecretError, SecretRow, Source},
-};
+use vis_core::{ApiError, Gateway};
 
-use super::{DELETE_SECRET, GET_SECRET, LIST_SECRETS, SET_SECRET};
+use super::{GET_SECRET, LIST_SECRETS};
 
 /// Start of every marker, as in `vis_secrets_masking::MARKER_PREFIX`. Text without
 /// it names no secret, so a door does no work for it.
@@ -39,82 +36,18 @@ pub(super) async fn call(
             active(gw, sid, activation)?;
             let name = name("name").ok_or_else(invalid)?;
             gw.secrets_load(sid).await?;
+            if !gw.secrets().borrow().is_jailed(sid) {
+                return Err(ApiError::new(
+                    403,
+                    "secret-unjailed",
+                    "A secret goes only into a jailed block, and the jail of this session is off.",
+                ));
+            }
             let value = gw.secrets().borrow().value(sid, name).map(str::to_owned);
             Ok(value.map_or(Value::Null, Value::String))
         }
-        DELETE_SECRET => {
-            only(&fields, &["name"])?;
-            active(gw, sid, activation)?;
-            let name = name("name").ok_or_else(invalid)?.to_owned();
-            gw.secrets_load(sid).await?;
-            let gone = gw
-                .secrets()
-                .borrow_mut()
-                .delete(Some(sid), &name)
-                .map_err(|e| refused(&e))?;
-            if gone {
-                gw.services()
-                    .store
-                    .secret_delete(Some(sid.to_owned()), name)
-                    .await?;
-            }
-            Ok(json!(gone))
-        }
-        SET_SECRET => {
-            only(&fields, &["name", "value", "kind", "scope", "hosts"])?;
-            active(gw, sid, activation)?;
-            let row = row(gw, sid, &fields)?;
-            gw.secrets_load(sid).await?;
-            gw.secrets()
-                .borrow_mut()
-                .put(row.clone())
-                .map_err(|e| refused(&e))?;
-            gw.secrets_announce(sid, vec![row.clone()], Origin::Tool)
-                .await?;
-            Ok(row.info())
-        }
         _ => Err(invalid()),
     }
-}
-
-/// The row of one `secrets.set` call.
-fn row(gw: &Gateway, sid: &str, fields: &Map<String, Value>) -> Result<SecretRow, ApiError> {
-    let text = |key: &str| fields.get(key).and_then(Value::as_str);
-    let name = text("name").ok_or_else(invalid)?;
-    let value = text("value").ok_or_else(invalid)?;
-    let kind = text("kind").unwrap_or("secret");
-    if kind.is_empty() || kind.len() > 64 {
-        return Err(invalid());
-    }
-    let global = match text("scope") {
-        None | Some("session") => false,
-        Some("global") => true,
-        Some(_) => return Err(invalid()),
-    };
-    let hosts = match fields.get("hosts") {
-        None | Some(Value::Null) => None,
-        Some(Value::Array(items)) if items.len() <= 64 => Some(
-            items
-                .iter()
-                .map(|item| {
-                    item.as_str()
-                        .filter(|host| (1..=253).contains(&host.len()))
-                        .map(str::to_owned)
-                        .ok_or_else(invalid)
-                })
-                .collect::<Result<Vec<_>, _>>()?,
-        ),
-        Some(_) => return Err(invalid()),
-    };
-    Ok(SecretRow {
-        session: (!global).then(|| sid.to_owned()),
-        name: name.to_owned(),
-        kind: kind.to_owned(),
-        source: Source::User,
-        value: value.to_owned(),
-        hosts,
-        created_at: i64::try_from(gw.ports().clock.wall_ms()).unwrap_or(i64::MAX),
-    })
 }
 
 /// Refuse a call that names a field it does not take.
@@ -143,18 +76,6 @@ fn active(gw: &Gateway, sid: &str, activation: &str) -> Result<(), ApiError> {
 
 fn invalid() -> ApiError {
     ApiError::new(400, "invalid-request", "Invalid secret arguments.")
-}
-
-/// The typed refusal of one secret call. The message names no value.
-fn refused(error: &SecretError) -> ApiError {
-    let kind = match error {
-        SecretError::Invalid(_) => (400, "invalid-request"),
-        SecretError::Config(_) => (409, "secret-config"),
-        SecretError::Unknown(_) => (404, "secret-unknown"),
-        SecretError::Host { .. } => (403, "secret-refused"),
-        SecretError::Tainted(_) => (409, "secret-tainted"),
-    };
-    ApiError::new(kind.0, kind.1, error.to_string())
 }
 
 /// Put the values of the markers in `text` back, for a call through `tool` that reaches
@@ -259,7 +180,20 @@ mod tests {
                 ),
             ],
         );
+        gw.secrets().borrow_mut().set_jailed(SID, true);
         gw
+    }
+
+    #[test]
+    fn a_block_outside_the_jail_gets_no_value() {
+        let gw = gateway();
+        gw.secrets().borrow_mut().set_jailed(SID, false);
+        let code = format!("print('{}PW]')", super::MARKER);
+        let error = ready(restore(&gw, SID, &code, "block", None)).unwrap_err();
+        assert!(
+            error.contains("jail") && !error.contains("long-password"),
+            "{error}"
+        );
     }
 
     #[test]

@@ -1456,25 +1456,31 @@ BEGIN
   ON CONFLICT(turn_state_id) DO UPDATE SET revision = excluded.revision;
 END;
 
--- Sealed secrets (generation 38).
+-- Sealed secrets (generation 40).
 -- =============================================================================
 -- secret — values that the gateway masks as [secret:NAME] before a model sees
 -- text, and substitutes into tool calls that name them. `sealed` is the value
--- sealed with ChaCha20-Poly1305 under the gateway secret key (a 0600 file next
--- to the store), nonce first; no route returns it. session_id NULL: a global
--- secret. `hosts`: JSON array of the hosts a tool call carrying the value may
--- reach; NULL: any host the jail allows. Secrets from configuration are not
--- stored here.
+-- sealed with ChaCha20-Poly1305 under the key `key_id` of the gateway keyring (a
+-- 0600 file next to the store), nonce first; no route returns it. The keyring
+-- gets a new key every two days and every row is sealed again with it.
+-- session_id NULL: a global secret. `hosts`: JSON array of the hosts a tool call
+-- carrying the value may reach; NULL: any host the jail allows. `expires_at`:
+-- the row is deleted then, at most three days after it was written. Secrets from
+-- configuration are not stored here. Generation 38 rows had no expiry: dropped.
 -- =============================================================================
-CREATE TABLE IF NOT EXISTS secret (
+DROP TABLE IF EXISTS secret;
+CREATE TABLE secret (
   id          INTEGER PRIMARY KEY,
   session_id  TEXT REFERENCES session_soul(id) ON DELETE CASCADE,
   name        TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 64),
   kind        TEXT NOT NULL CHECK (length(kind) BETWEEN 1 AND 64),
   source      TEXT NOT NULL CHECK (source IN ('user', 'detected', 'extension')),
+  key_id      INTEGER NOT NULL,
   sealed      BLOB NOT NULL,
   hosts       TEXT,
   created_at  INTEGER NOT NULL,
-  updated_at  INTEGER NOT NULL
+  updated_at  INTEGER NOT NULL,
+  expires_at  INTEGER NOT NULL
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_secret_name ON secret(ifnull(session_id, ''), name);
+CREATE UNIQUE INDEX idx_secret_name ON secret(ifnull(session_id, ''), name);
+CREATE INDEX idx_secret_expiry ON secret(expires_at);

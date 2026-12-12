@@ -308,18 +308,21 @@ pub trait ActivityStore {
     ) -> Result<Option<ActivityPage>>;
 }
 
-/// Automations, their runs and deliveries.
 /// Secrets that the gateway masks as `[secret:NAME]`.
 pub trait SecretStore {
-    /// The secrets of `session` and the global ones, sorted by name. Each value
-    /// comes back opened.
-    fn secret_rows(&self, session: &str) -> Result<Vec<SecretRow>>;
+    /// The secrets of `session` and the global ones that have not expired at `now`,
+    /// sorted by name. Each value comes back opened.
+    fn secret_rows(&self, session: &str, now: i64) -> Result<Vec<SecretRow>>;
     /// Store `row`, replacing the value that its session and name held.
     fn secret_put(&self, row: &SecretRow) -> Result<()>;
     /// Forget `name` in `session`, or the global one when `session` is none.
     fn secret_delete(&self, session: Option<&str>, name: &str) -> Result<bool>;
+    /// Delete the rows expired at `now` and those that no key opens, and seal all
+    /// rows with a new key when the newest is two days old. Returns how many rows went.
+    fn secret_maintain(&self, now: i64) -> Result<usize>;
 }
 
+/// Automations, their runs and deliveries.
 pub trait AutomationStore {
     fn automation_list(&self) -> Result<Vec<Automation>>;
     fn automation_get(&self, id: &str) -> Result<Option<Automation>>;

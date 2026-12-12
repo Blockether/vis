@@ -1006,11 +1006,6 @@ impl LazyWorker {
             if let Some(error) = self.preflight(&call) {
                 return failed(error);
             }
-            // A model writes markers, never values: the block runs with the values back.
-            // A secret with a host list keeps its marker, since a block reaches any host.
-            if let Err(error) = self.restore_secrets(&mut call).await {
-                return failed(error);
-            }
             let mut slot = self.worker.lock().await;
             let Ok(files) = self.files().await else {
                 self.prior.replace(None);
@@ -1052,6 +1047,12 @@ impl LazyWorker {
                 && let Some(reason) = self.extensions.before_op(&op, payload).await
             {
                 return failed(reason);
+            }
+            // A model writes markers, never values: the block runs with the values back,
+            // after the hooks saw the markers. Values go only into a jailed worker; a
+            // secret with a host list keeps its marker, since a block reaches any host.
+            if let Err(error) = self.restore_secrets(&mut call).await {
+                return failed(error);
             }
             let owner = self.attachment_owner.begin(&call);
             self.fold_count.set(0);
@@ -1673,6 +1674,11 @@ impl LazyWorker {
         };
         let (can_read, can_write) = (admitted(Access::Read), admitted(Access::Write));
         let authority_enabled = policy.enabled;
+        if let Some(gw) = self.gateway.upgrade() {
+            gw.secrets()
+                .borrow_mut()
+                .set_jailed(&self.facts.session.id, authority_enabled);
+        }
         bindings.mcp_roots = super::mcp::session_roots(
             self.facts.root.as_ref().map(|_| root_dir.as_path()),
             &policy,
@@ -1928,10 +1934,65 @@ pub(super) fn filesystem_policy(
     for paths in [&mut policy.read_write, &mut policy.read_only] {
         paths.retain(|p| !p.starts_with(state) && !state.starts_with(p));
     }
+    if policy.enabled {
+        policy.read_only.extend(state_reads(state));
+    }
     policy
         .deny_write
         .push(Rule::literal(state.to_owned()).map_err(io::Error::other)?);
     Ok(policy)
+}
+
+/// The entries of the gateway state directory that a jailed process may read: all but
+/// the ones that hold credentials, keys or the database. Each entry is its own grant,
+/// because Landlock cannot deny a path inside a grant. An entry made later stays closed
+/// until the next worker start.
+fn state_reads(state: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(state) else {
+        return Vec::new();
+    };
+    let mut reads: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| !credential(name))
+        })
+        .map(|entry| entry.path())
+        .collect();
+    reads.sort();
+    reads
+}
+
+/// Whether an entry of the state directory holds a credential, a key, the secrets or
+/// the database. Unreadable names count as credentials.
+fn credential(name: &str) -> bool {
+    const NAMES: &[&str] = &[
+        "secret.key",
+        "gateway.token",
+        "devices.json",
+        "config.edn",
+        "pairing",
+        "mcp-tokens",
+        "machine-order.json",
+        "runtime-state",
+        "extension-approvals",
+        "relay.json",
+        "web-push",
+        "trust",
+    ];
+    const PREFIXES: &[&str] = &[
+        "vis.db",
+        "vis.mdb",
+        "state.yml",
+        "gateway-pair-",
+        "recovery-",
+    ];
+    const SUFFIXES: &[&str] = &[".token", "-auth.json", ".key", ".pem"];
+    NAMES.contains(&name)
+        || PREFIXES.iter().any(|p| name.starts_with(p))
+        || SUFFIXES.iter().any(|s| name.ends_with(s))
 }
 
 /// A scoped `fs/access` runner for a worker or session file grant. Calls can
@@ -2623,5 +2684,33 @@ mod stage_tests {
         assert_eq!(copied.unwrap(), "x = 1\n");
         assert!(!again && !other);
         assert_eq!(leftovers, 1);
+    }
+}
+
+#[cfg(test)]
+mod state_read_tests {
+    use super::{credential, state_reads};
+
+    #[test]
+    fn a_jailed_process_reads_the_state_but_no_credential() {
+        let dir = std::env::temp_dir().join(format!("vis-state-reads-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("logs")).unwrap();
+        for name in [
+            "vis.log",
+            "secret.key",
+            "gateway.token",
+            "vis.mdb",
+            "openai-auth.json",
+        ] {
+            std::fs::write(dir.join(name), "x").unwrap();
+        }
+        let names: Vec<String> = state_reads(&dir)
+            .iter()
+            .filter_map(|p| p.file_name()?.to_str().map(str::to_owned))
+            .collect();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(names, ["logs", "vis.log"]);
+        assert!(credential("state.yml.bak") && credential("gateway-pair-1.2.0.txt"));
+        assert!(!credential("tool-output"));
     }
 }

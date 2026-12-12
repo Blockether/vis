@@ -11,7 +11,6 @@ import { markSessionId } from '../lib/session-id';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 import {
-  AccountKeyIcon,
   AlertIcon,
   AppIcon,
   CheckIcon,
@@ -100,16 +99,12 @@ export type SessionHeaderModel = Readonly<{
   connected: boolean;
   goal?: SessionGoal | null;
   artifacts: Readonly<{ count: number; hasHistory?: boolean; isOpen: boolean }>;
-  /** The secrets this session can use. Absent hides the row: not every surface lists them. */
-  secrets?: Readonly<{ count: number; isOpen: boolean }>;
 }>;
 
 export type SessionHeaderCommands = Readonly<{
   back: () => void;
   toggleArtifacts: () => void;
   find?: { open: () => void; isOpen: boolean };
-  /** Open the secrets the session can use, and close it again. */
-  toggleSecrets?: () => void;
   /** Show the export formats under `anchor`. Absent for a session without turns. */
   exportSession?: (anchor: AnchorBox) => void;
   settings?: () => void;
@@ -122,29 +117,6 @@ export type SessionHeaderCommands = Readonly<{
  * the menu around it stays a list of rows: the surface decides whether it offers the row
  * at all, and this one only knows the verb and the count.
  */
-function SecretsRow({
-  secrets,
-  onToggle,
-  closeMenu,
-}: {
-  secrets?: Readonly<{ count: number; isOpen: boolean }>;
-  onToggle?: () => void;
-  closeMenu: () => void;
-}) {
-  if (!secrets || !onToggle) return null;
-  return (
-    <DropdownMenuItem
-      title={`${secrets.isOpen ? 'Hide' : 'Show'} secrets`}
-      meta={secrets.count ? String(secrets.count) : undefined}
-      icon={<AccountKeyIcon className="size-3.5" />}
-      onSelect={() => {
-        closeMenu();
-        onToggle();
-      }}
-    />
-  );
-}
-
 /**
  * The session's navigation and connection state. What this session IS — its id — and
  * what it has PRODUCED both stand behind one trailing kebab, so the band itself carries
@@ -372,11 +344,6 @@ export function SessionHeader({
               />
             );
           })}
-          <SecretsRow
-            secrets={model.secrets}
-            onToggle={commands.toggleSecrets}
-            closeMenu={closeMenu}
-          />
           {(model.artifacts.count > 0 || model.artifacts.hasHistory || model.artifacts.isOpen) && (
             <DropdownMenuItem
               // The row NAMES what pressing it does, and the count rides that name
