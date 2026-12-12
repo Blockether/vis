@@ -127,3 +127,85 @@ impl Decoder {
 fn blank(bytes: &[u8]) -> bool {
     str::from_utf8(bytes).is_ok_and(|s| s.chars().all(char::is_whitespace))
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{HostArguments, HostResult, codec};
+    use serde::{Serialize, de::DeserializeOwned};
+    use serde_json::{Value, json};
+
+    fn replay<T: DeserializeOwned + Serialize>(expected: &Value, framing: codec::Framing) {
+        let mut bytes = codec::encode(expected, framing).unwrap();
+        if matches!(framing, codec::Framing::Lines) {
+            bytes.splice(..0, *b"  \r\n");
+        }
+        let mut decoder = codec::Decoder::new(framing, None);
+        let mut frames = Vec::new();
+        for chunk in bytes.chunks(3) {
+            decoder
+                .push(chunk, |frame: T| {
+                    frames.push(serde_json::to_value(frame).unwrap())
+                })
+                .unwrap();
+        }
+        assert!(decoder.finish::<T>().unwrap().is_none());
+        assert_eq!(frames, std::slice::from_ref(expected));
+    }
+
+    #[test]
+    fn host_frames_survive_chunked_reads() {
+        for framing in [codec::Framing::Lines, codec::Framing::Length] {
+            replay::<HostArguments>(
+                &json!({"session":"main","args":["ł🚀"],"kwargs":null}),
+                framing,
+            );
+            replay::<HostResult>(&json!({"value":42}), framing);
+            replay::<HostResult>(
+                &json!({"error":"stopped","error_data":{"code":3},"cancelled":true}),
+                framing,
+            );
+        }
+        assert!(serde_json::from_value::<HostResult>(json!({"value":0,"error":"bad"})).is_err());
+    }
+
+    #[test]
+    fn file_and_shell_fixture_rows_replay() {
+        let files: Value = serde_json::from_str(include_str!(
+            "../../../../contract/fixtures/file-verbs.json"
+        ))
+        .unwrap();
+        let primitives: Value = serde_json::from_str(include_str!(
+            "../../../../contract/fixtures/file-primitives.json"
+        ))
+        .unwrap();
+        let shell: Value = serde_json::from_str(include_str!(
+            "../../../../contract/fixtures/shell-handle.json"
+        ))
+        .unwrap();
+        for fixture in [&files, &primitives, &shell] {
+            for case in fixture["cases"].as_array().unwrap() {
+                replay::<Value>(case, codec::Framing::Lines);
+            }
+        }
+    }
+
+    #[test]
+    fn decoder_reports_end_of_stream_and_length_errors() {
+        let mut decoder = codec::Decoder::default();
+        decoder.push::<Value>(b"{}", |_| panic!()).unwrap();
+        assert_eq!(decoder.finish::<Value>().unwrap(), Some(json!({})));
+        let mut decoder = codec::Decoder::new(codec::Framing::Length, Some(1));
+        assert!(matches!(
+            decoder.push::<Value>(&[0, 0, 0, 2], |_| panic!()),
+            Err(codec::Error::TooLong)
+        ));
+        let mut decoder = codec::Decoder::new(codec::Framing::Length, None);
+        decoder
+            .push::<Value>(&[0, 0, 0, 2, b'{'], |_| panic!())
+            .unwrap();
+        assert!(matches!(
+            decoder.finish::<Value>(),
+            Err(codec::Error::Truncated)
+        ));
+    }
+}

@@ -86,7 +86,8 @@ Vis supports hosted models, local decision models, speech recognition and speech
 ```sh
 cargo check --locked -j2 -p vis-gateway   # quick check
 cargo test --locked -j2 -p vis-tui        # terminal client tests
-bin/check                                 # the final check: format, lints, tests and size
+bin/check                                 # format, lints and tests
+bin/check --full                          # also build release, report size and check Windows
 bin/test-env stage                        # stage the locked runtime packages and jail
 bin/release <target>                      # build and pack Vis for one target
 ```

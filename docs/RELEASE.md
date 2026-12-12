@@ -42,7 +42,7 @@ rustup toolchain install "$(cat rust-toolchain-small)" --profile minimal --compo
 | Setting | Behavior |
 | --- | --- |
 | `rust-toolchain.toml` | Stable Rust for debug, unverified release targets, unit tests and lint. Keep it installed. |
-| `VIS_RELEASE_STD=stable` | Stable release build. `bin/check` defaults to this fallback. |
+| `VIS_RELEASE_STD=stable` | Stable release build. `bin/check --full` defaults to this fallback. |
 | `VIS_RELEASE_STD=small bin/check` | Checks small binaries. A panic prints the message and source file to standard error. The source line, column and Rust backtrace are omitted. |
 | macOS arm64 | Small uses pinned LLD with safe identical code folding. Stable uses the normal macOS linker. Both rerun the machine outliner four times with the same SDK and deployment target. |
 

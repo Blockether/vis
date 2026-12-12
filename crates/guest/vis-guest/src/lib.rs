@@ -1,9 +1,7 @@
-//! Portable guest wire and block results. No system calls without the
+//! Portable guest wire. No system calls without the
 //! `native` feature, which adds the host side of installed runtime packages
 //! (`native`) and the process and file jail (`jail`).
 
-pub mod babashka;
-pub mod block;
 pub mod codec;
 #[cfg(feature = "native")]
 pub mod jail;
@@ -26,34 +24,6 @@ pub struct Namespace(pub String);
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Deserialize, Serialize)]
 #[serde(transparent)]
 pub struct CallId(pub String);
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum WorkerRole {
-    Sandbox,
-    Shared,
-    TrustedSession,
-    Spare,
-}
-
-impl WorkerRole {
-    pub const fn trusted(self) -> bool {
-        !matches!(self, Self::Sandbox)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-pub struct Reply<T = Value> {
-    pub id: FrameId,
-    #[serde(flatten)]
-    pub body: ReplyBody<T>,
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(untagged, deny_unknown_fields)]
-pub enum ReplyBody<T = Value> {
-    Value { value: T },
-    Error { error: String },
-}
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(untagged, deny_unknown_fields)]

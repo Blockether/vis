@@ -1,6 +1,6 @@
 [package]
 name = "vis-guest"
-description = "Vis guest runtime wire and block results with optional native package hosting and jail."
+description = "Vis guest runtime wire with optional native package hosting and jail."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

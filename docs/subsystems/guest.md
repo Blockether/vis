@@ -82,6 +82,6 @@ Before seal, call `WindowsJail::grant_project_root` per approved absolute root. 
 | Staged programs | Outside System32 and Program Files, stage at `runtime/<name>`. The original directory is readable and first on `PATH` for DLLs and runtime homes such as Python's. Package tools start in private `work` because read-only roots cannot be a cwd. |
 | Final path | `GetFinalPathNameByHandle` returns access denied even in granted roots. Python `Path.resolve(strict=True)` fails. Resolve another way and check existence. |
 
-`bin/check` checks and lints installed Windows GNU LLVM targets. Install matching LLVM-MinGW and set the target Cargo linker and C compiler. Test LPAC, ACLs, desktops, console size, pipes and Job Object cleanup on real Windows with checked sidecars and a supported runtime per role. Wine can check refusal and non-jail paths.
+`bin/check --full` checks and lints installed Windows GNU LLVM targets. Install matching LLVM-MinGW and set the target Cargo linker and C compiler. Test LPAC, ACLs, desktops, console size, pipes and Job Object cleanup on real Windows with checked sidecars and a supported runtime per role. Wine can check refusal and non-jail paths.
 
 [windows-jail]: https://github.com/Blockether/vis-jail/blob/9ebe8038d206e8e90db3efbff389c2da8cdf6b63/visjail_windows.c

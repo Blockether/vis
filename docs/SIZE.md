@@ -1,6 +1,6 @@
 # Size
 
-`bin/check` prints the gateway executable size in bytes.
+`bin/check --full` prints the gateway executable size in bytes.
 
 - `bin/release` prints archive and executable sizes separately. [Release builds](RELEASE.md).
 - Compare stripped builds with `wc -c` on the same target, toolchain and release settings. Record before and after sizes. Add each dependency's use and cost in `docs/deps/<crate>.md`.

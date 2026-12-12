@@ -2,7 +2,7 @@
 
 The release profile uses `panic = "abort"`. A gateway panic stops the daemon and all its sessions.
 
-`bin/check` runs every check below. A check whose tool or input is missing prints `not run: <check> (<how to get it>)`. The last line is `ALL CHECKS RAN` or `NOT RUN: <checks>`. `bin/check --strict` fails on `NOT RUN`; CI uses it.
+`bin/check` runs host checks and tests. When SDK inputs are staged, it uses the debug gateway built by the workspace tests. `bin/check --full` also builds and measures the release gateway, uses it for the SDK suite and checks Windows. A check whose tool or input is missing prints `not run: <check> (<how to get it>)`. The last line is `ALL CHECKS RAN` or `NOT RUN: <checks>`. `bin/check --strict` runs the full set and fails on `NOT RUN`. CI uses it.
 
 ## Lints
 
@@ -19,7 +19,7 @@ cargo run -p xtask -- lint-ratchet --lower   # writes the lower counts for this 
 | Scope | Workspace, in `target/lint-ratchet`. |
 | Counted lints | `LINTS` in `crates/xtask/src/lint_ratchet.rs` lists `unwrap_used`, `expect_used`, `panic`, `unreachable`, `indexing_slicing`, `string_slice`, `arithmetic_side_effects`, `as_conversions`, `cast_*`, `print_stdout`, `print_stderr`, `exit`, unsafe documentation lints, `unreachable_pub`, `unused_qualifications` and the generated code lints below. |
 | Lower counts | Use `--lower` in the same commit when prompted. At zero on every OS, move the lint to `deny` in `Cargo.toml` and remove it from `LINTS`. |
-| OS | `cfg(target_os)` gives `macos`, `linux` and `windows` separate counts. CI checks Linux. `bin/check` checks Windows via `x86_64-pc-windows-gnullvm`. From macOS, use `--target <triple>` and a cross C compiler such as `zig cc` via `CC_x86_64_unknown_linux_gnu`. |
+| OS | `cfg(target_os)` gives `macos`, `linux` and `windows` separate counts. CI checks Linux. `bin/check --full` checks Windows via `x86_64-pc-windows-gnullvm`. From macOS, use `--target <triple>` and a cross C compiler such as `zig cc` via `CC_x86_64_unknown_linux_gnu`. |
 | Denied lints | Pass on all `bin/check` lint targets (host and Windows with `--all-features`). For an exception, use `#[expect(clippy::<lint>, reason = "...")]` at the site. |
 | Indexing | JSON string literal keys such as `value["id"]` count under `clippy::indexing_slicing_keyed`. Reads return null for missing keys or non-maps. Writes can panic on non-maps. Positions and slices count under `clippy::indexing_slicing`. |
 

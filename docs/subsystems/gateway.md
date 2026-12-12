@@ -87,7 +87,7 @@ Record name, reason and size cost in `docs/deps/<crate>.md`. Ask the lead before
 
 ## Build
 
-Use Cargo with at most two jobs. `bin/check` gates releases and is the only source of release artifacts.
+Use Cargo with at most two jobs. `bin/check --strict` gates releases and is the only source of release artifacts.
 
 ## Route registration
 

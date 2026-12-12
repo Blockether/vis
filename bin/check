@@ -1,11 +1,12 @@
 #!/bin/sh
-# The final word before a push: format, lint, tests, both release binaries, sizes.
+# --full adds the release build, size report and Windows checks.
 set -eu
 cd "$(dirname "$0")/.."
 # Turn on the commit-msg and pre-push hooks in this checkout.
 [ "$(git config --get core.hooksPath || true)" = .githooks ] || git config core.hooksPath .githooks
 # Generated files (.gitattributes) keep our side in a merge or rebase; `xtask gen` rewrites them.
 [ "$(git config --get merge.vis-gen.driver || true)" = true ] || git config merge.vis-gen.driver true
+full=0
 native_only=0
 strict=0
 mode="run"
@@ -13,11 +14,12 @@ wait_secs=1500
 for arg in "$@"; do
     case "$arg" in
         --native-only) native_only=1 ;;
-        --strict) strict=1 ;;
+        --full) full=1 ;;
+        --strict) strict=1; full=1 ;;
         --detach) mode="detach" ;;
         --wait) mode="wait" ;;
         --wait=*) mode="wait"; wait_secs=${arg#--wait=} ;;
-        *) echo "Usage: bin/check [--native-only] [--strict] [--detach | --wait[=SECS]]" >&2; exit 2 ;;
+        *) echo "Usage: bin/check [--full] [--native-only] [--strict] [--detach | --wait[=SECS]]" >&2; exit 2 ;;
     esac
 done
 # --detach runs the check in its own session, so it outlives the shell or agent that started it.
@@ -34,6 +36,7 @@ case "$mode" in
         fi
         rm -f "$run.rc" "$run.log"
         args=
+        [ "$full" = 0 ] || args="$args --full"
         [ "$native_only" = 0 ] || args="$args --native-only"
         [ "$strict" = 0 ] || args="$args --strict"
         # shellcheck disable=SC2086,SC2016 # args holds flags only; the inner sh expands $0 and $@.
@@ -120,19 +123,26 @@ if printf '%s\n' "$full_graph" | grep -Eq 'ort(-sys)? feature "(download-binarie
     echo "The vis release must load the staged inference library" >&2
     exit 1
 fi
-# build-std needs an explicit target.
-host_target=
-native_release=${CARGO_TARGET_DIR:-target}/release
-if [ "${VIS_RELEASE_STD:-stable}" = small ]; then
-    host_target=$(rustc -vV | sed -n 's/^host: //p')
-    test -n "$host_target"
-    native_release=${CARGO_TARGET_DIR:-target}/$host_target/release
+# Workspace integration tests already build the gateway.
+gateway=${CARGO_TARGET_DIR:-target}/debug/vis
+if [ "$VIS_RELEASE_STD" = small ] || [ "${VIS_CHECK_SDK:-0}" = 1 ]; then
+    full=1
 fi
-build_native() {
-    if [ -n "$host_target" ]; then set -- --target "$host_target" "$@"; fi
+if [ "$full" = 1 ]; then
+    set -- -p vis-gateway --bin vis
+    gateway=${CARGO_TARGET_DIR:-target}/release/vis
+    if [ "$VIS_RELEASE_STD" = small ]; then
+        host_target=$(rustc -vV | sed -n 's/^host: //p')
+        test -n "$host_target"
+        set -- --target "$host_target" "$@"
+        gateway=${CARGO_TARGET_DIR:-target}/$host_target/release/vis
+    fi
     VIS_BUILD_JOBS="$JOBS" bin/build --release "$@"
-}
-build_native -p vis-gateway --bin vis
+    echo "gateway size (bytes):"
+    wc -c "$gateway"
+else
+    skip release "bin/check --full"
+fi
 # SDK inputs require downloads. This gate runs offline when they are staged.
 sdk_mode=--quick
 if [ "${VIS_CHECK_SDK:-0}" = 1 ]; then
@@ -140,7 +150,7 @@ if [ "${VIS_CHECK_SDK:-0}" = 1 ]; then
 fi
 sdk_pin=$(awk '$1 ~ /\/vis-python-runtime$/ {print $2}' contract/engine/runtimes.lock)
 if [ -f "target/sdk-suite/$sdk_pin/ready" ]; then
-    VIS_SDK_FULL="$native_release/vis" \
+    VIS_SDK_FULL="$gateway" \
         tools/e2e/sdk-suite.sh "$sdk_mode"
 elif [ "$sdk_mode" = --require-pass ]; then
     echo 'SDK inputs are missing: run tools/e2e/sdk-suite.sh --stage-only first.' >&2
@@ -148,8 +158,10 @@ elif [ "$sdk_mode" = --require-pass ]; then
 else
     skip sdk "tools/e2e/sdk-suite.sh --stage-only"
 fi
-echo "gateway size (bytes):"
-wc -c "$native_release/vis"
+if [ "$full" = 0 ]; then
+    skip windows "bin/check --full"
+    finish
+fi
 if [ "$native_only" = 1 ]; then
     skip windows "--native-only"
     finish

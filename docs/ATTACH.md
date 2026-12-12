@@ -6,7 +6,7 @@ Attach streams session events alongside the raw session log, SDK topics and Task
 
 1. Check the runtime lock, distribution, attach schema and fixture, protocol and OpenAPI control 413. After a contract change, run `cargo run -p xtask -- gen`.
 2. Run `bin/test-env stage` and `bin/test-env stage-docs`. Verify the installed session peer.
-3. Run `VIS_BUILD_JOBS=2 bin/check`, the SDK suite and native socket check. Verify recovery by ID with protocol 25 clients.
+3. Run `VIS_BUILD_JOBS=2 bin/check --full`, the SDK suite and native socket check. Verify recovery by ID with protocol 25 clients.
 
 ## Capture and tests
 
@@ -34,4 +34,4 @@ Measure K1 under load. Run K4 and K5 with protocol 25 clients. The native host j
 
 ## Size limits
 
-`bin/check` prints the gateway executable size.
+`bin/check --full` prints the gateway executable size.

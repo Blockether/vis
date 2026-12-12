@@ -15,7 +15,6 @@
     "apps/vis-tui/fixtures/syntax/inputs/python/stress.py",
     "apps/vis-tui/fixtures/syntax/inputs/python/strings.py",
     "apps/vis-tui/fixtures/transcript/inputs/code-python-36.json",
-    "crates/guest/vis-guest/src/babashka.rs",
     "resources/vis-docs/python-sandbox.md",
     "resources/vis-docs/python-sdk.md"
   ],
@@ -174,24 +173,6 @@
     "crates/core/vis-core/tests/provider_routes.rs": {
       "11a9a1b33c0e9ede5f874230752b1472aba9ae29c895dfeec1da691aa7f8f296": 1
     },
-    "crates/guest/vis-guest/src/babashka.rs": {
-      "bf7eba0f19574b36a12236f1076e4b864e3406d1d921112bebcec47a7ce06174": 1
-    },
-    "crates/guest/vis-guest/src/block.rs": {
-      "08ab9077c45913b9d705bde083cde1d77871b9db1f4da50254ec4ff19effe426": 1,
-      "12fc184fcd00b8bbbd1de67e917a145615e3f9902c6b72febe4ea24e8c149fef": 1,
-      "147fe2ff0f1258c37231582d0b132678d6f195fd50d361deba8d16ee8fd3dea9": 1,
-      "518aac332583930e8b10e80019e15b3531eb5a0b3f03a664b8d4d34c74f628bf": 1,
-      "5432587e4a4f31d908d324b4110f0002e17640befd4818b9d84b05bd083cc38f": 1,
-      "65eb140907b053e203682de132945d3e01a656170b6a3ad1c90dab19efe731d3": 1,
-      "6b1126b5c0f7f222d2620998c0f47fa9ef0a9f006bb00c57c6544996e89d267b": 1,
-      "711f81fdb46424e303be3faa99a06757d0719fd52b05796ad78c839938ff7c37": 1,
-      "e3ea02ecdbbd96ca45ec03bb1ee87437c564855b59d5e92eb9a0427f73a804b4": 1,
-      "fbe7f622496fc62dadde44aaad6162fca277746fb4c66dc169218388fd6c1e9e": 1
-    },
-    "crates/guest/vis-guest/src/lib.rs": {
-      "d8ab0b731daa7ff7e67c0b589aae5a890497dbbb8eb46839bb6a225505608f6a": 1
-    },
     "crates/guest/vis-guest/src/native.rs": {
       "33799222047efa433038c6ad370b60ee65d07089a4f7878338e97590152f0bdc": 1,
       "9b239fb3a63290c1b546bdf61d611f63317c6ae5c8d5e90141c7317398684f57": 1
@@ -227,23 +208,6 @@
     },
     "crates/guest/vis-guest/src/runtime/package.rs": {
       "bc4cfa7e8efd0ed8145429c8a5114853df5b53e4754794d99d0afe4732599471": 1
-    },
-    "crates/guest/vis-guest/tests/fixtures.rs": {
-      "14cac30ac201bad04893d5ce7bfe1c00437678b067cfd1efd6a7ba86d8b3a205": 1,
-      "36b6df27013a8ccf1894551fbcb2857d537d9c1cb2c1fb3c2aceb015d1bd1984": 1,
-      "5e4c65b5299b898f7774c7a8460955fe4c8ba80269a654b35af78313e398d70a": 1,
-      "68a29f6029abaf378163d66b449fa5304f73d692f2e53e25b2a80fffaedaa2c2": 1,
-      "6993e37e21a341306a114e7e7dbf9e5798fad768d63498e74af5ddf399838d78": 1,
-      "7c14ce1b9fb4c37d00094deeaf9954731eec05de89879bce3ba58cead2ff22f5": 1,
-      "7cc698cef586dab12e43c13935ded78511a021df83784e0a2b81c5f3f1989fbb": 1,
-      "a84c3f2b2aad346c68d9c03f2c13c47176dc56cd19460a16d649d5c31329e0d4": 1,
-      "bc4a033b344ea83af1ed09109e0a950192b7ddf7d1e4fb25e42fdb6258291e86": 1,
-      "c004f13d4549c229e693add9656189ac511881f6b357dacdb7d448f339e9629c": 1,
-      "d3a867b7b880982924eeaa9c6f79d8ac65c21e9e458f0764aca52bd6e1d85945": 1,
-      "d4440fc9a51e50b087d53a6950ff4a17a224609bf1e3ee6adc2062a37871b72e": 1,
-      "d90eaf5cd60ecada7a0c7496b9255da08457944685e86784d1161899fe17f030": 2,
-      "e2f356cdb538c69519576859ac74f627d382ac864b9f41db86a23c1d8c3a49bc": 1,
-      "ea07dee93f33dad4659f77f25bf136f092fab93eb3e54bfafeb24d2999eed3a5": 1
     },
     "crates/guest/vis-guest/tests/installed.rs": {
       "00ba6e3bef37c49030304b20cf47e36384df7c99f09a4f36db17520a3f3db3a3": 1,
