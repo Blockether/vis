@@ -4,6 +4,7 @@
 #   bin/wt run <name> -- cmd    run cmd in the worktree with its build env
 #   bin/wt env <name>           print that env, for `eval "$(bin/wt env <name>)"`
 #   bin/wt rm <name>            remove the worktree, its build dir and its merged branch
+#   bin/wt seed <name>          refresh the APFS cache from a finished debug build
 #   bin/wt ls                   worktrees and the size of their build dirs
 #   bin/wt sweep [days]         delete build dirs of gone worktrees and files unused for days (7)
 # The root is $VIS_WT_ROOT, else .worktrees in the main checkout. Build output goes to
@@ -11,10 +12,11 @@
 # the worktree builds in the same place. Incremental caches are off: one-shot builds do not reuse
 # them. sccache, when installed, shares compiled dependencies between worktrees (30 GB cap).
 set -eu
+scripts=$(cd "$(dirname "$0")" && pwd)
 main=$(cd "$(dirname "$0")/.." && git worktree list --porcelain | sed -n '1s/^worktree //p')
 root=${VIS_WT_ROOT:-$main/.worktrees}
 usage() {
-    sed -n '2,8s/^# //p' "$0" >&2
+    sed -n '2,9s/^# //p' "$0" >&2
     exit 2
 }
 [ $# -ge 1 ] || usage
@@ -29,7 +31,13 @@ name_arg() {
     dir=$root/$name
     build=$main/target/wt/$name
 }
+seed() {
+    [ "${VIS_WT_APFS:-1}" = 1 ] && [ -x /usr/bin/ruby ] && [ "$(uname)" = Darwin ] || return 0
+    (cd "$dir" && "$scripts/wt-seed" "$1" "$build") ||
+        echo "bin/wt: APFS cache unavailable" >&2
+}
 build_env() {
+    echo "export VIS_WT_NAME='$name'"
     echo "export CARGO_TARGET_DIR='$build' CARGO_INCREMENTAL=0"
     echo "export VIS_XTASK_CACHE='$main/target/xtask-cache'"
     # One sccache server for all sessions. It starts with a short TMPDIR: a session TMPDIR can
@@ -47,6 +55,7 @@ case "$cmd" in
         mkdir -p "$root"
         git -C "$main" worktree add -q -b "wt/$name" "$dir" "$base"
         mkdir -p "$build"
+        if [ -d "$main/target/wt-seed" ]; then seed load; fi
         ln -s "$build" "$dir/target"
         # Cargo reads this file in every worktree under the root: plain cargo there gets no
         # incremental cache and goes through sccache, like bin/wt run.
@@ -57,6 +66,10 @@ case "$cmd" in
         fi
         echo "$dir"
         build_env
+        ;;
+    seed)
+        name_arg "$@"
+        seed save
         ;;
     env)
         name_arg "$@"
@@ -84,6 +97,7 @@ case "$cmd" in
         ;;
     ls)
         git -C "$main" worktree list
+        [ ! -d "$main/target/wt-seed" ] || du -sh "$main/target/wt-seed"
         [ -d "$main/target/wt" ] && du -sh "$main"/target/wt/* 2>/dev/null || true
         ;;
     sweep)

@@ -1,0 +1,36 @@
+#!/bin/sh
+# Test with a private target and a real APFS clone, not the shared seed.
+set -eu
+[ "$(uname)" = Darwin ] && [ -x /usr/bin/ruby ] || exit 0
+helper=$PWD/bin/wt-seed
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/wt"
+cd "$tmp/wt"
+cat >Cargo.lock <<'EOF'
+[[package]]
+name = "external"
+source = "registry+fixture"
+[[package]]
+name = "local"
+EOF
+mkdir -p a/debug/build/external a/debug/build/local
+touch a/debug/.cargo-lock a/debug/.cargo-build-lock a/debug/.cargo-artifact-lock
+echo original >a/debug/build/external/data
+"$helper" save "$tmp/wt/a"
+[ ! -e ../wt-seed/local ]
+echo changed >a/debug/build/external/data
+# A locked source must not replace the good seed.
+/usr/bin/ruby -e 'f = File.open("a/debug/.cargo-build-lock"); f.flock(File::LOCK_EX); system(*ARGV)' \
+    "$helper" save "$tmp/wt/a"
+rm -rf a
+"$helper" load "$tmp/wt/b"
+file=b/debug/build/external/data
+[ "$(cat "$file")" = original ]
+echo private >"$file"
+"$helper" load "$tmp/wt/b"
+[ "$(cat "$file")" = private ]
+[ "$(cat ../wt-seed/external/data)" = original ]
+ln -s data ../wt-seed/external/link
+"$helper" load "$tmp/wt/c" 2>/dev/null
+[ ! -e c/debug/build ]

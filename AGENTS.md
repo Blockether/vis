@@ -45,7 +45,9 @@ The Mac is shared by many sessions; each Rust build dir costs 5-15 GB.
   makes a private `target/` with incremental caches (one such tree reached 53 GB).
 - `bin/wt` links the worktree's `target` to `target/wt/<name>`, turns incremental caches off and shares
   compiled dependencies through sccache (30 GB cap), also for plain `cargo` in the worktree.
-  Our own crates are rebuilt per worktree; that is the 5-15 GB.
+  On APFS, a successful local workspace check refreshes `target/wt-seed`. `bin/wt new` clones
+  registry dependencies from it, never local crates. `du` counts shared blocks in each clone.
+  `VIS_WT_APFS=0` skips both steps. `bin/wt seed <name>` refreshes it from a finished debug build.
 - `bin/check` refuses the main checkout and stops when less than 20 GB is free
   (`VIS_CHECK_MIN_FREE_GB`). After a run it deletes build output the run did not use.
 - Disk low or a check fails with `No space left on device` -> `bin/wt ls`, `bin/wt rm` your finished

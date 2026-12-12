@@ -1,0 +1,83 @@
+#!/usr/bin/ruby
+# Cargo stores each package under debug/build/<name>. Only registry packages
+# can travel between checkouts. Cargo still checks their fingerprints.
+return unless RUBY_PLATFORM.include?('darwin')
+
+require 'fiddle/import'
+require 'fileutils'
+require 'tmpdir'
+
+module APFS
+  extend Fiddle::Importer
+  dlload Fiddle::Handle::DEFAULT
+  extern 'int clonefile(const char *, const char *, int)'
+end
+
+def clone_tree(src, dst)
+  case File.ftype(src)
+  when 'directory'
+    Dir.mkdir(dst)
+    Dir.each_child(src) { |name| clone_tree(File.join(src, name), File.join(dst, name)) }
+  when 'file'
+    # Unlike cp -c, never fall back to copying the bytes. CLONE_NOFOLLOW = 1.
+    raise SystemCallError.new(src, Fiddle.last_error) unless APFS.clonefile(src, dst, 1).zero?
+  else
+    raise IOError, "unexpected file in dependency: #{src}"
+  end
+end
+
+def registry
+  # Exclude names that also occur as local or Git packages.
+  allowed, other = [], []
+  File.read('Cargo.lock').split('[[package]]').each do |entry|
+    name = entry[/^name = "([\w.-]+)"$/, 1]
+    next unless name
+    list = entry.match?(/^source = "registry\+/) ? allowed : other
+    list << name
+  end
+  allowed - other
+end
+
+def seed(action, target)
+  root = File.dirname(target)
+  abort 'expected target/wt/<name>' unless File.basename(root) == 'wt'
+  cache = File.join(File.dirname(root), 'wt-seed')
+  debug = File.join(target, 'debug')
+  build = File.join(debug, 'build')
+  save = action == 'save'
+  src, dst = save ? [build, cache] : [cache, build]
+  return unless File.directory?(src)
+  return if !save && File.exist?(debug)
+
+  # Keep descriptors open until the swap. Never wait for another session.
+  locks = []
+  guard = File.open(cache + '.lock', 'a')
+  return unless guard.flock((save ? File::LOCK_EX : File::LOCK_SH) | File::LOCK_NB)
+  if save
+    %w[.cargo-lock .cargo-build-lock .cargo-artifact-lock].each do |name|
+      lock = File.open(File.join(debug, name))
+      locks << lock
+      return unless lock.flock(File::LOCK_EX | File::LOCK_NB)
+    end
+  end
+  packages = Dir.children(src) & registry
+  return if packages.empty?
+  parent = File.dirname(dst)
+  FileUtils.mkdir_p(parent)
+  Dir.mktmpdir('.wt-', parent) do |tmp|
+    fresh = File.join(tmp, 'new')
+    Dir.mkdir(fresh)
+    packages.each { |name| clone_tree(File.join(src, name), File.join(fresh, name)) }
+    # Both renames are under the exclusive guard; readers never see partial data.
+    File.rename(dst, File.join(tmp, 'old')) if save && File.exist?(dst)
+    File.rename(fresh, dst)
+  end
+  warn "bin/wt: APFS #{action}: #{packages.size} dependencies"
+rescue SystemCallError, IOError => e
+  warn "bin/wt: skipped APFS cache: #{e.message}"
+ensure
+  locks&.each(&:close)
+  guard&.close
+end
+
+seed(*ARGV)
