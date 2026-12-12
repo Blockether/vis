@@ -115,13 +115,13 @@ pub fn grep_binding() -> ToolBinding {
 fn file_summary(service: &str) -> &'static str {
     match service {
         "session.ls" => "List files and folders at the given path.",
-        "session.show" => "Read a file with line numbers. Start and end are 1-based and inclusive.",
+        "session.show" => {
+            "Read numbered lines from path. Optional start and end are 1-based and inclusive; limit defaults to 250."
+        }
         "session.edit" => {
-            "Replace text that occurs once, or write a new file. Supply one old and new pair or a list of pairs."
+            "Edit an existing file. Pass path, old, new or path and a list of (old, new) pairs. Each old text must be nonempty and match exactly once."
         }
-        "session.doc" => {
-            "Read the page of a tool, guide or skill by name. Omit the name to list tools."
-        }
+        "session.doc" => "Read a tool, guide or skill by name.",
         "session.apropos" => "Search tools, guides and skills by regex.",
         "session.attach" => "Attach a file, bytes or a figure to the reply.",
         "session.list_attachments" => "List the attachments of this session.",

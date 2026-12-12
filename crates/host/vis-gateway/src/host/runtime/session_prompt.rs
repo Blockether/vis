@@ -44,3 +44,36 @@ fn live_catalog_keeps_domain_tools_and_hides_internal_service_ids() {
     assert!(body.contains("council.run"));
     assert!(!body.contains("session."));
 }
+
+#[cfg(test)]
+#[test]
+fn first_system_message_teaches_bound_verbs_before_worker_start() {
+    use vis_engine::prompt::{Audience, PromptInput, assemble};
+    let desc = serde_json::from_value(serde_json::json!({
+        "descriptor_version":1,"id":"fixture","display_name":"Fixture","language":"Fixture",
+        "roles":["session"],"version":"1.0.0","session":{
+            "tool":{"name":"run","source_parameter":"code","description":"Run code."},
+            "state":{"ephemeral":"test"},
+            "prompts":{"core":"Use the runtime.","capabilities":"Sandbox."}
+        }
+    }))
+    .unwrap();
+    let (_, _, _, runtime) = super::package_tool(&desc, false).unwrap();
+    for audience in [Audience::Leader, Audience::Subagent] {
+        for interactive in [true, false] {
+            let sections = assemble(&PromptInput::default(), &runtime, audience, interactive);
+            let body = &sections.first().unwrap().content;
+            assert!(body.contains("Use the runtime."));
+            for binding in super::bindings::with_session_services(Vec::new(), false) {
+                let verb = binding.tool.strip_prefix("session.").unwrap();
+                let prefix = format!("- `{verb}`: ");
+                assert_eq!(body.matches(&prefix).count(), 1, "{verb}: {body}");
+            }
+            assert!(body.contains("`show`: Read numbered lines"));
+            assert!(body.contains("`edit`: Edit an existing file"));
+            assert!(body.contains("Do not reuse tool names"));
+            assert!(body.contains("1-based") && body.contains("exactly once"));
+            assert!(!body.contains("`session.") && !body.contains("__vis_"));
+        }
+    }
+}

@@ -701,12 +701,12 @@ fn package_tool(
 ) -> Option<(ToolDefinition, String, String, prompt::Runtime)> {
     let session = desc.session.as_ref()?;
     let tool = &session.tool;
-    let core = &session.prompts.core;
+    let core = bindings::core_rules(&session.prompts.core);
     let prompt = prompt::Runtime {
         id: desc.id.clone(),
         display_name: desc.display_name.clone(),
         tool_name: tool.name.clone(),
-        core: [core.clone(), core.clone()],
+        core: [core.clone(), core],
         sandbox_tag: "sandbox-shims".into(),
         sandbox_body: sandbox_rules::render(
             &session.prompts.capabilities,
