@@ -3777,17 +3777,26 @@ async fn transcript_search_wire_is_scoped_and_paginated() {
     )
     .await;
     assert_eq!(page["total"], 3);
-    for bad in ["q=(&regex=true", "q=needle&case=yes"] {
-        call(
-            &g,
-            "GET",
-            &format!("{path}?{bad}"),
-            Value::Null,
-            400,
-            Some("error_response"),
-        )
-        .await;
-    }
+    // Like VS Code, a pattern still being typed finds nothing; it is not an error.
+    let page = call(
+        &g,
+        "GET",
+        &format!("{path}?q=(&regex=true"),
+        Value::Null,
+        200,
+        Some("transcript_search"),
+    )
+    .await;
+    assert_eq!(page["total"], 0);
+    call(
+        &g,
+        "GET",
+        &format!("{path}?q=needle&case=yes"),
+        Value::Null,
+        400,
+        Some("error_response"),
+    )
+    .await;
     call(
         &g,
         "GET",

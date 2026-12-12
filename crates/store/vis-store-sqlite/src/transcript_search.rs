@@ -2,10 +2,10 @@ use crate::sql::{CHAIN, ORDER, TURN_JOIN};
 use crate::types::*;
 use crate::{Result, SqliteStore, blob_text, json_col, turns::read_council};
 use memchr::memmem;
-use regex_automata::{meta::Regex, util::syntax};
 use rusqlite::{Row, Statement};
 use serde_json::Value;
 use std::ops::Range;
+use vis_schema::FindRegex;
 
 impl SqliteStore {
     pub fn transcript_search(
@@ -19,7 +19,9 @@ impl SqliteStore {
         if query.trim().is_empty() {
             return Ok(TranscriptSearchPage::default());
         }
-        let mut page = Page::new(query, mode, offset, limit)?;
+        let Some(mut page) = Page::new(query, mode, offset, limit) else {
+            return Ok(TranscriptSearchPage::default());
+        };
         self.read(|db| {
             let mut turns = db.prepare_cached(&format!(
                 "{CHAIN} SELECT q.id,ts.id,q.request_kind,q.display_request,q.user_request,ts.content_json
@@ -149,7 +151,7 @@ struct Target<'a> {
 enum Matcher {
     Folded,
     Exact,
-    Pattern(Regex),
+    Pattern(FindRegex),
 }
 
 struct Page {
@@ -163,34 +165,23 @@ struct Page {
     answer: TranscriptSearchPage,
 }
 
-/// The pattern of a regex find. Unicode classes; case folds unless the find matches case.
-fn find_regex(
-    query: &str,
-    match_case: bool,
-) -> std::result::Result<Regex, Box<regex_automata::meta::BuildError>> {
-    Regex::builder()
-        .syntax(syntax::Config::new().case_insensitive(!match_case))
-        .build(query)
-        .map_err(Box::new)
-}
-
 impl Page {
-    fn new(query: &str, mode: FindMode, offset: usize, limit: usize) -> vis_store::Result<Self> {
+    /// None when a regex find does not compile: like VS Code, it then finds nothing.
+    fn new(query: &str, mode: FindMode, offset: usize, limit: usize) -> Option<Self> {
         let (query, matcher) = match mode {
             FindMode {
                 regex: true,
                 match_case,
-            } => {
-                let regex = find_regex(query, match_case)
-                    .map_err(|_| Error::Invalid("search/invalid-pattern"))?;
-                (query.to_owned(), Matcher::Pattern(regex))
-            }
+            } => (
+                query.to_owned(),
+                Matcher::Pattern(FindRegex::new(query, match_case)?),
+            ),
             FindMode {
                 match_case: true, ..
             } => (query.to_owned(), Matcher::Exact),
             FindMode { .. } => (query.to_lowercase(), Matcher::Folded),
         };
-        Ok(Self {
+        Some(Self {
             finder: memmem::Finder::new(query.as_bytes()).into_owned(),
             query,
             matcher,
@@ -217,12 +208,7 @@ impl Page {
                 .find_iter(text.as_bytes())
                 .map(|start| start..start.saturating_add(self.query.len()))
                 .collect(),
-            // An empty match marks no text, so it is not a hit.
-            Matcher::Pattern(regex) => regex
-                .find_iter(text)
-                .filter(|found| !found.is_empty())
-                .map(|found| found.range())
-                .collect::<Vec<_>>(),
+            Matcher::Pattern(regex) => regex.find_iter(text),
         };
         let mut folded = None;
         for (occurrence, range) in ranges.iter().enumerate() {

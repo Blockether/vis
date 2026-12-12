@@ -10,7 +10,7 @@
 | `sha2` | Trace and request-root digests | SHA-256 code; measure after host integration |
 | `ring` 0.17 | ChaCha20-Poly1305 seals each stored secret value and a random nonce | Already linked by the gateway for TLS; the AEAD adds about 20 KB to the binary |
 | `base64` | Padded attachment payloads | Small Rust codec; measure after host integration |
-| `regex-automata` | Regex find in a transcript, linear time | Already linked through `vis-tools` and `vis-schema`; no new crate |
+| `vis-schema` | Regex find in a transcript with the JavaScript syntax VS Code uses, translated as for schema patterns | Already linked by the gateway; no new crate |
 | `memchr` | Substring search in session find, with the needle prepared once | Already built for `serde_json`; no new crate |
 
 All native targets bundle SQLite. `.cargo/config.toml` removes FTS3, R-Tree, DBSTAT, SOUNDEX and unused interfaces. It keeps FTS5, JSON, WAL and triggers.

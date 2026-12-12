@@ -1,4 +1,5 @@
 use regex_automata::meta::Regex as Automaton;
+use std::ops::Range;
 
 /// A compiled pattern. A pattern with a lookaround, which the linear engine cannot
 /// run, uses a backtracking engine with a step limit, as the schema contract accepts it.
@@ -24,6 +25,76 @@ fn lookaround(pattern: &str) -> bool {
 
 const SPACE: &str =
     r"\t\n\x0B\f\r \x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}";
+
+/// `\1` or `\k<name>` outside a class: only the backtracking engine runs them.
+fn backreference(pattern: &str) -> bool {
+    let mut chars = pattern.chars();
+    let mut class = false;
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => match chars.next() {
+                Some('1'..='9' | 'k') if !class => return true,
+                _ => {}
+            },
+            '[' => class = true,
+            ']' => class = false,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// A find pattern read as VS Code reads it: a JavaScript regex with the `u` and `m` flags,
+/// and `i` unless the find matches case.
+pub struct FindRegex(Regex);
+
+impl std::fmt::Debug for FindRegex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FindRegex")
+    }
+}
+
+impl FindRegex {
+    /// None when the pattern does not compile; a pattern still being typed finds nothing.
+    pub fn new(pattern: &str, match_case: bool) -> Option<Self> {
+        let flags = if match_case { "(?m)" } else { "(?mi)" };
+        let translated = format!("{flags}{}", translate(pattern));
+        let regex = if lookaround(pattern) || backreference(pattern) {
+            Regex::Backtracking(
+                fancy_regex::RegexBuilder::new(&translated)
+                    .backtrack_limit(100_000)
+                    .build()
+                    .ok()?,
+            )
+        } else {
+            Regex::Linear(
+                Automaton::builder()
+                    .configure(Automaton::config().nfa_size_limit(Some(512 * 1024)))
+                    .build(&translated)
+                    .ok()?,
+            )
+        };
+        Some(Self(regex))
+    }
+
+    /// Byte ranges of the matches, left to right. An empty match marks no text and is left out.
+    pub fn find_iter(&self, text: &str) -> Vec<Range<usize>> {
+        match &self.0 {
+            Regex::Linear(regex) => regex
+                .find_iter(text)
+                .map(|found| found.range())
+                .filter(|range| !range.is_empty())
+                .collect(),
+            // A pattern past the step limit stops where it is, as a find with no more matches.
+            Regex::Backtracking(regex) => regex
+                .find_iter(text)
+                .map_while(Result::ok)
+                .map(|found| found.range())
+                .filter(|range| !range.is_empty())
+                .collect(),
+        }
+    }
+}
 
 pub(crate) fn compile(pattern: &str) -> Result<Regex, &'static str> {
     if lookaround(pattern) {

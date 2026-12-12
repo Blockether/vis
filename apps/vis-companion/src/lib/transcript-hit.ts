@@ -13,13 +13,13 @@ export type TranscriptHit = {
 };
 
 /**
- * The pattern of one find term, or null when the browser cannot read it. A regex runs in
- * the browser's syntax; the gateway reads Rust `regex` syntax, which agrees for common patterns.
+ * The pattern of one find term, or null when it does not compile. A regex reads as in
+ * VS Code find: JavaScript syntax with the `u` and `m` flags, as the gateway reads it.
  */
 export function findPattern(term: string, mode?: FindMode): RegExp | null {
   const source = mode?.regex ? term : term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   try {
-    return new RegExp(source, mode?.matchCase ? 'gu' : 'giu');
+    return new RegExp(source, `g${mode?.matchCase ? '' : 'i'}mu`);
   } catch {
     return null;
   }

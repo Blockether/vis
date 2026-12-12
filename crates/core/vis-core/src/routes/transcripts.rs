@@ -126,9 +126,6 @@ fn search<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
         }
         let match_case = search_flag(req, "case")?;
         let regex = search_flag(req, "regex")?;
-        if regex {
-            check_pattern(&query, match_case)?;
-        }
         let find = TranscriptFind {
             query,
             match_case,
@@ -154,15 +151,6 @@ fn search_flag(req: &Request, key: &str) -> Result<bool, ApiError> {
             "case and regex must be true or false",
         )),
     }
-}
-
-/// The store compiles the same pattern; a bad one is the caller's error, so it is refused here.
-fn check_pattern(query: &str, match_case: bool) -> Result<(), ApiError> {
-    regex_automata::meta::Regex::builder()
-        .syntax(regex_automata::util::syntax::Config::new().case_insensitive(!match_case))
-        .build(query)
-        .map(drop)
-        .map_err(|error| ApiError::new(400, "invalid-pattern", format!("Invalid regex: {error}")))
 }
 
 fn search_bound(req: &Request, key: &str) -> Result<Option<usize>, ApiError> {

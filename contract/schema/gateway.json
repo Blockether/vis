@@ -6349,7 +6349,7 @@
               "schema": {
                 "type": "boolean"
               },
-              "description": "Read `q` as a regular expression in Rust `regex` syntax. Defaults to false. An invalid pattern returns 400 `invalid-pattern`."
+              "description": "Read `q` as a JavaScript regular expression, as VS Code find does (flags `u` and `m`). Defaults to false. A pattern that does not compile finds nothing."
             },
             {
               "name": "offset",
@@ -6381,7 +6381,7 @@
             },
             "400": {
               "schema": "error_response",
-              "description": "Invalid query, pattern or window."
+              "description": "Invalid query or window."
             },
             "404": {
               "schema": "error_response",

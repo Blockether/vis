@@ -4,7 +4,6 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest';
 import { SessionFind } from '../components/SessionFind';
 import { useSessionFind } from '../lib/use-session-find';
-import { GatewayError } from '../lib/gateway';
 import { JUMP_MARGIN } from '../lib/transcript-outline';
 import type { SessionScreenHandle } from './SessionScreen';
 import { renderSessionScreen } from './session-screen-harness';
@@ -116,11 +115,8 @@ it('finds text that has only streamed to the client', async () => {
     mode: { matchCase: false, regex: false } });
 });
 
-it('matches case and reads regex when the toggles are on, and names a bad pattern', async () => {
-  const transcriptSearch = vi.fn(async (_sid: string, q: string, mode: { regex: boolean }) => {
-    if (mode.regex && q === '(') throw new GatewayError(400, 'Invalid regex');
-    return { hits: [], total: 0, next_offset: null };
-  });
+it('matches case and reads regex when the toggles are on; a bad pattern finds nothing', async () => {
+  const transcriptSearch = vi.fn(async () => ({ hits: [], total: 0, next_offset: null }));
   const reveal = vi.fn(async () => true);
   function Probe() {
     const find = useSessionFind({ client: { transcriptSearch }, sid: 'session', isActive: true, reveal,
@@ -143,8 +139,10 @@ it('matches case and reads regex when the toggles are on, and names a bad patter
   expect(await screen.findByText('1 of 2')).toBeTruthy();
   await vi.waitFor(() => expect(transcriptSearch).toHaveBeenLastCalledWith('session', '\\d+', { matchCase: true, regex: true }, 0, expect.any(AbortSignal)));
   expect(reveal).toHaveBeenLastCalledWith(expect.objectContaining({ terms: ['\\d+'], mode: { matchCase: true, regex: true } }));
+  // As in VS Code, a pattern still being typed is no error: it has no matches.
   fireEvent.change(find, { target: { value: '(' } });
-  expect(await screen.findByText('Invalid regex')).toBeTruthy();
+  expect(await screen.findByText('No matches')).toBeTruthy();
+  expect(screen.queryByText(/invalid/i)).toBeNull();
 });
 
 it('seats the picked find match in the session and clears its highlight on close', async () => {

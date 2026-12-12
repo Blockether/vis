@@ -13,6 +13,7 @@ mod regex;
 mod uri;
 
 use refs::Index;
+pub use regex::FindRegex;
 use serde_json::Value;
 
 /// The projected Skjema error. Paths are JSON Pointers; the root is `""`.

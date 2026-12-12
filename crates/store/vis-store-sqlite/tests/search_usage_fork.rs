@@ -697,19 +697,43 @@ fn transcript_search_matches_case_and_patterns() {
     assert_eq!(find("needle", false, true).2, vec![3, 3, 3]);
     // Empty matches mark no text.
     assert_eq!(find("x*", false, true).0, 0);
-    assert!(matches!(
+    // Like VS Code, a pattern still being typed finds nothing; it is not an error.
+    assert_eq!(find("(", false, true).0, 0);
+}
+
+#[test]
+fn transcript_regex_reads_javascript_syntax_like_vs_code() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db, "vscode");
+    turn(&db, &sid, "foo bar\nbaz foo-foo 2026 x\u{a0}y caf\u{e9}");
+    let total = |query: &str| {
         db.transcript_search(
             &sid,
-            "(",
+            query,
             FindMode {
                 match_case: false,
-                regex: true
+                regex: true,
             },
             0,
-            10
-        ),
-        Err(vis_store::Error::Invalid(_))
-    ));
+            50,
+        )
+        .unwrap()
+        .total
+    };
+    // Lookaround and backreferences, which a linear engine lacks.
+    assert_eq!(total("foo(?= bar)"), 1);
+    assert_eq!(total("(?<=-)foo"), 1);
+    assert_eq!(total("(?<!-)foo"), 2);
+    assert_eq!(total(r"(foo)-\1"), 1);
+    // `^` and `$` meet each line, as with the `m` flag.
+    assert_eq!(total("^baz"), 1);
+    assert_eq!(total("bar$"), 1);
+    // JavaScript classes: `\d` and `\w` are ASCII, `\s` takes a no-break space.
+    assert_eq!(total(r"\d{4}"), 1);
+    assert_eq!(total(r"x\sy"), 1);
+    assert_eq!(total(r"caf\w"), 0);
+    assert_eq!(total("caf."), 1);
+    assert_eq!(total(r"\bbaz\b"), 1);
 }
 
 #[test]

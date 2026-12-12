@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { GatewayError, type FindMode, type GatewayClient, type TranscriptSearchHit, type TranscriptSearchPage, type TranscriptSearchTarget } from '../lib/gateway';
+import type { FindMode, GatewayClient, TranscriptSearchHit, TranscriptSearchPage, TranscriptSearchTarget } from '../lib/gateway';
 import { findPattern, patternMatches } from '../lib/transcript-hit';
 import type { RunningTurn } from '../lib/running-turn';
 import { isLayerUp } from '../lib/edge-back';
@@ -64,7 +64,7 @@ function useFindKeys(isActive: boolean, isOpen: boolean, open: () => void, close
 
 function useMatchPage(client: SearchClient, sid: string, needle: string, mode: FindMode, live: RunningTurn | null, index: number) {
   const [answer, setAnswer] = useState<{ key: string; offset: number; page: TranscriptSearchPage } | null>(null);
-  const [failed, setFailed] = useState<{ key: string; invalid: boolean } | null>(null);
+  const [failedKey, setFailedKey] = useState<string | null>(null);
   const liveId = live?.id;
   const { matchCase, regex } = mode;
   // A page answers one query in one mode.
@@ -81,11 +81,11 @@ function useMatchPage(client: SearchClient, sid: string, needle: string, mode: F
     if (!needle) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      setFailed(null);
+      setFailedKey(null);
       void client.transcriptSearch(sid, needle, { matchCase, regex }, pageOffset, controller.signal).then((page) => {
         if (!controller.signal.aborted) setAnswer({ key, offset: pageOffset, page });
-      }).catch((cause: unknown) => {
-        if (!controller.signal.aborted) setFailed({ key, invalid: regex && cause instanceof GatewayError && cause.status === 400 });
+      }).catch(() => {
+        if (!controller.signal.aborted) setFailedKey(key);
       });
     }, pageOffset === 0 ? DEBOUNCE_MS : 0);
     return () => {
@@ -93,13 +93,13 @@ function useMatchPage(client: SearchClient, sid: string, needle: string, mode: F
       controller.abort();
     };
   }, [client, key, liveId, matchCase, needle, pageOffset, regex, sid]);
-  const error = failed?.key === key ? failed : null;
+  const error = failedKey === key;
   return { current, error, index: picked, selected, saved, total };
 }
 
-function findStatus(query: string, error: { invalid: boolean } | null, ready: boolean, index: number, total: number) {
+function findStatus(query: string, error: boolean, ready: boolean, index: number, total: number) {
   if (!query) return '';
-  if (error) return error.invalid ? 'Invalid regex' : 'Could not search';
+  if (error) return 'Could not search';
   if (total) return `${index + 1} of ${total}`;
   return ready ? 'No matches' : 'Searching…';
 }
