@@ -441,6 +441,8 @@ it("draws an owned image marker in the composer as a chip", async () => {
   await pasteImage();
   const marks = document.querySelector("[data-composer-marks]");
   expect(marks?.textContent).toContain("Image #1");
+  // The chip looks as it does in a sent message: bordered, in the small chip type.
+  expect(marks?.querySelector(".border.text-meta")?.textContent).toBe("Image #1");
   fireEvent.input(editor(), { target: { value: "" } });
   await waitFor(() => expect(document.querySelector("[data-composer-marks]")).toBeNull());
 });

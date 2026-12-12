@@ -6,7 +6,8 @@ import { ImageIcon } from './icons';
  * The composer text drawn under a transparent textarea, with each image marker such as
  * `[IMAGE #1]` drawn as a chip. A textarea cannot style a range, so this layer paints the
  * words and the textarea keeps the caret, the selection and every edit. The font is
- * monospaced and each chip keeps the marker's own characters, so the two layers line up.
+ * monospaced and the marker's own characters stay in place, unseen, so the two layers
+ * line up; the chip looks as it does in a sent message and stands centred on them.
  */
 export function ComposerMarks({
   editor,
@@ -63,15 +64,18 @@ export function ComposerMarks({
           typeof piece === 'string' ? (
             piece
           ) : (
-            <span
-              key={piece.at}
-              className="relative bg-code font-semibold text-accent-ink outline outline-1 -outline-offset-1 outline-field-edge"
-            >
-              {/* The icon stands on the opening bracket, so the chip keeps the marker's width. */}
-              <ImageIcon className="absolute left-0 top-1/2 size-[1ch] -translate-y-1/2" />
-              <span className="opacity-0">[</span>
-              {piece.marker.slice(1, -1).replace('IMAGE', 'Image')}
-              <span className="opacity-0">]</span>
+            <span key={piece.at} className="relative">
+              {/* The marker's own characters keep its width and its wraps in both layers. */}
+              {/* Split, so no element in this unseen layer reads as the marker itself. */}
+              <span className="opacity-0">
+                <span>{piece.marker.slice(0, 1)}</span>
+                {piece.marker.slice(1)}
+              </span>
+              {/* The chip of a sent message, centred on them. */}
+              <span className="absolute left-1/2 top-1/2 inline-flex -translate-x-1/2 -translate-y-1/2 items-center whitespace-nowrap border border-field-edge bg-code px-1 font-mono text-meta font-semibold leading-[12px] text-accent-ink">
+                <ImageIcon className="mr-1 size-3 text-dialog-hint" />
+                {piece.marker.slice(1, -1).replace('IMAGE', 'Image')}
+              </span>
             </span>
           ),
         )}
