@@ -1,4 +1,4 @@
-//! The Unicode predicates used by the source lexers use JDK rules.
+//! Unicode predicates for identifiers and literals.
 
 #[path = "unicode_ranges.rs"]
 mod tables;
@@ -29,24 +29,6 @@ pub(super) fn id_part(c: u32) -> bool {
 }
 
 #[inline]
-pub(super) fn letter(c: u32) -> bool {
-    if c < 128 {
-        (c as u8).is_ascii_alphabetic()
-    } else {
-        flag(c, 4)
-    }
-}
-
-#[inline]
-pub(super) fn digit(c: u32) -> bool {
-    if c < 128 {
-        (c as u8).is_ascii_digit()
-    } else {
-        flag(c, 8)
-    }
-}
-
-#[inline]
 pub(super) fn upper(c: u32) -> bool {
     if c < 128 {
         (c as u8).is_ascii_uppercase()
@@ -61,15 +43,6 @@ pub(super) fn lower(c: u32) -> bool {
         (c as u8).is_ascii_lowercase()
     } else {
         flag(c, 32)
-    }
-}
-
-#[inline]
-pub(super) fn whitespace(c: u32) -> bool {
-    if c < 128 {
-        matches!(c, 9..=13 | 28..=32)
-    } else {
-        flag(c, 64)
     }
 }
 

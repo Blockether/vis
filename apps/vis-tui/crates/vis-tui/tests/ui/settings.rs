@@ -1,9 +1,5 @@
 //! Run the settings list without starting a gateway or changing local preferences.
-#[path = "../../../../../tools/testenv/workspace.rs"]
-mod workspace;
-
-#[path = "support/render.rs"]
-mod render_check;
+use crate::{render_check, workspace};
 
 use ratatui::{
     Terminal,

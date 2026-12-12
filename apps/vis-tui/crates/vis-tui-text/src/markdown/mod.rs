@@ -727,10 +727,7 @@ impl Walker<'_> {
                 }
             }
         } else if content.contains("\x1b[")
-            || matches!(
-                normalized.as_str(),
-                "python" | "py" | "python3" | "clojure" | "clj" | "cljs" | "cljc" | "edn"
-            )
+            || matches!(normalized.as_str(), "python" | "py" | "python3")
         {
             let source = if content.contains("\x1b[") {
                 Cow::Borrowed(content.as_str())

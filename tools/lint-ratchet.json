@@ -450,7 +450,7 @@
       "vis-schema": 64,
       "vis-store-sqlite": 21,
       "vis-tools": 39,
-      "xtask": 6
+      "xtask": 2
     },
     "clippy::as_conversions": {
       "vis-codec": 27,
@@ -563,7 +563,7 @@
       "vis-schema": 34,
       "vis-store-sqlite": 36,
       "vis-tools": 36,
-      "xtask": 13
+      "xtask": 12
     },
     "clippy::exit": {
       "vis-gateway": 2
@@ -576,7 +576,7 @@
       "vis-inference-ffi": 1,
       "vis-policy": 1,
       "vis-schema": 3,
-      "xtask": 40
+      "xtask": 35
     },
     "clippy::if_not_else": {
       "vis-gateway": 2
@@ -717,7 +717,7 @@
       "vis-inference": 11,
       "vis-policy": 4,
       "vis-schema": 12,
-      "xtask": 4
+      "xtask": 1
     },
     "clippy::struct_excessive_bools": {
       "vis-cli": 1,

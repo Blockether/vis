@@ -47,7 +47,7 @@ fn plain_units(units: &[u16]) -> Vec<u16> {
 #[test]
 fn highlighted_sources_keep_text_and_use_bounded_spans() {
     let cases = cases();
-    assert_eq!(cases.len(), 20);
+    assert_eq!(cases.len(), 11);
     for (language, path, source) in cases {
         let plain: Vec<_> = source.encode_utf16().collect();
         let units = highlight_utf16(&source, &language);
@@ -97,18 +97,13 @@ fn python_tokens_mark_keywords_names_numbers_and_comments() {
 
 #[test]
 fn aliases_and_uncolored_source() {
-    for (source, language, aliases) in [
-        ("if True: f()", "python", &["Python", "python3", "PY"][..]),
-        (
-            "(defn f [] :key)",
-            "clojure",
-            &["clj", "CLJS", "cljc", "Edn"][..],
-        ),
-    ] {
-        let expected = highlight(source, language);
-        for alias in aliases {
-            assert_eq!(highlight(source, alias), expected, "{alias}");
-        }
+    let source = "if True: f()";
+    for alias in ["Python", "python3", "PY"] {
+        assert_eq!(highlight(source, alias), highlight(source, "python"));
+    }
+    let plain = "(defn f [] :key)";
+    for name in ["clojure", "clj", "CLJS", "cljc", "Edn"] {
+        assert_eq!(highlight(plain, name), plain);
     }
     for (source, language) in [("(defn f [] :key)", "unknown"), ("x", "py")] {
         assert!(

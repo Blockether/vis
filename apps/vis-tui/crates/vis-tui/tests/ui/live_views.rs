@@ -1,12 +1,6 @@
-#[path = "../../../../../tools/testenv/workspace.rs"]
-mod workspace;
+use crate::{render_check, workspace};
 
-#[path = "support/live_fixture.rs"]
-mod live_fixture;
-#[path = "support/render.rs"]
-mod render_check;
-
-use live_fixture::render_fixture;
+use crate::live_fixture::render_fixture;
 use serde_json::{Value, json};
 use std::{
     fs,

@@ -1,22 +1,5 @@
-#[path = "../../../../../tools/testenv/workspace.rs"]
-mod workspace;
+use crate::{render_check, workspace};
 
-// The feature is compiled here until the shell registers it in the program library.
-#[path = "../src/agent_team.rs"]
-pub mod agent_team;
-
-#[path = "support/render.rs"]
-mod render_check;
-
-use agent_team::{
-    AgentTeamMsg as Msg, AgentTeamState, Chords, Effect, Speaker, TeamInput,
-    background::{self, Background, Input},
-    dock,
-    model::{self, Agent, LeaderTurn, TeamClock},
-    notifications::{Lane, Notice, Notifications},
-    toasts::{self, LinkTarget, ToastAction},
-    update,
-};
 use ratatui::{Terminal, backend::TestBackend, buffer::Buffer, layout::Rect};
 use serde::Deserialize;
 use serde_json::Value;
@@ -24,6 +7,15 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::PathBuf,
+};
+use vis_tui::agent_team::{
+    self, AgentTeamMsg as Msg, AgentTeamState, Chords, Effect, Speaker, TeamInput,
+    background::{self, Background, Input},
+    dock,
+    model::{self, Agent, LeaderTurn, TeamClock},
+    notifications::{Lane, Notice, Notifications},
+    toasts::{self, LinkTarget, ToastAction},
+    update,
 };
 use vis_tui_theme::{Palette, Theme};
 
@@ -648,7 +640,7 @@ fn pending_agent_has_reason_but_no_open_action_and_clock_never_runs_backward() {
 
 #[test]
 fn team_picker_keeps_turn_groups_actions_and_no_child_for_unstarted_tasks() {
-    use agent_team::details::{Choice, choose, picker};
+    use vis_tui::agent_team::details::{Choice, choose, picker};
     let agents: Vec<Agent> = serde_json::from_value(serde_json::json!([
         {"team_id":"old","status":"completed","session_id":"old-1","title":"Old agent","created_at":100},
         {"team_id":"new","status":"running","session_id":"new-1","role":"implement","title":"Fix parser","created_at":200},

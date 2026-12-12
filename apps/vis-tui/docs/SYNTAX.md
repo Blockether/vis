@@ -6,9 +6,9 @@ Unknown languages and text with ESC pass through unchanged.
 
 | API | Output |
 |---|---|
-| `paint_spans` | Colored spans for both lexers |
+| `paint_spans` | Colored spans before theme mapping |
 | `python_tokens` | Python token kinds and classifications before SGR runs join |
-| `highlight_utf16` | Exact code units, even if the Clojure lexer inserts SGR inside a surrogate pair after a backslash |
+| `highlight_utf16` | UTF-16 text with SGR colors |
 | `highlight` | UTF-8 output with U+FFFD for each lone surrogate |
 
 Span and token offsets count UTF-16 code units. Handle column measurement,
@@ -30,8 +30,8 @@ Paint, startup, and file I/O are outside the timer.
 
 ## Input sources
 
-Tests read `fixtures/syntax/inputs/` as data. Python and Clojure cases use
+Tests read `fixtures/syntax/inputs/` as data. Python cases use
 source excerpts. `release-checksums` comes from a release script.
 
-`reader`, `streaming`, `precolored`, `plain`, and `stress` cover partial input,
-read markers, Unicode names and escapes, CRLF, SGR, unknown languages, and long lines.
+`streaming`, `precolored`, `plain`, and `stress` cover partial input,
+Unicode names and escapes, CRLF, SGR, unknown languages, and long lines.

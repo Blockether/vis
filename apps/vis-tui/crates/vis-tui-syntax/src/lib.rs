@@ -6,7 +6,6 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-mod clojure;
 mod python;
 mod unicode;
 
@@ -25,27 +24,10 @@ const FUNCTION: u8 = 33;
 const TYPE: u8 = 32;
 const PROPERTY: u8 = 35;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Language {
-    Clojure,
-    Python,
-}
-
-fn language(name: &str) -> Option<Language> {
-    // Clojure's `name` takes the last part of a keyword, but leaves strings whole.
-    if ["py", "python", "python3"]
+fn supported(name: &str) -> bool {
+    ["py", "python", "python3"]
         .iter()
         .any(|id| name.eq_ignore_ascii_case(id))
-    {
-        Some(Language::Python)
-    } else if ["clojure", "clj", "cljs", "cljc", "edn"]
-        .iter()
-        .any(|id| name.eq_ignore_ascii_case(id))
-    {
-        Some(Language::Clojure)
-    } else {
-        None
-    }
 }
 
 /// The UTF-16 range and SGR foreground code of a colored run. A run never
@@ -59,13 +41,13 @@ pub struct PaintSpan {
 /// Return the colored runs before a theme maps SGR codes to colors.
 /// Unknown languages and precolored source have no syntax runs.
 pub fn paint_spans(source: &str, name: &str) -> Vec<PaintSpan> {
-    let Some(lang) = language(name) else {
+    if !supported(name) {
         return Vec::new();
-    };
+    }
     if source.is_empty() || source.contains('\x1b') {
         return Vec::new();
     }
-    spans(&Units::new(source), lang)
+    python::spans(&Units::new(source))
 }
 
 /// Insert syntax SGR without changing plain text. Unknown languages and
@@ -74,46 +56,44 @@ pub fn paint_spans(source: &str, name: &str) -> Vec<PaintSpan> {
 /// For the UTF-16 output on a surrogate pair split by an SGR, use
 /// [`highlight_utf16`]. This UTF-8 API replaces each lone surrogate with U+FFFD.
 pub fn highlight<'a>(source: &'a str, name: &str) -> Cow<'a, str> {
-    let Some(lang) = language(name) else {
+    if !supported(name) {
         return Cow::Borrowed(source);
-    };
+    }
     if source.is_empty() || source.contains('\x1b') {
         return Cow::Borrowed(source);
     }
     let units = Units::new(source);
-    let paints = spans(&units, lang);
+    let paints = python::spans(&units);
     if paints.is_empty() {
         return Cow::Borrowed(source);
     }
     if let Units::Ascii(_) = units {
         let mut out = String::with_capacity(source.len() + paints.len() * 5);
-        emit(units.len(), &paints, lang, |part| match part {
+        emit(units.len(), &paints, |part| match part {
             Part::Text(range) => out.push_str(&source[range]),
             Part::Control(control) => out.push_str(control),
         });
         Cow::Owned(out)
     } else {
-        Cow::Owned(String::from_utf16_lossy(&render_wide(
-            &units, &paints, lang,
-        )))
+        Cow::Owned(String::from_utf16_lossy(&render_wide(&units, &paints)))
     }
 }
 
 /// Insert the exact UTF-16 SGR output, even for an escaped surrogate pair.
 pub fn highlight_utf16(source: &str, name: &str) -> Vec<u16> {
-    let Some(lang) = language(name) else {
+    if !supported(name) {
         return source.encode_utf16().collect();
-    };
+    }
     if source.is_empty() || source.contains('\x1b') {
         return source.encode_utf16().collect();
     }
     let units = Units::new(source);
-    render_wide(&units, &spans(&units, lang), lang)
+    render_wide(&units, &python::spans(&units))
 }
 
-fn render_wide(units: &Units<'_>, paints: &[PaintSpan], lang: Language) -> Vec<u16> {
+fn render_wide(units: &Units<'_>, paints: &[PaintSpan]) -> Vec<u16> {
     let mut out = Vec::with_capacity(units.len() + paints.len() * 5);
-    emit(units.len(), paints, lang, |part| match part {
+    emit(units.len(), paints, |part| match part {
         Part::Text(range) => match units {
             Units::Ascii(ascii) => out.extend(ascii[range].iter().map(|&b| u16::from(b))),
             Units::Wide(wide) => out.extend_from_slice(&wide[range]),
@@ -123,14 +103,7 @@ fn render_wide(units: &Units<'_>, paints: &[PaintSpan], lang: Language) -> Vec<u
     out
 }
 
-fn spans(units: &Units<'_>, lang: Language) -> Vec<PaintSpan> {
-    match lang {
-        Language::Clojure => clojure::spans(units),
-        Language::Python => python::spans(units),
-    }
-}
-
-fn push_span(out: &mut Vec<PaintSpan>, s: &Units<'_>, sgr: u8, mut a: usize, b: usize, join: bool) {
+fn push_span(out: &mut Vec<PaintSpan>, s: &Units<'_>, sgr: u8, mut a: usize, b: usize) {
     if sgr == 0 {
         return;
     }
@@ -140,8 +113,7 @@ fn push_span(out: &mut Vec<PaintSpan>, s: &Units<'_>, sgr: u8, mut a: usize, b: 
             end += 1
         }
         if a < end {
-            if join
-                && let Some(last) = out.last_mut()
+            if let Some(last) = out.last_mut()
                 && last.sgr == sgr
                 && last.range.end == a
             {
@@ -162,7 +134,7 @@ enum Part {
     Control(&'static str),
 }
 
-fn emit(len: usize, paints: &[PaintSpan], lang: Language, mut write: impl FnMut(Part)) {
+fn emit(len: usize, paints: &[PaintSpan], mut write: impl FnMut(Part)) {
     const RESET: &str = "\x1b[0m";
     let mut pos = 0;
     for (i, span) in paints.iter().enumerate() {
@@ -181,8 +153,7 @@ fn emit(len: usize, paints: &[PaintSpan], lang: Language, mut write: impl FnMut(
         }));
         write(Part::Text(span.range.clone()));
         pos = span.range.end;
-        if lang == Language::Clojure || paints.get(i + 1).is_none_or(|next| next.range.start != pos)
-        {
+        if paints.get(i + 1).is_none_or(|next| next.range.start != pos) {
             write(Part::Control(RESET));
         }
     }
@@ -191,7 +162,7 @@ fn emit(len: usize, paints: &[PaintSpan], lang: Language, mut write: impl FnMut(
     }
 }
 
-// The lexers count UTF-16 units. Keep that indexing, but do not allocate to widen ASCII.
+// The lexer counts UTF-16 units. Keep that indexing, but do not allocate to widen ASCII.
 enum Units<'a> {
     Ascii(&'a [u8]),
     Wide(Vec<u16>),

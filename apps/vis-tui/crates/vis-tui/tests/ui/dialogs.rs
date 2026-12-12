@@ -1,13 +1,5 @@
-#![allow(dead_code, unused_imports)]
-#[path = "../../../../../tools/testenv/workspace.rs"]
-mod workspace;
+use crate::{render_check, workspace};
 
-#[path = "../src/dialogs.rs"]
-mod dialogs;
-#[path = "support/render.rs"]
-mod render_check;
-
-use dialogs::*;
 use ratatui::{
     Terminal,
     backend::TestBackend,
@@ -17,6 +9,7 @@ use ratatui::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use vis_tui::dialogs::*;
 use vis_tui_theme::{Palette, Theme};
 
 #[derive(Deserialize)]
@@ -126,7 +119,7 @@ fn paint_component(
     metrics: Metrics,
     palette: &dyn Palette,
 ) -> Value {
-    use dialogs::components::*;
+    use vis_tui::dialogs::components::*;
     match case.kind.as_str() {
         "band" => {
             let spec = transient::Spec::from_wire(case.spec.clone().unwrap()).unwrap();

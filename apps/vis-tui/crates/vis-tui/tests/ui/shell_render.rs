@@ -1,8 +1,4 @@
-#[path = "../../../../../tools/testenv/workspace.rs"]
-mod workspace;
-
-#[path = "support/render.rs"]
-mod render_check;
+use crate::{render_check, workspace};
 
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::Value;

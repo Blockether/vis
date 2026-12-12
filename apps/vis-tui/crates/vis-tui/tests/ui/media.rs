@@ -1,8 +1,4 @@
-#[path = "../../../../../tools/testenv/workspace.rs"]
-mod workspace;
-
-#[path = "support/render.rs"]
-mod render_check;
+use crate::{render_check, workspace};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use ratatui::{Terminal, backend::TestBackend, layout::Rect};
@@ -574,7 +570,7 @@ async fn artifact_download_streams_and_does_not_replace_files() {
     };
     use vis_tui_wire::{Attachment, Client, Target};
 
-    const ANSWERS: &str = include_str!("../../../../../contract/fixtures/gateway-answers.json");
+    const ANSWERS: &str = include_str!("../../../../../../contract/fixtures/gateway-answers.json");
     let fixture = serde_json::from_str::<Value>(ANSWERS).unwrap()["answers"].clone();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();

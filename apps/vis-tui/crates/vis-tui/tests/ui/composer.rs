@@ -1,8 +1,4 @@
-#[path = "../../../../../tools/testenv/workspace.rs"]
-mod workspace;
-
-#[path = "support/render.rs"]
-mod render_check;
+use crate::{render_check, workspace};
 
 use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers as M};
 use ratatui::{Terminal, backend::TestBackend, layout::Rect, style::Style};

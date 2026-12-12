@@ -49,10 +49,11 @@ fn main() -> ExitCode {
         ["changelog", rest @ ..] => changelog::run(&root, rest),
         #[cfg(unix)]
         ["bench", rest @ ..] => bench::run(&root, rest),
-        ["gen"] => return run(&root, false),
-        ["gen", "--check"] => return run(&root, true),
+        ["check"] => check(&root),
+        ["gen"] => generate(&root, false),
+        ["gen", "--check"] => generate(&root, true),
         _ => Err(std::io::Error::other(
-            "usage: xtask gen [--check] | runtime-names [--lower] | lint-ratchet [--lower] [--target <triple>] | check-layout | reasons | manual <out-dir> | changelog draft|release|notes|check | bench store|run [options]",
+            "usage: xtask check | gen [--check] | runtime-names [--lower] | lint-ratchet [--lower] [--target <triple>] | check-layout | reasons | manual <out-dir> | changelog draft|release|notes|check | bench store|run [options]",
         )),
     };
     result.map_or_else(|error| fail(&error), |()| ExitCode::SUCCESS)
@@ -90,22 +91,37 @@ fn pack(data: &[u8]) -> Vec<u8> {
     zstd::bulk::compress(data, 19).expect("compress generated asset")
 }
 
-fn run(root: &Path, check: bool) -> ExitCode {
+fn check(root: &Path) -> std::io::Result<()> {
+    layout::check(root)?;
+    generate(root, true)?;
+    runtime_names::check(root, false)?;
+    reasons::check(root)?;
+    changelog::run(root, &["check"])
+}
+
+fn generate(root: &Path, check: bool) -> std::io::Result<()> {
     let schema = openapi::read_schema(root, "gateway");
-    let attach_limits = match attach::limits(&schema) {
-        Ok(limits) => limits,
-        Err(error) => return fail(&error),
-    };
+    let attach_limits = attach::limits(&schema)?;
     let session_peer = openapi::read_schema(root, "runtime-session");
     let Some(session_peer_limits) = session_peer_limits(&session_peer) else {
-        return fail(&std::io::Error::other(
+        return Err(std::io::Error::other(
             "Missing session peer output byte limit.",
         ));
     };
     let openapi = openapi::generate(root, &schema);
     let etag = vis_codec::etag::strong_etag(openapi.as_bytes());
-    let store_asset =
-        |path: &str| pack(&std::fs::read(root.join(path)).expect("read asset source"));
+    let asset = |path: &str| std::fs::read(root.join(path)).map(|data| pack(&data));
+    let mut prompts = Vec::new();
+    for name in [
+        "common-cli",
+        "common-interactive",
+        "goal-rules",
+        "goal-continuation",
+    ] {
+        prompts.extend(std::fs::read(
+            root.join(format!("contract/engine/prompts/{name}.txt")),
+        )?);
+    }
     let outputs: Vec<(PathBuf, Vec<u8>)> = vec![
         (
             root.join("crates/core/vis-events/src/attach_limits.rs"),
@@ -160,10 +176,7 @@ fn run(root: &Path, check: bool) -> ExitCode {
         ),
         (
             root.join("crates/core/vis-config/src/builtins.gen.json.zst"),
-            pack(
-                &std::fs::read(root.join("crates/core/vis-config/src/builtins.json"))
-                    .expect("read settings declarations"),
-            ),
+            asset("crates/core/vis-config/src/builtins.json")?,
         ),
         (
             root.join("crates/core/vis-core/src/routes/speech/voices.gen.json.zst"),
@@ -171,31 +184,15 @@ fn run(root: &Path, check: bool) -> ExitCode {
         ),
         (
             root.join("crates/store/vis-store-sqlite/src/schema.gen.sql.zst"),
-            store_asset("contract/engine/resources/db/sqlite/schema.sql"),
+            asset("contract/engine/resources/db/sqlite/schema.sql")?,
         ),
         (
             root.join("crates/core/vis-engine/src/prompts.gen.txt.zst"),
-            pack(
-                &[
-                    "common-cli",
-                    "common-interactive",
-                    "goal-rules",
-                    "goal-continuation",
-                ]
-                .into_iter()
-                .flat_map(|name| {
-                    std::fs::read(root.join(format!("contract/engine/prompts/{name}.txt")))
-                        .expect("read prompt source")
-                })
-                .collect::<Vec<_>>(),
-            ),
+            pack(&prompts),
         ),
         (
             root.join("crates/llm/vis-providers/src/models.dev.gen.json.zst"),
-            pack(
-                &std::fs::read(root.join("crates/llm/vis-providers/src/models.dev.json"))
-                    .expect("read asset source"),
-            ),
+            asset("crates/llm/vis-providers/src/models.dev.json")?,
         ),
     ];
     let mut stale = false;
@@ -211,14 +208,16 @@ fn run(root: &Path, check: bool) -> ExitCode {
             );
             stale = true;
         } else {
-            std::fs::write(&path, text).expect("write generated file");
+            std::fs::write(&path, text)?;
             println!("wrote {}", path.display());
         }
     }
     if stale {
-        ExitCode::FAILURE
+        Err(std::io::Error::other(
+            "Run xtask gen to update generated files.",
+        ))
     } else {
-        ExitCode::SUCCESS
+        Ok(())
     }
 }
 

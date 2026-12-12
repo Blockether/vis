@@ -43,7 +43,7 @@ pub fn python_tokens(source: &str) -> Vec<PythonToken> {
 pub(super) fn spans(s: &Units<'_>) -> Vec<PaintSpan> {
     let mut out = Vec::new();
     for t in tokens(s) {
-        push_span(&mut out, s, t.sgr, t.range.start, t.range.end, true);
+        push_span(&mut out, s, t.sgr, t.range.start, t.range.end);
     }
     out
 }

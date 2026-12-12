@@ -5,6 +5,13 @@
 # toolchain. Without it rust-objcopy cannot load libLLVM and release binaries keep
 # their debug info.
 case "$1" in
+    /*/bin/rustc)
+        # Cargo passes the toolchain binary directly. Proxies still need a query.
+        lib=${1%/bin/rustc}/lib
+        if [ ! -d "$lib/rustlib" ] || [ -L "$1" ]; then
+            lib=$("$1" --print sysroot)/lib
+        fi
+        ;;
     */rustc | rustc) lib=$("$1" --print sysroot)/lib ;;
     *) lib= ;;
 esac

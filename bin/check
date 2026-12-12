@@ -89,11 +89,7 @@ git ls-files -s | awk '$1 == "100755" { print $4 }' | while read -r f; do
     [ "$(head -c 2 "$f")" = "#!" ] || { echo "tracked executable is not a script: $f"; exit 1; }
 done
 cargo fmt --all -- --check
-cargo run -q -j"$JOBS" -p xtask -- check-layout
-cargo run -q -j"$JOBS" -p xtask -- gen --check
-cargo run -q -j"$JOBS" -p xtask -- runtime-names
-cargo run -q -j"$JOBS" -p xtask -- reasons
-cargo run -q -j"$JOBS" -p xtask -- changelog check
+cargo run --locked -q -j"$JOBS" -p xtask -- check
 # Structural rules: sgconfig.yml and tools/ast-grep. CI installs ast-grep; see docs/LINT.md.
 if command -v ast-grep >/dev/null 2>&1; then
     ast-grep test --skip-snapshot-tests

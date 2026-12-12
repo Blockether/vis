@@ -56,3 +56,23 @@ esac
                 self.assertIn("bin/build --release", trace)
                 self.assertIn("--quick target/release/vis", trace)
                 self.assertIn("--target aarch64-pc-windows-gnullvm", trace)
+
+
+class CompilerWrapper(unittest.TestCase):
+    def test_toolchain_path_and_proxy(self):
+        wrapper = Path(__file__).resolve().parents[2] / "bin/sccache-rustc"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "bin").mkdir()
+            (root / "lib/rustlib").mkdir(parents=True)
+            cache = root / "bin/sccache"
+            cache.write_text("#!/bin/sh\nexit 0\n")
+            cache.chmod(0o755)
+            rustc = root / "bin/rustc"
+            rustc.write_text('#!/bin/sh\necho "$@" > probe\necho /toolchain\n')
+            rustc.chmod(0o755)
+            env = {"PATH": f"{root}/bin:/usr/bin:/bin"}
+            subprocess.run([wrapper, rustc], cwd=root, env=env, check=True)
+            self.assertFalse((root / "probe").exists())
+            subprocess.run([wrapper, "rustc"], cwd=root, env=env, check=True)
+            self.assertEqual((root / "probe").read_text().strip(), "--print sysroot")

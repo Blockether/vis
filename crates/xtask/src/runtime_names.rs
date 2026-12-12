@@ -100,10 +100,8 @@ fn scan(root: &Path) -> io::Result<Scan> {
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             result => result?,
         };
-        if WORDS
-            .iter()
-            .any(|word| path.to_ascii_lowercase().contains(word))
-        {
+        let lower_path = path.to_ascii_lowercase();
+        if WORDS.iter().any(|word| lower_path.contains(word)) {
             scan.named.push(path.into());
         }
         let text = if metadata.is_symlink() {
@@ -188,44 +186,40 @@ fn violations(allowed: &Scan, present: &Scan) -> Vec<String> {
 
 fn count(text: &str) -> usize {
     let lower = text.to_ascii_lowercase();
-    let mut at = 0;
-    let mut n = 0;
-    while at < text.len() {
-        let Some(ch) = text[at..].chars().next() else {
-            break;
+    // The four names do not overlap. Check boundaries only at actual matches.
+    WORDS
+        .iter()
+        .map(|word| {
+            lower
+                .match_indices(word)
+                .filter(|(at, _)| !library_name(text, *at, word))
+                .count()
+        })
+        .sum()
+}
+
+fn library_name(text: &str, at: usize, word: &str) -> bool {
+    let identifier = |c: char| c.is_alphanumeric() || c == '_';
+    let boundary = |c: char| !identifier(c) && !matches!(c, '.' | '/' | '-');
+    NAMESPACES.iter().chain(COORDINATES).any(|name| {
+        // A coordinate can start before the match, as in org.babashka/http-client.
+        let Some(start) = name.find(word).and_then(|offset| at.checked_sub(offset)) else {
+            return false;
         };
-        let word = |c: char| c.is_alphanumeric() || c == '_';
-        let boundary = text[..at]
-            .chars()
-            .next_back()
-            .is_none_or(|c| !word(c) && !matches!(c, '.' | '/' | '-'));
-        let exempt = boundary
-            .then(|| {
-                NAMESPACES.iter().chain(COORDINATES).find(|name| {
-                    text[at..].strip_prefix(**name).is_some_and(|after| {
-                        let mut tail = after.chars();
-                        match tail.next() {
-                            Some('.') => tail
-                                .next()
-                                .is_none_or(|c| !word(c) && !matches!(c, '.' | '/' | '-')),
-                            Some('/') => NAMESPACES.contains(name),
-                            Some(c) => !word(c) && c != '-',
-                            None => true,
-                        }
-                    })
-                })
-            })
-            .flatten();
-        if let Some(name) = exempt {
-            at += name.len();
-        } else if let Some(name) = WORDS.iter().find(|name| lower[at..].starts_with(**name)) {
-            n += 1;
-            at += name.len();
-        } else {
-            at += ch.len_utf8();
+        let Some(after) = text.get(start..).and_then(|part| part.strip_prefix(*name)) else {
+            return false;
+        };
+        if !text[..start].chars().next_back().is_none_or(boundary) {
+            return false;
         }
-    }
-    n
+        let mut tail = after.chars();
+        match tail.next() {
+            Some('.') => tail.next().is_none_or(boundary),
+            Some('/') => NAMESPACES.contains(name),
+            Some(c) => !identifier(c) && c != '-',
+            None => true,
+        }
+    })
 }
 
 #[cfg(test)]
@@ -247,6 +241,8 @@ mod tests {
             5
         );
         assert_eq!(count("λ PyProJeCT.toml pythonic BB.EDN"), 3);
+        assert_eq!(count("λbabashka/http-client org.babashka/http-client."), 1);
+        assert_eq!(count("pythONPython babashka.fs/python"), 3);
     }
 
     #[test]
