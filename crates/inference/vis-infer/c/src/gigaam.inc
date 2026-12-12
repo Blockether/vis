@@ -226,7 +226,7 @@ static int giga_plan(const tstt_model *m, int n_samples, int nthreads, giga_plan
     p->n[GB_O] = Tp * (hdmax > dmax ? hdmax : dmax);
     p->n[GB_CT] = Tp * 2 * dmax;
     p->n[GB_Y] = Tp * dmax;
-    p->n[GB_SC] = (size_t)(nthreads < 1 ? 1 : nthreads) * Tp;
+    p->n[GB_SC] = (size_t)(nthreads < 1 ? 1 : nthreads) * Tp * (GIGA_HD + 1);
     p->n[GB_LH] = T3 * (size_t)g->lf_hidden;
     p->n[GB_ENC] = T3 * 1024;
     p->n[GB_EP] = T3 * (size_t)g->J;
@@ -347,20 +347,22 @@ typedef struct {
 static void giga_att_head(void *a, int hd, int th) {
     const giga_attjob_t *j = (const giga_attjob_t *)a;
     const int H = j->l->heads, W = H * GIGA_HD, T = j->T, Tv = j->Tv;
-    float *sc = j->sc + (size_t)th * T;
+    float *sc = j->sc + (size_t)th * T * (GIGA_HD + 1), *kt = sc + T; /* kt: this head's keys, [64][Tv] */
+    for (int s = 0; s < Tv; s++) {
+        const float *k = j->qk + (size_t)s * 2 * W + W + hd * GIGA_HD;
+        for (int i = 0; i < GIGA_HD; i++) kt[(size_t)i * Tv + s] = k[i] * 0.125f;
+    }
     for (int t = 0; t < T; t++) {
         const float *q = j->qk + (size_t)t * 2 * W + hd * GIGA_HD;
-        float mx = -1e30f;
-        for (int s = 0; s < Tv; s++) {
-            const float *k = j->qk + (size_t)s * 2 * W + W + hd * GIGA_HD;
-            float d = 0.f;
-            for (int i = 0; i < GIGA_HD; i++) d += q[i] * k[i];
-            d *= 0.125f;
-            sc[s] = d;
-            if (d > mx) mx = d;
+        for (int s = 0; s < Tv; s++) sc[s] = 0.f;
+        for (int i = 0; i < GIGA_HD; i++) {
+            const float qi = q[i], *kr = kt + (size_t)i * Tv;
+            for (int s = 0; s < Tv; s++) sc[s] += qi * kr[s];
         }
+        float mx = -1e30f;
+        for (int s = 0; s < Tv; s++) mx = sc[s] > mx ? sc[s] : mx;
         float sum = 0.f;
-        for (int s = 0; s < Tv; s++) { sc[s] = expf(sc[s] - mx); sum += sc[s]; }
+        for (int s = 0; s < Tv; s++) { sc[s] = tstt_fexp(sc[s] - mx); sum += sc[s]; }
         const float inv = 1.f / sum;
         float acc[GIGA_HD] = {0};
         for (int s = 0; s < Tv; s++) {
@@ -734,7 +736,7 @@ static void giga_satt_head(void *a, int hd, int th) {
             if (sc[s] > mx) mx = sc[s];
         }
         float sum = 0.f;
-        for (int s = 0; s < nk; s++) { sc[s] = sc[s] <= -1e29f ? 0.f : expf(sc[s] - mx); sum += sc[s]; }
+        for (int s = 0; s < nk; s++) { sc[s] = sc[s] <= -1e29f ? 0.f : tstt_fexp(sc[s] - mx); sum += sc[s]; }
         const float inv = 1.f / sum;
         float acc[GIGA_HD] = {0};
         for (int s = 0; s < nk; s++) {
