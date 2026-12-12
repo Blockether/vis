@@ -568,8 +568,10 @@ fn a_tool_result_is_checked_before_the_next_provider_call_even_without_a_jail() 
         assert!(!h.turns.injection_risk("another"));
         script.release.notify_one();
         let tid = turn["turn_id"].as_str().unwrap();
-        h.until(async || status(&h, &sid, tid).await == "completed")
-            .await;
+        h.until(async || {
+            status(&h, &sid, tid).await == "completed" && h.turns.running_count() == 0
+        })
+        .await;
         assert!(!h.turns.injection_risk(&sid));
         h.stop().await;
     });
