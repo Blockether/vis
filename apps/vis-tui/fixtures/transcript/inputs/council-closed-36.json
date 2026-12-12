@@ -6,6 +6,7 @@
     "thread_id": 42
   },
   "id": "council-closed",
+  "open": false,
   "request_kind": "council",
   "role": "user",
   "text": "Actual peer request.\nSecond line.\nThird line.\nFourth line.\nLast line remains available.",

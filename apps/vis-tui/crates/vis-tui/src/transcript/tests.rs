@@ -438,6 +438,8 @@ fn bubble_render_keeps_speakers_and_content_visible() {
             let mut folds = Disclosure::default();
             if input["open"] == true {
                 folds.set_all(true);
+            } else if input["open"] == false {
+                folds.set_all(false);
             } else if input["digest_open"] == true {
                 folds.set(format!("{}:1:digest", bubble.id), true);
             }
@@ -512,6 +514,17 @@ fn bubble_render_keeps_speakers_and_content_visible() {
             }
         }
     }
+}
+
+#[test]
+fn council_message_opens_by_default() {
+    let mut bubble = Bubble::user("task", "Fix the parser.\nThen run the tests.");
+    bubble.request_kind = "council".to_owned();
+    bubble.council = json!({"content": "Fix the parser.\nThen run the tests.", "entry_id": 7});
+    let rows = bubble::layout(&bubble, 40, &Disclosure::default(), false, false);
+    let text: String = rows.iter().map(|row| row.text()).collect();
+    assert!(text.contains("Message ▾"), "{text}");
+    assert!(text.contains("Then run the tests."), "{text}");
 }
 
 fn session(id: &str) -> SessionState {

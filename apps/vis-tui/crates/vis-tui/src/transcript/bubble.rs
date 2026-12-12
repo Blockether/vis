@@ -225,12 +225,12 @@ pub(super) fn short_title(title: &str) -> String {
     format!("{cut}…")
 }
 
-/// A message from another session: its own paper, a header that opens it, and the
-/// whole text when open. One empty row of paper sits above and below.
+/// A message from another session: its own paper, a header that folds it, and the
+/// whole text, open until the user folds it. One empty row of paper sits above and below.
 fn council_rows(bubble: &Bubble, cols: usize, folds: &Disclosure, meta: &str) -> Vec<Row> {
     let band = Style::new("text-fg", MESSAGE_BG);
     let id = format!("{}:council", bubble.id);
-    let opened = folds.open(&id, false);
+    let opened = folds.open(&id, true);
     let meta_width = width(meta);
     let room = cols.saturating_sub(2 + meta_width + usize::from(meta_width > 0));
     let mut parts = vec![("Message".to_owned(), bold(ink(band, "user-role-fg")))];
