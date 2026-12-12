@@ -464,6 +464,20 @@ async fn validate_pair(gw: &Gateway, owner: &str, pair: ModelPin) -> Result<Mode
         .map_err(|_| invalid("Provider/model is not available on the shared router"))
 }
 
+fn fit_title(args: &mut Value) -> Result<(), ApiError> {
+    if args.get("title").is_some() {
+        let title = needed(args, "title")?;
+        if title.trim().is_empty() || title.contains(['\r', '\n']) {
+            return Err(invalid(
+                "Give the subagent a non-empty, single-line title or omit it.",
+            ));
+        }
+        // Only the display label is bounded. Preserve the full task.
+        args["title"] = title.trim().chars().take(60).collect::<String>().into();
+    }
+    Ok(())
+}
+
 fn check_spawn(args: &mut Value, batch: bool) -> Result<(), ApiError> {
     const FIELDS: &[&str] = &[
         "task",
@@ -486,9 +500,7 @@ fn check_spawn(args: &mut Value, batch: bool) -> Result<(), ApiError> {
     if let Some(files) = args.get("files") {
         valid_files(files)?;
     }
-    if args.get("title").is_some() {
-        bounded(args, "title", 60, true)?;
-    }
+    fit_title(args)?;
     if args.get("key").is_some() {
         bounded(args, "key", 256, false)?;
     }
@@ -2478,6 +2490,21 @@ pub(crate) async fn task_status(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_subagent_titles_do_not_reject_the_batch_or_shorten_the_task() {
+        let task = "Verify the changes on both hosts. ".repeat(10);
+        for batch in [false, true] {
+            let mut args = json!({"task": task, "title": "Ł".repeat(65)});
+            check_spawn(&mut args, batch).unwrap();
+            assert_eq!(args["task"], task);
+            assert_eq!(args["title"].as_str().unwrap().chars().count(), 60);
+            for invalid in [json!(" "), json!("two\nlines"), json!(42)] {
+                args["title"] = invalid;
+                assert!(check_spawn(&mut args, batch).is_err());
+            }
+        }
+    }
 
     #[test]
     fn a_detached_attempt_stays_detached_until_it_ends() {

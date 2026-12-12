@@ -46,6 +46,17 @@ pub enum Guide {
 }
 
 impl Runtime {
+    /// A live catalog supplements the runtime's binding and sandbox instructions.
+    pub fn add_catalog(&mut self, catalog: &str) {
+        if catalog.is_empty() {
+            return;
+        }
+        if !self.sandbox_body.is_empty() {
+            self.sandbox_body.push_str("\n\n");
+        }
+        self.sandbox_body.push_str(catalog);
+    }
+
     pub fn snapshot_format(&self) -> crate::context::SnapshotFormat<'_> {
         crate::context::SnapshotFormat::JsonIntro(
             self.presentation

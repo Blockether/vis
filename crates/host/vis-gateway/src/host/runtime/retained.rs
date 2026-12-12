@@ -20,7 +20,8 @@ use std::{
 use tokio::time::Instant;
 use vis_guest::runtime::ToolBinding;
 
-const DEFAULT_TTL_MS: i64 = 30_000;
+const DEFAULT_TTL_MS: i64 = 1_800_000;
+const MAX_IDLE: usize = 8;
 const DEFAULT_REAPER_MS: u64 = 1_000;
 
 fn idle_ttl() -> Option<Duration> {
@@ -135,16 +136,18 @@ impl Lease {
             return;
         };
         let mut state = state.borrow_mut();
-        // A text-only turn can return an older entry without using it.
-        if state
-            .idle
-            .values()
-            .any(|old| old.idle_since > entry.idle_since && old.live())
-        {
-            return;
-        }
-        state.idle.clear();
+        state.idle.retain(|_, entry| entry.live());
         state.idle.insert(self.id.clone(), entry);
+        // A text-only turn may return an older worker without using it.
+        if state.idle.len() > MAX_IDLE
+            && let Some(oldest) = state
+                .idle
+                .iter()
+                .min_by_key(|(_, entry)| entry.idle_since)
+                .map(|(id, _)| id.clone())
+        {
+            state.idle.remove(&oldest);
+        }
     }
 
     pub fn arm(&self) {
@@ -450,9 +453,9 @@ mod tests {
             if turn == 5 {
                 assert_eq!(cache.idle(), 0);
             }
-            assert_eq!(starts, 1 + turn.saturating_sub(2));
+            assert_eq!(starts, 1 + turn.saturating_sub(2).min(2));
             if turn == 4 {
-                assert!(cache.checkout("session").1.is_none());
+                assert_eq!(cache.idle(), 2);
             }
         }
     }

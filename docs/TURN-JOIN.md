@@ -12,7 +12,7 @@ A session stores the runtime ID. The gateway uses the selected package for that 
 | Key | Path, size, mode, inode, device, nanosecond change and modification times, manifest digest and reviewed package digest. |
 | Fill and miss | Change times at least one second before scan. Cache only after identical scans before and after the full digest. A changed scan, new process or unsupported filesystem forces a full check. |
 
-Text turns leave worker startup and idle age alone. Tool calls can attach a live worker after package and authority checks. State migration has its own worker path. The idle worker cap still applies. `VIS_ENV_IDLE_TTL_MS` defaults to 30 seconds and disables age eviction at zero or below. `VIS_ENV_REAPER_INTERVAL_MS` defaults to 1 second.
+Text turns leave worker startup and idle age alone. Tool calls can attach a live worker after package and authority checks. State migration has its own worker path. The gateway keeps up to eight idle workers. `VIS_ENV_IDLE_TTL_MS` defaults to 30 minutes and disables age eviction at zero or below. `VIS_ENV_REAPER_INTERVAL_MS` defaults to 1 second.
 
 `POST /v1/admin/drain` holds new turns and parks active ones. `timeout_ms` and `grace_ms` default to 60,000 and 10,000 ms for clean and forced phases. The response counts `parked`, `forced` and `running`. The replacement resumes eligible turns by ID after the last saved iteration and restores the held queue. Python memory and Input View receipts are process-local. Pending turns honor the recovery age limit.
 

@@ -512,11 +512,11 @@ impl Installed {
         let Some(resources) = &self.resources else {
             return Ok(None);
         };
-        let (mut definition, source_key, language, mut prompt) =
-            package_tool(package.descriptor()).ok_or_else(|| runtime_unavailable(id))?;
+        let (mut definition, source_key, language, prompt) =
+            package_tool(package.descriptor(), self.shell_on(&facts.session.id).await)
+                .ok_or_else(|| runtime_unavailable(id))?;
         let gateway = self.gateway.borrow().clone();
-        self.shell_rules(&facts.session.id, package.descriptor(), &mut prompt)
-            .await;
+
         let base = self.prompt_base(facts).await?;
         let (lease, prior) = self.retained.checkout(&facts.session.id);
         // A block run without a turn uses the kept worker too. Each run saves the state.
@@ -669,18 +669,6 @@ impl ShellStates {
 }
 
 impl Installed {
-    /// The sandbox rules for a session that turned shell commands off.
-    async fn shell_rules(&self, sid: &str, desc: &Descriptor, prompt: &mut prompt::Runtime) {
-        if let Some(session) = &desc.session
-            && !self.shell_on(sid).await
-        {
-            prompt.sandbox_body = sandbox_rules::render(
-                &session.prompts.capabilities,
-                sandbox_rules::Facts { shell_on: false },
-            );
-        }
-    }
-
     /// Whether the session setting `bash` lets the model run shell commands.
     /// Unknown means on. Resolving the setting reads every setting, so the
     /// answer is kept until a write that can change the prompt ends.
@@ -707,7 +695,10 @@ async fn read_shell_on(gateway: &Weak<vis_core::Gateway>, sid: &str) -> bool {
         .unwrap_or(true)
 }
 
-fn package_tool(desc: &Descriptor) -> Option<(ToolDefinition, String, String, prompt::Runtime)> {
+fn package_tool(
+    desc: &Descriptor,
+    shell_on: bool,
+) -> Option<(ToolDefinition, String, String, prompt::Runtime)> {
     let session = desc.session.as_ref()?;
     let tool = &session.tool;
     let core = &session.prompts.core;
@@ -719,7 +710,7 @@ fn package_tool(desc: &Descriptor) -> Option<(ToolDefinition, String, String, pr
         sandbox_tag: "sandbox-shims".into(),
         sandbox_body: sandbox_rules::render(
             &session.prompts.capabilities,
-            sandbox_rules::Facts { shell_on: true },
+            sandbox_rules::Facts { shell_on },
         ),
         presentation: session
             .presentation

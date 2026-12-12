@@ -200,6 +200,13 @@ impl Installed {
             .get(&id)
             .and_then(|entry| entry.upgrade().and_then(|entry| entry.borrow().clone()))
             .or_else(|| self.retained.prompt(&facts));
+        let audience = audience.or_else(|| {
+            standing
+                .get("agent")
+                .filter(|agent| agent["role"] == "subagent")
+                .map(|_| "subagent".into())
+        });
+        let shell_on = self.shell_on(&id).await;
         let query = prompt::Query {
             runtime: opts.runtime.filter(|s| !s.is_empty()),
             audience,
@@ -212,10 +219,13 @@ impl Installed {
         let subagent = query.audience.as_deref() == Some("subagent");
         let mut variants: Vec<_> = packages
             .iter()
-            .filter_map(|p| package_tool(p.descriptor()))
-            .map(|(_, _, _, mut runtime)| {
+            .filter_map(|p| {
+                let (_, _, _, runtime) = package_tool(p.descriptor(), shell_on)?;
+                Some(runtime)
+            })
+            .map(|mut runtime| {
                 if let Some(live) = live.as_ref().filter(|_| runtime.id == own) {
-                    runtime.sandbox_body.clone_from(live);
+                    runtime.add_catalog(live);
                 }
                 let mut input = rendered.clone();
                 base.guides.add(&mut input, &runtime, &standing, subagent);

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use vis_providers::canonical::{Content, Part};
 
+const SYSTEM_HEADER: &str = ";; -- SYSTEM-PROMPT --\n";
 const SCOPED_HEADER: &str = ";; -- TURN-SYSTEM-CONTEXT --\n";
 
 #[derive(Deserialize)]
@@ -72,7 +73,7 @@ fn inherited_text(part: &Part) -> bool {
             && !text.starts_with(vis_engine::context::SHELL_UPDATE_HEADER))
 }
 
-/// The child keeps the parent's stable rules, but its own extension prompt and session snapshot.
+/// Keep shared project guidance and the child's own runtime, tools and session snapshot.
 pub(super) fn delegation_history(
     checkpoint: DelegationCheckpoint,
     current: Vec<Message>,
@@ -93,16 +94,21 @@ pub(super) fn delegation_history(
                     .any(|p| text_is(p, &|t| t.starts_with(intro)))
             })
     };
+    let system = |part: &Part| text_is(part, &|t| t.starts_with(SYSTEM_HEADER));
+    let mut child_rules = None;
     let mut child_context = None;
     let mut child_snapshot = None;
     for msg in current.into_iter().filter(|m| m.role == Role::System) {
-        if msg.parts.iter().any(scoped) {
+        if msg.parts.iter().any(system) {
+            child_rules.get_or_insert(msg);
+        } else if msg.parts.iter().any(scoped) {
             child_context.get_or_insert(msg);
         } else if standing.is_some_and(|s| msg.parts.iter().any(|p| text_is(p, &|t| t == s))) {
             child_snapshot.get_or_insert(msg);
         }
     }
-    let mut rules = Vec::new();
+    let replace_system = child_rules.is_some();
+    let mut rules: Vec<_> = child_rules.into_iter().collect();
     for mut message in checkpoint.rules {
         if snapshot(&message) {
             continue;
@@ -111,7 +117,9 @@ pub(super) fn delegation_history(
             rules.extend(child_context.take());
             message.parts.retain(|part| !scoped(part));
         }
-        message.parts.retain(inherited_text);
+        message
+            .parts
+            .retain(|part| inherited_text(part) && !(replace_system && system(part)));
         if !message.parts.is_empty() {
             rules.push(message);
         }

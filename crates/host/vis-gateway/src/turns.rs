@@ -2067,7 +2067,7 @@ impl RuntimePrompt {
     fn render(&self, audience: prompt::Audience, interactive: bool) -> Vec<prompt::Section> {
         let override_runtime = self.live.borrow().as_ref().map(|body| {
             let mut runtime = self.runtime.clone();
-            runtime.sandbox_body.clone_from(body);
+            runtime.add_catalog(body);
             runtime
         });
         prompt::assemble(
@@ -2898,6 +2898,17 @@ mod tests {
     }
 
     #[test]
+    fn delegated_work_uses_the_child_runtime_rules_even_without_a_parent_prefix() {
+        let own = text_message(Role::System, ";; -- SYSTEM-PROMPT --\nChild bindings");
+        let project = text_message(Role::System, "Shared project guidance");
+        let stale = text_message(Role::System, ";; -- SYSTEM-PROMPT --\nStale bindings");
+        for parent in [vec![project.clone()], vec![stale, project.clone()]] {
+            let history = delegation_history(parent.into(), vec![own.clone()], None);
+            assert_eq!(history, vec![own.clone(), project.clone()]);
+        }
+    }
+
+    #[test]
     fn delegation_replaces_the_parent_extension_prompt() {
         use super::{Role, delegation_history, text_message};
         let system = |text| text_message(Role::System, text);
@@ -2965,7 +2976,10 @@ mod tests {
         assert!(initial.contains("Fixed runtime rules") && initial.contains("Static tool rules"));
         assert!(current.contains("Fixed runtime rules") && current.contains("Live tool rules"));
         assert!(!initial.contains("Live tool rules"));
-        assert!(!current.contains("Static tool rules"));
+        assert!(current.contains("Static tool rules"));
+        let child = prompt.render(Audience::Subagent, true);
+        let child = serde_json::to_string(&prompt::messages(&child)).unwrap();
+        assert!(child.contains("Static tool rules") && child.contains("Live tool rules"));
     }
 
     #[test]

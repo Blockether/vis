@@ -27,23 +27,13 @@ change layout only.
 
 ## Sandbox state after a restart
 
-Helpers and variables last across turns. The worker stops after 30 idle seconds
-(`VIS_ENV_IDLE_TTL_MS` on the gateway), a setting change that needs a fresh worker (such as
-`/reload`), a turn in another session, or a gateway restart. See
-[resource limits](gateway-service.md#resource-limits).
+Import a library or define a helper once. Blocks and turns share a namespace while the worker
+is alive. The gateway keeps up to eight idle workers. After 30 idle minutes, a worker expires.
+See [resource limits](gateway-service.md#resource-limits) to change the timeout.
 
-| Saved after each block | Limit or format |
-| --- | --- |
-| Functions, classes, imports | Source |
-| Pickleable values | 1 MiB each, 4 MiB total |
-| Larger `bytes` and `str` values | 32 MiB each, 128 MiB total. Files beside the snapshot disappear when you delete the session. |
-
-Vis restores state silently before the next block. Using a lost name reports why it was lost.
-Recreate open files, sockets, other handles, generators, running processes, and values above the
-limits.
-
-`defs()` lists names without values and shows variable types, sizes, and save status. Use `del name`
-to remove one from the snapshot and free its memory.
+A gateway restart, `/reload`, or eviction starts a fresh worker on the next call. Vis restores
+saved data such as strings, numbers, bytes and collections. Imports, functions, classes and open
+handles live only in the worker. Check `globals()` and repeat a missing import or definition.
 
 ## Experiment with extension declarations
 
