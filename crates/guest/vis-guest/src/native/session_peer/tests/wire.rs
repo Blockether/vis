@@ -57,3 +57,23 @@ fn contract_fixture_shapes_agree_with_native_admission() {
         }
     }
 }
+
+#[test]
+fn fractional_wait_is_a_number_on_the_session_wire() {
+    let (value, _) = read(
+        &mut Cursor::new(b"{\"timeout\":0.125}\n"),
+        Limits::default(),
+    )
+    .unwrap();
+    assert_eq!(value["timeout"].as_f64(), Some(0.125), "{value:?}");
+}
+
+#[test]
+fn literal_number_marker_stays_a_map() {
+    let (value, _) = read(
+        &mut Cursor::new(b"{\"$serde_json::private::Number\":\"0.125\"}\n"),
+        Limits::default(),
+    )
+    .unwrap();
+    assert!(value.is_object());
+}

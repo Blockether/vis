@@ -194,7 +194,7 @@ impl Services {
             return Err(ApiError::new(
                 400,
                 "invalid-arguments",
-                "Open apps through session.app_open.",
+                "Use the app tool to open a view.",
             ));
         }
         let (name, args, kwargs) = session_arguments(tool, args).ok_or_else(invalid)?;

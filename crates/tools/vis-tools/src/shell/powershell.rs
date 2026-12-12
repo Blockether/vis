@@ -59,6 +59,11 @@ pub fn argv(executable: &str, command: &str) -> Vec<String> {
 /// The argv for a shell request. Each word follows the command as a literal
 /// PowerShell string. On a terminal, PowerShell may prompt.
 pub fn request_argv(executable: &str, request: &crate::ShellRequest) -> Vec<String> {
+    if request.mode == crate::ShellMode::Program {
+        return std::iter::once(request.command.clone())
+            .chain(request.args.iter().cloned())
+            .collect();
+    }
     encoded(
         executable,
         &with_args(&request.command, &request.args),

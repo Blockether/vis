@@ -131,7 +131,7 @@ result = await t
 | --- | --- |
 | Check whether a Task ended | `done()`. Read `result()` or `exception()` only after it ends. |
 | Read subagent state without waiting | `child.record()` |
-| Request cancellation | `task.cancel()` or **Background**. Await the result or `asyncio.CancelledError`. For Bash, call `wait` with a timeout. |
+| Request cancellation | `task.cancel()` or **Background**. Await the result or `asyncio.CancelledError`. For Bash, use `await sh.cancel()`. |
 | Stop the active block | **Stop** interrupts the block and requests cancellation of owned Tasks it awaits. Background and observed Tasks keep running. Stopping a live view can return a normal result. |
 | Watch with a timeout | `await asyncio.wait(tasks, timeout=seconds)` returns `(done, pending)` without cancelling. `concurrent.futures.wait(tasks, timeout=seconds)` also blocks the caller's thread. |
 | Set a time limit | `await asyncio.wait_for(task, seconds)` requests cancellation of owned Tasks on timeout. It raises `TimeoutError` if cancellation ends the Task, or returns its result if it finishes. Observed Tasks raise `TimeoutError` without cancellation. |
@@ -149,42 +149,49 @@ The Task and its live views can keep running.
 
 ### Bash results
 
-`bash` returns the handle right away by default. Give `wait` seconds for the command to exit. If it
-keeps running, `sh.exit` is `None`.
+On macOS and Linux, `bash` waits up to 10 seconds and returns a shell task.
+On Windows use `powershell` and `powershell.wait`. A running task has `returncode=None`.
+Set `wait=0` to return at once or `wait=None` to wait for exit.
 
 ```python
-sh = await bash("git status --short", wait=10)
-print(sh.exit, sh.out)
+sh = await bash("git status --short")
+print(sh.returncode, sh.stdout, sh.stderr)
 ```
-
-A Bash handle cannot be awaited. Use `wait(sh, timeout=seconds)`. It requires a timeout and leaves
-the command running when the wait expires.
 
 ```python
-sh = await bash("python -m pytest")
-done, pending = wait(sh, timeout=2)
-snapshot = sh.snapshot()
-print(sh in pending, snapshot.status, snapshot.out)
+sh = await bash("python -m pytest", wait=0)
+done, pending = await bash.wait([sh], timeout=2)
+if pending:
+    print(await sh.logs())
+    await sh.wait()
 ```
+
+Pass 1 to 64 tasks. The default mode waits for the first exit. Use `mode="all"` for all exits.
+A wait timeout leaves the command running. A command timeout such as
+`await bash("make", timeout=60)` stops it after 60 seconds.
 
 | To | Use |
 | --- | --- |
-| Read current state without waiting | `sh.snapshot()`. Live reads omit `timed_out` and `timeout_secs`. |
-| Read the last 50 lines or stop the command | `sh.logs(-50)` or `sh.cancel()` |
-| Give the command input | `stdin="text"` or `stdin=b"bytes"`. A pipe closes after those bytes by default. Without `stdin`, input is empty. |
-| Run on a terminal | `is_tty=True` gives a real terminal of 40 rows by 120 columns. Type with `sh.type("text")`. |
-| Pass words to the command | `args=["a b", "$HOME"]`. Bash gets them as `"$@"`, PowerShell as single-quoted literals. They are not expanded. |
-| Check for terminal input | On Linux with `is_tty=True`, read `snapshot.waiting_for_input`. On macOS it's false. |
-| Read an idle-process note | `snapshot.note` needs no output and less than one second of process-tree CPU over at least 30 seconds. |
+| Read current state | `await sh.snapshot()` returns a dict. Live reads omit `timed_out` and `timeout_secs`. |
+| Read the last 50 lines or stop the command | `(await sh.logs()).splitlines()[-50:]` or `await sh.cancel()` |
+| Give the command input | `stdin="text"` or `stdin=b"bytes"`. The pipe closes after those bytes by default. Use `stdin_open=True` and `await sh.send(text, eof=True)` to write later. |
+| Run on a terminal | `tty=True` gives a terminal of 40 rows by 120 columns. Type with `await sh.send(text)`. |
+| Pass words to the command | `args=["a b", "$HOME"]`. Bash gets them as `"$@"`, PowerShell as single-quoted literals. |
+| Check for terminal input | On Linux with `tty=True`, read `(await sh.snapshot())["waiting_for_input"]`. On macOS it is false. |
+| Read an idle-process note | `(await sh.snapshot())["note"]` needs no output and less than one second of process-tree CPU over at least 30 seconds. |
 
-`doc("bash")` lists all controls.
+`subprocess.run` returns a `CompletedProcess` if the command exits within 10 seconds.
+If it keeps running, you get a shell task. Call `await sh.wait()` to finish it.
+Pass `timeout=None` to block until exit. A numeric `timeout` stops the process and raises
+`TimeoutExpired` on expiry. With `shell=False`, pass a list of literal arguments.
 
-For shell service callers, `is_stdin_open: true` keeps a non-terminal pipe open after the initial
-`stdin` bytes. Call `send` with `text` to write to the pipe. Set `is_enter: false` to omit the
-newline, and `is_last: true` to close the pipe after writing. Empty text with `is_last: true`
-only closes the pipe. Another send fails once the pipe is closed.
+Use `await doc("bash")` and `await doc("bash.wait")` for the signatures.
 
-`session["shells"]` lists shells still running after 30 seconds. Vis updates it before each model
+With `stdin_open=True`, `await sh.send(text)` writes exactly the text you give it.
+Include `\n` for a newline. Use `await sh.send("", eof=True)` to close the pipe.
+Another send fails once the pipe is closed.
+
+`vis_context["session"]["shells"]` lists shells still running after 30 seconds. Vis updates it before each model
 iteration. `uptime_s` and `idle_s` are rounded down to 30-second steps; `new_bytes` counts output
 past the last read offset. A shell snapshot reports `idle_s` in whole seconds. The view keeps the
 16 newest shells and shows older IDs and log paths under `_more`. When a long shell exits, Vis
@@ -193,13 +200,13 @@ removes it and reports its exit code, log path, and up to 20 lines of output (2 
 ## What the sandbox may do
 
 The [jail](jail.md) defaults to off. Then code has your account's file and network access, and
-`session["access"]["is_jailed"]` is `false`. Host functions always check permissions. Jail rules
+`vis_context["session"]["access"]["is_jailed"]` is `false`. Host functions always check permissions. Jail rules
 also cover imports.
 
 | Capability | Policy |
 | --- | --- |
 | Filesystem | The jail limits I/O to allowed roots. |
-| `subprocess`, `os.system`, `os.popen` | The jail refuses them. Use `bash(...)` under its process policy. |
+| `subprocess`, `os.system`, `os.popen` | The gateway runs them under the same policy as the shell. They raise if shell access is off. |
 | `ctypes` and foreign libraries | The jail refuses them. |
 | HTTP clients | The jail routes them through gateway policy and network filters. |
 | Raw sockets | The jail checks socket access. |

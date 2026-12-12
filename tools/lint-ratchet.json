@@ -563,7 +563,7 @@
       "vis-schema": 34,
       "vis-store-sqlite": 36,
       "vis-tools": 36,
-      "xtask": 14
+      "xtask": 13
     },
     "clippy::exit": {
       "vis-gateway": 2
@@ -636,7 +636,7 @@
       "vis-model": 15,
       "vis-providers": 5,
       "vis-tools": 45,
-      "xtask": 39
+      "xtask": 35
     },
     "clippy::manual_let_else": {
       "vis-core": 1,
@@ -806,7 +806,7 @@
       "vis-store-sqlite": 4,
       "vis-testkit": 1,
       "vis-tools": 12,
-      "xtask": 8
+      "xtask": 4
     },
     "unreachable_pub": {
       "vis-events": 13,

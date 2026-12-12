@@ -115,7 +115,7 @@ def check(args, root, outside, unix, tcp):
         wrapped = (
             f"/bin/bash -c {shlex.quote(command)} > work.log 2>&1; echo $? > work.exit"
         )
-        code = f'print((await session.shell({json.dumps({"command": wrapped, "timeout": 30})}))["id"])'
+        code = f"work = await bash({json.dumps(wrapped)}, wait=0, timeout=30)"
         reply = host.send(f"/v1/sessions/{sid}/run", {"code": code}, timeout=60)
         assert not reply.get("is_error"), reply
         log, status = project / "work.log", project / "work.exit"

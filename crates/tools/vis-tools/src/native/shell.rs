@@ -16,7 +16,68 @@ pub trait Environment: Send {
     ) -> Option<String>;
 }
 
-/// Check the type only after the working directory passed the live policy.
+pub(crate) fn launch_error(error: &std::io::Error) -> Error {
+    use std::io::ErrorKind;
+    if error.kind() == ErrorKind::NotFound {
+        Error::file("FileNotFoundError", error.to_string())
+    } else if error.kind() == ErrorKind::PermissionDenied {
+        Error::file("PermissionError", error.to_string())
+    } else {
+        Error::tool(error.to_string())
+    }
+}
+
+/// The jail requires an absolute executable. Search only the child PATH.
+#[cfg(unix)]
+fn program(
+    name: &str,
+    cwd: &Path,
+    env: &BTreeMap<String, String>,
+) -> Result<std::path::PathBuf, Error> {
+    use std::os::unix::fs::PermissionsExt;
+    let path = if name.contains('/') {
+        // A single empty PATH component resolves relative to the child directory.
+        ""
+    } else {
+        env.get("PATH").map_or("/bin:/usr/bin", String::as_str)
+    };
+    let mut denied = false;
+    for dir in std::env::split_paths(path) {
+        let candidate = cwd.join(dir).join(name);
+        if let Ok(meta) = candidate.metadata() {
+            if meta.is_file() && meta.permissions().mode() & 0o111 != 0 {
+                return Ok(candidate);
+            }
+            denied = true;
+        }
+    }
+    Err(if denied {
+        Error::file("PermissionError", "Program is not executable.")
+    } else {
+        Error::file("FileNotFoundError", "Program not found.")
+    })
+}
+
+#[cfg(unix)]
+pub(crate) fn command(
+    request: &crate::ShellRequest,
+    cwd: &Path,
+    env: BTreeMap<String, String>,
+) -> Result<std::process::Command, Error> {
+    use std::process::Command;
+    let mut cmd = if request.mode == crate::ShellMode::Program {
+        let mut cmd = Command::new(program(&request.command, cwd, &env)?);
+        cmd.args(&request.args);
+        cmd
+    } else {
+        let mut cmd = Command::new("/bin/bash");
+        cmd.args(bash_args(request));
+        cmd
+    };
+    cmd.current_dir(cwd).env_clear().envs(env);
+    Ok(cmd)
+}
+
 /// Bash arguments for a request. The words follow as `"$@"`, so no word is
 /// quoted again; `$0` is `bash`.
 #[cfg(unix)]

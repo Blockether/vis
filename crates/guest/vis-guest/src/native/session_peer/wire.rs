@@ -175,6 +175,29 @@ impl<'de> DeserializeSeed<'de> for Strict<'_> {
     }
 }
 
+// serde_json represents arbitrary-precision numbers as a synthetic map.
+// Real JSON keys enter visit_some, even if they spell the number marker.
+struct Key(Option<String>);
+
+impl<'de> Deserialize<'de> for Key {
+    fn deserialize<D: de::Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+        struct Field;
+        impl<'de> Visitor<'de> for Field {
+            type Value = Key;
+            fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+                out.write_str("a JSON key or number marker")
+            }
+            fn visit_some<D: de::Deserializer<'de>>(self, d: D) -> Result<Key, D::Error> {
+                String::deserialize(d).map(|key| Key(Some(key)))
+            }
+            fn visit_borrowed_str<E: de::Error>(self, _: &'de str) -> Result<Key, E> {
+                Ok(Key(None))
+            }
+        }
+        decoder.deserialize_option(Field)
+    }
+}
+
 impl<'de> Visitor<'de> for Strict<'_> {
     type Value = Value;
     fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -214,10 +237,13 @@ impl<'de> Visitor<'de> for Strict<'_> {
             return Err(de::Error::custom("session depth exceeded"));
         }
         let mut items = Map::new();
-        while let Some(key) = values.next_key_seed(self.child())? {
-            let Value::String(key) = key else {
-                return Err(de::Error::custom("invalid session key"));
+        while let Some(Key(key)) = values.next_key()? {
+            let Some(key) = key else {
+                let digits: String = values.next_value()?;
+                self.spend(digits.len())?;
+                return digits.parse().map(Value::Number).map_err(de::Error::custom);
             };
+            self.spend(160 + key.len())?;
             if items.contains_key(&key) {
                 return Err(de::Error::custom("duplicate session key"));
             }

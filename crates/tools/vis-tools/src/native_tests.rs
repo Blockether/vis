@@ -202,19 +202,24 @@ impl Launcher for TestLauncher<'_> {
         assert_eq!(Path::new(&request.cwd.path), self.0);
         assert!(!request.tty);
         // Test literals only. Never use this launcher in the gateway.
-        assert!(matches!(
-            request.command.as_str(),
-            "printf 'first\\n'; exit 3"
-                | "while :; do /bin/sleep 1; done"
-                | "printf proof"
-                | "printf '%s' \"$HOME\""
-                | "printf out1; printf err1 >&2; printf out2"
-                | "/bin/cat; /bin/sleep 1"
-        ));
-        let mut command = Command::new("/bin/bash");
+        let mut command = if request.mode == crate::ShellMode::Program {
+            assert_eq!(request.command, "/bin/cat");
+            Command::new("/bin/cat")
+        } else {
+            assert!(matches!(
+                request.command.as_str(),
+                "printf 'first\\n'; exit 3"
+                    | "while :; do /bin/sleep 1; done"
+                    | "printf proof"
+                    | "printf '%s' \"$HOME\""
+                    | "printf out1; printf err1 >&2; printf out2"
+                    | "/bin/cat; /bin/sleep 1"
+            ));
+            let mut command = Command::new("/bin/bash");
+            command.arg("-c").arg(&request.command);
+            command
+        };
         command
-            .arg("-c")
-            .arg(&request.command)
             .env_clear()
             .env("HOME", self.0)
             .env("VIS_HOME", self.0)
@@ -832,4 +837,35 @@ fn owner_ended_reaps_native_shells_and_leaves_the_leader_running() {
     let leader = tools.managed_work("leader", WorkCall::Tasks).unwrap();
     assert_eq!(leader["tasks"][0]["state"], "running");
     assert!(leader["tasks"][0]["cancel_reason"].is_null());
+}
+
+#[test]
+fn process_argv_is_literal_and_identical_starts_are_independent() {
+    let root = Scratch::new();
+    let ids = Ids::default();
+    let clock = Time(Instant::now());
+    let launcher = TestLauncher(&root.0);
+    let processes = NativeProcesses::new(&launcher, root.0.clone());
+    let files = NativeFiles::new(&root, &ids);
+    let mut tools = Tools::new(&files, &root, &ids).with_processes(&processes, &clock);
+    let owner = caller("owner");
+    let start = json!({"options":{"argv":["/bin/cat"],"is_stdin_open":true}});
+    let a = call(
+        &mut tools,
+        &owner,
+        "session.shell",
+        json!([]),
+        start.clone(),
+    );
+    let b = call(&mut tools, &owner, "session.shell", json!([]), start);
+    assert_ne!(a["id"], b["id"]);
+    for task in [a, b] {
+        call(
+            &mut tools,
+            &owner,
+            "session.shell_operation",
+            json!([]),
+            json!({"handle":task,"operation":"cancel","options":{}}),
+        );
+    }
 }

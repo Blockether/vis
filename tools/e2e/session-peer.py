@@ -13,15 +13,15 @@ SOURCES = {
     "py3": (
         'persisted = 41; print(persisted)',
         'print(persisted + 1)',
-        'print((await session.shell({"command":"sleep 90"}))["id"])',
-        'print({shell_id} in vis_context["session"]["shells"])',
+        'assert "session" not in globals(); job = await bash("sleep 90", wait=0)',
+        'print(any(row.get("command") == "sleep 90" for row in vis_context["session"]["shells"].values()))',
         "True",
     ),
     "bb": (
         '(def persisted 41) (println persisted)',
         '(println (inc persisted))',
-        '(println (get @(vis/shell {:options {"command" "sleep 90"}}) "id"))',
-        '(println (contains? (get-in vis/session ["session" "shells"]) {shell_id}))',
+        '(def job (bash "sleep 90" {:wait 0}))',
+        '(println (boolean (some #(= "sleep 90" (get % "command")) (vals (get-in vis/context ["session" "shells"])))))',
         "true",
     ),
 }
@@ -52,10 +52,16 @@ def check(args):
                                             "runtime_id": args.runtime})["id"]
             block(host, sid, put, "41")
             block(host, sid, get, "42")
-            [shell_id] = block(host, sid, shell, None)
+            literal = {
+                "py3": """import subprocess
+print(subprocess.run(["printf", "%s", "$HOME"], capture_output=True, text=True).stdout)""",
+                "bb": '(println (:out (clojure.java.shell/sh "printf" "%s" "$HOME")))',
+            }
+            block(host, sid, literal[manifest["session"]["tool"]["name"]], "$HOME")
+            block(host, sid, shell, None)
             # Shell context includes only tasks that have run for 30 seconds.
             time.sleep(31)
-            block(host, sid, list_shells.format(shell_id=json.dumps(shell_id)), yes)
+            block(host, sid, list_shells, yes)
             pid = host.process.pid
         with GATEWAY(args, state, user, reuse=True, extra_env=env) as host:
             assert host.process.pid != pid

@@ -13,12 +13,19 @@ pub enum ShellDoor {
     JailedExtension,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ShellMode {
+    Script,
+    Program,
+}
+
 #[derive(Clone, Debug)]
 pub struct ShellRequest {
     /// A callback door granted by policy, not a value from the argument map.
     pub door: ShellDoor,
     pub id: String,
     pub command: String,
+    pub mode: ShellMode,
     pub cwd: PathGrant,
     pub env: Map<String, Value>,
     pub jail_requests: Map<String, Value>,
@@ -441,6 +448,35 @@ fn report(tools: &crate::Tools<'_>, caller: &Caller, task: &Task, result: &Value
     }
 }
 
+fn command_mode(session: bool, opts: &mut Map<String, Value>) -> Result<ShellMode, Error> {
+    if !session || !opts.contains_key("argv") {
+        return Ok(ShellMode::Script);
+    }
+    if ["command", "args", "id", "op"]
+        .iter()
+        .any(|key| opts.contains_key(*key))
+    {
+        return Err(Error::tool(
+            "argv starts a new process and takes no command, args, id or op.",
+        ));
+    }
+    let Some(Value::Array(mut argv)) = opts.remove("argv") else {
+        return Err(Error::tool("argv must be a nonempty array of strings."));
+    };
+    if argv.is_empty()
+        || argv
+            .iter()
+            .any(|v| v.as_str().is_none_or(|s| s.contains('\0')))
+    {
+        return Err(Error::tool(
+            "argv must contain strings without NUL bytes and a program name.",
+        ));
+    }
+    opts.insert("command".into(), argv.remove(0));
+    opts.insert("args".into(), Value::Array(argv));
+    Ok(ShellMode::Program)
+}
+
 fn start(
     tools: &crate::Tools<'_>,
     caller: &Caller,
@@ -479,6 +515,8 @@ fn start(
     } else {
         0
     };
+    let session = request.tool == "session.shell";
+    let mode = command_mode(session, &mut opts)?;
     let attach = opts.get("op");
     if let Some(op) = attach
         && op != "attach"
@@ -579,6 +617,8 @@ fn start(
         let grant = tools.policy.path(caller, Access::Execute, cwd)?;
         let active = if let Some(id) = id {
             tools.tasks.alias(caller, id, door, adapter)?
+        } else if session {
+            None
         } else {
             let aliases: Vec<_> = tools
                 .tasks
@@ -590,6 +630,7 @@ fn start(
                         && task.namespace == caller.namespace
                         && task.request.door == door
                         && task.cancel.is_none()
+                        && task.request.mode == ShellMode::Script
                         && task.request.command == command
                         && task.request.cwd.path == grant.path
                 })
@@ -605,7 +646,7 @@ fn start(
             active
         };
         if let Some(active) = active {
-            if active.request.command != command {
+            if active.request.mode == ShellMode::Program || active.request.command != command {
                 return Err(Error::tool(format!(
                     "Shell process '{}' is already running and it is running a different command ({}) — nothing was started. Cancel it first with sh.cancel(), or start this command under a different id.",
                     active.alias,
@@ -652,6 +693,7 @@ fn start(
                 .collect();
             let request = ShellRequest {
                 door,
+                mode,
                 id: alias,
                 jail_requests,
                 command: command.into(),
@@ -1190,8 +1232,8 @@ fn session_service_call(
                 .ok_or_else(|| {
                     Error::tool("Supply shell options. Use the wait service to wait for exit.")
                 })?;
-            let (task, snapshot) =
-                start(tools, caller, &Replay::new("bash", vec![], options.clone()))?;
+            let call = Replay::new(&request.tool, vec![], options.clone());
+            let (task, snapshot) = start(tools, caller, &call)?;
             let mut answer = display_snapshot(snapshot, tools.display_home);
             let handle = descriptor(&task, Value::Null);
             if let Some(answer) = answer.as_object_mut() {

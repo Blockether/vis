@@ -54,11 +54,7 @@ use crate::{
     Access, Caller, Error, Policy as _, ShellDoor, ShellRequest,
     native::{OwnedShell, ShellChild},
 };
-use std::{
-    os::unix::fs::FileTypeExt,
-    path::Path,
-    process::{Command, ExitStatus},
-};
+use std::{os::unix::fs::FileTypeExt, path::Path, process::ExitStatus};
 use vis_guest::native::{StopScope, WorkerProcess};
 
 /// The host supplies the exact Unix endpoints approved for this session.
@@ -161,12 +157,7 @@ impl crate::native::Launcher for JailedShell {
             &request.env,
             self.scope.scratch.as_deref(),
         )?;
-        let mut command = Command::new("/bin/bash");
-        command
-            .args(shell::bash_args(request))
-            .current_dir(cwd.path)
-            .env_clear()
-            .envs(env);
+        let command = shell::command(request, Path::new(&cwd.path), env)?;
         let (home, temp) = (&self.scope.home, &self.temp);
         let (child, input) = if request.tty {
             vis_guest::jail::spawn_terminal(
@@ -179,7 +170,7 @@ impl crate::native::Launcher for JailedShell {
                 )
             })
         }
-        .map_err(|error| Error::tool(error.to_string()))?;
+        .map_err(|error| shell::launch_error(&error))?;
         Ok(ShellChild {
             child: Box::new(Terminal(child)),
             stdin: input.map(|f| Box::new(f) as _),

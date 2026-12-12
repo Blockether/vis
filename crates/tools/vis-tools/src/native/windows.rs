@@ -912,7 +912,7 @@ pub(crate) fn host_shell(
     output: super::Output,
 ) -> Result<ShellChild, Error> {
     use std::process::Stdio;
-    let failed = |error: io::Error| Error::tool(error.to_string());
+    let failed = |error| shell::launch_error(&error);
     let program_files = std::env::var("ProgramFiles").ok();
     let argv = crate::powershell::request_argv(
         &crate::powershell::executable(program_files.as_deref()),
@@ -1587,6 +1587,7 @@ mod tests {
             call: None,
         };
         let request = ShellRequest {
+            mode: crate::ShellMode::Script,
             door: ShellDoor::Sandbox,
             id: "1".into(),
             command: format!("Get-Content '{}'", outside.join("note.txt").display()),

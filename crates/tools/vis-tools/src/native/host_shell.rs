@@ -3,8 +3,6 @@ use crate::{
     Access, Caller, Error, Policy as _, ShellDoor, ShellRequest,
     native::{Launcher, ShellChild},
 };
-#[cfg(unix)]
-use std::process::Command;
 use std::{path::Path, sync::Arc};
 use vis_guest::jail::files::Authority;
 
@@ -48,27 +46,22 @@ impl Launcher for HostShell {
         #[cfg(windows)]
         return crate::native::windows::host_shell(request, Path::new(&cwd.path), env, output);
         #[cfg(unix)]
-        bash(request, Path::new(&cwd.path), env, output)
+        launch_unix(request, Path::new(&cwd.path), env, output)
     }
 }
 
-/// Run the command in Bash in its own process group. With a terminal, Bash
+/// Run the command in its own process group. With a terminal, the child
 /// gets a new session whose controlling terminal is a PTY.
 #[cfg(unix)]
-fn bash(
+fn launch_unix(
     request: &ShellRequest,
     cwd: &Path,
     env: std::collections::BTreeMap<String, String>,
     output: crate::native::Output,
 ) -> Result<ShellChild, Error> {
     use std::{os::unix::process::CommandExt, process::Stdio};
-    let failed = |error: std::io::Error| Error::tool(error.to_string());
-    let mut command = Command::new("/bin/bash");
-    command
-        .args(shell::bash_args(request))
-        .current_dir(cwd)
-        .env_clear()
-        .envs(env);
+    let failed = |error| shell::launch_error(&error);
+    let mut command = shell::command(request, cwd, env)?;
     if request.tty {
         return pty::spawn(command, output.log).map_err(failed);
     }
@@ -353,6 +346,7 @@ mod tests {
         let (shell, caller, root_dir) = host(&temp);
         let log = temp.join("out.log");
         let request = |command: &str| ShellRequest {
+            mode: crate::ShellMode::Script,
             door: ShellDoor::Sandbox,
             id: "1".into(),
             command: command.into(),
@@ -387,6 +381,12 @@ mod tests {
             args: vec!["a b".into(), "$HOME".into(), "'q'".into(), String::new()],
             ..request("printf '<%s>'")
         };
+        let direct = ShellRequest {
+            mode: crate::ShellMode::Program,
+            args: vec!["%s".into(), "$(echo expanded)".into()],
+            ..request("/usr/bin/printf")
+        };
+        assert_eq!(run(&shell, &caller, &direct, &log), "$(echo expanded)");
         assert_eq!(run(&shell, &caller, &words, &log), "<a b><$HOME><'q'><>");
         let _ = fs::remove_dir_all(&temp);
     }
@@ -422,6 +422,7 @@ mod tests {
         };
         let log = temp.join("out.log");
         let request = |command: String, cwd: &Path| ShellRequest {
+            mode: crate::ShellMode::Script,
             door: ShellDoor::Sandbox,
             id: "1".into(),
             command,
@@ -506,6 +507,7 @@ mod tests {
                 call: None,
             };
             let request = ShellRequest {
+                mode: crate::ShellMode::Script,
                 door: ShellDoor::Sandbox,
                 id: "1".into(),
                 command: format!("ls {}", outside.display()),

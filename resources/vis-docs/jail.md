@@ -16,17 +16,17 @@ After edits, run `/reload`. Active sessions apply changes on the next message.
 
 | Inspect or set | Effect |
 | --- | --- |
-| `session["access"]` | `is_jailed`, deny rules, network rules, and `changes_require` |
-| `session["access"]["filesystem_roots"]` | Python name, path, `(read)` for read-only access, and description, e.g. `library_path = ~/library (read) — Shared code.` |
-| `toggles.bash: false` | Removes `bash(...)`. Other managed processes keep the same policy. |
+| `vis_context["session"]["access"]` | `is_jailed`, deny rules, network rules, and `changes_require` |
+| `vis_context["session"]["access"]["filesystem_roots"]` | Python name, path, `(read)` for read-only access, and description, e.g. `library_path = ~/library (read) — Shared code.` |
+| `toggles.bash: false` | Disables the shell and the session process APIs. |
 
 ## What the jail confines
 
 | Execution path | Enforcement |
 | --- | --- |
-| `bash(...)` and its children | OS jail and gateway egress policy |
+| Session shell commands and subprocesses | OS jail and gateway egress policy |
 | `py3` | When enabled, CPython guards for files, processes, and sockets. HTTP uses gateway policy. |
-| Trusted Python extensions and ordinary `subprocess` calls | Host code outside this jail. Review extensions like build scripts. |
+| Trusted Python extensions and their own subprocesses | Host code outside this jail. Review extensions like build scripts. |
 
 Extensions can start `Shell(command, is_jailed=True)`. Each child gets the merged policy at launch.
 [`ext.grant(...)`](extension-api.md#toolchain-grants) adds fixed paths such as JDKs or caches only
@@ -106,7 +106,7 @@ Jailed processes can read global Git config and includes: `~/.gitconfig`, `~/.co
 `GIT_CONFIG_GLOBAL`. Git credential files stay private.
 
 Runtime grants have no Python name. They stay out of default searches and
-`session["access"]["filesystem_roots"]` and add no access for Python file tools. Explicit roots
+`vis_context["session"]["access"]["filesystem_roots"]` and add no access for Python file tools. Explicit roots
 keep their settings. Deny rules win.
 
 After toolchain changes, run `/reload`. For toolchains outside allowed roots, grant the paths
@@ -333,7 +333,7 @@ jail:
 
 ## Diagnose the effective policy
 
-1. Check `session["access"]["filesystem"]["deny_read"]` and `["deny_write"]`. The map omits empty
+1. Check `vis_context["session"]["access"]["filesystem"]["deny_read"]` and `["deny_write"]`. The map omits empty
    rules and default network settings.
 2. After editing `vis.yml`, run `/reload` and send a message in each session. Vis resolves paths
    and symlinks when building the session environment. The snapshot can reflect live root changes.
