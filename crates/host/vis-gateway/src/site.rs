@@ -158,7 +158,12 @@ fn web_file(path: &str) -> Option<(&str, &'static str)> {
     if !(file.starts_with("assets/")
         || matches!(
             file,
-            "index.html" | "vis-logo.png" | "favicon.svg" | "favicon.ico" | "manifest.webmanifest"
+            "index.html"
+                | "vis-logo.png"
+                | "favicon.svg"
+                | "favicon.ico"
+                | "manifest.webmanifest"
+                | "sw.js"
         ))
         || file.split('/').any(|p| {
             p.is_empty()
@@ -221,6 +226,17 @@ pub(crate) async fn web_asset(path: &str, head: bool) -> Option<vis_core::Respon
 #[cfg(test)]
 mod web_tests {
     use super::*;
+
+    #[test]
+    fn serves_the_service_worker_script() {
+        // The web build registers `/sw.js`, so the gateway must serve it.
+        assert_eq!(
+            web_file("/sw.js"),
+            Some(("sw.js", "text/javascript; charset=utf-8"))
+        );
+        assert!(web_file("/assets/sw.js").is_some());
+        assert!(web_file("/sw.js/../config.json").is_none());
+    }
 
     #[test]
     fn serves_the_companion_logo_as_png() {

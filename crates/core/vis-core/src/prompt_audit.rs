@@ -20,6 +20,18 @@ pub const VERDICTS: [&str; 4] = ["keep", "rewrite", "move", "question"];
 pub const AUDIENCES: [&str; 2] = ["leader", "subagent"];
 /// The longest part text that a change request quotes.
 const QUOTE_CHARS: usize = 4000;
+/// Times above this are milliseconds, not Unix seconds: 10^11 seconds is the year 5138.
+const MILLISECONDS: i64 = 100_000_000_000;
+
+/// A time as Unix seconds. The ledger holds seconds; a row of the days when the
+/// gateway wrote milliseconds reads back in seconds.
+pub fn seconds(value: i64) -> i64 {
+    if value > MILLISECONDS {
+        value.saturating_div(1000)
+    } else {
+        value
+    }
+}
 
 /// The text of a field, empty when the row has none.
 pub fn text<'a>(row: &'a Value, key: &str) -> &'a str {
@@ -122,7 +134,7 @@ pub fn snapshot(prompt: &Value, audited: &Value) -> Value {
             "" => "estimate",
             source => source,
         },
-        "baseline_at": audited.get("at").and_then(Value::as_i64),
+        "baseline_at": audited.get("at").and_then(Value::as_i64).map(seconds),
         "by_owner": owners
             .into_iter()
             .map(|(owner, tokens)| json!({"owner":owner,"tokens":tokens}))
@@ -189,7 +201,7 @@ pub fn folded(log: &str) -> Vec<Value> {
 pub fn decision(row: &Value, stale: bool) -> Value {
     json!({
         "id": text(row, "id"),
-        "at": int(row, "at"),
+        "at": seconds(int(row, "at")),
         "by": match text(row, "by") {
             "" => "human",
             by => by,
@@ -376,6 +388,20 @@ mod tests {
         assert_eq!(decision(&rows[1], true)["resolved"], Value::Null);
         assert_eq!(decision(&rows[1], true)["stale"], true);
         assert_eq!(decision(&rows[1], true)["by"], "agent");
+    }
+
+    #[test]
+    fn a_time_is_unix_seconds_and_a_millisecond_row_reads_as_seconds() {
+        // The old extension wrote seconds. The gateway wrote milliseconds for a
+        // while, so a ledger of those days reads back in seconds.
+        assert_eq!(seconds(1_797_101_858), 1_797_101_858);
+        assert_eq!(seconds(1_797_101_858_695), 1_797_101_858);
+        let row = json!({
+            "id":"a","at":1_797_101_858_695i64,"key":"k","variant":"v","verdict":"keep",
+        });
+        assert_eq!(decision(&row, false)["at"], 1_797_101_858);
+        let audited = json!({"at": 1_797_101_858_695i64, "parts": {}});
+        assert_eq!(snapshot(&prompt(), &audited)["baseline_at"], 1_797_101_858);
     }
 
     #[test]

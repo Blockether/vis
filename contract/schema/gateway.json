@@ -19254,7 +19254,7 @@
               "type": "null"
             }
           ],
-          "description": "The time of the accepted baseline of this variant, or null when it has none."
+          "description": "The time of the accepted baseline of this variant in Unix seconds, or null when it has none."
         },
         "by_owner": {
           "type": "array",
@@ -19383,7 +19383,8 @@
         },
         "at": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Unix seconds."
         },
         "by": {
           "type": "string",

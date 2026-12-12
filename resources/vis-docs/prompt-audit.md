@@ -10,7 +10,9 @@ The prompt audit shows every part of the system prompt, who owns it, and how man
 
 ## Open the audit
 
-Type `/prompt-audit` in the web Companion, or open the prompt audit from the session menu. The panel lists one variant per runtime, as leader and as subagent.
+Type `/prompt-audit` in the web Companion, or open the prompt audit from the session menu. It needs the web build that the gateway serves: `npm run build:web` writes `apps/vis-companion/dist-web`, while a plain `npm run build` shows the pairing screen. [Install or serve a web build](distributions.md)
+
+The panel lists one variant per runtime, as leader and as subagent.
 
 A variant is `runtime/leader|subagent/interactive|cli`. The runtime of your session as leader comes first. Each variant holds its parts. A part has:
 
@@ -19,7 +21,8 @@ A variant is `runtime/leader|subagent/interactive|cli`. The runtime of your sess
 | `key` | `owner | label`. The key stays with the part when another part moves. |
 | `owner` | `vis`, `runtime:<id>`, `extension:<name>`, `project`, `session`, `turn`, `config`, `file`, `custom`. |
 | `message` | The system message that holds the part, such as `system-prompt`. |
-| `tokens` | Estimated tokens of the part. |
+| `tokens` | Tokens of the part, counted by the provider (`provider`) or estimated (`estimate`). |
+| `token_source` | `provider` or `estimate`: which of the two counted the variant. |
 | `path` | The file of the part, when there is one. |
 | `status` | `new` (no baseline), `changed` (the text differs from the baseline), `same`. |
 
@@ -36,7 +39,7 @@ The audit keeps its state in the project, next to the code:
 
 The ledger belongs to the project, so it holds no session id. The auditor of a session stays in the store, under the external id `prompt-audit:<sid>`; the session keeps its id in its own settings.
 
-A decision holds `id`, `at`, `by` (`human` or `agent`), `key`, `variant`, `digest`, `verdict` (`keep`, `rewrite`, `move`, `question`) and `note`. The `digest` is the text the decision is about. When that text changes, the decision is `stale` and the panel says so.
+A decision holds `id`, `at` (Unix seconds), `by` (`human` or `agent`), `key`, `variant`, `digest`, `verdict` (`keep`, `rewrite`, `move`, `question`) and `note`. The `digest` is the text the decision is about. When that text changes, the decision is `stale` and the panel says so.
 
 Accept the baseline after a prompt change that you reviewed. Later edits then show as `changed` instead of `new`.
 

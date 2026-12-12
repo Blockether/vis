@@ -126,7 +126,7 @@ fn decide<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
         })?;
         let row = json!({
             "id": crate::council::call_id(g)?,
-            "at": g.ports().clock.wall_ms(),
+            "at": now(g),
             "by": by(req),
             "key": key,
             "variant": variant,
@@ -160,7 +160,7 @@ fn resolve<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
             "type": "resolve",
             "id": id,
             "note": note,
-            "at": g.ports().clock.wall_ms(),
+            "at": now(g),
         });
         g.services()
             .audit
@@ -177,11 +177,7 @@ fn accept<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
     Box::pin(async move {
         let audit = load(g, req, &path_id(p, "sid")).await?;
         let b = req.body_json().await.unwrap_or(Value::Null);
-        let doc = audit::baseline(
-            &audit.variants,
-            g.ports().clock.wall_ms(),
-            audit::text(&b, "note"),
-        );
+        let doc = audit::baseline(&audit.variants, now(g), audit::text(&b, "note"));
         g.services()
             .audit
             .audit_write(audit.facts.clone(), AuditWrite::Baseline(doc))
@@ -411,6 +407,11 @@ fn caller(req: &Request, facts: &SessionFacts, auditor: Option<&str>) -> Result<
     }
     let message = "Use the prompt audit of your own session, or of the session that you audit.";
     Err(ApiError::new(403, "forbidden-session", message).public(message))
+}
+
+/// The current time in Unix seconds. The ledger keeps no milliseconds.
+fn now(g: &Gateway) -> u64 {
+    g.ports().clock.wall_ms().saturating_div(1000)
 }
 
 /// A call of a runtime or an extension bound to a session is a call of an agent.
@@ -863,7 +864,7 @@ mod tests {
         let (_, audit) = crate::testing::ready(call(&g, "GET", &path, None, None)).unwrap();
         let alpha = variant(&audit, "alpha/leader/interactive");
         assert_eq!(alpha["parts"][0]["status"], "same");
-        assert_eq!(alpha["baseline_at"], 1_000);
+        assert_eq!(alpha["baseline_at"], 1);
 
         *world.rules.borrow_mut() = "rules, longer".into();
         let (_, audit) = crate::testing::ready(call(&g, "GET", &path, None, None)).unwrap();
@@ -1034,6 +1035,87 @@ mod tests {
         // Its own session stays open to it.
         assert_eq!(as_caller(&g, "GET", LEADER, "", None, &first).status, 200);
         assert_eq!(as_caller(&g, "GET", OTHER, "", None, &second).status, 200);
+    }
+
+    /// The decision rows of the fake ledger, oldest first.
+    fn logged(world: &World) -> Vec<Value> {
+        world
+            .decisions
+            .borrow()
+            .as_deref()
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect()
+    }
+
+    #[test]
+    fn a_decision_is_dated_in_unix_seconds() {
+        let world = World::with_rules("rules");
+        let g = gateway(&world);
+        let path = format!("/v1/sessions/{LEADER}/prompt-audit/decisions");
+        let (status, reply) = crate::testing::ready(call(
+            &g,
+            "POST",
+            &path,
+            Some(json!({
+                "variant":"alpha/leader/interactive","key":"vis | Common rules","verdict":"keep"
+            })),
+            None,
+        ))
+        .expect("a decision");
+        assert_eq!(status, 200);
+        // The clock reads 1_000 ms, so the decision is dated 1: Unix seconds.
+        assert_eq!(reply["at"], 1);
+        assert_eq!(logged(&world)[0]["at"], 1);
+
+        // The accepted baseline is dated the same way.
+        let path = format!("/v1/sessions/{LEADER}/prompt-audit/accept");
+        crate::testing::ready(call(&g, "POST", &path, Some(json!({})), None)).expect("accept");
+        let (.., audit) = crate::testing::ready(call(
+            &g,
+            "GET",
+            &format!("/v1/sessions/{LEADER}/prompt-audit"),
+            None,
+            None,
+        ))
+        .expect("the audit reads");
+        assert_eq!(audit["variants"][0]["baseline_at"], 1);
+    }
+
+    #[test]
+    fn a_ledger_written_in_milliseconds_reads_in_seconds() {
+        let world = World::with_rules("rules");
+        *world.baseline.borrow_mut() = Some(
+            json!({
+                "alpha/leader/interactive": {
+                    "at": 1_797_101_858_695i64,
+                    "digest": digest("rules"),
+                    "tokens": 9,
+                    "note": "old",
+                    "parts": {"vis | Common rules": {"digest": digest("rules"), "tokens": 7, "owner": "vis"}},
+                },
+            })
+            .to_string(),
+        );
+        *world.decisions.borrow_mut() = Some(
+            "{\"id\":\"a\",\"at\":1797101858695,\"by\":\"human\",\"key\":\"vis | Common rules\",\
+             \"variant\":\"alpha/leader/interactive\",\"digest\":\"0000000000000000\",\
+             \"verdict\":\"keep\",\"note\":\"\"}\n"
+                .to_owned(),
+        );
+        let g = gateway(&world);
+        let (status, audit) = crate::testing::ready(call(
+            &g,
+            "GET",
+            &format!("/v1/sessions/{LEADER}/prompt-audit"),
+            None,
+            None,
+        ))
+        .expect("the audit reads");
+        assert_eq!(status, 200);
+        assert_eq!(audit["decisions"][0]["at"], 1_797_101_858i64);
+        assert_eq!(audit["variants"][0]["baseline_at"], 1_797_101_858i64);
     }
 
     #[test]
