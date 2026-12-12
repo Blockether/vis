@@ -907,7 +907,7 @@ describe('ProjectGroup groups', () => {
     expect(screen.queryByText('Delete its sessions too')).toBeNull();
   });
 
-  // ONE GROUP, AND THIS ROW IS FILED UNDER IT: `Move to...` opened a sheet whose only
+  // ONE GROUP, AND THIS ROW IS FILED UNDER IT: `Move...` opened a sheet whose only
   // choice was the band the row already sits in. Reported from the app with a screenshot
   // of the row's menu — the strip now names the one filing left and runs it in that press.
   it("names the row's verb Ungroup when its group is the project's only one", async () => {
@@ -915,7 +915,7 @@ describe('ProjectGroup groups', () => {
     const wallet = await band('Wallet work');
     const filed = ROWS[0];
     const row = strip(wallet, filed.id);
-    expect(within(row).queryByText('Move to...')).toBeNull();
+    expect(within(row).queryByText('Move...')).toBeNull();
     await user.click(within(row).getByText('Ungroup'));
     await waitFor(() => expect(client.assignSessionGroup).toHaveBeenCalledWith(filed.id, null));
     // Nothing to choose means nothing to ask: no sheet opens over the list.
@@ -932,7 +932,7 @@ describe('ProjectGroup groups', () => {
     const { user } = mount(machine({ assignSessionGroup }));
     const wallet = await band('Wallet work');
     const list = wallet.closest('[data-project-root]') as HTMLElement;
-    await user.click(within(strip(list, LOOSE.id)).getByText('Move to...'));
+    await user.click(within(strip(list, LOOSE.id)).getByText('Move...'));
     const choices = sheet(`Move ${LOOSE.title} to group`);
     await user.click(within(choices).getByRole('button', { name: 'Wallet work' }));
     expect(await within(choices).findByRole('status')).toHaveTextContent('Try again.');
@@ -945,7 +945,7 @@ describe('ProjectGroup groups', () => {
   });
 
   // More than one destination remains a choice in the anchored popup.
-  it('keeps Move to... on a filed row while another group could take it', async () => {
+  it('keeps Move... on a filed row while another group could take it', async () => {
     const { user } = mount(
       machine({
         listSessionGroups: vi.fn(async () =>
@@ -959,14 +959,14 @@ describe('ProjectGroup groups', () => {
     const wallet = await band('Wallet work');
     const row = strip(wallet, ROWS[0].id);
     expect(within(row).queryByText('Ungroup')).toBeNull();
-    await user.click(within(row).getByText('Move to...'));
+    await user.click(within(row).getByText('Move...'));
     const choices = sheet(`Move ${ROWS[0].title} to group`);
     expect(within(choices).getByRole('button', { name: 'Notes' })).toBeInTheDocument();
     expect(within(choices).getByRole('button', { name: 'Take out of its group' })).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: `Groups in ${ROOT}` })).toBeNull();
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog', { name: `Move ${ROWS[0].title} to group` })).toBeNull();
-    await user.click(within(row).getByText('Move to...'));
+    await user.click(within(row).getByText('Move...'));
     await user.click(screen.getByRole('button', { name: 'Collapse Wallet work' }));
     expect(screen.queryByRole('dialog', { name: `Move ${ROWS[0].title} to group` })).toBeNull();
   });
@@ -987,7 +987,7 @@ describe('ProjectGroup groups', () => {
     );
     const wallet = await band('Wallet work');
     const moving = ROWS[0];
-    await user.click(within(strip(wallet, moving.id)).getByText('Move to...'));
+    await user.click(within(strip(wallet, moving.id)).getByText('Move...'));
     const notes = within(sheet(`Move ${moving.title} to group`)).getByRole('button', { name: 'Notes' });
     expect(notes).toHaveFocus();
     pressInWebKit(notes);
@@ -999,7 +999,7 @@ describe('ProjectGroup groups', () => {
     expect(filed.querySelectorAll(`[data-session-id="${moving.id}"]`)).toHaveLength(1);
     expect(screen.queryByRole('dialog', { name: `Move ${moving.title} to group` })).toBeNull();
     // The paper around the popup still puts it away under the same press.
-    await user.click(within(strip(filed, moving.id)).getByText('Move to...'));
+    await user.click(within(strip(filed, moving.id)).getByText('Move...'));
     pressInWebKit(sheet(`Move ${moving.title} to group`).parentElement!);
     expect(screen.queryByRole('dialog', { name: `Move ${moving.title} to group` })).toBeNull();
     expect(client.assignSessionGroup).toHaveBeenCalledTimes(1);
@@ -1026,7 +1026,7 @@ describe('ProjectGroup groups', () => {
     const { user, open } = mount(client, undefined, '', rows);
     const wallet = await band('Wallet work');
     const list = wallet.closest('[data-project-root]') as HTMLElement;
-    await user.click(within(strip(list, source.id)).getByText('Move to...'));
+    await user.click(within(strip(list, source.id)).getByText('Move...'));
     await user.click(
       within(sheet(`Move ${source.title} to group`)).getByRole('button', { name: 'Wallet work' }),
     );

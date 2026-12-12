@@ -597,7 +597,7 @@ export const SessionRow = memo(function SessionRow({
       ? [
           {
             key: 'group',
-            label: 'Move to...',
+            label: 'Move...',
             name: 'Move',
             icon: <FolderPlusIcon className="size-4" />,
             onSelect: (anchor) => commands.moveToGroup?.(session, conn, anchor),

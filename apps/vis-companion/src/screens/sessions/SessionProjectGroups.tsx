@@ -1410,7 +1410,7 @@ export const ProjectGroup = memo(function ProjectGroup({
     paints, getClient, conn,
   ]);
   // Every row this project is painting: the shelves, and the page under them. A verb
-  // aimed at a row - a drop, a `Move to...` - has to find it wherever it stands.
+  // aimed at a row - a drop, a `Move...` - has to find it wherever it stands.
   const painted = useMemo(() => [...shelved, ...rows], [shelved, rows]);
   useEffect(() => {
     // The project shrank under the pager (a deletion, a smaller step): the page that
@@ -2179,7 +2179,7 @@ export const ProjectGroup = memo(function ProjectGroup({
   };
   // One session's row, wherever it stands: inside a group's area, or under the
   // project itself with everything nobody filed. A drop onto either area runs the
-  // same filing verb as the row's `Move to...` action.
+  // same filing verb as the row's `Move...` action.
   const [dropFailure, setDropFailure] = useState<string | null>(null);
   const dropping = useRef(false);
   const archiveBulk = async (ids: string[]) => {
