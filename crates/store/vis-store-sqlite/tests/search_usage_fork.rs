@@ -21,7 +21,7 @@ fn turn(db: &SqliteStore, sid: &str, request: &str) -> String {
 }
 
 #[test]
-fn fts_keeps_request_reply_thinking_and_title_bands() {
+fn fts_keeps_request_reply_and_title_bands() {
     let db = SqliteStore::memory().unwrap();
     let sid = session(&db, "Punctuation ???");
     let tid = turn(&db, &sid, "the user remembers dialogs");
@@ -59,9 +59,12 @@ fn fts_keeps_request_reply_thinking_and_title_bands() {
     assert_eq!(matches[0].hits[0].turn_id, tid);
     assert_eq!(matches[0].hits[0].turn_position, 0);
     assert_eq!(matches[0].hits[1].part.as_deref(), Some(iter.as_str()));
-    let matches = db.session_search(None, "reasoning", None).unwrap();
-    assert_eq!(matches[0].rank, 3);
-    assert!(matches[0].is_in_thinking);
+    // Session search reads requests and prose, as find in a session does: thinking stays out.
+    assert!(
+        db.session_search(None, "reasoning", None)
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(
         db.search(
             &SearchQuery::Text("dialogs".into()),

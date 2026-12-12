@@ -288,8 +288,10 @@ impl SqliteStore {
                 WHERE instr(lower(s.title),?1)>0 AND (?2 IS NULL OR cs.id IN (SELECT value FROM json_each(?2))) AND {VISIBLE} ORDER BY cs.created_at DESC LIMIT 200"),params![q.to_lowercase(),ids,channel],|r|r.get::<_,String>(0))?;
             let mut groups=title.into_iter().map(|id|(id,(true,Vec::new()))).collect::<BTreeMap<_,_>>();
             if let Some(expr)=prefix_match(&q) {
-                for reply in [false,true] {
-                    for (id,hit) in hits(db,reply,&expr,ids.as_deref(),channel)? {groups.entry(id).or_default().1.push(hit);}
+                // Session search reads what find in a session reads: requests and prose, not thinking.
+                let prose=format!("llm_assistant_prose : ({expr})");
+                for (reply,expr) in [(false,&expr),(true,&prose)] {
+                    for (id,hit) in hits(db,reply,expr,ids.as_deref(),channel)? {groups.entry(id).or_default().1.push(hit);}
                 }
             }
             let keys=serde_json::to_string(&groups.keys().collect::<Vec<_>>())?;
