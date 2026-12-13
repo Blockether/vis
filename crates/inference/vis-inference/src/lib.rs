@@ -230,18 +230,18 @@ fn model(worker: &speech::Worker, request: &SpeechModel, prepare: bool) -> Value
         if !request.license_accepted
             && let Some(row) = taking_terms.first()
         {
-            let mut state = json!({"status":"failed",
+            return json!({"status":"failed", "licenses":terms(&taking_terms),
                 "error":format!("Accept {} before downloading {}.", assets::field(row, "license"), assets::field(row, "id"))});
-            state["licenses"] = terms(&taking_terms);
-            return state;
         }
         for row in &needed {
             assets.start(row);
         }
     }
     let mut state = assets.state(&needed, false);
-    if !taking_terms.is_empty() {
-        state["licenses"] = terms(&taking_terms);
+    if !taking_terms.is_empty()
+        && let Some(obj) = state.as_object_mut()
+    {
+        obj.insert("licenses".to_owned(), terms(&taking_terms));
     }
     state
 }
@@ -264,8 +264,10 @@ fn terms(rows: &[&Value]) -> Value {
                 let mut term = json!({"asset": assets::field(row, "id"),
                     "license": assets::field(row, "license")});
                 for (key, field) in [("notice", "notice"), ("source_url", "source-url")] {
-                    if let Some(value) = row[field].as_str() {
-                        term[key] = json!(value);
+                    if let Some(value) = row.get(field).and_then(Value::as_str)
+                        && let Some(obj) = term.as_object_mut()
+                    {
+                        obj.insert(key.to_owned(), json!(value));
                     }
                 }
                 term

@@ -138,6 +138,14 @@ fn model_path(area: &str, engine: &str, voice: Option<&str>, license_accepted: b
     path
 }
 
+fn license_hint(accepted: bool, row: &Value) -> &'static str {
+    if accepted || row.get("licenses").is_none() {
+        ""
+    } else {
+        " Pass --accept-license to accept them."
+    }
+}
+
 fn models(endpoint: &Endpoint, args: &Arguments, prepare: bool) -> io::Result<Output> {
     let options = [
         ("gigaam", "voice", "gigaam-local"),
@@ -156,12 +164,7 @@ fn models(endpoint: &Endpoint, args: &Arguments, prepare: bool) -> io::Result<Ou
         if prepare {
             let row = endpoint.request(Method::POST, &path, None)?;
             if let Some(error) = row["error"].as_str() {
-                // The gateway refuses an opt-in download until someone accepts its terms.
-                let hint = if accepted || row.get("licenses").is_none() {
-                    ""
-                } else {
-                    " Pass --accept-license to accept them."
-                };
+                let hint = license_hint(accepted, &row);
                 return Err(io::Error::other(format!("{error}{hint}")));
             }
             let end = poll(
