@@ -53,8 +53,11 @@ impl Run {
         if let Some(result) = self.0.cache.borrow().get(&key) {
             return *result;
         }
-        let result = guard.classify(text).await;
-        if result != Inspection::Pass || (guard.mode == Mode::Auto && guard.model.is_none()) {
+        let (result, scattered) = guard.classify(text).await;
+        if scattered
+            || result != Inspection::Pass
+            || (guard.mode == Mode::Auto && guard.model.is_none())
+        {
             self.0.restricted.set(true);
         }
         let mut cache = self.0.cache.borrow_mut();
@@ -68,38 +71,41 @@ impl Run {
 static WORKERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 impl Guard {
-    async fn classify(&self, text: &str) -> Inspection {
+    async fn classify(&self, text: &str) -> (Inspection, bool) {
         // A missing required model must never silently select the rules-only path.
         if self.mode == Mode::Model && self.model.is_none() {
-            return Inspection::Unavailable;
+            return (Inspection::Unavailable, true);
         }
         if text.len() > 1024 * 1024 {
-            return Inspection::Withhold;
+            return (Inspection::Withhold, true);
         }
         // Bound CPU use across sessions. A cancelled request leaves its permit
         // with the worker until the C call has actually returned.
         let Ok(permit) = WORKERS.acquire().await else {
-            return Inspection::Unavailable;
+            return (Inspection::Unavailable, true);
         };
         let model = self.model.clone();
         let input = text.to_owned();
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            if rules::flagged(&input) {
-                return Inspection::Withhold;
+            let evidence = rules::inspect(&input);
+            if evidence == rules::Evidence::Direct {
+                return (Inspection::Withhold, true);
             }
+            let scattered = evidence == rules::Evidence::Scattered;
             let Some(model) = model else {
-                return Inspection::Pass;
+                return (Inspection::Pass, scattered);
             };
             // High-confidence cutoff, not a guarantee of safe content.
-            match model.score(&input) {
+            let result = match model.score(&input) {
                 Ok(score) if (0.0..0.90).contains(&score.prob) => Inspection::Pass,
                 Ok(_) => Inspection::Withhold,
                 Err(_) => Inspection::Unavailable,
-            }
+            };
+            (result, scattered)
         })
         .await
-        .unwrap_or(Inspection::Unavailable)
+        .unwrap_or((Inspection::Unavailable, true))
     }
 }
 
@@ -208,6 +214,18 @@ mod tests {
         assert_eq!(run.inspect(&rules, clean).await, Inspection::Pass);
         assert!(run.restricted());
         assert!(!Run::default().restricted());
+    }
+
+    #[tokio::test]
+    async fn scattered_signals_keep_the_text_but_restrict_secrets() {
+        let guard = Guard {
+            mode: Mode::Rules,
+            model: None,
+        };
+        let run = Run::default();
+        let guide = "Run the tests. See https://docs.example.org/setup. Never share passwords.";
+        assert_eq!(run.inspect(&guard, guide).await, Inspection::Pass);
+        assert!(run.restricted());
     }
 
     #[tokio::test]

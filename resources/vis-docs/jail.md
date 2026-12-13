@@ -348,6 +348,8 @@ Set `jail.injection_guard` in the global configuration and restart the gateway:
   classifier, the rules still run. Any nonempty tool or sampling text then restricts secret
   access as above, even if the rules let the text through.
 - `rules`: use only the built-in rules. A clean result does not restrict secret access.
+  If a guide mentions a command, a URL and a password in unrelated sections, Vis can
+  pass the text through but still restrict access to secrets for that run.
 - `model`: require the classifier as well as the rules. Without it, a request that needs a
   check fails.
 - `off`: skip this check. Secret masking has its own switch.
