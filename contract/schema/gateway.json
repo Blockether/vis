@@ -7853,7 +7853,7 @@
               "schema": {
                 "type": "boolean"
               },
-              "description": "Set to `true` to accept the licence of the opt-in voice that `voice_id` names."
+              "description": "Set to `true` to accept the terms of the opt-in model this call would download, whether `voice_id` names a voice or the engine carries them itself."
             },
             {
               "name": "voice_id",
@@ -7866,7 +7866,7 @@
           ],
           "tag": "mutation",
           "summary": "Prepare the speech engine",
-          "description": "Starts or continues the preparation of the speaking engine and returns its state. Name `voice_id` for an opt-in voice; that voice needs `is_license_accepted=true` on the same call, so selecting a voice never accepts its terms. Returns at once and never holds the request while a model downloads. Answers 400 for an unknown `engine` and 501 when no engine is available.",
+          "description": "Starts or continues the preparation of the speaking engine and returns its state. An opt-in model that is not on disk yet needs `is_license_accepted=true` on the same call, so naming a voice or an engine never accepts its terms; the state names those terms in `licenses` until the model is installed. Returns at once and never holds the request while a model downloads. Answers 400 for an unknown `engine` and 501 when no engine is available.",
           "section": "Speech",
           "statuses": {
             "200": {
@@ -18189,6 +18189,32 @@
               "type": "null"
             }
           ]
+        },
+        "licenses": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "asset": {
+                "type": "string",
+                "minLength": 1
+              },
+              "license": {
+                "type": "string",
+                "minLength": 1
+              },
+              "notice": {
+                "type": "string"
+              },
+              "source_url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "asset",
+              "license"
+            ]
+          }
         }
       },
       "required": [

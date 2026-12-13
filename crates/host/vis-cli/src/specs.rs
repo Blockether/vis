@@ -408,7 +408,15 @@ pub(super) const SPECS: &[Spec] = &[
             },
             Arg {
                 name: "zonos",
-                doc: "Prepare ZONOS3-Mini voice cloning (1.2 GB).",
+                doc: "Prepare ZONOS3-Mini voice cloning (945 MB, default Q8).",
+                kind: Kind::Bool,
+                flag: true,
+                required: false,
+                variadic: false,
+            },
+            Arg {
+                name: "accept-license",
+                doc: "Accept the terms of a model that needs them, such as Supertonic OpenRAIL-M.",
                 kind: Kind::Bool,
                 flag: true,
                 required: false,

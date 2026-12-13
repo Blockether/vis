@@ -212,7 +212,9 @@ fn model_query(dir: Direction, engine: &SpeechEngine, req: Option<&Request>) -> 
     let voice = req
         .filter(|_| dir == Direction::Synthesize)
         .and_then(|req| req.query_str("voice_id"));
-    let license_accepted = voice.is_some()
+    // An engine whose own assets are opt-in needs the same acceptance as a named voice,
+    // so a client can accept terms before a download that starts without a voice.
+    let license_accepted = dir == Direction::Synthesize
         && req
             .and_then(|req| req.query_str("is_license_accepted"))
             .as_deref()

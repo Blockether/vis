@@ -90,7 +90,10 @@ fn tts_int8_and_f32_agree_on_length() {
             peak(&a),
             peak(&b)
         );
-        assert!((ratio - 1.0).abs() < 0.02, "{language}: length ratio {ratio}");
+        assert!(
+            (ratio - 1.0).abs() < 0.02,
+            "{language}: length ratio {ratio}"
+        );
         assert!(peak(&a) > 0.05 && peak(&b) > 0.05, "{language}: silence");
         assert_eq!(q8.speak(text, language, "M1").unwrap(), a, "{language}");
     }

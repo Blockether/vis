@@ -966,6 +966,20 @@ export interface VoiceModelState {
   error?: string;
   /** Which engine answered — a machine can have more than one registered. */
   engine?: string;
+  /**
+   * THE TERMS A DOWNLOAD WOULD TAKE ON, present only while a model that needs them is not on
+   * disk yet. A client shows them and names `is_license_accepted=true` in the call that
+   * starts the download; without it the gateway refuses to download.
+   */
+  licenses?: VoiceModelLicense[];
+}
+
+/** One model's terms: its licence, the notice that goes with it, and where it comes from. */
+export interface VoiceModelLicense {
+  asset: string;
+  license: string;
+  notice?: string;
+  source_url?: string;
 }
 
 /**

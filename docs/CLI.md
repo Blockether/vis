@@ -125,7 +125,7 @@ Stage and install sidecars as in [Inference](subsystems/inference.md#release-fil
 
 | Task | Example |
 | --- | --- |
-| Gateway speech models | `vis speech models download --gigaam` or `vis speech models download --supertonic` |
+| Gateway speech models | `vis speech models download --gigaam` or `vis speech models download --supertonic --accept-license` after reviewing the [license](https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE) |
 | Gateway batch speech | `vis speech say "Hello" --out hello.wav` or `vis speech transcribe hello.wav` |
 | Cloned voices (ZONOS3-Mini) | `vis speech import clip.wav --name Example` or `vis speech forget example` |
 | Local Laya INT8 | `vis decisions models download --model laya-typed-decisions --precision int8`, then `vis decisions models status` |

@@ -777,9 +777,17 @@ function EngineProblem({
   engineName: string;
   reading: EngineReading | null;
   isBusy: boolean;
-  onPrepare: () => void;
+  onPrepare: (isLicenseAccepted: boolean) => void;
 }) {
+  // A model under terms nobody accepted yet asks first. The gateway lists those terms on
+  // the state it answers, so the row can show them before the first byte downloads.
+  const [isConfirming, setConfirming] = useState(false);
   const state = reading?.state ?? null;
+  const licenses = state?.licenses ?? [];
+  const licenseNames = licenses
+    .map((license) => license.license)
+    .filter(Boolean)
+    .join(', ');
   const canPrepare =
     reading !== null &&
     !reading.absence &&
@@ -799,15 +807,52 @@ function EngineProblem({
       )}
       {state?.status === 'failed' && state.error && <Alert variant="destructive">{state.error}</Alert>}
       {reading?.error && <Alert variant="destructive">{reading.error}</Alert>}
-      {canPrepare && (
-        <Button
-          variant="default"
-          disabled={isBusy}
-          aria-label={`${isDownload ? 'Download' : 'Retry'} ${engineName} model`}
-          onClick={onPrepare}
-        >
-          {isBusy ? 'Asking…' : isDownload ? 'Download model' : 'Try again'}
-        </Button>
+      {canPrepare &&
+        licenses.map((license) => (
+          <div key={license.asset} className="space-y-1">
+            {license.notice && (
+              <Text as="p" variant="description">
+                {license.notice}
+              </Text>
+            )}
+            {license.license && (
+              <Text as="p" variant="section">
+                {license.license}
+              </Text>
+            )}
+            {license.source_url && (
+              <a
+                className="block truncate text-accent-ink underline"
+                href={license.source_url}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <Text variant="description" ink="inherit">
+                  Read the source and licence
+                </Text>
+              </a>
+            )}
+          </div>
+        ))}
+      {canPrepare && licenses.length > 0 && isConfirming ? (
+        <ItemConfirm
+          question={`Accept ${licenseNames || 'these terms'} and download the ${engineName} model?`}
+          confirmLabel="Accept and download"
+          isBusy={isBusy}
+          onKeep={() => setConfirming(false)}
+          onConfirm={() => onPrepare(true)}
+        />
+      ) : (
+        canPrepare && (
+          <Button
+            variant="default"
+            disabled={isBusy}
+            aria-label={`${isDownload ? 'Download' : 'Retry'} ${engineName} model`}
+            onClick={() => (licenses.length > 0 ? setConfirming(true) : onPrepare(false))}
+          >
+            {isBusy ? 'Asking…' : isDownload ? 'Download model' : 'Try again'}
+          </Button>
+        )
       )}
     </div>
   );
@@ -1044,13 +1089,13 @@ export function SpeechEnginesPanel({
     });
   }
 
-  async function prepare(direction: 'asr' | 'tts', engine: string) {
+  async function prepare(direction: 'asr' | 'tts', engine: string, isLicenseAccepted = false) {
     const busyKey = `${direction}:${engine}`;
     setBusy(busyKey);
     try {
       let state: VoiceModelState;
       if (direction === 'asr') state = await client.voiceModel({ start: true, engine });
-      else state = await client.speechModel({ start: true, engine });
+      else state = await client.speechModel({ start: true, engine, isLicenseAccepted });
       const reading: EngineReading = { state, absence: null, error: null };
       if (direction === 'asr') {
         setListening((current) => ({ ...current, [engine]: reading }));
@@ -1292,7 +1337,9 @@ export function SpeechEnginesPanel({
                           engineName={gatewayEngineName(engine)}
                           reading={reading}
                           isBusy={busy === `tts:${engine.id}`}
-                          onPrepare={() => void prepare('tts', engine.id)}
+                          onPrepare={(isLicenseAccepted) =>
+                            void prepare('tts', engine.id, isLicenseAccepted)
+                          }
                         />
                         {/* Voices belong to a downloaded model. Until it is ready, the
                             engine row offers only its download. */}

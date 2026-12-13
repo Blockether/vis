@@ -302,6 +302,52 @@ describe('the speech-engines band', () => {
       expect.objectContaining({ engine: 'zonos3-local' }),
     );
   });
+  // Supertonic is OpenRAIL-M: the engine's own download needs the terms accepted up
+  // front, not a failure after it already started.
+  it("asks for an opt-in engine's terms before it downloads the model", async () => {
+    const { client } = machine(ready('gigaam-local'), {
+      status: 'absent',
+      engine: 'supertonic-local',
+      licenses: [
+        {
+          asset: 'supertonic-3',
+          license: 'OpenRAIL-M',
+          notice: 'Preset voices only. No impersonation without consent.',
+          source_url: 'https://example.com/supertonic',
+        },
+      ],
+    });
+    renderOpenBands(<Harness client={client} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /TTS/ }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Settings for Supertonic (gateway)' }),
+    );
+    const engine = choice(/Supertonic \(gateway\)/)!.closest(
+      '[data-speech-engine="supertonic-local"]',
+    ) as HTMLElement;
+    fireEvent.click(
+      await within(engine).findByRole('button', { name: 'Download Supertonic model' }),
+    );
+
+    expect(
+      within(engine).getByText('Preset voices only. No impersonation without consent.'),
+    ).toBeVisible();
+    expect(within(engine).getByText('OpenRAIL-M')).toBeVisible();
+    expect(client.speechModel).not.toHaveBeenCalledWith(
+      expect.objectContaining({ start: true }),
+    );
+
+    fireEvent.click(within(engine).getByRole('button', { name: 'Accept and download' }));
+    await waitFor(() =>
+      expect(client.speechModel).toHaveBeenCalledWith({
+        start: true,
+        engine: 'supertonic-local',
+        isLicenseAccepted: true,
+      }),
+    );
+  });
+
   it('reads and downloads an unselected engine from its own row', async () => {
     const { client, asked } = machine();
     vi.mocked(client.voiceModel).mockImplementation(

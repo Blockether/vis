@@ -759,9 +759,11 @@ impl Inference for Models {
     }
     fn prepare(&self, model: SpeechModel) -> ApiFuture<'_, Value> {
         Box::pin(async move {
-            assert_eq!(model.voice.as_deref(), Some("pocket"));
-            assert!(model.license_accepted);
-            self.record("prepare");
+            self.record(&format!(
+                "prepare:{:?}:{}",
+                model.voice.as_deref(),
+                model.license_accepted
+            ));
             Ok(json!({"status":"downloading","phase":"transfer","progress":0.0}))
         })
     }
@@ -918,6 +920,32 @@ fn installed_batch_uses_readiness_prepare_job_and_voice_ports() {
         "voice_model",
     );
     assert_eq!(state["status"], "downloading");
+    // An engine whose own assets are opt-in accepts its terms without naming a voice.
+    check(
+        &g,
+        request("POST", "/v1/speech/model?is_license_accepted=true"),
+        200,
+        "voice_model",
+    );
+    // Naming a voice or an engine accepts nothing on its own.
+    check(
+        &g,
+        request("POST", "/v1/speech/model?voice_id=pocket"),
+        200,
+        "voice_model",
+    );
+    let prepares = {
+        let seen = models.seen.borrow();
+        seen[seen.len() - 3..].to_vec()
+    };
+    assert_eq!(
+        prepares,
+        [
+            "prepare:Some(\"pocket\"):true",
+            "prepare:None:true",
+            "prepare:Some(\"pocket\"):false"
+        ]
+    );
     let expect_audio = request("POST", "/v1/voice").with_body_reader(Box::pin(async {
         panic!("not ready");
     }));

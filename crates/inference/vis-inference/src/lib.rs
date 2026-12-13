@@ -223,19 +223,55 @@ fn model(worker: &speech::Worker, request: &SpeechModel, prepare: bool) -> Value
         Ok(needed) => needed,
         Err(err) => return json!({"status":"failed", "error":err}),
     };
+    // An opt-in asset that is not on disk yet takes on new terms when it downloads, so a
+    // client must read those terms and accept them in the call that starts the download.
+    let taking_terms = pending_terms(&needed, |row| assets.installed(row));
     if prepare {
         if !request.license_accepted
-            && let Some(row) = needed
-                .iter()
-                .find(|row| row["is-opt-in"] == true && !assets.installed(row))
+            && let Some(row) = taking_terms.first()
         {
-            return json!({"status":"failed", "error":format!("Accept {} before downloading {}.", assets::field(row, "license"), assets::field(row, "id"))});
+            let mut state = json!({"status":"failed",
+                "error":format!("Accept {} before downloading {}.", assets::field(row, "license"), assets::field(row, "id"))});
+            state["licenses"] = terms(&taking_terms);
+            return state;
         }
         for row in &needed {
             assets.start(row);
         }
     }
-    assets.state(&needed, false)
+    let mut state = assets.state(&needed, false);
+    if !taking_terms.is_empty() {
+        state["licenses"] = terms(&taking_terms);
+    }
+    state
+}
+
+/// The opt-in assets that preparing now would download, whose terms this machine has not
+/// taken on yet.
+fn pending_terms<'a>(needed: &[&'a Value], installed: impl Fn(&Value) -> bool) -> Vec<&'a Value> {
+    needed
+        .iter()
+        .copied()
+        .filter(|row| row["is-opt-in"] == true && !installed(row))
+        .collect()
+}
+
+/// The terms of those downloads: what a client shows before the first byte arrives.
+fn terms(rows: &[&Value]) -> Value {
+    Value::Array(
+        rows.iter()
+            .map(|row| {
+                let mut term = json!({"asset": assets::field(row, "id"),
+                    "license": assets::field(row, "license")});
+                for (key, field) in [("notice", "notice"), ("source_url", "source-url")] {
+                    if let Some(value) = row[field].as_str() {
+                        term[key] = json!(value);
+                    }
+                }
+                term
+            })
+            .collect(),
+    )
 }
 
 impl Inference for NativeInference {
@@ -399,6 +435,27 @@ impl Inference for NativeInference {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A download of an opt-in model that is not on disk yet takes on new terms; every
+    /// other asset downloads on its own.
+    #[test]
+    fn only_an_uninstalled_opt_in_asset_asks_for_terms_first() {
+        let terms_row = json!({"id":"supertonic-3","license":"OpenRAIL-M",
+            "notice":"Preset voices only.","source-url":"https://example.com/supertonic",
+            "is-opt-in": true});
+        let installed = json!({"id":"supertonic-2","license":"OpenRAIL-M","is-opt-in": true});
+        let plain = json!({"id":"gigaam","license":"MIT"});
+        let needed = [&terms_row, &installed, &plain];
+        let asked = pending_terms(&needed, |row| row["id"] == "supertonic-2");
+        assert_eq!(asked.len(), 1);
+        assert_eq!(assets::field(asked[0], "id"), "supertonic-3");
+        assert_eq!(
+            terms(&asked),
+            json!([{"asset":"supertonic-3","license":"OpenRAIL-M",
+                "notice":"Preset voices only.","source_url":"https://example.com/supertonic"}])
+        );
+        assert_eq!(terms(&[]), json!([]));
+    }
 
     #[test]
     fn offline_batch_media() {

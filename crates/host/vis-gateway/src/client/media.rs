@@ -125,10 +125,15 @@ fn decisions_status(endpoint: &Endpoint) -> io::Result<Output> {
     Ok(Output::stdout(out))
 }
 
-fn model_path(area: &str, engine: &str, voice: Option<&str>) -> String {
+/// The model path of one engine. `license_accepted` is only ever what the person asked
+/// for with `--accept-license`: naming a model never accepts its terms.
+fn model_path(area: &str, engine: &str, voice: Option<&str>, license_accepted: bool) -> String {
     let mut path = format!("/v1/{area}/model?engine={engine}");
     if let Some(voice) = voice {
         path.push_str(&format!("&voice_id={}", encode(voice)));
+    }
+    if license_accepted {
+        path.push_str("&is_license_accepted=true");
     }
     path
 }
@@ -146,11 +151,18 @@ fn models(endpoint: &Endpoint, args: &Arguments, prepare: bool) -> io::Result<Ou
         if !(prepare && args.flag(flag) || ((!explicit || args.flag("all")) && index < 2)) {
             continue;
         }
-        let path = model_path(area, engine, None);
+        let accepted = prepare && args.flag("accept-license");
+        let path = model_path(area, engine, None, accepted);
         if prepare {
             let row = endpoint.request(Method::POST, &path, None)?;
             if let Some(error) = row["error"].as_str() {
-                return Err(io::Error::other(error));
+                // The gateway refuses an opt-in download until someone accepts its terms.
+                let hint = if accepted || row.get("licenses").is_none() {
+                    ""
+                } else {
+                    " Pass --accept-license to accept them."
+                };
+                return Err(io::Error::other(format!("{error}{hint}")));
             }
             let end = poll(
                 || endpoint.request(Method::GET, &path, None),
@@ -344,9 +356,22 @@ mod tests {
             model_path(
                 "speech",
                 "supertonic-local",
-                Some("ryan&is_license_accepted=true")
+                Some("ryan&is_license_accepted=true"),
+                false
             ),
             "/v1/speech/model?engine=supertonic-local&voice_id=ryan%26is_license_accepted%3Dtrue"
+        );
+    }
+
+    #[test]
+    fn only_the_accept_flag_accepts_the_terms() {
+        assert_eq!(
+            model_path("speech", "supertonic-local", None, false),
+            "/v1/speech/model?engine=supertonic-local"
+        );
+        assert_eq!(
+            model_path("speech", "supertonic-local", None, true),
+            "/v1/speech/model?engine=supertonic-local&is_license_accepted=true"
         );
     }
 }

@@ -44,11 +44,11 @@ Muting or unmuting can interrupt speech while the app rebuilds its audio path. T
 
 ### Prepare local models
 
-Read the [model and voice terms](#model-and-voice-terms) before downloading. Allow about 2.84 GB on the configured gateway, plus runtime files and project files.
+Read the [model and voice terms](#model-and-voice-terms) before downloading. Allow about 1 GB on the configured gateway, plus runtime files and project files.
 
 ```bash
 vis-agent speech models licenses
-vis-agent speech models download --gigaam --supertonic
+vis-agent speech models download --gigaam --supertonic --accept-license
 vis-agent speech models status
 ```
 
@@ -62,12 +62,9 @@ Keep attribution when redistributing modified weights or clips. Each component h
 |---|---|
 | GigaAM ASR weights | MIT. [Pinned model card](https://huggingface.co/ai-sage/GigaAM-Multilingual-v2/blob/c21483b5e185ff32f6fb2e2c801f92f4e7fbfee8/README.md) |
 | Supertonic weights | OpenRAIL-M. Vis converts them for its C engine and marks the changed files. [Supertone Supertonic 3](https://huggingface.co/Supertone/supertonic-3) |
-| Reference clips | Alba and VCTK are CC BY 4.0. Marius and Javert are CC0. The pack excludes noncommercial EARS and Expresso voices. [Pinned voice catalogue](https://huggingface.co/kyutai/tts-voices/blob/323332d33f997de8394f24a193e1a76df720e01a/README.md) |
 | Code | The Vis C engine is MIT, based on tstt by SPE Labs (MIT). ONNX Runtime is MIT. Weight and voice terms still apply. |
 
-The VibeVoice guide gives a research-use warning separate from the model card's MIT license. It calls for more testing before commercial or real-world use. The pilot has yet to qualify the models for production. [VibeVoice guide](https://github.com/microsoft/VibeVoice#-risks-and-limitations)
-
-Supertonic's OpenRAIL-M licence bars unlawful or deceptive use, including imitating a real person without consent. Check rights for recordings you import.
+Only pass `--accept-license` if you agree to [OpenRAIL-M and Attachment A](https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE). Disclose synthetic audio. Do not impersonate people without consent or give medical advice. Check rights for recordings you import.
 
 ### Read and hear the answer
 
