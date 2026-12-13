@@ -125,8 +125,8 @@ void tstt_session_bytes(const tstt_model *m, size_t *arena, size_t *pos_cache, i
 int tstt_read_wav(const char *path, float **samples, int *n_samples);
 
 /* ---------------------------------------------------------------- BERT text classifier
- * A 'VBRT' model (tools/convert_bert.py): a BERT-family encoder (WordPiece tokenizer, post-LN layers, int8 weights)
- * with a classification head on the [CLS] token. Text is scored in windows of `win` tokens including [CLS]/[SEP],
+ * A 'VBRT' model (tools/convert_bert.py or tools/convert_modern.py) includes the tokenizer, encoder and
+ * classification head. Text is scored in windows of `win` tokens including the two special tokens,
  * `stride` tokens apart, at most `maxwin` windows picked evenly over a longer input (the first and last are always
  * scored); the score of the text is the highest window score. Used to spot prompt injection in tool output and
  * documents. One loaded model can be scored from several threads at once: a call keeps all of its state to itself. */

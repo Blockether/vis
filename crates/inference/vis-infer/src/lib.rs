@@ -5,7 +5,7 @@
 //! A [`BertClassifier`] maps one `.vbrt` text classifier: [`BertClassifier::score`] returns the prompt-injection
 //! probability of a text, one model shared by any number of threads. The model file carries its own tokenizer:
 //! WordPiece for the MiniLM family, a SentencePiece unigram table with the tokenizer's precompiled charsmap for the
-//! XLM-R family (multilingual-e5, paraphrase-multilingual-MiniLM).
+//! XLM-R family, or Metaspace BPE for multilingual ModernBERT.
 //! A [`Vad`] loads one `.vvad` voice activity detector: a [`VadStream`] returns the speech probability of each
 //! 10 ms of live audio.
 
@@ -409,7 +409,7 @@ impl Drop for Stream {
     }
 }
 
-/// One loaded text classifier: a BERT-family encoder (int8 weights, WordPiece) with a classification head.
+/// One loaded text classifier: a BERT-family encoder with its tokenizer with a classification head.
 ///
 /// [`BertClassifier::score`] takes `&self`, so one loaded model serves any number of threads; the weights are read
 /// in place and every call keeps its own scratch memory.
@@ -541,10 +541,10 @@ impl BertClassifier {
     #[must_use]
     pub fn tokenize(&self, text: &str) -> Vec<u32> {
         let bytes = text.as_bytes();
-        let cap = bytes.len().saturating_add(2); // one byte per token at least, plus the two specials
+        let cap = bytes.len().saturating_mul(3).saturating_add(3); // Metaspace with byte fallback
         let zero: c_int = 0;
         let mut ids = vec![zero; cap];
-        // SAFETY: text is bytes.len() bytes; ids has cap slots; one token needs at least one byte.
+        // SAFETY: text is bytes.len() bytes; ids has cap slots; the tokenizer writes at most cap ids.
         let n = unsafe {
             vis_bert_tokenize(
                 self.raw.as_ptr(),

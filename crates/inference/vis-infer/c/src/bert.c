@@ -1,12 +1,7 @@
-/* BERT-family text classifier: a WordPiece tokenizer (bert_tok.c), post-LN BERT layers with int8 weights, and a
- * classification head on the [CLS] token (pooler tanh + linear, or the token itself). Text is scored in windows of
- * `win` tokens including [CLS]/[SEP], `stride` tokens apart (at most `maxwin` windows, picked evenly over a longer
- * input, the first and last always kept); the score of the text is the highest window score.
- *
- * Two tokenizer kinds: WordPiece (bert_tok.c, the MiniLM family) and SentencePiece unigram over a precompiled
- * charsmap (spm.c, the XLM-R family: multilingual-e5, paraphrase-multilingual-MiniLM). The file's tokenizer flags
- * choose one; everything below the tokenizer is the same encoder.
- *
+/* BERT and ModernBERT text classifiers. The tokenizer and encoder come from the VBRT file.
+ * BERT uses absolute positions and post-LN blocks. ModernBERT uses rotary positions,
+ * local and global attention, pre-LN blocks and a gated feed-forward layer.
+ * The result is the highest score over up to maxwin evenly spaced token windows.
  * The file is a 'VBRT' container (tools/convert_bert.py) with the same header, directory and quantized matrix layout
  * as the speech models, so weights are used in place: one 14 MB int8 model scores any number of texts from any number
  * of threads at once (all mutable state is per call; the model itself never changes after load).
@@ -20,6 +15,7 @@
 #include <stdio.h>
 #endif
 #include "bert.h"
+#include "bpe.h"
 #include "internal.h"
 #include "spm.h"
 #include "simd.h"
@@ -54,7 +50,10 @@ struct vis_bert {
     int unk, cls, sep, pad, tokflags;
     float eps;
     const tdir_t *ew, *ep, *et;
-    bln eln;
+    bln eln, final_ln, head_ln;
+    int modern, interval, radius;
+    float *rope[2]; /* shared cos/sin tables for global and local heads */
+    bpe *bp;
     blayer l[BERT_MAXL];
     blin pool, head;
     bert_tok *tok; /* WordPiece */
@@ -111,7 +110,7 @@ static const float *f32_tensor(vis_bert *b, const char *name, uint64_t count, in
         if (!optional) fail(b, "missing tensor %s", name);
         return NULL;
     }
-    if (t->dtype != DT_F32 || t->ndim != 1 || t->shape[0] != count || t->offset % 4 || !in_file(b, t->offset, t->nbytes)) {
+    if (t->dtype != DT_F32 || t->ndim != 1 || t->shape[0] != count || t->nbytes != count * 4 || t->offset % 4 || !in_file(b, t->offset, t->nbytes)) {
         fail(b, "%s: expected %llu f32 values", name, (unsigned long long)count);
         return NULL;
     }
@@ -172,7 +171,7 @@ static blin blinear(vis_bert *b, const char *prefix, int N, int K) {
     snprintf(a, sizeof a, "%s.w", prefix);
     snprintf(c, sizeof c, "%s.b", prefix);
     l.w = bmat(b, a, N, K);
-    l.b = f32_tensor(b, c, (uint64_t)N, 0);
+    l.b = f32_tensor(b, c, (uint64_t)N, b->modern && strcmp(prefix, "head") != 0);
     return l;
 }
 
@@ -182,7 +181,7 @@ static bln blayernorm(vis_bert *b, const char *prefix, int d) {
     snprintf(a, sizeof a, "%s.g", prefix);
     snprintf(c, sizeof c, "%s.b", prefix);
     l.g = f32_tensor(b, a, (uint64_t)d, 0);
-    l.b = f32_tensor(b, c, (uint64_t)d, 0);
+    l.b = f32_tensor(b, c, (uint64_t)d, b->modern);
     return l;
 }
 
@@ -237,9 +236,11 @@ static vis_bert *init(vis_bert *b) {
     b->sep = (int)hdr[15];
     b->pad = (int)hdr[16];
     b->tokflags = (int)hdr[17];
+    b->modern = b->pooler >= 2;
     b->dh = b->H > 0 ? b->d / b->H : 0;
     if (b->L < 1 || b->L > BERT_MAXL || b->d < 16 || b->d > 4096 || b->H < 1 || b->d % b->H != 0 || b->dh % 4 != 0 ||
-        b->dff < 16 || b->V < 1 || b->P < 1 || b->ntype < 1 || b->ntype > 2 || b->pooler > 1 || b->win < 2 ||
+        b->dff < 16 || b->V < 1 || b->P < 1 || b->ntype < 1 || b->ntype > 2 || b->pooler < 0 || b->pooler > 3 || b->win < 3 || b->win > b->P ||
+        b->dff > 32768 || b->V > 1048576 || (b->modern && (b->ntype != 1 || b->tokflags != 64)) ||
         b->win > 1024 || b->stride < 1 || b->stride > b->win || b->maxwin < 1 || b->maxwin > BERT_MAX_WINDOWS ||
         b->unk < 0 || b->unk >= b->V || b->cls < 0 || b->cls >= b->V || b->sep < 0 || b->sep >= b->V) {
         fail(b, "bad hyper-parameters");
@@ -268,17 +269,39 @@ static vis_bert *init(vis_bert *b) {
     b->ep = find(b, "e.pos");
     b->et = find(b, "e.type");
     check_emb(b, b->ew, b->V, "e.word");
-    check_emb(b, b->ep, b->P, "e.pos");
+    if (!b->modern) check_emb(b, b->ep, b->P, "e.pos");
     if (b->ntype > 1) check_emb(b, b->et, b->ntype, "e.type");
     b->eln = blayernorm(b, "e.ln", b->d);
     const float *eps = f32_tensor(b, "cfg.eps", 1, 0);
     b->eps = eps ? eps[0] : 1e-12f;
+    if (b->modern) {
+        const float *cfg = f32_tensor(b, "cfg.modern", 4, 0);
+        if (!cfg || !(cfg[2] >= 1 && cfg[2] <= 256 && cfg[3] >= 1 && cfg[3] <= 8192) ||
+            truncf(cfg[2]) != cfg[2] || truncf(cfg[3]) != cfg[3]) return NULL;
+        b->interval = (int)cfg[2];
+        b->radius = (int)cfg[3];
+        for (int j = 0; j < 2; j++) {
+            if (!(cfg[j] >= 1 && cfg[j] <= 1e10f)) return NULL;
+            float *table = own(b, sizeof(float) * (size_t)b->win * b->dh);
+            if (!table) return NULL;
+            b->rope[j] = table;
+            for (int k = 0; k < b->dh / 2; k++) {
+                const float freq = powf(cfg[j], -2.f * (float)k / (float)b->dh);
+                for (int t = 0; t < b->win; t++) {
+                    table[t * b->dh + k] = cosf((float)t * freq);
+                    table[t * b->dh + k + b->dh / 2] = sinf((float)t * freq);
+                }
+            }
+        }
+        b->final_ln = blayernorm(b, "final.ln", b->d);
+        b->head_ln = blayernorm(b, "head.ln", b->d);
+    }
     for (int i = 0; i < b->L && !b->err; i++) {
         char pre[64];
         snprintf(pre, sizeof pre, "l%d", i);
         char nm[96];
         snprintf(nm, sizeof nm, "%s.att.ln", pre);
-        b->l[i].att_ln = blayernorm(b, nm, b->d);
+        if (!b->modern || i) b->l[i].att_ln = blayernorm(b, nm, b->d);
         snprintf(nm, sizeof nm, "%s.out.ln", pre);
         b->l[i].out_ln = blayernorm(b, nm, b->d);
         snprintf(nm, sizeof nm, "%s.att.q", pre);
@@ -290,7 +313,7 @@ static vis_bert *init(vis_bert *b) {
         snprintf(nm, sizeof nm, "%s.att.o", pre);
         b->l[i].o = blinear(b, nm, b->d, b->d);
         snprintf(nm, sizeof nm, "%s.ffn.1", pre);
-        b->l[i].f1 = blinear(b, nm, b->dff, b->d);
+        b->l[i].f1 = blinear(b, nm, b->modern ? 2 * b->dff : b->dff, b->d);
         snprintf(nm, sizeof nm, "%s.ffn.2", pre);
         b->l[i].f2 = blinear(b, nm, b->d, b->dff);
     }
@@ -298,13 +321,16 @@ static vis_bert *init(vis_bert *b) {
         b->pool = blinear(b, "head.pool", b->d, b->d);
     }
     b->head = blinear(b, "head", 1, b->d);
-    const tdir_t *vt = find(b, "vocab");
+    const tdir_t *vt = find(b, b->modern ? "bpe.data" : "vocab");
     if (!vt || vt->dtype != DT_BYTES || vt->ndim != 1 || vt->nbytes < 2 || vt->offset % 64 ||
         !in_file(b, vt->offset, vt->nbytes)) {
         fail(b, "missing or bad vocab");
         return NULL;
     }
-    if (b->tokflags & BERT_TOK_SPM) {
+    if (b->modern) {
+        b->bp = bpe_new(b->base + vt->offset, (size_t)vt->nbytes, b->V, b->unk);
+        if (!b->bp) return NULL;
+    } else if (b->tokflags & BERT_TOK_SPM) {
         const tdir_t *st = find(b, "spm.scores");
         if (!st || st->dtype != DT_F32 || st->ndim != 1 || (int)st->shape[0] != b->V || st->offset % 64 ||
             !in_file(b, st->offset, st->nbytes)) {
@@ -404,6 +430,8 @@ void vis_bert_free(vis_bert *b) {
     if (!b) return;
     bert_tok_free(b->tok);
     spm_free(b->sp);
+    bpe_free(b->bp);
+    for (int i = 0; i < b->n_owned; i++) free(b->owned[i]);
     free(b->owned);
     free(b->image);
     free(b);
@@ -421,6 +449,7 @@ const char *vis_bert_info(const vis_bert *b) {
 /* ------------------------------------------------------------------ tokenizer */
 long vis_bert_tokenize(const vis_bert *b, const char *text, size_t len, int *ids, size_t cap, uint32_t *spans) {
     if (!b || !text) return -1;
+    if (b->bp) return bpe_ids(b->bp, text, len, ids, cap, spans);
     if (b->sp) return spm_ids(b->sp, text, len, ids, cap, spans);
     return bert_tok_ids(b->tok, text, len, ids, cap, spans);
 }
@@ -484,8 +513,8 @@ static void ln_rows(const float *x, int T, int D, const bln *l, float eps, float
         const float inv = 1.f / sqrtf(var / (float)D + eps);
         k = 0;
         for (; k + 4 <= D; k += 4)
-            vf_store(o + k, vf_fma(vf_load(l->b + k), vf_mul_s(vf_sub(vf_load(r + k), vm), inv), vf_load(l->g + k)));
-        for (; k < D; k++) o[k] = (r[k] - mean) * inv * l->g[k] + l->b[k];
+            vf_store(o + k, vf_fma(l->b ? vf_load(l->b + k) : vf_zero(), vf_mul_s(vf_sub(vf_load(r + k), vm), inv), vf_load(l->g + k)));
+        for (; k < D; k++) o[k] = (r[k] - mean) * inv * l->g[k] + (l->b ? l->b[k] : 0.f);
     }
 }
 
@@ -558,7 +587,7 @@ static float *take(float **p, size_t n) {
 
 /* Work memory for one call: 4.8 MB for a 256-token window, freed at the end (so concurrent calls are independent). */
 static void *work_new(const vis_bert *b, int T, bwork *w) {
-    const size_t d = (size_t)b->d, dh = (size_t)b->dh, dff = (size_t)b->dff, row = (size_t)T * d;
+    const size_t d = (size_t)b->d, dh = (size_t)b->dh, dff = (size_t)b->dff * (b->modern ? 2u : 1u), row = (size_t)T * d;
     const int t4 = (T + 3) & ~3;
     const size_t n = 7 * row + (size_t)T * dff + 3 * (size_t)t4 * dh + (size_t)T * dh + dh * (size_t)t4 +
                      (size_t)T * (size_t)t4 + 2 * d + 64;
@@ -590,10 +619,18 @@ static void work_free(bwork *w) {
     free(w->x);
 }
 
-/* Attention for one layer: every token attends to every token of the window (no mask: the window is exactly the
- * tokens of this window, so there is nothing to mask out). QK^T and the value mix run through the f32 GEMM of the
- * kernel table, on a per-head copy of Q, K and V (rows contiguous in dh). */
-static int attention(vis_bert *b, bwork *w, int T) {
+/* Rotary positions pair the first half of each head with the second half. */
+static void rotate_head(float *x, const float *cs, int half) {
+    for (int k = 0; k < half; k++) {
+        const float u = x[k], v = x[k + half];
+        x[k] = u * cs[k] - v * cs[k + half];
+        x[k + half] = v * cs[k] + u * cs[k + half];
+    }
+}
+
+/* QK^T and the value mix use the same f32 kernels for full and sliding attention. */
+static int attention(vis_bert *b, bwork *w, int T, int layer) {
+    const int local = b->modern && layer % b->interval != 0;
     const int d = b->d, H = b->H, dh = b->dh;
     const int t4 = (T + 3) & ~3; /* the f32 GEMM reads the key vector a whole vector at a time: zero padding */
     const float scale = 1.f / sqrtf((float)dh);
@@ -603,6 +640,11 @@ static int attention(vis_bert *b, bwork *w, int T) {
             const float *src = w->q + (size_t)t * d + h * dh;
             memcpy(w->qh + (size_t)t * dh, src, sizeof(float) * (size_t)dh);
             memcpy(w->kh + (size_t)t * dh, w->k + (size_t)t * d + h * dh, sizeof(float) * (size_t)dh);
+            if (b->modern) {
+                const float *cs = b->rope[local] + (size_t)t * dh;
+                rotate_head(w->qh + (size_t)t * dh, cs, dh / 2);
+                rotate_head(w->kh + (size_t)t * dh, cs, dh / 2);
+            }
             memcpy(w->vh + (size_t)t * dh, w->v + (size_t)t * d + h * dh, sizeof(float) * (size_t)dh);
         }
         for (int j = 0; j < T; j++) /* the value mix wants V transposed, padded to a whole f32 vector */
@@ -624,8 +666,12 @@ static int attention(vis_bert *b, bwork *w, int T) {
         if (tstt_gemm(c, &km, NULL, w->qh, T, w->s)) return -1; /* s[m][n] = Q_m . K_n */
         for (int i = 0; i < T; i++) {
             float *r = w->s + (size_t)i * t4;
-            for (int j = 0; j < T; j++) r[j] *= scale;
-            softmax_row(r, T); /* the padded columns are q . 0 = 0 and stay 0 */
+            const int lo = local && i > b->radius ? i - b->radius : 0;
+            const int hi = local && i + b->radius + 1 < T ? i + b->radius + 1 : T;
+            for (int j = lo; j < hi; j++) r[j] *= scale;
+            softmax_row(r + lo, hi - lo);
+            memset(r, 0, sizeof(float) * (size_t)lo);
+            memset(r + hi, 0, sizeof(float) * (size_t)(t4 - hi));
         }
         if (tstt_gemm(c, &pm, NULL, w->s, T, w->ch)) return -1; /* ch[m][k] = sum_j s[m][j] V[j][k] */
         for (int t = 0; t < T; t++)
@@ -634,8 +680,30 @@ static int attention(vis_bert *b, bwork *w, int T) {
     return 0;
 }
 
-/* One window: ids[0..T) -> injection probability. BERT is post-LN: every sublayer output is added to its input and
- * the sum is normalized (no layer norm before the attention or the FFN). */
+/* GeGLU: compact two projections into one row, in place from left to right. */
+static void gated_gelu(float *ffn, int T, int width) {
+    for (int t = 0; t < T; t++) {
+        float *out = ffn + (size_t)t * width;
+        float *row = ffn + (size_t)t * 2 * width;
+        gelu_rows(row, width);
+        for (int k = 0; k < width; k++) out[k] = row[k] * row[width + k];
+    }
+}
+
+static int modern_head(vis_bert *b, bwork *w, int T) {
+    const int d = b->d;
+    ln_rows(w->x, T, d, &b->final_ln, b->eps, w->y);
+    if (b->pooler == 2) {
+        for (int t = 1; t < T; t++)
+            for (int k = 0; k < d; k++) w->y[k] += w->y[(size_t)t * d + k];
+        for (int k = 0; k < d; k++) w->y[k] /= (float)T;
+    }
+    if (tstt_gemm(&w->ctx_engine, &b->pool.w, b->pool.b, w->y, 1, w->tmp)) return -1;
+    gelu_rows(w->tmp, d);
+    ln_rows(w->tmp, 1, d, &b->head_ln, b->eps, w->hs);
+    return 0;
+}
+
 static int forward(vis_bert *b, bwork *w, const int *ids, int T, float *prob) {
     const int d = b->d, dff = b->dff;
     tstt_ctx *c = &w->ctx_engine;
@@ -643,6 +711,7 @@ static int forward(vis_bert *b, bwork *w, const int *ids, int T, float *prob) {
     for (int t = 0; t < T; t++) {
         float *x = w->x + (size_t)t * d;
         emb_row(b, b->ew, ids[t], x);
+        if (b->modern) continue;
         emb_row(b, b->ep, t, w->y);
         for (int k = 0; k < d; k++) x[k] += w->y[k] + (b->ntype > 1 ? w->tmp[k] : 0.f);
     }
@@ -653,17 +722,28 @@ static int forward(vis_bert *b, bwork *w, const int *ids, int T, float *prob) {
         const mat_t *wq[3] = {&l->q.w, &l->k.w, &l->v.w};
         const float *bq[3] = {l->q.b, l->k.b, l->v.b};
         float *yq[3] = {w->q, w->k, w->v};
-        if (tstt_gemm_multi(c, 3, wq, bq, w->x, T, yq)) return -1;
-        if (attention(b, w, T)) return -1;
-        if (tstt_gemm_ex(c, &l->o.w, l->o.b, w->ctx, NULL, T, w->tmp, w->x)) return -1; /* x += ctx W_o^T + b */
-        ln_rows(w->x, T, d, &l->att_ln, b->eps, w->y);                                  /* y = LN(x) */
-        if (tstt_gemm(c, &l->f1.w, l->f1.b, w->y, T, w->ffn)) return -1;
-        gelu_rows(w->ffn, T * dff);
-        if (tstt_gemm_ex(c, &l->f2.w, l->f2.b, w->ffn, NULL, T, w->tmp, w->y)) return -1; /* y += ffn(gelu) */
-        ln_rows(w->y, T, d, &l->out_ln, b->eps, w->x);                                    /* x = LN(y) */
+        /* ModernBERT skips pre-normalization in the first attention block. */
+        const float *input = w->x;
+        if (b->modern && i) {
+            ln_rows(w->x, T, d, &l->att_ln, b->eps, w->y);
+            input = w->y;
         }
-    const float *pooled = w->x; /* [CLS] is token 0 of the last layer */
-    if (b->pooler) {            /* pooler: tanh(CLS W_p + b_p), then the classifier row */
+        if (tstt_gemm_multi(c, 3, wq, bq, input, T, yq)) return -1;
+        if (attention(b, w, T, i)) return -1;
+        if (tstt_gemm_ex(c, &l->o.w, l->o.b, w->ctx, NULL, T, w->tmp, w->x)) return -1; /* x += ctx W_o^T + b */
+        ln_rows(w->x, T, d, b->modern ? &l->out_ln : &l->att_ln, b->eps, w->y);
+        if (tstt_gemm(c, &l->f1.w, l->f1.b, w->y, T, w->ffn)) return -1;
+        if (b->modern) gated_gelu(w->ffn, T, dff);
+        else gelu_rows(w->ffn, T * dff);
+        float *residual = b->modern ? w->x : w->y;
+        if (tstt_gemm_ex(c, &l->f2.w, l->f2.b, w->ffn, NULL, T, w->tmp, residual)) return -1;
+        if (!b->modern) ln_rows(w->y, T, d, &l->out_ln, b->eps, w->x);
+    }
+    const float *pooled = w->x;
+    if (b->modern) {
+        if (modern_head(b, w, T)) return -1;
+        pooled = w->hs;
+    } else if (b->pooler) {
         if (tstt_gemm(c, &b->pool.w, b->pool.b, pooled, 1, w->hs)) return -1;
         for (int k = 0; k < d; k++) w->hs[k] = tanhf(w->hs[k]);
         pooled = w->hs;
@@ -677,8 +757,8 @@ static int forward(vis_bert *b, bwork *w, const int *ids, int T, float *prob) {
 int vis_bert_score_ex(const vis_bert *b, const char *text, size_t len, float *prob, size_t *win_start,
                       size_t *win_end, float *probs, int cap) {
     if (!b || !text || !prob) return -1;
-    if (len > 0xFFFFFFFFu) return -1;
-    const size_t idcap = len + 2; /* every token is at least one byte, plus [CLS] and [SEP] */
+    if (len > 0x0FFFFFFFu) return -1;
+    const size_t idcap = b->modern ? 3 * len + 5 : len + 2; /* metaspace and byte fallback */
     int *ids = (int *)malloc(sizeof(int) * idcap);
     uint32_t *spans = (uint32_t *)malloc(sizeof(uint32_t) * 2 * idcap);
     if (!ids || !spans) {
@@ -686,9 +766,8 @@ int vis_bert_score_ex(const vis_bert *b, const char *text, size_t len, float *pr
         free(spans);
         return -1;
     }
-    const long body = b->sp ? spm_ids(b->sp, text, len, ids + 1, idcap - 2, spans + 2)
-                            : bert_tok_ids(b->tok, text, len, ids + 1, idcap - 2, spans + 2);
-    if (body < 0) {
+    const long body = vis_bert_tokenize(b, text, len, ids + 1, idcap - 2, spans + 2);
+    if (body < 0 || (size_t)body > idcap - 2) {
         free(ids);
         free(spans);
         return -1;

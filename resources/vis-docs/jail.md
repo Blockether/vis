@@ -357,7 +357,7 @@ Set `jail.injection_guard` in the global configuration and restart the gateway:
 When checking, the gateway withholds a text part larger than 1 MiB rather than sending an
 unchecked tail. If scoring fails, it stops the request.
 
-To use a local classifier, put a trusted Vis BERT classifier file (up to 64 MiB) at
+To use a local classifier, put a trusted Vis BERT or ModernBERT classifier (up to 320 MiB) at
 `models/injection.vbrt` under the Vis home. Set `jail.injection_model_sha256` in the global
 configuration to its trusted SHA-256 digest (64 lowercase hex digits). Restart the gateway.
 A missing or mismatched digest leaves the classifier unavailable. Weights are not bundled.

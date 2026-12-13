@@ -2,7 +2,7 @@
 
 use std::env;
 
-const SOURCES: [&str; 9] = [
+const SOURCES: [&str; 10] = [
     "frontend.c",
     "model.c",
     "wav.c",
@@ -11,6 +11,7 @@ const SOURCES: [&str; 9] = [
     "bert.c",
     "bert_tok.c",
     "spm.c",
+    "bpe.c",
     "vad.c",
 ];
 
@@ -46,13 +47,14 @@ fn kernel(name: &str, source: &str, flags: &[&str], defines: &[&str]) {
 }
 
 /// The headers and kernel sources the C files include: a change in any of them rebuilds the library.
-const HEADERS: [&str; 10] = [
+const HEADERS: [&str; 11] = [
     "kernels.h",
     "simd.h",
     "internal.h",
     "tstt.h",
     "bert.h",
     "spm.h",
+    "bpe.h",
     "kernels.c",
     "kernels_x86_vnni.c",
     "kernels_arm64_sdot.c",

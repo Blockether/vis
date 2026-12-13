@@ -112,13 +112,18 @@ impl Guard {
 fn load_model(path: &Path, pin: &str) -> Option<Arc<BertClassifier>> {
     use std::io::Read;
     // Verify the exact bytes given to the shared C engine, not a second open.
-    const MAX: u64 = 64 * 1024 * 1024;
+    // A quantized multilingual ModernBERT base with its full vocabulary takes about 302 MiB.
+    const MAX: u64 = 320 * 1024 * 1024;
+    let file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    if len > MAX {
+        return None;
+    }
     let mut image = Vec::new();
-    std::fs::File::open(path)
-        .ok()?
-        .take(MAX + 1)
-        .read_to_end(&mut image)
+    image
+        .try_reserve_exact(usize::try_from(len.checked_add(1)?).ok()?)
         .ok()?;
+    file.take(MAX + 1).read_to_end(&mut image).ok()?;
     if u64::try_from(image.len()).ok()? > MAX || sha256_hex(&image) != pin {
         return None;
     }

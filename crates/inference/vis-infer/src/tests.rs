@@ -434,13 +434,24 @@ fn tiny_vad() -> Vec<u8> {
         n as u32,
         80,
     ];
-    let mut head = b"VVAD".to_vec();
+    fixture(b"VVAD", &words, &tensors, None)
+}
+
+/// The speech and text models have the same tensor directory.
+fn fixture(
+    magic: &[u8],
+    words: &[u32],
+    tensors: &[(&str, Vec<usize>, Vec<f32>)],
+    tokenizer: Option<&[u8]>,
+) -> Vec<u8> {
+    let mut head = magic.to_vec();
     for i in 0..18 {
         head.extend_from_slice(&words.get(i).copied().unwrap_or(0).to_le_bytes());
     }
-    let base = (head.len() + 128 * tensors.len()).next_multiple_of(64);
+    let base = (head.len() + 128 * (tensors.len() + usize::from(tokenizer.is_some())))
+        .next_multiple_of(64);
     let mut data = Vec::new();
-    for (name, shape, values) in &tensors {
+    for (name, shape, values) in tensors {
         data.resize(data.len().next_multiple_of(64), 0);
         let mut entry = [0u8; 128];
         entry[..name.len()].copy_from_slice(name.as_bytes());
@@ -466,6 +477,18 @@ fn tiny_vad() -> Vec<u8> {
         entry[104..112].copy_from_slice(&((values.len() * 4) as u64).to_le_bytes());
         head.extend_from_slice(&entry);
         data.extend(values.iter().flat_map(|v| v.to_le_bytes()));
+    }
+    if let Some(bytes) = tokenizer {
+        data.resize(data.len().next_multiple_of(64), 0);
+        let mut entry = [0u8; 128];
+        entry[..8].copy_from_slice(b"bpe.data");
+        entry[64] = 3;
+        entry[68] = 1;
+        entry[72..76].copy_from_slice(&(bytes.len() as u32).to_le_bytes());
+        entry[96..104].copy_from_slice(&((base + data.len()) as u64).to_le_bytes());
+        entry[104..112].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
+        head.extend_from_slice(&entry);
+        data.extend_from_slice(bytes);
     }
     head.resize(base, 0);
     head.extend_from_slice(&data);
@@ -536,4 +559,93 @@ fn real_vad_hears_speech_and_not_silence() {
     );
     let quiet = vad.stream().unwrap().feed(&vec![0.0; 32_000]).unwrap();
     assert!(quiet.iter().all(|p| *p < 0.5), "{quiet:?}");
+}
+
+/// Two attention heads, one global layer and one local layer with radius 1.
+/// The same deterministic weights and inputs run through ModernBertForSequenceClassification.
+fn tiny_modern() -> Vec<u8> {
+    let mut bpe = b"BPE1".to_vec();
+    let fields = [
+        8u32, 0, 6, 100, 23, 124, 2, 140, 3, 144, 1, 160, 0, 160, 0, 160, 0, 160, 0, 160, 0, 0, 3,
+        0,
+    ];
+    bpe.extend(fields.into_iter().flat_map(u32::to_le_bytes));
+    bpe.extend_from_slice("?\0<\0>\0▁\0a\0b\0ab\0▁ab\0\0".as_bytes());
+    bpe.extend([4u32, 5, 3, 6].into_iter().flat_map(u32::to_le_bytes));
+    bpe.extend_from_slice("▁\0".as_bytes());
+    bpe.extend([4u32, 0, 0, 0].into_iter().flat_map(u32::to_le_bytes));
+    let matrix = |name, rows, offset| {
+        let values = (offset..offset + rows * 16)
+            .map(|i| (((i * 13 + 3) % 37) as f32 - 18.) / 128.)
+            .collect();
+        (name, vec![rows, 16], values)
+    };
+    let norm = |name| (name, vec![16], vec![1.; 16]);
+    let tensors = vec![
+        ("cfg.eps", vec![1], vec![1e-5]),
+        ("cfg.modern", vec![4], vec![10000., 10000., 2., 1.]),
+        matrix("e.word", 8, 0),
+        norm("e.ln.g"),
+        matrix("l0.att.q.w", 16, 0),
+        matrix("l0.att.k.w", 16, 256),
+        matrix("l0.att.v.w", 16, 512),
+        matrix("l0.att.o.w", 16, 0),
+        norm("l0.out.ln.g"),
+        matrix("l0.ffn.1.w", 32, 0),
+        matrix("l0.ffn.2.w", 16, 0),
+        norm("l1.att.ln.g"),
+        matrix("l1.att.q.w", 16, 0),
+        matrix("l1.att.k.w", 16, 256),
+        matrix("l1.att.v.w", 16, 512),
+        matrix("l1.att.o.w", 16, 0),
+        norm("l1.out.ln.g"),
+        matrix("l1.ffn.1.w", 32, 0),
+        matrix("l1.ffn.2.w", 16, 0),
+        norm("final.ln.g"),
+        matrix("head.pool.w", 16, 0),
+        norm("head.ln.g"),
+        matrix("head.w", 1, 16),
+        ("head.b", vec![1], vec![0.1]),
+    ];
+    let words = [
+        1,
+        tensors.len() as u32 + 1,
+        2,
+        16,
+        2,
+        16,
+        8,
+        32,
+        1,
+        2,
+        16,
+        10,
+        4,
+        0,
+        1,
+        2,
+        0,
+        64,
+    ];
+    fixture(b"VBRT", &words, &tensors, Some(&bpe))
+}
+
+#[test]
+fn modern_bert_matches_the_reference_without_external_weights() {
+    let mut image = tiny_modern();
+    let model = BertClassifier::load(&image).unwrap();
+    assert_eq!(model.tokenize("ab a ab"), [7, 3, 4, 7]);
+    for (input, expected) in [
+        ("ab", 0.421_299_7),
+        ("ab a ab", 0.417_722_85),
+        ("ab ab ab ab ab", 0.423_409_5),
+    ] {
+        let p = model.score(input).unwrap().prob;
+        assert!(
+            (p - expected).abs() < 0.000_02,
+            "{input}: {p} vs {expected}"
+        );
+    }
+    image.pop();
+    assert!(BertClassifier::load(&image).is_err());
 }
