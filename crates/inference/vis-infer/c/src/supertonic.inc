@@ -1,4 +1,8 @@
+#ifdef _WIN32
+#include "winthreads.h"
+#else
 #include <pthread.h>
+#endif
 /* Supertonic 3 text to speech (Supertone, OpenRAIL-M). Weights come from tools/convert_supertonic.py (.tstt
  * version 5). This part: the duration predictor. Included by model.c when TSTT_SUPERTONIC is set. */
 
