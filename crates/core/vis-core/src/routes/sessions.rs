@@ -959,14 +959,23 @@ fn rank<'a>(g: &Gateway, s: &'a SessionFacts, dirty: &BTreeSet<String>, order: O
     (band, key, name, id)
 }
 
+// LIVE takes the place of NEW until the turn settles. Keep the read mark intact.
+pub(super) fn unread_answers(s: &SessionFacts, marks: &BTreeMap<String, i64>, live: bool) -> i64 {
+    if live {
+        return 0;
+    }
+    marks
+        .get(&s.session.id)
+        .map_or(0, |mark| (s.answer_count - mark).max(0))
+}
+
 fn rows(g: &Gateway, facts: &[&SessionFacts], marks: &BTreeMap<String, i64>) -> Vec<Value> {
     facts
         .iter()
         .map(|s| {
             let mut row = soul(g, s);
-            let unread = marks
-                .get(&s.session.id)
-                .map_or(0, |mark| (s.answer_count - mark).max(0));
+            let live = row.get("live").and_then(Value::as_bool) == Some(true);
+            let unread = unread_answers(s, marks, live);
             row["unread_answers"] = json!(unread);
             row["is_unread"] = json!(unread > 0);
             row
@@ -994,15 +1003,13 @@ fn shelf_counts(
         if s.session.archived_at.is_some() || archived_groups.contains(id) {
             continue;
         }
+        let live = g.services().events.current_turn(&s.session.id).is_some();
         if g.services().events.awaiting(&s.session.id) {
             counts[2] += 1;
-        } else if g.services().events.current_turn(&s.session.id).is_some() {
+        } else if live {
             counts[1] += 1;
         }
-        if marks
-            .get(&s.session.id)
-            .is_some_and(|&seen| seen < s.answer_count)
-        {
+        if unread_answers(s, marks, live) > 0 {
             let slot = if s.was_failed || s.was_interrupted {
                 4
             } else {

@@ -12,6 +12,21 @@ use vis_core::{
 const READ: &str = "00000000-0000-4000-8000-000000000041";
 const UNREAD: &str = "00000000-0000-4000-8000-000000000042";
 
+const NEW: &str = "00000000-0000-4000-8000-000000000044";
+const LIVE: &str = "00000000-0000-4000-8000-000000000043";
+
+#[derive(Default)]
+struct Running(vis_events::Hub);
+
+impl vis_core::services::Events for Running {
+    fn hub(&self) -> &vis_events::Hub {
+        &self.0
+    }
+    fn current_turn(&self, session: &str) -> Option<String> {
+        (session == LIVE).then(|| "turn".into())
+    }
+}
+
 struct Host;
 
 fn stopped(id: &str) -> SessionFacts {
@@ -52,7 +67,18 @@ fn stopped(id: &str) -> SessionFacts {
 
 impl Store for Host {
     fn session_list(&self, _: SessionLookup) -> StoreFuture<'_, Vec<SessionFacts>> {
-        Box::pin(async { Ok(vec![stopped(READ), stopped(UNREAD)]) })
+        Box::pin(async {
+            let answered = |id| SessionFacts {
+                was_interrupted: false,
+                ..stopped(id)
+            };
+            Ok(vec![
+                stopped(READ),
+                stopped(UNREAD),
+                answered(LIVE),
+                answered(NEW),
+            ])
+        })
     }
     fn project_list(&self, _: Option<String>, _: Archive) -> StoreFuture<'_, Vec<Project>> {
         Box::pin(async { Ok(Vec::new()) })
@@ -61,7 +87,14 @@ impl Store for Host {
         Box::pin(async { Ok(Vec::new()) })
     }
     fn session_read_marks(&self, _: String) -> StoreFuture<'_, BTreeMap<String, i64>> {
-        Box::pin(async { Ok(BTreeMap::from([(READ.into(), 2), (UNREAD.into(), 1)])) })
+        Box::pin(async {
+            Ok(BTreeMap::from([
+                (READ.into(), 2),
+                (UNREAD.into(), 1),
+                (LIVE.into(), 1),
+                (NEW.into(), 1),
+            ]))
+        })
     }
 }
 
@@ -82,6 +115,7 @@ fn overview_counts_only_unread_sessions_as_stopped() {
         Readiness::Ready,
         Services {
             store: Rc::new(Host),
+            events: Rc::new(Running::default()),
             ..Services::default()
         },
     );
@@ -93,7 +127,10 @@ fn overview_counts_only_unread_sessions_as_stopped() {
     };
     let value: Value = serde_json::from_slice(bytes).unwrap();
     assert_eq!(res.status, 200, "{value}");
-    assert_eq!(value["unread_count"], 1, "{value}");
+    // A running session with an older unread answer shows LIVE, not NEW.
+    assert_eq!(value["live_count"], 1, "{value}");
+    assert_eq!(value["unread_count"], 2, "{value}");
+    assert_eq!(value["projects"][0]["unread_count"], 2, "{value}");
     assert_eq!(value["stopped_count"], 1, "{value}");
     assert_eq!(value["projects"][0]["stopped_count"], 1, "{value}");
 }
