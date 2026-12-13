@@ -5,6 +5,12 @@ writes each section from the `Changelog:` and `Breaking:` commit trailers.
 
 ## [Unreleased]
 
+## [v1.6.1] - 2026-12-13
+
+### Fixed
+
+- Speech: Restore Windows builds with Supertonic speech. <!-- 477ad9ba6 -->
+
 ## [v1.6.0] - 2026-12-13
 
 ### Breaking changes
