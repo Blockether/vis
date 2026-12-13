@@ -953,6 +953,7 @@ async fn expiry_during_stream_does_not_replay_and_new_login_replaces_rejected_ac
                 "ok"
             );
             let saved: Value = serde_json::from_slice(&std::fs::read(&token).unwrap()).unwrap();
+            assert!(hub.driver.probe_status(ANTHROPIC).is_none());
             assert_eq!(saved["account_uuid"], "fixture-b");
             assert!(saved.get("reauth_required").is_none());
             let mut b = hub.driver.request(call()).await.unwrap();
@@ -1051,4 +1052,49 @@ async fn subscription_limits_refresh_after_rejection() {
             server.await.unwrap();
         }
     }).await;
+}
+
+#[tokio::test]
+async fn rejected_refresh_during_limits_requests_reconnect() {
+    LocalSet::new()
+        .run_until(async {
+            let home = tempfile::tempdir().unwrap();
+            std::fs::write(
+                home.path().join("anthropic-auth.json"),
+                json!({
+                    "access_token":"sk-ant-oat-a","refresh_token":"fixture-refresh-a",
+                    "expires_at_ms":4_000_000_000_000_i64
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let (script, server) = scripted(vec![
+                ("https://api.anthropic.com/api/oauth/usage", 401, json!({})),
+                (ANTHROPIC_TOKEN, 400, json!({"error":"invalid_grant"})),
+            ])
+            .await;
+            let mut options = NativeOptions::new(home.path().to_owned());
+            options.oauth_clients.insert(
+                ANTHROPIC.into(),
+                OAuthClient {
+                    id: "fixture-client".into(),
+                    secret: None,
+                },
+            );
+            let host = native_providers_with_http(ProviderConfig::default(), options, script);
+            let g = gateway_for_host(host.clone());
+            send(
+                &g,
+                "GET",
+                format!("/v1/providers/{ANTHROPIC}/limits"),
+                Value::Null,
+                200,
+            )
+            .await;
+            let status = host.driver.probe_status(ANTHROPIC).unwrap_or_default();
+            assert_eq!(status["auth_state"], "rejected");
+            assert_eq!(status["is_authenticated"], false);
+            server.await.unwrap();
+        })
+        .await;
 }

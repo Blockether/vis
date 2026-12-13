@@ -75,6 +75,12 @@ fn pin(p: Pick) -> ModelPin {
         model: p.model,
     }
 }
+fn reauthentication_status() -> Value {
+    json!({
+        "auth_state":"rejected","is_authenticated":false,
+        "error":crate::CredentialError::REAUTHENTICATION_MESSAGE,
+    })
+}
 fn unknown_status() -> Value {
     json!({"auth_state":"unverified","is_authenticated":false})
 }
@@ -214,10 +220,7 @@ impl Routes {
                     json!({"auth_state":"degraded","is_authenticated":resolved.credential.is_some()})
                 }
             }
-            Err(crate::CredentialError::ReauthenticationRequired) => json!({
-                "auth_state":"rejected","is_authenticated":false,
-                "error":crate::CredentialError::REAUTHENTICATION_MESSAGE,
-            }),
+            Err(crate::CredentialError::ReauthenticationRequired) => reauthentication_status(),
             Err(_) => unknown_status(),
         };
         let status = self.with_console(def, status);
@@ -308,6 +311,20 @@ impl Routes {
         }
         entry.report.clone()
     }
+    async fn usage_credentials(
+        &self,
+        def: &Definition,
+        rejected: Option<&str>,
+    ) -> Option<Resolved> {
+        match self.credentials.resolve(&def.id, rejected).await {
+            Ok(resolved) => Some(resolved),
+            Err(crate::CredentialError::ReauthenticationRequired) => {
+                self.cache_status(def, reauthentication_status());
+                None
+            }
+            Err(_) => None,
+        }
+    }
     async fn subscription_usage(
         &self,
         def: &Definition,
@@ -347,7 +364,7 @@ impl Routes {
             if retry
                 && matches!(code, 401 | 403)
                 && let Some(rejected) = resolved.credential.as_deref()
-                && let Ok(fresh) = self.credentials.resolve(&def.id, Some(rejected)).await
+                && let Some(fresh) = self.usage_credentials(def, Some(rejected)).await
                 && fresh.credential != resolved.credential
             {
                 retry = false;
@@ -379,7 +396,7 @@ impl Routes {
         let report = if let Some((site, access)) = self.console_access(def, preset.base_url) {
             ttl = alibaba_console::LIMITS_FRESH_MS;
             self.console_usage(&def.id, site, &access, budget).await
-        } else if let Ok(resolved) = self.credentials.resolve(&def.id, None).await {
+        } else if let Some(resolved) = self.usage_credentials(def, None).await {
             self.subscription_usage(def, resolved, budget, wall).await
         } else {
             limits::key_plan_report(&def.id, false, None, wall)
