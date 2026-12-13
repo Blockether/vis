@@ -578,7 +578,7 @@ DESCRIPTION
 
 @@ speech models download
 USAGE
-  vis-agent speech models download [--gigaam|--supertonic|--qwen|--all]
+  vis-agent speech models download [--gigaam|--supertonic|--zonos|--all]
 
 DESCRIPTION
   Prepare gateway speech models.
@@ -586,7 +586,7 @@ DESCRIPTION
 FLAGS
   --gigaam            Prepare GigaAM ASR (823 MB).
   --supertonic        Prepare Supertonic speech (398 MB).
-  --qwen              Prepare Qwen3-TTS speech (3.7 GB).
+  --zonos             Prepare ZONOS3-Mini voice cloning (1.2 GB).
   --all               Prepare every model that comes without a name.
 
 @@ speech models licenses
@@ -633,7 +633,7 @@ ARGUMENTS
 
 @@ speech say
 USAGE
-  vis-agent speech say <text> [--voice ID] [--supertonic|--qwen] [--out FILE.wav]
+  vis-agent speech say <text> [--voice ID] [--supertonic|--zonos] [--out FILE.wav]
 
 DESCRIPTION
   Synthesize a line in the gateway.
@@ -644,7 +644,7 @@ ARGUMENTS
 FLAGS
   --voice VOICE       Voice id.
   --supertonic        Use Supertonic.
-  --qwen              Use Qwen3-TTS.
+  --zonos             Use ZONOS3-Mini.
   --out OUT           Output WAV path.
 
 @@ speech transcribe

@@ -209,7 +209,7 @@ fn no_engine_answers_before_reading_the_body() {
         let engines = &if name == "speech" {
             json!([
                 {"id": "supertonic-local", "label": "Supertonic (local)"},
-                {"id": "qwen3-tts-local", "is_voice_import": true, "label": "Qwen3-TTS (local)"}
+                {"id": "zonos3-local", "is_voice_import": true, "label": "ZONOS3-Mini (local)"}
             ])
         } else {
             json!([

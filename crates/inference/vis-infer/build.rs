@@ -137,4 +137,27 @@ fn main() {
         println!("cargo:rustc-link-lib=m");
         println!("cargo:rustc-link-lib=pthread");
     }
+    zonos();
+}
+
+/// Builds the ZONOS3 C++ engine on ggml (CPU only) and links it statically.
+fn zonos() {
+    println!("cargo:rerun-if-changed=zonos");
+    let out = cmake::Config::new("zonos")
+        .profile("Release")
+        .define("BUILD_SHARED_LIBS", "OFF")
+        .build();
+    println!("cargo:rustc-link-search=native={}/lib", out.display());
+    // GNU ld scans archives once: users before their dependencies.
+    for lib in ["vis-zonos", "zonos3-lmdb", "ggml", "ggml-cpu", "ggml-base"] {
+        println!("cargo:rustc-link-lib=static={lib}");
+    }
+    match env::var("CARGO_CFG_TARGET_OS").as_deref() {
+        Ok("macos" | "ios") => {
+            println!("cargo:rustc-link-lib=c++");
+            println!("cargo:rustc-link-lib=framework=Accelerate");
+        }
+        Ok("windows") => {}
+        _ => println!("cargo:rustc-link-lib=stdc++"),
+    }
 }

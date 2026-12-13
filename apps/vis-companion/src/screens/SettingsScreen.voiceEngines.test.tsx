@@ -39,7 +39,7 @@ const absent = (message: string, reasons?: string[]) =>
 
 function machine(
   listen: VoiceModelState | Error = ready('gigaam-local'),
-  speak: VoiceModelState | Error = ready('qwen3-tts-local'),
+  speak: VoiceModelState | Error = ready('zonos3-local'),
   options: { hasAsr?: boolean; hasTts?: boolean } = {},
 ) {
   const asked: string[] = [];
@@ -61,7 +61,7 @@ function machine(
       ? []
       : [
           { id: 'supertonic-local', label: 'Supertonic (local)', voices: [] },
-          { id: 'qwen3-tts-local', label: 'Qwen3-TTS (local)', voices: [] },
+          { id: 'zonos3-local', label: 'ZONOS3-Mini (local)', voices: [] },
         ];
   return {
     asked,
@@ -202,14 +202,14 @@ describe('the speech-engines band', () => {
     renderOpenBands(
       <Harness
         client={client}
-        beforePaint={(prefs) => (prefs.ttsEngine === 'qwen3-tts-local' ? pendingPaint : undefined)}
+        beforePaint={(prefs) => (prefs.ttsEngine === 'zonos3-local' ? pendingPaint : undefined)}
       />,
     );
 
     fireEvent.click(await screen.findByRole('button', { name: /TTS/ }));
     const engines = await screen.findByRole('group', { name: 'TTS engines' });
     const device = choice(/This device/)!;
-    const pocket = choice(/Qwen3-TTS \(gateway\)/)!;
+    const pocket = choice(/ZONOS3-Mini \(gateway\)/)!;
     expect(device.getAttribute('aria-pressed')).toBe('true');
     expect(choice(/Supertonic \(gateway\)/)).toBeVisible();
     const deviceEngine = device.closest('[data-speech-engine="device"]') as HTMLElement;
@@ -235,7 +235,7 @@ describe('the speech-engines band', () => {
     );
     fireEvent.click(pocket);
 
-    await waitFor(async () => expect((await getSpeechPrefs()).ttsEngine).toBe('qwen3-tts-local'));
+    await waitFor(async () => expect((await getSpeechPrefs()).ttsEngine).toBe('zonos3-local'));
     // CI run 35070917117: persisted preferences do not imply a painted selection.
     expect(pocket.getAttribute('aria-pressed')).toBe('false');
     releasePaint();
@@ -283,23 +283,23 @@ describe('the speech-engines band', () => {
   it('shows no voices for a TTS engine until its model is downloaded', async () => {
     const { client } = machine(ready('gigaam-local'), {
       status: 'absent',
-      engine: 'qwen3-tts-local',
+      engine: 'zonos3-local',
     });
     renderOpenBands(<Harness client={client} />);
 
     fireEvent.click(await screen.findByRole('button', { name: /TTS/ }));
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Settings for Qwen3-TTS (gateway)' }),
+      await screen.findByRole('button', { name: 'Settings for ZONOS3-Mini (gateway)' }),
     );
-    const engine = choice(/Qwen3-TTS \(gateway\)/)!.closest(
-      '[data-speech-engine="qwen3-tts-local"]',
+    const engine = choice(/ZONOS3-Mini \(gateway\)/)!.closest(
+      '[data-speech-engine="zonos3-local"]',
     ) as HTMLElement;
     expect(
-      await within(engine).findByRole('button', { name: 'Download Qwen3-TTS model' }),
+      await within(engine).findByRole('button', { name: 'Download ZONOS3-Mini model' }),
     ).toBeVisible();
     expect(within(engine).queryByRole('group', { name: 'Voices' })).toBeNull();
     expect(client.speechVoices).not.toHaveBeenCalledWith(
-      expect.objectContaining({ engine: 'qwen3-tts-local' }),
+      expect.objectContaining({ engine: 'zonos3-local' }),
     );
   });
   it('reads and downloads an unselected engine from its own row', async () => {

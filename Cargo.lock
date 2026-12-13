@@ -4803,6 +4803,7 @@ name = "vis-infer"
 version = "1.5.0"
 dependencies = [
  "cc",
+ "cmake",
 ]
 
 [[package]]

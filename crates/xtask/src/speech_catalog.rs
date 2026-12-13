@@ -10,7 +10,7 @@ pub(crate) fn generate(root: &Path) -> Vec<u8> {
     for asset in &manifest {
         if let Some((engine, per_voice)) = match asset["id"].as_str() {
             Some("supertonic-3") => Some(("supertonic-local", false)),
-            Some("qwen3-tts-12hz-1.7b-customvoice-int4") => Some(("qwen3-tts-local", true)),
+            Some("zonos3-mini") => Some(("zonos3-local", true)),
             _ => None,
         } {
             let voices = asset["voices"].as_array().expect("model voice list");

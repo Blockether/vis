@@ -28,7 +28,7 @@ __pycache__/
 .mypy_cache/
 uv.lock
 
-# Model export output of scripts/*-onnx and scripts/qwen3-tts-base
+# Model export output of scripts/*-onnx
 *.onnx
 *.onnx.data
 *.safetensors

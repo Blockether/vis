@@ -305,8 +305,8 @@
                         }
                       ],
                       "is_voice_import": true,
-                      "label": "Qwen3-TTS (local)",
-                      "id": "qwen3-tts-local"
+                      "label": "ZONOS3-Mini (local)",
+                      "id": "zonos3-local"
                     }
                   ],
                   "progress": "sse",

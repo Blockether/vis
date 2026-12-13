@@ -8,7 +8,7 @@ pub(super) fn engine(req: &Request, dir: Direction) -> Result<SpeechEngine, ApiE
         Direction::Transcribe => &[("gigaam-local", "GigaAM (local)", false)],
         Direction::Synthesize => &[
             ("supertonic-local", "Supertonic (local)", false),
-            ("qwen3-tts-local", "Qwen3-TTS (local)", true),
+            ("zonos3-local", "ZONOS3-Mini (local)", true),
         ],
     };
     let id = req.query_raw("engine");
@@ -61,7 +61,7 @@ pub(super) fn model(req: &Request, dir: Direction) -> Result<Response, ApiError>
     let mut reply = json!({"engine":engine.id,"status":"absent"});
     if dir == Direction::Synthesize
         && req.query_str("voice_id").is_some()
-        && engine.id != "qwen3-tts-local"
+        && engine.id != "zonos3-local"
     {
         // These engines have no per-voice model readiness callback.
         reply["status"] = json!("ready");

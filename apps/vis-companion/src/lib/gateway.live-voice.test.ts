@@ -56,7 +56,7 @@ it.each([
 
 it.each([
   ['supertonic-local', 'my-recording'],
-  ['qwen3-tts-local', undefined],
+  ['zonos3-local', undefined],
 ])('sends the saved voice only for Supertonic: %s', async (engine, expected) => {
   await setSpeechTtsEngine(engine!);
   await setSpeechGatewayVoice('my-recording');

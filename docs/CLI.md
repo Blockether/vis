@@ -127,7 +127,7 @@ Stage and install sidecars as in [Inference](subsystems/inference.md#release-fil
 | --- | --- |
 | Gateway speech models | `vis speech models download --gigaam` or `vis speech models download --supertonic` |
 | Gateway batch speech | `vis speech say "Hello" --out hello.wav` or `vis speech transcribe hello.wav` |
-| Cloned voices (Qwen3-TTS) | `vis speech import clip.wav --name Example` or `vis speech forget example` |
+| Cloned voices (ZONOS3-Mini) | `vis speech import clip.wav --name Example` or `vis speech forget example` |
 | Local Laya INT8 | `vis decisions models download --model laya-typed-decisions --precision int8`, then `vis decisions models status` |
 
 `--voice` selects a Supertonic preset (`M1`-`M5`, `F1`-`F5`). The Vis C engine runs GigaAM ASR and Supertonic speech. See [model and live media support](subsystems/inference.md#live-media).

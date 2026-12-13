@@ -14,7 +14,7 @@ ASR runs GigaAM Multilingual v2 (21 languages) in the Vis C engine, `crates/infe
 | --- | --- | --- |
 | Speech | `<vis-home>/models` | `VIS_SPEECH_MODELS_DIR` |
 | Decisions | `<vis-home>/models/decisions/<id>/<revision>/<artifact>` | `VIS_DECISION_MODELS_DIR` |
-| Qwen clips | `<vis-home>/voices` | `VIS_VOICES_DIR` |
+| Imported voice clips | `<vis-home>/voices` | `VIS_VOICES_DIR` |
 
 `vis-inference` pins `speech-manifest.json` and `decisions-manifest.json`. Decision loads check required files and `.vis-verified`. Downloads verify the pinned digest before publishing. Speech keeps one partial file per digest and resumes if the server accepts ranges. Archives report download and extraction progress. Existing model stores work offline without a global ORT install.
 
@@ -76,8 +76,7 @@ The pinned speech manifest lists exact revisions, checksums, licenses and voice 
 | --- | ---: | --- |
 | GigaAM Multilingual v2 INT8 | 822,842,509 | MIT; Vis C engine, file and live ASR |
 | Supertonic 3 | 398,113,708 | OpenRAIL-M; use restrictions pass to users. Vis C engine, batch and live TTS, 10 preset voices, 31 languages. |
-| Qwen CustomVoice INT4 | 3,669,476,889 | Apache-2.0. ORT talker cache, code predictor loop and codec. |
-| Qwen Base INT4 and Vis Base export | 1,781,785,668 | Apache-2.0. ORT reference encoder, speaker vector, Base talker and code predictor. |
+| ZONOS3-Mini | about 1.16 GB | Apache-2.0 weights, MIT engine (Zyphra, ggml C++ linked into `vis-infer`). 43 languages, voice cloning from a clip embedded once. |
 
 Status endpoints report readiness. Curl file sampling and tar buffering can make progress jump.
 

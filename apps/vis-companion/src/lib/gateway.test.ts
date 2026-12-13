@@ -2022,7 +2022,7 @@ describe('GatewayClient imported voices', () => {
         lang: 'en-GB',
         text: 'what the clip says',
       },
-      { engine: 'qwen3-tts-local' },
+      { engine: 'zonos3-local' },
     );
 
     const [url, init] = fetchMock.mock.calls[0] ?? [];
@@ -2031,7 +2031,7 @@ describe('GatewayClient imported voices', () => {
     expect(asked.searchParams.get('name')).toBe('My Own');
     expect(asked.searchParams.get('lang')).toBe('en-GB');
     expect(asked.searchParams.get('text')).toBe('what the clip says');
-    expect(asked.searchParams.get('engine')).toBe('qwen3-tts-local');
+    expect(asked.searchParams.get('engine')).toBe('zonos3-local');
     // The BYTES travel, not a JSON envelope around them — and the clip keeps its own
     // media type, so nothing stamps `application/json` on a WAV.
     expect((init as RequestInit).body).toBe(clip);
@@ -2043,22 +2043,22 @@ describe('GatewayClient imported voices', () => {
     const fetchMock = vi
       .fn()
       .mockImplementation(
-        () => new Response(JSON.stringify({ engine: { id: 'qwen3-tts' }, voices: [] })),
+        () => new Response(JSON.stringify({ engine: { id: 'zonos3' }, voices: [] })),
       );
     vi.stubGlobal('fetch', fetchMock);
     const { GatewayClient } = await import('./gateway');
     const client = new GatewayClient(conn);
 
-    await client.speechVoices({ engine: 'qwen3-tts-local' });
-    await client.forgetSpeechVoice('my own', { engine: 'qwen3-tts-local' });
+    await client.speechVoices({ engine: 'zonos3-local' });
+    await client.forgetSpeechVoice('my own', { engine: 'zonos3-local' });
 
     const listed = new URL(String(fetchMock.mock.calls[0]?.[0]));
     const forgotten = new URL(String(fetchMock.mock.calls[1]?.[0]));
     expect(listed.pathname).toBe('/v1/speech/voices');
-    expect(listed.searchParams.get('engine')).toBe('qwen3-tts-local');
+    expect(listed.searchParams.get('engine')).toBe('zonos3-local');
     expect(listed.pathname).not.toContain('/sessions/');
     expect(forgotten.pathname).toBe('/v1/speech/voices/my%20own');
-    expect(forgotten.searchParams.get('engine')).toBe('qwen3-tts-local');
+    expect(forgotten.searchParams.get('engine')).toBe('zonos3-local');
     expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('DELETE');
   });
 });
@@ -2077,13 +2077,13 @@ describe('GatewayClient speakText', () => {
 
     const audio = await new mod.GatewayClient(conn).speakText(sid, 'Say this out loud', {
       voice: 'kristin',
-      engine: 'qwen3-tts-local',
+      engine: 'zonos3-local',
     });
 
     expect(audio.size).toBe(4);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe(
-      `http://gateway.example.com:7890/v1${sid ? '/sessions/session-1' : ''}/speech?engine=qwen3-tts-local`,
+      `http://gateway.example.com:7890/v1${sid ? '/sessions/session-1' : ''}/speech?engine=zonos3-local`,
     );
     expect(init.method).toBe('POST');
     expect(JSON.parse(init.body as string)).toEqual({

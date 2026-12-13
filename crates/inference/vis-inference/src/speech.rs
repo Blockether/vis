@@ -28,12 +28,12 @@ pub(crate) struct Worker {
     pub(crate) models: Resident<crate::tts::Model>,
     limits: Mutex<Limits>,
     preloading: std::sync::atomic::AtomicBool,
-    /// Keeps ONNX Runtime loaded for the decision and Qwen models.
+    /// Keeps ONNX Runtime loaded for the decision models.
     _runtime: Runtime,
     batch: Mutex<()>,
     pub(crate) asr: crate::live::Decoder,
     pub(crate) voices: crate::voice::Voices,
-    pub(crate) qwen: Mutex<Option<crate::qwen::Model>>,
+    pub(crate) zonos: Mutex<Option<vis_infer::Zonos>>,
     /// FireRedVAD weights, shared by the detectors of all live sessions.
     vad: Mutex<Option<vis_infer::Vad>>,
 }
@@ -49,7 +49,7 @@ impl Worker {
             batch: Mutex::new(()),
             asr: crate::live::Decoder::default(),
             voices: crate::voice::Voices::new(home),
-            qwen: Mutex::default(),
+            zonos: Mutex::default(),
             vad: Mutex::default(),
         }
     }
@@ -130,20 +130,22 @@ impl Worker {
     pub(crate) fn synthesize(
         &self,
         work: &SpeechWork,
-        progress: impl FnMut(u32),
+        mut progress: impl FnMut(u32),
     ) -> Result<(u32, Audio), String> {
         let assets = self.required(&work.engine, work.voice.as_deref())?;
         if assets.iter().any(|asset| !self.assets.installed(asset)) {
             return Err("The speech model is not installed".into());
         }
         let _batch = self.batch.lock().map_err(|_| "The speech worker failed")?;
-        if work.engine == crate::qwen::ENGINE {
-            return self.qwen_synthesize(work, progress);
-        }
-        if work.engine == crate::tts::ENGINE {
-            return self.tts_synthesize(work);
-        }
-        Err("The model engine is not available".into())
+        let spoken = if work.engine == crate::zonos::ENGINE {
+            self.zonos_synthesize(work)?
+        } else if work.engine == crate::tts::ENGINE {
+            self.tts_synthesize(work)?
+        } else {
+            return Err("The model engine is not available".into());
+        };
+        progress(100);
+        Ok(spoken)
     }
 
     pub(crate) fn prepare_live(&self) -> Result<(), String> {
@@ -175,8 +177,8 @@ impl Worker {
     }
 
     pub(crate) fn sample(&self, engine: &str, id: &str) -> Result<Option<Audio>, String> {
-        if engine == crate::qwen::ENGINE {
-            return self.qwen_sample(id);
+        if engine == crate::zonos::ENGINE {
+            return self.zonos_sample(id);
         }
         self.sample_path(id)
             .map(|path| {
@@ -193,7 +195,7 @@ impl Worker {
     pub(crate) fn voices(&self, engine: &str) -> Vec<Value> {
         match engine {
             crate::tts::ENGINE => self.tts_voices(),
-            crate::qwen::ENGINE => self.qwen_voices(),
+            crate::zonos::ENGINE => self.zonos_voices(),
             _ => Vec::new(),
         }
     }

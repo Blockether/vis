@@ -11,7 +11,7 @@ Companion under [**General**](configuration.md#machine-settings).
 | Engine | Use | Voices |
 |---|---|---|
 | `supertonic-local` | Fast speech in 31 languages | Presets `M1`–`M5` and `F1`–`F5` |
-| `qwen3-tts-local` | Expressive speech in ten languages. The 3.7 GB model runs at about playback speed on a CPU. | Built-ins such as `ryan` and `serena`, plus added voices |
+| `zonos3-local` | Speech in 43 languages, Polish included, at 44.1 kHz. The 1.2 GB model runs several times faster than playback on a CPU. | Built-ins `savannah`, `wyatt`, `imogen` and `rupert`, plus added voices |
 | `gigaam-local` | Transcription in 21 languages, for recordings and live voice. It also installs the FireRedVAD speech detector (1 MB) that live voice uses. | None |
 
 ## Memory use
@@ -42,21 +42,19 @@ transcription state, which starts loading installed GigaAM before recording.
 
 [Set a voice and engine](speech-api.md#speak-text) in one request. Omit either for its default.
 Short text returns audio at once. For long text, the client waits for a job. Both return mono WAV,
-usually at 24 kHz. `qwen3-tts-local` varies each take. Reuse `seed` to repeat one.
+usually at 24 kHz. `zonos3-local` varies each take. Reuse `seed` to repeat one.
 
 ## Add your own voice
 
 1. With consent, record 3 to 30 seconds of clear speech from one person without music or other voices.
 2. [Add the clip with a name](speech-api.md#add-a-voice). A transcript improves the match.
 
-`qwen3-tts-local` learns from the clip. Vis derives the ID from the name for scripts and settings.
+`zonos3-local` learns from the clip. Vis derives the ID from the name for scripts and settings.
 Any client of the gateway can use voices stored in `~/.vis/voices`.
 
-For added voices, `qwen3-tts-local` downloads another model of about 1.8 GB on first use.
-A CPU takes about 1 to 2 seconds per second of speech. For a closer match, record 5 to 10 seconds
-of calm reading ending at a sentence boundary and give the exact transcript. Trim the clip again
-if speech starts with its words. Languages outside the ten supported ones, such as Polish,
-come out with an accent.
+`zonos3-local` reads an added clip once and keeps its voice print, so later speech runs at full
+speed. For a closer match, record 5 to 10 seconds of calm reading. The voice speaks every supported
+language, whatever the language of the clip.
 
 ## Change or remove a voice
 

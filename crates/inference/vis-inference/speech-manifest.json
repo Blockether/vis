@@ -151,324 +151,104 @@
         "kind": "files",
         "files": [
           {
-            "bytes": 1278241408,
-            "path": "text_embed.onnx",
-            "sha256": "acb3609ae40457f51b3bc3592116f9108bd3d4060482b8321a6d142157e1007e",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/qwen3-tts-customvoice-text_embed.onnx"
+            "bytes": 663150624,
+            "path": "backbone-ptq.gguf",
+            "sha256": "66fceb6d73a8c30bde80249e4112bb308380ab7f3384fa11c8e4048115e4ceec",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-backbone-ptq.gguf"
           },
           {
-            "bytes": 25167636,
-            "path": "codec_embed.onnx",
-            "sha256": "0c2872083c9942ad9994d7490972acfc9b9403a19850cc15f9c9fffd91ff5809",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/qwen3-tts-customvoice-codec_embed.onnx"
+            "bytes": 452325440,
+            "path": "zac-keep2.gguf",
+            "sha256": "834e5b70b88294afc3c702a478487e0664dcc6b574c16fc6167d72444aabeafd",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-zac-keep2.gguf"
           },
           {
-            "bytes": 908835802,
-            "path": "talker_cache.onnx",
-            "sha256": "d206dabba3bc2f849d937b91044fa1ce0ecb197ed0ae259121ebc3d6d7c0ebf5",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/qwen3-tts-customvoice-talker_cache.onnx"
+            "bytes": 45385728,
+            "path": "spk-encoder.gguf",
+            "sha256": "9539f340b70be246005403b9c254732e180e85e0b3c57fb1973f0d6bc6c59bdc",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-spk-encoder.gguf"
           },
           {
-            "bytes": 715419266,
-            "path": "code_predictor_loop.onnx",
-            "sha256": "081b0704b0dd528e771db5a51fa6cb99bd4a8ce484f2e36fd3001d2f8a7a3802",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/qwen3-tts-customvoice-code_predictor_loop.onnx"
+            "bytes": 768,
+            "path": "voices/savannah.f32",
+            "sha256": "6630e4ee8256b760bbc89e4e566c0dd81f59a3c3b98afa41dc7ccd2e01e0539b",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-savannah.f32"
           },
           {
-            "bytes": 276867775,
-            "path": "residual_embed.onnx",
-            "sha256": "e62fbfc7a0258eda6e6bba5375eee1b179fea3ace72ed56d9ffa046cc17166b7",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/qwen3-tts-customvoice-residual_embed.onnx"
+            "bytes": 768,
+            "path": "voices/wyatt.f32",
+            "sha256": "e3ebd56b3004e380f2fa272ce63d3c156cdd577cbf6cbd949a4273eda20c16af",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-wyatt.f32"
           },
           {
-            "bytes": 457908449,
-            "path": "tok_decoder.onnx",
-            "sha256": "ba41e417651ccb5896c854fed480dee5d89b8fa4459164de4ef9ff259861d011",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/qwen3-tts-customvoice-tok_decoder.onnx"
+            "bytes": 768,
+            "path": "voices/imogen.f32",
+            "sha256": "5a829cd772e586593fd99ef6b3933b22026582180420cfa5bed3fc5894d0000b",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-imogen.f32"
           },
           {
-            "bytes": 4908,
-            "path": "config.json",
-            "sha256": "17a07f527a1c25ea30b4e023a184482a23d3e279d697b1dc81b1bde498d29cf9",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/qwen3-tts-customvoice-config.json"
+            "bytes": 768,
+            "path": "voices/rupert.f32",
+            "sha256": "cdbf45f0a92f615c4ae301967939f1719d26485d1ed44b7d2077ef340ba50569",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-rupert.f32"
           },
           {
-            "bytes": 7031645,
-            "path": "tokenizer.json",
-            "sha256": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/qwen3-tts-customvoice-tokenizer.json"
-          }
-        ]
-      },
-      {
-        "host": "upstream",
-        "kind": "files",
-        "files": [
-          {
-            "bytes": 1278241408,
-            "path": "text_embed.onnx",
-            "sha256": "acb3609ae40457f51b3bc3592116f9108bd3d4060482b8321a6d142157e1007e",
-            "url": "https://huggingface.co/speed-brain-ai/Qwen3-TTS-12Hz-1.7B-CustomVoice-ONNX/resolve/2e4a83409d0485aacd525c3c4406ef4391216ebd/cpu_int4/text_embed.onnx"
-          },
-          {
-            "bytes": 25167636,
-            "path": "codec_embed.onnx",
-            "sha256": "0c2872083c9942ad9994d7490972acfc9b9403a19850cc15f9c9fffd91ff5809",
-            "url": "https://huggingface.co/speed-brain-ai/Qwen3-TTS-12Hz-1.7B-CustomVoice-ONNX/resolve/2e4a83409d0485aacd525c3c4406ef4391216ebd/cpu_int4/codec_embed.onnx"
-          },
-          {
-            "bytes": 908835802,
-            "path": "talker_cache.onnx",
-            "sha256": "d206dabba3bc2f849d937b91044fa1ce0ecb197ed0ae259121ebc3d6d7c0ebf5",
-            "url": "https://huggingface.co/speed-brain-ai/Qwen3-TTS-12Hz-1.7B-CustomVoice-ONNX/resolve/2e4a83409d0485aacd525c3c4406ef4391216ebd/cpu_int4/talker_cache.onnx"
-          },
-          {
-            "bytes": 715419266,
-            "path": "code_predictor_loop.onnx",
-            "sha256": "081b0704b0dd528e771db5a51fa6cb99bd4a8ce484f2e36fd3001d2f8a7a3802",
-            "url": "https://huggingface.co/speed-brain-ai/Qwen3-TTS-12Hz-1.7B-CustomVoice-ONNX/resolve/2e4a83409d0485aacd525c3c4406ef4391216ebd/cpu_int4/code_predictor_loop.onnx"
-          },
-          {
-            "bytes": 276867775,
-            "path": "residual_embed.onnx",
-            "sha256": "e62fbfc7a0258eda6e6bba5375eee1b179fea3ace72ed56d9ffa046cc17166b7",
-            "url": "https://huggingface.co/speed-brain-ai/Qwen3-TTS-12Hz-1.7B-CustomVoice-ONNX/resolve/2e4a83409d0485aacd525c3c4406ef4391216ebd/cpu_int4/residual_embed.onnx"
-          },
-          {
-            "bytes": 457908449,
-            "path": "tok_decoder.onnx",
-            "sha256": "ba41e417651ccb5896c854fed480dee5d89b8fa4459164de4ef9ff259861d011",
-            "url": "https://huggingface.co/speed-brain-ai/Qwen3-TTS-12Hz-1.7B-CustomVoice-ONNX/resolve/2e4a83409d0485aacd525c3c4406ef4391216ebd/cpu_int4/tok_decoder.onnx"
-          },
-          {
-            "bytes": 4908,
-            "path": "config.json",
-            "sha256": "17a07f527a1c25ea30b4e023a184482a23d3e279d697b1dc81b1bde498d29cf9",
-            "url": "https://huggingface.co/speed-brain-ai/Qwen3-TTS-12Hz-1.7B-CustomVoice-ONNX/resolve/2e4a83409d0485aacd525c3c4406ef4391216ebd/config.json"
-          },
-          {
-            "bytes": 7031645,
-            "path": "tokenizer.json",
-            "sha256": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
-            "url": "https://huggingface.co/Qwen/Qwen2.5-0.5B/resolve/060db6499f32faf8b98477b0a26969ef7d8b9987/tokenizer.json"
+            "bytes": 11358,
+            "path": "LICENSE.txt",
+            "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-LICENSE.txt"
           }
         ]
       }
     ],
+    "license": "Apache-2.0",
+    "id": "zonos3-mini",
+    "is-redistributed": true,
+    "engine": "zonos3",
+    "source-url": "https://huggingface.co/Zyphra/ZONOS3-Mini",
+    "is-commercial-ok": true,
+    "install-dir": "zonos3-mini",
+    "requires": [
+      "backbone-ptq.gguf",
+      "zac-keep2.gguf",
+      "spk-encoder.gguf",
+      "voices/savannah.f32",
+      "voices/wyatt.f32",
+      "voices/imogen.f32",
+      "voices/rupert.f32",
+      "LICENSE.txt"
+    ],
+    "attribution": "ZONOS3-Mini by Zyphra (https://huggingface.co/Zyphra/ZONOS3-Mini), Apache-2.0 weights; GGUF files and preset speaker embeddings from the same repository. Runs in the Vis engine through the MIT ZONOS3 ggml runtime.",
+    "notice": "ZONOS3-Mini clones a voice from a short clip. Clone only voices you have consent to use.",
     "voices": [
       {
-        "gender": "male",
-        "id": "ryan",
-        "label": "Ryan (lively man, English)",
-        "language": "en"
-      },
-      {
-        "gender": "male",
-        "id": "aiden",
-        "label": "Aiden (American man)",
-        "language": "en"
-      },
-      {
+        "id": "savannah",
+        "label": "Savannah",
+        "language": "en-us",
         "gender": "female",
-        "id": "serena",
-        "label": "Serena (warm woman, Chinese)",
-        "language": "zh"
+        "embedding": "voices/savannah.f32"
       },
       {
-        "gender": "female",
-        "id": "vivian",
-        "label": "Vivian (bright woman, Chinese)",
-        "language": "zh"
-      },
-      {
+        "id": "wyatt",
+        "label": "Wyatt",
+        "language": "en-us",
         "gender": "male",
-        "id": "uncle_fu",
-        "label": "Uncle Fu (deep man, Chinese)",
-        "language": "zh"
+        "embedding": "voices/wyatt.f32"
       },
       {
-        "gender": "male",
-        "id": "dylan",
-        "label": "Dylan (Beijing man)",
-        "language": "zh"
-      },
-      {
-        "gender": "male",
-        "id": "eric",
-        "label": "Eric (Sichuan man)",
-        "language": "zh"
-      },
-      {
+        "id": "imogen",
+        "label": "Imogen",
+        "language": "en-gb",
         "gender": "female",
-        "id": "ono_anna",
-        "label": "Ono Anna (Japanese woman)",
-        "language": "ja"
+        "embedding": "voices/imogen.f32"
       },
       {
-        "gender": "female",
-        "id": "sohee",
-        "label": "Sohee (Korean woman)",
-        "language": "ko"
+        "id": "rupert",
+        "label": "Rupert",
+        "language": "en-gb",
+        "gender": "male",
+        "embedding": "voices/rupert.f32"
       }
-    ],
-    "license": "Apache-2.0",
-    "id": "qwen3-tts-12hz-1.7b-customvoice-int4",
-    "is-redistributed": true,
-    "engine": "qwen-tts",
-    "source-url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
-    "notice": "Tell listeners that the audio is synthetic, and do not use it to imitate a real person without consent.",
-    "is-commercial-ok": true,
-    "install-dir": "qwen3-tts-12hz-1.7b-customvoice-int4",
-    "requires": [
-      "text_embed.onnx",
-      "codec_embed.onnx",
-      "talker_cache.onnx",
-      "code_predictor_loop.onnx",
-      "residual_embed.onnx",
-      "tok_decoder.onnx",
-      "config.json",
-      "tokenizer.json"
-    ],
-    "attribution": "Qwen3-TTS-12Hz-1.7B-CustomVoice by the Qwen team, Alibaba Cloud (https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice), Apache-2.0. ONNX export by speed-brain-ai (https://huggingface.co/speed-brain-ai/Qwen3-TTS-12Hz-1.7B-CustomVoice-ONNX), Apache-2.0, revision 2e4a8340. Tokenizer from Qwen2.5-0.5B by Alibaba Cloud (https://huggingface.co/Qwen/Qwen2.5-0.5B), Apache-2.0."
-  },
-  {
-    "sources": [
-      {
-        "host": "pack",
-        "kind": "files",
-        "files": [
-          {
-            "bytes": 4031014,
-            "path": "codec_embed.onnx",
-            "sha256": "25b29578550d26671c54b245e1efa7a51932f1de2335d5e51812517edcff47d9",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/qwen3-tts-base-codec_embed.onnx"
-          },
-          {
-            "bytes": 44346842,
-            "path": "residual_embed.onnx",
-            "sha256": "21825e1be3c4cf93d020369fe2cdbb4cfc39fee6bf190bb94472b93ed2969301",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/qwen3-tts-base-residual_embed.onnx"
-          },
-          {
-            "bytes": 48691731,
-            "path": "speaker_encoder.onnx",
-            "sha256": "9339938f6f1b1b6a840455da30381c71f0ef202f34381be88f171be4459a938a",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/qwen3-tts-base-speaker_encoder.onnx"
-          },
-          {
-            "bytes": 225554101,
-            "path": "tok_encoder.onnx",
-            "sha256": "4a335eaf525ceef17b457f82704d3bc835d4cb15f42fc6f5908f2e860d3da400",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/qwen3-tts-base-tok_encoder.onnx"
-          },
-          {
-            "bytes": 4494,
-            "path": "config.json",
-            "sha256": "b4f01752d15a488abde3e1ab44723ae4f4b9e68a4037257b098b3737893cc1f9",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/qwen3-tts-base-config.json"
-          }
-        ]
-      },
-      {
-        "host": "upstream",
-        "kind": "files",
-        "files": [
-          {
-            "bytes": 4031014,
-            "path": "codec_embed.onnx",
-            "sha256": "25b29578550d26671c54b245e1efa7a51932f1de2335d5e51812517edcff47d9",
-            "url": "https://huggingface.co/onnx-community/Qwen3-TTS-12Hz-1.7B-Base/resolve/16ec6f3335d919e0e007d825a6f47fdd2cd77594/cpu_int4/codec_embed.onnx"
-          },
-          {
-            "bytes": 44346842,
-            "path": "residual_embed.onnx",
-            "sha256": "21825e1be3c4cf93d020369fe2cdbb4cfc39fee6bf190bb94472b93ed2969301",
-            "url": "https://huggingface.co/onnx-community/Qwen3-TTS-12Hz-1.7B-Base/resolve/16ec6f3335d919e0e007d825a6f47fdd2cd77594/cpu_int4/residual_embed.onnx"
-          },
-          {
-            "bytes": 48691731,
-            "path": "speaker_encoder.onnx",
-            "sha256": "9339938f6f1b1b6a840455da30381c71f0ef202f34381be88f171be4459a938a",
-            "url": "https://huggingface.co/onnx-community/Qwen3-TTS-12Hz-1.7B-Base/resolve/16ec6f3335d919e0e007d825a6f47fdd2cd77594/cpu_int4/speaker_encoder.onnx"
-          },
-          {
-            "bytes": 225554101,
-            "path": "tok_encoder.onnx",
-            "sha256": "4a335eaf525ceef17b457f82704d3bc835d4cb15f42fc6f5908f2e860d3da400",
-            "url": "https://huggingface.co/onnx-community/Qwen3-TTS-12Hz-1.7B-Base/resolve/16ec6f3335d919e0e007d825a6f47fdd2cd77594/cpu_int4/tok_encoder.onnx"
-          },
-          {
-            "bytes": 4494,
-            "path": "config.json",
-            "sha256": "b4f01752d15a488abde3e1ab44723ae4f4b9e68a4037257b098b3737893cc1f9",
-            "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base/resolve/fd4b254389122332181a7c3db7f27e918eec64e3/config.json"
-          }
-        ]
-      }
-    ],
-    "license": "Apache-2.0",
-    "id": "qwen3-tts-12hz-1.7b-base-int4",
-    "is-redistributed": true,
-    "engine": "qwen-tts",
-    "source-url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base",
-    "notice": "Tell listeners that the audio is synthetic, and clone only your own voice or a voice whose owner gave consent.",
-    "is-commercial-ok": true,
-    "install-dir": "qwen3-tts-12hz-1.7b-base-int4",
-    "requires": [
-      "codec_embed.onnx",
-      "residual_embed.onnx",
-      "speaker_encoder.onnx",
-      "tok_encoder.onnx",
-      "config.json"
-    ],
-    "attribution": "Qwen3-TTS-12Hz-1.7B-Base by the Qwen team, Alibaba Cloud (https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base), Apache-2.0. ONNX export by onnx-community (https://huggingface.co/onnx-community/Qwen3-TTS-12Hz-1.7B-Base), Apache-2.0, revision 16ec6f33. Speaks in voices that you import from a recording, with the talker and the code predictor of qwen3-tts-12hz-1.7b-base-vis-export."
-  },
-  {
-    "sources": [
-      {
-        "host": "pack",
-        "kind": "files",
-        "files": [
-          {
-            "bytes": 217076371,
-            "path": "code_predictor_step.onnx",
-            "sha256": "c6c2b956c4599a3807437d884bfc0f05a335e5ce0a676dd9a35c6e48d2b2e414",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/qwen3-tts-base-code_predictor_step.onnx"
-          },
-          {
-            "bytes": 125829714,
-            "path": "code_predictor_embed.onnx",
-            "sha256": "8a48257e0df1996016717bbf6d9e1d8167931bdd838d70b5cf923e4de4040ceb",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/qwen3-tts-base-code_predictor_embed.onnx"
-          },
-          {
-            "bytes": 911518854,
-            "path": "talker_cache.onnx",
-            "sha256": "e4eb22647156265e3b6727aaf71bb1c04ac9881546da734d2c32e6e0a34a2647",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/qwen3-tts-base-vis-talker_cache.onnx"
-          },
-          {
-            "bytes": 204732547,
-            "path": "text_embed.onnx",
-            "sha256": "34eebe817ade654e211362506e7976c26e41e6098773a5ffa8b43724de3a3e91",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/qwen3-tts-base-vis-text_embed.onnx"
-          }
-        ]
-      }
-    ],
-    "license": "Apache-2.0",
-    "id": "qwen3-tts-12hz-1.7b-base-vis-export",
-    "is-redistributed": true,
-    "engine": "qwen-tts",
-    "source-url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base",
-    "is-commercial-ok": true,
-    "install-dir": "qwen3-tts-12hz-1.7b-base-vis-export",
-    "requires": [
-      "code_predictor_step.onnx",
-      "code_predictor_embed.onnx",
-      "talker_cache.onnx",
-      "text_embed.onnx"
-    ],
-    "attribution": "Qwen3-TTS-12Hz-1.7B-Base by the Qwen team, Alibaba Cloud (https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base), Apache-2.0, revision fd4b2543. Vis exports its code predictor with a KV cache and int8 weights. The talker and text embedding are the int4 graphs of onnx-community (https://huggingface.co/onnx-community/Qwen3-TTS-12Hz-1.7B-Base), Apache-2.0, revision 16ec6f33, with int8 activations (bin/export-qwen-base)."
+    ]
   }
 ]

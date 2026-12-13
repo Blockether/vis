@@ -137,7 +137,7 @@ fn models(endpoint: &Endpoint, args: &Arguments, prepare: bool) -> io::Result<Ou
     let options = [
         ("gigaam", "voice", "gigaam-local"),
         ("supertonic", "speech", "supertonic-local"),
-        ("qwen", "speech", "qwen3-tts-local"),
+        ("zonos", "speech", "zonos3-local"),
     ];
     let explicit = prepare && options.iter().any(|(flag, _, _)| args.flag(flag));
     use std::fmt::Write;
@@ -162,7 +162,7 @@ fn models(endpoint: &Endpoint, args: &Arguments, prepare: bool) -> io::Result<Ou
             let label = match *flag {
                 "gigaam" => "GigaAM ASR model",
                 "supertonic" => "Supertonic speech voice",
-                _ => "Qwen3-TTS speech model",
+                _ => "ZONOS3-Mini voice cloning model",
             };
             let _ = writeln!(out, "{label}...\n  ready");
         } else {
@@ -192,7 +192,7 @@ fn models(endpoint: &Endpoint, args: &Arguments, prepare: bool) -> io::Result<Ou
 }
 
 pub(super) fn execute(endpoint: &Endpoint, path: &[&str], args: &Arguments) -> io::Result<Output> {
-    let clone = "engine=qwen3-tts-local";
+    let clone = "engine=zonos3-local";
     match path {
         ["decisions", "models", "status"] => decisions_status(endpoint),
         ["speech", "models", command] => models(endpoint, args, *command == "download"),
@@ -201,7 +201,7 @@ pub(super) fn execute(endpoint: &Endpoint, path: &[&str], args: &Arguments) -> i
             let mut out = String::new();
             for (family, id) in [
                 ("supertonic", "supertonic-local"),
-                ("qwen", "qwen3-tts-local"),
+                ("zonos", "zonos3-local"),
             ] {
                 let row = endpoint.request(
                     Method::GET,
@@ -279,8 +279,8 @@ pub(super) fn execute(endpoint: &Endpoint, path: &[&str], args: &Arguments) -> i
             )))
         }
         ["speech", "say"] => {
-            let engine = if args.flag("qwen") {
-                "qwen3-tts-local"
+            let engine = if args.flag("zonos") {
+                "zonos3-local"
             } else {
                 "supertonic-local"
             };

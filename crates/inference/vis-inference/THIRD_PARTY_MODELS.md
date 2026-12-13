@@ -12,9 +12,7 @@ This file is generated from `crates/inference/vis-inference/speech-manifest.json
 | `gigaam-multilingual-v2-q8` | MIT | yes | the Vis assets release | automatically |
 | `fireredvad-stream-q8` | Apache-2.0 | yes | the Vis assets release | only when asked for by name |
 | `supertonic-3` | OpenRAIL-M | yes | the Vis assets release | automatically |
-| `qwen3-tts-12hz-1.7b-customvoice-int4` | Apache-2.0 | yes | the Vis assets release | automatically |
-| `qwen3-tts-12hz-1.7b-base-int4` | Apache-2.0 | yes | the Vis assets release | automatically |
-| `qwen3-tts-12hz-1.7b-base-vis-export` | Apache-2.0 | yes | the Vis assets release | automatically |
+| `zonos3-mini` | Apache-2.0 | yes | the Vis assets release | automatically |
 | `laya-typed-decisions` | Apache-2.0 | yes | the Vis assets release | only when asked for by name |
 | `gliner2.5-base` | Apache-2.0 | yes | the Vis assets release | only when asked for by name |
 | `gliner2.5-small` | Apache-2.0 | yes | the Vis assets release | only when asked for by name |
@@ -63,45 +61,19 @@ Supertonic 3 by Supertone (https://huggingface.co/Supertone/supertonic-3), OpenR
 - Downloaded from, in order:
   - the Vis assets release, 398 MB, 2 files - <https://github.com/Blockether/vis>
 
-## `qwen3-tts-12hz-1.7b-customvoice-int4`
+## `zonos3-mini`
 
-Engine `qwen-tts` - Apache-2.0 - commercial use permitted - hosted by Vis
+Engine `zonos3` - Apache-2.0 - commercial use permitted - hosted by Vis
 
-Qwen3-TTS-12Hz-1.7B-CustomVoice by the Qwen team, Alibaba Cloud (https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice), Apache-2.0. ONNX export by speed-brain-ai (https://huggingface.co/speed-brain-ai/Qwen3-TTS-12Hz-1.7B-CustomVoice-ONNX), Apache-2.0, revision 2e4a8340. Tokenizer from Qwen2.5-0.5B by Alibaba Cloud (https://huggingface.co/Qwen/Qwen2.5-0.5B), Apache-2.0.
+ZONOS3-Mini by Zyphra (https://huggingface.co/Zyphra/ZONOS3-Mini), Apache-2.0 weights; GGUF files and preset speaker embeddings from the same repository. Runs in the Vis engine through the MIT ZONOS3 ggml runtime.
 
-> Tell listeners that the audio is synthetic, and do not use it to imitate a real person without consent.
+> ZONOS3-Mini clones a voice from a short clip. Clone only voices you have consent to use.
 
-- Source: <https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice>
-- Voices: Ryan (lively man, English), Aiden (American man), Serena (warm woman, Chinese), Vivian (bright woman, Chinese), Uncle Fu (deep man, Chinese), Dylan (Beijing man), Eric (Sichuan man), Ono Anna (Japanese woman), Sohee (Korean woman)
-- Installs into: `~/.vis/models/qwen3-tts-12hz-1.7b-customvoice-int4`
+- Source: <https://huggingface.co/Zyphra/ZONOS3-Mini>
+- Voices: savannah, wyatt, imogen, rupert
+- Installs into: `~/.vis/models/zonos3-mini`
 - Downloaded from, in order:
-  - the Vis assets release, 3669 MB, 8 files - <https://github.com/Blockether/vis>
-  - the publisher, 3669 MB, 8 files - <https://huggingface.co/speed-brain-ai/Qwen3-TTS-12Hz-1.7B-CustomVoice-ONNX>
-
-## `qwen3-tts-12hz-1.7b-base-int4`
-
-Engine `qwen-tts` - Apache-2.0 - commercial use permitted - hosted by Vis
-
-Qwen3-TTS-12Hz-1.7B-Base by the Qwen team, Alibaba Cloud (https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base), Apache-2.0. ONNX export by onnx-community (https://huggingface.co/onnx-community/Qwen3-TTS-12Hz-1.7B-Base), Apache-2.0, revision 16ec6f33. Speaks in voices that you import from a recording, with the talker and the code predictor of qwen3-tts-12hz-1.7b-base-vis-export.
-
-> Tell listeners that the audio is synthetic, and clone only your own voice or a voice whose owner gave consent.
-
-- Source: <https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base>
-- Installs into: `~/.vis/models/qwen3-tts-12hz-1.7b-base-int4`
-- Downloaded from, in order:
-  - the Vis assets release, 323 MB, 5 files - <https://github.com/Blockether/vis>
-  - the publisher, 323 MB, 5 files - <https://huggingface.co/onnx-community/Qwen3-TTS-12Hz-1.7B-Base>
-
-## `qwen3-tts-12hz-1.7b-base-vis-export`
-
-Engine `qwen-tts` - Apache-2.0 - commercial use permitted - hosted by Vis
-
-Qwen3-TTS-12Hz-1.7B-Base by the Qwen team, Alibaba Cloud (https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base), Apache-2.0, revision fd4b2543. Vis exports its code predictor with a KV cache and int8 weights. The talker and text embedding are the int4 graphs of onnx-community (https://huggingface.co/onnx-community/Qwen3-TTS-12Hz-1.7B-Base), Apache-2.0, revision 16ec6f33, with int8 activations (bin/export-qwen-base).
-
-- Source: <https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base>
-- Installs into: `~/.vis/models/qwen3-tts-12hz-1.7b-base-vis-export`
-- Downloaded from, in order:
-  - the Vis assets release, 1459 MB, 4 files - <https://github.com/Blockether/vis>
+  - the Vis assets release, 1,161 MB, 8 files - <https://github.com/Blockether/vis>
 
 ## Decision models
 

@@ -14,8 +14,8 @@ mod jobs;
 mod laya;
 mod live;
 mod pressure;
-mod qwen;
 mod resident;
+mod zonos;
 pub use resident::Limits as SpeechLimits;
 mod speech;
 mod transcript;
@@ -268,7 +268,7 @@ impl Inference for NativeInference {
                 Direction::Synthesize => (
                     &[
                         (tts::ENGINE, "Supertonic (local)", false),
-                        (qwen::ENGINE, "Qwen3-TTS (local)", true),
+                        (zonos::ENGINE, "ZONOS3-Mini (local)", true),
                     ],
                     "VIS_SPEECH_SYNTHESIS_ENGINE",
                 ),

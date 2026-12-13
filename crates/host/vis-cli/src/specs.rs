@@ -386,7 +386,7 @@ pub(super) const SPECS: &[Spec] = &[
     Spec {
         path: &["speech", "models", "download"],
         doc: "Prepare gateway speech models.",
-        usage: Some("vis-agent speech models download [--gigaam|--supertonic|--qwen|--all]"),
+        usage: Some("vis-agent speech models download [--gigaam|--supertonic|--zonos|--all]"),
         raw: false,
         runnable: true,
         args: &[
@@ -407,8 +407,8 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "qwen",
-                doc: "Prepare Qwen3-TTS speech (3.7 GB).",
+                name: "zonos",
+                doc: "Prepare ZONOS3-Mini voice cloning (1.2 GB).",
                 kind: Kind::Bool,
                 flag: true,
                 required: false,
@@ -512,7 +512,7 @@ pub(super) const SPECS: &[Spec] = &[
         path: &["speech", "say"],
         doc: "Synthesize a line in the gateway.",
         usage: Some(
-            "vis-agent speech say <text> [--voice ID] [--supertonic|--qwen] [--out FILE.wav]",
+            "vis-agent speech say <text> [--voice ID] [--supertonic|--zonos] [--out FILE.wav]",
         ),
         raw: false,
         runnable: true,
@@ -542,8 +542,8 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "qwen",
-                doc: "Use Qwen3-TTS.",
+                name: "zonos",
+                doc: "Use ZONOS3-Mini.",
                 kind: Kind::Bool,
                 flag: true,
                 required: false,
