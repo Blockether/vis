@@ -101,12 +101,23 @@ fn read(
     interactive: bool,
     home: Option<&Path>,
 ) -> io::Result<BTreeMap<String, String>> {
-    let mark = format!("__VIS_LOGIN_ENV_{}__", std::process::id());
     let mut command = Command::new(shell);
     command.arg("-l");
     if interactive {
         command.arg("-i");
     }
+    capture(command, home)
+}
+
+/// A login Bash reads .bash_profile, not necessarily .bashrc.
+pub(crate) fn bash_profile(home: &Path) -> io::Result<BTreeMap<String, String>> {
+    let mut command = Command::new("/bin/bash");
+    command.arg("-i").current_dir(home).env_remove("BASH_ENV");
+    capture(command, Some(home))
+}
+
+fn capture(mut command: Command, home: Option<&Path>) -> io::Result<BTreeMap<String, String>> {
+    let mark = format!("__VIS_LOGIN_ENV_{}__", std::process::id());
     command
         .arg("-c")
         .arg(format!(

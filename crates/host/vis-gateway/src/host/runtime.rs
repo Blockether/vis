@@ -2027,11 +2027,7 @@ fn named_roots(
 
 pub(super) fn host_roots(state: &Path) -> io::Result<(PathBuf, PathBuf)> {
     let state = canonicalize(state)?;
-    let home = canonicalize(
-        env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| state.clone()),
-    )?;
+    let home = canonicalize(crate::shell_profile::home().unwrap_or_else(|| state.clone()))?;
     Ok((state, home))
 }
 
@@ -2266,9 +2262,21 @@ impl vis_tools::native::Environment for UserEnv {
         _: &vis_tools::Caller,
         _: &Path,
     ) -> Result<BTreeMap<String, String>, vis_tools::Error> {
-        Ok(env::vars()
-            .filter(|(key, _)| !key.starts_with("VIS_"))
-            .collect())
+        let vars = env::vars();
+        #[cfg(windows)]
+        let vars = vars.map(|(key, value)| (key.to_ascii_uppercase(), value));
+        let mut values: BTreeMap<_, _> = vars.filter(|(key, _)| !key.starts_with("VIS_")).collect();
+        crate::shell_profile::extend(&mut values);
+        if let Some(home) = crate::shell_profile::home() {
+            values.insert("HOME".into(), home.to_string_lossy().into_owned());
+        }
+        let dirs = crate::shell_profile::paths();
+        if !dirs.is_empty()
+            && let Ok(path) = env::join_paths(dirs)
+        {
+            values.insert("PATH".into(), path.to_string_lossy().into_owned());
+        }
+        Ok(values)
     }
     fn source(
         &self,
@@ -2288,13 +2296,11 @@ impl vis_tools::native::Environment for UserEnv {
 #[cfg(not(windows))]
 fn jailed_path(home: &Path) -> String {
     let system = ["/usr/bin", "/bin"].map(PathBuf::from);
-    let inherited: Vec<PathBuf> = env::var_os("PATH")
-        .map(|path| env::split_paths(&path).collect())
-        .unwrap_or_default();
     let mut dirs: Vec<PathBuf> = Vec::new();
     for dir in [home.join(".cargo/bin")]
         .into_iter()
-        .chain(inherited)
+        .chain(crate::shell_profile::paths())
+        .chain([home.join(".local/bin"), home.join("bin")])
         .chain(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from))
         .filter(|dir| dir.is_absolute() && dir.is_dir() && !system.contains(dir))
         .chain(system.clone())
@@ -2353,18 +2359,31 @@ impl vis_tools::native::Environment for ShellEnv {
             let path = format!(
                 r"{programs}\PowerShell\7;{system}\System32;{system};{system}\System32\WindowsPowerShell\v1.0"
             );
-            Ok([
-                ("HOME", home.clone()),
-                ("USERPROFILE", home),
-                ("PATH", path),
-                ("PATHEXT", ".COM;.EXE;.BAT;.CMD;.PS1".into()),
-                ("SystemRoot", system.clone()),
-                ("windir", system.clone()),
-                ("ComSpec", format!(r"{system}\System32\cmd.exe")),
-                ("ProgramFiles", programs),
-            ]
-            .map(|(key, value)| (key.into(), value))
-            .into())
+            let mut dirs = Vec::new();
+            for dir in crate::shell_profile::paths()
+                .into_iter()
+                .chain(env::split_paths(&path))
+            {
+                if dir.is_absolute() && !dirs.contains(&dir) {
+                    dirs.push(dir);
+                }
+            }
+            let path = env::join_paths(dirs).map_or(path, |v| v.to_string_lossy().into_owned());
+            let mut values = crate::shell_profile::windows_values();
+            values.extend(
+                [
+                    ("HOME", home.clone()),
+                    ("USERPROFILE", home),
+                    ("PATH", path),
+                    ("PATHEXT", ".COM;.EXE;.BAT;.CMD;.PS1".into()),
+                    ("SystemRoot", system.clone()),
+                    ("windir", system.clone()),
+                    ("ComSpec", format!(r"{system}\System32\cmd.exe")),
+                    ("ProgramFiles", programs),
+                ]
+                .map(|(key, value)| (key.to_owned(), value)),
+            );
+            Ok(values)
         }
         #[cfg(not(windows))]
         {
@@ -2374,6 +2393,7 @@ impl vis_tools::native::Environment for ShellEnv {
             let mut env: BTreeMap<String, String> = env::vars()
                 .filter(|(key, _)| vis_guest::native::requestable_worker_env(key))
                 .collect();
+            crate::shell_profile::extend(&mut env);
             env.insert("HOME".into(), self.home.to_string_lossy().into_owned());
             env.insert("PATH".into(), jailed_path(&self.home));
             env.extend(self.proxy.iter().cloned());
@@ -2404,10 +2424,15 @@ mod file_gate_tests {
     fn the_jailed_path_puts_the_cargo_tools_first() {
         let home = std::env::temp_dir().join(format!("vis-jail-path-{}", std::process::id()));
         fs::create_dir_all(home.join(".cargo/bin")).unwrap();
+        fs::create_dir_all(home.join(".local/bin")).unwrap();
         let path = jailed_path(&home);
         let bare = jailed_path(&home.join("none"));
         let _ = fs::remove_dir_all(&home);
         assert!(path.starts_with(&format!("{}:", home.join(".cargo/bin").display())));
+        assert!(
+            path.split(':')
+                .any(|dir| Path::new(dir) == home.join(".local/bin"))
+        );
         assert!(path.ends_with(":/usr/bin:/bin"));
         assert!(!bare.contains(&home.join("none/.cargo").display().to_string()));
         // The gateway PATH (the login shell PATH) reaches the jail.

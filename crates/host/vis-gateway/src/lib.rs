@@ -39,6 +39,7 @@ pub mod push;
 mod runtime_dir;
 mod server;
 mod session_logs;
+mod shell_profile;
 mod site;
 mod sound_settings;
 mod store;
@@ -72,11 +73,11 @@ fn nonblank(name: &str) -> Option<String> {
 
 impl Options {
     fn new(globals: &vis_cli::Globals, args: &vis_cli::Arguments) -> io::Result<Self> {
-        let user_home = globals.user_home.as_ref().map(PathBuf::from).or_else(|| {
-            env::var_os("HOME")
-                .filter(|p| !p.is_empty())
-                .map(PathBuf::from)
-        });
+        let user_home = globals
+            .user_home
+            .as_ref()
+            .map(PathBuf::from)
+            .or_else(shell_profile::home);
         let expand = |path: PathBuf| -> io::Result<PathBuf> {
             if let Ok(tail) = path.strip_prefix("~") {
                 Ok(user_home
@@ -417,6 +418,10 @@ fn serve(options: Options) -> io::Result<()> {
         login_env::adopt();
     }
     let rt = gateway_runtime()?;
+    shell_profile::init(
+        #[cfg(windows)]
+        &rt,
+    );
     tokio::task::LocalSet::new().block_on(&rt, server::serve(options))
 }
 
