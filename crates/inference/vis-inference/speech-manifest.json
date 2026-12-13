@@ -40,6 +40,40 @@
         "kind": "files",
         "files": [
           {
+            "bytes": 740292,
+            "path": "fireredvad-stream.q8.vvad",
+            "sha256": "dc4e4a75bd65116e33c93ea0baa2b10ebe47aa469f89f4c34630a67c1804e512",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/fireredvad-stream.q8.vvad"
+          },
+          {
+            "bytes": 11357,
+            "path": "LICENSE.txt",
+            "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/fireredvad-LICENSE.txt"
+          }
+        ]
+      }
+    ],
+    "license": "Apache-2.0",
+    "id": "fireredvad-stream-q8",
+    "is-redistributed": true,
+    "engine": "fireredvad",
+    "source-url": "https://huggingface.co/FireRedTeam/FireRedVAD/tree/7990aaccc6b7aec1e527743bd30201f2c4a03b8c",
+    "is-commercial-ok": true,
+    "install-dir": "fireredvad-stream-q8",
+    "requires": [
+      "fireredvad-stream.q8.vvad",
+      "LICENSE.txt"
+    ],
+    "attribution": "FireRedVAD Stream-VAD by FireRedTeam, Xiaohongshu (https://huggingface.co/FireRedTeam/FireRedVAD), Apache-2.0, revision 7990aacc. int8 conversion for the Vis C engine by the Vis project, published under the same terms."
+  },
+  {
+    "sources": [
+      {
+        "host": "pack",
+        "kind": "files",
+        "files": [
+          {
             "bytes": 398113708,
             "path": "supertonic3.tstt",
             "sha256": "b184f0777e6983a65ba564fa3de09217bb2b7291080ea64d6f71c879086aa924",

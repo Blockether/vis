@@ -10,6 +10,7 @@ This file is generated from `crates/inference/vis-inference/speech-manifest.json
 | Model | License | Commercial use | Source | Installation |
 | --- | --- | --- | --- | --- |
 | `gigaam-multilingual-v2-q8` | MIT | yes | the Vis assets release | automatically |
+| `fireredvad-stream-q8` | Apache-2.0 | yes | the Vis assets release | only when asked for by name |
 | `supertonic-3` | OpenRAIL-M | yes | the Vis assets release | automatically |
 | `qwen3-tts-12hz-1.7b-customvoice-int4` | Apache-2.0 | yes | the Vis assets release | automatically |
 | `qwen3-tts-12hz-1.7b-base-int4` | Apache-2.0 | yes | the Vis assets release | automatically |
@@ -36,6 +37,17 @@ GigaAM Multilingual v2 by SberDevices (https://huggingface.co/ai-sage/GigaAM-Mul
 - Installs into: `~/.vis/models/gigaam-multilingual-v2-q8`
 - Downloaded from, in order:
   - the Vis assets release, 823 MB, 2 files - <https://github.com/Blockether/vis>
+
+## `fireredvad-stream-q8`
+
+Engine `fireredvad` - Apache-2.0 - commercial use permitted - hosted by Vis
+
+FireRedVAD Stream-VAD by FireRedTeam, Xiaohongshu (https://huggingface.co/FireRedTeam/FireRedVAD), Apache-2.0, revision 7990aacc. int8 conversion for the Vis C engine by the Vis project, published under the same terms.
+
+- Source: <https://huggingface.co/FireRedTeam/FireRedVAD/tree/7990aaccc6b7aec1e527743bd30201f2c4a03b8c>
+- Installs into: `~/.vis/models/fireredvad-stream-q8`
+- Downloaded from, in order:
+  - the Vis assets release, 1 MB, 2 files - <https://github.com/Blockether/vis>
 
 ## `supertonic-3`
 
