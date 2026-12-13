@@ -8,9 +8,15 @@
 #define ST_WIN 4
 #define ST_VOCAB 8322
 
-typedef struct { const float *dw, *dwb, *lnw, *lnb, *p1, *p1b, *p2, *p2b, *gamma; } st_cnx_t;
+/* A 1x1 convolution weight [N][K] (st_conv1). tools/convert_supertonic.py --q8 stores the large ones as int8 with one
+ * f32 scale per output row (<name> int8 [N][K], scales [N]); the rest, and every file from the plain converter, is
+ * f32. TSTT_FLAG_DEQUANT widens the int8 rows at load, so one file gives both paths for an A/B measurement. */
+typedef struct { const float *f; const int8_t *q; const float *s; const int32_t *wsum; int N, K; } st_w_t;
+
+typedef struct { const float *dw, *dwb, *lnw, *lnb, *p1b, *p2b, *gamma; st_w_t p1, p2; } st_cnx_t;
 typedef struct {
-    const float *q, *qb, *k, *kb, *v, *vb, *o, *ob, *ek, *ev, *n1w, *n1b, *f1, *f1b, *f2, *f2b, *n2w, *n2b;
+    st_w_t q, k, v, o, f1, f2;
+    const float *qb, *kb, *vb, *ob, *ek, *ev, *n1w, *n1b, *f1b, *f2b, *n2w, *n2b;
 } st_att_t;
 typedef struct {
     const float *emb, *sent_tok, *proj, *g0, *g0b, *prelu, *g1, *g1b;
@@ -25,6 +31,57 @@ static const float *st_f32(tstt_model *m, size_t count, const char *fmt, int i)
     return F32(m, name, count, 0);
 }
 
+
+/* GEMM context for the int8 weights: the kernel table the model picked and a pool of ST_THREADS threads (default 4,
+ * the same default the f32 path below uses). Supertonic synthesis is single-threaded per model, like st_threads. */
+static tstt_ctx st_ctx;
+static int st_ctx_ready;
+
+static st_w_t st_w(tstt_model *m, int N, int K, const char *name)
+{
+    st_w_t w;
+    memset(&w, 0, sizeof w);
+    w.N = N;
+    w.K = K;
+    const tdir_t *t = find(m, name);
+    if (!t) { fail(m, "missing tensor %s", name); return w; }
+    if (t->dtype == DT_F32) {
+        if (n_elems(t) != (uint64_t)N * (uint64_t)K) { fail(m, "%s: expected %dx%d f32 values", name, N, K); return w; }
+        w.f = (const float *)(m->base + t->offset);
+        return w;
+    }
+    if (t->dtype != DT_I8) { fail(m, "%s: expected f32 or int8 weights", name); return w; }
+    if (t->ndim != 2 || (int)t->shape[0] != N || (int)t->shape[1] != K || (int)t->group != K) {
+        fail(m, "%s: int8 weights are not [%d][%d] with per-row scales", name, N, K);
+        return w;
+    }
+    if (K % 16) { fail(m, "%s: int8 weights need K %% 16 (K=%d)", name, K); return w; }
+    const int8_t *q = (const int8_t *)(m->base + t->offset);
+    if (m->flags & TSTT_FLAG_DEQUANT) {
+        float *f = (float *)own(m, sizeof(float) * (size_t)N * K);
+        if (!f) return w;
+        for (size_t n = 0; n < (size_t)N * K; n++) f[n] = q[n] * ((const float *)(m->base + t->scale_offset))[n / K];
+        w.f = f;
+        return w;
+    }
+    w.q = q;
+    w.s = (const float *)(m->base + t->scale_offset);
+    if (m->k->gemm_q8u) { /* AVX-VNNI: row sums for the unsigned-activation GEMM (computed once, N int32) */
+        int32_t *ws = (int32_t *)own(m, sizeof(int32_t) * (size_t)N);
+        if (!ws) return w;
+        tstt_row_sums(q, N, K, ws);
+        w.wsum = ws;
+    }
+    return w;
+}
+
+static st_w_t st_wf(tstt_model *m, int N, int K, const char *fmt, int i)
+{
+    char name[192];
+    snprintf(name, sizeof name, fmt, i);
+    return st_w(m, N, K, name);
+}
+
 static int st_dp_load(tstt_model *m, st_dp_t *s)
 {
     s->emb = F32(m, "dp:text_embedder/char_embedder/Gather#0", (size_t)ST_VOCAB * ST_C, 0);
@@ -35,29 +92,29 @@ static int st_dp_load(tstt_model *m, st_dp_t *s)
         c->dwb = st_f32(m, ST_C, "dp:convnext/convnext.%d/dwconv/Conv#2", i);
         c->lnw = st_f32(m, ST_C, "dp:convnext/convnext.%d/norm/norm/LayerNormalization#1", i);
         c->lnb = st_f32(m, ST_C, "dp:convnext/convnext.%d/norm/norm/LayerNormalization#2", i);
-        c->p1 = st_f32(m, ST_FF * ST_C, "dp:convnext/convnext.%d/pwconv1/Conv#1", i);
+        c->p1 = st_wf(m, ST_FF, ST_C, "dp:convnext/convnext.%d/pwconv1/Conv#1", i);
         c->p1b = st_f32(m, ST_FF, "dp:convnext/convnext.%d/pwconv1/Conv#2", i);
-        c->p2 = st_f32(m, ST_C * ST_FF, "dp:convnext/convnext.%d/pwconv2/Conv#1", i);
+        c->p2 = st_wf(m, ST_C, ST_FF, "dp:convnext/convnext.%d/pwconv2/Conv#1", i);
         c->p2b = st_f32(m, ST_C, "dp:convnext/convnext.%d/pwconv2/Conv#2", i);
         c->gamma = st_f32(m, ST_C, "dp:convnext/convnext.%d/Mul_2#0", i);
     }
     for (int i = 0; i < 2; i++) {
         st_att_t *a = &s->dpa[i];
-        a->q = st_f32(m, ST_C * ST_C, "dp:attn_encoder/attn_layers.%d/conv_q/Conv#1", i);
+        a->q = st_wf(m, ST_C, ST_C, "dp:attn_encoder/attn_layers.%d/conv_q/Conv#1", i);
         a->qb = st_f32(m, ST_C, "dp:attn_encoder/attn_layers.%d/conv_q/Conv#2", i);
-        a->k = st_f32(m, ST_C * ST_C, "dp:attn_encoder/attn_layers.%d/conv_k/Conv#1", i);
+        a->k = st_wf(m, ST_C, ST_C, "dp:attn_encoder/attn_layers.%d/conv_k/Conv#1", i);
         a->kb = st_f32(m, ST_C, "dp:attn_encoder/attn_layers.%d/conv_k/Conv#2", i);
-        a->v = st_f32(m, ST_C * ST_C, "dp:attn_encoder/attn_layers.%d/conv_v/Conv#1", i);
+        a->v = st_wf(m, ST_C, ST_C, "dp:attn_encoder/attn_layers.%d/conv_v/Conv#1", i);
         a->vb = st_f32(m, ST_C, "dp:attn_encoder/attn_layers.%d/conv_v/Conv#2", i);
-        a->o = st_f32(m, ST_C * ST_C, "dp:attn_encoder/attn_layers.%d/conv_o/Conv#1", i);
+        a->o = st_wf(m, ST_C, ST_C, "dp:attn_encoder/attn_layers.%d/conv_o/Conv#1", i);
         a->ob = st_f32(m, ST_C, "dp:attn_encoder/attn_layers.%d/conv_o/Conv#2", i);
         a->ek = st_f32(m, (2 * ST_WIN + 1) * ST_HD, "dp:attn_encoder/attn_layers.%d/Pad#0", i);
         a->ev = st_f32(m, (2 * ST_WIN + 1) * ST_HD, "dp:attn_encoder/attn_layers.%d/Pad_5#0", i);
         a->n1w = st_f32(m, ST_C, "dp:attn_encoder/norm_layers_1.%d/norm/LayerNormalization#1", i);
         a->n1b = st_f32(m, ST_C, "dp:attn_encoder/norm_layers_1.%d/norm/LayerNormalization#2", i);
-        a->f1 = st_f32(m, ST_FF * ST_C, "dp:attn_encoder/ffn_layers.%d/conv_1/Conv#1", i);
+        a->f1 = st_wf(m, ST_FF, ST_C, "dp:attn_encoder/ffn_layers.%d/conv_1/Conv#1", i);
         a->f1b = st_f32(m, ST_FF, "dp:attn_encoder/ffn_layers.%d/conv_1/Conv#2", i);
-        a->f2 = st_f32(m, ST_C * ST_FF, "dp:attn_encoder/ffn_layers.%d/conv_2/Conv#1", i);
+        a->f2 = st_wf(m, ST_C, ST_FF, "dp:attn_encoder/ffn_layers.%d/conv_2/Conv#1", i);
         a->f2b = st_f32(m, ST_C, "dp:attn_encoder/ffn_layers.%d/conv_2/Conv#2", i);
         a->n2w = st_f32(m, ST_C, "dp:attn_encoder/norm_layers_2.%d/norm/LayerNormalization#1", i);
         a->n2b = st_f32(m, ST_C, "dp:attn_encoder/norm_layers_2.%d/norm/LayerNormalization#2", i);
@@ -107,10 +164,43 @@ static void st_conv_rows(const st_conv_job *j)
 static void *st_conv_main(void *p) { st_conv_rows((const st_conv_job *)p); return NULL; }
 
 static int st_threads = 0; /* 0: read ST_THREADS, default 4 */
+static int st_err;         /* sticky: an allocation failed (the callers of st_conv1 return void) */
+
+/* int8 weights, O(L*C) reads instead of O*C per frame: y[o][t] = b[o] + s[o] * sum_c q[o][c] * xq[t][c]. The GEMM
+ * kernels take one activation row per time step, so the input is transposed to [L][C] and the result read back from
+ * [L][O]; two buffers keep the largest shapes between convolutions (the vocoder's reach tens of MB). */
+static float *st_xf, *st_yf;
+static size_t st_xcap, st_ycap;
+
+static void st_conv1_q8(const st_w_t *W, const float *b, const float *x, float *y, int O, int C, int L)
+{
+    const size_t xs = (size_t)C * L, ys = (size_t)O * L;
+    if (st_xcap < xs) {
+        float *p = (float *)realloc(st_xf, sizeof(float) * xs);
+        if (!p) { st_err = 1; return; }
+        st_xf = p;
+        st_xcap = xs;
+    }
+    if (st_ycap < ys) {
+        float *p = (float *)realloc(st_yf, sizeof(float) * ys);
+        if (!p) { st_err = 1; return; }
+        st_yf = p;
+        st_ycap = ys;
+    }
+    for (int c = 0; c < C; c++)
+        for (int t = 0; t < L; t++) st_xf[(size_t)t * C + c] = x[(size_t)c * L + t];
+    mat_t w = { .N = O, .K = C, .G = C, .q = W->q, .s = W->s, .wsum = W->wsum };
+    if (tstt_gemm(&st_ctx, &w, b, st_xf, L, st_yf)) { st_err = 1; return; }
+    for (int t = 0; t < L; t++)
+        for (int o = 0; o < O; o++) y[(size_t)o * L + t] = st_yf[(size_t)t * O + o];
+}
 
 /* y[O][L] = W[O][C] x[C][L] + b (b may be NULL); large products are split by output rows across threads. */
-static void st_conv1(const float *W, const float *b, const float *x, float *y, int O, int C, int L)
+static void st_conv1(const st_w_t *W, const float *b, const float *x, float *y, int O, int C, int L)
 {
+    if (W->q) { st_conv1_q8(W, b, x, y, O, C, L); return; }
+    const float *Wf = W->f;
+    if (!Wf) return;
     if (st_threads <= 0) {
         const char *e = getenv("ST_THREADS");
         st_threads = e && atoi(e) > 0 ? atoi(e) : 4;
@@ -123,7 +213,7 @@ static void st_conv1(const float *W, const float *b, const float *x, float *y, i
     int per = ((O + n - 1) / n + 3) & ~3;
     for (int i = 0; i < n; i++) {
         int o0 = i * per, o1 = o0 + per < O ? o0 + per : O;
-        jobs[i] = (st_conv_job){ W, b, x, y, O, C, L, o0 < O ? o0 : O, o1 };
+        jobs[i] = (st_conv_job){ Wf, b, x, y, O, C, L, o0 < O ? o0 : O, o1 };
     }
     for (int i = 1; i < n; i++)
         if (pthread_create(&th[i], NULL, st_conv_main, &jobs[i]) != 0) { st_conv_rows(&jobs[i]); th[i] = 0; }
@@ -151,9 +241,9 @@ static void st_ln(float *x, const float *w, const float *b, int C, int L)
 static void st_attend(const st_att_t *a, const float *x, float *q, float *k, float *v, float *o, float *sc, int C,
                       int HD, int L)
 {
-    st_conv1(a->q, a->qb, x, q, C, C, L);
-    st_conv1(a->k, a->kb, x, k, C, C, L);
-    st_conv1(a->v, a->vb, x, v, C, C, L);
+    st_conv1(&a->q, a->qb, x, q, C, C, L);
+    st_conv1(&a->k, a->kb, x, k, C, C, L);
+    st_conv1(&a->v, a->vb, x, v, C, C, L);
     const float scale = 1.0f / sqrtf((float)HD);
     for (int h = 0; h < C / HD; h++) {
         const float *Q = q + (size_t)h * HD * L, *K = k + (size_t)h * HD * L, *V = v + (size_t)h * HD * L;
@@ -209,9 +299,9 @@ static float st_duration(const st_dp_t *s, const int *ids, int n, const float *s
                 r[(size_t)c * L + t] = acc;
             }
         st_ln(r, b->lnw, b->lnb, C, L);
-        st_conv1(b->p1, b->p1b, r, h, ST_FF, C, L);
+        st_conv1(&b->p1, b->p1b, r, h, ST_FF, C, L);
         for (size_t e = 0; e < (size_t)ST_FF * L; e++) h[e] = 0.5f * h[e] * (1.0f + erff(h[e] * 0.70710678f));
-        st_conv1(b->p2, b->p2b, h, r, C, ST_FF, L);
+        st_conv1(&b->p2, b->p2b, h, r, C, ST_FF, L);
         for (int c = 0; c < C; c++)
             for (int t = 0; t < L; t++) x[(size_t)c * L + t] += b->gamma[c] * r[(size_t)c * L + t];
     }
@@ -219,12 +309,12 @@ static float st_duration(const st_dp_t *s, const int *ids, int n, const float *s
     for (int i = 0; i < 2; i++) {
         const st_att_t *a = &s->dpa[i];
         st_attend(a, x, q, k, v, o, sc, ST_C, ST_HD, L);
-        st_conv1(a->o, a->ob, o, r, C, C, L);
+        st_conv1(&a->o, a->ob, o, r, C, C, L);
         for (size_t e = 0; e < (size_t)C * L; e++) x[e] += r[e];
         st_ln(x, a->n1w, a->n1b, C, L);
-        st_conv1(a->f1, a->f1b, x, h, ST_FF, C, L);
+        st_conv1(&a->f1, a->f1b, x, h, ST_FF, C, L);
         for (size_t e = 0; e < (size_t)ST_FF * L; e++) h[e] = h[e] > 0 ? h[e] : 0;
-        st_conv1(a->f2, a->f2b, h, r, C, ST_FF, L);
+        st_conv1(&a->f2, a->f2b, h, r, C, ST_FF, L);
         for (size_t e = 0; e < (size_t)C * L; e++) x[e] += r[e];
         st_ln(x, a->n2w, a->n2b, C, L);
     }
@@ -253,7 +343,8 @@ static float st_duration(const st_dp_t *s, const int *ids, int n, const float *s
 #define ST_VFF 2048
 
 typedef struct {
-    const float *scale, *std, *mean, *emb, *embb, *bnw, *bnb, *bnm, *bnv, *h1, *h1b, *act, *h2;
+    const float *scale, *std, *mean, *emb, *embb, *bnw, *bnb, *bnm, *bnv, *h1, *h1b, *act;
+    st_w_t h2;
     st_cnx_t cnx[10];
 } st_voc_t;
 
@@ -272,9 +363,9 @@ static int st_voc_load(tstt_model *m, st_voc_t *v)
         c->dwb = st_f32(m, ST_VC, "voc:convnext.%d/dwconv/net/Conv#2", i);
         c->lnw = st_f32(m, ST_VC, "voc:convnext.%d/norm/norm/LayerNormalization#1", i);
         c->lnb = st_f32(m, ST_VC, "voc:convnext.%d/norm/norm/LayerNormalization#2", i);
-        c->p1 = st_f32(m, (size_t)ST_VFF * ST_VC, "voc:convnext.%d/pwconv1/Conv#1", i);
+        c->p1 = st_wf(m, ST_VFF, ST_VC, "voc:convnext.%d/pwconv1/Conv#1", i);
         c->p1b = st_f32(m, ST_VFF, "voc:convnext.%d/pwconv1/Conv#2", i);
-        c->p2 = st_f32(m, (size_t)ST_VC * ST_VFF, "voc:convnext.%d/pwconv2/Conv#1", i);
+        c->p2 = st_wf(m, ST_VC, ST_VFF, "voc:convnext.%d/pwconv2/Conv#1", i);
         c->p2b = st_f32(m, ST_VC, "voc:convnext.%d/pwconv2/Conv#2", i);
         c->gamma = st_f32(m, ST_VC, "voc:convnext.%d/Mul#0", i);
     }
@@ -285,7 +376,7 @@ static int st_voc_load(tstt_model *m, st_voc_t *v)
     v->h1 = F32(m, "voc:head/layer1/net/Conv#1", (size_t)ST_VFF * ST_VC * 3, 0);
     v->h1b = F32(m, "voc:head/layer1/net/Conv#2", ST_VFF, 0);
     v->act = F32(m, "voc:head/act/PRelu#1", 1, 0);
-    v->h2 = F32(m, "voc:head/layer2/Conv#1", (size_t)ST_VC * ST_VFF, 0);
+    v->h2 = st_w(m, ST_VC, ST_VFF, "voc:head/layer2/Conv#1");
     return m->err ? -1 : 0;
 }
 
@@ -336,9 +427,9 @@ static int st_vocode(const st_voc_t *v, const float *lat, int L, float *out)
             }
         }
         st_ln(y, c->lnw, c->lnb, ST_VC, T);
-        st_conv1(c->p1, c->p1b, y, h, ST_VFF, ST_VC, T);
+        st_conv1(&c->p1, c->p1b, y, h, ST_VFF, ST_VC, T);
         for (size_t n = 0; n < (size_t)ST_VFF * T; n++) h[n] = 0.5f * h[n] * (1.0f + erff(h[n] * 0.70710678f));
-        st_conv1(c->p2, c->p2b, h, y, ST_VC, ST_VFF, T);
+        st_conv1(&c->p2, c->p2b, h, y, ST_VC, ST_VFF, T);
         for (int ch = 0; ch < ST_VC; ch++)
             for (int t = 0; t < T; t++) x[(size_t)ch * T + t] += c->gamma[ch] * y[(size_t)ch * T + t];
     }
@@ -348,7 +439,7 @@ static int st_vocode(const st_voc_t *v, const float *lat, int L, float *out)
     }
     st_cconv(v->h1, v->h1b, x, h, ST_VFF, ST_VC, 3, T);
     for (size_t n = 0; n < (size_t)ST_VFF * T; n++) if (h[n] < 0) h[n] *= v->act[0];
-    st_conv1(v->h2, NULL, h, y, ST_VC, ST_VFF, T);
+    st_conv1(&v->h2, NULL, h, y, ST_VC, ST_VFF, T);
     for (int t = 0; t < T; t++)
         for (int ch = 0; ch < ST_VC; ch++) out[(size_t)t * ST_VC + ch] = y[(size_t)ch * T + t];
     rc = 0;
@@ -380,37 +471,41 @@ static void st_cnx_load(tstt_model *m, st_cnx_t *c, const char *g, int i, int C,
     ST_N(dwb, C, "dwconv/Conv#2");
     ST_N(lnw, C, "norm/norm/LayerNormalization#1");
     ST_N(lnb, C, "norm/norm/LayerNormalization#2");
-    ST_N(p1, (size_t)FF * C, "pwconv1/Conv#1");
     ST_N(p1b, FF, "pwconv1/Conv#2");
-    ST_N(p2, (size_t)C * FF, "pwconv2/Conv#1");
     ST_N(p2b, C, "pwconv2/Conv#2");
     ST_N(gamma, C, "Mul_2#0");
 #undef ST_N
+    snprintf(f, sizeof f, "%s:convnext/convnext.%d/pwconv1/Conv#1", g, i);
+    c->p1 = st_w(m, FF, C, f);
+    snprintf(f, sizeof f, "%s:convnext/convnext.%d/pwconv2/Conv#1", g, i);
+    c->p2 = st_w(m, C, FF, f);
 }
 
 static void st_att_load(tstt_model *m, st_att_t *a, const char *g, int i, int C, int HD, int FF)
 {
     char f[160];
 #define ST_N(field, n, part) (snprintf(f, sizeof f, "%s:attn_encoder/" part, g), a->field = st_f32(m, n, f, i))
-    ST_N(q, (size_t)C * C, "attn_layers.%%d/conv_q/Conv#1");
+#define ST_Q(field, part, N, K) (snprintf(f, sizeof f, "%s:" part "/Conv#1", g, i), a->field = st_w(m, N, K, f))
+    ST_Q(q, "attn_encoder/attn_layers.%d/conv_q", C, C);
     ST_N(qb, C, "attn_layers.%%d/conv_q/Conv#2");
-    ST_N(k, (size_t)C * C, "attn_layers.%%d/conv_k/Conv#1");
+    ST_Q(k, "attn_encoder/attn_layers.%d/conv_k", C, C);
     ST_N(kb, C, "attn_layers.%%d/conv_k/Conv#2");
-    ST_N(v, (size_t)C * C, "attn_layers.%%d/conv_v/Conv#1");
+    ST_Q(v, "attn_encoder/attn_layers.%d/conv_v", C, C);
     ST_N(vb, C, "attn_layers.%%d/conv_v/Conv#2");
-    ST_N(o, (size_t)C * C, "attn_layers.%%d/conv_o/Conv#1");
+    ST_Q(o, "attn_encoder/attn_layers.%d/conv_o", C, C);
     ST_N(ob, C, "attn_layers.%%d/conv_o/Conv#2");
     ST_N(ek, (2 * ST_WIN + 1) * HD, "attn_layers.%%d/Pad#0");
     ST_N(ev, (2 * ST_WIN + 1) * HD, "attn_layers.%%d/Pad_5#0");
     ST_N(n1w, C, "norm_layers_1.%%d/norm/LayerNormalization#1");
     ST_N(n1b, C, "norm_layers_1.%%d/norm/LayerNormalization#2");
-    ST_N(f1, (size_t)FF * C, "ffn_layers.%%d/conv_1/Conv#1");
+    ST_Q(f1, "attn_encoder/ffn_layers.%d/conv_1", FF, C);
     ST_N(f1b, FF, "ffn_layers.%%d/conv_1/Conv#2");
-    ST_N(f2, (size_t)C * FF, "ffn_layers.%%d/conv_2/Conv#1");
+    ST_Q(f2, "attn_encoder/ffn_layers.%d/conv_2", C, FF);
     ST_N(f2b, C, "ffn_layers.%%d/conv_2/Conv#2");
     ST_N(n2w, C, "norm_layers_2.%%d/norm/LayerNormalization#1");
     ST_N(n2b, C, "norm_layers_2.%%d/norm/LayerNormalization#2");
 #undef ST_N
+#undef ST_Q
 }
 
 /* One ConvNeXt block in place on x [C][L]: depthwise k5 with dilation d and edge padding, LN, pw GELU pw, gamma
@@ -428,9 +523,9 @@ static void st_cnx(const st_cnx_t *b, float *x, float *r, float *h, int C, int F
             r[(size_t)c * L + t] = acc;
         }
     st_ln(r, b->lnw, b->lnb, C, L);
-    st_conv1(b->p1, b->p1b, r, h, FF, C, L);
+    st_conv1(&b->p1, b->p1b, r, h, FF, C, L);
     for (size_t e = 0; e < (size_t)FF * L; e++) h[e] = 0.5f * h[e] * (1.0f + erff(h[e] * 0.70710678f));
-    st_conv1(b->p2, b->p2b, h, r, C, FF, L);
+    st_conv1(&b->p2, b->p2b, h, r, C, FF, L);
     for (int c = 0; c < C; c++)
         for (int t = 0; t < L; t++) x[(size_t)c * L + t] += b->gamma[c] * r[(size_t)c * L + t];
 }
@@ -441,12 +536,12 @@ static void st_att_layer(const st_att_t *a, float *x, float *q, float *k, float 
 {
     const size_t cl = (size_t)C * L;
     st_attend(a, x, q, k, v, o, sc, C, HD, L);
-    st_conv1(a->o, a->ob, o, r, C, C, L);
+    st_conv1(&a->o, a->ob, o, r, C, C, L);
     for (size_t e = 0; e < cl; e++) x[e] += r[e];
     st_ln(x, a->n1w, a->n1b, C, L);
-    st_conv1(a->f1, a->f1b, x, h, FF, C, L);
+    st_conv1(&a->f1, a->f1b, x, h, FF, C, L);
     for (size_t e = 0; e < (size_t)FF * L; e++) h[e] = h[e] > 0 ? h[e] : 0;
-    st_conv1(a->f2, a->f2b, h, r, C, FF, L);
+    st_conv1(&a->f2, a->f2b, h, r, C, FF, L);
     for (size_t e = 0; e < cl; e++) x[e] += r[e];
     st_ln(x, a->n2w, a->n2b, C, L);
 }
@@ -542,8 +637,8 @@ static int st_text_encode(const st_te_t *e, const int *ids, int n, const float *
 #define ST_LAT 144
 
 typedef struct {
-    const float *tscale, *tfreq, *m0, *m0b, *m2, *m2b, *pin, *pinb, *pout, *poutb, *theta, *ckey, *utext, *ukey, *uval,
-        *cfga, *cfgb;
+    const float *tscale, *tfreq, *m0, *m0b, *m2, *m2b, *pinb, *poutb, *theta, *ckey, *utext, *ukey, *uval, *cfga, *cfgb;
+    st_w_t pin, pout;
     st_cnx_t cnx[24][4], last[4];
     const float *lin[24], *linb[24], *aw[24][4], *ab[24][4], *nw[24], *nb[24];
 } st_ve_t;
@@ -552,16 +647,20 @@ static void st_cnx_loadp(tstt_model *m, st_cnx_t *c, const char *pre, int C, int
 {
     char f[192];
 #define ST_N(field, n, part) (snprintf(f, sizeof f, "%s" part, pre), c->field = F32(m, f, n, 0))
+#define ST_Q(field, part, N, K) (snprintf(f, sizeof f, "%s" part, pre), c->field = st_w(m, N, K, f))
     ST_N(dw, (size_t)C * 5, "dwconv/Conv#1");
     ST_N(dwb, C, "dwconv/Conv#2");
     ST_N(lnw, C, "norm/norm/LayerNormalization#1");
     ST_N(lnb, C, "norm/norm/LayerNormalization#2");
-    ST_N(p1, (size_t)FF * C, "pwconv1/Conv#1");
     ST_N(p1b, FF, "pwconv1/Conv#2");
-    ST_N(p2, (size_t)C * FF, "pwconv2/Conv#1");
     ST_N(p2b, C, "pwconv2/Conv#2");
     ST_N(gamma, C, "Mul_2#0");
 #undef ST_N
+#undef ST_Q
+    snprintf(f, sizeof f, "%spwconv1/Conv#1", pre);
+    c->p1 = st_w(m, FF, C, f);
+    snprintf(f, sizeof f, "%spwconv2/Conv#1", pre);
+    c->p2 = st_w(m, C, FF, f);
 }
 
 static int st_ve_load(tstt_model *m, st_ve_t *e)
@@ -577,9 +676,9 @@ static int st_ve_load(tstt_model *m, st_ve_t *e)
     e->m0b = F32(m, "ve:time_encoder/mlp/mlp.0/linear/Gemm#2", 256, 0);
     e->m2 = F32(m, "ve:time_encoder/mlp/mlp.2/linear/Gemm#1", 64 * 256, 0);
     e->m2b = F32(m, "ve:time_encoder/mlp/mlp.2/linear/Gemm#2", 64, 0);
-    e->pin = F32(m, "ve:proj_in/net/Conv#1", ST_EC * ST_LAT, 0);
+    e->pin = st_w(m, ST_EC, ST_LAT, "ve:proj_in/net/Conv#1");
     e->pinb = F32(m, "ve:proj_in/net/Conv#2", ST_EC, 1);
-    e->pout = F32(m, "ve:proj_out/net/Conv#1", ST_LAT * ST_EC, 0);
+    e->pout = st_w(m, ST_LAT, ST_EC, "ve:proj_out/net/Conv#1");
     e->poutb = F32(m, "ve:proj_out/net/Conv#2", ST_LAT, 1);
     e->theta = F32(m, "ve:main_blocks.3/attn/Mul#1", 32, 0);
     e->ckey = F32(m, "ve:Tile#0", ST_SK * ST_TC, 0);
@@ -701,7 +800,7 @@ static void st_ve_eval(const st_ve_t *e, const float *xin, int L, const float *t
     const size_t cl = (size_t)C * L;
     float *x = buf, *r = x + cl, *h = r + cl, *q = h + (size_t)ST_EFF * L, *k = q + cl, *v = k + (size_t)S * C,
           *o = v + (size_t)S * C, *sc = o + cl;
-    st_conv1(e->pin, e->pinb, xin, x, C, ST_LAT, L);
+    st_conv1(&e->pin, e->pinb, xin, x, C, ST_LAT, L);
     for (int i = 0; i < 24; i++) {
         const int kind = i % 6;
         if (kind == 0)
@@ -726,7 +825,7 @@ static void st_ve_eval(const st_ve_t *e, const float *xin, int L, const float *t
         }
     }
     for (int j = 0; j < 4; j++) st_cnx(&e->last[j], x, r, h, C, ST_EFF, L, 1);
-    st_conv1(e->pout, e->poutb, x, vout, ST_LAT, C, L);
+    st_conv1(&e->pout, e->poutb, x, vout, ST_LAT, C, L);
 }
 
 /* out [144][L] = next latent after one flow step from x with classifier-free guidance. te [256][T]. */
@@ -777,6 +876,14 @@ static int st_load(tstt_model *m, int flags)
     st_te_load(m, &s->te);
     st_ve_load(m, &s->ve);
     st_voc_load(m, &s->voc);
+    if (!st_ctx_ready) { /* the int8 GEMM path: one context for the process, threads from ST_THREADS (default 4) */
+        const char *e = getenv("ST_THREADS");
+        st_threads = e && atoi(e) > 0 ? atoi(e) : 4;
+        if (st_threads > 16) st_threads = 16;
+        st_ctx.k = m->k;
+        st_ctx.pool = tstt_pool_new(st_threads);
+        st_ctx_ready = 1;
+    }
     return m->err ? -1 : 0;
 }
 
@@ -931,6 +1038,7 @@ static int st_synthesize(tstt_model *m, const char *text, const char *lang, cons
     if (!s || !ttl || !sdp) return -1;
     if (steps <= 0) steps = 5;
     if (speed <= 0) speed = 1.05f;
+    st_err = 0;
     int *ids = NULL, n = st_text_ids(m, text, lang, &ids);
     if (n <= 0) { free(ids); return -1; }
     float dur = st_duration(&s->dp, ids, n, sdp, 0) / speed;
@@ -940,14 +1048,15 @@ static int st_synthesize(tstt_model *m, const char *text, const char *lang, cons
     float *x = (float *)malloc(sizeof(float) * ST_LAT * (size_t)L), *y = (float *)malloc(sizeof(float) * ST_LAT * (size_t)L);
     float *wav = (float *)malloc(sizeof(float) * ST_HOP * (size_t)L);
     int rc = -1;
-    if (!te || !x || !y || !wav || st_text_encode(&s->te, ids, n, ttl, te) != 0) goto done;
+    if (!te || !x || !y || !wav || st_text_encode(&s->te, ids, n, ttl, te) != 0 || st_err) goto done;
     uint64_t st = seed ? seed : 0x9E3779B97F4A7C15ull;
     for (size_t i = 0; i < (size_t)ST_LAT * L; i++) x[i] = st_gauss(&st);
     for (int i = 0; i < steps; i++) {
-        st_vfield(&s->ve, x, L, te, n, ttl, i, steps, y);
+        if (st_vfield(&s->ve, x, L, te, n, ttl, i, steps, y) != 0) goto done;
         float *t = x; x = y; y = t;
     }
     if (st_vocode(&s->voc, x, L, wav) != 0) goto done;
+    if (st_err) goto done;
     rc = (int)(dur * ST_SR);
     if (rc > ST_HOP * L) rc = ST_HOP * L;
     *pcm = wav; wav = NULL;

@@ -56,6 +56,46 @@ fn real_full_and_stream_agree_on_words() {
     );
 }
 
+/// The int8 weights against the f32 ones:
+/// `VIS_INFER_TTS_MODEL=<supertonic3.q8.tstt> VIS_INFER_TTS_MODEL_F32=<supertonic3.tstt> cargo test -p vis-infer tts_int8`.
+/// Int8 must not change the pace of the flow matching (the duration predictor and the flow steps read the same text).
+fn tts_model(name: &str) -> Option<Model> {
+    let path = PathBuf::from(std::env::var_os(name)?);
+    Some(Model::open(&path).unwrap())
+}
+
+fn peak(pcm: &[f32]) -> f32 {
+    pcm.iter().fold(0.0, |m, s| m.max(s.abs()))
+}
+
+#[test]
+fn tts_int8_and_f32_agree_on_length() {
+    let (Some(q8), Some(f32)) = (
+        tts_model("VIS_INFER_TTS_MODEL"),
+        tts_model("VIS_INFER_TTS_MODEL_F32"),
+    ) else {
+        return;
+    };
+    for (language, text) in [
+        ("pl", "Dzień dobry. To jest test polskiego głosu."),
+        ("en", "Good morning. This is a test of the English voice."),
+    ] {
+        let a = q8.speak(text, language, "M1").unwrap();
+        let b = f32.speak(text, language, "M1").unwrap();
+        let ratio = a.len() as f64 / b.len() as f64;
+        println!(
+            "{language}: int8 {} f32 {} samples, peak {} / {}",
+            a.len(),
+            b.len(),
+            peak(&a),
+            peak(&b)
+        );
+        assert!((ratio - 1.0).abs() < 0.02, "{language}: length ratio {ratio}");
+        assert!(peak(&a) > 0.05 && peak(&b) > 0.05, "{language}: silence");
+        assert_eq!(q8.speak(text, language, "M1").unwrap(), a, "{language}");
+    }
+}
+
 #[test]
 fn a_missing_wav_is_a_load_error() {
     assert!(matches!(

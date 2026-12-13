@@ -73,7 +73,7 @@ SERVE_HDRS = cli/ws.h cli/segmenter.h
 VERSION   ?= $(shell git describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null || echo dev)
 VERFLAG    = -DTSTT_VERSION='"$(VERSION)"'
 HDRS       = src/*.h src/cohere.inc src/gigaam.inc src/supertonic.inc
-COHERE_DEF ?= -DTSTT_COHERE -DTSTT_GIGAAM
+COHERE_DEF ?= -DTSTT_COHERE -DTSTT_GIGAAM -DTSTT_SUPERTONIC
 LIBOBJ     = $(patsubst src/%.c,build/%.o,$(SRC_COMMON)) $(foreach v,$(KVARIANTS),build/kernels_$(v).o)
 KNAME      = $(if $(filter default,$(1)),,-DTSTT_KNAME=tstt_kernels_$(1))
 
