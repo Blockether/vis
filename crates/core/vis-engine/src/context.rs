@@ -440,7 +440,15 @@ fn hint(used: u64, cap: u64, fold_call: impl FnOnce() -> Option<String>) -> Opti
         fmt(used),
         fmt(cap)
     );
-    let call = fold_call()?;
+    let Some(call) = fold_call() else {
+        return required.then(|| {
+            format!(
+                "Context over budget: {} of {}. Keep tool output small.",
+                fmt(used),
+                fmt(cap)
+            )
+        });
+    };
     if urgent {
         text.push_str("Fold before another large tool call or your answer. ");
     }

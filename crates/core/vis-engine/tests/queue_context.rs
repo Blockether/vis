@@ -371,6 +371,10 @@ fn window_priority_and_pressure_do_not_mutate_exact_utilization() {
     );
     let idle = context::utilization(budget, Some(229999), true, || None);
     assert_eq!(idle.hint, None);
+    let over = context::utilization(budget, Some(300000), true, || None);
+    let warning = over.hint.unwrap();
+    assert!(warning.contains("300k of 230k"));
+    assert!(!warning.to_lowercase().contains("fold"));
     assert_eq!(idle.latest_measured_input_tokens, Some(229999));
     let actual = context::utilization(budget, Some(229999), true, || Some("fold(t2-t3)".into()));
     assert!(actual.hint.as_deref().unwrap().starts_with("FOLD NOW"));
