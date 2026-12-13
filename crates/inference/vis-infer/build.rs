@@ -148,7 +148,7 @@ fn zonos() {
     let mut config = cmake::Config::new("zonos");
     // ggml cannot build portable ARM64 kernels with the MSVC compiler.
     if env::var("TARGET").as_deref() == Ok("aarch64-pc-windows-msvc") {
-        config.generator_toolset("ClangCL");
+        config.generator_toolset("ClangCL").cxxflag("/EHsc");
     }
     let out = config
         .profile("Release")
