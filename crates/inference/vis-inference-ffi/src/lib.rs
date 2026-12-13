@@ -1,33 +1,27 @@
 //! Open the release-owned libraries by absolute path. No link-time runtime.
 
-mod abi;
 mod decision;
 mod graph;
 pub use decision::{DecisionRow, DecisionSession, Heads};
 mod qwen;
 pub use qwen::{Qwen, QwenChunk, QwenReference};
-mod speech;
-mod vibe_tts;
-pub use vibe_tts::{VibeTts, VibeVoicePrompt};
 
 use libloading::Library;
-pub use speech::Voice;
 use std::{
     ffi::{CStr, c_char},
     path::Path,
 };
 
 #[cfg(target_os = "macos")]
-const NAMES: (&str, &str) = ("libonnxruntime.dylib", "libsherpa-onnx-c-api.dylib");
+const ORT: &str = "libonnxruntime.dylib";
 #[cfg(target_os = "windows")]
-const NAMES: (&str, &str) = ("onnxruntime.dll", "sherpa-onnx-c-api.dll");
+const ORT: &str = "onnxruntime.dll";
 #[cfg(all(unix, not(target_os = "macos")))]
-const NAMES: (&str, &str) = ("libonnxruntime.so", "libsherpa-onnx-c-api.so");
+const ORT: &str = "libonnxruntime.so";
 
 /// The backend is shared by the batch worker and the direct ORT runner.
 #[derive(Debug)]
 pub struct Runtime {
-    _sherpa: Library,
     _ort: Library,
 }
 
@@ -37,7 +31,7 @@ fn open(path: &Path) -> Result<Library, String> {
     }
     #[cfg(unix)]
     {
-        // Both libraries come from the release directory. Resolve dependencies now.
+        // The library comes from the release directory. Resolve dependencies now.
         unsafe {
             libloading::os::unix::Library::open(
                 Some(path),
@@ -65,20 +59,12 @@ fn open(path: &Path) -> Result<Library, String> {
 }
 
 impl Runtime {
-    /// Check both runtime versions before exposing a model port.
+    /// Check the runtime version before exposing a model port.
     pub fn load(dir: &Path) -> Result<Self, String> {
-        let ort_path = dir.join(NAMES.0);
+        let ort_path = dir.join(ORT);
         let ort = open(&ort_path)?;
-        let sherpa = open(&dir.join(NAMES.1))?;
         // The pinned C entry point returns a static NUL-terminated string.
         let version = unsafe {
-            let get = sherpa
-                .get::<unsafe extern "C" fn() -> *const c_char>(b"SherpaOnnxGetVersionStr\0")
-                .map_err(|_| "The Sherpa sidecar has the wrong C API")?;
-            let value = get();
-            if value.is_null() || CStr::from_ptr(value).to_bytes() != b"1.13.8" {
-                return Err("The Sherpa sidecar must be version 1.13.8".into());
-            }
             ort.get::<unsafe extern "system" fn() -> *const ApiBase>(b"OrtGetApiBase\0")
                 .ok()
                 .and_then(|get| get().as_ref())
@@ -93,10 +79,7 @@ impl Runtime {
             .map_err(|_| "Cannot initialize ONNX Runtime")?
             .with_telemetry(false)
             .commit();
-        Ok(Self {
-            _sherpa: sherpa,
-            _ort: ort,
-        })
+        Ok(Self { _ort: ort })
     }
 }
 

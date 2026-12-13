@@ -63,7 +63,7 @@ Vis loads engines on demand and advertises them once the assets and backend can 
 | --- | --- |
 | Shared | Route and ticket admission, capabilities, PCM framing, controls and public open and close state. |
 | `vis-inference` | Pinned model data and digests (`catalog`), graph input and output and shared tokenizer and answer rules (`laya`). |
-| Host | Expiry and keyed tag checks, media state, ORT or Sherpa sessions, audio devices, downloads and files. |
+| Host | Expiry and keyed tag checks, media state, ORT sessions, Vis C engine models, audio devices, downloads and files. |
 
 `vis-core::ports::Inference` handles batch speech, streaming engine updates and decisions. `VoiceMedia` carries live sessions. [Inference setup](inference.md)
 

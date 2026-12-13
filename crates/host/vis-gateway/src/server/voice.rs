@@ -226,7 +226,7 @@ impl VoiceMedia for Registry {
                 receipts: RefCell::default(),
                 capabilities: request.readiness.capabilities(),
                 limits: LiveReadiness::limits(),
-                voice: request.body["pocket_voice_id"].as_str().map(str::to_owned),
+                voice: request.body["voice_id"].as_str().map(str::to_owned),
                 language: asr_language(
                     request
                         .body

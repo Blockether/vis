@@ -8,7 +8,12 @@
           "side": "request",
           "occurrence": 0,
           "snippet": "🌱 NEEDLE",
-          "offsets": [{ "start": 3, "end": 9 }]
+          "offsets": [
+            {
+              "start": 3,
+              "end": 9
+            }
+          ]
         }
       ],
       "total": 2,
@@ -235,271 +240,110 @@
         },
         "speech": {
           "transport": "audio/wav",
-          "selected": "piper-local",
+          "selected": "supertonic-local",
           "engines": [
             {
-              "id": "piper-local",
-              "label": "Piper (local)",
+              "id": "supertonic-local",
+              "label": "Supertonic (local)",
               "voices": [
                 {
-                  "id": "kristin",
-                  "label": "Kristin (en-US)",
-                  "language": "en-US",
-                  "license": "LicenseRef-public-domain",
-                  "source_url": "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/kristin/medium",
+                  "id": "M1",
+                  "label": "Male 1",
+                  "license": "OpenRAIL-M",
+                  "source_url": "https://huggingface.co/Supertone/supertonic-3",
                   "model": {
                     "status": "absent"
                   },
                   "is_sample_preparable": true
                 },
                 {
-                  "id": "cori",
-                  "label": "Cori (en-GB)",
-                  "language": "en-GB",
-                  "license": "LicenseRef-public-domain",
-                  "source_url": "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_GB/cori/high",
+                  "id": "M2",
+                  "label": "Male 2",
+                  "license": "OpenRAIL-M",
+                  "source_url": "https://huggingface.co/Supertone/supertonic-3",
                   "model": {
                     "status": "absent"
                   },
                   "is_sample_preparable": true
                 },
                 {
-                  "id": "john",
-                  "label": "John (en-US)",
-                  "language": "en-US",
-                  "license": "LicenseRef-public-domain",
-                  "source_url": "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/john/medium",
+                  "id": "M3",
+                  "label": "Male 3",
+                  "license": "OpenRAIL-M",
+                  "source_url": "https://huggingface.co/Supertone/supertonic-3",
                   "model": {
                     "status": "absent"
                   },
                   "is_sample_preparable": true
                 },
                 {
-                  "id": "ljspeech",
-                  "label": "LJ (en-US)",
-                  "language": "en-US",
-                  "license": "LicenseRef-public-domain",
-                  "source_url": "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/ljspeech/high",
+                  "id": "M4",
+                  "label": "Male 4",
+                  "license": "OpenRAIL-M",
+                  "source_url": "https://huggingface.co/Supertone/supertonic-3",
                   "model": {
                     "status": "absent"
                   },
                   "is_sample_preparable": true
                 },
                 {
-                  "id": "ryan",
-                  "label": "Ryan (en-US, high)",
-                  "language": "en-US",
-                  "license": "CC-BY-NC-SA-4.0",
-                  "notice": "RyanSpeech is CC BY-NC-SA 4.0: non-commercial use only, with attribution, and anything derived from it carries the same licence. Vis never mirrors this voice and never installs it on its own.",
-                  "source_url": "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/ryan/high",
-                  "is_opt_in": true,
+                  "id": "M5",
+                  "label": "Male 5",
+                  "license": "OpenRAIL-M",
+                  "source_url": "https://huggingface.co/Supertone/supertonic-3",
                   "model": {
                     "status": "absent"
-                  }
-                }
-              ]
-            },
-            {
-              "id": "pocket-tts-local",
-              "label": "Pocket TTS (local)",
-              "is_voice_import": true,
-              "voices": [
-                {
-                  "id": "alba",
-                  "label": "Alba (English)",
-                  "language": "en",
-                  "clip_text": "How am I doing? How's it going? How can I help? Need anything? Not right now. Sorry, I can't. Maybe later. I'm afraid not. I couldn't.",
+                  },
                   "is_sample_preparable": true
                 },
                 {
-                  "id": "marius",
-                  "label": "Marius (English)",
-                  "language": "en",
-                  "clip_text": "know if it's the first ten seconds or the last ten seconds that you're going to use. It says it's the last ten seconds, and if that's the case and I'd showed up previously, there would just be ten seconds.",
+                  "id": "F1",
+                  "label": "Female 1",
+                  "license": "OpenRAIL-M",
+                  "source_url": "https://huggingface.co/Supertone/supertonic-3",
+                  "model": {
+                    "status": "absent"
+                  },
                   "is_sample_preparable": true
                 },
                 {
-                  "id": "javert",
-                  "label": "Javert (English)",
-                  "language": "en",
-                  "clip_text": "I would like to buy an avocado. One that is green on the outside and green",
+                  "id": "F2",
+                  "label": "Female 2",
+                  "license": "OpenRAIL-M",
+                  "source_url": "https://huggingface.co/Supertone/supertonic-3",
+                  "model": {
+                    "status": "absent"
+                  },
                   "is_sample_preparable": true
                 },
                 {
-                  "id": "fantine",
-                  "label": "Fantine (English)",
-                  "language": "en",
-                  "clip_text": "If the red of the second bow falls upon the green of the first, the result is to give a bow with an abnormally wide yellow band, since red and green light when mixed form yellow.",
+                  "id": "F3",
+                  "label": "Female 3",
+                  "license": "OpenRAIL-M",
+                  "source_url": "https://huggingface.co/Supertone/supertonic-3",
+                  "model": {
+                    "status": "absent"
+                  },
                   "is_sample_preparable": true
                 },
                 {
-                  "id": "eponine",
-                  "label": "Eponine (English)",
-                  "language": "en",
-                  "clip_text": "If the red of the second bow falls upon the green of the first, the result is to give a bow with an abnormally wide yellow band, since red and green light when mixed form yellow.",
+                  "id": "F4",
+                  "label": "Female 4",
+                  "license": "OpenRAIL-M",
+                  "source_url": "https://huggingface.co/Supertone/supertonic-3",
+                  "model": {
+                    "status": "absent"
+                  },
                   "is_sample_preparable": true
                 },
                 {
-                  "id": "azelma",
-                  "label": "Azelma (English)",
-                  "language": "en",
-                  "clip_text": "If the red of the second bow falls upon the green of the first, the result is to give a bow with an abnormally wide yellow band, since red and green light when mixed form yellow.",
-                  "is_sample_preparable": true
-                }
-              ]
-            },
-            {
-              "id": "vibevoice-local",
-              "label": "VibeVoice (local)",
-              "voices": [
-                {
-                  "id": "carter",
-                  "label": "Carter (English)",
-                  "language": "en",
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "emma",
-                  "label": "Emma (English)",
-                  "language": "en",
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "davis",
-                  "label": "Davis (English)",
-                  "language": "en",
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "frank",
-                  "label": "Frank (English)",
-                  "language": "en",
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "grace",
-                  "label": "Grace (English)",
-                  "language": "en",
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "mike",
-                  "label": "Mike (English)",
-                  "language": "en",
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "samuel",
-                  "label": "Samuel (Indian English)",
-                  "language": "en-IN",
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "de-man",
-                  "label": "German man",
-                  "language": "de",
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "de-woman",
-                  "label": "German woman",
-                  "language": "de",
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "sp-man",
-                  "label": "Spanish man",
-                  "language": "es",
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "sp-woman",
-                  "label": "Spanish woman",
-                  "language": "es",
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "fr-man",
-                  "label": "French man",
-                  "language": "fr",
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "fr-woman",
-                  "label": "French woman",
-                  "language": "fr",
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "it-man",
-                  "label": "Italian man",
-                  "language": "it",
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "it-woman",
-                  "label": "Italian woman",
-                  "language": "it",
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "jp-man",
-                  "label": "Japanese man",
-                  "language": "ja",
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "jp-woman",
-                  "label": "Japanese woman",
-                  "language": "ja",
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "kr-man",
-                  "label": "Korean man",
-                  "language": "ko",
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "kr-woman",
-                  "label": "Korean woman",
-                  "language": "ko",
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "nl-man",
-                  "label": "Dutch man",
-                  "language": "nl",
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "nl-woman",
-                  "label": "Dutch woman",
-                  "language": "nl",
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "pl-man",
-                  "label": "Polish man",
-                  "language": "pl",
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "pl-woman",
-                  "label": "Polish woman",
-                  "language": "pl",
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "pt-man",
-                  "label": "Portuguese man",
-                  "language": "pt",
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "pt-woman",
-                  "label": "Portuguese woman",
-                  "language": "pt",
+                  "id": "F5",
+                  "label": "Female 5",
+                  "license": "OpenRAIL-M",
+                  "source_url": "https://huggingface.co/Supertone/supertonic-3",
+                  "model": {
+                    "status": "absent"
+                  },
                   "is_sample_preparable": true
                 }
               ]
@@ -1931,69 +1775,113 @@
     },
     "GET /v1/speech/model": {
       "status": "absent",
-      "engine": "piper-local"
+      "engine": "supertonic-local"
     },
     "GET /v1/speech/voices": {
       "engine": {
-        "id": "piper-local",
-        "label": "Piper (local)"
+        "id": "supertonic-local",
+        "label": "Supertonic (local)"
       },
       "voices": [
         {
-          "id": "kristin",
-          "label": "Kristin (en-US)",
-          "language": "en-US",
-          "license": "LicenseRef-public-domain",
-          "source_url": "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/kristin/medium",
+          "id": "M1",
+          "label": "Male 1",
+          "license": "OpenRAIL-M",
+          "source_url": "https://huggingface.co/Supertone/supertonic-3",
           "model": {
             "status": "absent"
           },
           "is_sample_preparable": true
         },
         {
-          "id": "cori",
-          "label": "Cori (en-GB)",
-          "language": "en-GB",
-          "license": "LicenseRef-public-domain",
-          "source_url": "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_GB/cori/high",
+          "id": "M2",
+          "label": "Male 2",
+          "license": "OpenRAIL-M",
+          "source_url": "https://huggingface.co/Supertone/supertonic-3",
           "model": {
             "status": "absent"
           },
           "is_sample_preparable": true
         },
         {
-          "id": "john",
-          "label": "John (en-US)",
-          "language": "en-US",
-          "license": "LicenseRef-public-domain",
-          "source_url": "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/john/medium",
+          "id": "M3",
+          "label": "Male 3",
+          "license": "OpenRAIL-M",
+          "source_url": "https://huggingface.co/Supertone/supertonic-3",
           "model": {
             "status": "absent"
           },
           "is_sample_preparable": true
         },
         {
-          "id": "ljspeech",
-          "label": "LJ (en-US)",
-          "language": "en-US",
-          "license": "LicenseRef-public-domain",
-          "source_url": "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/ljspeech/high",
+          "id": "M4",
+          "label": "Male 4",
+          "license": "OpenRAIL-M",
+          "source_url": "https://huggingface.co/Supertone/supertonic-3",
           "model": {
             "status": "absent"
           },
           "is_sample_preparable": true
         },
         {
-          "id": "ryan",
-          "label": "Ryan (en-US, high)",
-          "language": "en-US",
-          "license": "CC-BY-NC-SA-4.0",
-          "notice": "RyanSpeech is CC BY-NC-SA 4.0: non-commercial use only, with attribution, and anything derived from it carries the same licence. Vis never mirrors this voice and never installs it on its own.",
-          "source_url": "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/ryan/high",
-          "is_opt_in": true,
+          "id": "M5",
+          "label": "Male 5",
+          "license": "OpenRAIL-M",
+          "source_url": "https://huggingface.co/Supertone/supertonic-3",
           "model": {
             "status": "absent"
-          }
+          },
+          "is_sample_preparable": true
+        },
+        {
+          "id": "F1",
+          "label": "Female 1",
+          "license": "OpenRAIL-M",
+          "source_url": "https://huggingface.co/Supertone/supertonic-3",
+          "model": {
+            "status": "absent"
+          },
+          "is_sample_preparable": true
+        },
+        {
+          "id": "F2",
+          "label": "Female 2",
+          "license": "OpenRAIL-M",
+          "source_url": "https://huggingface.co/Supertone/supertonic-3",
+          "model": {
+            "status": "absent"
+          },
+          "is_sample_preparable": true
+        },
+        {
+          "id": "F3",
+          "label": "Female 3",
+          "license": "OpenRAIL-M",
+          "source_url": "https://huggingface.co/Supertone/supertonic-3",
+          "model": {
+            "status": "absent"
+          },
+          "is_sample_preparable": true
+        },
+        {
+          "id": "F4",
+          "label": "Female 4",
+          "license": "OpenRAIL-M",
+          "source_url": "https://huggingface.co/Supertone/supertonic-3",
+          "model": {
+            "status": "absent"
+          },
+          "is_sample_preparable": true
+        },
+        {
+          "id": "F5",
+          "label": "Female 5",
+          "license": "OpenRAIL-M",
+          "source_url": "https://huggingface.co/Supertone/supertonic-3",
+          "model": {
+            "status": "absent"
+          },
+          "is_sample_preparable": true
         }
       ]
     },
@@ -2062,7 +1950,7 @@
         },
         "tts": {
           "available": true,
-          "engine": "pocket-tts-local",
+          "engine": "supertonic-local",
           "sample_rate": 24000,
           "max_characters": 600,
           "concurrency": 1,
@@ -2396,7 +2284,7 @@
           },
           "tts": {
             "available": true,
-            "engine": "pocket-tts-local",
+            "engine": "supertonic-local",
             "sample_rate": 24000,
             "max_characters": 600,
             "concurrency": 1,

@@ -70,8 +70,22 @@ unsafe extern "C" {
     ) -> c_int;
     fn tstt_stream_free(stream: *mut RawStream);
     fn tstt_read_wav(path: *const c_char, samples: *mut *mut f32, n: *mut c_int) -> c_int;
+    fn tstt_tts(
+        model: *mut RawModel,
+        text: *const c_char,
+        lang: *const c_char,
+        voice: *const c_char,
+        steps: c_int,
+        speed: f32,
+        seed: u64,
+        pcm: *mut *mut f32,
+    ) -> c_int;
+    fn tstt_pcm_free(pcm: *mut f32);
     fn free(ptr: *mut c_void);
 }
+
+/// Sample rate of [`Model::speak`] output.
+pub const TTS_RATE: u32 = 44_100;
 
 /// Engine failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -286,6 +300,39 @@ impl Model {
                 )
             })
         })
+    }
+
+    /// Speaks `text` with a preset voice (`F1`..`F5`, `M1`..`M5`) in `language` (such as `pl` or `en`).
+    /// Returns mono samples at [`TTS_RATE`].
+    pub fn speak(&self, text: &str, language: &str, voice: &str) -> Result<Vec<f32>, Error> {
+        let text = cstring(text, "text")?;
+        let language = cstring(language, "language")?;
+        let voice = cstring(voice, "voice")?;
+        let mut pcm: *mut f32 = std::ptr::null_mut();
+        // SAFETY: valid model under the lock; the strings live for the call; pcm receives a malloc'd buffer.
+        let n = self.with(|m| unsafe {
+            tstt_tts(
+                m,
+                text.as_ptr(),
+                language.as_ptr(),
+                voice.as_ptr(),
+                0,
+                0.0,
+                0,
+                &raw mut pcm,
+            )
+        });
+        let Ok(len) = usize::try_from(n) else {
+            return Err(Error::Option("text, language or voice"));
+        };
+        if pcm.is_null() {
+            return Err(Error::Decode);
+        }
+        // SAFETY: the engine wrote len samples into pcm.
+        let samples = unsafe { std::slice::from_raw_parts(pcm, len) }.to_vec();
+        // SAFETY: pcm came from tstt_tts and is released once.
+        unsafe { tstt_pcm_free(pcm) };
+        Ok(samples)
     }
 
     /// Starts a live stream that decodes `chunk_ms` (160, 320 or 640) at a time.

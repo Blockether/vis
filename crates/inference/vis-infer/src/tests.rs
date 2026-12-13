@@ -376,3 +376,22 @@ fn the_loaded_image_is_the_model_file() {
     );
     assert!(clf.info().starts_with("bert "), "{}", clf.info());
 }
+
+#[test]
+fn speaks_polish_with_a_preset_voice() {
+    let Ok(path) = std::env::var("VIS_INFER_TTS_MODEL") else {
+        return;
+    };
+    let model = Model::open(std::path::Path::new(&path)).unwrap();
+    let pcm = model
+        .speak("Dzień dobry, to jest test.", "pl", "M1")
+        .unwrap();
+    let seconds = pcm.len() as f32 / TTS_RATE as f32;
+    assert!((1.0..6.0).contains(&seconds), "{seconds} s");
+    assert!(pcm.iter().all(|s| s.is_finite()));
+    assert!(pcm.iter().any(|s| s.abs() > 0.05), "silent output");
+    assert_eq!(
+        model.speak("x", "pl", "Q9"),
+        Err(Error::Option("text, language or voice"))
+    );
+}

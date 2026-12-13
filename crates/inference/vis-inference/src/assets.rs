@@ -11,9 +11,6 @@ use std::{
     time::Duration,
 };
 
-pub(crate) const POCKET: &str = "pocket-tts-int8";
-pub(crate) const CLIPS: &str = "pocket-voice-clips";
-
 #[derive(Debug)]
 pub(crate) struct Assets {
     root: PathBuf,
@@ -51,24 +48,10 @@ impl Assets {
             .join(file)
     }
 
-    pub(crate) fn required(
-        &self,
-        engine: &str,
-        voice: Option<&str>,
-    ) -> Result<Vec<&Value>, String> {
+    pub(crate) fn required(&self, engine: &str) -> Result<Vec<&Value>, String> {
         let assets = match engine {
             crate::asr::ENGINE => vec![self.entry(crate::asr::ASSET)],
-            "pocket-tts-local" => vec![self.entry(POCKET), self.entry(CLIPS)],
-            crate::vibe_tts::ENGINE => vec![crate::vibe_tts::asset(self, voice)?],
-            "piper-local" => {
-                let voice = voice.unwrap_or("kristin").trim();
-                let row = self
-                    .all()
-                    .iter()
-                    .find(|row| row["engine"] == "piper" && row["voice"]["id"] == voice)
-                    .ok_or_else(|| format!("Unknown Piper voice: {voice}"))?;
-                vec![row]
-            }
+            crate::tts::ENGINE => vec![self.entry(crate::tts::ASSET)],
             _ => return Err("The model engine is not available".into()),
         };
         Ok(assets)

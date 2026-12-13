@@ -55,13 +55,13 @@ it.each([
 });
 
 it.each([
-  ['pocket-tts-local', 'my-recording'],
-  ['piper-local', undefined],
-])('sends the saved voice only for Pocket: %s', async (engine, expected) => {
+  ['supertonic-local', 'my-recording'],
+  ['qwen3-tts-local', undefined],
+])('sends the saved voice only for Supertonic: %s', async (engine, expected) => {
   await setSpeechTtsEngine(engine!);
   await setSpeechGatewayVoice('my-recording');
   const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
-    expect(JSON.parse(String(init.body)).pocket_voice_id).toBe(expected);
+    expect(JSON.parse(String(init.body)).voice_id).toBe(expected);
     return new Response('{}', { headers: { 'Content-Type': 'application/json' } });
   });
   vi.stubGlobal('fetch', fetcher);

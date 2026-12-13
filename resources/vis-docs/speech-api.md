@@ -29,7 +29,7 @@ Typed calls wait for jobs and return records. Generated methods send one request
 from blockether.vis import Voice, speech
 
 audio = speech.speak(
-    "The Great Wall is not one wall.", voice="emma", engine="vibevoice-local", seed=7
+    "The Great Wall is not one wall.", voice="M1", engine="supertonic-local"
 )
 audio.save("out/line.wav")
 ```
@@ -94,7 +94,7 @@ from blockether.vis import speech
 class Narrator:
     def say(self, text: str, path: str) -> str:
         """Speak `text` and save the audio at `path`."""
-        return str(speech.speak(text, voice="emma").save(path))
+        return str(speech.speak(text, voice="M1").save(path))
 ```
 
 Use `speech` in scripts and [extensions](extension-api.md). Extensions can add, edit, or remove

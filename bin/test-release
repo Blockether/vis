@@ -191,8 +191,7 @@ class ReleaseTest(unittest.TestCase):
                 self.assertTrue(all(tag in entry["reason"] for entry in unavailable))
 
     def inference_fixture(self, folder, target):
-        names = ["libonnxruntime.dylib", "libsherpa-onnx-c-api.dylib", "onnxruntime-LICENSE",
-                 "onnxruntime-ThirdPartyNotices.txt", "sherpa-onnx-LICENSE"]
+        names = ["libonnxruntime.dylib", "onnxruntime-LICENSE", "onnxruntime-ThirdPartyNotices.txt"]
         (folder / "manifest.json").write_text("{}")
         entries = []
         for name in names:

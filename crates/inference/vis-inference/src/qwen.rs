@@ -152,7 +152,7 @@ impl Model {
 impl Worker {
     pub(crate) fn required(&self, engine: &str, id: Option<&str>) -> Result<Vec<&Value>, String> {
         if engine != ENGINE {
-            return self.assets.required(engine, id);
+            return self.assets.required(engine);
         }
         let mut assets = vec![self.assets.entry(ASSET)];
         if id.is_some_and(|id| self.voices.clip(id).is_some()) {

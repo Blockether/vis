@@ -437,15 +437,9 @@ pub(super) fn speech(gateway: Option<&Get<'_>>) -> Vec<Message> {
         ),
         (
             "speech",
-            "piper",
-            "Piper speech voice",
-            "/v1/speech/model?engine=piper-local",
-        ),
-        (
-            "pocket-speech",
-            "pocket-tts",
-            "pocket-tts speech voice",
-            "/v1/speech/model?engine=pocket-tts-local",
+            "supertonic",
+            "Supertonic speech voice",
+            "/v1/speech/model?engine=supertonic-local",
         ),
     ];
     // One failed read hides every model state.
@@ -765,11 +759,11 @@ mod tests {
         );
         assert_eq!(offline[1].message, "GigaAM ASR model: gateway unavailable");
         assert_eq!(
-            offline[3].remediation.as_deref(),
-            Some("Run `vis-agent speech models download --pocket-tts`.")
+            offline[2].remediation.as_deref(),
+            Some("Run `vis-agent speech models download --supertonic`.")
         );
         let get = |path: &str| -> io::Result<Value> {
-            Ok(if path.contains("piper") {
+            Ok(if path.contains("supertonic") {
                 json!({"status":"ready"})
             } else {
                 json!({"status":"missing"})
@@ -792,13 +786,13 @@ mod tests {
             (
                 Level::Info,
                 Some("speech"),
-                "Piper speech voice: ready in gateway".into()
+                "Supertonic speech voice: ready in gateway".into()
             )
         );
         let broken = |_: &str| -> io::Result<Value> { Err(io::Error::other("503")) };
         assert_eq!(
             speech(Some(&broken))[2].message,
-            "Piper speech voice: gateway unavailable"
+            "Supertonic speech voice: gateway unavailable"
         );
     }
 

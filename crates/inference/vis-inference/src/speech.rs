@@ -1,4 +1,4 @@
-use crate::assets::{Assets, CLIPS, POCKET, field};
+use crate::assets::Assets;
 use crate::resident::{Limits, Resident};
 use serde_json::{Value, json};
 use std::{
@@ -7,10 +7,10 @@ use std::{
     sync::{Arc, Mutex},
 };
 use vis_core::ports::{Audio, SpeechWork};
-use vis_inference_ffi::{Runtime, Voice};
+use vis_inference_ffi::Runtime;
 
 /// The bytes of the regular files directly in `dir`: the model files.
-fn model_bytes(dir: &Path) -> u64 {
+pub(crate) fn model_bytes(dir: &Path) -> u64 {
     fs::read_dir(dir).map_or(0, |entries| {
         entries
             .filter_map(Result::ok)
@@ -24,17 +24,16 @@ fn model_bytes(dir: &Path) -> u64 {
 #[derive(Debug)]
 pub(crate) struct Worker {
     pub(crate) assets: Arc<Assets>,
-    // Loaded Sherpa models. They come before `runtime`, so they drop before
-    // the library that owns their destructors.
-    models: Resident<Voice>,
+    /// Loaded Supertonic models, unloaded when idle or under memory pressure.
+    pub(crate) models: Resident<crate::tts::Model>,
     limits: Mutex<Limits>,
     preloading: std::sync::atomic::AtomicBool,
-    runtime: Runtime,
+    /// Keeps ONNX Runtime loaded for the decision and Qwen models.
+    _runtime: Runtime,
     batch: Mutex<()>,
     pub(crate) asr: crate::live::Decoder,
     pub(crate) voices: crate::voice::Voices,
     pub(crate) qwen: Mutex<Option<crate::qwen::Model>>,
-    pub(crate) vibe: Mutex<Option<crate::vibe_tts::Model>>,
 }
 
 impl Worker {
@@ -44,11 +43,10 @@ impl Worker {
             models: Resident::default(),
             limits: Mutex::default(),
             preloading: std::sync::atomic::AtomicBool::new(false),
-            runtime,
+            _runtime: runtime,
             batch: Mutex::new(()),
             asr: crate::live::Decoder::default(),
             voices: crate::voice::Voices::new(home),
-            vibe: Mutex::default(),
             qwen: Mutex::default(),
         }
     }
@@ -73,7 +71,7 @@ impl Worker {
         )
     }
 
-    fn limits(&self) -> Limits {
+    pub(crate) fn limits(&self) -> Limits {
         self.limits.lock().map(|limits| *limits).unwrap_or_default()
     }
 
@@ -81,21 +79,6 @@ impl Worker {
         if let Ok(mut current) = self.limits.lock() {
             *current = limits;
         }
-    }
-
-    fn voice<R>(
-        &self,
-        key: &str,
-        dir: &Path,
-        open: impl FnOnce() -> Result<Voice, String>,
-        work: impl FnOnce(&Voice) -> Result<R, String>,
-    ) -> Result<R, String> {
-        self.models.with(
-            key,
-            self.limits(),
-            || Ok((open()?, model_bytes(dir))),
-            |voice| work(voice),
-        )
     }
 
     /// Open the installed speech recognition model in the background, so that the
@@ -141,16 +124,6 @@ impl Worker {
         })
     }
 
-    fn pocket_model<R>(&self, work: impl FnOnce(&Voice) -> Result<R, String>) -> Result<R, String> {
-        let dir = self.assets.dir(self.assets.entry(POCKET));
-        self.voice(
-            &format!("pocket:{}", dir.display()),
-            &dir,
-            || self.runtime.open_pocket(&dir),
-            work,
-        )
-    }
-
     pub(crate) fn synthesize(
         &self,
         work: &SpeechWork,
@@ -164,133 +137,28 @@ impl Worker {
         if work.engine == crate::qwen::ENGINE {
             return self.qwen_synthesize(work, progress);
         }
-        if work.engine == crate::vibe_tts::ENGINE {
-            return self.vibe_synthesize(work, progress);
+        if work.engine == crate::tts::ENGINE {
+            return self.tts_synthesize(work);
         }
-        let (rate, samples) = if work.engine == "piper-local" {
-            let asset = assets[0];
-            let dir = self.assets.dir(asset);
-            let file = asset["requires"]
-                .as_array()
-                .and_then(|files| {
-                    files
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .find(|file| file.ends_with(".onnx"))
-                })
-                .expect("Piper model file");
-            let espeak =
-                crate::env_path("VIS_ESPEAK_NG_DATA").unwrap_or_else(|| dir.join("espeak-ng-data"));
-            self.voice(
-                &format!("piper:{}:{file}:{}", dir.display(), espeak.display()),
-                &dir,
-                || self.runtime.open_piper(&dir, file, &espeak),
-                |voice| self.runtime.piper(voice, &work.text),
-            )?
-        } else {
-            let clip_pack = self.assets.entry(CLIPS);
-            let (path, transcript) = if let Some(id) = work.voice.as_deref()
-                && let Some(path) = self.voices.clip(id)
-            {
-                let meta = self.voices.public(id).unwrap_or_default();
-                (path, meta["clip_text"].as_str().unwrap_or_default().into())
-            } else {
-                let voice = self
-                    .pocket_voice(work.voice.as_deref())
-                    .ok_or("No Pocket TTS voice has this name")?;
-                (
-                    self.assets.dir(clip_pack).join(field(voice, "clip")),
-                    field(voice, "clip-text").to_owned(),
-                )
-            };
-            let clip = fs::read(path).map_err(|_| "Cannot read the reference clip")?;
-            let (rate, pcm) = mono(&clip).ok_or("Invalid voice clip")?;
-            self.pocket_model(|voice| {
-                self.runtime
-                    .pocket(voice, (rate, &pcm), &transcript, &work.text)
-            })?
-        };
-        Ok((rate, wav(rate, &samples)?))
+        Err("The model engine is not available".into())
     }
 
     pub(crate) fn prepare_live(&self) -> Result<(), String> {
         self.asr.prepare(&self.assets)?;
-        self.pocket_input(None)?;
         // Load the model now and keep it for the first sentence.
-        self.pocket_model(|_| Ok(()))
+        self.tts_model().map(|_| ())
     }
 
-    pub(crate) fn pocket_stream(
-        &self,
-        id: Option<&str>,
-        text: &str,
-        cancelled: &dyn Fn() -> bool,
-        sink: &mut dyn FnMut(&[f32]) -> bool,
-    ) -> Result<(), String> {
-        let _batch = self.batch.lock().map_err(|_| "The speech worker failed")?;
-        if cancelled() {
-            return Ok(());
-        }
-        let (clip, transcript) = self.pocket_input(id)?;
-        let (rate, pcm) = mono(&clip).ok_or("Invalid voice clip")?;
-        self.pocket_model(|voice| {
-            self.runtime
-                .pocket_stream(voice, (rate, &pcm), &transcript, text, sink)
-        })
-    }
-
-    fn pocket_input(&self, id: Option<&str>) -> Result<(Vec<u8>, String), String> {
-        let model = self.assets.entry(POCKET);
-        let pack = self.assets.entry(CLIPS);
-        if !self.assets.installed(model) || !self.assets.installed(pack) {
-            return Err("The Pocket voice model is not installed".into());
-        }
-        if let Some(id) = id
-            && let Some(path) = self.voices.clip(id)
-        {
-            let bytes = fs::read(path).map_err(|_| "Cannot read the reference clip")?;
-            let meta = self.voices.public(id).unwrap_or_default();
-            return Ok((bytes, meta["clip_text"].as_str().unwrap_or_default().into()));
-        }
-        let voice = self.pocket_voice(id).ok_or("Missing Pocket voice")?;
-        let bytes = fs::read(self.assets.dir(pack).join(field(voice, "clip")))
-            .map_err(|_| "Cannot read the reference clip")?;
-        Ok((bytes, field(voice, "clip-text").into()))
-    }
-
-    fn pocket_voice(&self, id: Option<&str>) -> Option<&Value> {
-        self.assets.entry(CLIPS)["voices"]
-            .as_array()?
-            .iter()
-            .find(|row| row["id"] == id.unwrap_or("alba"))
-    }
-
-    fn sample_path(&self, engine: &str, id: &str) -> Option<PathBuf> {
-        let pack = if engine == "piper-local" {
-            self.assets.required(engine, Some(id)).ok()?;
-            "voice-samples"
-        } else {
-            if let Some(path) = self.voices.clip(id) {
-                return Some(path);
-            }
-            self.pocket_voice(Some(id))?;
-            "pocket-voice-samples"
-        };
-        let path = self
-            .assets
-            .dir(self.assets.entry(pack))
-            .join(format!("{id}.wav"));
-        path.is_file().then_some(path)
+    /// An imported clip plays as its own sample.
+    fn sample_path(&self, id: &str) -> Option<PathBuf> {
+        self.voices.clip(id)
     }
 
     pub(crate) fn sample(&self, engine: &str, id: &str) -> Result<Option<Audio>, String> {
         if engine == crate::qwen::ENGINE {
             return self.qwen_sample(id);
         }
-        if engine == crate::vibe_tts::ENGINE {
-            return self.vibe_sample(id);
-        }
-        self.sample_path(engine, id)
+        self.sample_path(id)
             .map(|path| {
                 fs::read(path)
                     .map(|bytes| Audio {
@@ -303,76 +171,11 @@ impl Worker {
     }
 
     pub(crate) fn voices(&self, engine: &str) -> Vec<Value> {
-        let voices: Vec<_> = match engine {
-            crate::vibe_tts::ENGINE => return self.vibe_voices(),
-            crate::qwen::ENGINE => return self.qwen_voices(),
-            "piper-local" => self
-                .assets
-                .all()
-                .iter()
-                .filter(|row| row["engine"] == "piper")
-                .map(|row| (&row["voice"], row))
-                .collect(),
-            "pocket-tts-local" => {
-                let pack = self.assets.entry(CLIPS);
-                pack["voices"]
-                    .as_array()
-                    .expect("Pocket voices")
-                    .iter()
-                    .map(|row| (row, pack))
-                    .collect()
-            }
-            _ => return Vec::new(),
-        };
-        let rows = voices
-            .into_iter()
-            .map(|(voice, asset)| {
-                let id = field(voice, "id");
-                let mut row = json!({"id":id, "label":voice["label"]});
-                for (key, wire) in [("language", "language"), ("clip-text", "clip_text")] {
-                    if !voice[key].is_null() {
-                        row[wire] = voice[key].clone();
-                    }
-                }
-                for (key, wire) in [
-                    ("license", "license"),
-                    ("notice", "notice"),
-                    ("source-url", "source_url"),
-                    ("is-opt-in", "is_opt_in"),
-                ] {
-                    let terms = if engine == "piper-local" {
-                        asset
-                    } else {
-                        voice
-                    };
-                    if !terms[key].is_null() {
-                        row[wire] = terms[key].clone();
-                    }
-                }
-                if engine == "piper-local" {
-                    row["model"] = self.assets.state(&[asset], true);
-                }
-                if self.sample_path(engine, id).is_some() {
-                    row["is_sample_ready"] = json!(true);
-                } else if engine == "piper-local" && (id != "ryan" || self.assets.installed(asset))
-                    || engine == "pocket-tts-local"
-                {
-                    row["is_sample_preparable"] = json!(true);
-                }
-                row
-            })
-            .collect::<Vec<_>>();
-        if engine != "pocket-tts-local" {
-            return rows;
+        match engine {
+            crate::tts::ENGINE => self.tts_voices(),
+            crate::qwen::ENGINE => self.qwen_voices(),
+            _ => Vec::new(),
         }
-        let imported = self.voices.all();
-        rows.into_iter()
-            .filter(|row| !imported.iter().any(|other| other["id"] == row["id"]))
-            .chain(imported.iter().cloned().map(|mut row| {
-                row["is_sample_ready"] = json!(true);
-                row
-            }))
-            .collect()
     }
 }
 

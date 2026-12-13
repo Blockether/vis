@@ -9,8 +9,8 @@ ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / "target/cover-assets"
 MANIFESTS = ROOT / "crates/inference/vis-inference"
 SPEECH_PACKS = {
-    "batch": ("gigaam-multilingual-v2-q8", "piper-en_US-kristin-medium"),
-    "live": ("gigaam-multilingual-v2-q8", "pocket-tts-int8", "pocket-voice-clips"),
+    "batch": ("gigaam-multilingual-v2-q8", "supertonic-3"),
+    "live": ("gigaam-multilingual-v2-q8", "supertonic-3"),
 }
 PROFILES = (*SPEECH_PACKS, "decisions", "decision-register")
 

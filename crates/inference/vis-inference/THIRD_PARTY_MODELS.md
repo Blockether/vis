@@ -10,20 +10,10 @@ This file is generated from `crates/inference/vis-inference/speech-manifest.json
 | Model | License | Commercial use | Source | Installation |
 | --- | --- | --- | --- | --- |
 | `gigaam-multilingual-v2-q8` | MIT | yes | the Vis assets release | automatically |
-| `pocket-tts-int8` | CC-BY-4.0 | yes | the Vis assets release | automatically |
-| `pocket-voice-clips` | CC-BY-4.0 AND CC0-1.0 | yes | the Vis assets release | automatically |
-| `pocket-voice-samples` | CC-BY-4.0 | yes | the Vis assets release | automatically |
-| `vibevoice-realtime-0.5b-int8` | MIT AND Apache-2.0 | yes | the Vis assets release | automatically |
+| `supertonic-3` | OpenRAIL-M | yes | the Vis assets release | automatically |
 | `qwen3-tts-12hz-1.7b-customvoice-int4` | Apache-2.0 | yes | the Vis assets release | automatically |
 | `qwen3-tts-12hz-1.7b-base-int4` | Apache-2.0 | yes | the Vis assets release | automatically |
 | `qwen3-tts-12hz-1.7b-base-vis-export` | Apache-2.0 | yes | the Vis assets release | automatically |
-| `vibevoice-voice-samples` | MIT | yes | the Vis assets release | automatically |
-| `piper-en_US-kristin-medium` | LicenseRef-public-domain | yes | its publisher | automatically |
-| `piper-en_GB-cori-high` | LicenseRef-public-domain | yes | its publisher | automatically |
-| `piper-en_US-john-medium` | LicenseRef-public-domain | yes | its publisher | automatically |
-| `piper-en_US-ljspeech-high` | LicenseRef-public-domain | yes | its publisher | automatically |
-| `piper-en_US-ryan-high` | CC-BY-NC-SA-4.0 | no | its publisher | only when asked for by name |
-| `voice-samples` | LicenseRef-public-domain | yes | the Vis assets release | automatically |
 | `laya-typed-decisions` | Apache-2.0 | yes | the Vis assets release | only when asked for by name |
 | `gliner2.5-base` | Apache-2.0 | yes | the Vis assets release | only when asked for by name |
 | `gliner2.5-small` | Apache-2.0 | yes | the Vis assets release | only when asked for by name |
@@ -47,55 +37,19 @@ GigaAM Multilingual v2 by SberDevices (https://huggingface.co/ai-sage/GigaAM-Mul
 - Downloaded from, in order:
   - the Vis assets release, 823 MB, 2 files - <https://github.com/Blockether/vis>
 
-## `pocket-tts-int8`
+## `supertonic-3`
 
-Engine `pocket-tts` - CC-BY-4.0 - commercial use permitted - hosted by Vis
+Engine `supertonic` - OpenRAIL-M - commercial use permitted - hosted by Vis
 
-pocket-tts by Kyutai (https://huggingface.co/kyutai/pocket-tts), CC BY 4.0, checkpoint b6369a24. ONNX export by the Vis project (bin/export-pocket-tts), published under the same terms with attribution to Kyutai.
+Supertonic 3 by Supertone (https://huggingface.co/Supertone/supertonic-3), OpenRAIL-M. Conversion for the Vis C engine by the Vis project; the converted file is marked as modified.
 
-> Pocket speaks by cloning a reference clip. The clips of Kyutai's voice catalogue come in pocket-voice-clips, and any recording can become a voice: `vis-agent speech import <clip.wav> --name <name>`, or POST it to the gateway at /speech/voices. Imported clips stay on the machine that imported them.
+> Follow the OpenRAIL-M use restrictions, tell listeners that the audio is synthetic, and do not use it to imitate a real person without consent.
 
-- Source: <https://huggingface.co/kyutai/pocket-tts>
-- Installs into: `~/.vis/models/sherpa-onnx-pocket-tts-int8`
+- Source: <https://huggingface.co/Supertone/supertonic-3>
+- Voices: M1, M2, M3, M4, M5, F1, F2, F3, F4, F5
+- Installs into: `~/.vis/models/supertonic-3`
 - Downloaded from, in order:
-  - the Vis assets release, 96 MB - <https://github.com/Blockether/vis/releases/download/assets-pack/pocket-tts-onnx.tar.bz2>
-
-## `pocket-voice-clips`
-
-Voice samples - CC-BY-4.0 AND CC0-1.0 - commercial use permitted - hosted by Vis
-
-Reference clips from Kyutai's voice repository (https://huggingface.co/kyutai/tts-voices), resampled and levelled by the Vis project (bin/make-voice-clips). alba: Alba MacKenna, CC BY 4.0. fantine, eponine, azelma: CSTR VCTK Corpus speakers p244, p262 and p303 (University of Edinburgh), CC BY 4.0. marius, javert: Unmute Voice Donation Project, CC0.
-
-- Source: <https://huggingface.co/kyutai/tts-voices>
-- Voices: Alba (English), Marius (English), Javert (English), Fantine (English), Eponine (English), Azelma (English)
-- Installs into: `~/.vis/models/pocket-voice-clips`
-- Downloaded from, in order:
-  - the Vis assets release, 2 MB - <https://github.com/Blockether/vis/releases/download/assets-pack/pocket-voice-clips.tar.bz2>
-
-## `pocket-voice-samples`
-
-Voice samples - CC-BY-4.0 - commercial use permitted - hosted by Vis
-
-Voice samples spoken by the Vis project (bin/make-pocket-samples) with pocket-tts by Kyutai (https://huggingface.co/kyutai/pocket-tts), CC BY 4.0, cloning the pocket-voice-clips reference clips. Published under CC BY 4.0 with the credits of the model and the clips.
-
-- Source: <https://github.com/Blockether/vis/releases/tag/assets-pack>
-- Installs into: `~/.vis/models/pocket-voice-samples`
-- Downloaded from, in order:
-  - the Vis assets release, 1 MB - <https://github.com/Blockether/vis/releases/download/assets-pack/pocket-voice-samples.tar.bz2>
-
-## `vibevoice-realtime-0.5b-int8`
-
-Engine `vibevoice-tts` - MIT AND Apache-2.0 - commercial use permitted - hosted by Vis
-
-VibeVoice-Realtime-0.5B by Microsoft (https://huggingface.co/microsoft/VibeVoice-Realtime-0.5B), MIT, revision 6bce5f06, with the voice presets of https://github.com/microsoft/VibeVoice (MIT). Tokenizer from Qwen2.5-0.5B by Alibaba Cloud (https://huggingface.co/Qwen/Qwen2.5-0.5B), Apache-2.0. ONNX export and int8 quantization by the Vis project, published under the same terms.
-
-> Microsoft publishes VibeVoice for research and development. Tell listeners that the audio is synthetic, and do not use it to imitate a real person without consent.
-
-- Source: <https://huggingface.co/microsoft/VibeVoice-Realtime-0.5B>
-- Voices: Carter (English), Emma (English), Davis (English), Frank (English), Grace (English), Mike (English), Samuel (Indian English), German man, German woman, Spanish man, Spanish woman, French man, French woman, Italian man, Italian woman, Japanese man, Japanese woman, Korean man, Korean woman, Dutch man, Dutch woman, Polish man, Polish woman, Portuguese man, Portuguese woman
-- Installs into: `~/.vis/models/vibevoice-realtime-0.5b-int8`
-- Downloaded from, in order:
-  - the Vis assets release, 1228 MB, 8 files - <https://github.com/Blockether/vis>
+  - the Vis assets release, 398 MB, 2 files - <https://github.com/Blockether/vis>
 
 ## `qwen3-tts-12hz-1.7b-customvoice-int4`
 
@@ -136,102 +90,6 @@ Qwen3-TTS-12Hz-1.7B-Base by the Qwen team, Alibaba Cloud (https://huggingface.co
 - Installs into: `~/.vis/models/qwen3-tts-12hz-1.7b-base-vis-export`
 - Downloaded from, in order:
   - the Vis assets release, 1459 MB, 4 files - <https://github.com/Blockether/vis>
-
-## `vibevoice-voice-samples`
-
-Voice samples - MIT - commercial use permitted - hosted by Vis
-
-Voice samples generated by the Vis project (bin/make-vibevoice-samples) with Microsoft VibeVoice-Realtime-0.5B and its voice presets, MIT. Published under the same terms.
-
-- Source: <https://github.com/Blockether/vis/releases/tag/assets-pack>
-- Installs into: `~/.vis/models/vibevoice-voice-samples`
-- Downloaded from, in order:
-  - the Vis assets release, 5 MB - <https://github.com/Blockether/vis/releases/download/assets-pack/vibevoice-voice-samples.tar.bz2>
-
-## `piper-en_US-kristin-medium`
-
-Engine `piper` - LicenseRef-public-domain - commercial use permitted - downloaded from its publisher, never mirrored by Vis
-
-Piper voice en_US-kristin-medium by Bryce Beattie (https://brycebeattie.com/files/tts/), released into the public domain. Trained from scratch on 11.5 hours of public-domain LibriVox recordings. VITS/ONNX export by k2-fsa/sherpa-onnx.
-
-- Source: <https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/kristin/medium>
-- Voices: Kristin (en-US)
-- Installs into: `~/.vis/models/vits-piper-en_US-kristin-medium`
-- Includes eSpeak NG phoneme tables from the publisher archive (GPL-3.0-or-later).
-- Downloaded from, in order:
-  - the publisher, 67 MB - <https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-kristin-medium.tar.bz2>
-
-## `piper-en_GB-cori-high`
-
-Engine `piper` - LicenseRef-public-domain - commercial use permitted - downloaded from its publisher, never mirrored by Vis
-
-Piper voice en_GB-cori-high by Bryce Beattie (https://brycebeattie.com/files/tts/), released into the public domain. Trained from scratch on 24 hours of public-domain LibriVox recordings. VITS/ONNX export by k2-fsa/sherpa-onnx.
-
-- Source: <https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_GB/cori/high>
-- Voices: Cori (en-GB)
-- Installs into: `~/.vis/models/vits-piper-en_GB-cori-high`
-- Includes eSpeak NG phoneme tables from the publisher archive (GPL-3.0-or-later).
-- Downloaded from, in order:
-  - the publisher, 116 MB - <https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_GB-cori-high.tar.bz2>
-
-## `piper-en_US-john-medium`
-
-Engine `piper` - LicenseRef-public-domain - commercial use permitted - downloaded from its publisher, never mirrored by Vis
-
-Piper voice en_US-john-medium by Bryce Beattie (https://brycebeattie.com/files/tts/), released into the public domain. Fine-tuned from Kristin on 12.5 hours of public-domain LibriVox recordings. VITS/ONNX export by k2-fsa/sherpa-onnx.
-
-- Source: <https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/john/medium>
-- Voices: John (en-US)
-- Installs into: `~/.vis/models/vits-piper-en_US-john-medium`
-- Includes eSpeak NG phoneme tables from the publisher archive (GPL-3.0-or-later).
-- Downloaded from, in order:
-  - the publisher, 67 MB - <https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-john-medium.tar.bz2>
-
-## `piper-en_US-ljspeech-high`
-
-Engine `piper` - LicenseRef-public-domain - commercial use permitted - downloaded from its publisher, never mirrored by Vis
-
-Piper voice en_US-ljspeech-high by Bryce Beattie (https://brycebeattie.com/files/tts/), released into the public domain. Trained from scratch on the LJ Speech dataset (https://keithito.com/LJ-Speech-Dataset/), itself public domain. VITS/ONNX export by k2-fsa/sherpa-onnx.
-
-- Source: <https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/ljspeech/high>
-- Voices: LJ (en-US)
-- Installs into: `~/.vis/models/vits-piper-en_US-ljspeech-high`
-- Includes eSpeak NG phoneme tables from the publisher archive (GPL-3.0-or-later).
-- Downloaded from, in order:
-  - the publisher, 116 MB - <https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-ljspeech-high.tar.bz2>
-
-## `piper-en_US-ryan-high`
-
-Engine `piper` - CC-BY-NC-SA-4.0 - NOT for commercial use - downloaded from its publisher, never mirrored by Vis
-
-Piper voice en_US-ryan-high by Michael Hansen (rhasspy/piper), trained from scratch on RyanSpeech (https://www.kaggle.com/datasets/roholazandie/ryanspeech), CC BY-NC-SA 4.0. VITS/ONNX export by k2-fsa/sherpa-onnx.
-
-> RyanSpeech is CC BY-NC-SA 4.0: non-commercial use only, with attribution, and anything derived from it carries the same licence. Vis never mirrors this voice and never installs it on its own.
-
-- Source: <https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/ryan/high>
-- Voices: Ryan (en-US, high)
-- Installs into: `~/.vis/models/vits-piper-en_US-ryan-high`
-- Includes eSpeak NG phoneme tables from the publisher archive (GPL-3.0-or-later).
-- Opt-in: Vis never fetches this on its own; it is installed only when asked for by name.
-- Downloaded from, in order:
-  - the publisher, 116 MB - <https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-ryan-high.tar.bz2>
-
-## `voice-samples`
-
-Voice samples - LicenseRef-public-domain - commercial use permitted - hosted by Vis
-
-Voice samples generated by the Vis project (bin/make-voice-samples) with the public-domain Piper voices of Bryce Beattie (https://brycebeattie.com/files/tts/) and the public-domain LJSpeech voice. Audio a public-domain model speaks carries no licence forward, so these recordings are published under the same terms.
-
-- Source: <https://github.com/Blockether/vis/releases/tag/assets-pack>
-- Installs into: `~/.vis/models/voice-samples`
-- Downloaded from, in order:
-  - the Vis assets release, 1 MB - <https://github.com/Blockether/vis/releases/download/assets-pack/voice-samples.tar.bz2>
-
-## eSpeak NG phoneme data
-
-Piper uses eSpeak NG phoneme data under GPL-3.0-or-later. Each publisher archive includes
-the data required by its voice. Vis downloads it to the model store without administrator
-access and does not redistribute that data in Vis releases.
 
 ## Decision models
 

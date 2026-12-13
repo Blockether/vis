@@ -50,7 +50,7 @@ function echoHarness() {
 }
 
 describe('local residual echo guard', () => {
-  // Set VIS_TEST_LIVE_ECHO_PCM to base64 PCM from the installed Pocket model, at 24 kHz, S16LE.
+  // Set VIS_TEST_LIVE_ECHO_PCM to base64 PCM from the installed Supertonic model, at 24 kHz, S16LE.
   it.skipIf(!process.env.VIS_TEST_LIVE_ECHO_PCM).each([0, 2, 10])(
     'rejects local spoken output delayed by %s frames', (delay) => {
       const frames = spokenFrames();

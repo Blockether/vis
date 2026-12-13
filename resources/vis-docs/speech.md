@@ -10,10 +10,8 @@ Companion under [**General**](configuration.md#machine-settings).
 
 | Engine | Use | Voices |
 |---|---|---|
-| `vibevoice-local` | Natural speech for long text | Built-ins such as `emma` and `carter` |
+| `supertonic-local` | Fast speech in 31 languages | Presets `M1`–`M5` and `F1`–`F5` |
 | `qwen3-tts-local` | Expressive speech in ten languages. The 3.7 GB model runs at about playback speed on a CPU. | Built-ins such as `ryan` and `serena`, plus added voices |
-| `pocket-tts-local` | Fast speech | Built-in and added voices |
-| `piper-local` | Small, fast speech | Built-in voices |
 | `gigaam-local` | Transcription in 21 languages, for recordings and live voice | None |
 
 ## Memory use
@@ -44,14 +42,14 @@ transcription state, which starts loading installed GigaAM before recording.
 
 [Set a voice and engine](speech-api.md#speak-text) in one request. Omit either for its default.
 Short text returns audio at once. For long text, the client waits for a job. Both return mono WAV,
-usually at 24 kHz. `vibevoice-local` and `qwen3-tts-local` vary each take. Reuse `seed` to repeat one.
+usually at 24 kHz. `qwen3-tts-local` varies each take. Reuse `seed` to repeat one.
 
 ## Add your own voice
 
 1. With consent, record 3 to 30 seconds of clear speech from one person without music or other voices.
 2. [Add the clip with a name](speech-api.md#add-a-voice). A transcript improves the match.
 
-`pocket-tts-local` learns from the clip. Vis derives the ID from the name for scripts and settings.
+`qwen3-tts-local` learns from the clip. Vis derives the ID from the name for scripts and settings.
 Any client of the gateway can use voices stored in `~/.vis/voices`.
 
 For added voices, `qwen3-tts-local` downloads another model of about 1.8 GB on first use.
@@ -78,7 +76,5 @@ pins downloads.
 
 | Model or sample | What Vis ships |
 |---|---|
-| Pocket TTS | An export of Kyutai's checkpoint. Vis omits the k2-fsa ONNX bundle because its README and licence differ. |
-| Pocket reference clips | Kyutai clips except the noncommercial Jean and Cosette. `clip-text` gives the words. |
-| Piper | A separate model for each quality level. Vis omits research-only Lessac and LibriTTS, which needs a speaker ID the engine omits. It downloads Ryan from its publisher on request and ships no Ryan sample. |
-| Comparison samples | Separate from model files, with the same sentence for all samples. Pocket reference clips may use other sentences for cloning. |
+| Supertonic 3 | Supertone's ONNX graphs converted for the Vis C engine. OpenRAIL-M; the changed files are marked. |
+| Comparison samples | Separate from model files, with the same sentence for all samples. |

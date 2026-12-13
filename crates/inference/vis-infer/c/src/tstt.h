@@ -107,6 +107,13 @@ int tstt_set_mode(tstt_model *m, const char *mode);
 /* Debug: if set, intermediate activations are written as raw float32 files into this directory
  * (mel.f32 [T][80], sub.f32 [T'][d], l00..lNN.f32 [T'][d], logits.f32 [T'][V+1]). */
 void tstt_set_dump_dir(tstt_model *m, const char *dir);
+/* Text to speech with a Supertonic model: preset voice F1..F5 or M1..M5, language code such as "pl" or "en".
+ * steps <= 0 -> 5, speed <= 0 -> 1.05, seed 0 -> fixed default. Returns the sample count at tstt_tts_rate() and a
+ * buffer in *pcm (release with tstt_pcm_free), or -1. */
+int tstt_tts(tstt_model *m, const char *text, const char *lang, const char *voice, int steps, float speed,
+             unsigned long long seed, float **pcm);
+int tstt_tts_rate(void);
+void tstt_pcm_free(float *pcm);
 const char *tstt_info(const tstt_model *m); /* human readable summary */
 /* Heap the model keeps between utterances: the work arena (grown to the longest utterance so far) and the int8
  * attention position-row cache (TSTT_FLAG_NO_POS_CACHE: none), which serves utterances up to pos_cache_frames

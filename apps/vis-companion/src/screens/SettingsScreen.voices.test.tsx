@@ -9,7 +9,7 @@ import type { SpeechPrefs, SpeechVoices } from '../lib/types';
 
 const prefs: SpeechPrefs = {
   asrEngine: null,
-  ttsEngine: 'piper-local',
+  ttsEngine: 'supertonic-local',
   deviceVoice: null,
   gatewayVoice: null,
   rate: 1,
@@ -26,7 +26,7 @@ describe('licence-gated gateway voices', () => {
   // worded Download action on the right. Download is the row's one leading action until ready.
   it('puts an icon-only download action before an unavailable voice', async () => {
     const catalogue: SpeechVoices = {
-      engine: { id: 'piper-local', label: 'Piper (local)' },
+      engine: { id: 'supertonic-local', label: 'Supertonic (local)' },
       voices: [
         {
           id: 'ryan',
@@ -36,7 +36,7 @@ describe('licence-gated gateway voices', () => {
           license: 'CC-BY-NC-SA-4.0',
           notice: 'Non-commercial use only, with attribution.',
           source_url: 'https://example.com/ryan',
-          model: { status: 'absent', engine: 'piper-local' },
+          model: { status: 'absent', engine: 'supertonic-local' },
         },
       ],
     };
@@ -44,7 +44,7 @@ describe('licence-gated gateway voices', () => {
       speechVoices: vi.fn().mockResolvedValue(catalogue),
       speechModel: vi.fn().mockResolvedValue({
         status: 'downloading',
-        engine: 'piper-local',
+        engine: 'supertonic-local',
         progress: 0,
       }),
     } as unknown as GatewayClient;
@@ -69,7 +69,7 @@ describe('licence-gated gateway voices', () => {
     await waitFor(() =>
       expect(client.speechModel).toHaveBeenCalledWith({
         start: true,
-        engine: 'piper-local',
+        engine: 'supertonic-local',
         voice: 'ryan',
         isLicenseAccepted: true,
       }),
@@ -79,27 +79,27 @@ describe('licence-gated gateway voices', () => {
 
 describe('hearing a voice before choosing it', () => {
   const catalogue: SpeechVoices = {
-    engine: { id: 'piper-local', label: 'Piper (local)' },
+    engine: { id: 'supertonic-local', label: 'Supertonic (local)' },
     voices: [
       {
         id: 'kristin',
         label: 'Kristin (en-US, medium)',
         language: 'en-US',
         is_sample_ready: true,
-        model: { status: 'ready', engine: 'piper-local' },
+        model: { status: 'ready', engine: 'supertonic-local' },
       },
       {
         id: 'cori',
         label: 'Cori (en-GB, high)',
         language: 'en-GB',
         is_sample_preparable: true,
-        model: { status: 'ready', engine: 'piper-local' },
+        model: { status: 'ready', engine: 'supertonic-local' },
       },
       {
         id: 'mystery',
         label: 'Mystery (en-US)',
         language: 'en-US',
-        model: { status: 'ready', engine: 'piper-local' },
+        model: { status: 'ready', engine: 'supertonic-local' },
       },
     ],
   };
@@ -219,7 +219,7 @@ describe('hearing a voice before choosing it', () => {
     await waitFor(() => expect(played).toHaveBeenCalledWith(sample));
     expect(client.speechVoiceSample).toHaveBeenCalledWith(
       'cori',
-      expect.objectContaining({ engine: 'piper-local' }),
+      expect.objectContaining({ engine: 'supertonic-local' }),
     );
   });
 });
@@ -229,7 +229,7 @@ describe('imported voice actions', () => {
   it('reveals an icon and Forget action in the voice drawer and confirms deletion', async () => {
     const voice = { id: 'my-voice', label: 'My voice', is_imported: true };
     const catalogue: SpeechVoices = {
-      engine: { id: 'piper-local', label: 'Piper' },
+      engine: { id: 'supertonic-local', label: 'Piper' },
       voices: [voice],
     };
     const client = {
@@ -254,7 +254,7 @@ describe('imported voice actions', () => {
     fireEvent.click(within(confirmation).getByRole('button', { name: 'Forget' }));
     await waitFor(() =>
       expect(client.forgetSpeechVoice).toHaveBeenCalledWith('my-voice', {
-        engine: 'piper-local',
+        engine: 'supertonic-local',
       }),
     );
     await waitFor(() => expect(screen.queryByRole('button', { name: /^My voice/ })).toBeNull());

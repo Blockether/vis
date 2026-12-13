@@ -7,9 +7,7 @@ pub(super) fn engine(req: &Request, dir: Direction) -> Result<SpeechEngine, ApiE
     let entries: &[(&str, &str, bool)] = match dir {
         Direction::Transcribe => &[("gigaam-local", "GigaAM (local)", false)],
         Direction::Synthesize => &[
-            ("piper-local", "Piper (local)", false),
-            ("pocket-tts-local", "Pocket TTS (local)", true),
-            ("vibevoice-local", "VibeVoice (local)", false),
+            ("supertonic-local", "Supertonic (local)", false),
             ("qwen3-tts-local", "Qwen3-TTS (local)", true),
         ],
     };
@@ -62,22 +60,11 @@ pub(super) fn model(req: &Request, dir: Direction) -> Result<Response, ApiError>
     let engine = engine(req, dir)?;
     let mut reply = json!({"engine":engine.id,"status":"absent"});
     if dir == Direction::Synthesize
-        && let Some(id) = req.query_str("voice_id")
+        && req.query_str("voice_id").is_some()
+        && engine.id != "qwen3-tts-local"
     {
-        if engine.id == "piper-local" {
-            let voices = catalog();
-            let voices = voices["piper-local"]
-                .as_array()
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            if !voices.iter().any(|voice| voice["id"] == id) {
-                reply["status"] = json!("failed");
-                reply["error"] = json!(format!("No piper voice named {}", json!(id)));
-            }
-        } else if engine.id != "qwen3-tts-local" {
-            // These engines have no per-voice model readiness callback.
-            reply["status"] = json!("ready");
-        }
+        // These engines have no per-voice model readiness callback.
+        reply["status"] = json!("ready");
     }
     Ok(Response::json(200, &reply))
 }

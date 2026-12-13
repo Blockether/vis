@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | `vis-core` | Inference port and typed refusals | Core has no inference dependency |
 | `vis-codec` | Verify chunks of a model against its pin | Shared gateway SHA-256 |
-| `vis-inference-ffi` | Narrow Sherpa and ONNX Runtime interface | [Size](vis-inference-ffi.md) |
+| `vis-inference-ffi` | Narrow ONNX Runtime interface | [Size](vis-inference-ffi.md) |
 | `serde_json` | Read model records and write route values | Already linked by the gateway |
 | `futures-util` | Readable speech job updates | Already linked |
 | `getrandom` | Private work IDs | Already linked by the gateway |

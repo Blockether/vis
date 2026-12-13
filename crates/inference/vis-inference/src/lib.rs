@@ -19,7 +19,7 @@ mod resident;
 pub use resident::Limits as SpeechLimits;
 mod speech;
 mod transcript;
-mod vibe_tts;
+mod tts;
 mod voice;
 
 use jobs::Jobs;
@@ -73,9 +73,11 @@ impl NativeInference {
         let (tx, rx) = tokio::sync::mpsc::channel(8);
         let (complete, completion) = tokio::sync::oneshot::channel();
         tokio::task::spawn_blocking(move || {
-            let done = worker.pocket_stream(
+            let done = worker.tts_stream(
                 voice.as_deref(),
+                "en",
                 &text,
+                24_000,
                 &|| tx.is_closed(),
                 &mut |samples| {
                     samples.chunks(480).all(|frame| {
@@ -225,8 +227,7 @@ fn model(worker: &speech::Worker, request: &SpeechModel, prepare: bool) -> Value
             assets.start(row);
         }
     }
-    let native_ready = matches!(request.engine.as_str(), "piper-local" | "pocket-tts-local");
-    assets.state(&needed, native_ready)
+    assets.state(&needed, false)
 }
 
 impl Inference for NativeInference {
@@ -259,9 +260,7 @@ impl Inference for NativeInference {
                 ),
                 Direction::Synthesize => (
                     &[
-                        ("piper-local", "Piper (local)", false),
-                        ("pocket-tts-local", "Pocket TTS (local)", true),
-                        (vibe_tts::ENGINE, "VibeVoice (local)", false),
+                        (tts::ENGINE, "Supertonic (local)", false),
                         (qwen::ENGINE, "Qwen3-TTS (local)", true),
                     ],
                     "VIS_SPEECH_SYNTHESIS_ENGINE",
@@ -407,14 +406,14 @@ mod tests {
             .work
             .synthesize(
                 &SpeechWork {
-                    engine: "piper-local".into(),
+                    engine: crate::tts::ENGINE.into(),
                     voice: None,
                     text: "This is a local voice.".into(),
                     seed: None,
                 },
                 |_| {},
             )
-            .expect("render installed Piper model")
+            .expect("render installed Supertonic model")
             .1;
         assert_eq!(&tts.bytes[..4], b"RIFF");
         assert!(tts.bytes.len() > 1024);
@@ -425,33 +424,6 @@ mod tests {
             .transcribe(asr::ENGINE, &wav, |_| {})
             .expect("decode with the installed GigaAM model");
         assert!(text["text"].as_str().is_some_and(|s| !s.trim().is_empty()));
-    }
-
-    #[test]
-    fn offline_pocket() {
-        if std::env::var("VIS_INFERENCE_TEST_POCKET").as_deref() != Ok("1") {
-            return;
-        }
-        let home = env_path("VIS_INFERENCE_TEST_HOME")
-            .expect("set VIS_INFERENCE_TEST_HOME to a temporary Vis home");
-        let dir = env_path("VIS_INFERENCE_LIB_DIR")
-            .expect("set VIS_INFERENCE_LIB_DIR to the staged directory");
-        let port = NativeInference::open(&home, &dir).expect("load both pinned sidecars");
-        let (rate, audio) = port
-            .work
-            .synthesize(
-                &SpeechWork {
-                    engine: "pocket-tts-local".into(),
-                    voice: Some("alba".into()),
-                    text: "This is a local voice.".into(),
-                    seed: None,
-                },
-                |_| {},
-            )
-            .expect("render installed Pocket model with a reference clip");
-        assert_eq!(rate, 24_000);
-        assert_eq!(&audio.bytes[..4], b"RIFF");
-        assert!(audio.bytes.len() > 1024);
     }
 
     #[test]

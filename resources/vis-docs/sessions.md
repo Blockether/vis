@@ -14,7 +14,7 @@ Hands-free voice listens while answers play. This experimental mode works in Eng
 
 ### Start a conversation
 
-Use Companion in a desktop browser with local VibeVoice streaming ASR and Pocket speech models on the gateway. Each gateway supports one live voice session.
+Use Companion in a desktop browser with local GigaAM streaming ASR and Supertonic speech on the gateway. Each gateway supports one live voice session.
 
 1. Open a session and choose **Start hands-free voice**.
 2. Allow microphone access. Speak when you see **Listening**.
@@ -48,11 +48,11 @@ Read the [model and voice terms](#model-and-voice-terms) before downloading. All
 
 ```bash
 vis-agent speech models licenses
-vis-agent speech models download --gigaam --pocket-tts
+vis-agent speech models download --gigaam --supertonic
 vis-agent speech models status
 ```
 
-The Pocket download includes reference clips. Live readiness requires both models, clips, and the native speech runtime. Install them before starting voice. The general status command checks neither live readiness nor sound quality.
+Live readiness requires both models and the native speech runtime. Install them before starting voice. The general status command checks neither live readiness nor sound quality.
 
 ### Model and voice terms
 
@@ -61,13 +61,13 @@ Keep attribution when redistributing modified weights or clips. Each component h
 | Component | Terms and source |
 |---|---|
 | GigaAM ASR weights | MIT. [Pinned model card](https://huggingface.co/ai-sage/GigaAM-Multilingual-v2/blob/c21483b5e185ff32f6fb2e2c801f92f4e7fbfee8/README.md) |
-| Pocket weights | CC BY 4.0. Vis exports checkpoint `b6369a24`. [Kyutai Pocket TTS](https://huggingface.co/kyutai/pocket-tts) |
+| Supertonic weights | OpenRAIL-M. Vis converts them for its C engine and marks the changed files. [Supertone Supertonic 3](https://huggingface.co/Supertone/supertonic-3) |
 | Reference clips | Alba and VCTK are CC BY 4.0. Marius and Javert are CC0. The pack excludes noncommercial EARS and Expresso voices. [Pinned voice catalogue](https://huggingface.co/kyutai/tts-voices/blob/323332d33f997de8394f24a193e1a76df720e01a/README.md) |
-| Code | Pocket, VibeVoice, and ONNX Runtime are MIT. sherpa-onnx is Apache 2.0. Weight and voice terms still apply. |
+| Code | The Vis C engine is MIT, based on tstt by SPE Labs (MIT). ONNX Runtime is MIT. Weight and voice terms still apply. |
 
 The VibeVoice guide gives a research-use warning separate from the model card's MIT license. It calls for more testing before commercial or real-world use. The pilot has yet to qualify the models for production. [VibeVoice guide](https://github.com/microsoft/VibeVoice#-risks-and-limitations)
 
-Pocket bars unlawful or deceptive use and voice cloning without explicit lawful consent. Its raw card requires sign-in. The Vis pack needs no Hugging Face login, and publisher notices still apply. Check rights for recordings you import.
+Supertonic's OpenRAIL-M licence bars unlawful or deceptive use, including imitating a real person without consent. Check rights for recordings you import.
 
 ### Read and hear the answer
 
@@ -97,7 +97,7 @@ Interruptions leave tool calls and approvals alone. Use the authenticated form f
 
 | If | Do this |
 |---|---|
-| Speech is unavailable | Check both local models and the Pocket voice assets on the gateway. |
+| Speech is unavailable | Check both local models on the gateway. |
 | Another voice session is active | End it first. |
 | The connection, device, or gateway voice state fails | Use text and check session history before retrying. Tasks can continue after voice stops. [Receipt recovery](sessions-api.md#read-receipts-and-end-the-lease) |
 | Capture falls behind and mutes | Unmute when ready. Repeat only requests with a rejection receipt. Unfinished utterances get rejected without starting tasks. Admitted tasks continue. |

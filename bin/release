@@ -183,12 +183,12 @@ def check_inference(target, folder, manifest):
     if paths | {"manifest.json"} != staged.keys():
         raise ValueError("The inference manifest does not describe the complete sidecar tree.")
     if target.endswith("-msvc"):
-        libraries = {"onnxruntime.dll", "onnxruntime_providers_shared.dll", "sherpa-onnx-c-api.dll"}
+        libraries = {"onnxruntime.dll", "onnxruntime_providers_shared.dll"}
     else:
         extension = "dylib" if target.endswith("-darwin") else "so"
-        libraries = {f"libonnxruntime.{extension}", f"libsherpa-onnx-c-api.{extension}"}
-    if not (libraries | {"onnxruntime-LICENSE", "onnxruntime-ThirdPartyNotices.txt", "sherpa-onnx-LICENSE"}) <= paths:
-        raise ValueError("Stage ONNX Runtime, Sherpa and their licenses in the inference tree.")
+        libraries = {f"libonnxruntime.{extension}"}
+    if not (libraries | {"onnxruntime-LICENSE", "onnxruntime-ThirdPartyNotices.txt"}) <= paths:
+        raise ValueError("Stage ONNX Runtime and its licenses in the inference tree.")
 
 
 def check_glibc(root):

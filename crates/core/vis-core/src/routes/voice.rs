@@ -131,14 +131,14 @@ fn valid_start(body: &Value) -> bool {
         obj.keys().all(|k| {
             matches!(
                 k.as_str(),
-                "schema" | "client_id" | "language" | "privacy" | "muted" | "pocket_voice_id"
+                "schema" | "client_id" | "language" | "privacy" | "muted" | "voice_id"
             )
         }) && body["schema"].as_f64() == Some(1.0)
             && body["client_id"].as_str().is_some_and(valid_uuid)
             && body["language"].as_str().is_some_and(speech_tag)
             && body["privacy"] == "local_speech"
             && body["muted"].is_boolean()
-            && obj.get("pocket_voice_id").is_none_or(|v| {
+            && obj.get("voice_id").is_none_or(|v| {
                 v.as_str()
                     .is_some_and(|s| (1..=128).contains(&s.chars().count()))
             })

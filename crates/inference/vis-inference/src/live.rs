@@ -3,11 +3,7 @@ use std::sync::Mutex;
 use serde_json::Value;
 use vis_core::ports::{LiveReadiness, LiveUpdate, LiveWork};
 
-use crate::{
-    asr,
-    assets::{Assets, CLIPS, POCKET},
-    speech::Worker,
-};
+use crate::{asr, assets::Assets, speech::Worker};
 
 const MAX_SAMPLES: usize = 720_000;
 
@@ -113,7 +109,7 @@ impl Worker {
         let ready = |id| self.assets.installed(self.assets.entry(id));
         LiveReadiness {
             asr: ready(asr::ASSET),
-            tts: ready(POCKET) && ready(CLIPS),
+            tts: ready(crate::tts::ASSET),
         }
     }
 

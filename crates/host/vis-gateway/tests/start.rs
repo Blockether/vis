@@ -124,14 +124,14 @@ fn exercise_speech_cli(home: &std::path::Path, port: u16) {
     assert!(status.status.success(), "{status:?}");
     assert_eq!(
         String::from_utf8(status.stdout).unwrap(),
-        "GigaAM ASR model: absent\nSpeech (piper): absent\nSpeech (pocket-tts): absent\n"
+        "GigaAM ASR model: absent\nSpeech (supertonic): absent\n"
     );
     let voices = run(&["speech", "voices"]);
     assert!(voices.status.success(), "{voices:?}");
     assert!(
         String::from_utf8(voices.stdout)
             .unwrap()
-            .starts_with("piper\n")
+            .starts_with("supertonic\n")
     );
     let decisions = run(&["decisions", "models", "status"]);
     assert!(decisions.status.success(), "{decisions:?}");

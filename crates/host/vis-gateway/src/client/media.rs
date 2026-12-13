@@ -136,24 +136,17 @@ fn model_path(area: &str, engine: &str, voice: Option<&str>) -> String {
 fn models(endpoint: &Endpoint, args: &Arguments, prepare: bool) -> io::Result<Output> {
     let options = [
         ("gigaam", "voice", "gigaam-local"),
-        ("piper", "speech", "piper-local"),
-        ("pocket-tts", "speech", "pocket-tts-local"),
-        ("vibevoice", "speech", "vibevoice-local"),
+        ("supertonic", "speech", "supertonic-local"),
         ("qwen", "speech", "qwen3-tts-local"),
     ];
     let explicit = prepare && options.iter().any(|(flag, _, _)| args.flag(flag));
     use std::fmt::Write;
     let mut out = String::new();
     for (index, (flag, area, engine)) in options.iter().enumerate() {
-        if !(prepare && args.flag(flag) || ((!explicit || args.flag("all")) && index < 3)) {
+        if !(prepare && args.flag(flag) || ((!explicit || args.flag("all")) && index < 2)) {
             continue;
         }
-        let voice = if prepare && *flag == "piper" {
-            args.value("voice")
-        } else {
-            None
-        };
-        let path = model_path(area, engine, voice);
+        let path = model_path(area, engine, None);
         if prepare {
             let row = endpoint.request(Method::POST, &path, None)?;
             if let Some(error) = row["error"].as_str() {
@@ -168,9 +161,7 @@ fn models(endpoint: &Endpoint, args: &Arguments, prepare: bool) -> io::Result<Ou
             }
             let label = match *flag {
                 "gigaam" => "GigaAM ASR model",
-                "piper" => "Piper speech voice",
-                "pocket-tts" => "pocket-tts speech voice",
-                "vibevoice" => "VibeVoice speech model",
+                "supertonic" => "Supertonic speech voice",
                 _ => "Qwen3-TTS speech model",
             };
             let _ = writeln!(out, "{label}...\n  ready");
@@ -201,14 +192,17 @@ fn models(endpoint: &Endpoint, args: &Arguments, prepare: bool) -> io::Result<Ou
 }
 
 pub(super) fn execute(endpoint: &Endpoint, path: &[&str], args: &Arguments) -> io::Result<Output> {
-    let pocket = "engine=pocket-tts-local";
+    let clone = "engine=qwen3-tts-local";
     match path {
         ["decisions", "models", "status"] => decisions_status(endpoint),
         ["speech", "models", command] => models(endpoint, args, *command == "download"),
         ["speech", "voices"] => {
             use std::fmt::Write;
             let mut out = String::new();
-            for (family, id) in [("piper", "piper-local"), ("pocket-tts", "pocket-tts-local")] {
+            for (family, id) in [
+                ("supertonic", "supertonic-local"),
+                ("qwen", "qwen3-tts-local"),
+            ] {
                 let row = endpoint.request(
                     Method::GET,
                     &format!("/v1/speech/voices?engine={id}"),
@@ -245,7 +239,7 @@ pub(super) fn execute(endpoint: &Endpoint, path: &[&str], args: &Arguments) -> i
                 .value("file")
                 .ok_or_else(|| argument("Specify a WAV file"))?;
             let name = args.value("name").unwrap_or(file);
-            let mut path = format!("/v1/speech/voices?{pocket}&name={}", encode(name));
+            let mut path = format!("/v1/speech/voices?{clone}&name={}", encode(name));
             for key in ["lang", "text"] {
                 if let Some(value) = args.value(key) {
                     path.push_str(&format!("&{key}={}", encode(value)));
@@ -267,7 +261,7 @@ pub(super) fn execute(endpoint: &Endpoint, path: &[&str], args: &Arguments) -> i
             let id = args
                 .value("name")
                 .ok_or_else(|| argument("Specify an imported voice"))?;
-            let path = format!("/v1/speech/voices/{}?{pocket}", encode(id));
+            let path = format!("/v1/speech/voices/{}?{clone}", encode(id));
             endpoint.request(Method::DELETE, &path, None)?;
             Ok(Output::stdout(format!("forgot {id}\n")))
         }
@@ -285,14 +279,10 @@ pub(super) fn execute(endpoint: &Endpoint, path: &[&str], args: &Arguments) -> i
             )))
         }
         ["speech", "say"] => {
-            let engine = if args.flag("vibevoice") {
-                "vibevoice-local"
-            } else if args.flag("qwen") {
+            let engine = if args.flag("qwen") {
                 "qwen3-tts-local"
-            } else if args.flag("pocket-tts") {
-                "pocket-tts-local"
             } else {
-                "piper-local"
+                "supertonic-local"
             };
             let body = json!({"text":args.value("text"), "voice":args.value("voice")});
             let (media, response) = request(
@@ -353,10 +343,10 @@ mod tests {
         assert_eq!(
             model_path(
                 "speech",
-                "piper-local",
+                "supertonic-local",
                 Some("ryan&is_license_accepted=true")
             ),
-            "/v1/speech/model?engine=piper-local&voice_id=ryan%26is_license_accepted%3Dtrue"
+            "/v1/speech/model?engine=supertonic-local&voice_id=ryan%26is_license_accepted%3Dtrue"
         );
     }
 }

@@ -7,30 +7,10 @@ pub(crate) fn generate(root: &Path) -> Vec<u8> {
         .expect("read speech manifest");
     let manifest: Vec<Value> = serde_json::from_slice(&source).expect("valid speech manifest");
     let mut catalog = serde_json::Map::new();
-    let mut piper = Vec::new();
     for asset in &manifest {
-        if asset["engine"] == "piper" {
-            let mut voice = public(&asset["voice"]);
-            for (key, wire) in [
-                ("license", "license"),
-                ("notice", "notice"),
-                ("source-url", "source_url"),
-                ("is-opt-in", "is_opt_in"),
-            ] {
-                if let Some(value) = asset.get(key) {
-                    voice[wire] = value.clone();
-                }
-            }
-            voice["model"] = json!({"status":"absent"});
-            if asset["is-opt-in"] != true {
-                voice["is_sample_preparable"] = json!(true);
-            }
-            piper.push(voice);
-        }
-        if let Some((engine, preparable, per_voice)) = match asset["id"].as_str() {
-            Some("pocket-voice-clips") => Some(("pocket-tts-local", true, false)),
-            Some("vibevoice-realtime-0.5b-int8") => Some(("vibevoice-local", false, false)),
-            Some("qwen3-tts-12hz-1.7b-customvoice-int4") => Some(("qwen3-tts-local", false, true)),
+        if let Some((engine, per_voice)) = match asset["id"].as_str() {
+            Some("supertonic-3") => Some(("supertonic-local", false)),
+            Some("qwen3-tts-12hz-1.7b-customvoice-int4") => Some(("qwen3-tts-local", true)),
             _ => None,
         } {
             let voices = asset["voices"].as_array().expect("model voice list");
@@ -41,9 +21,6 @@ pub(crate) fn generate(root: &Path) -> Vec<u8> {
                         .iter()
                         .map(|voice| {
                             let mut row = public(voice);
-                            if preparable {
-                                row["is_sample_preparable"] = json!(true);
-                            }
                             if per_voice {
                                 row["model"] = json!({"status":"absent"});
                             }
@@ -54,7 +31,6 @@ pub(crate) fn generate(root: &Path) -> Vec<u8> {
             );
         }
     }
-    catalog.insert("piper-local".into(), Value::Array(piper));
     serde_json::to_vec(&catalog).expect("encode public voices")
 }
 
