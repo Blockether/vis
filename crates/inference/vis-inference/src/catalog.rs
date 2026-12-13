@@ -35,6 +35,14 @@ fn select_small_decoder(rows: &mut [Value]) -> Option<()> {
     Some(())
 }
 
+/// The pinned prompt-injection classifier. One model, one pin.
+pub(crate) fn injection() -> &'static Value {
+    static MODEL: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    MODEL.get_or_init(|| {
+        serde_json::from_str(include_str!("../injection-manifest.json")).unwrap_or_default()
+    })
+}
+
 pub(crate) fn decisions() -> Vec<Value> {
     serde_json::from_str(include_str!("../decisions-manifest.json"))
         .expect("pinned decision manifest")

@@ -44,8 +44,8 @@ pub(super) struct Step {
 
 #[derive(Default)]
 pub(super) struct Script {
-    measured: Cell<Option<u64>>,
-    tool_output: Option<String>,
+    pub(super) measured: Cell<Option<u64>>,
+    pub(super) tool_output: Option<String>,
     pub(super) steps: RefCell<VecDeque<Step>>,
     pub(super) calls: RefCell<Vec<CallRequest>>,
     pub(super) release: Notify,

@@ -128,6 +128,9 @@ fn message(value: &Value, route: &Route) -> Option<Message> {
             .collect::<Option<_>>()?
     };
     let mut message = Message::new(role, parts);
+    if value.get("tool-replay").and_then(Value::as_bool) == Some(true) {
+        message.parts.mark_tool_replay();
+    }
     if role == Role::Assistant {
         message.origin = Some(route.clone());
     }
@@ -179,7 +182,13 @@ fn stored_message(message: &Message) -> Option<Value> {
         ] => json!(text),
         parts => Value::Array(parts.iter().map(stored_part).collect::<Option<_>>()?),
     };
-    Some(json!({"role":message.role.as_str(),"content":content}))
+    let mut value = json!({"role":message.role.as_str(),"content":content});
+    if message.parts.is_tool_replay() {
+        value
+            .as_object_mut()?
+            .insert("tool-replay".into(), json!(true));
+    }
+    Some(value)
 }
 
 fn stored_part(part: &Part) -> Option<Value> {

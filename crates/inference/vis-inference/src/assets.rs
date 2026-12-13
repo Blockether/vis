@@ -304,7 +304,7 @@ fn bearer_token(token: &str) -> bool {
 }
 
 #[derive(Clone, Copy, Default)]
-struct Transfer<'a> {
+pub(crate) struct Transfer<'a> {
     token: Option<&'a str>,
     #[cfg(test)]
     loopback: bool,
@@ -326,6 +326,34 @@ impl Transfer<'_> {
         }
         url.starts_with("https://huggingface.co/")
     }
+}
+
+/// Transfer over loopback for tests. Product code only reaches HTTPS hosts.
+#[cfg(test)]
+pub(crate) fn loopback() -> Transfer<'static> {
+    Transfer {
+        token: None,
+        loopback: true,
+    }
+}
+
+/// Keep a verified copy of `source` in `directory`, resuming a partial transfer.
+pub(crate) fn fetch(
+    source: &Value,
+    directory: &Path,
+    http: Transfer<'_>,
+    progress: impl FnMut(u64),
+) -> io::Result<PathBuf> {
+    cached(source, directory, http, progress)
+}
+
+/// Check a file against the size and digest pinned for it.
+pub(crate) fn pinned(path: &Path, source: &Value) -> io::Result<bool> {
+    let bytes = source["bytes"].as_u64();
+    if bytes.is_some_and(|bytes| fs::metadata(path).map_or(true, |meta| meta.len() != bytes)) {
+        return Ok(false);
+    }
+    Ok(model_digest(path)?.matches(bytes, field(source, "sha256")))
 }
 
 fn cached(

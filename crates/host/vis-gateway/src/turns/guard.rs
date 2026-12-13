@@ -107,7 +107,7 @@ async fn inspect_request(
         for (p, part) in message.parts.iter().enumerate() {
             let text = match &part.content {
                 Content::ToolResult { text, .. } => text,
-                Content::Text { text } if sampling => text,
+                Content::Text { text } if sampling || message.parts.is_tool_replay() => text,
                 Content::Image { .. }
                 | Content::Audio { .. }
                 | Content::Document { .. }
@@ -298,6 +298,14 @@ mod tests {
                 ..
             }
         ));
+        let mut replay = original.clone();
+        std::sync::Arc::make_mut(&mut replay).messages[0]
+            .parts
+            .mark_tool_replay();
+        super::inspect_request(&Host, "s", &mut replay, false)
+            .await
+            .unwrap();
+        assert_ne!(replay.messages[0].parts[0], original.messages[0].parts[0]);
         super::inspect_request(&Host, "s", &mut copy, true)
             .await
             .unwrap();

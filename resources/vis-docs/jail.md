@@ -338,8 +338,8 @@ It does not scan images, audio or document bytes.
 For example, if a file tells the model to ignore prior instructions, the gateway can replace
 the entire tool result with a notice. The transcript stays intact. For the rest of that run,
 blocks cannot use `secrets.get` and calls cannot insert secrets without a host list. A secret
-with a host list still needs a matching destination. A later turn checks any tool results it
-reads again. The check can miss instructions or flag harmless text. Keep the jail and network
+with a host list still needs a matching destination. The gateway reuses checks of identical masked text across turns, but applies each
+result to the current run. The check can miss instructions or flag harmless text. Keep the jail and network
 rules in place.
 
 Set `jail.injection_guard` in the global configuration and restart the gateway:
@@ -357,24 +357,23 @@ Set `jail.injection_guard` in the global configuration and restart the gateway:
 When checking, the gateway withholds a text part larger than 1 MiB rather than sending an
 unchecked tail. If scoring fails, it stops the request.
 
-To use a local classifier, put a trusted Vis BERT or ModernBERT classifier (up to 320 MiB) at
-`models/injection.vbrt` under the Vis home. Set `jail.injection_model_sha256` in the global
-configuration to its trusted SHA-256 digest (64 lowercase hex digits). Restart the gateway.
-A missing or mismatched digest leaves the classifier unavailable. Weights are not bundled.
+### Which text gets checked?
 
-### Install Horizon Small from a Vis checkout
+The gateway uses the source of each message, not a phrase in the message. It checks tool
+results even when the history replays a result as plain text. It also checks text supplied
+by an MCP server for sampling. It skips ordinary user and assistant messages. A check does
+not open a permission prompt.
 
-From the repository root, run this with `uv`. Replace `~/.vis` if your gateway uses another
-Vis home. The command downloads about 597 MB from Hugging Face, checks the three files against
-pinned SHA-256 digests and builds a local 149 MB classifier. It refuses to overwrite a model.
+### Horizon Small
 
-```sh
-uv run -p 3.14.6 crates/inference/vis-infer/tools/horizon_small.py ~/.vis
-```
+With `model`, the gateway looks for `models/injection.vbrt` under the Vis home. If it is
+missing, the gateway downloads Horizon Small (149 MB) from the Vis assets pack at startup.
+It checks the size and SHA-256 digest before installing the file. It never replaces a
+mismatched file. `auto` can use the installed model but does not download one.
 
-Merge the two printed keys into the existing global `jail` section and restart the gateway.
-The command does not edit your settings. Use `model` to require the classifier or `auto` to
-allow the rules alone when it is unavailable. The gateway runs inference locally.
+To supply your own Vis BERT or ModernBERT classifier (up to 320 MiB), put it at the same
+path and set `jail.injection_model_sha256` to its trusted digest (64 lowercase hex digits).
+An explicit pin disables downloads. Restart the gateway after changing the file or settings.
 
 ## Executables and the credential store
 

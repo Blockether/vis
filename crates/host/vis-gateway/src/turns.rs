@@ -5,6 +5,8 @@ use vis_model::pricing as cost;
 mod behavior_tests;
 mod delegation;
 pub(crate) mod guard;
+#[cfg(test)]
+mod guard_bench;
 pub(crate) use delegation::project_agent_checkpoint;
 use delegation::{DelegationCheckpoint, StoredCheckpoint, delegation_history};
 #[cfg(feature = "turn-fixture")]

@@ -87,11 +87,23 @@ impl From<Content> for Part {
 /// Clones share the parts. A provider can change its own copy of a message.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct Parts(Arc<Vec<Part>>);
+pub struct Parts(Arc<Vec<Part>>, #[serde(skip)] bool);
+
+impl Parts {
+    /// A failed or unpaired tool is replayed as plain text, not user input.
+    pub fn mark_tool_replay(&mut self) {
+        self.1 = true;
+    }
+
+    /// Local provenance only. Never accept this flag from a provider.
+    pub fn is_tool_replay(&self) -> bool {
+        self.1
+    }
+}
 
 impl From<Vec<Part>> for Parts {
     fn from(parts: Vec<Part>) -> Self {
-        Self(Arc::new(parts))
+        Self(Arc::new(parts), false)
     }
 }
 

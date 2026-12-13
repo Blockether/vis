@@ -10,6 +10,13 @@ mod decision_models;
 mod decision_registry;
 mod decision_training;
 pub use decision::install as install_decision;
+pub use injection::install as install_injection;
+
+/// The built-in pin for an already installed classifier. Does not access the network.
+pub fn injection_pin() -> &'static str {
+    assets::field(catalog::injection(), "sha256")
+}
+mod injection;
 mod jobs;
 mod laya;
 mod live;

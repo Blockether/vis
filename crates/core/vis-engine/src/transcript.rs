@@ -405,7 +405,9 @@ impl Step {
                 .result_delta
                 .as_ref()
                 .map_or_else(String::new, |s| format!("\n\n{s}"));
-            out.push(text_message(Role::User, format!("{header}{text}{delta}")));
+            let mut replay = text_message(Role::User, format!("{header}{text}{delta}"));
+            replay.parts.mark_tool_replay();
+            out.push(replay);
         } else if let Some(delta) = &self.result_delta {
             out.push(text_message(Role::User, delta));
         }

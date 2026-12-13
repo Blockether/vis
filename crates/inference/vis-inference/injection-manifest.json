@@ -1,0 +1,13 @@
+{
+  "attribution": "Horizon Small prompt injection guard by Horizon Labs (https://huggingface.co/Horizon-Labs/prompt-injection-guard-small), Apache-2.0, revision e06f962. Q8 quantization and the vbrt container for the Vis C engine by the Vis project, published under the same terms.",
+  "bytes": 149311204,
+  "file": "injection.vbrt",
+  "id": "horizon-small-q8",
+  "is-commercial-ok": true,
+  "is-redistributed": true,
+  "license": "Apache-2.0",
+  "revision": "e06f9626dc214338093993e1ac7a6bc687b1a555",
+  "sha256": "ac548794db5bca8aeaaf000985156ab771d8bf00fdf33e6ad9f0e4cb69bf1b0f",
+  "source-url": "https://huggingface.co/Horizon-Labs/prompt-injection-guard-small/tree/e06f9626dc214338093993e1ac7a6bc687b1a555",
+  "url": "https://github.com/Blockether/vis/releases/download/assets-pack/horizon-small-q8.vbrt"
+}
