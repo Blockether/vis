@@ -362,6 +362,20 @@ To use a local classifier, put a trusted Vis BERT or ModernBERT classifier (up t
 configuration to its trusted SHA-256 digest (64 lowercase hex digits). Restart the gateway.
 A missing or mismatched digest leaves the classifier unavailable. Weights are not bundled.
 
+### Install Horizon Small from a Vis checkout
+
+From the repository root, run this with `uv`. Replace `~/.vis` if your gateway uses another
+Vis home. The command downloads about 597 MB from Hugging Face, checks the three files against
+pinned SHA-256 digests and builds a local 149 MB classifier. It refuses to overwrite a model.
+
+```sh
+uv run -p 3.14.6 crates/inference/vis-infer/tools/horizon_small.py ~/.vis
+```
+
+Merge the two printed keys into the existing global `jail` section and restart the gateway.
+The command does not edit your settings. Use `model` to require the classifier or `auto` to
+allow the rules alone when it is unavailable. The gateway runs inference locally.
+
 ## Executables and the credential store
 
 Use `jail.deny_exec` to block named executables. Use file and network rules to restrict the
