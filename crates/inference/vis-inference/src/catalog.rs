@@ -4,35 +4,7 @@ use serde_json::Value;
 use vis_codec::etag::Sha256Hex;
 
 pub(crate) fn speech() -> Vec<Value> {
-    speech_pack(std::env::var("VIS_ZONOS_DECODER").as_deref() == Ok("q4"))
-}
-
-fn speech_pack(small: bool) -> Vec<Value> {
-    let mut rows: Vec<Value> = serde_json::from_str(include_str!("../speech-manifest.json"))
-        .expect("pinned speech manifest");
-    if small {
-        assert!(
-            select_small_decoder(&mut rows).is_some(),
-            "pinned ZONOS3 Q4 pack"
-        );
-    }
-    rows
-}
-
-fn select_small_decoder(rows: &mut [Value]) -> Option<()> {
-    let pack = rows
-        .iter_mut()
-        .find(|row| row.get("id").and_then(Value::as_str) == Some(crate::zonos::ASSET))?;
-    let decoder = pack.get("q4-decoder")?.clone();
-    let files = pack
-        .pointer_mut("/sources/0/files")
-        .and_then(Value::as_array_mut)?;
-    let slot = files
-        .iter_mut()
-        .find(|file| file.get("path") == decoder.get("path"))?;
-    *slot = decoder;
-    *pack.get_mut("install-dir")? = Value::from("zonos3-mini-q4");
-    Some(())
+    serde_json::from_str(include_str!("../speech-manifest.json")).expect("pinned speech manifest")
 }
 
 /// The pinned prompt-injection classifier. One model, one pin.
@@ -76,28 +48,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn zonos_packs_share_voices_but_not_lookups() {
-        for (small, suffix, bytes) in [(false, "q8", 236_625_184), (true, "q4", 128_845_600)] {
-            let rows = speech_pack(small);
-            let pack = rows
-                .iter()
-                .find(|row| row["id"] == crate::zonos::ASSET)
-                .unwrap();
-            assert_eq!(pack["install-dir"], format!("zonos3-mini-{suffix}"));
+    fn speech_packs_pin_q8_and_all_zonos_presets() {
+        let rows = speech();
+        for (engine, name) in [
+            ("supertonic", "supertonic3.q8.tstt"),
+            ("zonos3", "zonos3-zac-keep2-q8.gguf"),
+        ] {
+            let pack = rows.iter().find(|row| row["engine"] == engine).unwrap();
+            assert!(pack["install-dir"].as_str().unwrap().ends_with("-q8"));
             let files = pack["sources"][0]["files"].as_array().unwrap();
-            let voices = pack["voices"].as_array().unwrap();
-            assert_eq!(voices.len(), 27);
-            for voice in voices {
-                assert!(
-                    files
-                        .iter()
-                        .any(|file| file["path"] == voice["embedding"] && file["bytes"] == 768)
-                );
-            }
+            assert_eq!(
+                files
+                    .iter()
+                    .filter(|file| file["url"].as_str().unwrap().ends_with(name))
+                    .count(),
+                1
+            );
+        }
+        let pack = rows
+            .iter()
+            .find(|row| row["id"] == crate::zonos::ASSET)
+            .unwrap();
+        let files = pack["sources"][0]["files"].as_array().unwrap();
+        assert_eq!(files.len(), 31);
+        let voices = pack["voices"].as_array().unwrap();
+        assert_eq!(voices.len(), 27);
+        for voice in voices {
             assert!(
                 files
                     .iter()
-                    .any(|file| file["path"] == "zac-keep2.gguf" && file["bytes"] == bytes)
+                    .any(|file| file["path"] == voice["embedding"] && file["bytes"] == 768)
             );
         }
     }

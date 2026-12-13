@@ -71,9 +71,9 @@ ZONOS3-Mini by Zyphra (https://huggingface.co/Zyphra/ZONOS3-Mini), Apache-2.0 we
 
 - Source: <https://huggingface.co/Zyphra/ZONOS3-Mini/tree/2921b8821772b0bd10a04456863d21abf9d2f283>
 - Voices: savannah, wyatt, imogen, rupert, cillian, jett, morgana, sakura, thaddeus, willow, gaspard, liesel, wolfgang, ananya, arjun, ginevra, lorenzo, minjun, seoyeon, haoran, meilin, leonor, thiago, rodrigo, ximena, chaitanya, sravya
-- Installs into: `~/.vis/models/zonos3-mini-q8` or `~/.vis/models/zonos3-mini-q4`
+- Installs into: `~/.vis/models/zonos3-mini-q8`
 - Downloaded from, in order:
-  - the Vis assets release, 945 MB (Q8) or 837 MB (Q4), 31 files - <https://github.com/Blockether/vis>
+  - the Vis assets release, 945 MB (Q8), 31 files - <https://github.com/Blockether/vis>
 
 ## Decision models
 

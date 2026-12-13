@@ -14,10 +14,6 @@ Companion under [**General**](configuration.md#machine-settings).
 | `zonos3-local` | Speech in 43 languages, Polish included, at 44.1 kHz. The 945 MB model runs several times faster than playback on a CPU. | 27 presets, plus added voices |
 | `gigaam-local` | Transcription in 21 languages, for recordings and live voice. It also installs the FireRedVAD speech detector (1 MB) that live voice uses. | None |
 
-For a smaller ZONOS3 download (837 MB), set `VIS_ZONOS_DECODER=q4` before starting the gateway.
-The default is `q8`. Only the audio decoder changes. Keep the setting when you restart.
-Each choice installs a separate copy of the pack.
-
 ## Memory use
 
 Set these under **General** or in `config.yml`. Changes apply within 30 seconds.

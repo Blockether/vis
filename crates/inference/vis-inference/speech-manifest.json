@@ -572,12 +572,6 @@
         "gender": "female",
         "embedding": "voices/sravya.f32"
       }
-    ],
-    "q4-decoder": {
-      "bytes": 128845600,
-      "path": "zac-keep2.gguf",
-      "sha256": "b648108828658cf11238817b325bf454690e60cd38cea3e931e64db0c99f8796",
-      "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-zac-keep2-q4.gguf"
-    }
+    ]
   }
 ]
