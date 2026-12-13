@@ -5,6 +5,95 @@ writes each section from the `Changelog:` and `Breaking:` commit trailers.
 
 ## [Unreleased]
 
+## [v1.6.0] - 2026-12-13
+
+### Breaking changes
+
+- Runtime: Run standalone scripts with your own interpreter and remove the cli field from runtime descriptors. <!-- 75b91a56d -->
+- Speech: Engines piper-local, pocket-tts-local and vibevoice-local are gone; use supertonic-local. Live voice start takes voice_id instead of pocket_voice_id. `vis-agent speech models download` takes --supertonic instead of --piper, --pocket-tts and --vibevoice; `speech say` takes --supertonic. <!-- 2059470ce -->
+- Speech: The engine qwen3-tts-local is now zonos3-local; download it with `vis speech models download --zonos` and add cloned voices again. <!-- 967513843 -->
+- Speech: Rebuild Rust speech extensions with the updated SDK and gateway for speech intervals. <!-- ab28eec30 -->
+- Speech: Download the new packs and accept OpenRAIL-M before installing Supertonic. <!-- e7f96513e -->
+- Speech: Remove VIS_ZONOS_DECODER and download ZONOS3 again if you used Q4. <!-- 2f626471a -->
+- Voice: Live voice media clients send the microphone without pauses on stream 0 and no longer send utterance.start, utterance.end or the barge_in interrupt; read utterance.started from the gateway. <!-- f05aee77f -->
+
+### Added
+
+- Companion: /prompt-audit opens the prompt audit: parts, tokens, verdicts and a chat with the auditor that sends the changes on. <!-- c7b20fef6 -->
+- Find: Transcript find can match case and search with a regular expression. <!-- 7342d3be6 -->
+- Gateway: Vis checks tool results for prompt injection and restricts secret access when it cannot trust a result. <!-- 296adbc21 -->
+- Gateway: Vis checks replayed tool output, reuses earlier results and can install a verified local injection classifier. <!-- 6003f941e -->
+- Models: GPT-6.3 Astra gets a Persistent thinking level that lets it work up to 24 hours on one turn. <!-- 73d9de10e -->
+- Runtime: Python and Babashka restore supported imports and helpers after a restart and show working examples of their tools. <!-- 08722d553 -->
+- Runtime: Python sessions start with inspect, asyncio, json, os, re, shlex and Path ready to use. <!-- ab6cf4385 -->
+- Runtime: The runtime command now only manages packages, and updates no longer prompt for terminal access. <!-- 75b91a56d -->
+- SDK: Extensions can speak and transcribe through the host, in the language of the text. <!-- bfa424bdc -->
+- Sessions: The prompt audit is a gateway feature: every system prompt part with its owner and tokens, decisions with a baseline, an auditor session to talk to, and a turn that sends the change requests to the agent. <!-- 726078182 -->
+- Speech: Live voice understands what you say better, also in Polish and other non-English languages. <!-- 1b5b9b891 -->
+- Speech: The inference engine runs a small BERT text classifier, the base for prompt-injection checks. <!-- de6c6a10b -->
+- Speech: The inference engine scores text with the multilingual e5 and MiniLM classifiers. <!-- 7ae515227 -->
+- Speech: Local speech now uses Supertonic 3, which also speaks Polish and 30 other languages. <!-- 2059470ce -->
+- Speech: Spoken replies read numbers and dates in the right language when the request names it. <!-- af5dae5d9 -->
+- Speech: Cloned and built-in voices now use ZONOS3-Mini: 43 languages including Polish, faster on a CPU, 1.2 GB instead of 5.4 GB. <!-- 967513843 -->
+- Speech: The gateway can use a pinned local ModernBERT injection classifier up to 320 MiB. <!-- 001c78e66 -->
+- Speech: A new installer verifies and converts Horizon Small for local prompt injection checks without overwriting an existing model. <!-- eaefef63e -->
+- Speech: Transcription skips long pauses and reports where people spoke in the recording. <!-- ab28eec30 -->
+- Speech: Supertonic 3 voice models shrink to a third of their size with the same speech. <!-- a09d1b3ca -->
+- Speech: Supertonic now takes 137 MB and ZONOS3 offers 27 voices and two decoder sizes. <!-- e7f96513e -->
+- Speech: A model under its own terms, such as Supertonic under OpenRAIL-M, now shows those terms and asks before it downloads. <!-- dbe418f85 -->
+- Transcript: A Council message now shows as a chip on the reply that names its sender; the chip opens the message and the sender's session. <!-- 0c923dd17 -->
+- Transcript: In the terminal, hovering over a chip opens it; the back arrow in the app appears only after opening a session from a Council reply. <!-- 009f8ec7d -->
+- Voice: Hands-free voice detects speech with a neural voice detector on the gateway, so noise and echo start fewer false requests. <!-- f05aee77f -->
+
+### Changed
+
+- Models: GPT-6.3 Astra no longer offers the Persistent thinking level. <!-- 7ea0a44eb -->
+- Speech: Voice downloads now use only the Q8 packs. <!-- 2f626471a -->
+
+### Fixed
+
+- Chat: Thinking shows on its own until the first code block; then it moves under Raw execution. <!-- c3e1a8c83 -->
+- Check: Local logs and build caches no longer trigger a full workspace check. <!-- 57427c8fe -->
+- Companion: Pictures and long pastes in the message box are now chips you click to open or edit, with a remove button, instead of a strip above the box. <!-- 289019ce7 -->
+- Companion: Messages from other sessions, such as a subagent's task, show their text without a click in the Companion. <!-- fdf56c8df -->
+- Companion: Sending a message with a picture no longer makes the conversation jump. <!-- 793ef6acc -->
+- Companion: A session row no longer flashes "Untitled session" after you send its first message. <!-- 131ceb2ed -->
+- Companion: the prompt audit window stays inside its pane, its actions are reachable above the composer, and the ledger note field is usable. <!-- f40ae2f7c -->
+- Companion: Queuing a message with a picture or a paste no longer makes the conversation jump. <!-- ff2d6e07f -->
+- Companion: Swipe actions on session rows sit centered on phones. <!-- 07a2da2f0 -->
+- Companion: The message box now scrolls to new lines when it holds a picture or paste chip. <!-- 58f6a07b7 -->
+- Companion: Session row swipe actions show every label whole on phones. <!-- e28d27359 -->
+- Companion: Pictures in sent messages show as chips at once and no longer change width. <!-- 870e66c55 -->
+- Companion: Picture and paste chips in the message box sit in the text, without gaps or overlap, on desktop and phone. <!-- 3ed0b7088 -->
+- Companion: The picture and paste chips in the message box have an icon and a remove mark of the same size, evenly spaced. <!-- d13863b70 -->
+- Companion: New group uses a list icon instead of a folder. <!-- 3188fa79f -->
+- Context: Fold prompts wait for new work, clear stale hints and accept whole-turn keys shown in context. <!-- 3740f5466 -->
+- Context: Vis warns when context exceeds the budget without asking to fold unavailable work. <!-- 4c60407b8 -->
+- Find: Transcript regex find uses VS Code syntax, and an unfinished pattern just shows no matches. <!-- 1e3362b3c -->
+- Gateway: task.wait errors now say which argument is wrong and the timeout limit. <!-- d2d1af832 -->
+- Gateway: Vis keeps more tool guides readable while restricting secret access on ambiguous results. <!-- 2ecae0f6b -->
+- Gateway: Vis blocks fewer configuration examples and detects more attempts to pressure an agent into sharing private data. <!-- 4ff9e2f27 -->
+- Gateway: Agents get clearer tool argument errors and Python sessions start with base64 available. <!-- 56d5b1f99 -->
+- Gateway: Vis discovers project extensions with Homebrew Python on macOS. <!-- 37519515e -->
+- Models: Vis refreshes rejected OAuth tokens once when reading Claude, Codex and Antigravity limits. <!-- ad3530acf -->
+- Models: Sessions show the available fallback model while the default provider is on cooldown. <!-- 4cd86b441 -->
+- Models: New sessions skip providers with rejected credentials when another provider is available. <!-- dd004391e -->
+- Models: Vis shows when a subscription check finds that you need to sign in again. <!-- 4f640e948 -->
+- Prompt: The model sees built-in tools such as show and edit before its first call, with guidance to keep their names free. <!-- 8e33a92d8 -->
+- Runtime: Read shell logs by byte offset, inspect long turns in pages and read session logs and system temp files where policy allows. <!-- dc57e7f8a -->
+- Runtime: Defining a Python helper with the same name as a bound tool no longer resets the session on the next block. <!-- fd6d9fcfc -->
+- Runtime: Agents see how to read history, wait for children and recover from a runtime reset. <!-- bad432064 -->
+- Secrets: A block that contains a secret marker the session does not know now runs and keeps that text. <!-- c06a85a56 -->
+- Sessions: Two sessions in one project each get their own prompt auditor, and no session id is written into the project ledger. <!-- a3215b8e2 -->
+- Sessions: Prompt audit decisions show the right date, and the web app no longer logs a failed service worker on every load. <!-- 2ad28d356 -->
+- Sessions: Running sessions no longer inflate the NEW count in the session list. <!-- ed10b7328 -->
+- Terminal: The image and paste markers in the terminal message box now have the colours they get once sent. <!-- ad7d0c515 -->
+
+### Runtimes
+
+- vis-python-runtime: [e8575c023 -> a1047bc09](https://github.com/Blockether/vis-python-runtime/compare/e8575c023ca88b85a994f257781f9a899732e44e...a1047bc094fc52bd8fdddb45198ddf89fb0bbf76)
+- vis-runtime-babashka: [3f81c6d5b -> 0c18f430a](https://github.com/Blockether/vis-runtime-babashka/compare/3f81c6d5b269f554ffec864100acb2be24a4f65c...0c18f430a11adc5086faefcaa5372320ff79980e)
+
 ## [v1.5.0] - 2026-12-12
 
 ### Highlights
