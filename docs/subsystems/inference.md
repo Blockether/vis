@@ -75,8 +75,8 @@ The pinned speech manifest lists exact revisions, checksums, licenses and voice 
 | Pack | Transfer bytes | License and implementation |
 | --- | ---: | --- |
 | GigaAM Multilingual v2 INT8 | 822,842,509 | MIT; Vis C engine, file and live ASR |
-| Supertonic 3 | 398,113,708 | OpenRAIL-M; use restrictions pass to users. Vis C engine, batch and live TTS, 10 preset voices, 31 languages. |
-| ZONOS3-Mini | about 1.16 GB | Apache-2.0 weights, MIT engine (Zyphra, ggml C++ linked into `vis-infer`). 43 languages, voice cloning from a clip embedded once. |
+| Supertonic 3 | 137,037,292 | OpenRAIL-M; use restrictions pass to users. Vis C engine, batch and live TTS, 10 preset voices, 31 languages. |
+| ZONOS3-Mini | 945 MB (Q8) or 837 MB (Q4) | Apache-2.0 weights, MIT engine (Zyphra, ggml C++ linked into `vis-infer`). 43 languages, 27 presets, voice cloning from a clip embedded once. |
 
 Status endpoints report readiness. Curl file sampling and tar buffering can make progress jump.
 

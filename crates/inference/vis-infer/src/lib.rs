@@ -222,12 +222,16 @@ fn text(call: impl Fn(*mut c_char, usize) -> c_int) -> Result<String, Error> {
     }
 }
 
+// Supertonic initializes its shared GEMM pool on load and reuses process-wide scratch on synthesis.
+static SUPERTONIC: Mutex<()> = Mutex::new(());
+
 impl Model {
     /// Maps and validates a `.tstt` file.
     pub fn open(path: &Path) -> Result<Self, Error> {
         let shown = path.display().to_string();
         let c = CString::new(path.as_os_str().to_string_lossy().as_bytes())
             .map_err(|_| Error::Load(shown.clone()))?;
+        let _guard = SUPERTONIC.lock().unwrap_or_else(PoisonError::into_inner);
         // SAFETY: c is a valid NUL-terminated path.
         let raw = NonNull::new(unsafe { tstt_load(c.as_ptr()) }).ok_or(Error::Load(shown))?;
         Ok(Self(Arc::new(Shared {
@@ -310,6 +314,7 @@ impl Model {
         let text = cstring(text, "text")?;
         let language = cstring(language, "language")?;
         let voice = cstring(voice, "voice")?;
+        let _guard = SUPERTONIC.lock().unwrap_or_else(PoisonError::into_inner);
         let mut pcm: *mut f32 = std::ptr::null_mut();
         // SAFETY: valid model under the lock; the strings live for the call; pcm receives a malloc'd buffer.
         let n = self.with(|m| unsafe {

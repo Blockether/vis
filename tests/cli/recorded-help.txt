@@ -585,7 +585,7 @@ DESCRIPTION
 
 FLAGS
   --gigaam            Prepare GigaAM ASR (823 MB).
-  --supertonic        Prepare Supertonic speech (398 MB).
+  --supertonic        Prepare Supertonic speech (137 MB).
   --zonos             Prepare ZONOS3-Mini voice cloning (1.2 GB).
   --all               Prepare every model that comes without a name.
 

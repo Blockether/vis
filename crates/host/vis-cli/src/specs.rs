@@ -400,7 +400,7 @@ pub(super) const SPECS: &[Spec] = &[
             },
             Arg {
                 name: "supertonic",
-                doc: "Prepare Supertonic speech (398 MB).",
+                doc: "Prepare Supertonic speech (137 MB).",
                 kind: Kind::Bool,
                 flag: true,
                 required: false,

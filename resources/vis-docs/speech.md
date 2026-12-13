@@ -5,14 +5,18 @@ Use the [Speech API](speech-api.md) or `speech` in an [extension](extension-api.
 
 ## Speech engines
 
-The first request downloads the model. Allow a few minutes. Set defaults in
+Before downloading Supertonic (137 MB), read the [OpenRAIL-M license](https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE), including Attachment A. If you agree, run `vis speech models download --supertonic --accept-license`. Disclose that the audio is synthetic. Do not impersonate people without consent or give medical advice. Set defaults in
 Companion under [**General**](configuration.md#machine-settings).
 
 | Engine | Use | Voices |
 |---|---|---|
 | `supertonic-local` | Fast speech in 31 languages | Presets `M1`–`M5` and `F1`–`F5` |
-| `zonos3-local` | Speech in 43 languages, Polish included, at 44.1 kHz. The 1.2 GB model runs several times faster than playback on a CPU. | Built-ins `savannah`, `wyatt`, `imogen` and `rupert`, plus added voices |
+| `zonos3-local` | Speech in 43 languages, Polish included, at 44.1 kHz. The 945 MB model runs several times faster than playback on a CPU. | 27 presets, plus added voices |
 | `gigaam-local` | Transcription in 21 languages, for recordings and live voice. It also installs the FireRedVAD speech detector (1 MB) that live voice uses. | None |
+
+For a smaller ZONOS3 download (837 MB), set `VIS_ZONOS_DECODER=q4` before starting the gateway.
+The default is `q8`. Only the audio decoder changes. Keep the setting when you restart.
+Each choice installs a separate copy of the pack.
 
 ## Memory use
 

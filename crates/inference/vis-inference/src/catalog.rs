@@ -4,7 +4,30 @@ use serde_json::Value;
 use vis_codec::etag::Sha256Hex;
 
 pub(crate) fn speech() -> Vec<Value> {
-    serde_json::from_str(include_str!("../speech-manifest.json")).expect("pinned speech manifest")
+    speech_pack(std::env::var("VIS_ZONOS_DECODER").as_deref() == Ok("q4"))
+}
+
+fn speech_pack(small: bool) -> Vec<Value> {
+    let mut rows: Vec<Value> = serde_json::from_str(include_str!("../speech-manifest.json"))
+        .expect("pinned speech manifest");
+    if small {
+        let pack = rows
+            .iter_mut()
+            .find(|row| row.get("id").and_then(Value::as_str) == Some(crate::zonos::ASSET))
+            .expect("ZONOS3 pack");
+        let decoder = pack.get("q4-decoder").expect("Q4 decoder").clone();
+        let files = pack
+            .pointer_mut("/sources/0/files")
+            .and_then(Value::as_array_mut)
+            .expect("ZONOS3 files");
+        let slot = files
+            .iter_mut()
+            .find(|file| file.get("path") == decoder.get("path"))
+            .expect("ZONOS3 decoder");
+        *slot = decoder;
+        *pack.get_mut("install-dir").expect("ZONOS3 directory") = Value::from("zonos3-mini-q4");
+    }
+    rows
 }
 
 pub(crate) fn decisions() -> Vec<Value> {
@@ -38,6 +61,33 @@ impl Digest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zonos_packs_share_voices_but_not_lookups() {
+        for (small, suffix, bytes) in [(false, "q8", 236_625_184), (true, "q4", 128_845_600)] {
+            let rows = speech_pack(small);
+            let pack = rows
+                .iter()
+                .find(|row| row["id"] == crate::zonos::ASSET)
+                .unwrap();
+            assert_eq!(pack["install-dir"], format!("zonos3-mini-{suffix}"));
+            let files = pack["sources"][0]["files"].as_array().unwrap();
+            let voices = pack["voices"].as_array().unwrap();
+            assert_eq!(voices.len(), 27);
+            for voice in voices {
+                assert!(
+                    files
+                        .iter()
+                        .any(|file| file["path"] == voice["embedding"] && file["bytes"] == 768)
+                );
+            }
+            assert!(
+                files
+                    .iter()
+                    .any(|file| file["path"] == "zac-keep2.gguf" && file["bytes"] == bytes)
+            );
+        }
+    }
 
     #[test]
     fn checks_all_chunks_and_the_declared_size() {

@@ -74,10 +74,10 @@
         "kind": "files",
         "files": [
           {
-            "bytes": 398113708,
+            "bytes": 137037292,
             "path": "supertonic3.tstt",
-            "sha256": "b184f0777e6983a65ba564fa3de09217bb2b7291080ea64d6f71c879086aa924",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/supertonic3.tstt"
+            "sha256": "9745c8e87ed684d51bd9681a3a62de224cc6f5cd79597380c8032efa363e261b",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/supertonic3.q8.tstt"
           },
           {
             "bytes": 15007,
@@ -94,13 +94,13 @@
     "engine": "supertonic",
     "source-url": "https://huggingface.co/Supertone/supertonic-3/tree/3cadd1ee6394adea1bd021217a0e650ede09a323",
     "is-commercial-ok": true,
-    "install-dir": "supertonic-3",
+    "install-dir": "supertonic-3-q8",
     "requires": [
       "supertonic3.tstt",
       "LICENSE.txt"
     ],
-    "notice": "Supertonic 3 is under the OpenRAIL-M license. Its use restrictions apply to you: no impersonation of a real person without consent, no deception, no harm. Preset voices only.",
-    "attribution": "Supertonic 3 by Supertone (https://huggingface.co/Supertone/supertonic-3), OpenRAIL-M, revision 3cadd1ee. Modified: the four ONNX graphs converted to one file for the Vis C engine by the Vis project, under the same license and use restrictions.",
+    "notice": "Supertonic 3 is under the OpenRAIL-M license. You agree to the full license including Attachment A. Disclose synthetic audio. No impersonation without consent or medical advice. https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE Preset voices only.",
+    "attribution": "Supertonic 3 by Supertone (https://huggingface.co/Supertone/supertonic-3), OpenRAIL-M, revision 3cadd1ee. Modified: the four ONNX graphs converted to one file with INT8 weights for the Vis C engine by the Vis project, under the same license and use restrictions.",
     "voices": [
       {
         "id": "M1",
@@ -142,7 +142,8 @@
         "id": "F5",
         "label": "Female 5"
       }
-    ]
+    ],
+    "is-opt-in": true
   },
   {
     "sources": [
@@ -157,10 +158,10 @@
             "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-backbone-ptq.gguf"
           },
           {
-            "bytes": 452325440,
+            "bytes": 236625184,
             "path": "zac-keep2.gguf",
-            "sha256": "834e5b70b88294afc3c702a478487e0664dcc6b574c16fc6167d72444aabeafd",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-zac-keep2.gguf"
+            "sha256": "5a775a3388c029bf7f39fe63afdc74007ac4723195dcb6699d0a7f0ef27d6584",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-zac-keep2-q8.gguf"
           },
           {
             "bytes": 45385728,
@@ -193,6 +194,144 @@
             "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-rupert.f32"
           },
           {
+            "bytes": 768,
+            "path": "voices/cillian.f32",
+            "sha256": "af23c293e612f3afb965e9db589e94817060e52cbad4b83002f7e939b6acf2a6",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-cillian.f32"
+          },
+          {
+            "bytes": 768,
+            "path": "voices/jett.f32",
+            "sha256": "887bf36217658c8b69c7ffe09b6ed43b9c3be30edc36f3861ebcabb44e634e6b",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-jett.f32"
+          },
+          {
+            "bytes": 768,
+            "path": "voices/morgana.f32",
+            "sha256": "7b5e84e93ae00e468fed9631da9b4e988544f4031008d519acf87b6c5ea5b2e4",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-morgana.f32"
+          },
+          {
+            "bytes": 768,
+            "path": "voices/sakura.f32",
+            "sha256": "e96a3edde66bae7a52f10d8d9c9c848309d8a258171b10882971f0a3c083333e",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-sakura.f32"
+          },
+          {
+            "bytes": 768,
+            "path": "voices/thaddeus.f32",
+            "sha256": "2129feaf62ccc7616ae4de9146403fafb2863c38fd05f27a14ee103ca2fe3536",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-thaddeus.f32"
+          },
+          {
+            "bytes": 768,
+            "path": "voices/willow.f32",
+            "sha256": "41f480e6a83e23e70ad877389e78f4e930ac3c29c29d961905026c774fc4a689",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-willow.f32"
+          },
+          {
+            "bytes": 768,
+            "path": "voices/gaspard.f32",
+            "sha256": "ff3686a3b550476a367b0812eef1af10b609c7a67c6934ca19e5b2c94f5fc099",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-gaspard.f32"
+          },
+          {
+            "bytes": 768,
+            "path": "voices/liesel.f32",
+            "sha256": "eac1ad433c4058d6b2a3d32ffbb50299590ad79771bf77304dbe8e8af588100a",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-liesel.f32"
+          },
+          {
+            "bytes": 768,
+            "path": "voices/wolfgang.f32",
+            "sha256": "9019f6c505f5c80b77dd3f82482c96311810af007f29685a8417047266c7ff57",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-wolfgang.f32"
+          },
+          {
+            "bytes": 768,
+            "path": "voices/ananya.f32",
+            "sha256": "52b0f28bc11050f74eae9e0726f0d2e33d510ed8abf368a8a2c624a582c065df",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-ananya.f32"
+          },
+          {
+            "bytes": 768,
+            "path": "voices/arjun.f32",
+            "sha256": "af8facde2afd9f5623c400a11dcc7cb31098fc92c78899e9d2d5231fe6f975df",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-arjun.f32"
+          },
+          {
+            "bytes": 768,
+            "path": "voices/ginevra.f32",
+            "sha256": "555d6305cfd7caffcde1f6e20f2107a826f89693d79178782f8786275ffde6d4",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-ginevra.f32"
+          },
+          {
+            "bytes": 768,
+            "path": "voices/lorenzo.f32",
+            "sha256": "0c15e1cde5515b5be5f7dc3dceaf29dec262e761db7653111cc3d773d71d8e69",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-lorenzo.f32"
+          },
+          {
+            "bytes": 768,
+            "path": "voices/minjun.f32",
+            "sha256": "fcb2c8ed24a161247b02daa898a385e86c70934598ca3694af3993de558762b9",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-minjun.f32"
+          },
+          {
+            "bytes": 768,
+            "path": "voices/seoyeon.f32",
+            "sha256": "ddf5d84a405676c6df3fd8657054aa7f3aa63023a58bdb119ad5c5ff00edeb05",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-seoyeon.f32"
+          },
+          {
+            "bytes": 768,
+            "path": "voices/haoran.f32",
+            "sha256": "33cec564c55683b6f32eaa0a348ae0553fa4e665654412afa51b8a894473aebd",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-haoran.f32"
+          },
+          {
+            "bytes": 768,
+            "path": "voices/meilin.f32",
+            "sha256": "fa855b3606d46a236983005da0c8d79ef1c33faa7bf79683bcc05e489452792b",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-meilin.f32"
+          },
+          {
+            "bytes": 768,
+            "path": "voices/leonor.f32",
+            "sha256": "fdcdeca6d5d6420aa23e4fc7a53f552c12664bb03621d05a74be92ac67607f45",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-leonor.f32"
+          },
+          {
+            "bytes": 768,
+            "path": "voices/thiago.f32",
+            "sha256": "9484d3b9037e7a5079806ce56c463222b902b59e71aeb6a5bef9285a0ff18f1d",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-thiago.f32"
+          },
+          {
+            "bytes": 768,
+            "path": "voices/rodrigo.f32",
+            "sha256": "319548918622a0829c84ce6f3477b300a5f98b5fd849d9ff60b0a5d6906d7671",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-rodrigo.f32"
+          },
+          {
+            "bytes": 768,
+            "path": "voices/ximena.f32",
+            "sha256": "35398527bf6ae3b46c36902c42d6e2ed54d0ab5da581e04e16abdad2b5719bcc",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-ximena.f32"
+          },
+          {
+            "bytes": 768,
+            "path": "voices/chaitanya.f32",
+            "sha256": "954a26a779a8b7955abe19b1f4809bb7551f02f93ff9e448d3a6f01b95bd4f3e",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-chaitanya.f32"
+          },
+          {
+            "bytes": 768,
+            "path": "voices/sravya.f32",
+            "sha256": "cb9c4a266c6cddd9379e14f1b044d042bfb3e48cb3eb068fe054b73498453d5b",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-sravya.f32"
+          },
+          {
             "bytes": 11358,
             "path": "LICENSE.txt",
             "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
@@ -205,9 +344,9 @@
     "id": "zonos3-mini",
     "is-redistributed": true,
     "engine": "zonos3",
-    "source-url": "https://huggingface.co/Zyphra/ZONOS3-Mini",
+    "source-url": "https://huggingface.co/Zyphra/ZONOS3-Mini/tree/2921b8821772b0bd10a04456863d21abf9d2f283",
     "is-commercial-ok": true,
-    "install-dir": "zonos3-mini",
+    "install-dir": "zonos3-mini-q8",
     "requires": [
       "backbone-ptq.gguf",
       "zac-keep2.gguf",
@@ -216,9 +355,32 @@
       "voices/wyatt.f32",
       "voices/imogen.f32",
       "voices/rupert.f32",
+      "voices/cillian.f32",
+      "voices/jett.f32",
+      "voices/morgana.f32",
+      "voices/sakura.f32",
+      "voices/thaddeus.f32",
+      "voices/willow.f32",
+      "voices/gaspard.f32",
+      "voices/liesel.f32",
+      "voices/wolfgang.f32",
+      "voices/ananya.f32",
+      "voices/arjun.f32",
+      "voices/ginevra.f32",
+      "voices/lorenzo.f32",
+      "voices/minjun.f32",
+      "voices/seoyeon.f32",
+      "voices/haoran.f32",
+      "voices/meilin.f32",
+      "voices/leonor.f32",
+      "voices/thiago.f32",
+      "voices/rodrigo.f32",
+      "voices/ximena.f32",
+      "voices/chaitanya.f32",
+      "voices/sravya.f32",
       "LICENSE.txt"
     ],
-    "attribution": "ZONOS3-Mini by Zyphra (https://huggingface.co/Zyphra/ZONOS3-Mini), Apache-2.0 weights; GGUF files and preset speaker embeddings from the same repository. Runs in the Vis engine through the MIT ZONOS3 ggml runtime.",
+    "attribution": "ZONOS3-Mini by Zyphra (https://huggingface.co/Zyphra/ZONOS3-Mini), Apache-2.0 weights; GGUF files and preset speaker embeddings from the same repository. Runs in the Vis engine through the MIT ZONOS3 ggml runtime. Vis quantized the audio decoder and converted the 27 presets to raw float vectors.",
     "notice": "ZONOS3-Mini clones a voice from a short clip. Clone only voices you have consent to use.",
     "voices": [
       {
@@ -248,7 +410,174 @@
         "language": "en-gb",
         "gender": "male",
         "embedding": "voices/rupert.f32"
+      },
+      {
+        "id": "cillian",
+        "label": "Cillian",
+        "language": "en-ie",
+        "gender": "male",
+        "embedding": "voices/cillian.f32"
+      },
+      {
+        "id": "jett",
+        "label": "Jett",
+        "language": "en",
+        "gender": "male",
+        "embedding": "voices/jett.f32"
+      },
+      {
+        "id": "morgana",
+        "label": "Morgana",
+        "language": "en",
+        "gender": "female",
+        "embedding": "voices/morgana.f32"
+      },
+      {
+        "id": "sakura",
+        "label": "Sakura",
+        "language": "en",
+        "gender": "female",
+        "embedding": "voices/sakura.f32"
+      },
+      {
+        "id": "thaddeus",
+        "label": "Thaddeus",
+        "language": "en",
+        "gender": "male",
+        "embedding": "voices/thaddeus.f32"
+      },
+      {
+        "id": "willow",
+        "label": "Willow",
+        "language": "en",
+        "gender": "female",
+        "embedding": "voices/willow.f32"
+      },
+      {
+        "id": "gaspard",
+        "label": "Gaspard",
+        "language": "fr",
+        "gender": "male",
+        "embedding": "voices/gaspard.f32"
+      },
+      {
+        "id": "liesel",
+        "label": "Liesel",
+        "language": "de",
+        "gender": "female",
+        "embedding": "voices/liesel.f32"
+      },
+      {
+        "id": "wolfgang",
+        "label": "Wolfgang",
+        "language": "de",
+        "gender": "male",
+        "embedding": "voices/wolfgang.f32"
+      },
+      {
+        "id": "ananya",
+        "label": "Ananya",
+        "language": "hi",
+        "gender": "female",
+        "embedding": "voices/ananya.f32"
+      },
+      {
+        "id": "arjun",
+        "label": "Arjun",
+        "language": "hi",
+        "gender": "male",
+        "embedding": "voices/arjun.f32"
+      },
+      {
+        "id": "ginevra",
+        "label": "Ginevra",
+        "language": "it",
+        "gender": "female",
+        "embedding": "voices/ginevra.f32"
+      },
+      {
+        "id": "lorenzo",
+        "label": "Lorenzo",
+        "language": "it",
+        "gender": "male",
+        "embedding": "voices/lorenzo.f32"
+      },
+      {
+        "id": "minjun",
+        "label": "Minjun",
+        "language": "ko",
+        "gender": "male",
+        "embedding": "voices/minjun.f32"
+      },
+      {
+        "id": "seoyeon",
+        "label": "Seoyeon",
+        "language": "ko",
+        "gender": "female",
+        "embedding": "voices/seoyeon.f32"
+      },
+      {
+        "id": "haoran",
+        "label": "Haoran",
+        "language": "zh",
+        "gender": "male",
+        "embedding": "voices/haoran.f32"
+      },
+      {
+        "id": "meilin",
+        "label": "Meilin",
+        "language": "zh",
+        "gender": "female",
+        "embedding": "voices/meilin.f32"
+      },
+      {
+        "id": "leonor",
+        "label": "Leonor",
+        "language": "pt",
+        "gender": "female",
+        "embedding": "voices/leonor.f32"
+      },
+      {
+        "id": "thiago",
+        "label": "Thiago",
+        "language": "pt",
+        "gender": "male",
+        "embedding": "voices/thiago.f32"
+      },
+      {
+        "id": "rodrigo",
+        "label": "Rodrigo",
+        "language": "es",
+        "gender": "male",
+        "embedding": "voices/rodrigo.f32"
+      },
+      {
+        "id": "ximena",
+        "label": "Ximena",
+        "language": "es",
+        "gender": "female",
+        "embedding": "voices/ximena.f32"
+      },
+      {
+        "id": "chaitanya",
+        "label": "Chaitanya",
+        "language": "te",
+        "gender": "male",
+        "embedding": "voices/chaitanya.f32"
+      },
+      {
+        "id": "sravya",
+        "label": "Sravya",
+        "language": "te",
+        "gender": "female",
+        "embedding": "voices/sravya.f32"
       }
-    ]
+    ],
+    "q4-decoder": {
+      "bytes": 128845600,
+      "path": "zac-keep2.gguf",
+      "sha256": "b648108828658cf11238817b325bf454690e60cd38cea3e931e64db0c99f8796",
+      "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-zac-keep2-q4.gguf"
+    }
   }
 ]
