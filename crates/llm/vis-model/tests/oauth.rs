@@ -988,3 +988,67 @@ async fn expiry_during_stream_does_not_replay_and_new_login_replaces_rejected_ac
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn anthropic_limits_refresh_once_on_rejection() {
+    const USAGE: &str = "https://api.anthropic.com/api/oauth/usage";
+    LocalSet::new().run_until(async {
+        for (first, second) in [(401, 200), (403, 403)] {
+            let home = tempfile::tempdir().unwrap();
+            std::fs::write(home.path().join("anthropic-auth.json"), json!({
+                "access_token":"sk-ant-oat-a","refresh_token":"fixture-refresh-a",
+                "expires_at_ms":4_000_000_000_000_i64
+            }).to_string()).unwrap();
+            let (script, server) = scripted(vec![
+                (USAGE, first, json!({})),
+                (ANTHROPIC_TOKEN, 200, json!({"access_token":"sk-ant-oat-b","refresh_token":"fixture-refresh-b","expires_in":3600})),
+                (USAGE, second, json!({"five_hour":{"utilization":23}})),
+            ]).await;
+            let g = gateway(home.path(), script.clone(), None);
+            let limits = send(&g, "GET", format!("/v1/providers/{ANTHROPIC}/limits"), Value::Null, 200).await;
+            let report = &limits["report"];
+            if second == 200 {
+                assert_eq!(report["dynamic"]["quota_mark"], "77%", "{report}");
+            } else {
+                assert_eq!(report["status"], "unauthenticated");
+            }
+            assert_eq!(script.sent.borrow()[2].headers["authorization"], "Bearer sk-ant-oat-b");
+            server.await.unwrap();
+        }
+    }).await;
+}
+
+#[tokio::test]
+async fn subscription_limits_refresh_after_rejection() {
+    use vis_providers::auth::OAuth;
+    const PROJECT: &str = "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist";
+    const MODELS: &str =
+        "https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels";
+    const USAGE: &str = "https://chatgpt.com/backend-api/wham/usage";
+    LocalSet::new().run_until(async {
+        let project = || (PROJECT, 200, json!({"cloudaicompanionProject":"fixture-project"}));
+        for (provider, file, replies) in [
+            (CODEX, OAuth::Codex.file(), vec![
+                (USAGE, 403, json!({})),
+                (CODEX_TOKEN, 200, json!({"access_token":JWT,"refresh_token":"next","expires_in":3600})),
+                (USAGE, 200, json!({"rate_limit":{"primary_window":{"used_percent":23}}})),
+            ]),
+            (ANTIGRAVITY, OAuth::Antigravity.file(), vec![
+                project(), (MODELS, 401, json!({})),
+                (ANTIGRAVITY_TOKEN, 200, json!({"access_token":"new","refresh_token":"next","expires_in":3600})),
+                project(), (MODELS, 200, json!({"models":{"gemini-pro":{"quotaInfo":{"remainingFraction":0.77}}}})),
+            ]),
+        ] {
+            let home = tempfile::tempdir().unwrap();
+            std::fs::write(home.path().join(file), json!({
+                "access_token":"old","refresh_token":"fixture-refresh","account_id":"sample",
+                "expires_at_ms":4_000_000_000_000_i64
+            }).to_string()).unwrap();
+            let (script, server) = scripted(replies).await;
+            let g = gateway(home.path(), script, None);
+            let limits = send(&g, "GET", format!("/v1/providers/{provider}/limits"), Value::Null, 200).await;
+            assert_eq!(limits["report"]["dynamic"]["quota_mark"], "77%", "{limits}");
+            server.await.unwrap();
+        }
+    }).await;
+}

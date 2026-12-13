@@ -308,7 +308,66 @@ impl Routes {
         }
         entry.report.clone()
     }
-    /// Ask the usage endpoint once and settle its answer.
+    async fn subscription_usage(
+        &self,
+        def: &Definition,
+        mut resolved: Resolved,
+        budget: u64,
+        wall: i64,
+    ) -> Value {
+        let preset = def.preset_or_custom();
+        let unsupported = || {
+            limits::key_plan_report(&def.id, true, None, wall)
+                .unwrap_or_else(|| empty_report(&def.id, "unsupported", wall))
+        };
+        // Fixed vendor quota endpoints must never receive an override's credential.
+        if def
+            .base_url
+            .as_deref()
+            .is_some_and(|url| url.trim_end_matches('/') != preset.base_url.trim_end_matches('/'))
+        {
+            return unsupported();
+        }
+        // Copilot usage takes the GitHub token, not the renewable inference lease.
+        let mut retry = matches!(
+            def.id.as_str(),
+            "anthropic-coding-plan" | "openai-codex" | "antigravity"
+        );
+        loop {
+            let Some((request, timeout)) = limits::usage_request(
+                &def.facts(preset.style, &resolved),
+                resolved.copilot_oauth.as_deref(),
+                resolved.cloud_project.as_deref(),
+            ) else {
+                return unsupported();
+            };
+            let Ok((code, body)) = self.exchange(request, timeout.min(budget)).await else {
+                return empty_report(&def.id, "error", wall);
+            };
+            if retry
+                && matches!(code, 401 | 403)
+                && let Some(rejected) = resolved.credential.as_deref()
+                && let Ok(fresh) = self.credentials.resolve(&def.id, Some(rejected)).await
+                && fresh.credential != resolved.credential
+            {
+                retry = false;
+                resolved = fresh;
+                continue;
+            }
+            return limits::parse_usage(
+                &def.id,
+                code,
+                &body,
+                self.primary()
+                    .as_ref()
+                    .filter(|p| p.provider == def.id)
+                    .map(|p| p.model.as_str()),
+                resolved.account.as_deref(),
+                wall,
+            );
+        }
+    }
+    /// Fetch usage and settle the final answer.
     async fn fetch_usage(&self, def: &Definition, budget: u64) -> limits::CachedReport {
         let mut ttl = if def.id == "anthropic-coding-plan" {
             limits::CLAUDE_LIMITS_FRESH_MS
@@ -321,33 +380,7 @@ impl Routes {
             ttl = alibaba_console::LIMITS_FRESH_MS;
             self.console_usage(&def.id, site, &access, budget).await
         } else if let Ok(resolved) = self.credentials.resolve(&def.id, None).await {
-            let facts = def.facts(preset.style, &resolved);
-            // Fixed vendor quota endpoints must never receive an override's credential.
-            if def.base_url.as_deref().is_none_or(|url| {
-                url.trim_end_matches('/') == preset.base_url.trim_end_matches('/')
-            }) && let Some((request, timeout)) = limits::usage_request(
-                &facts,
-                resolved.copilot_oauth.as_deref(),
-                resolved.cloud_project.as_deref(),
-            ) {
-                match self.exchange(request, timeout.min(budget)).await {
-                    Ok((code, body)) => limits::parse_usage(
-                        &def.id,
-                        code,
-                        &body,
-                        self.primary()
-                            .as_ref()
-                            .filter(|p| p.provider == def.id)
-                            .map(|p| p.model.as_str()),
-                        resolved.account.as_deref(),
-                        wall,
-                    ),
-                    Err(_) => empty_report(&def.id, "error", wall),
-                }
-            } else {
-                limits::key_plan_report(&def.id, true, None, wall)
-                    .unwrap_or_else(|| empty_report(&def.id, "unsupported", wall))
-            }
+            self.subscription_usage(def, resolved, budget, wall).await
         } else {
             limits::key_plan_report(&def.id, false, None, wall)
                 .unwrap_or_else(|| empty_report(&def.id, "unauthenticated", wall))
