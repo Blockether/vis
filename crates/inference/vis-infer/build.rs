@@ -145,7 +145,12 @@ fn main() {
 /// Builds the ZONOS3 C++ engine on ggml (CPU only) and links it statically.
 fn zonos() {
     println!("cargo:rerun-if-changed=zonos");
-    let out = cmake::Config::new("zonos")
+    let mut config = cmake::Config::new("zonos");
+    // ggml cannot build portable ARM64 kernels with the MSVC compiler.
+    if env::var("TARGET").as_deref() == Ok("aarch64-pc-windows-msvc") {
+        config.generator_toolset("ClangCL");
+    }
+    let out = config
         .profile("Release")
         .define("BUILD_SHARED_LIBS", "OFF")
         .build();
