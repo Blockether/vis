@@ -209,7 +209,7 @@ describe('the speech-engines band', () => {
     fireEvent.click(await screen.findByRole('button', { name: /TTS/ }));
     const engines = await screen.findByRole('group', { name: 'TTS engines' });
     const device = choice(/This device/)!;
-    const pocket = choice(/ZONOS3-Mini \(gateway\)/)!;
+    const zonos = choice(/ZONOS3-Mini \(gateway\)/)!;
     expect(device.getAttribute('aria-pressed')).toBe('true');
     expect(choice(/Supertonic \(gateway\)/)).toBeVisible();
     const deviceEngine = device.closest('[data-speech-engine="device"]') as HTMLElement;
@@ -233,13 +233,13 @@ describe('the speech-engines band', () => {
     await waitFor(() =>
       expect(screen.getByRole('button', { name: /TTS.*This device · Samantha/ })).toBeVisible(),
     );
-    fireEvent.click(pocket);
+    fireEvent.click(zonos);
 
     await waitFor(async () => expect((await getSpeechPrefs()).ttsEngine).toBe('zonos3-local'));
     // CI run 35070917117: persisted preferences do not imply a painted selection.
-    expect(pocket.getAttribute('aria-pressed')).toBe('false');
+    expect(zonos.getAttribute('aria-pressed')).toBe('false');
     releasePaint();
-    await waitFor(() => expect(pocket.getAttribute('aria-pressed')).toBe('true'));
+    await waitFor(() => expect(zonos.getAttribute('aria-pressed')).toBe('true'));
     expect(screen.getByRole('button', { name: /^Samantha/ })).toBeVisible();
   });
 

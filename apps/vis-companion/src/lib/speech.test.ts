@@ -107,12 +107,12 @@ describe('spoken reply routing', () => {
     const speak = vi
       .fn()
       .mockResolvedValue(new Blob([new Uint8Array([1, 2])], { type: 'audio/wav' }));
-    speechOutput.apply(prefs({ ttsEngine: 'supertonic-local', gatewayVoice: 'kristin' }));
+    speechOutput.apply(prefs({ ttsEngine: 'supertonic-local', gatewayVoice: 'M1' }));
     speechOutput.setGateway({ speak });
 
     await speechOutput.speak('Spoken by the machine.');
 
-    expect(speak).toHaveBeenCalledWith('Spoken by the machine.', 'kristin', 'supertonic-local');
+    expect(speak).toHaveBeenCalledWith('Spoken by the machine.', 'M1', 'supertonic-local');
     expect(played).toEqual(['blob:reply']);
     expect(said).toEqual([]);
   });

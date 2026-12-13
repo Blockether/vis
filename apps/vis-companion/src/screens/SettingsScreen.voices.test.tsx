@@ -29,13 +29,13 @@ describe('licence-gated gateway voices', () => {
       engine: { id: 'supertonic-local', label: 'Supertonic (local)' },
       voices: [
         {
-          id: 'ryan',
-          label: 'Ryan (en-US, high)',
+          id: 'test-voice',
+          label: 'Test voice (en-US, high)',
           language: 'en-US',
           is_opt_in: true,
           license: 'CC-BY-NC-SA-4.0',
           notice: 'Non-commercial use only, with attribution.',
-          source_url: 'https://example.com/ryan',
+          source_url: 'https://example.com/test-voice',
           model: { status: 'absent', engine: 'supertonic-local' },
         },
       ],
@@ -52,12 +52,12 @@ describe('licence-gated gateway voices', () => {
 
     render(<VoicesPanel client={client} prefs={prefs} onChange={onChange} />);
     const voiceChoice = await screen.findByRole('button', {
-      name: /^Ryan \(en-US, high\)en-US/,
+      name: /^Test voice \(en-US, high\)en-US/,
     });
     const actionStrip = voiceChoice.parentElement;
     expect(actionStrip).toBeVisible();
     const download = within(actionStrip as HTMLElement).getByRole('button', {
-      name: 'Download Ryan (en-US, high)',
+      name: 'Download Test voice (en-US, high)',
     });
     fireEvent.click(download);
 
@@ -70,7 +70,7 @@ describe('licence-gated gateway voices', () => {
       expect(client.speechModel).toHaveBeenCalledWith({
         start: true,
         engine: 'supertonic-local',
-        voice: 'ryan',
+        voice: 'test-voice',
         isLicenseAccepted: true,
       }),
     );
@@ -82,15 +82,15 @@ describe('hearing a voice before choosing it', () => {
     engine: { id: 'supertonic-local', label: 'Supertonic (local)' },
     voices: [
       {
-        id: 'kristin',
-        label: 'Kristin (en-US, medium)',
+        id: 'M1',
+        label: 'Male 1',
         language: 'en-US',
         is_sample_ready: true,
         model: { status: 'ready', engine: 'supertonic-local' },
       },
       {
-        id: 'cori',
-        label: 'Cori (en-GB, high)',
+        id: 'F1',
+        label: 'Female 1',
         language: 'en-GB',
         is_sample_preparable: true,
         model: { status: 'ready', engine: 'supertonic-local' },
@@ -133,30 +133,30 @@ describe('hearing a voice before choosing it', () => {
 
     fireEvent.click(
       await screen.findByRole('button', {
-        name: 'Play a sample of Kristin (en-US, medium)',
+        name: 'Play a sample of Male 1',
       }),
     );
 
     expect(
       await screen.findByRole('button', {
-        name: 'Stop the sample of Kristin (en-US, medium)',
+        name: 'Stop the sample of Male 1',
       }),
     ).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Play a sample of Cori (en-GB, high)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Play a sample of Female 1' }));
 
     expect(
       await screen.findByRole('button', {
-        name: 'Play a sample of Kristin (en-US, medium)',
+        name: 'Play a sample of Male 1',
       }),
     ).toBeVisible();
-    const stopCori = screen.getByRole('button', {
-      name: 'Stop the sample of Cori (en-GB, high)',
+    const stopFemale = screen.getByRole('button', {
+      name: 'Stop the sample of Female 1',
     });
-    fireEvent.click(stopCori);
+    fireEvent.click(stopFemale);
 
     expect(
       await screen.findByRole('button', {
-        name: 'Play a sample of Cori (en-GB, high)',
+        name: 'Play a sample of Female 1',
       }),
     ).toBeVisible();
     expect(stopped).toHaveBeenCalledTimes(2);
@@ -173,7 +173,7 @@ describe('hearing a voice before choosing it', () => {
     const client = {
       speechVoices: vi.fn().mockResolvedValue(catalogue),
       speechVoiceSample: vi.fn((id: string, options: { signal?: AbortSignal } = {}) => {
-        if (id === 'kristin') {
+        if (id === 'M1') {
           firstSignal = options.signal;
           return new Promise<Blob>((_resolve, reject) => {
             rejectFirst = (reason) => {
@@ -195,11 +195,11 @@ describe('hearing a voice before choosing it', () => {
 
     fireEvent.click(
       await screen.findByRole('button', {
-        name: 'Play a sample of Kristin (en-US, medium)',
+        name: 'Play a sample of Male 1',
       }),
     );
     await waitFor(() => expect(client.speechVoiceSample).toHaveBeenCalledTimes(1));
-    fireEvent.click(screen.getByRole('button', { name: 'Play a sample of Cori (en-GB, high)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Play a sample of Female 1' }));
 
     await waitFor(() => expect(played).toHaveBeenCalledWith(sample));
     await waitFor(() => expect(firstSettled).toBe(true));
@@ -213,12 +213,12 @@ describe('hearing a voice before choosing it', () => {
     const sample = new Blob(['wav'], { type: 'audio/wav' });
     const { client, onChange, played } = mount(sample);
 
-    fireEvent.click(await screen.findByRole('button', { name: /^Cori/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Female 1/ }));
 
     await waitFor(() => expect(onChange).toHaveBeenCalled());
     await waitFor(() => expect(played).toHaveBeenCalledWith(sample));
     expect(client.speechVoiceSample).toHaveBeenCalledWith(
-      'cori',
+      'F1',
       expect.objectContaining({ engine: 'supertonic-local' }),
     );
   });
@@ -229,7 +229,7 @@ describe('imported voice actions', () => {
   it('reveals an icon and Forget action in the voice drawer and confirms deletion', async () => {
     const voice = { id: 'my-voice', label: 'My voice', is_imported: true };
     const catalogue: SpeechVoices = {
-      engine: { id: 'supertonic-local', label: 'Piper' },
+      engine: { id: 'supertonic-local', label: 'Supertonic 3' },
       voices: [voice],
     };
     const client = {

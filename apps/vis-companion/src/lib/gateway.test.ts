@@ -2076,7 +2076,7 @@ describe('GatewayClient speakText', () => {
     const mod = await import('./gateway');
 
     const audio = await new mod.GatewayClient(conn).speakText(sid, 'Say this out loud', {
-      voice: 'kristin',
+      voice: 'savannah',
       engine: 'zonos3-local',
     });
 
@@ -2088,7 +2088,7 @@ describe('GatewayClient speakText', () => {
     expect(init.method).toBe('POST');
     expect(JSON.parse(init.body as string)).toEqual({
       text: 'Say this out loud',
-      voice: 'kristin',
+      voice: 'savannah',
     });
   });
 
