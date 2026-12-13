@@ -34,6 +34,8 @@ pub(crate) struct Worker {
     pub(crate) asr: crate::live::Decoder,
     pub(crate) voices: crate::voice::Voices,
     pub(crate) qwen: Mutex<Option<crate::qwen::Model>>,
+    /// FireRedVAD weights, shared by the detectors of all live sessions.
+    vad: Mutex<Option<vis_infer::Vad>>,
 }
 
 impl Worker {
@@ -48,6 +50,7 @@ impl Worker {
             asr: crate::live::Decoder::default(),
             voices: crate::voice::Voices::new(home),
             qwen: Mutex::default(),
+            vad: Mutex::default(),
         }
     }
 
@@ -145,8 +148,25 @@ impl Worker {
 
     pub(crate) fn prepare_live(&self) -> Result<(), String> {
         self.asr.prepare(&self.assets)?;
+        self.speech_detector()?;
         // Load the model now and keep it for the first sentence.
         self.tts_model().map(|_| ())
+    }
+
+    /// Loads the detector weights on the first call.
+    pub(crate) fn speech_detector(&self) -> Result<crate::SpeechDetector, String> {
+        let mut model = self.vad.lock().map_err(|_| "The speech detector failed")?;
+        if let Some(model) = model.as_ref() {
+            return crate::SpeechDetector::new(model);
+        }
+        let asset = self.assets.entry(crate::vad::ASSET);
+        if !self.assets.installed(asset) {
+            return Err("The FireRedVAD speech detector is not installed".into());
+        }
+        let opened = crate::vad::open(&self.assets.dir(asset))?;
+        let detector = crate::SpeechDetector::new(&opened);
+        *model = Some(opened);
+        detector
     }
 
     /// An imported clip plays as its own sample.

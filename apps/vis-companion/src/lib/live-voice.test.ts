@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LiveVoiceSession } from './live-voice';
 import type { LiveVoiceGateway, LiveVoiceView } from './live-voice';
 import type { LiveVoiceAudio, LiveVoiceControl } from './live-voice-audio';
-import { encodeVoiceFrame, LIVE_VOICE_LIMITS as L } from './live-voice-protocol';
+import { decodeVoiceFrame, encodeVoiceFrame, LIVE_VOICE_LIMITS as L } from './live-voice-protocol';
 import type { LiveVoiceState } from './live-voice-protocol';
 
 const vid = '00000000-0000-4000-8000-000000000001';
@@ -27,6 +27,9 @@ function playbackFrame(frame: number): Int16Array {
     return Math.round(6500 * Math.sin(t * 0.073 + 2 * Math.sin(t * 0.0031)) +
       3000 * Math.sin(t * 0.117 + Math.sin(t * 0.0013)));
   });
+}
+function rms(samples: Int16Array): number {
+  return Math.sqrt(samples.reduce((sum, v) => sum + (v / 32768) ** 2, 0) / samples.length);
 }
 function harness(muted = false) {
   vi.useFakeTimers();
@@ -152,6 +155,17 @@ function harness(muted = false) {
     ready,
     frames,
     input: (samples: Int16Array) => capture?.(samples),
+    /** Microphone frames sent to the gateway, or their headers. */
+    streamed: ((headers?: boolean) =>
+      sent
+        .filter((item): item is ArrayBuffer => item instanceof ArrayBuffer)
+        .map((data) => decodeVoiceFrame(data))
+        .map((frame) => (headers ? [frame.generation, frame.streamId, frame.sampleOffset] : frame.samples))) as {
+      (headers: true): number[][];
+      (headers?: false): Int16Array[];
+    },
+    /** The gateway found speech in the stream. */
+    heard: (id: number) => emit({ type: 'utterance.started', utterance_id: id }),
     controls,
     output,
     commit,
@@ -292,10 +306,7 @@ describe('hands-free live session', () => {
     const h = harness();
     await h.session.start();
     h.ready();
-    for (let id = 1; id <= 3; id++) {
-      h.frames(6, 3000);
-      h.frames(Math.ceil(L.endpoint_silence_ms / L.frame_ms), 0);
-    }
+    for (let id = 1; id <= 3; id++) h.heard(id);
     h.emit({
       type: 'utterance.rejected',
       utterance_id: 2,
@@ -312,10 +323,7 @@ describe('hands-free live session', () => {
     const h = harness();
     await h.session.start();
     h.ready();
-    for (let id = 1; id <= 2; id++) {
-      h.frames(6, 3000);
-      h.frames(Math.ceil(L.endpoint_silence_ms / L.frame_ms), 0);
-    }
+    for (let id = 1; id <= 2; id++) h.heard(id);
     h.emit({
       type: 'utterance.rejected',
       utterance_id: 2,
@@ -344,10 +352,7 @@ describe('hands-free live session', () => {
     const h = harness();
     await h.session.start();
     h.ready();
-    for (let id = 1; id <= 2; id++) {
-      h.frames(6, 3000);
-      h.frames(Math.ceil(L.endpoint_silence_ms / L.frame_ms), 0);
-    }
+    for (let id = 1; id <= 2; id++) h.heard(id);
     h.emit({ type: 'utterance.rejected', utterance_id: 2, reason: 'no_speech' });
     expect(h.views.at(-1)?.message).toBeNull();
     await h.session.stop();
@@ -357,10 +362,7 @@ describe('hands-free live session', () => {
     const h = harness();
     await h.session.start();
     h.ready();
-    for (let id = 1; id <= 2; id++) {
-      h.frames(6, 3000);
-      h.frames(Math.ceil(L.endpoint_silence_ms / L.frame_ms), 0);
-    }
+    for (let id = 1; id <= 2; id++) h.heard(id);
     const sent = h.sent.length;
     await h.session.stop();
     expect(h.views.at(-1)?.reconciled).toBe(false);
@@ -373,8 +375,7 @@ describe('hands-free live session', () => {
       const h = harness();
       await h.session.start();
       h.ready();
-      h.frames(6, 3000);
-      h.frames(Math.ceil(L.endpoint_silence_ms / L.frame_ms), 0);
+      h.heard(1);
       h.emit({
         type: 'transcript',
         utterance_id: 1,
@@ -395,8 +396,7 @@ describe('hands-free live session', () => {
     const h = harness();
     await h.session.start();
     h.ready();
-    h.frames(6, 3000);
-    h.frames(Math.ceil(L.endpoint_silence_ms / L.frame_ms), 0);
+    h.heard(1);
     h.emit({
       type: 'transcript',
       utterance_id: 1,
@@ -420,8 +420,7 @@ describe('hands-free live session', () => {
     const h = harness();
     await h.session.start();
     h.ready();
-    h.frames(6, 3000);
-    h.frames(Math.ceil(L.endpoint_silence_ms / L.frame_ms), 0);
+    h.heard(1);
     h.emit({
       type: 'utterance.admitted',
       utterance_id: 1,
@@ -440,8 +439,7 @@ describe('hands-free live session', () => {
     const h = harness();
     await h.session.start();
     h.ready();
-    h.frames(6, 3000);
-    h.frames(Math.ceil(L.endpoint_silence_ms / L.frame_ms), 0);
+    h.heard(1);
     const snapshot = await h.gateway.liveVoiceSnapshot('s', vid);
     vi.mocked(h.gateway.liveVoiceSnapshot).mockResolvedValue({
       state,
@@ -517,6 +515,7 @@ describe('hands-free live session', () => {
       'vis-ticket.one-use',
     ]);
     for (let turn = 1; turn <= 10; turn++) {
+      h.heard(turn);
       h.frames(12, 3000);
       h.emit({
         type: 'transcript',
@@ -548,8 +547,7 @@ describe('hands-free live session', () => {
       });
     }
     expect(h.audio.play).toHaveBeenCalledTimes(20);
-    expect(h.controls().filter((event) => event.type === 'utterance.start')).toHaveLength(10);
-    expect(h.controls().filter((event) => event.type === 'utterance.end')).toHaveLength(10);
+    expect(h.controls().filter((event) => String(event.type).startsWith('utterance'))).toEqual([]);
     expect(h.audio.capture).toHaveBeenCalledTimes(1);
     expect(h.controls().some((event) => event.type === 'task.cancel')).toBe(false);
     expect(h.gateway.startLiveVoice).toHaveBeenCalledTimes(1);
@@ -570,7 +568,6 @@ describe('hands-free live session', () => {
       h.input(frame < 2 ? new Int16Array(L.frame_samples) :
         reference[frame - 2].map((sample) => Math.round(sample * 0.45)));
     }
-    expect(h.controls().filter((event) => event.type === 'utterance.start')).toEqual([]);
     expect(h.controls().filter((event) => event.type === 'output.interrupt')).toEqual([]);
     expect(h.controls().some((event) => event.type === 'task.cancel')).toBe(false);
     expect(h.audio.capture).toHaveBeenCalledTimes(1);
@@ -590,16 +587,16 @@ describe('hands-free live session', () => {
       if ((frame + 1) % batch === 0)
         for (const played of callbacks.splice(0)) played(L.frame_samples);
     }
-    expect(h.controls().filter((event) => event.type === 'utterance.start')).toHaveLength(1);
-    expect(h.controls().filter((event) => event.type === 'output.interrupt')).toHaveLength(1);
+    // Unconfirmed playback is not echo: the gateway gets the input and decides.
+    expect(h.streamed().some((frame) => rms(frame) > 0.015)).toBe(true);
+    expect(h.controls().some((event) => event.type === 'output.interrupt')).toBe(false);
     expect(h.controls().some((event) => event.type === 'task.cancel')).toBe(false);
   });
-  it('interrupts for quiet human speech over echo without cancelling the task', async () => {
+  it('keeps quiet human speech over echo for the gateway without cancelling the task', async () => {
     const h = harness();
     await h.session.start();
     h.ready();
     h.commit();
-    const stops = vi.mocked(h.audio.stopOutput).mock.calls.length;
     for (let frame = 0; frame < 24; frame++) {
       const samples = playbackFrame(frame);
       h.output(1, frame, 1, samples);
@@ -612,93 +609,50 @@ describe('hands-free live session', () => {
         return Math.round(0.45 * sample + human);
       }));
     }
-    expect(h.controls().filter((event) => event.type === 'output.interrupt')).toEqual([
-      { type: 'output.interrupt', output_epoch: 1, reason: 'barge_in' },
-    ]);
-    expect(h.controls().filter((event) => event.type === 'utterance.start')).toHaveLength(1);
+    expect(h.streamed().slice(-6).every((frame) => rms(frame) > 0.01)).toBe(true);
+    expect(h.controls().some((event) => event.type === 'output.interrupt')).toBe(false);
     expect(h.controls().some((event) => event.type === 'task.cancel')).toBe(false);
-    expect(h.audio.stopOutput).toHaveBeenCalledTimes(stops + 1);
     expect(h.audio.capture).toHaveBeenCalledTimes(1);
   });
-  it('keeps playback through a burst of echo that the device did not cancel', async () => {
-    // Regression: on the phone speaker, echo bursts of 160 ms near -31 dBFS interrupted the assistant.
+  it('streams the microphone without pauses and restarts the offset with each capture', async () => {
     const h = harness();
     await h.session.start();
     h.ready();
-    h.commit();
-    h.output();
-    const count = (type: string) => h.controls().filter((event) => event.type === type).length;
-    h.frames(8, 920);
-    h.frames(1, 0);
-    expect(count('utterance.start')).toBe(0);
-    expect(count('output.interrupt')).toBe(0);
-    // The same level starts an utterance when the assistant is silent.
-    await vi.advanceTimersByTimeAsync(1000);
-    h.frames(6, 920);
-    expect(count('utterance.start')).toBe(1);
+    h.frames(3, 0);
+    h.frames(3, 3000);
+    h.frames(3, 0);
+    expect(h.streamed(true)).toEqual(
+      Array.from({ length: 9 }, (_, i) => [1, 0, i * L.frame_samples]),
+    );
+    h.session.setMuted(true);
+    h.session.setMuted(false);
+    h.emit({ type: 'session.state', state: { ...state, capture_generation: 2 } });
+    h.frames(2, 0);
+    expect(h.streamed(true).slice(-2)).toEqual([
+      [2, 0, 0],
+      [2, 0, L.frame_samples],
+    ]);
+    expect(h.controls().filter((event) => String(event.type).startsWith('utterance'))).toEqual([]);
   });
-  it('keeps playback through short noise and interrupts only after continuous speech qualifies', async () => {
+  it('stops output when the gateway hears speech over it and rejects stale PCM', async () => {
     const h = harness();
     await h.session.start();
     h.ready();
     h.commit();
     h.output();
-    const sent = h.sent.length;
+    expect(h.audio.play).toHaveBeenCalledTimes(1);
     const stops = vi.mocked(h.audio.stopOutput).mock.calls.length;
-    h.frames(11, 3000);
-    h.frames(1, 0);
-    h.frames(11, 3000);
-    expect(h.sent).toHaveLength(sent);
-    expect(h.audio.stopOutput).toHaveBeenCalledTimes(stops);
-    h.output(1, 1);
-    expect(h.audio.play).toHaveBeenCalledTimes(2);
-    const beforeStart = h.sent.length;
-    h.frames(1, 3000);
-    expect(h.audio.stopOutput).toHaveBeenCalledTimes(stops + 1);
-    expect(JSON.parse(h.sent[beforeStart] as string)).toMatchObject({
-      type: 'output.interrupt',
-      output_epoch: 1,
-      reason: 'barge_in',
-    });
-    expect(JSON.parse(h.sent[beforeStart + 1] as string)).toMatchObject({
-      type: 'utterance.start',
-    });
-    expect(h.sent.slice(beforeStart + 2)).toHaveLength(16);
-    expect(h.sent.slice(beforeStart + 2).every((frame) => frame instanceof ArrayBuffer)).toBe(true);
-    expect(vi.mocked(h.audio.stopOutput).mock.invocationCallOrder.at(-1)).toBeLessThan(
-      h.socket.send.mock.invocationCallOrder[beforeStart],
-    );
-    h.frames(1, 3000);
-    expect(h.audio.stopOutput).toHaveBeenCalledTimes(stops + 1);
-    expect(h.controls().some((control) => control.type === 'task.cancel')).toBe(false);
-  });
-  it('stops local output before the interruption roundtrip and rejects stale PCM', async () => {
-    const h = harness();
-    await h.session.start();
-    h.ready();
-    h.commit();
-    h.output();
-    expect(h.audio.play).toHaveBeenCalledTimes(1);
-    h.frames(12, 3000);
-    const controls = h.controls();
-    expect(controls.findIndex((c) => c.type === 'output.interrupt')).toBeLessThan(
-      controls.findIndex((c) => c.type === 'utterance.start'),
-    );
-    expect(h.audio.stopOutput).toHaveBeenCalled();
-    h.output();
-    expect(h.audio.play).toHaveBeenCalledTimes(1);
+    h.heard(2);
     h.emit({ type: 'output.interrupted', output_epoch: 2, abort: 'requested' });
+    h.emit({ type: 'session.state', state: { ...state, output_epoch: 2, utterance: 'open' } });
+    expect(vi.mocked(h.audio.stopOutput).mock.calls.length).toBeGreaterThan(stops);
+    expect(h.session.current()).toMatchObject({ transcript: '', final: false });
+    h.output();
+    expect(h.audio.play).toHaveBeenCalledTimes(1);
     h.commit(2, 2);
     h.output(2, 0, 2);
-    const stops = vi.mocked(h.audio.stopOutput).mock.calls.length;
-    h.emit({
-      type: 'output.interrupted',
-      output_epoch: 2,
-      abort: 'acknowledged',
-    });
-    expect(h.audio.stopOutput).toHaveBeenCalledTimes(stops);
-    h.output(1);
     expect(h.audio.play).toHaveBeenCalledTimes(2);
+    expect(h.controls().some((event) => event.type === 'output.interrupt')).toBe(false);
   });
   it('reports only played samples and ignores duplicate frames', async () => {
     const h = harness();
@@ -836,21 +790,15 @@ describe('hands-free live session', () => {
     expect(h.controls().some((event) => event.type === 'task.cancel')).toBe(false);
     expect(present).toHaveBeenCalledTimes(shown);
   });
-  it('ends the open utterance at a mute, so that the speech before it counts', async () => {
+  it('lets the gateway end the open utterance at a mute, so that the speech before it counts', async () => {
     const h = harness();
     await h.session.start();
     h.ready();
+    h.heard(1);
     h.frames(6, 3000);
-    const { utterance_id, capture_generation } = h
-      .controls()
-      .find((event) => event.type === 'utterance.start')!;
     h.session.setMuted(true);
-    expect(h.controls().slice(-2)).toEqual([
-      { type: 'utterance.end', capture_generation, utterance_id },
-      { type: 'capture.mute', muted: true },
-    ]);
-    h.session.setMuted(false);
-    expect(h.controls().filter((event) => event.type === 'utterance.end')).toHaveLength(1);
+    expect(h.controls().at(-1)).toEqual({ type: 'capture.mute', muted: true });
+    expect(h.controls().filter((event) => String(event.type).startsWith('utterance'))).toEqual([]);
   });
   it('does not substitute device speech when local engines are unavailable', async () => {
     const h = harness();

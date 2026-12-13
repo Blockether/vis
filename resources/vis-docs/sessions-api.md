@@ -62,7 +62,7 @@ The shared `voice.json` defines binary frames, controls, epochs, and playback po
 
 | Media rule | Detail |
 |---|---|
-| Input | Mono 24 kHz PCM16 frames up to 20 milliseconds. Keep media out of durable events and client transcripts out of voice controls. Capture generations reject stale input. |
+| Input | Send the microphone without pauses: mono 24 kHz PCM16 frames up to 20 milliseconds, stream ID 0, sample offsets from the start of the capture generation. The gateway finds speech with FireRedVAD. It opens and ends each utterance and stops playback when the user speaks over it. Keep media out of durable events and client transcripts out of voice controls. Capture generations reject stale input. |
 | Output | Epochs reject stale speech after interruption. Playback receipts give conservative estimates of what played. Only committed conversation goes to synthesis. Vis skips provisional text, hidden reasoning, and tool logs. |
 | Record size | Up to 400 characters for `conversation`. A final reply needs an answer or explicit silence. |
 
@@ -77,6 +77,7 @@ Complete records arrive in `content.block.started` then `content.block.completed
 | Event or state | Meaning |
 |---|---|
 | `output.interrupted` | `abort` is `requested` or `acknowledged`. An acknowledgement means native cancellation completed or synthesis was idle. It gives no last-sample time. Native cancellation is cooperative. Pocket can finish latent generation for the current text chunk before its first audio callback. |
+| `utterance.started` | The gateway heard speech and opened the utterance with this ID. Its transcripts and admission follow. |
 | `waiting_for_input` | Approval or question. Answer in the authenticated interface. |
 | `task.cancellation` | `requested` with a message and optional `turn_id`. Completed actions stay in place. |
 

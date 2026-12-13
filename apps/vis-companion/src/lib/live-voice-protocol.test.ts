@@ -6,7 +6,7 @@ import {
   parseLiveVoiceEvent,
   LIVE_VOICE_LIMITS as L,
 } from './live-voice-protocol';
-import { VoiceEndpoint, VoiceResampler } from './live-voice-dsp';
+import { VoiceResampler } from './live-voice-dsp';
 
 describe('live voice binary contract', () => {
   it('uses the shared little-endian header and signed PCM', () => {
@@ -66,6 +66,13 @@ describe('live voice binary contract', () => {
       ),
     ).toThrow();
     expect(() => encodeLiveVoiceControl({ type: 'heartbeat', token: 'extra' })).toThrow();
+    // The gateway finds speech: a client cannot open an utterance.
+    expect(parseLiveVoiceEvent('{"type":"utterance.started","utterance_id":3}').type).toBe(
+      'utterance.started',
+    );
+    expect(() =>
+      encodeLiveVoiceControl({ type: 'utterance.start', capture_generation: 1, utterance_id: 1 }),
+    ).toThrow();
     expect(() =>
       encodeLiveVoiceControl(JSON.parse('{"type":"heartbeat","constructor":{}}')),
     ).toThrow();
@@ -73,7 +80,7 @@ describe('live voice binary contract', () => {
   });
 });
 
-describe('continuous capture and endpointing', () => {
+describe('continuous capture', () => {
   it.each([44100, 48000, 96000])('has no per-block rounding drift at %i Hz', (rate) => {
     const resampler = new VoiceResampler(rate);
     let count = 0;
@@ -93,31 +100,5 @@ describe('continuous capture and endpointing', () => {
     for (let i = 0; i < samples.length; i += 113)
       parts.push(...split.push(samples.slice(i, i + 113)).flatMap((frame) => [...frame]));
     expect(parts).toEqual(whole);
-  });
-  it('keeps bounded preroll, ignores short impulses and ends after silence', () => {
-    const vad = new VoiceEndpoint();
-    const quiet = new Int16Array(480);
-    const loud = new Int16Array(480).fill(3000);
-    for (let i = 0; i < 100; i++) expect(vad.push(quiet)).toEqual([]);
-    expect(vad.push(loud)).toEqual([]);
-    expect(vad.push(quiet)).toEqual([]);
-    const events = Array.from({ length: 6 }, () => vad.push(loud)).flat();
-    expect(events[0]).toEqual({ type: 'start' });
-    expect(events.filter((event) => event.type === 'frame')).toHaveLength(10);
-    for (let i = 0; i < 54; i++)
-      expect(vad.push(quiet).some((event) => event.type === 'end')).toBe(false);
-    expect(vad.push(quiet).at(-1)).toEqual({ type: 'end' });
-    expect(vad.push(quiet)).toEqual([]);
-  });
-  it('bounds long utterances and discards retained input on reset', () => {
-    const vad = new VoiceEndpoint();
-    const loud = new Int16Array(480).fill(3000);
-    let ends = 0;
-    for (let i = 0; i < L.max_utterance_ms / L.frame_ms; i++)
-      ends += vad.push(loud).filter((event) => event.type === 'end').length;
-    expect(ends).toBe(1);
-    vad.push(loud);
-    vad.reset();
-    expect(vad.push(loud)).toEqual([]);
   });
 });

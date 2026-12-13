@@ -1,5 +1,6 @@
 //! Live media moves through bounded queues. The task queue owns turn admission.
 
+mod endpoint;
 mod output;
 
 use super::{
@@ -7,6 +8,7 @@ use super::{
     socket::{self, Frames, Message},
 };
 use crate::{store::NativeStore, turns::NativeTurns};
+use endpoint::{Endpoint, Event};
 use output::Output;
 pub(crate) use output::speech_text;
 use serde_json::{Value, json};
@@ -33,6 +35,8 @@ const MAX_SAMPLES: u32 = 720_000;
 const MAX_INPUTS: usize = 2;
 const MAX_ADMISSIONS: usize = 1024;
 const MAX_TEXT: usize = 4000;
+/// The microphone hears the assistant for this long after its last sample: latency and room echo.
+const PLAYBACK_TAIL_MS: u64 = 500;
 type Events = Vec<Value>;
 type Result<T> = std::result::Result<T, Fault>;
 
@@ -47,6 +51,12 @@ const ENGINE_FAILED: Fault = Fault(
 );
 
 struct Input {
+    /// The next sample offset of the capture generation.
+    received: u32,
+    detector: Option<vis_inference::SpeechDetector>,
+    endpoint: Endpoint,
+    /// Wall time until which the microphone can hear the assistant.
+    audible_until: u64,
     current: Option<(u32, u32)>,
     pending: BTreeMap<u32, Pending>,
     previous: Option<u32>,
@@ -60,6 +70,20 @@ struct Pending {
 }
 
 impl Input {
+    fn new(commands: mpsc::Sender<(u32, LiveWork)>, limits: &Value) -> Self {
+        Self {
+            received: 0,
+            detector: None,
+            endpoint: Endpoint::new(endpoint::Limits::from_contract(limits)),
+            audible_until: 0,
+            current: None,
+            pending: BTreeMap::new(),
+            previous: None,
+            epoch: None,
+            commands,
+        }
+    }
+
     fn enqueue(&self, id: u32, work: LiveWork) -> Result<()> {
         self.commands
             .try_send((id, work))
@@ -69,6 +93,13 @@ impl Input {
     fn finish(&mut self, id: u32) -> Result<()> {
         self.current = None;
         self.enqueue(id, LiveWork::FinishAsr)
+    }
+
+    fn end(&mut self) -> Result<()> {
+        match self.current {
+            Some((id, _)) => self.finish(id),
+            None => Ok(()),
+        }
     }
 }
 
@@ -149,45 +180,6 @@ impl Media {
     async fn command(&mut self, command: Control, events: &mut Events) -> Result<()> {
         self.lease.touch();
         match command {
-            Control::Start(generation, id) => {
-                if generation != self.generation()
-                    || self.lease.state.borrow()["capture"] != "live"
-                    || self.input.previous.is_some_and(|last| id <= last)
-                {
-                    return Ok(());
-                }
-                if self.input.current.is_some() || self.input.pending.len() >= MAX_INPUTS {
-                    return Err(INPUT_OVERFLOW);
-                }
-                if self.input.epoch == Some(self.output.epoch()) {
-                    self.abort_output("barge_in", events).await;
-                }
-                self.input.epoch = Some(self.output.epoch());
-                self.input.previous = Some(id);
-                self.input.current = Some((id, 0));
-                self.input.pending.insert(
-                    id,
-                    Pending {
-                        epoch: self.output.epoch(),
-                        revision: 0,
-                    },
-                );
-                self.input.enqueue(
-                    id,
-                    LiveWork::OpenAsr {
-                        language: self.lease.language.clone(),
-                    },
-                )?;
-                self.state("utterance", "open");
-            }
-            Control::End(generation, id) => {
-                if generation == self.generation()
-                    && self.input.current.is_some_and(|(current, _)| current == id)
-                {
-                    self.input.finish(id)?;
-                }
-                return Ok(());
-            }
             Control::Interrupt(epoch, reason) => {
                 if epoch == self.output.epoch() {
                     self.abort_output(reason, events).await;
@@ -205,6 +197,11 @@ impl Media {
             Control::MuteInput(muted) => {
                 if (self.lease.state.borrow()["capture"] == "muted") == muted {
                     return Ok(());
+                }
+                self.input.received = 0;
+                self.input.endpoint.reset();
+                if let Some(detector) = self.input.detector.as_mut() {
+                    detector.reset();
                 }
                 if muted {
                     self.state("capture", "muted");
@@ -274,32 +271,101 @@ impl Media {
         Ok(())
     }
 
-    fn audio(&mut self, bytes: Vec<u8>) -> Result<()> {
-        let Some((generation, id, offset, pcm)) = decode_pcm(&bytes) else {
+    /// The microphone arrives without pauses. The detector and the endpoint decide where speech is.
+    async fn audio(&mut self, bytes: Vec<u8>, events: &mut Events) -> Result<()> {
+        let Some((generation, stream, offset, pcm)) = decode_pcm(&bytes) else {
             return Err(BAD_MEDIA);
         };
-        let Some((current, samples)) = self.input.current.as_mut() else {
-            return Ok(());
-        };
-        if generation != integer(&self.lease.state.borrow()["capture_generation"]).unwrap_or(0)
-            || id != *current
-            || offset < *samples
+        if stream != 0 {
+            return Err(BAD_MEDIA);
+        }
+        if generation != self.generation()
+            || self.lease.state.borrow()["capture"] != "live"
+            || offset < self.input.received
         {
             return Ok(());
         }
-        if offset != *samples {
+        if offset != self.input.received {
             return Err(Fault("input_discontinuity", "Input audio has a gap"));
         }
-        *samples += pcm.len() as u32;
+        self.input.received = u32::try_from(pcm.len())
+            .ok()
+            .and_then(|len| offset.checked_add(len))
+            .ok_or(Fault(
+                "session_limit",
+                "Start a new voice session to continue",
+            ))?;
+        self.lease.touch();
+        let Some(detector) = self.input.detector.as_mut() else {
+            return Err(Fault(
+                "input_not_ready",
+                "Wait for local speech preparation",
+            ));
+        };
+        let probabilities = detector.push(&pcm).map_err(|_| ENGINE_FAILED)?;
+        let now = self.gateway.ports().clock.wall_ms();
+        if self.output.drained() != "drained" {
+            self.input.audible_until = now.saturating_add(PLAYBACK_TAIL_MS);
+        }
+        let playback = now < self.input.audible_until;
+        for event in self.input.endpoint.push(pcm, &probabilities, playback) {
+            match event {
+                Event::Start => self.open_utterance(events).await?,
+                Event::Frame(pcm) => self.feed(pcm)?,
+                Event::End => self.input.end()?,
+            }
+        }
+        Ok(())
+    }
+
+    async fn open_utterance(&mut self, events: &mut Events) -> Result<()> {
+        let id = self.input.previous.map_or(1, |last| last.wrapping_add(1));
+        self.input.previous = Some(id);
+        if self.input.current.is_some() || self.input.pending.len() >= MAX_INPUTS {
+            // Its frames find no open utterance and drop.
+            events.push(
+                json!({"type": "utterance.rejected", "utterance_id": id, "reason": "input_overflow"}),
+            );
+            return Ok(());
+        }
+        if self.input.epoch == Some(self.output.epoch()) {
+            self.abort_output("barge_in", events).await;
+        }
+        self.input.epoch = Some(self.output.epoch());
+        self.input.current = Some((id, 0));
+        self.input.pending.insert(
+            id,
+            Pending {
+                epoch: self.output.epoch(),
+                revision: 0,
+            },
+        );
+        self.input.enqueue(
+            id,
+            LiveWork::OpenAsr {
+                language: self.lease.language.clone(),
+            },
+        )?;
+        self.state("utterance", "open");
+        events.push(json!({"type": "utterance.started", "utterance_id": id}));
+        events.push(state_event(&self.lease));
+        Ok(())
+    }
+
+    fn feed(&mut self, pcm: Vec<i16>) -> Result<()> {
+        let Some((id, samples)) = self.input.current.as_mut() else {
+            return Ok(());
+        };
+        let offset = *samples;
+        *samples = u32::try_from(pcm.len()).map_or(u32::MAX, |len| offset.saturating_add(len));
         if *samples > MAX_SAMPLES {
             return Err(Fault(
                 "utterance_too_long",
                 "The utterance exceeds the duration limit",
             ));
         }
-        self.input.enqueue(id, LiveWork::FeedAsr { offset, pcm })?;
-        self.lease.touch();
-        Ok(())
+        let id = *id;
+        self.input.enqueue(id, LiveWork::FeedAsr { offset, pcm })
     }
 
     async fn input_update(
@@ -795,13 +861,7 @@ pub(super) async fn run(
         gateway,
         host_turns,
         store,
-        input: Input {
-            current: None,
-            pending: BTreeMap::new(),
-            previous: None,
-            epoch: None,
-            commands: inputs,
-        },
+        input: Input::new(inputs, &lease.limits),
         output: Output::default(),
         turns: BTreeMap::new(),
         views: BTreeMap::new(),
@@ -814,6 +874,7 @@ pub(super) async fn run(
             _ = closed.wait_for(Option::is_some) => break false,
             _ = tokio::time::sleep_until(lease.deadline.get()) => { lease.close("lease_expired"); break false; },
             result = &mut prepare => {
+                let result = result.and_then(|()| port.speech_detector()).map(|detector| media.input.detector = Some(detector));
                 if result.is_err() {
                     let _ = send(&mut write, &error_event("preparation_failed", "Local speech is not ready", true)).await;
                     lease.close("preparation_failed");
@@ -822,7 +883,6 @@ pub(super) async fn run(
             },
             incoming = frames.next(&mut read) => match incoming {
                 Ok(Message::Text(bytes)) => match control(&bytes) {
-                    Ok(Control::Start(..) | Control::End(..)) => Err(Fault("input_not_ready", "Wait for local speech preparation")),
                     Ok(command) => media.command(command, &mut events).await,
                     Err(error) => Err(error),
                 },
@@ -857,7 +917,7 @@ pub(super) async fn run(
                         Ok(message) => media.command(message, &mut events).await,
                         Err(error) => Err(error),
                     },
-                    Ok(Message::Audio(bytes)) => media.audio(bytes),
+                    Ok(Message::Audio(bytes)) => media.audio(bytes, &mut events).await,
                     Ok(Message::Ping(bytes)) => {
                         if socket::send(&mut write, 10, &bytes).await.is_err() { break }
                         Ok(())

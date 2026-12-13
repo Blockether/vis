@@ -50,7 +50,9 @@ impl Assets {
 
     pub(crate) fn required(&self, engine: &str) -> Result<Vec<&Value>, String> {
         let assets = match engine {
-            crate::asr::ENGINE => vec![self.entry(crate::asr::ASSET)],
+            crate::asr::ENGINE => {
+                vec![self.entry(crate::asr::ASSET), self.entry(crate::vad::ASSET)]
+            }
             crate::tts::ENGINE => vec![self.entry(crate::tts::ASSET)],
             _ => return Err("The model engine is not available".into()),
         };

@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { describe, expect, it } from 'vitest';
-import { VoiceEchoGuard, VoiceEndpoint } from './live-voice-dsp';
+import { VoiceEchoGuard } from './live-voice-dsp';
 import { LIVE_VOICE_LIMITS as L } from './live-voice-protocol';
 
 function voiceSample(index: number): number {
@@ -33,7 +33,8 @@ function frameSample(frames: Int16Array[], index: number): number {
 function echoHarness() {
   let clock = 0;
   const guard = new VoiceEchoGuard(0.015, () => clock);
-  const endpoint = new VoiceEndpoint();
+  // Count runs of loud input as long as the shortest speech: input that would reach the gateway as speech.
+  let loudMs = 0;
   let starts = 0;
   return {
     guard,
@@ -41,7 +42,9 @@ function echoHarness() {
     input: (samples: Int16Array) => {
       clock += L.frame_ms;
       const filtered = guard.filter(samples);
-      starts += endpoint.push(filtered).filter((event) => event.type === 'start').length;
+      const rms = Math.sqrt(filtered.reduce((sum, v) => sum + (v / 32768) ** 2, 0) / filtered.length);
+      loudMs = rms >= 0.015 ? loudMs + L.frame_ms : 0;
+      if (loudMs === L.min_speech_ms) starts++;
       return filtered;
     },
     advance: (ms: number) => { clock += ms; },

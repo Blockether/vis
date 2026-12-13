@@ -12,7 +12,7 @@ Companion under [**General**](configuration.md#machine-settings).
 |---|---|---|
 | `supertonic-local` | Fast speech in 31 languages | Presets `M1`–`M5` and `F1`–`F5` |
 | `qwen3-tts-local` | Expressive speech in ten languages. The 3.7 GB model runs at about playback speed on a CPU. | Built-ins such as `ryan` and `serena`, plus added voices |
-| `gigaam-local` | Transcription in 21 languages, for recordings and live voice | None |
+| `gigaam-local` | Transcription in 21 languages, for recordings and live voice. It also installs the FireRedVAD speech detector (1 MB) that live voice uses. | None |
 
 ## Memory use
 

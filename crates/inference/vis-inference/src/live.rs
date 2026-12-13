@@ -108,7 +108,7 @@ impl Worker {
     pub(crate) fn live_readiness(&self) -> LiveReadiness {
         let ready = |id| self.assets.installed(self.assets.entry(id));
         LiveReadiness {
-            asr: ready(asr::ASSET),
+            asr: ready(asr::ASSET) && ready(crate::vad::ASSET),
             tts: ready(crate::tts::ASSET),
         }
     }

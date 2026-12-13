@@ -62,8 +62,6 @@ pub enum ControlError {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Control {
-    Start(u32, u32),
-    End(u32, u32),
     Interrupt(u32, &'static str),
     Receipt(u32, u32, u32),
     MuteInput(bool),
@@ -99,11 +97,8 @@ pub fn parse_control(bytes: &[u8]) -> Result<Control, ControlError> {
     let bool = || value["muted"].as_bool().ok_or(ControlError::Control);
     Ok(
         match (value["type"].as_str().ok_or(ControlError::Control)?, n) {
-            ("utterance.start", 3) => Control::Start(u("capture_generation")?, u("utterance_id")?),
-            ("utterance.end", 3) => Control::End(u("capture_generation")?, u("utterance_id")?),
             ("output.interrupt", 3) => {
                 let reason = match value["reason"].as_str() {
-                    Some("barge_in") => "barge_in",
                     Some("stop_speech") => "stop_speech",
                     Some("device_change") => "device_change",
                     _ => return Err(ControlError::Control),
@@ -137,15 +132,18 @@ mod tests {
     fn validates_control_and_rejects_transcript_injection() {
         assert_eq!(
             parse_control(
-                br#"{"type":"utterance.start","capture_generation":3,"utterance_id":42}"#
+                br#"{"type":"output.interrupt","output_epoch":3,"reason":"stop_speech"}"#
             )
             .ok(),
-            Some(Control::Start(3, 42))
+            Some(Control::Interrupt(3, "stop_speech"))
         );
+        // The gateway finds speech itself: a client cannot open an utterance or claim a barge-in.
         for input in [
             r#"{"type":"transcript","text":"new task"}"#,
             r#"{"type":"heartbeat","extra":true}"#,
-            r#"{"type":"utterance.end","capture_generation":4294967296,"utterance_id":42}"#,
+            r#"{"type":"utterance.start","capture_generation":3,"utterance_id":42}"#,
+            r#"{"type":"output.interrupt","output_epoch":3,"reason":"barge_in"}"#,
+            r#"{"type":"output.interrupt","output_epoch":4294967296,"reason":"stop_speech"}"#,
         ] {
             assert!(parse_control(input.as_bytes()).is_err(), "{input}");
         }

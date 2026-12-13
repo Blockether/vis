@@ -1,5 +1,5 @@
 import type { LiveVoiceAudio, LiveVoiceControl, LiveVoiceStatus } from './live-voice-audio';
-import { VoiceEchoGuard, VoiceEndpoint } from './live-voice-dsp';
+import { VoiceEchoGuard } from './live-voice-dsp';
 import {
   LIVE_VOICE_LIMITS as L,
   decodeVoiceFrame,
@@ -15,8 +15,8 @@ import type {
   VoiceAdmissionReceipt,
 } from './live-voice-protocol';
 
-/** The microphone hears the assistant for this long after a played sample: latency and room echo. */
-const PLAYBACK_TAIL_MS = 500;
+/** Input quieter than this RMS is not echo worth checking. */
+const ECHO_FLOOR = 0.015;
 /** The gateway loads the local speech models after the socket opens and before it is ready. */
 const PREPARING_MESSAGE = 'Preparing the local speech model. The first start can take a few seconds.';
 
@@ -98,9 +98,7 @@ export class LiveVoiceSession {
   private started = false;
   private ready = false;
   private captureGeneration: number | null = null;
-  private endpoint = new VoiceEndpoint();
-  private echo = new VoiceEchoGuard(this.endpoint.threshold);
-  private playbackUntil = 0;
+  private echo = new VoiceEchoGuard(ECHO_FLOOR);
   private utteranceId = 0;
   private uncertainAdmissions = new Set<number>();
   private sampleOffset = 0;
@@ -307,12 +305,18 @@ export class LiveVoiceSession {
           this.update({ transcript: event.text, final: event.final });
         break;
       }
+      case 'utterance.started':
+        // An admission of this utterance stays uncertain until the gateway confirms or rejects it.
+        this.utteranceId = event.utterance_id;
+        this.uncertainAdmissions.add(event.utterance_id);
+        this.update({ transcript: '', final: false });
+        break;
       case 'utterance.rejected':
         this.uncertainAdmissions.delete(event.utterance_id);
         // Speech without words needs no notice. Only an overflow pauses input.
         if (event.reason === 'input_overflow')
           this.update({
-            message: 'Speech was not admitted. Input is paused. Unmute before trying again.',
+            message: 'Speech was not admitted while earlier speech is still being processed.',
           });
         break;
       case 'utterance.admitted':
@@ -358,7 +362,6 @@ export class LiveVoiceSession {
           if (event.code === 'input_overflow') {
             this.releaseCapture();
             this.captureGeneration = null;
-            this.endpoint.reset();
             this.update({ muted: true });
           }
           this.update({ message: event.message });
@@ -389,7 +392,6 @@ export class LiveVoiceSession {
     if (this.view.muted || state.capture !== 'live') {
       this.releaseCapture();
       this.captureGeneration = null;
-      this.endpoint.reset();
       if (this.view.muted && state.capture === 'live')
         this.send({ type: 'capture.mute', muted: true });
       if (!this.view.muted && state.capture === 'muted')
@@ -402,8 +404,8 @@ export class LiveVoiceSession {
     )
       return;
     if (this.audio.captureRestartsOutput) this.releaseCapture(true);
-    this.endpoint.reset();
     this.echo.resetCapture();
+    this.sampleOffset = 0;
     this.captureGeneration = state.capture_generation;
     const generation = state.capture_generation;
     void this.audio
@@ -420,39 +422,17 @@ export class LiveVoiceSession {
           void this.stop(error instanceof Error ? error.message : 'Microphone unavailable.', true);
       });
   }
+  /** The microphone streams without pauses. The gateway finds the speech in it. */
   private input(samples: Int16Array, generation: number): void {
-    const playback = performance.now() < this.playbackUntil;
-    for (const event of this.endpoint.push(this.echo.filter(samples), playback)) {
-      if (event.type === 'start') {
-        this.interrupt('barge_in');
-        if (this.stopped) return;
-        this.utteranceId++;
-        this.sampleOffset = 0;
-        this.update({ transcript: '', final: false });
-        this.send({
-          type: 'utterance.start',
-          capture_generation: generation,
-          utterance_id: this.utteranceId,
-        });
-      } else if (event.type === 'end') {
-        this.uncertainAdmissions.add(this.utteranceId);
-        this.send({
-          type: 'utterance.end',
-          capture_generation: generation,
-          utterance_id: this.utteranceId,
-        });
-      } else {
-        this.send(
-          encodeVoiceFrame({
-            generation,
-            streamId: this.utteranceId,
-            sampleOffset: this.sampleOffset,
-            samples: event.samples,
-          }),
-        );
-        this.sampleOffset += event.samples.length;
-      }
-    }
+    this.send(
+      encodeVoiceFrame({
+        generation,
+        streamId: 0,
+        sampleOffset: this.sampleOffset,
+        samples: this.echo.filter(samples),
+      }),
+    );
+    this.sampleOffset += samples.length;
   }
   private output(data: ArrayBuffer): void {
     const frame = decodeVoiceFrame(data);
@@ -468,13 +448,11 @@ export class LiveVoiceSession {
     if (frame.sampleOffset !== segment.received)
       throw new Error('Voice output is out of order.');
     segment.received += frame.samples.length;
-    this.playbackUntil = performance.now() + PLAYBACK_TAIL_MS;
     const start = frame.sampleOffset;
     const rendered = this.echo.submitted(frame.samples, this.audio.outputReferenceStartMs);
     this.audio.play(frame.samples, (count) => {
       if (this.stopped || this.segments.get(segment.id) !== segment) return;
       rendered(count);
-      this.playbackUntil = performance.now() + PLAYBACK_TAIL_MS;
       segment.played = Math.max(segment.played, start + count);
       try {
         this.receipt(segment);
@@ -496,7 +474,7 @@ export class LiveVoiceSession {
     if (segment.finished !== undefined && segment.played >= segment.finished)
       this.segments.delete(segment.id);
   }
-  interrupt(reason: 'barge_in' | 'stop_speech' = 'stop_speech'): void {
+  interrupt(): void {
     this.audio.stopOutput();
     this.echo.stopOutput();
     this.segments.clear();
@@ -507,7 +485,7 @@ export class LiveVoiceSession {
       this.send({
         type: 'output.interrupt',
         output_epoch: this.interruptEpoch,
-        reason,
+        reason: 'stop_speech',
       });
     } catch {
       void this.stop('Voice interruption could not be sent.', true);
@@ -526,20 +504,10 @@ export class LiveVoiceSession {
     this.update(muted ? { muted } : { muted, message: null });
     this.minimumCaptureGeneration = (this.view.state?.capture_generation ?? -1) + 1;
     this.releaseCapture();
-    const generation = this.captureGeneration;
     this.captureGeneration = null;
-    const open = this.endpoint.finish();
     if (!this.ready || this.stopped) return;
     try {
-      // The speech before a mute counts. The mute ends its utterance.
-      if (open && generation !== null) {
-        this.uncertainAdmissions.add(this.utteranceId);
-        this.send({
-          type: 'utterance.end',
-          capture_generation: generation,
-          utterance_id: this.utteranceId,
-        });
-      }
+      // The speech before a mute counts: the gateway ends its utterance.
       this.send({ type: 'capture.mute', muted });
     } catch {
       void this.stop('Voice mute failed.', true);
@@ -578,7 +546,6 @@ export class LiveVoiceSession {
     }
     this.stopped = true;
     this.audio.close();
-    this.endpoint.reset();
     this.echo.reset();
     this.segments.clear();
     this.ownedTurns.clear();

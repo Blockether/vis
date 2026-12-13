@@ -105,55 +105,8 @@
         "stream_id",
         "sample_offset"
       ],
-      "additionalProperties": false
-    },
-    "utterance.start": {
-      "type": "object",
-      "properties": {
-        "type": {
-          "const": "utterance.start"
-        },
-        "capture_generation": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 4294967295
-        },
-        "utterance_id": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 4294967295
-        }
-      },
-      "required": [
-        "type",
-        "capture_generation",
-        "utterance_id"
-      ],
-      "additionalProperties": false
-    },
-    "utterance.end": {
-      "type": "object",
-      "properties": {
-        "type": {
-          "const": "utterance.end"
-        },
-        "capture_generation": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 4294967295
-        },
-        "utterance_id": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 4294967295
-        }
-      },
-      "required": [
-        "type",
-        "capture_generation",
-        "utterance_id"
-      ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Input frames carry the microphone without pauses: `generation` is the capture generation, `stream_id` is 0 and `sample_offset` counts samples from the start of that generation. The gateway finds speech in them. Output frames carry speech: `generation` is the output epoch and `stream_id` the segment."
     },
     "output.interrupt": {
       "type": "object",
@@ -168,7 +121,6 @@
         },
         "reason": {
           "enum": [
-            "barge_in",
             "stop_speech",
             "device_change"
           ]
@@ -286,12 +238,6 @@
     },
     "client_control": {
       "oneOf": [
-        {
-          "$ref": "#/$defs/utterance.start"
-        },
-        {
-          "$ref": "#/$defs/utterance.end"
-        },
         {
           "$ref": "#/$defs/output.interrupt"
         },
@@ -453,6 +399,25 @@
         "revision",
         "text",
         "final"
+      ],
+      "additionalProperties": false
+    },
+    "event.utterance.started": {
+      "type": "object",
+      "description": "The gateway heard speech and opened an utterance. A started utterance interrupts the speech of an earlier answer.",
+      "properties": {
+        "type": {
+          "const": "utterance.started"
+        },
+        "utterance_id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      },
+      "required": [
+        "type",
+        "utterance_id"
       ],
       "additionalProperties": false
     },
@@ -659,6 +624,9 @@
         },
         {
           "$ref": "#/$defs/event.session.state"
+        },
+        {
+          "$ref": "#/$defs/event.utterance.started"
         },
         {
           "$ref": "#/$defs/event.transcript"

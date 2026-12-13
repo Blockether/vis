@@ -20,6 +20,8 @@ pub use resident::Limits as SpeechLimits;
 mod speech;
 mod transcript;
 mod tts;
+mod vad;
+pub use vad::SpeechDetector;
 mod voice;
 
 use jobs::Jobs;
@@ -57,6 +59,11 @@ impl NativeInference {
     pub async fn prepare_live(&self) -> Result<(), ApiError> {
         let worker = self.work.clone();
         blocking(move || worker.prepare_live()).await
+    }
+
+    /// One detector for each live session. `prepare_live` loads the shared weights.
+    pub fn speech_detector(&self) -> Result<SpeechDetector, ApiError> {
+        self.work.speech_detector().map_err(failure)
     }
 
     /// The completion receiver is ready only after the native synth has returned.
