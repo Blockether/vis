@@ -2266,8 +2266,8 @@ impl vis_tools::native::Environment for UserEnv {
         #[cfg(windows)]
         let vars = vars.map(|(key, value)| (key.to_ascii_uppercase(), value));
         let mut values: BTreeMap<_, _> = vars.filter(|(key, _)| !key.starts_with("VIS_")).collect();
-        crate::shell_profile::extend(&mut values);
         if let Some(home) = crate::shell_profile::home() {
+            crate::shell_profile::extend(&mut values, &home);
             values.insert("HOME".into(), home.to_string_lossy().into_owned());
         }
         let dirs = crate::shell_profile::paths();
@@ -2299,9 +2299,7 @@ fn jailed_path(home: &Path) -> String {
     let mut dirs: Vec<PathBuf> = Vec::new();
     for dir in [home.join(".cargo/bin")]
         .into_iter()
-        .chain(crate::shell_profile::paths())
-        .chain([home.join(".local/bin"), home.join("bin")])
-        .chain(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from))
+        .chain(crate::shell_profile::paths_for(Some(home)))
         .filter(|dir| dir.is_absolute() && dir.is_dir() && !system.contains(dir))
         .chain(system.clone())
     {
@@ -2360,7 +2358,7 @@ impl vis_tools::native::Environment for ShellEnv {
                 r"{programs}\PowerShell\7;{system}\System32;{system};{system}\System32\WindowsPowerShell\v1.0"
             );
             let mut dirs = Vec::new();
-            for dir in crate::shell_profile::paths()
+            for dir in crate::shell_profile::paths_for(Some(&self.home))
                 .into_iter()
                 .chain(env::split_paths(&path))
             {
@@ -2369,7 +2367,7 @@ impl vis_tools::native::Environment for ShellEnv {
                 }
             }
             let path = env::join_paths(dirs).map_or(path, |v| v.to_string_lossy().into_owned());
-            let mut values = crate::shell_profile::windows_values();
+            let mut values = crate::shell_profile::windows_values(&self.home);
             values.extend(
                 [
                     ("HOME", home.clone()),
@@ -2393,7 +2391,7 @@ impl vis_tools::native::Environment for ShellEnv {
             let mut env: BTreeMap<String, String> = env::vars()
                 .filter(|(key, _)| vis_guest::native::requestable_worker_env(key))
                 .collect();
-            crate::shell_profile::extend(&mut env);
+            crate::shell_profile::extend(&mut env, &self.home);
             env.insert("HOME".into(), self.home.to_string_lossy().into_owned());
             env.insert("PATH".into(), jailed_path(&self.home));
             env.extend(self.proxy.iter().cloned());

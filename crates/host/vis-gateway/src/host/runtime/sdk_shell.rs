@@ -710,6 +710,31 @@ mod tests {
     use vis_core::ports::Random;
     use vis_core::services::ShellStart;
 
+    #[test]
+    fn sdk_shell_uses_the_session_home_for_missing_xdg_dirs() {
+        use vis_tools::native::Environment;
+        let home = std::env::temp_dir().join("vis-sdk-home");
+        let caller = vis_tools::Caller {
+            session: "session".into(),
+            namespace: vis_tools::Namespace("sdk".into()),
+            call: None,
+        };
+        let env = super::super::ShellEnv::new(home.clone())
+            .base(&caller, &home)
+            .unwrap();
+        for (key, subdir) in [
+            ("XDG_CONFIG_HOME", ".config"),
+            ("XDG_CACHE_HOME", ".cache"),
+            ("XDG_STATE_HOME", ".local/state"),
+            ("XDG_DATA_HOME", ".local/share"),
+        ] {
+            let expected = std::env::var_os(key)
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .unwrap_or_else(|| home.join(subdir));
+            assert_eq!(env.get(key).map(PathBuf::from), Some(expected));
+        }
+    }
     /// A start request as an SDK client sends it.
     fn start(body: Value) -> ShellStart {
         serde_json::from_value(body).unwrap()

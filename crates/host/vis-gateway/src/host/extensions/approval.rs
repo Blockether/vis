@@ -375,7 +375,7 @@ pub(super) fn executable_pin(path: &Path) -> io::Result<(PathBuf, String, u64)> 
 }
 
 pub(super) fn review_programs(names: BTreeMap<&str, &str>) -> io::Result<Vec<Value>> {
-    let path = env::var_os("PATH").unwrap_or_default();
+    let path = env::join_paths(crate::shell_profile::paths()).map_err(io::Error::other)?;
     names.into_iter().map(|(name, reason)| {
         let (path, digest) = resolve_program(name, &path)?;
         Ok(json!({"name":name, "reason":reason, "path":path.to_str().ok_or_else(invalid)?, "sha256":digest}))

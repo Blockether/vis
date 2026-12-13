@@ -271,7 +271,7 @@ fn check(name: &str, permission: &Permission) -> io::Result<()> {
     Ok(())
 }
 
-/// Find and pin each declared program on the gateway `PATH`.
+/// Find and pin each declared program on the shell `PATH`.
 pub(in super::super) fn review_executables(declaration: &Value) -> io::Result<Vec<Value>> {
     let programs = permissions(declaration)?;
     if !cfg!(unix) && !programs.is_empty() {
@@ -279,7 +279,7 @@ pub(in super::super) fn review_executables(declaration: &Value) -> io::Result<Ve
             "Extension host programs are not supported on this platform.",
         ));
     }
-    let path_env = env::var_os("PATH").unwrap_or_default();
+    let path_env = env::join_paths(crate::shell_profile::paths()).map_err(io::Error::other)?;
     programs
         .into_iter()
         .map(|(name, permission)| {

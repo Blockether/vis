@@ -209,8 +209,8 @@ fn names_in(names: &[&str], dirs: &[PathBuf]) -> Vec<Candidate> {
 }
 
 fn search(kind: Kind) -> Vec<Candidate> {
-    let path = env::var_os("PATH").unwrap_or_default();
-    let mut dirs: Vec<_> = env::split_paths(&path)
+    let mut dirs: Vec<_> = crate::shell_profile::paths()
+        .into_iter()
         .filter(|dir| dir.is_absolute())
         .collect();
     if kind == Kind::Bb {

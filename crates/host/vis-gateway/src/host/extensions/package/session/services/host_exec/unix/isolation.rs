@@ -9,13 +9,6 @@ use vis_codec::etag::Sha256Hex;
 
 const BASE: [&str; 6] = ["LANG", "LC_ALL", "LC_CTYPE", "TZ", "USER", "LOGNAME"];
 const SYSTEM_PATH: [&str; 4] = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
-const XDG: [(&str, &str); 4] = [
-    ("XDG_CONFIG_HOME", ".config"),
-    ("XDG_CACHE_HOME", ".cache"),
-    ("XDG_DATA_HOME", ".local/share"),
-    ("XDG_STATE_HOME", ".local/state"),
-];
-
 fn private_dir(parent: &Path, name: &str) -> io::Result<PathBuf> {
     let path = parent.join(name);
     match DirBuilder::new().mode(0o700).create(&path) {
@@ -137,7 +130,7 @@ pub(super) fn command(
         .env("HOME", &dirs.home)
         .env("PATH", path)
         .env("TMPDIR", &dirs.tmp)
-        .envs(XDG.map(|(key, subdir)| (key, dirs.home.join(subdir))))
+        .envs(crate::shell_profile::config_dirs(&dirs.home))
         .envs(inherited)
         .envs(&input.env)
         .envs(network);

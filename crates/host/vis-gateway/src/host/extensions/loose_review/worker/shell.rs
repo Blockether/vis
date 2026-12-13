@@ -59,6 +59,7 @@ impl ShellJail {
             .current_dir(&self.run)
             .env_clear()
             .env("HOME", &self.run)
+            .envs(crate::shell_profile::config_dirs(&self.run))
             .env("VIS_HOME", &self.run)
             .env("TMPDIR", &self.run);
         Launch::environment(
@@ -85,6 +86,8 @@ impl ShellJail {
             .current_dir(&self.run)
             .env_clear()
             .env("USERPROFILE", &self.run)
+            .env("HOME", &self.run)
+            .envs(crate::shell_profile::config_dirs(&self.run))
             .env("VIS_HOME", &self.run)
             .env("TEMP", &self.run)
             .env("TMP", &self.run);
@@ -368,15 +371,16 @@ impl Shells {
                 .and_then(|part| part.to_str())
                 .ok_or("Give an executable name.")?;
             let path = access.program(name)?;
-            let mut command = format!("exec {}", quote(path));
-            for arg in args {
-                let arg = arg
-                    .as_str()
-                    .filter(|text| !text.contains('\0'))
-                    .ok_or("Give literal command arguments.")?;
-                command.push(' ');
-                command.push_str(&quote(arg));
-            }
+            let args = args
+                .iter()
+                .map(|arg| {
+                    arg.as_str()
+                        .filter(|text| !text.contains('\0'))
+                        .map(str::to_owned)
+                        .ok_or("Give literal command arguments.")
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let command = invocation(path, &args, cfg!(windows));
             check_opts(options, &["dir", "env"])?;
             let wait = options["timeout_secs"]
                 .as_f64()
@@ -557,7 +561,9 @@ impl Shells {
                 !text.is_empty() && text.len() <= 4096 && !text.contains(['\n', '\r', '\0'])
             })
             .ok_or("Give a short, single shell command for the loose extension.")?;
-        checked_shell(command, |name| access.program(name).map(str::to_owned))
+        checked_shell(command, cfg!(windows), |name| {
+            access.program(name).map(str::to_owned)
+        })
     }
 }
 
@@ -641,6 +647,32 @@ pub(super) fn quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\"'\"'"))
 }
 
+/// Only the shell syntax changes. The path always comes from the review.
+fn invocation(path: &str, args: &[String], powershell: bool) -> String {
+    if powershell {
+        let command = vis_tools::powershell::with_args("&", &[path.to_owned()]);
+        vis_tools::powershell::with_args(&command, args)
+    } else {
+        let mut command = format!("exec {}", quote(path));
+        for arg in args {
+            command.push(' ');
+            command.push_str(&quote(arg));
+        }
+        command
+    }
+}
+
+/// The input grammar allows single quotes but no escapes or expansions.
+fn shell_word(text: &str, powershell: bool) -> String {
+    if powershell {
+        vis_tools::powershell::with_args("", &[text.replace('\'', "")])
+            .trim_start()
+            .to_owned()
+    } else {
+        text.to_owned()
+    }
+}
+
 fn word(text: &str) -> bool {
     let mut quoted = false;
     for byte in text.bytes() {
@@ -655,6 +687,7 @@ fn word(text: &str) -> bool {
 
 fn checked_shell(
     text: &str,
+    powershell: bool,
     program: impl FnOnce(&str) -> Result<String, String>,
 ) -> Result<String, String> {
     let invalid = || {
@@ -692,10 +725,11 @@ fn checked_shell(
         {
             return Err(invalid());
         }
-        result.push_str(key);
-        result.push('=');
-        result.push_str(value);
-        result.push(' ');
+        if powershell {
+            result.push_str(&format!("$env:{key}='{value}'; "));
+        } else {
+            result.push_str(&format!("{key}={value} "));
+        }
         tokens.next();
     }
     let name = tokens
@@ -709,23 +743,22 @@ fn checked_shell(
                 .next()
                 .filter(|path| word(path))
                 .ok_or_else(invalid)?;
-            tail.extend([next, path]);
+            tail.extend([next.to_owned(), shell_word(path, powershell)]);
             if let Some(merge) = tokens.next() {
                 if merge != "2>&1" || tokens.next().is_some() {
                     return Err(invalid());
                 }
-                tail.push(merge);
+                tail.push(merge.to_owned());
             }
             break;
         }
         if !word(next) || next.contains('~') && !next.starts_with('\'') {
             return Err(invalid());
         }
-        tail.push(next);
+        tail.push(shell_word(next, powershell));
     }
     let path = program(name)?;
-    result.push_str("exec ");
-    result.push_str(&quote(&path));
+    result.push_str(&invocation(&path, &[], powershell));
     if !tail.is_empty() {
         result.push(' ');
         result.push_str(&tail.join(" "));
@@ -737,6 +770,31 @@ fn checked_shell(
 mod write_tests {
     use super::*;
     use vis_core::ports::Random;
+
+    #[test]
+    fn powershell_runs_the_reviewed_path_with_literal_arguments() {
+        let command = checked_shell("LANG=C tool 'a b' '$HOME' > 'out file' 2>&1", true, |_| {
+            Ok(r"C:\User's bin\tool.exe".into())
+        })
+        .unwrap();
+        assert_eq!(
+            command,
+            r"$env:LANG='C'; & 'C:\User''s bin\tool.exe' 'a b' '$HOME' > 'out file' 2>&1"
+        );
+    }
+
+    #[test]
+    fn argument_vectors_use_the_native_shell() {
+        let args = ["a b".to_owned(), "$HOME".to_owned(), "it's".to_owned()];
+        assert_eq!(
+            invocation("tool", &args, true),
+            "& 'tool' 'a b' '$HOME' 'it''s'"
+        );
+        assert_eq!(
+            invocation("tool", &args, false),
+            r#"exec 'tool' 'a b' '$HOME' 'it'"'"'s'"#
+        );
+    }
 
     #[test]
     fn an_extension_shell_can_ask_for_write_access_under_its_own_roots() {

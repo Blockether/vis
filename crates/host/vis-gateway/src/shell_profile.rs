@@ -35,6 +35,9 @@ fn tool_key(key: &str) -> bool {
                 || matches!(
                     key,
                     "LANG"
+                        | "XDG_CONFIG_DIRS"
+                        | "XDG_DATA_DIRS"
+                        | "XDG_RUNTIME_DIR"
                         | "GOPATH"
                         | "GOROOT"
                         | "GOBIN"
@@ -49,7 +52,60 @@ fn tool_key(key: &str) -> bool {
                 )))
 }
 
-pub(crate) fn extend(values: &mut Values) {
+/// Both the SDK shell and reviewed extension commands use the same layout.
+/// A private home must not inherit the user's configuration paths.
+pub(crate) fn config_dirs(home: &std::path::Path) -> impl Iterator<Item = (&'static str, PathBuf)> {
+    [
+        ("XDG_CONFIG_HOME", ".config"),
+        ("XDG_CACHE_HOME", ".cache"),
+        ("XDG_DATA_HOME", ".local/share"),
+        ("XDG_STATE_HOME", ".local/state"),
+        #[cfg(windows)]
+        ("APPDATA", "AppData/Roaming"),
+        #[cfg(windows)]
+        ("LOCALAPPDATA", "AppData/Local"),
+    ]
+    .into_iter()
+    .map(move |(key, subdir)| (key, home.join(subdir)))
+}
+
+fn config_defaults(values: &mut Values, home: &std::path::Path) {
+    for (key, path) in config_dirs(home) {
+        if !values
+            .get(key)
+            .is_some_and(|s| std::path::Path::new(s).is_absolute())
+        {
+            values.insert(key.into(), path.to_string_lossy().into_owned());
+        }
+    }
+    #[cfg(unix)]
+    for (key, default) in [
+        ("XDG_CONFIG_DIRS", "/etc/xdg"),
+        ("XDG_DATA_DIRS", "/usr/local/share:/usr/share"),
+    ] {
+        let dirs: Vec<_> = values
+            .get(key)
+            .into_iter()
+            .flat_map(env::split_paths)
+            .filter(|p| p.is_absolute())
+            .collect();
+        let value = if dirs.is_empty() {
+            default.into()
+        } else {
+            env::join_paths(dirs)
+                .map_or_else(|_| default.into(), |p| p.to_string_lossy().into_owned())
+        };
+        values.insert(key.into(), value);
+    }
+    if values
+        .get("XDG_RUNTIME_DIR")
+        .is_some_and(|s| !std::path::Path::new(s).is_absolute())
+    {
+        values.remove("XDG_RUNTIME_DIR");
+    }
+}
+
+pub(crate) fn extend(values: &mut Values, home: &std::path::Path) {
     if let Some(profile) = PROFILE.get() {
         for (key, value) in profile {
             if key != "PATH" {
@@ -57,9 +113,14 @@ pub(crate) fn extend(values: &mut Values) {
             }
         }
     }
+    config_defaults(values, home);
 }
 
 pub(crate) fn paths() -> Vec<PathBuf> {
+    paths_for(home().as_deref())
+}
+
+pub(crate) fn paths_for(home: Option<&std::path::Path>) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(path) = PROFILE.get().and_then(|v| v.get("PATH")) {
         dirs.extend(env::split_paths(path));
@@ -67,6 +128,24 @@ pub(crate) fn paths() -> Vec<PathBuf> {
     if let Some(path) = env::var_os("PATH") {
         dirs.extend(env::split_paths(&path));
     }
+    if let Some(home) = home {
+        dirs.extend(
+            [
+                home.join(".cargo/bin"),
+                home.join(".local/bin"),
+                home.join("bin"),
+            ]
+            .into_iter()
+            .filter(|p| p.is_dir()),
+        );
+    }
+    #[cfg(unix)]
+    dirs.extend(
+        ["/opt/homebrew/bin", "/usr/local/bin"]
+            .map(PathBuf::from)
+            .into_iter()
+            .filter(|p| p.is_dir()),
+    );
     let mut seen = std::collections::BTreeSet::new();
     dirs.retain(|dir| seen.insert(dir.clone()));
     dirs
@@ -111,12 +190,12 @@ fn parse_windows(out: &[u8]) -> Option<Values> {
 }
 
 #[cfg(windows)]
-pub(crate) fn windows_values() -> Values {
+pub(crate) fn windows_values(home: &std::path::Path) -> Values {
     let mut values: Values = env::vars()
         .map(|(k, v)| (k.to_ascii_uppercase(), v))
         .filter(|(k, _)| k != "PATH" && tool_key(k))
         .collect();
-    extend(&mut values);
+    extend(&mut values, home);
     values
 }
 
@@ -160,5 +239,27 @@ mod tests {
         let values = values.unwrap();
         assert_eq!(values["JAVA_HOME"], "/jdk");
         assert!(values["PATH"].starts_with(&format!("{}/tools:", home.display())));
+    }
+
+    #[test]
+    fn config_defaults_preserve_absolute_overrides_and_skip_relative_dirs() {
+        let home = env::temp_dir();
+        let custom = home.join("custom config").to_string_lossy().into_owned();
+        let mut values = Values::from([
+            ("XDG_CACHE_HOME".into(), "relative".into()),
+            ("XDG_CONFIG_HOME".into(), custom.clone()),
+            ("XDG_RUNTIME_DIR".into(), "".into()),
+        ]);
+        config_defaults(&mut values, &home);
+        assert_eq!(values["XDG_CONFIG_HOME"], custom);
+        assert_eq!(
+            PathBuf::from(&values["XDG_CACHE_HOME"]),
+            home.join(".cache")
+        );
+        assert!(!values.contains_key("XDG_RUNTIME_DIR"));
+        for name in ["XDG_CONFIG_DIRS", "XDG_DATA_DIRS", "XDG_RUNTIME_DIR"] {
+            assert!(tool_key(name));
+        }
+        assert!(!tool_key("XDG_SECRET"));
     }
 }
