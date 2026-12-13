@@ -43,6 +43,8 @@ pub struct SpeechWork {
     pub voice: Option<String>,
     pub text: String,
     pub seed: Option<u32>,
+    /// BCP 47 tag of the text, lowercase; `None` lets the engine choose.
+    pub language: Option<String>,
 }
 
 #[derive(Clone, Debug)]

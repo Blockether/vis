@@ -115,7 +115,7 @@ fn start_body(body: Value) -> Result<Value, ApiError> {
 }
 
 /// `auto` or a lowercase language tag with an optional region: `contract/schema/voice.json` start.language.
-fn speech_tag(tag: &str) -> bool {
+pub(crate) fn speech_tag(tag: &str) -> bool {
     let lower = |part: &str, len: std::ops::RangeInclusive<usize>| {
         len.contains(&part.len()) && part.bytes().all(|b| b.is_ascii_lowercase())
     };

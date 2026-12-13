@@ -360,6 +360,21 @@ pub(super) fn submit<'a>(
                             })? as u32,
                     )
                 };
+                let language = match body.get("language").and_then(Value::as_str) {
+                    None | Some("auto") => None,
+                    Some(tag) if super::voice::speech_tag(tag) => Some(tag.to_owned()),
+                    Some(_) => {
+                        return Err(invalid(
+                            "\"language\" must be a lowercase BCP 47 tag such as pl or pt-br, or auto",
+                        ));
+                    }
+                };
+                if body
+                    .get("language")
+                    .is_some_and(|v| !v.is_null() && !v.is_string())
+                {
+                    return Err(invalid("\"language\" must be a string"));
+                }
                 let len = text.encode_utf16().count();
                 if len > TEXT_LIMIT {
                     return Err(ApiError::new(
@@ -377,6 +392,7 @@ pub(super) fn submit<'a>(
                     voice: keyword(&string(&body["voice"])).map(str::to_owned),
                     text: text.into(),
                     seed,
+                    language,
                 };
                 let failure = |e: ApiError| ApiError::new(500, "synthesis-failed", e.message());
                 if len <= INLINE_LIMIT {

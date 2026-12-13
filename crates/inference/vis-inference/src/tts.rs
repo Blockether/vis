@@ -103,6 +103,15 @@ fn sentences(text: &str) -> Vec<&str> {
         .collect()
 }
 
+/// The primary subtag of a BCP 47 tag, or `na`: Supertonic reads unknown languages neutrally.
+/// A wrong language costs more than none: English read as `pl` dropped the date in a test.
+fn model_language(tag: Option<&str>) -> String {
+    tag.and_then(|tag| tag.split('-').next())
+        .filter(|primary| !primary.is_empty())
+        .unwrap_or("na")
+        .to_owned()
+}
+
 impl crate::speech::Worker {
     /// The loaded model; opens it on first use and keeps it.
     pub(crate) fn tts_model(&self) -> Result<Model, String> {
@@ -132,10 +141,14 @@ impl crate::speech::Worker {
             .stream(text, language, voice, target, cancelled, sink)
     }
 
-    /// Speaks one batch request. The request has no language yet, so batch speech uses English.
+    /// Speaks one batch request in its language; without one the model reads language-neutral.
     pub(crate) fn tts_synthesize(&self, work: &SpeechWork) -> Result<(u32, Audio), String> {
         let model = self.tts_model()?;
-        let pcm = model.speak(&work.text, "en", work.voice.as_deref())?;
+        let pcm = model.speak(
+            &work.text,
+            &model_language(work.language.as_deref()),
+            work.voice.as_deref(),
+        )?;
         Ok((RATE, crate::speech::wav(RATE, &pcm)?))
     }
 
@@ -156,6 +169,13 @@ impl crate::speech::Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batch_speech_uses_the_primary_language_or_none() {
+        assert_eq!(model_language(Some("pl")), "pl");
+        assert_eq!(model_language(Some("pt-br")), "pt");
+        assert_eq!(model_language(None), "na");
+    }
 
     #[test]
     fn sentences_split_at_ends_and_lines() {

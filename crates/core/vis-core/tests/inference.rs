@@ -785,6 +785,10 @@ impl Inference for Models {
         Box::pin(async move {
             assert_eq!(work.engine, "fake");
             assert_eq!(work.seed, Some(21));
+            assert!(matches!(
+                work.language.as_deref(),
+                None | Some("pl" | "pt-br")
+            ));
             self.record("synthesize");
             Ok(Audio {
                 bytes: b"scripted".to_vec(),
@@ -952,6 +956,18 @@ fn installed_batch_uses_readiness_prepare_job_and_voice_ports() {
         check(&g, post(&text, 21), 202, "voice_job");
     }
     refusal(&g, post(&"😀".repeat(10_001), 21), 413, "text-too-long");
+    let spoken = |language: Value| {
+        body(
+            request("POST", "/v1/speech"),
+            &json!({"text":"cześć", "seed":21, "language":language}),
+        )
+    };
+    for language in [json!("pl"), json!("pt-br"), json!("auto"), Value::Null] {
+        assert_eq!(ready(g.handle(spoken(language))).status, 200);
+    }
+    for language in [json!("EN"), json!("pl_PL"), json!("polish"), json!(5)] {
+        refusal(&g, spoken(language), 400, "invalid-request");
+    }
 
     let unknown = refusal(
         &g,

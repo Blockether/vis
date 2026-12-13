@@ -10465,6 +10465,11 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 2147483647
+        },
+        "language": {
+          "type": "string",
+          "pattern": "^[a-z]{2,3}(-[a-z]{2,4})?$|^auto$",
+          "description": "Language of the text as a lowercase BCP 47 tag, or auto. Omit it or send auto to let the engine choose."
         }
       },
       "required": [

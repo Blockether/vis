@@ -410,6 +410,7 @@ mod tests {
                     voice: None,
                     text: "This is a local voice.".into(),
                     seed: None,
+                    language: Some("en".into()),
                 },
                 |_| {},
             )
