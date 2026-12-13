@@ -46,6 +46,7 @@ import {
   CopyIcon,
   DotsIcon,
   FolderPlusIcon,
+  NewGroupIcon,
   NewSessionIcon,
   PaletteIcon,
   PencilIcon,
@@ -194,7 +195,7 @@ function FirstGroupVerbs({ isShown, onNew, onReveal }: {
   if (!isShown) return null;
   return (
     <>
-      <DropdownMenuItem title="New group" icon={<ProjectsIcon className="size-3.5" />} onSelect={onNew} />
+      <DropdownMenuItem title="New group" icon={<NewGroupIcon className="size-3.5" />} onSelect={onNew} />
       <DropdownMenuItem title="Show archived groups" icon={<ArchiveIcon className="size-3.5" />} onSelect={onReveal} />
     </>
   );
@@ -2844,7 +2845,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                 <>
                   <DropdownMenuItem
                     title="New group"
-                    icon={<ProjectsIcon className="size-3.5" />}
+                    icon={<NewGroupIcon className="size-3.5" />}
                     onSelect={() => {
                       setTyped('');
                       goTo({ kind: 'new' });

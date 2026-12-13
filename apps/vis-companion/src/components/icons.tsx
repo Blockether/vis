@@ -94,6 +94,7 @@ import {
   Eraser,
   Folder,
   FolderPlus,
+  LayoutList,
   GitFork,
   Globe,
   Image,
@@ -438,6 +439,11 @@ export function AddressIcon({ className }: { className?: string }) {
  */
 export function ProjectsIcon({ className }: { className?: string }) {
   return <Mark icon={Folder} className={className} />;
+}
+
+/** Make a group: rows under one heading, because a group is a band in the list, not a folder. */
+export function NewGroupIcon({ className }: { className?: string }) {
+  return <Mark icon={LayoutList} className={className} />;
 }
 
 /** Make a folder: the project's own mark, taking the add stroke inside it. */

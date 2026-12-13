@@ -622,6 +622,10 @@ describe('ProjectGroup groups', () => {
       'Settings',
       'Delete project',
     ]);
+    // A group is not a folder: the two verbs must not share the project's folder mark.
+    const icon = (title: string) => within(sheet(name)).getByText(title).closest('button')!.querySelector('svg');
+    expect(icon('Change folder')).toHaveClass('lucide-folder');
+    expect(icon('New group')).toHaveClass('lucide-layout-list');
     await user.click(within(sheet(name)).getByText('Change folder'));
     expect(actions.move).toHaveBeenCalledWith(conn, expect.objectContaining({ root: ROOT }), expect.anything());
 
