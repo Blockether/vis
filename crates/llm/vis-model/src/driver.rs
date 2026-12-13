@@ -476,12 +476,21 @@ impl ModelDriver {
     pub fn configure(&self, config: Configured) {
         self.0.config.replace(config.without_duplicate_ids());
     }
+    fn auth_rejected(&self, provider: &str) -> bool {
+        self.0
+            .probes
+            .borrow()
+            .cached(provider)
+            .is_some_and(|status| status["auth_state"] == "rejected")
+    }
+
     /// Return the current verdict without claiming a half-open provider.
     pub fn route_available(&self, provider: &str) -> bool {
-        matches!(
-            self.0.health.borrow().admission(provider, self.now(), true),
-            Admission::Ready | Admission::Trial
-        )
+        !self.auth_rejected(provider)
+            && matches!(
+                self.0.health.borrow().admission(provider, self.now(), true),
+                Admission::Ready | Admission::Trial
+            )
     }
 
     pub fn fleet(&self) -> Vec<router::Provider> {
@@ -1002,12 +1011,15 @@ impl ModelDriver {
             ) else {
                 continue;
             };
-            let standby = order
-                .get(index + 1..)
-                .unwrap_or_default()
-                .iter()
-                .find(|p| p.provider != pick.provider && !tried.contains(&p.provider));
-            let standby = standby.filter(|p| self.route_available(&p.provider));
+            let standby = order.get(index + 1..).unwrap_or_default().iter().find(|p| {
+                p.provider != pick.provider
+                    && !tried.contains(&p.provider)
+                    && self.route_available(&p.provider)
+            });
+            if standby.is_some() && self.auth_rejected(&pick.provider) {
+                tried.insert(pick.provider.clone());
+                continue;
+            }
             let start = self.now();
             match self
                 .run_pick(call, slot, def, model, standby.is_some(), || {

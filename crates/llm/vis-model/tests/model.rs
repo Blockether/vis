@@ -437,6 +437,37 @@ async fn restores_the_thread_suffix_in_a_new_native_host() {
 }
 
 #[tokio::test]
+async fn session_preview_skips_rejected_credentials_until_reconnected() {
+    let script = Script::start();
+    let notices = Rc::new(Notices::default());
+    let hub = script.hub("openai-compatible-chat", Some("limited"), notices.clone());
+    let status = |id: &str, state: &str| {
+        hub.driver
+            .record_probe(id.into(), Value::Null, json!({"auth_state":state}));
+    };
+    status("unavailable", "rejected");
+    status("scripted", "degraded");
+    assert_eq!(
+        hub.routing.preview_fallback(None).unwrap().provider,
+        "scripted"
+    );
+    let result = run(
+        &Turn::default(),
+        &hub,
+        "Script text turn.",
+        &Cancel::default(),
+    )
+    .await;
+    assert!(matches!(result, RunResult::Terminal(out) if out.status == Status::Completed));
+    assert!(notices.0.borrow().is_empty());
+    status("scripted", "rejected");
+    assert!(hub.routing.preview_fallback(None).is_none());
+    status("scripted", "verified");
+    status("unavailable", "verified");
+    assert!(hub.routing.preview_fallback(None).is_none());
+}
+
+#[tokio::test]
 async fn transient_failures_retry_before_using_the_second_provider() {
     let script = Script::start();
     for (mode, category) in [
