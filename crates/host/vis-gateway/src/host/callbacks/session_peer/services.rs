@@ -210,15 +210,7 @@ impl Services {
 
     async fn shell_wait(&self, request: &Request<'_>, mut args: Object) -> Answer {
         let timeout = args.insert("timeout".into(), json!(0)).unwrap_or_default();
-        let timeout = if timeout.is_null() {
-            Duration::ZERO
-        } else {
-            let seconds = timeout
-                .as_f64()
-                .filter(|n| (0.0..=WAIT_MAX.as_secs_f64()).contains(n))
-                .ok_or_else(invalid)?;
-            Duration::from_secs_f64(seconds)
-        };
+        let timeout = wait_seconds(&timeout)?;
         let deadline = Instant::now().checked_add(timeout).ok_or_else(invalid)?;
         loop {
             // A zero-time observation validates the handle under the shell
@@ -399,8 +391,75 @@ fn invalid() -> ApiError {
     )
 }
 
+/// A refusal that names the field, the expected form and the change that fixes it.
+fn refuse(field: &str, problem: impl std::fmt::Display, fix: &str) -> ApiError {
+    ApiError::new(
+        400,
+        "invalid-arguments",
+        format!("Invalid session service arguments: /{field} - {problem}. {fix}"),
+    )
+}
+
+/// A half-filled or textual handle. The shape only sees a type, so name the fix here.
+fn handle_fault(body: &Value) -> Option<ApiError> {
+    let handle = body.get("handle")?;
+    match handle {
+        Value::Object(fields) => {
+            let missing: Vec<&str> = ["id", "token"]
+                .into_iter()
+                .filter(|key| fields.get(*key).and_then(Value::as_str).is_none())
+                .collect();
+            (!missing.is_empty()).then(|| {
+                refuse(
+                    "handle",
+                    format!("the handle has no {}", missing.join(" and no ")),
+                    "Pass the handle from council.run unchanged: {\"id\", \"token\"}.",
+                )
+            })
+        }
+        Value::String(_) | Value::Number(_) => Some(refuse(
+            "handle",
+            "a handle is the object that council.run returned, not a task or session ID",
+            "To stop a child by ID use council.cancel(task).",
+        )),
+        Value::Null | Value::Bool(_) | Value::Array(_) => None,
+    }
+}
+
+/// `mode` decides how many handles a wait takes; a count alone reads as a broken schema.
+fn mode_fault(args: &Value) -> Option<ApiError> {
+    let handles = args.get("handles").and_then(Value::as_array)?;
+    let mode = args.get("mode").and_then(Value::as_str)?;
+    let count = handles.len();
+    (mode == "one" && count != 1).then(|| {
+        refuse(
+            "mode",
+            format!("mode=\"one\" waits for one handle, {count} given"),
+            "Use mode=\"first\" to wait on several handles.",
+        )
+    })
+}
+
 fn failed() -> ApiError {
     ApiError::new(500, "tool-failed", "The session service did not complete.")
+}
+
+/// The `timeout` seconds of a shell wait, refused with the bound that it breaks.
+fn wait_seconds(timeout: &Value) -> Result<Duration, ApiError> {
+    if timeout.is_null() {
+        return Ok(Duration::ZERO);
+    }
+    let seconds = timeout
+        .as_f64()
+        .filter(|n| (0.0..=WAIT_MAX.as_secs_f64()).contains(n))
+        .ok_or_else(|| {
+            refuse(
+                "timeout",
+                "expected a number of seconds from 0 to 1800",
+                "Leave timeout out to observe the shells once.",
+            )
+        })?;
+    Ok(Duration::from_secs_f64(seconds))
 }
 
 async fn wait_tasks(
@@ -411,6 +470,9 @@ async fn wait_tasks(
     args: Object,
 ) -> Answer {
     let args = Value::Object(args);
+    if let Some(fault) = mode_fault(&args) {
+        return Err(fault);
+    }
     require_shape("task_wait_request", &args)?;
     let owned = args
         .get("handles")
@@ -466,7 +528,7 @@ async fn task_outcomes(
         let id = saved
             .as_ref()
             .and_then(|row| row.get("id").and_then(task))
-            .ok_or_else(task_not_found)?;
+            .ok_or_else(|| task_not_owned(index))?;
         let result = agents::guest_task(gw, sid, activation, id, agents::GuestTask::Await).await?;
         if result.get("state").and_then(Value::as_str) == Some("running") {
             pending.push(index);
@@ -486,6 +548,9 @@ async fn task_operation(
     args: Object,
 ) -> Answer {
     let body = Value::Object(args);
+    if let Some(fault) = handle_fault(&body) {
+        return Err(fault);
+    }
     require_shape("task_operation_request", &body)?;
     let saved = handles
         .resolve(body.get("handle").ok_or_else(invalid)?)
@@ -502,6 +567,16 @@ async fn task_operation(
 
 fn task_not_found() -> ApiError {
     ApiError::new(404, "task-not-found", "This session does not own the Task.")
+}
+
+fn task_not_owned(index: usize) -> ApiError {
+    ApiError::new(
+        404,
+        "task-not-found",
+        format!(
+            "Invalid session service arguments: /handles/{index} - this session does not own that handle. Pass the handles that council.run returned in this session; a task ID or another session's token is not a handle."
+        ),
+    )
 }
 
 fn shape(def: &str, value: &Value) -> Result<bool, ApiError> {
@@ -537,17 +612,99 @@ mod tests {
         error.envelope().to_string()
     }
 
+    fn message(error: ApiError) -> String {
+        let envelope = error.envelope();
+        envelope["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .into()
+    }
+
+    fn handle(id: &str) -> Value {
+        json!({"id": id, "token": "t"})
+    }
+
+    #[test]
+    fn a_one_handle_wait_names_the_mode_that_takes_several() {
+        let several =
+            json!({"handles": [handle("a18"), handle("a19"), handle("a20")], "mode": "one"});
+        let text = message(mode_fault(&several).unwrap());
+        assert!(text.contains("/mode"), "{text}");
+        assert!(
+            text.contains("3 given") && text.contains("mode=\"first\""),
+            "{text}"
+        );
+        let one = json!({"handles": [handle("a18")], "mode": "one"});
+        assert!(
+            mode_fault(&one).is_none(),
+            "one handle in mode one is a wait"
+        );
+        let first = json!({"handles": [handle("a18"), handle("a19")], "mode": "first"});
+        assert!(
+            mode_fault(&first).is_none(),
+            "several handles in mode first"
+        );
+        assert!(
+            mode_fault(&json!({"handles": [handle("a18")], "mode": 1})).is_none(),
+            "the shape refuses a mode that is not text"
+        );
+    }
+
+    #[test]
+    fn a_task_operation_names_a_handle_that_is_an_id_or_has_no_token() {
+        let id = message(handle_fault(&json!({"handle": "a18", "operation": "snapshot"})).unwrap());
+        assert!(
+            id.contains("/handle") && id.contains("council.cancel(task)"),
+            "{id}"
+        );
+        let partial = message(
+            handle_fault(&json!({"handle": json!({"id": "council:t1"}), "operation": "cancel"}))
+                .unwrap(),
+        );
+        assert!(partial.contains("no token"), "{partial}");
+        assert!(
+            handle_fault(&json!({"handle": handle("council:t1"), "operation": "snapshot"}))
+                .is_none(),
+            "a full handle passes"
+        );
+        assert!(
+            handle_fault(&json!({"operation": "snapshot"})).is_none(),
+            "an absent handle is the shape's fault"
+        );
+    }
+
+    #[test]
+    fn a_handle_this_session_does_not_own_names_its_index() {
+        let text = message(task_not_owned(2));
+        assert!(text.contains("/handles/2"), "{text}");
+        assert!(text.contains("council.run"), "{text}");
+    }
+
+    #[test]
+    fn a_shell_wait_timeout_names_its_bound() {
+        let text = message(wait_seconds(&json!(3600)).unwrap_err());
+        assert!(
+            text.contains("/timeout") && text.contains("0 to 1800"),
+            "{text}"
+        );
+        assert_eq!(wait_seconds(&Value::Null).unwrap(), Duration::ZERO);
+        assert_eq!(wait_seconds(&json!(1)).unwrap(), Duration::from_secs(1));
+    }
+
     #[test]
     fn a_refused_task_wait_names_the_field_and_its_bound() {
-        let handle = json!({"id": "a18", "token": "t"});
-        let ok = json!({"handles": [handle], "mode": "one", "timeout_ms": 1_800_000});
+        let one = json!({"id": "a18", "token": "t"});
+        let ok = json!({"handles": [one], "mode": "one", "timeout_ms": 1_800_000});
         assert!(require_shape("task_wait_request", &ok).is_ok());
-        let long = refusal(json!({"handles": [handle], "mode": "one", "timeout_ms": 3_600_000}));
+        let long = refusal(json!({"handles": [one], "mode": "one", "timeout_ms": 3_600_000}));
         assert!(
             long.contains("/timeout_ms") && long.contains("1800000"),
             "{long}"
         );
         let bare = refusal(json!({"handles": ["a18"], "mode": "one"}));
         assert!(bare.contains("/handles/0"), "{bare}");
+        // The contract holds the count of a one-handle wait, under the gate of its mode.
+        let several = refusal(json!({"handles": [handle("a18"), handle("a19")], "mode": "one"}));
+        assert!(several.contains("/handles"), "{several}");
     }
 }

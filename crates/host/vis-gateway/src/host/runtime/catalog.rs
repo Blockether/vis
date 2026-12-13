@@ -88,27 +88,45 @@ impl Catalog {
             )
         })?;
         let open = tool.params.iter().any(|param| param.kind == "var_keyword");
-        let missing = tool
+        let mut faults: Vec<String> = tool
             .params
             .iter()
-            .any(|p| p.required && !args.contains_key(&p.name));
-        let invalid =
-            args.iter().any(
-                |(name, value)| match tool.params.iter().find(|p| p.name == *name) {
-                    Some(p) if p.kind == "var_positional" => !value.is_array(),
-                    Some(_) => false,
-                    None => !open,
-                },
-            );
-        if missing || invalid {
-            return Err(ApiError::new(
-                400,
-                "invalid-arguments",
-                "Invalid named tool arguments.",
-            ));
+            .filter(|param| param.required && !args.contains_key(&param.name))
+            .map(|param| format!("missing required \"{}\"", shown(&param.name)))
+            .collect();
+        for (key, value) in args {
+            match tool.params.iter().find(|param| param.name == *key) {
+                Some(param) if param.kind == "var_positional" && !value.is_array() => {
+                    faults.push(format!("\"{}\" takes a list", shown(key)));
+                }
+                None if !open => faults.push(format!("unknown \"{}\"", shown(key))),
+                Some(_) | None => {}
+            }
         }
-        Ok(())
+        if faults.is_empty() {
+            return Ok(());
+        }
+        let takes: Vec<String> = tool.params.iter().map(|param| shown(&param.name)).collect();
+        let takes = if takes.is_empty() {
+            "It takes no arguments.".to_owned()
+        } else {
+            format!("It takes {}.", takes.join(", "))
+        };
+        Err(ApiError::new(
+            400,
+            "invalid-arguments",
+            format!(
+                "Invalid named tool arguments for {}: {}. {takes}",
+                shown(&tool.id),
+                faults.join(", ")
+            ),
+        ))
     }
+}
+
+/// A name as a fault names it: clipped, never a value that a caller wrote.
+fn shown(text: &str) -> String {
+    text.chars().take(64).collect()
 }
 
 impl Tool {

@@ -80,3 +80,26 @@ fn take_text(data: &mut Object, key: &str, fallback: &str) -> String {
         _ => fallback.into(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_named_argument_fault_reaches_the_runtime_with_its_fix() {
+        let error = ApiError::new(
+            400,
+            "invalid-arguments",
+            "Invalid session service arguments: /mode - mode=\"one\" waits for one handle, 3 given. Use mode=\"first\" to wait on several handles.",
+        );
+        let fault = peer_error(&error);
+        assert_eq!(fault.code, "invalid-arguments");
+        assert_eq!(fault.message, error.envelope()["error"]["message"]);
+        assert!(
+            fault.message.contains("mode=\"first\""),
+            "{}",
+            fault.message
+        );
+        assert_eq!(fault.data, None);
+    }
+}

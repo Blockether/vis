@@ -48,6 +48,40 @@ fn configure_uses_the_same_declarations_as_legacy() {
 }
 
 #[test]
+fn a_refused_admit_names_the_argument_and_the_ones_it_takes() {
+    let catalog = Catalog::new(crate::host::runtime::bindings::session_services(true)).unwrap();
+    let message = |args: Value| {
+        let error = catalog
+            .admit("session.task_operation", args.as_object().unwrap())
+            .unwrap_err();
+        let envelope = error.envelope();
+        envelope["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let missing = message(json!({"handle":{"id":"a18","token":"t"}}));
+    assert!(
+        missing.contains("missing required \"operation\""),
+        "{missing}"
+    );
+    assert!(missing.contains("It takes handle, operation."), "{missing}");
+    let unknown =
+        message(json!({"handle":{"id":"a18","token":"t"},"operation":"snapshot","op":"cancel"}));
+    assert!(unknown.contains("unknown \"op\""), "{unknown}");
+    assert!(
+        catalog
+            .admit(
+                "session.task_operation",
+                json!({"handle":{"id":"a18","token":"t"},"operation":"snapshot"})
+                    .as_object()
+                    .unwrap()
+            )
+            .is_ok()
+    );
+}
+
+#[test]
 fn catalog_refuses_ambiguous_paths_atomically() {
     let tool = |name| binding(name, &[], &[], "");
     for (a, b) in [("a.tool-name", "a/tool_name"), ("a", "a.name"), ("a", "a")] {

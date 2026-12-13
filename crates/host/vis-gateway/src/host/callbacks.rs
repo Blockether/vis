@@ -6,7 +6,7 @@ pub(in crate::host) mod secrets;
 pub(in crate::host) mod session_peer;
 mod tasks;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::{
     cell::RefCell,
     rc::{Rc, Weak},
@@ -364,17 +364,139 @@ fn arguments(name: &str, args: HostArguments) -> Result<Value, ApiError> {
         .chain(SECRET_CALLS)
         .find(|(call, _, _)| *call == name)
         .map_or(&[][..], |(_, keys, _)| *keys);
-    let invalid = || ApiError::new(400, "invalid-request", "Invalid Council arguments.");
     if args.args.len() > positions.len() {
-        return Err(invalid());
+        let takes = if positions.is_empty() {
+            "no positional arguments".to_owned()
+        } else {
+            format!(
+                "at most {} positional arguments ({})",
+                positions.len(),
+                positions.join(", ")
+            )
+        };
+        return Err(refused(format!(
+            "{name} takes {takes}, got {}",
+            args.args.len()
+        )));
     }
     let mut fields = args.kwargs.unwrap_or_default();
     for (key, value) in positions.iter().zip(args.args) {
         if fields.insert((*key).into(), value).is_some() {
-            return Err(invalid());
+            return Err(refused(format!(
+                "{name} received \"{key}\" twice, by position and by name. Pass it once"
+            )));
         }
     }
+    ids(name, &fields)?;
     Ok(Value::Object(fields))
+}
+
+fn refused(problem: impl std::fmt::Display) -> ApiError {
+    ApiError::new(
+        400,
+        "invalid-request",
+        format!("Invalid arguments: {problem}."),
+    )
+}
+
+/// Council calls that read an ID, with the form they take and the fix for another form.
+const COUNCIL_IDS: &[(&str, &[&str], &str, &str)] = &[
+    (
+        "council.cancel",
+        &["task"],
+        "text",
+        "council.cancel takes a task ID or a session ID string. For a handle, pass the handle's id or use task.operation(handle, \"cancel\")",
+    ),
+    (
+        "council.record",
+        &["session_id"],
+        "text",
+        "council.record takes the session ID string of a child; council.members lists them",
+    ),
+    (
+        "council.answer",
+        &["session_id"],
+        "text",
+        "council.answer takes the session ID string of a child; council.members lists them",
+    ),
+    (
+        "council.extend",
+        &["session_id"],
+        "text",
+        "council.extend takes the session ID string of a child; council.members lists them",
+    ),
+    (
+        "council.grant",
+        &["session_id"],
+        "text",
+        "council.grant takes the session ID string of a child; council.members lists them",
+    ),
+    (
+        "council.deny",
+        &["session_id"],
+        "text",
+        "council.deny takes the session ID string of a child; council.members lists them",
+    ),
+    (
+        "council.publish",
+        &["thread_id", "reply_to"],
+        "entry",
+        "council.publish takes entry IDs as integers, from council.read or council.threads. To reach a session, pass ping=[session_id]",
+    ),
+    (
+        "council.get",
+        &["entry_id"],
+        "entry",
+        "council.get takes the integer entry_id that council.read and council.publish return",
+    ),
+    (
+        "council.read",
+        &["thread_id"],
+        "entry",
+        "council.read takes the integer thread_id that council.threads returns",
+    ),
+];
+
+/// The ID arguments of `name`: a handle dict, a list or a string where an ID belongs.
+fn ids(name: &str, fields: &Map<String, Value>) -> Result<(), ApiError> {
+    let Some((_, keys, form, fix)) = COUNCIL_IDS.iter().find(|(call, _, _, _)| *call == name)
+    else {
+        return Ok(());
+    };
+    for key in *keys {
+        let Some(value) = fields.get(*key).filter(|value| !value.is_null()) else {
+            continue;
+        };
+        let held = match *form {
+            "text" => value.is_string(),
+            _ => value.as_i64().is_some(),
+        };
+        if !held {
+            let expected = if *form == "text" {
+                "an ID string"
+            } else {
+                "an integer entry ID"
+            };
+            return Err(refused(format!(
+                "\"{key}\" of {name} takes {expected}, got {}. {fix}",
+                json_type(value)
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// A value as a fault names it: its type, never the value that a caller wrote.
+fn json_type(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "a boolean",
+        Value::Number(n) if n.is_i64() || n.is_u64() => "an integer",
+        Value::Number(_) => "a number",
+        Value::String(_) => "a string",
+        Value::Array(_) => "a list",
+        Value::Object(_) => "an object",
+    }
 }
 
 struct Dispatch {
@@ -611,6 +733,119 @@ fn owned(gw: &Gateway, bindings: &Bindings, row: Value) -> Result<Value, ApiErro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn message(error: ApiError) -> String {
+        let envelope = error.envelope();
+        envelope["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .into()
+    }
+
+    fn call(name: &str, args: Value) -> Result<Value, ApiError> {
+        arguments(
+            name,
+            HostArguments {
+                args: vec![],
+                kwargs: args.as_object().cloned(),
+                session: None,
+                tool_args: None,
+                call_display: None,
+            },
+        )
+    }
+
+    #[test]
+    fn a_handle_passed_as_a_council_id_names_the_id_it_takes() {
+        let text = message(
+            call(
+                "council.cancel",
+                json!({"task": {"id": "council:t1", "token": "t"}}),
+            )
+            .unwrap_err(),
+        );
+        assert!(
+            text.contains("\"task\"") && text.contains("an ID string"),
+            "{text}"
+        );
+        assert!(
+            text.contains("a handle") && text.contains("task.operation"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_session_id_passed_as_a_thread_names_the_integer_entry_id() {
+        let text = message(
+            call(
+                "council.publish",
+                json!({"content": "reply", "thread_id": "child-session"}),
+            )
+            .unwrap_err(),
+        );
+        assert!(
+            text.contains("\"thread_id\"") && text.contains("got a string"),
+            "{text}"
+        );
+        assert!(text.contains("ping=[session_id]"), "{text}");
+        let text = message(call("council.get", json!({"entry_id": "t12/i3"})).unwrap_err());
+        assert!(
+            text.contains("\"entry_id\"") && text.contains("an integer entry ID"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn an_id_of_the_right_form_passes_the_gateway() {
+        assert!(
+            call("council.cancel", json!({"task": "a18"})).is_ok(),
+            "a task ID is text"
+        );
+        assert!(call("council.publish", json!({"content": "x", "thread_id": 12})).is_ok());
+        assert!(call("council.publish", json!({"content": "x", "reply_to": null})).is_ok());
+        assert!(call("council.get", json!({"entry_id": 7})).is_ok());
+        assert!(call("council.read", json!({"after": "cursor:owner:3"})).is_ok());
+    }
+
+    #[test]
+    fn too_many_positional_arguments_name_the_keys() {
+        let text = message(
+            arguments(
+                "council.get",
+                HostArguments {
+                    args: vec![json!(1), json!(2)],
+                    kwargs: None,
+                    session: None,
+                    tool_args: None,
+                    call_display: None,
+                },
+            )
+            .unwrap_err(),
+        );
+        assert!(
+            text.contains("council.get takes at most 1 positional"),
+            "{text}"
+        );
+        assert!(text.contains("entry_id"), "{text}");
+    }
+
+    #[test]
+    fn a_positional_and_named_argument_name_the_doubled_key() {
+        let text = message(
+            arguments(
+                "council.record",
+                HostArguments {
+                    args: vec![json!("child")],
+                    kwargs: Some(Map::from_iter([("session_id".into(), json!("child"))])),
+                    session: None,
+                    tool_args: None,
+                    call_display: None,
+                },
+            )
+            .unwrap_err(),
+        );
+        assert!(text.contains("\"session_id\" twice"), "{text}");
+    }
 
     #[test]
     fn child_tasks_become_owned_handles() {
