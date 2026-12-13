@@ -499,6 +499,28 @@ fn wait_for_probe(
     }
 }
 
+// macOS framework launchers start the app binary from the same install.
+pub(in crate::host) fn programs(runtime: &Package) -> Vec<PathBuf> {
+    let mut programs: Vec<_> = runtime
+        .interpreter_executable()
+        .map(Path::to_owned)
+        .into_iter()
+        .collect();
+    if cfg!(target_os = "macos")
+        && let Some(info) = runtime.python()
+    {
+        let prefix = &info.base_prefix;
+        let app = prefix.join("Resources/Python.app/Contents/MacOS/Python");
+        if info.executable.parent() == Some(prefix.join("bin").as_path())
+            && app.is_file()
+            && app.canonicalize().is_ok_and(|path| path == app)
+        {
+            programs.push(app);
+        }
+    }
+    programs
+}
+
 /// Prepared extension environments depend on the Python ABI, not its patch release.
 pub(in crate::host) fn approval_version(package: &Package) -> String {
     let version = &package.descriptor().version;
@@ -544,7 +566,8 @@ mod tests {
     #[test]
     fn probes_by_name_then_by_directory_and_skips_an_old_python() {
         let dirs = [PathBuf::from("path"), PathBuf::from("fallback")];
-        let candidates = names_in(&["python3.14", "python3.12", "python3"], &dirs);
+        let names = ["python3.14", "python3.12", "python3"];
+        let candidates = names_in(&names, &dirs);
         let mut visited = Vec::new();
         let chosen = select(Kind::Python, [3, 12, 0], candidates, |candidate| {
             visited.push(candidate.path.clone());
@@ -558,10 +581,10 @@ mod tests {
         assert_eq!(
             visited,
             [
-                dirs[0].join("python3.14"),
-                dirs[1].join("python3.14"),
-                dirs[0].join("python3.12"),
-                dirs[1].join("python3.12")
+                dirs[0].join(names[0]),
+                dirs[1].join(names[0]),
+                dirs[0].join(names[1]),
+                dirs[1].join(names[1])
             ]
         );
         assert_eq!(chosen.version(), [3, 12, 1]);

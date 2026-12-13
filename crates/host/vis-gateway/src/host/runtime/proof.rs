@@ -198,6 +198,12 @@ def token():
 #[tokio::test]
 #[ignore = "Needs the pinned runtime package and OS jail resources"]
 async fn discovered_project_extensions_refuse_client_collisions_before_session_create() {
+    tokio::task::LocalSet::new()
+        .run_until(check_client_collisions())
+        .await;
+}
+
+async fn check_client_collisions() {
     use crate::server::{NativeClock, NativeSessionHost, NativeSpawner};
     use vis_core::{Body, Config, Gateway, Ports, Request, ports::Readiness, services::Services};
 
@@ -245,6 +251,17 @@ ext.expose(greet, name="greet")
         extension_scopes: Default::default(),
         retained: Default::default(),
     });
+    struct Offline;
+    impl vis_core::services::Routing for Offline {
+        fn default_model(&self) -> vis_core::services::ApiFuture<'_, vis_core::store::ModelPin> {
+            Box::pin(async {
+                Ok(vis_core::store::ModelPin {
+                    provider: "offline".into(),
+                    model: "local-test".into(),
+                })
+            })
+        }
+    }
     let gateway = Gateway::with_services(
         Config {
             token: "extension-conflict-test".into(),
@@ -258,6 +275,7 @@ ext.expose(greet, name="greet")
         Readiness::Ready,
         Services {
             store: Rc::new(store.clone()),
+            routing: Rc::new(Offline),
             sessions: Rc::new(NativeSessionHost {
                 runtime: Some(host),
                 ..Default::default()

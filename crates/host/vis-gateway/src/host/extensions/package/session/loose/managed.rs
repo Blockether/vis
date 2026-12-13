@@ -121,7 +121,7 @@ impl WorkerLaunch {
             (Some(proxy), egress)
         };
         let mut programs = access.programs();
-        programs.extend(self.runtime.interpreter_executable().map(Path::to_owned));
+        programs.extend(interpreter::programs(&self.runtime));
         let profile = restricted_profile(&policy, &self.boot, &self.run, egress, &programs)?;
         let shells = Shells::start(
             ShellHost {

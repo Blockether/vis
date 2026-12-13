@@ -167,14 +167,8 @@ async fn declaration(
     let run = snapshot.scratch.0.join("run");
     let mut boot = runtime.boot_paths();
     boot.push(snapshot.root.clone());
-    let executable = runtime.interpreter_executable().map(Path::to_owned);
-    let profile = restricted_profile(
-        &snapshot.policy,
-        &boot,
-        &run,
-        Egress::Off,
-        executable.as_slice(),
-    )?;
+    let programs = interpreter::programs(runtime);
+    let profile = restricted_profile(&snapshot.policy, &boot, &run, Egress::Off, &programs)?;
     let jail = launcher(
         load_jail(resources, &run)?,
         user.into(),
