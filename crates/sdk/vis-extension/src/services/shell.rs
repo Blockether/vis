@@ -416,7 +416,7 @@ struct GatewayReply {
 
 impl GatewayReply {
     fn json(self) -> Result<Value> {
-        let bytes = base64(&self.content).ok_or(Error::InvalidResult)?;
+        let bytes = crate::base64::decode(&self.content).ok_or(Error::InvalidResult)?;
         let body: Value = if bytes.is_empty() {
             Value::Null
         } else {
@@ -449,48 +449,9 @@ fn segment(value: &str) -> Result<&str> {
     }
 }
 
-const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-/// Decodes standard base64 with optional padding.
-fn base64(text: &str) -> Option<Vec<u8>> {
-    let mut sextets = Vec::new();
-    for byte in text.bytes().filter(|b| !b.is_ascii_whitespace()) {
-        if byte == b'=' {
-            break;
-        }
-        let value = ALPHABET.iter().position(|&c| c == byte)?;
-        sextets.push(u32::try_from(value).ok()?);
-    }
-    let mut out = Vec::new();
-    for quad in sextets.chunks(4) {
-        let keep = match quad.len() {
-            4 => 3,
-            3 => 2,
-            2 => 1,
-            _ => return None,
-        };
-        let word = quad
-            .iter()
-            .chain(std::iter::repeat(&0))
-            .take(4)
-            .fold(0u32, |acc, &sextet| acc.wrapping_shl(6) | sextet);
-        let [_, first, second, third] = word.to_be_bytes();
-        out.extend([first, second, third].into_iter().take(keep));
-    }
-    Some(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn decodes_padded_and_bare_base64() {
-        assert_eq!(base64("eyJpZCI6MX0=").unwrap(), br#"{"id":1}"#);
-        assert_eq!(base64("aGk").unwrap(), b"hi");
-        assert_eq!(base64("").unwrap(), b"");
-        assert!(base64("a$b").is_none());
-    }
 
     #[test]
     fn refuses_route_injection() {

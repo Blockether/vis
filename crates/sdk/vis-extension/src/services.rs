@@ -4,11 +4,13 @@ mod files;
 mod input;
 mod messaging;
 mod shell;
+mod speech;
 
 pub use files::*;
 pub use input::*;
 pub use messaging::*;
 pub use shell::*;
+pub use speech::*;
 
 use std::path::PathBuf;
 

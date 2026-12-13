@@ -28,6 +28,11 @@ manifest. Keep the checked-in manifest with the package; never execute a worker
 at install time to read its metadata. The greet manifest uses a placeholder
 implementation entry; it is not an installable native package.
 
+Host services on the call context: files, input, messaging, shell, and speech.
+`cx.speech()` speaks and transcribes with the local engines and keeps cloned
+voices; give an engine and a voice in the options, and pass `language` for the
+spoken language.
+
 `vis-lang` is what every language worker shares. `run` starts a project
 toolchain in the session jail and reads its whole output from files in the
 worker scratch, so a long test log is never clipped. `project_root` and

@@ -92,9 +92,16 @@ fn upload(fields: &Map<String, Value>) -> Result<(Vec<u8>, &'static str)> {
         .ok_or_else(|| Failure::new("Give valid Base64 audio."))
 }
 
-/// The speech request: the voice and seed when set, and the text.
+/// The speech request: the voice, seed and language when set, and the text.
 fn speech_body(opts: &Map<String, Value>) -> Value {
-    let mut body = fields(opts, &[("voice", "voice"), ("seed", "seed")]);
+    let mut body = fields(
+        opts,
+        &[
+            ("voice", "voice"),
+            ("seed", "seed"),
+            ("language", "language"),
+        ],
+    );
     if let Some(body) = body.as_object_mut() {
         body.retain(|_, value| !value.is_null());
         body.insert(
@@ -491,6 +498,25 @@ mod tests {
                 ..Services::default()
             },
         )
+    }
+
+    #[test]
+    fn speech_body_keeps_the_spoken_language() {
+        let mut opts = Map::new();
+        opts.insert("text".into(), json!("Cześć"));
+        opts.insert("voice".into(), json!("M1"));
+        opts.insert("language".into(), json!("pl"));
+        assert_eq!(
+            speech_body(&opts),
+            json!({"voice":"M1","language":"pl","text":"Cześć"})
+        );
+        opts.insert("language".into(), Value::Null);
+        assert_eq!(speech_body(&opts), json!({"voice":"M1","text":"Cześć"}));
+        assert_schema(
+            "extension-host",
+            "speech_service",
+            &json!({"payload":["speak",opts],"result":{"base64":"UklGRg=="}}),
+        );
     }
 
     #[tokio::test]

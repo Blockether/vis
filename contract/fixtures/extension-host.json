@@ -58,6 +58,30 @@
         "payload": [{"path": "~/.m2", "mode": "read", "reason": "Read installed dependencies."}],
         "result": null
       }
+    },
+    {
+      "definition": "speech_service",
+      "value": {"payload": ["voices", {"engine": "supertonic-local"}], "result": [{"id": "M1", "label": "M1 (male)"}]}
+    },
+    {
+      "definition": "speech_service",
+      "value": {"payload": ["speak", {"engine": "supertonic-local", "voice": "M1", "seed": 7, "language": "pl", "text": "Cześć"}], "result": {"base64": "UklGRg=="}}
+    },
+    {
+      "definition": "speech_service",
+      "value": {"payload": ["transcribe", {"engine": "gigaam-local", "base64": "UklGRg=="}], "result": {"text": "Cześć"}}
+    },
+    {
+      "definition": "speech_service",
+      "value": {"payload": ["add-voice", {"engine": "zonos3-local", "name": "Ada", "language": "pl", "transcript": "Cześć", "base64": "UklGRg=="}], "result": {"id": "ada", "label": "Ada", "language": "pl", "is_imported": true}}
+    },
+    {
+      "definition": "speech_service",
+      "value": {"payload": ["update-voice", {"engine": "zonos3-local", "voice_id": "ada", "name": "Ada L"}], "result": {"id": "ada", "label": "Ada L", "language": "pl", "is_imported": true}}
+    },
+    {
+      "definition": "speech_service",
+      "value": {"payload": ["remove-voice", {"engine": "zonos3-local", "voice_id": "ada"}], "result": true}
     }
   ],
   "invalid_frames": [

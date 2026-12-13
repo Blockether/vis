@@ -1,5 +1,6 @@
 //! Build a dedicated Vis extension worker. The host owns admission and policy.
 
+mod base64;
 mod error;
 pub mod frame;
 mod macros;
