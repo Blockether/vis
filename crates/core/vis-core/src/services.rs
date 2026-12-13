@@ -39,6 +39,11 @@ pub trait Routing {
         true
     }
 
+    /// Suggest a fallback only while the preferred provider cannot take a turn.
+    fn preview_fallback(&self, _configured: Option<&ModelPin>) -> Option<ModelPin> {
+        None
+    }
+
     fn validate_pin_scoped<'a>(
         &'a self,
         pin: ModelPin,

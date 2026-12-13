@@ -53,18 +53,31 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
         };
         Ok(Response::json(
             200,
-            &json!({"model":model,"default":host.session_default(&found).await?}),
+            &json!({"model":model,"default":preview_default(g, &found).await?}),
         ))
     })
+}
+
+async fn preview_default(
+    g: &Gateway,
+    facts: &crate::store::SessionFacts,
+) -> Result<Option<ModelPin>, ApiError> {
+    let configured = g.services().providers.session_default(facts).await?;
+    if let Some(next) = g.services().routing.preview_fallback(configured.as_ref())
+        && super::settings::effective_setting(g, Some(&facts.session.id), "provider_fallback")
+            .await?
+            != Some(Value::Bool(false))
+    {
+        return Ok(Some(next));
+    }
+    Ok(configured)
 }
 
 pub(super) async fn model_snapshot(
     g: &Gateway,
     facts: &crate::store::SessionFacts,
 ) -> Result<Value, ApiError> {
-    Ok(
-        json!({"model":facts.session.model_pref,"default":g.services().providers.session_default(facts).await?}),
-    )
+    Ok(json!({"model":facts.session.model_pref,"default":preview_default(g, facts).await?}))
 }
 
 fn pin_text(value: &Value) -> Result<Option<&str>, ApiError> {

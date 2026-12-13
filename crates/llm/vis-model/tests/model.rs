@@ -447,6 +447,7 @@ async fn transient_failures_retry_before_using_the_second_provider() {
         let trace = Turn::default();
         let notices = Rc::new(Notices::default());
         let hub = script.hub("openai-compatible-chat", Some(mode), notices.clone());
+        let configured = hub.routing.default_model().await.unwrap();
         let result = run(&trace, &hub, "Script text turn.", &Cancel::default()).await;
         let RunResult::Terminal(out) = result else {
             panic!("{mode} {result:?}")
@@ -497,6 +498,14 @@ async fn transient_failures_retry_before_using_the_second_provider() {
             mode != "limited"
         );
         assert!(hub.routing.route_available("scripted"));
+        assert_eq!(configured.provider, "unavailable");
+        for preferred in [None, Some(&configured)] {
+            let preview = hub.routing.preview_fallback(preferred);
+            assert_eq!(
+                preview.as_ref().map(|p| p.provider.as_str()),
+                (mode == "limited").then_some("scripted")
+            );
+        }
     }
 }
 
