@@ -114,7 +114,7 @@ impl Cache {
         if let Some(verified) = cached.as_mut()
             && verified.matches(package, |old| unchanged(root, old))
         {
-            mark(store, &package.marker(store, ".sha256")?, &verified.digest)?;
+            mark(store, &package.marker(store)?, &verified.digest)?;
             return Ok(verified.digest.clone());
         }
         *cached = None;
@@ -155,7 +155,7 @@ impl Cache {
             && verified.digest == digest
             && verified.matches(package, unchanged)
         {
-            return mark(store, &package.marker(store, ".sha256")?, digest);
+            return mark(store, &package.marker(store)?, digest);
         }
         *cached = None;
         let before = stamp().filter(|v| v.manifest == package.manifest_sha256);
@@ -375,8 +375,8 @@ mod tests {
         fs::create_dir_all(root.join("bin")).unwrap();
         let data = root.join("bin/example");
         fs::write(&data, b"original").unwrap();
-        let descriptor = &load_fixture("runtime-package")["valid"]["An extension role with terminal grants"]
-            ["value"];
+        let descriptor =
+            &load_fixture("runtime-package")["valid"]["Native extension role"]["value"];
         fs::write(root.join(NAME), serde_json::to_vec(descriptor).unwrap()).unwrap();
         // The stamp ignores entries that changed in the last second.
         std::thread::sleep(Duration::from_millis(1100));
@@ -430,8 +430,8 @@ mod tests {
         fs::create_dir_all(root.join("bin")).unwrap();
         let data = root.join("bin/example");
         fs::write(&data, b"original").unwrap();
-        let descriptor = &load_fixture("runtime-package")["valid"]["An extension role with terminal grants"]
-            ["value"];
+        let descriptor =
+            &load_fixture("runtime-package")["valid"]["Native extension role"]["value"];
         fs::write(root.join(NAME), serde_json::to_vec(descriptor).unwrap()).unwrap();
         let package = Package::read_at(&root, Target::LinuxArm64)
             .unwrap()
@@ -509,7 +509,7 @@ mod tests {
             .unwrap();
         assert_eq!(HASHES.load(Ordering::Relaxed), hashes);
 
-        let marker = package.marker(&store, ".sha256").unwrap();
+        let marker = package.marker(&store).unwrap();
         fs::write(marker, "wrong digest").unwrap();
         assert!(admit().is_err());
         assert_eq!(HASHES.load(Ordering::Relaxed), hashes);
@@ -523,8 +523,8 @@ mod tests {
         fs::create_dir_all(root.join("bin")).unwrap();
         let data = root.join("bin/example");
         fs::write(&data, b"original").unwrap();
-        let descriptor = &load_fixture("runtime-package")["valid"]["An extension role with terminal grants"]
-            ["value"];
+        let descriptor =
+            &load_fixture("runtime-package")["valid"]["Native extension role"]["value"];
         fs::write(root.join(NAME), serde_json::to_vec(descriptor).unwrap()).unwrap();
         let package = Package::read_at(&root, Target::LinuxArm64).unwrap();
         let digest = package.review(&store).unwrap();

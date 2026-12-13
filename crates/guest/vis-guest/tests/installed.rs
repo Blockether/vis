@@ -247,8 +247,7 @@ fn review_reads_the_package_once_and_verify_reads_it_again() {
     let home = Temp::new();
     let store = home.0.join("runtimes");
     let root = store.join("example/1.0.0");
-    let value = &load_fixture("runtime-package")["valid"]["An extension role with terminal grants"]
-        ["value"];
+    let value = &load_fixture("runtime-package")["valid"]["Native extension role"]["value"];
     write_descriptor(&root, value);
     let package = Package::read_at(&root, Target::LinuxArm64).unwrap();
     let expected = package.digest().unwrap();
@@ -270,28 +269,6 @@ fn review_reads_the_package_once_and_verify_reads_it_again() {
 }
 
 #[test]
-fn terminal_approval_never_survives_a_package_change() {
-    let home = Temp::new();
-    let store = home.0.join("runtimes");
-    let root = store.join("example/1.0.0");
-    let value = &load_fixture("runtime-package")["valid"]["An extension role with terminal grants"]
-        ["value"];
-    write_descriptor(&root, value);
-    let package = Package::read_at(&root, Target::LinuxArm64).unwrap();
-    let digest = package.review(&store).unwrap();
-    assert!(!package.cli_grants_approved(&store, &digest).unwrap());
-    assert!(package.approve_cli_grants(&store, &"0".repeat(64)).is_err());
-    package.approve_cli_grants(&store, &digest).unwrap();
-    assert!(package.cli_grants_approved(&store, &digest).unwrap());
-    fs::write(root.join("bin/example"), "changed").unwrap();
-    let changed = package.digest().unwrap();
-    assert!(!package.cli_grants_approved(&store, &changed).unwrap());
-    assert!(package.review(&store).is_err());
-    assert!(package.approve_cli_grants(&store, &digest).is_err());
-    assert!(package.approve_cli_grants(&store, &changed).is_err());
-}
-
-#[test]
 fn session_presentation_must_have_one_unbroken_fold_scope() {
     let root = Temp::new();
     let mut value = load_fixture("runtime-package")["valid"]["Session role only"]["value"].clone();
@@ -308,24 +285,6 @@ fn session_presentation_must_have_one_unbroken_fold_scope() {
             "{invalid:?}"
         );
     }
-}
-
-#[test]
-fn cli_uses_the_declared_operation_and_preserves_argument_boundaries() {
-    let home = Temp::new();
-    let mut value = load_fixture("runtime-package")["valid"]["Both roles with platform overrides and unavailable operations"]["value"].clone();
-    value["cli"] = serde_json::json!({"operation":"execute", "help":"Use a command."});
-    assert_eq!(validate_root_schema("runtime-package", &value), Ok(()));
-    write_descriptor(&home.0, &value);
-    let package = Package::read_at(&home.0, Target::LinuxArm64).unwrap();
-    let command = package
-        .cli_command(&["--literal".into(), "a b".into()], CommandPaths::default())
-        .unwrap();
-    assert_eq!(
-        command.get_args().collect::<Vec<_>>(),
-        ["package-tool", "execute", "--literal", "a b"]
-    );
-    assert_eq!(command.get_current_dir(), Some(package.root()));
 }
 
 #[test]
@@ -419,7 +378,6 @@ fn python_commands_use_only_the_interpreter_bound_by_the_host() {
     let mut value = load_fixture("runtime-package")["valid"]
         ["Both roles with platform overrides and unavailable operations"]["value"].clone();
     value["interpreter"] = serde_json::json!({"token":"python", "min_version":"3.12"});
-    value["cli"] = serde_json::json!({"operation":"execute", "help":"Use a command."});
     value["commands"] = serde_json::json!({
         "session":["bin/example", "${python}"],
         "package":["${python}", "-I", "${runtime_dir}/peer.py"],
@@ -455,7 +413,6 @@ fn python_commands_use_only_the_interpreter_bound_by_the_host() {
     for command in [
         package.command(CommandKind::Extension, paths),
         package.package_command(PackageOperation::Prepare, paths),
-        package.cli_command(&[], paths),
     ] {
         let command = command.unwrap();
         assert_eq!(command.get_program(), executable);

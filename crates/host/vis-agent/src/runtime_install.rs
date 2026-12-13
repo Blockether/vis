@@ -34,27 +34,19 @@ const LIST: &str = "vis-agent runtime list [--json]";
 
 /// Only intercept runtime management in the selected engine, after forwarding.
 pub(crate) fn command(ctx: &Ctx, args: &[String]) -> Option<io::Result<()>> {
-    let (_, Command::Local(LocalCommand::Domain(&["runtime"]), args)) =
+    let (_, Command::Local(LocalCommand::Domain(["runtime", verb]), args)) =
         vis_cli::parse(args.iter().cloned())
     else {
         return None;
     };
-    let (verb, rest) = args.raw.split_first()?;
-    let (usage, run): (&str, Action) = match verb.as_str() {
-        "install" => (INSTALL, |ctx, rest| install(ctx, rest, false)),
-        "update" => (UPDATE, |ctx, rest| install(ctx, rest, true)),
-        "remove" => (REMOVE, remove),
-        "list" => (LIST, list),
+    Some(match *verb {
+        "install" => install(ctx, &args.raw, false),
+        "update" => install(ctx, &args.raw, true),
+        "remove" => remove(ctx, &args.raw),
+        "list" => list(ctx, &args.raw),
         _ => return None,
-    };
-    if matches!(rest, [flag] if flag == "--help" || flag == "-h") {
-        ctx.print(&format!("Usage: {usage}\n"));
-        return Some(Ok(()));
-    }
-    Some(run(ctx, rest))
+    })
 }
-
-type Action = fn(&Ctx, &[String]) -> io::Result<()>;
 
 #[derive(Default)]
 struct Options<'a> {
@@ -307,7 +299,6 @@ fn target() -> io::Result<Target> {
 
 fn approve(package: &Package, receipt: &Receipt, insecure: bool) -> io::Result<()> {
     let d = package.descriptor();
-    let grants = d.cli.as_ref().and_then(|cli| cli.grants.as_ref());
     let note = if insecure {
         " (insecure HTTP)"
     } else if receipt.source_redacted {
@@ -317,7 +308,7 @@ fn approve(package: &Package, receipt: &Receipt, insecure: bool) -> io::Result<(
     };
     writeln!(
         io::stderr(),
-        "Source: {:?}{note}\nRelease: {:?}\nRuntime: {}/{}\nTarget: {}\nArchive SHA-256: {}\nTree SHA-256: {}\nRequested CLI grants (not approved here): {}",
+        "Source: {:?}{note}\nRelease: {:?}\nRuntime: {}/{}\nTarget: {}\nArchive SHA-256: {}\nTree SHA-256: {}",
         receipt.source,
         receipt.release.as_deref().unwrap_or("not tagged"),
         d.id,
@@ -325,7 +316,6 @@ fn approve(package: &Package, receipt: &Receipt, insecure: bool) -> io::Result<(
         receipt.target,
         receipt.archive_sha256,
         receipt.tree_sha256,
-        serde_json::to_string(&grants)?
     )?;
     confirm(
         "Trust and install these runtime bytes?",

@@ -5,7 +5,6 @@ pub(in crate::host) mod bindings;
 #[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
 pub(in crate::host) mod catalog;
 pub(crate) mod checkpoint;
-mod cli;
 mod digest;
 pub(crate) mod doctor;
 #[cfg(unix)]
@@ -29,7 +28,6 @@ mod session_prompt;
 pub(super) mod setting_owner;
 mod skills;
 pub(crate) mod store_cleanup;
-pub(crate) use cli::run as cli;
 
 #[cfg(windows)]
 use crate::compat::fs::{DirBuilderExt, canonicalize};
@@ -2371,10 +2369,10 @@ impl vis_tools::native::Environment for ShellEnv {
         #[cfg(not(windows))]
         {
             // The gateway variables that a jailed command may read: no secret,
-            // proxy, loader or Vis name (`requestable_cli_env`), so `JAVA_HOME`
+            // proxy, loader or Vis name (`requestable_worker_env`), so `JAVA_HOME`
             // and the locale reach Bash as in a terminal.
             let mut env: BTreeMap<String, String> = env::vars()
-                .filter(|(key, _)| vis_guest::native::requestable_cli_env(key))
+                .filter(|(key, _)| vis_guest::native::requestable_worker_env(key))
                 .collect();
             env.insert("HOME".into(), self.home.to_string_lossy().into_owned());
             env.insert("PATH".into(), jailed_path(&self.home));

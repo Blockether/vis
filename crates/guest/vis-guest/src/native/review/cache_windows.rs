@@ -29,7 +29,7 @@ impl Cache {
             && verified.manifest == package.manifest_sha256
             && verified.watch.quiet(package.root())
         {
-            mark(store, &package.marker(store, ".sha256")?, &verified.digest)?;
+            mark(store, &package.marker(store)?, &verified.digest)?;
             return Ok(verified.digest.clone());
         }
         *cached = None;
@@ -56,7 +56,7 @@ impl Cache {
             && verified.manifest == package.manifest_sha256
             && verified.watch.quiet(package.root())
         {
-            return mark(store, &package.marker(store, ".sha256")?, digest);
+            return mark(store, &package.marker(store)?, digest);
         }
         *cached = None;
         // A change during the digest is an event of this watch.
@@ -280,8 +280,8 @@ mod tests {
         fs::create_dir_all(root.join("bin")).unwrap();
         let data = root.join("bin/example");
         fs::write(&data, b"original").unwrap();
-        let descriptor = &load_fixture("runtime-package")["valid"]["An extension role with terminal grants"]
-            ["value"];
+        let descriptor =
+            &load_fixture("runtime-package")["valid"]["Native extension role"]["value"];
         fs::write(root.join(NAME), serde_json::to_vec(descriptor).unwrap()).unwrap();
         let package = crate::native::Package::read_at(&root, Target::LinuxArm64)
             .unwrap()

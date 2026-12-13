@@ -33,7 +33,7 @@
 | `vis-tools` (feature `native`) | Supply tool ports and run session tools in the host | Included in the production join measurement |
 | `vis-guest` (`native`, `jail`) | Resolve paths in settings and confine the worker | Loads the pinned jail library at runtime |
 | `vis-policy` | Check project access and limit worker grants | Shares policy rules and bounds |
-| `vis-guest` (`native`, `jail` on Windows) | Observe PIDs and load the pinned copy-in provider for the runtime CLI | Loads the pinned DLL and helper at runtime |
+| `vis-guest` (`native`, `jail` on Windows) | Observe PIDs and load the pinned copy-in provider | Loads the pinned DLL and helper at runtime |
 
 The macOS arm64 production build added 2,379,264 Micro bytes and 1,615,744 Full bytes for the provider fleet, turn host and confined workers together.
 

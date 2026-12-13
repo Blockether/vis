@@ -747,12 +747,12 @@ pub(super) const SPECS: &[Spec] = &[
     },
     Spec {
         path: &["runtime"],
-        doc: "List runtimes or run a command from a runtime package.",
+        doc: "Manage installed runtime packages.",
         usage: Some(
-            "vis-agent runtime <install LINK | list [--json] | update ID [LINK] | remove ID VERSION | --review ID | --approve ID DIGEST | [--] ID [ARGS...]>",
+            "vis-agent runtime <install LINK | list [--json] | update ID [LINK] | remove ID VERSION>",
         ),
-        raw: true,
-        runnable: true,
+        raw: false,
+        runnable: false,
         args: &[],
         examples: &[],
     },

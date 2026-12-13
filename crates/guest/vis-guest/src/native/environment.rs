@@ -90,7 +90,7 @@ fn requestable(name: &str) -> bool {
 }
 
 /// The package descriptor validates the syntax independently of the deny list.
-pub fn requestable_cli_env(name: &str) -> bool {
+pub fn requestable_worker_env(name: &str) -> bool {
     let name = name.to_ascii_uppercase();
     safe_request(&name)
         && !name.starts_with("VIS_")

@@ -24,7 +24,7 @@ fn open_lock(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-/// HTTP gateways and the runtime CLI share the store.
+/// Gateways and shell completion share the store.
 pub(crate) fn hold(home: &Path) -> io::Result<File> {
     fs::create_dir_all(home)?;
     let file = open_lock(&home.join(".runtime-store.lock"))?;
@@ -54,11 +54,8 @@ pub(super) fn entries(dir: &Path) -> io::Result<Option<ReadDir>> {
 }
 
 pub(super) fn exclusive(home: &Path) -> io::Result<File> {
-    let lock = try_exclusive(&home.join(".runtime-store.lock"))?.ok_or_else(|| {
-        io::Error::other(
-            "Stop the gateway and runtime commands before changing installed runtimes.",
-        )
-    })?;
+    let lock = try_exclusive(&home.join(".runtime-store.lock"))?
+        .ok_or_else(|| io::Error::other("Stop the gateway before changing installed runtimes."))?;
     Ok(lock)
 }
 
@@ -137,7 +134,7 @@ fn bundled(bundle: &Path) -> io::Result<Vec<Package>> {
     Ok(bundled)
 }
 
-pub(super) fn selected_packages(home: &Path, bundle: Option<&Path>) -> io::Result<Vec<Package>> {
+pub(crate) fn selected_packages(home: &Path, bundle: Option<&Path>) -> io::Result<Vec<Package>> {
     let store = home.join("runtimes");
     let mut installed = discover_installed_where(home, wire_available)?;
     let Some(target) = Target::host() else {

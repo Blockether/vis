@@ -43,19 +43,7 @@
     "sandbox": {"$ref": "#/$defs/sandbox"},
     "session": {"$ref": "#/$defs/session"},
     "docs": {"$ref": "#/$defs/docs"},
-    "discovery": {"$ref": "#/$defs/discovery"},
-    "cli": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "operation": {"type": "string", "maxLength": 64, "pattern": "^[a-z][a-z0-9_-]*$(?![\\s\\S])"},
-        "help": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 1024},
-        "network": {"enum": ["none", "proxy"], "deprecated": true},
-        "grants": {"$ref": "#/$defs/cli_grants"}
-      },
-      "required": ["operation", "help"],
-      "not": {"required": ["network", "grants"]}
-    }
+    "discovery": {"$ref": "#/$defs/discovery"}
   },
   "required": [
     "descriptor_version",
@@ -128,28 +116,15 @@
       "else": {
         "not": {"required": ["discovery"]},
         "properties": {
-          "commands": {"not": {"required": ["extension"]}},
+          "commands": {"not": {"anyOf": [{"required": ["extension"]}, {"required": ["package"]}]}},
           "browser": {"properties": {"launch": {"not": {"required": ["extension"]}}}},
           "platforms": {
             "additionalProperties": {
               "properties": {
-                "commands": {"not": {"required": ["extension"]}},
+                "commands": {"not": {"anyOf": [{"required": ["extension"]}, {"required": ["package"]}]}},
                 "unavailable": {"not": {"contains": {"enum": ["extension", "tool"]}}}
               }
             }
-          }
-        }
-      }
-    },
-    {
-      "if": {"required": ["cli"]},
-      "then": {"required": ["commands"], "properties": {"commands": {"required": ["package"]}}},
-      "else": {
-        "if": {"properties": {"roles": {"not": {"contains": {"const": "extension"}}}}},
-        "then": {
-          "properties": {
-            "commands": {"not": {"required": ["package"]}},
-            "platforms": {"additionalProperties": {"properties": {"commands": {"not": {"required": ["package"]}}}}}
           }
         }
       }
@@ -338,40 +313,6 @@
       ]
     },
     "network": {"enum": ["none", "proxy", "policy"]},
-    "cli_grants": {
-      "description": "Request grants for a terminal command. The user must approve these grants before the host applies them.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "stdin": {"type": "boolean"},
-        "cwd": {"enum": ["none", "read", "read_write"]},
-        "env": {
-          "type": "array",
-          "maxItems": 32,
-          "uniqueItems": true,
-          "items": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$(?![\\s\\S])"}
-        },
-        "network": {"enum": ["none", "proxy", "direct"]},
-        "shared_dirs": {
-          "type": "array",
-          "maxItems": 16,
-          "uniqueItems": true,
-          "items": {"$ref": "#/$defs/runtime_id"}
-        }
-      }
-    },
-    "cli_review": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "id": {"$ref": "#/$defs/runtime_id"},
-        "version": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 80},
-        "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$(?![\\s\\S])"},
-        "grants": {"$ref": "#/$defs/cli_grants"},
-        "approved": {"type": "boolean"}
-      },
-      "required": ["id", "version", "digest", "grants", "approved"]
-    },
     "sandbox": {
       "type": "object",
       "additionalProperties": false,

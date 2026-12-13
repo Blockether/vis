@@ -399,7 +399,6 @@ mod tests {
                         platforms: None,
                         sandbox: None,
                         session: None,
-                        cli: None,
                         docs: None,
                         discovery: None,
                     },

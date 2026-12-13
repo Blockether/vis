@@ -53,12 +53,6 @@ fn package_contract_table() {
                     root["platforms"] = json!({"linux-x64":value});
                     root
                 }
-                Some("cli_grants") => {
-                    let mut root = valid[both]["value"].clone();
-                    root["cli"] =
-                        json!({"operation":"fixture","help":"Run the fixture.","grants":value});
-                    root
-                }
                 Some("sandbox") => embed(both, "sandbox"),
                 Some("browser") => embed(browser, "browser"),
                 Some("browser_launch" | "browser_entry") => {

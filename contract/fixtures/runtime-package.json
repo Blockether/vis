@@ -78,7 +78,7 @@
       "definition": "discovery",
       "value": {"include": ["*.ex"], "exclude": ["test_*.ex", "*_test.ex"], "directory_entries": ["extension.ex", "current/extension.ex"]}
     },
-    "An extension role with terminal grants": {
+    "Native extension role": {
       "value": {
         "descriptor_version": 1,
         "id": "example",
@@ -87,12 +87,7 @@
         "language": "example",
         "protocol_version": 1,
         "roles": ["extension"],
-        "commands": {"package": ["bin/example"], "extension": ["bin/example"]},
-        "cli": {
-          "operation": "cli",
-          "help": "Run an Example command.",
-          "grants": {"stdin": true, "cwd": "read_write", "env": ["EXAMPLE_MODE"], "network": "direct", "shared_dirs": ["cache"]}
-        }
+        "commands": {"package": ["bin/example"], "extension": ["bin/example"]}
       }
     },
     "Extension role only, with manual pages": {
@@ -279,8 +274,8 @@
         }
       }
     },
-    "A native terminal command needs native argv": {
-      "rule": "required",
+    "A runtime cannot declare a CLI": {
+      "rule": "additionalProperties",
       "value": {
         "descriptor_version": 2,
         "id": "quartz-guest",
@@ -385,26 +380,6 @@
     "Do not match subdirectories": {"definition": "discovery", "rule": "pattern", "value": {"include": ["sub/*.ex"]}},
     "Do not walk to the parent directory": {"definition": "discovery", "rule": "pattern", "value": {"include": ["*.ex"], "directory_entries": ["sub/../extension.ex"]}},
     "Do not use a recursive pattern": {"definition": "discovery", "rule": "pattern", "value": {"include": ["**.ex"]}},
-    "A shared directory name is not a path": {
-      "definition": "cli_grants",
-      "rule": "pattern",
-      "value": {"shared_dirs": ["../config"]}
-    },
-    "A terminal environment name cannot include a value": {
-      "definition": "cli_grants",
-      "rule": "pattern",
-      "value": {"env": ["EXAMPLE_MODE=on"]}
-    },
-    "A terminal command cannot request the session network policy": {
-      "definition": "cli_grants",
-      "rule": "enum",
-      "value": {"network": "policy"}
-    },
-    "A terminal command cannot request a host path": {
-      "definition": "cli_grants",
-      "rule": "enum",
-      "value": {"cwd": "/var"}
-    },
     "Manual path cannot leave the package": {
       "definition": "doc_page",
       "rule": "pattern",

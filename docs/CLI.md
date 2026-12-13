@@ -13,12 +13,10 @@ for sources, approval and the manifest format.
 | `vis-agent runtime list [--json]` | List installed versions, the active selection and recorded digests. |
 | `vis-agent runtime update ID [LINK]` | Select a newer release for new and saved sessions. Use the saved source if no link is given. |
 | `vis-agent runtime remove ID VERSION` | Remove a managed version after confirmation. Vis refuses to remove versions owned by a bundle. |
-| `vis-agent runtime -- ID [ARGS...]` | Run a package command when its ID matches a management verb. |
 
-Stop the gateway and runtime commands before a change. Restart the gateway after the change.
+Stop the gateway before a change. Restart the gateway after the change.
 Removing the selected managed version does not select
-another version. Package approval does not grant CLI permissions: use `runtime --review` and
-`runtime --approve` for that.
+another version.
 
 ## Launch
 

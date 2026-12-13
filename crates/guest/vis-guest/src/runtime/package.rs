@@ -78,8 +78,6 @@ pub struct Descriptor {
     #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub session: Option<Session>,
     #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
-    pub cli: Option<Cli>,
-    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub docs: Option<Manual>,
     #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub discovery: Option<Discovery>,
@@ -418,65 +416,6 @@ impl PackageOperation {
             Self::Tool => "tool",
         }
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Cli {
-    pub operation: String,
-    pub help: String,
-    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
-    pub network: Option<CliNetwork>,
-    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
-    pub grants: Option<CliGrants>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct CliGrants {
-    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
-    pub stdin: Option<bool>,
-    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
-    pub cwd: Option<CliCwd>,
-    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
-    pub env: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
-    pub network: Option<CliNetworkGrant>,
-    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
-    pub shared_dirs: Option<Vec<String>>,
-}
-
-impl CliGrants {
-    pub fn is_empty(&self) -> bool {
-        self.stdin.is_none()
-            && self.cwd.is_none()
-            && self.env.is_none()
-            && self.network.is_none()
-            && self.shared_dirs.is_none()
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CliCwd {
-    None,
-    Read,
-    ReadWrite,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CliNetworkGrant {
-    None,
-    Proxy,
-    Direct,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CliNetwork {
-    None,
-    Proxy,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]

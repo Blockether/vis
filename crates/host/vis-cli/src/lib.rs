@@ -192,7 +192,7 @@ fn globals(args: Vec<String>) -> (Globals, Vec<String>, Vec<String>) {
         }
     }
     while let Some(mut arg) = args.next() {
-        if arg == "--" || out.first().is_some_and(|s| s == "runtime") {
+        if arg == "--" {
             out.push(arg.clone());
             run.push(arg);
             let rest: Vec<_> = args.collect();
@@ -324,15 +324,6 @@ fn parse_command(args: &[String], run: Vec<String>) -> Command {
             }),
             Arguments {
                 raw: args.get(1..).unwrap_or_default().to_vec(),
-                ..Arguments::default()
-            },
-        );
-    }
-    if word == Some("runtime") && !(args.len() == 2 && help_flag(&args[1])) {
-        return Command::Local(
-            LocalCommand::Domain(&["runtime"]),
-            Arguments {
-                raw: args[1..].to_vec(),
                 ..Arguments::default()
             },
         );

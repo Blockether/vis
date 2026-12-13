@@ -119,11 +119,6 @@ fn python_alias_is_not_a_command() {
     assert_eq!(out.code, 2);
     assert!(out.stdout.contains("Unknown command: python --version"));
     assert_eq!(invoke(&["python", "--help"]).code, 2);
-    let (_, command) = parse(["runtime", "python", "--version"].map(str::to_owned));
-    let Command::Local(LocalCommand::Domain(&["runtime"]), args) = command else {
-        panic!("expected generic runtime command");
-    };
-    assert_eq!(args.raw, ["python", "--version"]);
 }
 
 #[test]
@@ -155,25 +150,28 @@ fn one_shot_keeps_resume_options_and_literal_prompt_separate() {
 }
 
 #[test]
-fn package_command_keeps_its_arguments_and_runtime_ids_are_open() {
-    let (globals, command) = parse(
-        [
-            "--runtime",
-            "sample-2",
-            "runtime",
-            "sample-2",
-            "--gateway",
-            "a b",
-        ]
-        .map(str::to_owned),
-    );
-    assert_eq!(globals.runtime.as_deref(), Some("sample-2"));
-    assert_eq!(globals.gateway, None);
-    let Command::Local(LocalCommand::Domain(path), args) = command else {
-        panic!("Use the local runtime command")
-    };
-    assert_eq!(path, ["runtime"]);
-    assert_eq!(args.raw, ["sample-2", "--gateway", "a b"]);
+fn runtime_accepts_only_package_management() {
+    for tail in [
+        "python --version",
+        "-- python",
+        "--review sample",
+        "--approve sample digest",
+    ] {
+        let cmd = format!("runtime {tail}");
+        let (_, parsed) = parse(cmd.split_whitespace().map(str::to_owned));
+        assert!(
+            matches!(parsed, Command::Display(Output { code: 2, .. })),
+            "{cmd}"
+        );
+    }
+    for verb in ["install", "list", "update", "remove"] {
+        let (_, cmd) = parse(["runtime", verb, "arg"].map(str::to_owned));
+        let Command::Local(LocalCommand::Domain(path), args) = cmd else {
+            panic!("expected runtime {verb}");
+        };
+        assert_eq!(path, ["runtime", verb]);
+        assert_eq!(args.raw, ["arg"]);
+    }
     assert_eq!(invoke(&["--runtime", "bad/runtime", "version"]).code, 2);
 }
 

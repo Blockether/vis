@@ -441,21 +441,6 @@ impl Package {
         Ok(command)
     }
 
-    /// The caller verifies the package and confines this command before it starts.
-    pub fn cli_command(&self, args: &[String], paths: CommandPaths<'_>) -> io::Result<Command> {
-        let cli = self
-            .descriptor
-            .cli
-            .as_ref()
-            .ok_or_else(|| bad("This runtime has no command-line tool."))?;
-        let mut command = self.command(CommandKind::Package, paths)?;
-        command
-            .current_dir(&self.root)
-            .arg(&cli.operation)
-            .args(args);
-        Ok(command)
-    }
-
     /// Use only values that the host approves for this package and launch.
     pub fn environment(
         &self,

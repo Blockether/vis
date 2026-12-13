@@ -64,7 +64,7 @@ inference/                       # vis only; manifest, libraries and licenses
 | --- | --- |
 | Manual | Stage at `target/manual/$(bin/manual-id)` or use `bin/release <target> --manual-dir <directory>`. The stage includes validated manuals from locked runtime packages. Vis serves `/docs` without changing the executable. The packer checks the pin and rejects symlinks. |
 | Inference | `bin/stage-inference <target>` writes `target/inference/<target>/inference/`. Its `manifest.json` gives the Rust target and each sibling file's `{file, bytes, sha256}`. The packer checks libraries, licenses, sizes and digests. Only `vis` loads these files. |
-| Jail | Linux includes bubblewrap and libcap licenses and source archives. Windows x64 and arm64 include v0.2.1 `visjail.dll` and `visjail-ui.exe` for guarded copy-in in `runtime ID ...`. Session and extension worker transport needs Unix, so Windows omits the locked default session package. Linux and macOS load jail files beside the active executable. Native loaders check their pins. `SHA256SUMS` covers delivery. |
+| Jail | Linux includes bubblewrap and libcap licenses and source archives. Windows x64 and arm64 include v0.2.1 `visjail.dll` and `visjail-ui.exe` for guarded copy-in. Session and extension worker transport needs Unix, so Windows omits the locked default session package. Linux and macOS load jail files beside the active executable. Native loaders check their pins. `SHA256SUMS` covers delivery. |
 | Version | `vis-agent version` prints `vis-agent <version>`, matching `protocol.version` in `GET /healthz`. `/v1/health` is undefined. `protocol.build` is the first 12 hex digits of the Git commit. The stamp uses the full commit and track `release` for stable or `beta` for prerelease. |
 
 ## Install with vis-agent
@@ -192,7 +192,6 @@ bin/stage-runtime-packages <test-vis-home>
 | Install | Copy the archive's `runtimes/` tree into the new home. The archive leaves the launcher in place. Standalone staging refuses to replace installed versions. |
 | Discover | `vis_guest::native::discover_installed` calls `Package::discover_at` under `$VIS_HOME/runtimes/<id>/<version>` without executing code or reading `PATH`. List descriptors with `vis runtime list`. |
 | Run a session | Select a package with a session role via `POST /v1/sessions` or the `runtime` setting. Sessions keep the runtime ID across updates. The gateway checks the selected package before launching it in a jail. |
-| Run a command | `vis runtime ID [ARGS...]` needs a declared command. Proxy-dependent commands are unavailable. |
 | SDK | Use pinned workers. `bin/sdk-source` selects the pinned session runtime's SDK. |
 
 Bundles carry no tokenizer. Prompt inspection shows bytes/4 estimates and, when the routed provider has a count endpoint, scales them to its count. From source, run `bin/test-env stage` and set `VIS_GATEWAY_RESOURCES` to the stage's `resources` directory.

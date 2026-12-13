@@ -284,17 +284,21 @@ fn runtime_ids() -> Vec<(String, String)> {
     else {
         return Vec::new();
     };
-    let Ok(output) = host::runtime::cli(&options.home, &["list".to_owned()]) else {
+    let Ok(_store) = host::runtime::store_cleanup::hold(&options.home) else {
         return Vec::new();
     };
-    output
-        .stdout
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split('\t');
-            let id = fields.next()?.trim();
-            let name = fields.nth(1).unwrap_or_default().trim();
-            (!id.is_empty()).then(|| (id.to_owned(), name.to_owned()))
+    let Ok(exe) = env::current_exe() else {
+        return Vec::new();
+    };
+    let Ok(packages) = host::runtime::store_cleanup::selected_packages(&options.home, exe.parent())
+    else {
+        return Vec::new();
+    };
+    packages
+        .iter()
+        .map(|package| {
+            let d = package.descriptor();
+            (d.id.clone(), d.display_name.clone())
         })
         .collect()
 }
@@ -336,18 +340,6 @@ impl vis_cli::Local for NativeLocal {
             && let Some(output) = client::history_command(globals, path, &args)
         {
             return output;
-        }
-        #[cfg(any(
-            all(
-                any(target_os = "macos", target_os = "linux"),
-                any(target_arch = "aarch64", target_arch = "x86_64")
-            ),
-            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-        ))]
-        if command == vis_cli::LocalCommand::Domain(&["runtime"]) {
-            return Options::new(globals, &args)
-                .and_then(|options| host::runtime::cli(&options.home, &args.raw))
-                .unwrap_or_else(vis_cli::Output::user_error);
         }
         #[cfg(any(
             all(

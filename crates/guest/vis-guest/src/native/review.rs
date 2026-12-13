@@ -107,7 +107,7 @@ impl Package {
     /// Read the whole package, then check or publish its review marker.
     fn full_review(&self, store: &Path) -> io::Result<String> {
         let digest = self.digest()?;
-        mark(store, &self.marker(store, ".sha256")?, &digest)?;
+        mark(store, &self.marker(store)?, &digest)?;
         Ok(digest)
     }
 
@@ -117,7 +117,7 @@ impl Package {
         if self.digest()? != digest {
             return Err(bad("Install the original runtime release bytes."));
         }
-        mark(store, &self.marker(store, ".sha256")?, digest)
+        mark(store, &self.marker(store)?, digest)
     }
 
     /// Recheck a digest during admission. A new or changed package needs a full digest.
@@ -129,26 +129,7 @@ impl Package {
         self.verify(store, digest)
     }
 
-    /// Check the CLI receipt for a verified package digest. Missing authority is not approval.
-    pub fn cli_grants_approved(&self, store: &Path, digest: &str) -> io::Result<bool> {
-        match input(&self.marker(store, ".cli-grants")?) {
-            Ok(file) => Ok(check_marker(file, digest).is_ok()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(error),
-        }
-    }
-
-    /// Approve exactly the package digest that the operator reviewed.
-    pub fn approve_cli_grants(&self, store: &Path, digest: &str) -> io::Result<()> {
-        if self.review(store)? != digest {
-            return Err(bad(
-                "Review the command-line grants for the installed package again.",
-            ));
-        }
-        mark(store, &self.marker(store, ".cli-grants")?, digest)
-    }
-
-    fn marker(&self, store: &Path, suffix: &str) -> io::Result<PathBuf> {
+    fn marker(&self, store: &Path) -> io::Result<PathBuf> {
         let store = store.canonicalize()?;
         let id = &self.descriptor().id;
         let version = &self.descriptor().version;
@@ -156,7 +137,7 @@ impl Package {
             return Err(bad("Keep the runtime release in its store."));
         }
         let digest = sha256_hex(format!("{id}/{version}").as_bytes());
-        Ok(store.join(format!(".release-{digest}{suffix}")))
+        Ok(store.join(format!(".release-{digest}.sha256")))
     }
 }
 

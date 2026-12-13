@@ -1,8 +1,8 @@
 //! Field and combination checks shared by package hosts.
 
 use super::{
-    Browser, CliGrants, Commands, Descriptor, Manual, PackageOperation, Platform, Role, State,
-    browser_path, unique,
+    Browser, Commands, Descriptor, Manual, PackageOperation, Platform, Role, State, browser_path,
+    unique,
 };
 
 pub(super) fn descriptor(d: &Descriptor) -> bool {
@@ -30,8 +30,7 @@ pub(super) fn descriptor(d: &Descriptor) -> bool {
         || session != (native_session || browser_session)
         || extension != (browser_extension || native_extension && native_tool)
         || native_extension && !extension
-        || native_tool && !(extension || d.cli.is_some())
-        || d.cli.is_some() && !native_tool
+        || native_tool && !extension
         || d.browser.as_ref().is_some_and(|b| !browser(b))
         || d.discovery
             .as_ref()
@@ -39,33 +38,12 @@ pub(super) fn descriptor(d: &Descriptor) -> bool {
         || d.docs.as_ref().is_some_and(|docs| !manual(docs))
         || d.commands
             .as_ref()
-            .is_some_and(|c| !commands(c, session, extension, d.cli.is_some()))
+            .is_some_and(|c| !commands(c, session, extension))
         || d.platforms.as_ref().is_some_and(|platforms| {
-            platforms.iter().any(|(tag, p)| {
-                !platform_tag(tag) || !platform(p, session, extension, d.cli.is_some())
-            })
+            platforms
+                .iter()
+                .any(|(tag, p)| !platform_tag(tag) || !platform(p, session, extension))
         })
-    {
-        return false;
-    }
-    if let Some(cli) = &d.cli
-        && (cli.operation.len() > 64
-            || !cli
-                .operation
-                .as_bytes()
-                .first()
-                .is_some_and(u8::is_ascii_lowercase)
-            || !cli
-                .operation
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
-            || cli.help.trim().is_empty()
-            || cli.help.chars().count() > 1024
-            || (cli.network.is_some() && cli.grants.is_some())
-            || cli
-                .grants
-                .as_ref()
-                .is_some_and(|grants| !cli_grants(grants)))
     {
         return false;
     }
@@ -188,10 +166,10 @@ fn browser(b: &Browser) -> bool {
             .all(|required| b.requires.iter().any(|found| found == required))
 }
 
-fn commands(c: &Commands, session: bool, extension: bool, cli: bool) -> bool {
+fn commands(c: &Commands, session: bool, extension: bool) -> bool {
     (session || c.session.is_none())
         && (extension || c.extension.is_none())
-        && (extension || cli || c.package.is_none())
+        && (extension || c.package.is_none())
         && [&c.session, &c.extension, &c.package]
             .into_iter()
             .flatten()
@@ -216,12 +194,12 @@ fn platform_tag(tag: &str) -> bool {
             .is_some_and(|(os, arch)| word(os) && word(arch))
 }
 
-fn platform(p: &Platform, session: bool, extension: bool, cli: bool) -> bool {
+fn platform(p: &Platform, session: bool, extension: bool) -> bool {
     use PackageOperation::{Extension, Session, Tool};
     (p.commands.is_some() || p.unavailable.is_some())
         && p.commands
             .as_ref()
-            .is_none_or(|c| commands(c, session, extension, cli))
+            .is_none_or(|c| commands(c, session, extension))
         && p.unavailable.as_ref().is_none_or(|ops| {
             !ops.is_empty()
                 && unique(ops, 3)
@@ -260,17 +238,6 @@ fn manual(docs: &Manual) -> bool {
         })
 }
 
-fn cli_grants(grants: &CliGrants) -> bool {
-    grants
-        .env
-        .as_ref()
-        .is_none_or(|names| unique(names, 32) && names.iter().all(|name| cli_env_name(name)))
-        && grants
-            .shared_dirs
-            .as_ref()
-            .is_none_or(|names| unique(names, 16) && names.iter().all(|name| valid_id(name)))
-}
-
 fn non_blank(text: &str, max: usize) -> bool {
     !text.trim().is_empty() && text.chars().count() <= max
 }
@@ -294,13 +261,4 @@ fn token(value: &str) -> bool {
 
 pub fn valid_id(id: &str) -> bool {
     id.len() <= 40 && token(id)
-}
-
-fn cli_env_name(name: &str) -> bool {
-    name.len() <= 64
-        && name
-            .as_bytes()
-            .first()
-            .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }

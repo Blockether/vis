@@ -47,7 +47,7 @@ COMMANDS
   extension       Install and manage extension packages.
   gateway         Start, inspect, or stop the long-lived gateway daemon.
   mcp             Configure MCP servers.
-  runtime         List runtimes or run a command from a runtime package.
+  runtime         Manage installed runtime packages.
 
 INSTALLATION
   install         Install the vis-agent command and a release.

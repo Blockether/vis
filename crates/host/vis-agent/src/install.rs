@@ -513,7 +513,7 @@ pub(crate) fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 /// Copy one runtime package `<id>/<version>` to the store, unless that version is installed.
-fn install_runtime(ctx: &Ctx, store: &Path, id: &str, package: &Path) -> io::Result<()> {
+fn install_runtime(store: &Path, id: &str, package: &Path) -> io::Result<()> {
     let version = package
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -548,19 +548,7 @@ fn install_runtime(ctx: &Ctx, store: &Path, id: &str, package: &Path) -> io::Res
     let result = copy_tree(package, &scratch.join(&version))
         .and_then(|()| fs::rename(scratch.join(&version), &destination));
     let _ = fs::remove_dir_all(&scratch);
-    result?;
-    if let Some(grants) = meta
-        .pointer("/cli/grants")
-        .filter(|grants| grants.as_object().is_some_and(|map| !map.is_empty()))
-    {
-        ctx.warn(&format!(
-            "runtime {id} {version} requests CLI grants: {grants}"
-        ));
-        ctx.warn(&format!(
-            "Run vis-agent runtime --review {id}. To grant access, use --approve {id} DIGEST."
-        ));
-    }
-    Ok(())
+    result
 }
 
 /// Copy the selected runtime packages to `$VIS_HOME/runtimes/<id>/<version>`.
@@ -583,7 +571,7 @@ pub(crate) fn install_runtimes(ctx: &Ctx, bundle: &Path, selection: &str) -> io:
             continue;
         }
         for version_entry in fs::read_dir(id_entry.path())? {
-            install_runtime(ctx, &store, &id, &version_entry?.path())?;
+            install_runtime(&store, &id, &version_entry?.path())?;
         }
     }
     if selection != "all" {
