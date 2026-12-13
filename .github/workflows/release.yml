@@ -41,7 +41,7 @@ jobs:
         shell: bash
         run: |
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential ca-certificates curl git libasound2-dev pkg-config python3 unzip
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential ca-certificates cmake curl git libasound2-dev pkg-config python3 unzip
           curl --proto '=https' --tlsv1.2 -fsSLo /tmp/rustup-init.sh https://sh.rustup.rs
           # The container HOME is not the home of root, so rustup-init needs fixed folders.
           export RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo
