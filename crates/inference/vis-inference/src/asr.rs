@@ -62,10 +62,11 @@ impl Model {
     pub(crate) fn batch(
         &mut self,
         pcm: &[f32],
+        windows: &[std::ops::Range<usize>],
         report: &mut impl FnMut(u32),
     ) -> Result<Value, String> {
         self.0.set_language(None).map_err(failed)?;
-        let chunks = decode(&self.0, pcm, report)?;
+        let chunks = decode(&self.0, pcm, windows, report)?;
         Ok(crate::transcript::render_timed(&chunks))
     }
 }
@@ -74,9 +75,22 @@ impl Model {
 fn decode(
     model: &vis_infer::Model,
     pcm: &[f32],
+    windows: &[std::ops::Range<usize>],
     report: &mut impl FnMut(u32),
 ) -> Result<Vec<(f64, f64, String)>, String> {
-    let spans = vis_infer::split(pcm, WINDOW_S).map_err(failed)?;
+    let mut spans = Vec::new();
+    for window in windows {
+        for part in vis_infer::split(
+            pcm.get(window.clone()).ok_or("Invalid speech window")?,
+            WINDOW_S,
+        )
+        .map_err(failed)?
+        {
+            spans.push(
+                window.start.saturating_add(part.start)..window.start.saturating_add(part.end),
+            );
+        }
+    }
     let mut chunks = Vec::with_capacity(spans.len());
     for (index, span) in spans.iter().enumerate() {
         let text = model.transcribe(&pcm[span.clone()], None).map_err(failed)?;
@@ -119,7 +133,12 @@ impl Stream {
     /// word errors in 640 ms chunks, 5.1% with full context.
     pub(crate) fn finish(mut self) -> Result<Value, String> {
         self.pcm.extend(self.resampler.flush());
-        let chunks = decode(&self.model, &self.pcm, &mut |_| {})?;
+        let chunks = decode(
+            &self.model,
+            &self.pcm,
+            std::slice::from_ref(&(0..self.pcm.len())),
+            &mut |_| {},
+        )?;
         let text = chunks
             .iter()
             .map(|(_, _, text)| text.trim())

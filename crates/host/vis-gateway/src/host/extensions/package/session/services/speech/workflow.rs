@@ -244,7 +244,7 @@ impl Route<'_> {
                 continue;
             }
             if !speak {
-                return Ok(json!({"text":job.get("text")}));
+                return Ok(json!({"text":job.get("text"),"speech_spans":job["speech_spans"]}));
             }
             return self
                 .call("GET", &format!("{path}/audio"), None)
@@ -315,7 +315,20 @@ impl Route<'_> {
         ))
         .await?;
         let reply = self
-            .call("POST", &query(base, &[engine]), Some(body))
+            .call(
+                "POST",
+                &query(
+                    base,
+                    &[
+                        engine,
+                        (
+                            "preserve_audio",
+                            opts.get("preserve_audio").filter(|_| !speak),
+                        ),
+                    ],
+                ),
+                Some(body),
+            )
             .await?;
         if speak && reply.status == 200 {
             return reply.audio();
@@ -458,7 +471,13 @@ mod tests {
         }
         fn submit(&self, work: SpeechBatch) -> ApiFuture<'_, Value> {
             Box::pin(async move {
-                assert!(matches!(work, SpeechBatch::Transcribe { .. }));
+                assert!(matches!(
+                    work,
+                    SpeechBatch::Transcribe {
+                        preserve_audio: true,
+                        ..
+                    }
+                ));
                 self.calls.borrow_mut().push("submit");
                 Ok(json!({"id":JOB}))
             })
@@ -468,7 +487,7 @@ mod tests {
                 assert_eq!(id, JOB);
                 self.calls.borrow_mut().push("read");
                 Ok(Some(
-                    json!({"id":JOB,"direction":"transcribe","is_done":true,"text":"hello"}),
+                    json!({"id":JOB,"direction":"transcribe","is_done":true,"text":"hello","speech_spans":[{"start_ms":100,"end_ms":800}]}),
                 ))
             })
         }
@@ -548,8 +567,8 @@ mod tests {
                 json!({"base64":base64_encode(b"fixture wav")}),
             ),
             (
-                json!(["transcribe", {"base64":wav}]),
-                json!({"text":"hello"}),
+                json!(["transcribe", {"base64":wav,"preserve_audio":true}]),
+                json!({"text":"hello","speech_spans":[{"start_ms":100,"end_ms":800}]}),
             ),
         ] {
             let result = call(&gw, &payload, None).await;

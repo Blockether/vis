@@ -7121,6 +7121,14 @@
                 "type": "string"
               },
               "description": "The engine id to use. Absent uses the gateway default. An unknown id answers 400."
+            },
+            {
+              "name": "preserve_audio",
+              "in": "query",
+              "schema": {
+                "type": "boolean"
+              },
+              "description": "Decode the whole recording for quality checks. Speech intervals are still reported."
             }
           ],
           "tag": "mutation",
@@ -8265,6 +8273,14 @@
                 "type": "string"
               },
               "description": "The engine id to use. Absent uses the gateway default. An unknown id answers 400."
+            },
+            {
+              "name": "preserve_audio",
+              "in": "query",
+              "schema": {
+                "type": "boolean"
+              },
+              "description": "Decode the whole recording for quality checks. Speech intervals are still reported."
             }
           ],
           "tag": "mutation",
@@ -18183,6 +18199,19 @@
     "voice_job": {
       "type": "object",
       "properties": {
+        "speech_spans": {
+          "type": "array",
+          "description": "Detected speech on the original timeline in milliseconds, with exclusive ends.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "start_ms": {"type": "integer", "minimum": 0},
+              "end_ms": {"type": "integer", "minimum": 0}
+            },
+            "required": ["start_ms", "end_ms"],
+            "additionalProperties": false
+          }
+        },
         "id": {
           "type": "string",
           "minLength": 1

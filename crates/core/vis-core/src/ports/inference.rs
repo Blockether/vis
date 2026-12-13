@@ -63,7 +63,11 @@ pub struct VoiceClip {
 
 #[derive(Clone, Debug)]
 pub enum SpeechBatch {
-    Transcribe { engine: String, wav: Vec<u8> },
+    Transcribe {
+        engine: String,
+        wav: Vec<u8>,
+        preserve_audio: bool,
+    },
     Synthesize(SpeechWork),
 }
 

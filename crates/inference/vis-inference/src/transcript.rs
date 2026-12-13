@@ -101,15 +101,20 @@ fn segments(words: &[Word]) -> Vec<Value> {
 }
 
 pub(crate) fn render_timed(chunks: &[(f64, f64, String)]) -> Value {
-    let mut timed = Vec::new();
+    let mut cleaned = Vec::new();
     for (start, end, text) in chunks {
         let count = text.chars().count() as f64;
-        timed.extend(
-            text.chars()
-                .enumerate()
-                .map(|(i, c)| (c, start + (end - start) * (i as f64 + 0.5) / count)),
-        );
+        let timed = text
+            .chars()
+            .enumerate()
+            .map(|(i, c)| (c, start + (end - start) * (i as f64 + 0.5) / count))
+            .collect::<Vec<_>>();
+        cleaned.extend(clean(words(&timed)));
     }
+    json!({"text": text(&cleaned), "segments": segments(&cleaned)})
+}
+
+fn words(timed: &[(char, f64)]) -> Vec<Word> {
     let mut words = Vec::new();
     let mut i = 0;
     while i < timed.len() {
@@ -117,13 +122,13 @@ pub(crate) fn render_timed(chunks: &[(f64, f64, String)]) -> Value {
             i += 1;
             continue;
         }
-        if let Some(end) = skip_tag(&timed, i) {
+        if let Some(end) = skip_tag(timed, i) {
             i = end;
             continue;
         }
         let start = i;
         let mut word = String::new();
-        while i < timed.len() && !timed[i].0.is_whitespace() && skip_tag(&timed, i).is_none() {
+        while i < timed.len() && !timed[i].0.is_whitespace() && skip_tag(timed, i).is_none() {
             word.push(timed[i].0);
             i += 1;
         }
@@ -133,8 +138,7 @@ pub(crate) fn render_timed(chunks: &[(f64, f64, String)]) -> Value {
             end: timed[i - 1].1,
         });
     }
-    let cleaned = clean(words);
-    json!({"text": text(&cleaned), "segments": segments(&cleaned)})
+    words
 }
 
 fn skip_tag(chars: &[(char, f64)], start: usize) -> Option<usize> {
@@ -176,6 +180,13 @@ fn skip_tag(chars: &[(char, f64)], start: usize) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn separate_windows_keep_words_and_repeated_speech_after_a_pause() {
+        let row = render_timed(&[(1.0, 2.0, "Tak".into()), (8.0, 9.0, "Tak".into())]);
+        assert_eq!(row["text"], "Tak Tak");
+        assert!(row["segments"][1]["start"].as_f64().unwrap() >= 8.0);
+    }
 
     #[test]
     fn timed_stutters_drop_and_sentences_split() {

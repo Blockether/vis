@@ -17,6 +17,7 @@ mod pressure;
 mod resident;
 mod zonos;
 pub use resident::Limits as SpeechLimits;
+mod regions;
 mod speech;
 mod transcript;
 mod tts;
@@ -429,7 +430,7 @@ mod tests {
             .expect("temporary home needs a spoken PCM WAV as reference.wav");
         let text = port
             .work
-            .transcribe(asr::ENGINE, &wav, |_| {})
+            .transcribe(asr::ENGINE, &wav, false, |_| {})
             .expect("decode with the installed GigaAM model");
         assert!(text["text"].as_str().is_some_and(|s| !s.trim().is_empty()));
     }

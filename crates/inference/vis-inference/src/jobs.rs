@@ -79,10 +79,14 @@ impl Jobs {
         tokio::task::spawn_blocking(move || {
             jobs.advance(&id, "preparing", 0, None, None);
             let result = match work {
-                SpeechBatch::Transcribe { wav, engine, .. } => {
+                SpeechBatch::Transcribe {
+                    wav,
+                    engine,
+                    preserve_audio,
+                } => {
                     jobs.advance(&id, "transcribing", 0, None, None);
                     worker
-                        .transcribe(&engine, &wav, |progress| {
+                        .transcribe(&engine, &wav, preserve_audio, |progress| {
                             if progress < 100 {
                                 jobs.advance(&id, "transcribing", progress, None, None);
                             }

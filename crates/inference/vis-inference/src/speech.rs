@@ -34,7 +34,7 @@ pub(crate) struct Worker {
     pub(crate) asr: crate::live::Decoder,
     pub(crate) voices: crate::voice::Voices,
     pub(crate) zonos: Mutex<Option<vis_infer::Zonos>>,
-    /// FireRedVAD weights, shared by the detectors of all live sessions.
+    /// FireRedVAD weights, shared by the detectors of recordings and live sessions.
     vad: Mutex<Option<vis_infer::Vad>>,
 }
 
@@ -58,6 +58,7 @@ impl Worker {
         &self,
         engine: &str,
         wav: &[u8],
+        preserve_audio: bool,
         mut progress: impl FnMut(u32),
     ) -> Result<Value, String> {
         let (rate, pcm) = mono(wav).ok_or("The WAV must contain 16-bit PCM samples")?;
@@ -67,11 +68,16 @@ impl Worker {
         if pcm.len() < rate as usize {
             return Err("Audio is too short to transcribe (minimum 1 second)".into());
         }
-        self.asr.batch(
-            &self.assets,
-            &crate::asr::resample(pcm, rate),
-            &mut progress,
-        )
+        let pcm = crate::asr::resample(pcm, rate);
+        let regions = crate::regions::Regions::detect(&self.vad_model()?, &pcm)?;
+        let windows = regions.windows(pcm.len(), preserve_audio);
+        let mut row = self
+            .asr
+            .batch(&self.assets, &pcm, &windows, &mut progress)?;
+        row.as_object_mut()
+            .ok_or("Invalid transcript")?
+            .insert("speech_spans".into(), regions.intervals());
+        Ok(row)
     }
 
     pub(crate) fn limits(&self) -> Limits {
@@ -157,18 +163,21 @@ impl Worker {
 
     /// Loads the detector weights on the first call.
     pub(crate) fn speech_detector(&self) -> Result<crate::SpeechDetector, String> {
+        crate::SpeechDetector::new(&self.vad_model()?)
+    }
+
+    fn vad_model(&self) -> Result<vis_infer::Vad, String> {
         let mut model = self.vad.lock().map_err(|_| "The speech detector failed")?;
         if let Some(model) = model.as_ref() {
-            return crate::SpeechDetector::new(model);
+            return Ok(model.clone());
         }
         let asset = self.assets.entry(crate::vad::ASSET);
         if !self.assets.installed(asset) {
             return Err("The FireRedVAD speech detector is not installed".into());
         }
         let opened = crate::vad::open(&self.assets.dir(asset))?;
-        let detector = crate::SpeechDetector::new(&opened);
-        *model = Some(opened);
-        detector
+        *model = Some(opened.clone());
+        Ok(opened)
     }
 
     /// An imported clip plays as its own sample.

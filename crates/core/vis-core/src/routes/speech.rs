@@ -337,6 +337,11 @@ pub(super) fn submit<'a>(
                 port.submit(SpeechBatch::Transcribe {
                     engine: engine.id,
                     wav: bytes.to_vec(),
+                    preserve_audio: match req.query_str("preserve_audio").as_deref() {
+                        None | Some("false") => false,
+                        Some("true") => true,
+                        _ => return Err(invalid("preserve_audio must be true or false")),
+                    },
                 })
                 .await
                 .map_err(|e| ApiError::new(400, "transcription-failed", e.message()))?

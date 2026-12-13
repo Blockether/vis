@@ -69,7 +69,7 @@
     },
     {
       "definition": "speech_service",
-      "value": {"payload": ["transcribe", {"engine": "gigaam-local", "base64": "UklGRg=="}], "result": {"text": "Cześć"}}
+      "value": {"payload": ["transcribe", {"engine": "gigaam-local", "base64": "UklGRg==", "preserve_audio": true}], "result": {"text": "Cześć", "speech_spans": [{"start_ms": 125, "end_ms": 725}]}}
     },
     {
       "definition": "speech_service",

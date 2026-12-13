@@ -48,13 +48,14 @@ impl Decoder {
         &self,
         assets: &Assets,
         pcm: &[f32],
+        windows: &[std::ops::Range<usize>],
         progress: &mut impl FnMut(u32),
     ) -> Result<Value, String> {
         let mut state = self.state.lock().map_err(|_| "The ASR worker failed")?;
         if state.active.is_some() {
             return Err("Local ASR stream is busy".into());
         }
-        state.model(assets)?.batch(pcm, progress)
+        state.model(assets)?.batch(pcm, windows, progress)
     }
 
     fn run(&self, assets: &Assets, id: String, work: LiveWork) -> Result<Vec<LiveUpdate>, String> {

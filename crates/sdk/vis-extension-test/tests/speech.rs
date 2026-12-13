@@ -32,7 +32,11 @@ async fn speech_round_trip(cx: &CallContext, _: Empty) -> Result<Value> {
         )
         .await?;
     let heard = speech
-        .transcribe(Transcribe::new(b"RIFF".to_vec()).engine("gigaam-local"))
+        .transcribe(
+            Transcribe::new(b"RIFF".to_vec())
+                .engine("gigaam-local")
+                .preserve_audio(),
+        )
         .await?;
     let added = speech
         .add_voice(
@@ -51,6 +55,7 @@ async fn speech_round_trip(cx: &CallContext, _: Empty) -> Result<Value> {
         "label": voices[0].name(),
         "audio": audio.bytes,
         "heard": heard.text,
+        "interval": [heard.speech_spans[0].start_ms, heard.speech_spans[0].end_ms],
         "added": added.label,
         "renamed": renamed.label,
         "removed": removed,
@@ -112,6 +117,7 @@ async fn speech_calls_follow_the_contract_payloads() {
                     "label": "M1 (male)",
                     "audio": [82, 73, 70, 70],
                     "heard": "Cześć",
+                    "interval": [125,725],
                     "added": "Ada",
                     "renamed": "Ada L",
                     "removed": true,

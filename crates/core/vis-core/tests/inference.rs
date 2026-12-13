@@ -769,7 +769,12 @@ impl Inference for Models {
         Box::pin(async move {
             self.record("submit");
             match work {
-                SpeechBatch::Transcribe { engine, wav } => {
+                SpeechBatch::Transcribe {
+                    engine,
+                    wav,
+                    preserve_audio,
+                } => {
+                    assert!(!preserve_audio);
                     assert_eq!(engine, "fake");
                     assert_eq!(wav.len(), 44);
                     Ok(row("transcribe", false))

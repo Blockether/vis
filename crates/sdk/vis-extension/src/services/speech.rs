@@ -80,6 +80,7 @@ impl Speak {
 /// Audio to transcribe. Build it with [`Speech::transcribe`] and its setters.
 #[derive(Clone, Debug)]
 pub struct Transcribe {
+    preserve_audio: bool,
     wav: Vec<u8>,
     engine: Option<String>,
     timeout: Option<Duration>,
@@ -91,9 +92,17 @@ impl Transcribe {
     pub fn new(wav: impl Into<Vec<u8>>) -> Self {
         Self {
             wav: wav.into(),
+            preserve_audio: false,
             engine: None,
             timeout: None,
         }
+    }
+
+    /// Decode the whole recording for quality checks, still reporting speech intervals.
+    #[must_use]
+    pub fn preserve_audio(mut self) -> Self {
+        self.preserve_audio = true;
+        self
     }
 
     /// Hear the audio with this engine, for example `gigaam-local`.
@@ -112,6 +121,9 @@ impl Transcribe {
 
     fn options(self) -> Map<String, Value> {
         let mut options = options(self.engine, self.timeout);
+        if self.preserve_audio {
+            options.insert("preserve_audio".into(), Value::Bool(true));
+        }
         options.insert("base64".into(), Value::String(base64::encode(&self.wav)));
         options
     }
@@ -290,9 +302,17 @@ pub struct Audio {
     pub bytes: Vec<u8>,
 }
 
+/// Detected speech in milliseconds on the input recording, excluding the end.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, serde::Serialize)]
+pub struct SpeechSpan {
+    pub start_ms: u64,
+    pub end_ms: u64,
+}
+
 /// What an engine heard.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, serde::Serialize)]
 pub struct Transcription {
+    pub speech_spans: Vec<SpeechSpan>,
     #[serde(default)]
     pub text: String,
 }
