@@ -150,6 +150,28 @@ float vis_bert_score(const vis_bert *b, const char *text, size_t len, size_t *wi
 /* Human-readable model summary ("" for NULL). */
 const char *vis_bert_info(const vis_bert *b);
 
+/* ---------------------------------------------------------------- voice activity detection
+ * A 'VVAD' model (tools/convert_fireredvad.py, FireRedVAD Stream-VAD): the speech probability of each 10 ms frame of
+ * 16 kHz audio, causal, with no lookahead past the 25 ms frame. One loaded model serves any number of streams; a stream
+ * is used by one thread at a time. Frame i covers samples [160 i, 160 i + 400) of everything fed since the last reset,
+ * and its probability does not depend on how the audio was split into calls. */
+typedef struct tstt_vad tstt_vad;
+typedef struct tstt_vad_stream tstt_vad_stream;
+/* Reads and validates a .vvad file, or uses a model image already in memory (the buffer must stay alive and be
+ * 64-byte aligned). NULL on a malformed model (a message goes to stderr). */
+tstt_vad *tstt_vad_load(const char *path);
+tstt_vad *tstt_vad_load_from_memory(const void *buf, size_t size);
+void tstt_vad_free(tstt_vad *v);
+const char *tstt_vad_info(const tstt_vad *v); /* human-readable summary ("" for NULL) */
+tstt_vad_stream *tstt_vad_stream_new(const tstt_vad *v);
+void tstt_vad_stream_reset(tstt_vad_stream *s); /* forget all audio: the next sample starts frame 0 */
+void tstt_vad_stream_free(tstt_vad_stream *s);
+/* Frames that feeding n_samples more would complete (-1 for bad arguments). */
+long tstt_vad_frames(const tstt_vad_stream *s, long n_samples);
+/* Feeds samples in [-1, 1] and writes the probability of each completed frame. Returns the frame count, or -1 (and
+ * takes nothing) for a NULL stream, NaN/Inf samples or cap below tstt_vad_frames. */
+int tstt_vad_feed(tstt_vad_stream *s, const float *pcm, int n_samples, float *prob, int cap);
+
 #ifdef __cplusplus
 }
 #endif

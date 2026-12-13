@@ -6,6 +6,8 @@
 //! probability of a text, one model shared by any number of threads. The model file carries its own tokenizer:
 //! WordPiece for the MiniLM family, a SentencePiece unigram table with the tokenizer's precompiled charsmap for the
 //! XLM-R family (multilingual-e5, paraphrase-multilingual-MiniLM).
+//! A [`Vad`] loads one `.vvad` voice activity detector: a [`VadStream`] returns the speech probability of each
+//! 10 ms of live audio.
 
 use std::alloc::{Layout, alloc, dealloc};
 use std::ffi::{CStr, CString, c_char, c_int, c_long, c_void};
@@ -610,6 +612,175 @@ impl fmt::Debug for BertClassifier {
         f.debug_struct("BertClassifier")
             .field("raw", &self.raw)
             .finish()
+    }
+}
+
+/// Samples per voice activity frame: one probability per 10 ms.
+pub const VAD_HOP: usize = 160;
+/// Samples the first voice activity frame needs (25 ms).
+pub const VAD_WINDOW: usize = 400;
+
+#[repr(C)]
+struct RawVad {
+    _private: [u8; 0],
+}
+
+#[repr(C)]
+struct RawVadStream {
+    _private: [u8; 0],
+}
+
+unsafe extern "C" {
+    fn tstt_vad_load(path: *const c_char) -> *mut RawVad;
+    fn tstt_vad_load_from_memory(buf: *const c_void, size: usize) -> *mut RawVad;
+    fn tstt_vad_free(v: *mut RawVad);
+    fn tstt_vad_info(v: *const RawVad) -> *const c_char;
+    fn tstt_vad_stream_new(v: *const RawVad) -> *mut RawVadStream;
+    fn tstt_vad_stream_reset(s: *mut RawVadStream);
+    fn tstt_vad_stream_free(s: *mut RawVadStream);
+    fn tstt_vad_frames(s: *const RawVadStream, n_samples: c_long) -> c_long;
+    fn tstt_vad_feed(
+        s: *mut RawVadStream,
+        pcm: *const f32,
+        n_samples: c_int,
+        prob: *mut f32,
+        cap: c_int,
+    ) -> c_int;
+}
+
+struct VadModel {
+    raw: NonNull<RawVad>,
+    _image: Option<Image>,
+}
+
+// SAFETY: the C model is immutable after load; streams keep all mutable state.
+unsafe impl Send for VadModel {}
+// SAFETY: see above.
+unsafe impl Sync for VadModel {}
+
+impl Drop for VadModel {
+    fn drop(&mut self) {
+        // SAFETY: raw came from a load call and is freed once, after every stream (they hold an Arc).
+        unsafe { tstt_vad_free(self.raw.as_ptr()) }
+    }
+}
+
+/// One loaded voice activity detector (a `.vvad` file: FireRedVAD Stream-VAD, int8 weights).
+///
+/// Cheap to clone; any number of [`VadStream`]s share the weights.
+#[derive(Clone)]
+pub struct Vad(Arc<VadModel>);
+
+impl Vad {
+    /// Copies a `.vvad` image and loads it from memory.
+    pub fn load(bytes: &[u8]) -> Result<Self, Error> {
+        let image = Image::copy(bytes).ok_or_else(|| Error::Load("model image".to_string()))?;
+        // SAFETY: the buffer is aligned and outlives the model (dropped after tstt_vad_free).
+        let raw = NonNull::new(unsafe {
+            tstt_vad_load_from_memory(image.ptr.as_ptr().cast(), bytes.len())
+        })
+        .ok_or_else(|| Error::Load("model image".to_string()))?;
+        Ok(Self(Arc::new(VadModel {
+            raw,
+            _image: Some(image),
+        })))
+    }
+
+    /// Reads and validates a `.vvad` file.
+    pub fn open(path: &Path) -> Result<Self, Error> {
+        let shown = path.display().to_string();
+        let c = CString::new(path.as_os_str().to_string_lossy().as_bytes())
+            .map_err(|_| Error::Load(shown.clone()))?;
+        // SAFETY: c is a valid NUL-terminated path.
+        let raw = NonNull::new(unsafe { tstt_vad_load(c.as_ptr()) }).ok_or(Error::Load(shown))?;
+        Ok(Self(Arc::new(VadModel { raw, _image: None })))
+    }
+
+    /// A new stream at frame 0.
+    pub fn stream(&self) -> Result<VadStream, Error> {
+        // SAFETY: the model is loaded; the stream holds an Arc to it.
+        let raw = NonNull::new(unsafe { tstt_vad_stream_new(self.0.raw.as_ptr()) })
+            .ok_or(Error::Decode)?;
+        Ok(VadStream {
+            raw,
+            _model: Arc::clone(&self.0),
+        })
+    }
+
+    /// Human-readable model summary.
+    #[must_use]
+    pub fn info(&self) -> String {
+        // SAFETY: raw is a loaded model.
+        let ptr = unsafe { tstt_vad_info(self.0.raw.as_ptr()) };
+        // SAFETY: the engine keeps the string inside the model, alive as long as self.
+        unsafe { CStr::from_ptr(ptr) }
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
+impl fmt::Debug for Vad {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Vad").field("raw", &self.0.raw).finish()
+    }
+}
+
+/// Live voice activity over one audio stream: the speech probability of each 10 ms frame.
+///
+/// Frame `i` covers samples `160 i .. 160 i + 400` of everything fed since the last [`VadStream::reset`]. Its
+/// probability does not depend on how the audio was split into feeds.
+pub struct VadStream {
+    raw: NonNull<RawVadStream>,
+    _model: Arc<VadModel>,
+}
+
+// SAFETY: a stream owns its state and is used through &mut self only.
+unsafe impl Send for VadStream {}
+
+impl VadStream {
+    /// Feeds 16 kHz samples and returns the probability of each frame they complete.
+    pub fn feed(&mut self, samples: &[f32]) -> Result<Vec<f32>, Error> {
+        if samples.iter().any(|v| !v.is_finite()) {
+            return Err(Error::Audio("non-finite sample"));
+        }
+        let mut out = Vec::new();
+        for part in samples.chunks(1 << 24) {
+            let n = c_int::try_from(part.len()).map_err(|_| Error::Decode)?;
+            // SAFETY: raw is a live stream; the count only reads its buffered sample count.
+            let frames = unsafe { tstt_vad_frames(self.raw.as_ptr(), c_long::from(n)) };
+            let frames = usize::try_from(frames).map_err(|_| Error::Decode)?;
+            let cap = c_int::try_from(frames).map_err(|_| Error::Decode)?;
+            let start = out.len();
+            out.resize(start.checked_add(frames).ok_or(Error::Decode)?, 0.0);
+            let room = out.get_mut(start..).ok_or(Error::Decode)?;
+            // SAFETY: part has n samples; room holds the frames counted above.
+            let got = unsafe {
+                tstt_vad_feed(self.raw.as_ptr(), part.as_ptr(), n, room.as_mut_ptr(), cap)
+            };
+            if got != cap {
+                return Err(Error::Decode);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Forgets all audio: the next sample starts frame 0.
+    pub fn reset(&mut self) {
+        // SAFETY: raw is a live stream.
+        unsafe { tstt_vad_stream_reset(self.raw.as_ptr()) }
+    }
+}
+
+impl Drop for VadStream {
+    fn drop(&mut self) {
+        // SAFETY: raw came from tstt_vad_stream_new and is freed once, before the model (the Arc).
+        unsafe { tstt_vad_stream_free(self.raw.as_ptr()) }
+    }
+}
+
+impl fmt::Debug for VadStream {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VadStream").field("raw", &self.raw).finish()
     }
 }
 

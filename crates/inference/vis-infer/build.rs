@@ -2,7 +2,7 @@
 
 use std::env;
 
-const SOURCES: [&str; 8] = [
+const SOURCES: [&str; 9] = [
     "frontend.c",
     "model.c",
     "wav.c",
@@ -11,6 +11,7 @@ const SOURCES: [&str; 8] = [
     "bert.c",
     "bert_tok.c",
     "spm.c",
+    "vad.c",
 ];
 
 fn base() -> cc::Build {

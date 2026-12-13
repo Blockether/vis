@@ -69,6 +69,8 @@ static void power512(const float *x, float *pw, float *re, float *im) {
     }
 }
 
+void tstt_power512(const float *x, float *pw, float *re, float *im) { power512(x, pw, re, im); }
+
 int tstt_mel_frames(int L) { return L < 2 ? 0 : L / HOP + 1; }
 
 /* pre-emphasized sample j of the reflect-padded signal (torch.stft center=True), computed on the fly so no padded

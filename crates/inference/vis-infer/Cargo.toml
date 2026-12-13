@@ -1,6 +1,6 @@
 [package]
 name = "vis-infer"
-description = "C speech recognition engine (GigaAM, Cohere Transcribe) with a safe Rust API"
+description = "C speech engine (GigaAM, Cohere Transcribe, FireRedVAD) with a safe Rust API"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -178,6 +178,8 @@ void tstt_mel_range_s(const float *window, const float *fb, const float *audio, 
 void tstt_mel_normalize(float *mel, int T); /* 80 bins */
 void tstt_mel_normalize_nemo(float *mel, int T, int n_mel);
 void tstt_frontend_init(void);
+/* |X[k]|^2, k = 0..256, of a real 512-sample frame; re, im: 256 floats of scratch each (after tstt_frontend_init) */
+void tstt_power512(const float *x, float *pw, float *re, float *im);
 #ifdef TSTT_COHERE
 int tstt_mel_frames_cohere(int L);
 void tstt_mel_range_cohere_s(const float *window, const float *fb, const float *audio, int L, int n_mel, int t0, int t1,

@@ -395,3 +395,145 @@ fn speaks_polish_with_a_preset_voice() {
         Err(Error::Option("text, language or voice"))
     );
 }
+
+/// A tiny `.vvad` image (one FSMN layer, H = P = 16, two taps) with fixed f32 weights.
+fn tiny_vad() -> Vec<u8> {
+    let (h, p, n) = (16usize, 16usize, 2usize);
+    let wave = |len: usize, k: f32| -> Vec<f32> {
+        (0..len)
+            .map(|i| ((i as f32 * k).sin() * 0.3).clamp(-1.0, 1.0))
+            .collect()
+    };
+    let tensors: Vec<(&str, Vec<usize>, Vec<f32>)> = vec![
+        ("fe.window", vec![400], vec![1.0; 400]),
+        (
+            "fe.fb",
+            vec![80 * 256],
+            (0..80 * 256)
+                .map(|i| if i % 256 == i / 256 + 2 { 1.0 } else { 0.0 })
+                .collect(),
+        ),
+        ("fe.mean", vec![80], vec![10.0; 80]),
+        ("fe.istd", vec![80], vec![0.2; 80]),
+        ("in.fc1.w", vec![h, 80], wave(h * 80, 0.37)),
+        ("in.fc1.b", vec![h], wave(h, 0.11)),
+        ("in.fc2.w", vec![p, h], wave(p * h, 0.53)),
+        ("in.fc2.b", vec![p], wave(p, 0.29)),
+        ("in.mem", vec![n * p], wave(n * p, 0.71)),
+        ("dnn.w", vec![h, p], wave(h * p, 0.19)),
+        ("dnn.b", vec![h], wave(h, 0.43)),
+        ("out.w", vec![h], wave(h, 0.61)),
+        ("out.b", vec![1], vec![0.1]),
+    ];
+    let words = [
+        1u32,
+        tensors.len() as u32,
+        1,
+        h as u32,
+        p as u32,
+        n as u32,
+        80,
+    ];
+    let mut head = b"VVAD".to_vec();
+    for i in 0..18 {
+        head.extend_from_slice(&words.get(i).copied().unwrap_or(0).to_le_bytes());
+    }
+    let base = (head.len() + 128 * tensors.len()).next_multiple_of(64);
+    let mut data = Vec::new();
+    for (name, shape, values) in &tensors {
+        data.resize(data.len().next_multiple_of(64), 0);
+        let mut entry = [0u8; 128];
+        entry[..name.len()].copy_from_slice(name.as_bytes());
+        let mut dims = [1u32; 4];
+        for (d, s) in dims.iter_mut().zip(shape) {
+            *d = *s as u32;
+        }
+        let mut at = 64;
+        for word in [
+            0,
+            shape.len() as u32,
+            dims[0],
+            dims[1],
+            dims[2],
+            dims[3],
+            0,
+            0,
+        ] {
+            entry[at..at + 4].copy_from_slice(&word.to_le_bytes());
+            at += 4;
+        }
+        entry[96..104].copy_from_slice(&((base + data.len()) as u64).to_le_bytes());
+        entry[104..112].copy_from_slice(&((values.len() * 4) as u64).to_le_bytes());
+        head.extend_from_slice(&entry);
+        data.extend(values.iter().flat_map(|v| v.to_le_bytes()));
+    }
+    head.resize(base, 0);
+    head.extend_from_slice(&data);
+    head
+}
+
+#[test]
+fn vad_frames_do_not_depend_on_how_audio_is_split() {
+    let vad = Vad::load(&tiny_vad()).unwrap();
+    let audio: Vec<f32> = (0..16_000)
+        .map(|i| (i as f32 * 0.05).sin() * 0.4 * (i as f32 / 16_000.0))
+        .collect();
+    let whole = vad.stream().unwrap().feed(&audio).unwrap();
+    assert_eq!(whole.len(), (audio.len() - VAD_WINDOW) / VAD_HOP + 1);
+    assert!(whole.iter().all(|p| (0.0..=1.0).contains(p)), "{whole:?}");
+    let mut stream = vad.stream().unwrap();
+    let mut parts = Vec::new();
+    for piece in audio.chunks(320) {
+        parts.extend(stream.feed(piece).unwrap());
+    }
+    assert_eq!(parts, whole);
+    stream.reset();
+    assert_eq!(stream.feed(&audio[..399]).unwrap(), Vec::<f32>::new());
+    assert_eq!(stream.feed(&audio[399..400]).unwrap(), whole[..1].to_vec());
+}
+
+#[test]
+fn vad_refuses_bad_audio_and_bad_files() {
+    let vad = Vad::load(&tiny_vad()).unwrap();
+    let mut stream = vad.stream().unwrap();
+    assert_eq!(
+        stream.feed(&[0.0, f32::NAN]),
+        Err(Error::Audio("non-finite sample"))
+    );
+    assert_eq!(
+        stream.feed(&[0.0; 400]).unwrap().len(),
+        1,
+        "a refused feed takes nothing"
+    );
+    assert!(matches!(
+        Vad::load(b"VVAD but nothing else"),
+        Err(Error::Load(_))
+    ));
+    assert!(matches!(
+        Vad::open(Path::new("/nonexistent/vad.vvad")),
+        Err(Error::Load(_))
+    ));
+    let mut cut = tiny_vad();
+    cut.truncate(cut.len() - 4);
+    assert!(matches!(Vad::load(&cut), Err(Error::Load(_))));
+}
+
+/// Real model check: `VIS_INFER_VAD=<fireredvad.vvad> VIS_INFER_WAV=<16 kHz speech wav> cargo test -p vis-infer real_vad`.
+#[test]
+fn real_vad_hears_speech_and_not_silence() {
+    let (Some(model), Some(wav)) = (
+        std::env::var_os("VIS_INFER_VAD"),
+        std::env::var_os("VIS_INFER_WAV"),
+    ) else {
+        return;
+    };
+    let vad = Vad::open(Path::new(&model)).unwrap();
+    let pcm = read_wav(Path::new(&wav)).unwrap();
+    let speech = vad.stream().unwrap().feed(&pcm).unwrap();
+    assert!(
+        speech.iter().filter(|p| **p >= 0.5).count() * 5 > speech.len(),
+        "speech under 20%"
+    );
+    let quiet = vad.stream().unwrap().feed(&vec![0.0; 32_000]).unwrap();
+    assert!(quiet.iter().all(|p| *p < 0.5), "{quiet:?}");
+}
