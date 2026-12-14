@@ -50,8 +50,59 @@ struct Row {
 pub(in super::super) struct Scope<'a>(&'a Activity, &'a CallId);
 
 impl Scope<'_> {
-    pub(in super::super) async fn finish(&self, state: State) {
-        let _ = self.0.emit(self.1, state, None).await;
+    pub(in super::super) async fn finish(&self, state: State, result: Option<&Value>) {
+        let card = result.and_then(|value| {
+            let slot = self.0.projection.borrow();
+            slot.as_ref()?
+                .rows
+                .iter()
+                .find(|row| row.call == *self.1)?
+                .result_card(value)
+        });
+        let _ = self.0.emit(self.1, state, card).await;
+    }
+}
+
+impl Row {
+    // Decode by reference. Grouped findings expand back into one message per site.
+    fn result_card(&self, value: &Value) -> Option<(Value, usize)> {
+        use serde::Deserialize;
+        use vis_tools::language::presentation as view;
+        if self.presentation.is_some()
+            || !matches!(self.presenter.as_str(), "tests" | "format" | "lint")
+        {
+            return None;
+        }
+        let mut budget = MAX_PRESENTATION;
+        for row in ["failures", "diagnostics"]
+            .into_iter()
+            .filter_map(|key| value.get(key)?.as_array())
+            .flatten()
+        {
+            let copies = row
+                .get("also")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            let bytes = ["message", "rule"]
+                .into_iter()
+                .filter_map(|k| row.get(k)?.as_str())
+                .map(str::len)
+                .sum::<usize>();
+            budget = budget.checked_sub(copies.checked_mul(bytes)?)?;
+        }
+        let label = &self.operation;
+        let card = match self.presenter.as_str() {
+            "tests" => view::test_presentation(label, &Deserialize::deserialize(value).ok()?),
+            "format" => view::format_presentation(label, &Deserialize::deserialize(value).ok()?),
+            "lint" if value.get("errors").is_some() => {
+                view::lint_presentation(label, &Deserialize::deserialize(value).ok()?)
+            }
+            "lint" => view::syntax_presentation(label, &Deserialize::deserialize(value).ok()?),
+            _ => return None,
+        };
+        let bytes = vis_codec::wire::canonical_json_str(&card).len();
+        (bytes <= MAX_PRESENTATION && vis_guest::runtime::services::activity_presentation(&card))
+            .then_some((card, bytes))
     }
 }
 
@@ -250,6 +301,36 @@ impl Projection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn language_activity_uses_the_result_unless_the_worker_published_its_own() {
+        let mut row = Row {
+            call: CallId("tests".into()),
+            operation: "run_tests".into(),
+            presenter: "tests".into(),
+            state: State::Running,
+            presentation: None,
+            bytes: 0,
+        };
+        let result = json!({"language":"go","passed":3,"total":3,"failed":0,"skipped":0,"failures":[],"duration_ms":10,"is_passed":true});
+        let (card, _) = row.result_card(&result).unwrap();
+        assert_eq!(card["summary"], "3 passed");
+        assert_eq!(card["verdict"], "passed");
+        assert!(row.result_card(&json!({"language":"go"})).is_none());
+        row.presentation = Some(card);
+        assert!(row.result_card(&result).is_none());
+        row.presentation = None;
+        row.presenter = "lint".into();
+        let lint = json!({"language":"go","files":2,"errors":2,"warnings":0,"is_clean":false,"diagnostics":[{"level":"error","message":"unused","path":"a.go","line":1,"column":1,"count":2,"also":[{"path":"b.go","line":2,"column":1,"position":1}]}]});
+        let (card, _) = row.result_card(&lint).unwrap();
+        assert_eq!(card["verdict"], "failed");
+        assert!(card.to_string().contains("b.go"));
+        row.presenter = "format".into();
+        assert!(
+            row.result_card(&json!({"language":"go","changed":["a.go"],"unchanged":[]}))
+                .is_some()
+        );
+    }
 
     #[test]
     fn activity_keeps_nested_rows_and_cancels_only_the_matching_form() {

@@ -94,7 +94,7 @@ pub(super) async fn invoke(
             Err(fault) if fault.code == "cancelled" => State::Cancelled,
             Err(_) => State::Failed,
         };
-        activity.finish(state).await;
+        activity.finish(state, reply.as_ref().ok()).await;
     }
     reply.map_err(|error| {
         ApiError::new(
