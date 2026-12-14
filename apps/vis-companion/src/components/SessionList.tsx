@@ -362,7 +362,7 @@ const OFFSCREEN_ROW_CLASS =
 export const SessionRow = memo(function SessionRow({
   session,
   group,
-  location,
+  isSearchResult = false,
   draft,
   conn,
   commands,
@@ -384,11 +384,7 @@ export const SessionRow = memo(function SessionRow({
    * group owns both, so a rename or a recolour reaches every row wearing it at once.
    */
   group: SessionGroup | null;
-  /**
-   * Search names the location explicitly and does not use a group colour rail. An absent
-   * part is not named: with one project or one group it tells no rows apart.
-   */
-  location?: { project?: string; group?: string };
+  isSearchResult?: boolean;
   /** This device's unsent composer content for the session; EMPTY when there is none. */
   draft: DraftMessage;
   conn: GatewayConn;
@@ -453,7 +449,7 @@ export const SessionRow = memo(function SessionRow({
   const isPutAway = sessionIsArchived(session) || group?.archived_at != null;
   const status = statusLabel(session, stopped, hasUnsent, unread, isPutAway);
   // A grouped row outside search carries its group's colour as a 4px leading rail.
-  const hasRail = !location && typeof session.group_id === 'string' && session.group_id !== '';
+  const hasRail = !isSearchResult && typeof session.group_id === 'string' && session.group_id !== '';
   // The right chevron is a real DISCLOSURE, not decoration: it opens this
   // session's usage rollup in place. It stays a sibling of the open-session
   // button, never nested inside it, so "tell me more" cannot navigate away.
@@ -884,20 +880,6 @@ export const SessionRow = memo(function SessionRow({
                     </span>
                   )}
                 </span>
-                {/* ONE LINE: the title, its status and its age. The id and the turn count left the
-              row; only a search result keeps a second line, for where the session lives. */}
-                {location && (location.project !== undefined || location.group !== undefined) && (
-                  <span data-session-location className="col-span-full row-start-2 flex min-w-0 items-center gap-x-2 font-mono text-meta italic text-dialog-hint">
-                    {location.project !== undefined && (
-                      <span className="flex min-w-0 gap-x-1"><strong className="shrink-0 font-bold">Project:</strong> <span className="max-w-[12ch] truncate" title={location.project}>{location.project}</span></span>
-                    )}
-                    {/* Flex drops this space from the layout; text and screen readers keep it. */}
-                    {location.project !== undefined && location.group !== undefined && ' '}
-                    {location.group !== undefined && (
-                      <span className="flex min-w-0 gap-x-1"><strong className="shrink-0 font-bold">Group:</strong> <span className="max-w-[12ch] truncate" title={location.group}>{location.group}</span></span>
-                    )}
-                  </span>
-                )}
                 <span className="col-start-2 row-start-1 inline-flex shrink-0 items-center gap-2 justify-self-end">
                   <span
                     data-session-favorite-slot
@@ -913,7 +895,7 @@ export const SessionRow = memo(function SessionRow({
                   </span>
                   {renameBusy && (
                     <span role="status" className="font-mono text-chip font-bold tracking-[0.08em] text-dialog-hint">
-                      {location ? 'SAVING' : 'Saving'}
+                      {isSearchResult ? 'SAVING' : 'Saving'}
                     </span>
                   )}
                 </span>

@@ -48,15 +48,6 @@ describe('the order the reader is looking at', () => {
   // Regression: repository headers jumped even while session order was held.
   // Snapshot/response order must not override the canonical root ordering.
   it('keeps repository headers fixed across reordered poll answers and search', async () => {
-    const expectProjectLocations = (region: HTMLElement) => {
-      for (const name of ['a', 'b']) {
-        // The bold label and project name are separate text nodes. A session in no group
-        // names only its project, so the location line has the same text: take the part.
-        const project = within(region).getByText((_, element) => element?.textContent === `Project: ${name}`
-          && !element.hasAttribute('data-session-location'));
-        expect(project).toBeVisible();
-      }
-    };
     const a = listSession({ ...row('a', 12), root: '/repo/a' });
     const b = listSession({ ...row('b', 11), root: '/repo/b' });
     const view = renderSessionsScreen({ machines: [{ sessions: [a, b] }] });
@@ -76,12 +67,13 @@ describe('the order the reader is looking at', () => {
 
     act(() => view.setQuery('Session'));
     await settle(1_000);
-    // The main list keeps its headers. Search shows explicit locations on flat rows.
+    // The main list keeps its headers. Search keeps rows flat.
     const list = screen.getByRole('region', { name: 'Sessions' });
     const results = screen.getByRole('region', { name: 'Matching sessions' });
     expect(projectOrder(list)).toEqual(['/repo/a', '/repo/b']);
     expect(projectOrder(results)).toEqual([]);
-    expectProjectLocations(results);
+    expect(results.querySelectorAll('[data-session-id]')).toHaveLength(2);
+    expect(results).not.toHaveTextContent(/Project:|Group:/);
     act(() => view.setQuery(''));
     await settle(50);
     // Clearing the field keeps flat recents without changing the main list.
@@ -91,7 +83,8 @@ describe('the order the reader is looking at', () => {
     ]);
     const recents = screen.getByRole('region', { name: 'Recent sessions' });
     expect(projectOrder(recents)).toEqual([]);
-    expectProjectLocations(recents);
+    expect(recents.querySelectorAll('[data-session-id]')).toHaveLength(2);
+    expect(recents).not.toHaveTextContent(/Project:|Group:/);
   });
 
   it('uses the same repository order for a cached first paint and its revalidation', async () => {

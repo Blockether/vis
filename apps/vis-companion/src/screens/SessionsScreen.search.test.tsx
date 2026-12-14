@@ -702,7 +702,7 @@ async function choose(picker: HTMLElement, option: string) {
 }
 
 // The search scope belongs on the gateway request, not on the held list window.
-describe('explicit search locations and scopes', () => {
+describe('session search scopes', () => {
   // The results end in a mark that loads the next page once it is in view. jsdom lays
   // nothing out, so `reachEnd` stands in for the reader scrolling to the last row.
   const ends = new Set<EndObserver>();
@@ -757,7 +757,7 @@ describe('explicit search locations and scopes', () => {
     globalThis.IntersectionObserver = jsdomObserver;
     ends.clear();
   });
-  it('names each project and group, offers groups only inside a project and sends OR-group scopes', async () => {
+  it('omits project and group names from rows, offers groups only inside a project and sends OR-group scopes', async () => {
     const rows = [
       listSession({ id: 'one', title: 'Needle one', project_id: 'p1', project_name: 'Workbench', group_id: 'g1' }),
       listSession({ id: 'two', title: 'Needle two', project_id: 'p1', project_name: 'Workbench', group_id: 'g2' }),
@@ -781,10 +781,7 @@ describe('explicit search locations and scopes', () => {
     await search(view, 'needle');
     const results = screen.getByRole('region', { name: 'Matching sessions' });
     expect(within(results).getByText('Needle one')).toBeVisible();
-    const location = within(results).getByText('Needle one').closest('[data-session-id]')!
-      .querySelector<HTMLElement>('[data-session-location]')!;
-    // Space, not a middle dot, separates the two parts (Hallmark: no dot-joined meta).
-    expect(location).toHaveTextContent(/^Project: Workbench Group: Planning$/);
+    expect(results).not.toHaveTextContent(/Workbench|Planning/);
     const project = screen.getByRole('combobox', { name: 'Project' });
     // With one machine there is no machine to choose.
     expect(screen.queryByRole('combobox', { name: 'Machine' })).not.toBeInTheDocument();
@@ -814,7 +811,7 @@ describe('explicit search locations and scopes', () => {
   });
   // User request: one project or one group has nothing to choose, so search shows no
   // picker for it and no row names it.
-  it('with one project offers its groups and names only the group', async () => {
+  it('with one project offers its groups without naming them in rows', async () => {
     const view = renderSessionsScreen({ machines: [{
       label: 'alpha',
       sessions: [
@@ -834,8 +831,8 @@ describe('explicit search locations and scopes', () => {
     const groups = screen.getByRole('combobox', { name: 'Groups' });
     expect(screen.queryByRole('combobox', { name: 'Project' })).not.toBeInTheDocument();
     const results = screen.getByRole('region', { name: 'Matching sessions' });
-    expect(within(results).getByText('Needle one').closest('[data-session-id]')!
-      .querySelector('[data-session-location]')).toHaveTextContent(/^Group: Planning$/);
+    expect(within(results).getByText('Needle one')).toBeVisible();
+    expect(results).not.toHaveTextContent(/Workbench|Planning/);
     await user.click(groups);
     await user.click(screen.getByRole('option', { name: 'Review' }));
     expect(searchParams(view.requests, 'group_ids').at(-1)).toBe('g2');
@@ -853,8 +850,8 @@ describe('explicit search locations and scopes', () => {
     restore = view.restore;
     await search(view, 'needle');
     const results = screen.getByRole('region', { name: 'Matching sessions' });
-    expect(within(results).getByText('Needle one').closest('[data-session-id]')!
-      .querySelector('[data-session-location]')).toBeNull();
+    expect(within(results).getByText('Needle one')).toBeVisible();
+    expect(results).not.toHaveTextContent(/Workbench|Planning/);
     expect(screen.queryByRole('combobox', { name: 'Project' })).not.toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Groups' })).not.toBeInTheDocument();
   });
@@ -900,7 +897,7 @@ describe('explicit search locations and scopes', () => {
     await reachEnd();
     expect(within(results).getByText('Needle 3')).toBeVisible();
     expect(screen.getByText('4 matches')).toBeVisible();
-    expect(within(results).getAllByText('Workbench')).toHaveLength(4);
+    expect(results).not.toHaveTextContent('Workbench');
     const last = view.requests.filter((request) => request.path.startsWith('/v1/sessions/actions/search')).at(-1)!;
     const params = new URLSearchParams(last.path.split('?')[1]);
     expect(params.get('project_id')).toBe('p1');
@@ -1032,7 +1029,7 @@ describe('explicit search locations and scopes', () => {
         : fetch(input, init);
     await search(view, 'needle');
     const results = screen.getByRole('region', { name: 'Matching sessions' });
-    expect(within(results).getByText('Planning')).toBeVisible();
+    expect(within(results).getByText('Needle work')).toBeVisible();
     expect(screen.getByText('Some project and group choices could not be read. Reopen search to retry.')).toBeVisible();
     await user.click(screen.getByRole('combobox', { name: 'Project' }));
     expect(screen.getByRole('option', { name: 'Workbench' })).toBeVisible();

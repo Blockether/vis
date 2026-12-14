@@ -3,7 +3,7 @@ import { Select } from '@/components/ui/select';
 import { Text } from '@/components/ui/text';
 import { SessionRow } from '../../components/SessionList';
 import { EMPTY_DRAFT_MESSAGE, draftMessageKey } from '../../lib/draft-messages';
-import { machineKey, machineLabel, projectLabel, sessionRowKey } from '../../lib/fleet';
+import { machineKey, machineLabel, sessionRowKey } from '../../lib/fleet';
 import type { GatewayClient } from '../../lib/gateway';
 import type { GatewayConn, Project, Session, SessionGroup } from '../../lib/types';
 import type { SessionRowsContext } from './SessionProjectGroups';
@@ -94,28 +94,13 @@ export function useSessionSearchScope(
     };
     return { key: JSON.stringify([machineScope, filters.project, filters.groups]), machine, accepts, request, includes };
   }, [filters, machineScope]);
-  // One project or one group has nothing to choose and nothing to tell rows apart by.
-  // Until the catalog is read, the pickers wait and rows keep the full location.
   const isProjectChoice = projects.length > 1;
   const isGroupChoice = options.length > 1 || filters.groups.length > 0;
-  const namesProject = projects.length !== 1;
-  const namesGroup = projects.length === 0 || projects.some((entry) => entry.unread)
-    || projects.reduce((count, entry) => count + entry.groups.length, 0) > 1;
-  const location = (conn: GatewayConn, session: Session) => {
-    const entries = catalog.filter((entry) => machineKey(entry.conn) === machineKey(conn));
-    const group = entries.flatMap((entry) => entry.groups).find((entry) => entry.id === session.group_id) ?? null;
-    const project = entries.find((entry) => entry.project.id === session.project_id)?.project;
-    return {
-      ...(namesProject ? {
-        project: project?.name || session.project_name || (session.project_id ? session.project_id : projectLabel([session])),
-      } : {}),
-      // A session in no group names none: "Group: No group" tells the reader nothing.
-      ...(namesGroup && session.group_id ? { group: group?.name || session.group_id } : {}),
-      groupRecord: group,
-    };
-  };
+  const groupFor = (conn: GatewayConn, session: Session) => catalog
+    .filter((entry) => machineKey(entry.conn) === machineKey(conn))
+    .flatMap((entry) => entry.groups).find((group) => group.id === session.group_id) ?? null;
   return {
-    wire, location,
+    wire, groupFor,
     projects, options, filters, failure, isProjectChoice, isGroupChoice,
     setProject: (project: string) => setStored({ machineScope, project, groups: [] }),
     setGroups: (groups: string[]) => setStored({ ...filters, groups }),
@@ -215,17 +200,15 @@ function ScopeChoice({ id, label, children }: { id: string; label: string; child
   );
 }
 
-/** Search answers are flat, in gateway order, with literal location names instead of palette marks. */
+/** Search answers are flat, in gateway order. */
 export function SearchSessionRows({ conn, sessions, context, scope }: {
   conn: GatewayConn; sessions: Session[]; context: SessionRowsContext; scope: SearchScope;
 }) {
   return sessions.map((session) => {
-    const at = scope.location(conn, session);
     const rowKey = sessionRowKey(conn, session.id);
     const deletion = context.actions.deletion;
     return (
-      <SessionRow key={rowKey} conn={conn} session={session} group={at.groupRecord}
-        location={{ project: at.project, group: at.group }}
+      <SessionRow key={rowKey} conn={conn} session={session} group={scope.groupFor(conn, session)} isSearchResult
         draft={context.drafts[draftMessageKey(conn.url, session.id)] ?? EMPTY_DRAFT_MESSAGE}
         needle={context.needle} commands={context.actions.commands}
         deletion={deletion.target?.session.id === session.id && machineKey(deletion.target.conn) === machineKey(conn) ? deletion : null}
