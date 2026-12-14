@@ -3,6 +3,7 @@
 use super::*;
 use crate::host::extensions::{Installed as Workers, InstalledContext};
 use std::collections::BTreeSet;
+use tokio::sync::{OwnedMutexGuard, RwLock, RwLockReadGuard};
 use vis_core::{
     services::ApiFuture,
     store::SettingOwner,
@@ -12,7 +13,8 @@ use vis_core::{
 #[derive(Default)]
 pub(super) struct Scopes {
     rows: RefCell<Vec<ScopeRow>>,
-    loading: Mutex<()>,
+    loading: ScopeLoads,
+    reload_barrier: RwLock<()>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -115,6 +117,11 @@ fn extension_digest(declarations: &[Value]) -> Value {
 }
 
 impl Scopes {
+    async fn begin_load(&self, sid: &str) -> (OwnedMutexGuard<()>, RwLockReadGuard<'_, ()>) {
+        let session = self.loading.lock(sid).await;
+        (session, self.reload_barrier.read().await)
+    }
+
     fn keep(&self, key: Key, catalog: Rc<Catalog>) {
         self.rows.borrow_mut().push(ScopeRow {
             key,
@@ -162,18 +169,18 @@ impl Scopes {
     }
 
     pub(super) async fn reload(&self, root: Option<&Path>) {
-        let _load = self.loading.lock().await;
+        let _load = self.reload_barrier.write().await;
         let root = root.map(|root| root.canonicalize().unwrap_or_else(|_| root.into()));
         self.discard(|row| root.is_some() && row.key.root != root);
     }
 
     pub(super) async fn release(&self, sid: &str) {
-        let _load = self.loading.lock().await;
+        let _load = self.begin_load(sid).await;
         self.discard(|row| row.key.session != sid);
     }
 
     fn reap(&self, gateway: &vis_core::Gateway, ttl: Duration, max: usize) -> bool {
-        let Ok(_load) = self.loading.try_lock() else {
+        let Ok(_load) = self.reload_barrier.try_write() else {
             return false;
         };
         let mut rows = self.rows.borrow_mut();
@@ -284,7 +291,7 @@ impl Installed {
                 sources,
             };
             let scopes = &self.extension_scopes;
-            let _load = scopes.loading.lock().await;
+            let _load = scopes.begin_load(sid).await;
             if let Some(catalog) = scopes
                 .rows
                 .borrow_mut()
@@ -462,6 +469,29 @@ mod tests {
         rows.iter()
             .map(|row| (row.key.session.as_str(), row.key.root.as_deref()))
             .collect()
+    }
+
+    #[tokio::test]
+    async fn scope_load_blocks_only_its_session_and_reload() {
+        use std::task::{Context, Waker};
+
+        let scopes = Scopes::default();
+        let first = scopes.begin_load("one").await;
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut same = std::pin::pin!(scopes.begin_load("one"));
+        assert!(same.as_mut().poll(&mut cx).is_pending());
+        let mut other = std::pin::pin!(scopes.release("two"));
+        assert!(other.as_mut().poll(&mut cx).is_ready());
+        let mut reload = std::pin::pin!(scopes.reload(None));
+        assert!(reload.as_mut().poll(&mut cx).is_pending());
+        scopes
+            .rows
+            .borrow_mut()
+            .push(row("one", None, Instant::now()));
+        drop(first);
+        reload.await;
+        assert!(scopes.rows.borrow().is_empty());
+        drop(same.await);
     }
 
     #[tokio::test]

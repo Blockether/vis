@@ -15,7 +15,7 @@ const CALLBACK_MS: u64 = 5_000;
 pub(super) struct Scopes {
     generation: Cell<u64>,
     loaded: RefCell<BTreeMap<String, Loaded>>,
-    loading: Mutex<()>,
+    loading: ScopeLoads,
 }
 
 struct Loaded {
@@ -353,7 +353,7 @@ impl Installed {
             return Ok(None);
         }
         let scopes = &self.provider_scopes;
-        let _load = scopes.loading.lock().await;
+        let _load = scopes.loading.lock(session).await;
         {
             let mut rows = scopes.loaded.borrow_mut();
             if let Some(row) = rows.get_mut(session).filter(|row| {

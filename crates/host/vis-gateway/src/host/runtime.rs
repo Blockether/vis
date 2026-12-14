@@ -81,6 +81,28 @@ use crate::store::{
     guest_files::{Active as AttachmentOwner, GuestFiles},
 };
 
+/// Keep a session's gate alive only while a load holds or awaits it.
+#[derive(Default)]
+struct ScopeLoads {
+    sessions: RefCell<BTreeMap<String, std::sync::Weak<Mutex<()>>>>,
+}
+
+impl ScopeLoads {
+    async fn lock(&self, sid: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let gate = {
+            let mut sessions = self.sessions.borrow_mut();
+            sessions.retain(|_, gate| gate.strong_count() != 0);
+            let entry = sessions.entry(sid.to_owned()).or_default();
+            entry.upgrade().unwrap_or_else(|| {
+                let gate = Arc::new(Mutex::new(()));
+                *entry = Arc::downgrade(&gate);
+                gate
+            })
+        };
+        gate.lock_owned().await
+    }
+}
+
 pub(crate) struct Installed {
     store: NativeStore,
     home: PathBuf,
