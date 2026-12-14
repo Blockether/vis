@@ -185,7 +185,11 @@ fn running_leader(turn: &crate::state::ActiveTurn) -> model::LeaderTurn {
         .entries()
         .into_iter()
         .map(|entry| Step {
-            assistant_prose: entry.assistant_prose,
+            assistant_prose: entry.assistant_prose.or(entry
+                .forms
+                .is_empty()
+                .then_some(entry.content_stream)
+                .flatten()),
             forms: entry
                 .forms
                 .into_iter()
@@ -1471,6 +1475,20 @@ mod artifact_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leader_note_includes_streamed_prose_before_the_step_ends() {
+        let mut turn = crate::state::ActiveTurn::default();
+        turn.trace
+            .repair(vec![crate::state::iteration::IterationEntry {
+                content_stream: Some("Reading the tests.".into()),
+                ..Default::default()
+            }]);
+        assert_eq!(
+            running_leader(&turn).row().unwrap().note,
+            "Reading the tests."
+        );
+    }
 
     #[test]
     fn council_open_remembers_the_way_back() {

@@ -168,7 +168,7 @@ pub(super) fn layout_with_output(
         }
     }
     if !user {
-        bubble.team.append(&mut rows, &bubble.id, cols, folds);
+        bubble.team.append(&mut rows, bubble, cols, folds);
     }
     if !user && !cancelled && !bubble.meta.is_empty() {
         rows.push(Row::new());

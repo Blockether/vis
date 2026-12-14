@@ -12,7 +12,7 @@ import agentsSchema from '../../../../contract/schema/agents.json';
 import { mergeAgents, type GatewayClient } from '../lib/gateway';
 import type { Subagent, TeamClock, TranscriptIteration, TranscriptTurn } from '../lib/types';
 import { councilLine, councilMarkdown, escapeMarkdown, leadLine } from '../lib/council-markdown';
-import { outlineStatus } from '../lib/transcript-outline';
+import { answerMarkdown, outlineStatus } from '../lib/transcript-outline';
 import { SessionEventsContext } from '../lib/session-events';
 import { useClock } from '../lib/clock';
 import { axisLabel, axisMarks, formatDuration as formatAgentTime } from '../lib/time-axis';
@@ -276,7 +276,10 @@ export interface LeaderLane extends Span {
 // Prose is Markdown, so the note shows it without its markers.
 function leaderNote(iterations: readonly TranscriptIteration[], isEnded: boolean): string | undefined {
   for (let index = iterations.length - 1; index >= 0; index -= 1) {
-    const text = (isEnded && iterations[index].answer?.trim()) || iterations[index].assistant_prose?.trim();
+    const step = iterations[index];
+    const text = (isEnded && step.answer?.trim()) || (step.presentation_content
+      ? answerMarkdown(step.presentation_content)
+      : step.assistant_prose?.trim());
     if (text) return councilLine(text) || undefined;
   }
   return undefined;
@@ -506,7 +509,7 @@ function columnWidths(rows: readonly Subagent[], leader?: LeaderLane): CSSProper
 // keeps TIME at `59m 59s` so the bars keep their room; the legend gives the wait of the leader.
 const CHART_TIME = 'max-sm:[--time:7ch]';
 const CHART_ROW = `grid w-full min-w-0 grid-cols-[var(--key)_minmax(0,1fr)_var(--time)_9ch] items-baseline gap-x-3 px-3 ${CHART_TIME}`;
-// A phone legend has one line for each lane and no note: the rows of the team show the notes.
+// On a phone the leader note takes its own line. Agent titles stay on one line with their keys.
 const LEGEND_ROW = 'grid w-full min-w-0 grid-cols-[var(--key)_var(--role)_minmax(0,1fr)] max-sm:py-0.5 sm:grid-cols-[var(--key)_var(--role)_min(var(--title),32%)_minmax(0,1fr)] items-baseline gap-x-3 px-3';
 const LEGEND_NOTE = 'min-w-0 max-sm:hidden';
 // A phone legend draws only the hairline after the KEY.
@@ -781,7 +784,7 @@ function TeamChart({ rows, now, onSelect, leader }: TableProps) {
             <span className={`font-bold ${CELL_RULE} ${LEADER_INK}`}>{LEADER_KEY}</span>
             <span className={`font-bold uppercase ${CELL_RULE} ${LEGEND_LAST} ${LEADER_INK}`}>{LEADER_ROLE}</span>
             {times.waited > 0 && <span className="whitespace-nowrap text-dialog-hint sm:hidden">{leaderWaited(times)}</span>}
-            <Tooltip className={`${LEGEND_NOTE} sm:col-span-2`} content={leader.note && <RowNote>{leader.note}</RowNote>}>
+            <Tooltip className="col-span-full min-w-0 sm:col-span-2" content={leader.note && <RowNote>{leader.note}</RowNote>}>
               <span className="line-clamp-1 [overflow-wrap:anywhere] text-dialog-hint"><RowNote>{leader.note}</RowNote></span>
             </Tooltip>
           </li>

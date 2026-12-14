@@ -2,7 +2,7 @@
 
 use super::{
     Disclosure, Target, activity,
-    model::list,
+    model::{list, text},
     paint::{PAPER, Row, bold, ink},
     prose::{self, LayoutKind},
 };
@@ -69,7 +69,14 @@ impl Team {
         stored
     }
 
-    pub(super) fn append(&self, rows: &mut Vec<Row>, id: &str, cols: usize, folds: &Disclosure) {
+    pub(super) fn append(
+        &self,
+        rows: &mut Vec<Row>,
+        bubble: &super::Bubble,
+        cols: usize,
+        folds: &Disclosure,
+    ) {
+        let id = &bubble.id;
         let team = model::turn_rows(id, &self.agents);
         if team.is_empty() {
             return;
@@ -119,6 +126,20 @@ impl Team {
                     ink(PAPER, "dialog-hint"),
                 );
                 rows.push(hint);
+            }
+            let answer = match bubble.status.as_str() {
+                "completed" | "done" => bubble.text.as_str(),
+                _ => "",
+            };
+            let steps = bubble
+                .iterations
+                .iter()
+                .map(|step| text(step, "assistant_prose"));
+            if let Some(note) = model::leader_note(answer, steps) {
+                let mut row = Row::new();
+                row.push(0, ellipsize("LEADER", cols), bold(PAPER));
+                rows.push(row);
+                rows.extend(prose::rows(note, cols, 2, LayoutKind::Answer));
             }
             for child in team {
                 let mut row = Row::new();

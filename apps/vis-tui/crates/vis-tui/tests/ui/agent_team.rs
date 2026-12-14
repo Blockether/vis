@@ -306,6 +306,25 @@ fn fixture_dir() -> PathBuf {
 }
 
 #[test]
+fn timeline_keeps_the_leader_note_when_a_turn_ends_without_an_answer() {
+    let theme = Theme::by_id("vis-dark").unwrap();
+    let bytes = fs::read(fixture_dir().join("agent_team/inputs/timeline-42.json")).unwrap();
+    for ended in [false, true] {
+        let mut input: Scenario = serde_json::from_slice(&bytes).unwrap();
+        let Surface::Dock { leader, now, .. } = &mut input.surface else {
+            panic!("expected a team dock");
+        };
+        if ended {
+            leader.as_mut().unwrap().end = Some(*now);
+        }
+        let mut term = Terminal::new(TestBackend::new(input.cols, input.rows)).unwrap();
+        term.draw(|frame| render_scenario(input, frame.area(), frame.buffer_mut(), theme))
+            .unwrap();
+        render_check::assert_text(term.backend().buffer(), "timeline", &["I fixed the parser"]);
+    }
+}
+
+#[test]
 fn team_scenarios_show_their_controls() {
     let root = fixture_dir().join("agent_team/inputs");
     let theme = Theme::by_id("vis-dark").unwrap();

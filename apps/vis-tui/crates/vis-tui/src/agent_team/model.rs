@@ -349,6 +349,18 @@ fn is_heading(line: &str) -> bool {
     (1..=6).contains(&count) && (tail[count..].is_empty() || tail[count..].starts_with([' ', '\t']))
 }
 
+pub(crate) fn leader_note<'a>(
+    answer: &'a str,
+    steps: impl DoubleEndedIterator<Item = &'a str>,
+) -> Option<&'a str> {
+    let mut lines = answer.lines().filter(|s| !s.trim().is_empty());
+    lines
+        .clone()
+        .find(|line| !is_heading(line))
+        .or_else(|| lines.next())
+        .or_else(|| steps.rev().map(str::trim).find(|s| !s.is_empty()))
+}
+
 impl LeaderTurn {
     pub fn row(&self) -> Option<Row<'_>> {
         let start = self.start?;
@@ -361,24 +373,13 @@ impl LeaderTurn {
         } else {
             "DONE"
         };
-        let note = if self.end.is_some() {
-            let lines = self
-                .answer
-                .as_deref()
-                .unwrap_or("")
-                .lines()
-                .filter(|s| !s.trim().is_empty());
-            lines
-                .clone()
-                .find(|line| !is_heading(line))
-                .or_else(|| lines.into_iter().next())
-        } else {
+        let answer = self.end.and(self.answer.as_deref()).unwrap_or_default();
+        let note = leader_note(
+            answer,
             self.steps
                 .iter()
-                .rev()
-                .filter_map(|step| step.assistant_prose.as_deref().map(str::trim))
-                .find(|s| !s.is_empty())
-        };
+                .filter_map(|step| step.assistant_prose.as_deref()),
+        );
         let waits = self
             .steps
             .iter()

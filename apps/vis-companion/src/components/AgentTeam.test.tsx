@@ -188,6 +188,13 @@ describe('agent rows', () => {
     expect(leaderLane(T0, undefined, [steps[0]])?.note).toBe('I start **two** reviewers.');
   });
 
+  it('uses the displayed prose when a step replaces the raw stream', () => {
+    const steps = [{ assistant_prose: 'raw', presentation_content: [
+      { type: 'prose' as const, id: 'p', markdown: 'Reading the tests.' },
+    ] }];
+    expect(leaderLane(T0, undefined, steps)?.note).toBe('Reading the tests.');
+  });
+
   it('splits the leader lane into work and waits, cut to the lane, an overlap counted once', () => {
     const leader = { start: T0, end: T0 + 10_000, waits: [
       { start: T0 + 2_000, end: T0 + 4_000 }, { start: T0 + 3_000, end: T0 + 5_000 }, { start: T0 + 8_000 },
@@ -480,6 +487,10 @@ describe('leader row', () => {
     expect(rows[0]).toMatch(/^leaderBoth reviews pass\.30s \(waited 12s\)done$/);
     expect(rows[1]).toMatch(/^verifyCompanion review/);
     expect(document.querySelector('[data-leader-row]')?.closest('button')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Timeline' }));
+    const legend = screen.getByRole('list', { name: 'Legend' });
+    const note = within(legend).getByText(/reviews pass\./);
+    expect(note.closest('.max-sm\\:hidden')).toBeNull();
   });
 
   // Verifier report 2026-11-09: on a real stored turn the leader row said `waited 0s` and showed no

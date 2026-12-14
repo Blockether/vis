@@ -1231,6 +1231,8 @@ fn failed_turn_keeps_its_progress_notes_and_team() {
     assert!(closed.iter().any(|r| r.text().contains("▸ TEAM ● ●")));
     folds.set(crate::agent_team::card::node_id("t"), true);
     let open = bubble::layout(assistant, 80, &folds, false, false);
+    assert!(open.windows(2).any(|pair| pair[0].text().contains("LEADER")
+        && pair[1].text().contains("Checking the session.")));
     let child = open
         .iter()
         .find(|r| r.text().contains("Runtime peer"))
