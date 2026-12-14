@@ -163,7 +163,8 @@ pub fn observe_cache(
 fn message_tokens(message: &Message, count: &mut dyn FnMut(&str) -> Option<u64>) -> Option<u64> {
     message.parts.iter().try_fold(0u64, |sum, part| {
         let tokens = match &part.content {
-            Content::Text { text } => count(text)?,
+            // Opaque reasoning signatures are replay state, not prompt text.
+            Content::Text { text } | Content::Thinking { text, .. } => count(text)?,
             // Do not count base64 as text or guess the provider's media charge.
             Content::Image { .. } => 0,
             value => count(&serde_json::to_string(value).ok()?)?,
@@ -594,6 +595,33 @@ mod tests {
         assert_eq!(loaded.tokens("a/b", 1000), 2450);
         assert_eq!(loaded.tokens("bad/range", 1000), 1600);
         assert_eq!(loaded.to_json(), json!({"a/b": 2450}));
+    }
+
+    #[test]
+    fn opaque_reasoning_is_not_prompt_text() {
+        let mut message = text_message(Role::Assistant, "summary");
+        let mut request = CanonicalRequest {
+            messages: vec![message.clone()],
+            ..Default::default()
+        };
+        let expected = estimate_input(&request);
+        message.parts[0].content = Content::Thinking {
+            text: "summary".into(),
+            signature: Some(
+                json!({"type":"reasoning", "encrypted_content":"a".repeat(800_000)}).to_string(),
+            ),
+            redacted: false,
+        };
+        request.messages = vec![message];
+        let mut history = HistoryEstimate::default();
+        history.extend(&request.messages);
+        assert_eq!(estimate_input(&request), expected);
+        assert_eq!(history.estimated_tokens(), Some(expected));
+        assert_eq!(named_estimate(&request, None, &[], None).0, expected);
+        assert_eq!(
+            named_estimate(&request, Some(&history.at(0)), &[], None).0,
+            expected
+        );
     }
 
     #[test]
