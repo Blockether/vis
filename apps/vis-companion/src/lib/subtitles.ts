@@ -1,5 +1,5 @@
 import type { IterationAttachment, TranscriptionSegment } from './types';
-import { isSubtitleMedia } from './artifacts';
+import { attachmentIsAudio, isSubtitleMedia } from './artifacts';
 
 /**
  * Subtitles (WebVTT and SRT) as timed lines.
@@ -103,8 +103,6 @@ export function captionsFor(
   );
   const named = subtitles.find((entry) => stem(entry.filename) === stem(recording.filename));
   if (named) return named;
-  const recordings = attachments.filter((entry) =>
-    (entry.media_type ?? '').startsWith('audio/'),
-  );
+  const recordings = attachments.filter(attachmentIsAudio);
   return subtitles.length === 1 && recordings.length === 1 ? subtitles[0] : undefined;
 }

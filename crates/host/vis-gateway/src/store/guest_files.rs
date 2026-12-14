@@ -171,6 +171,8 @@ fn classify_with_hint(
     let media = vis_tools::native::file_image(data).or_else(|| {
         if data.starts_with(b"%PDF-") {
             Some("application/pdf")
+        } else if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WAVE") {
+            Some("audio/wav")
         } else {
             None
         }
@@ -217,6 +219,8 @@ fn attachment_media_uses_explicit_type_then_signature_then_hint() {
             "text/plain",
         ),
         ("fixture.bin", &signature[..], None, "application/pdf"),
+        ("voice.wav", &b"RIFF1234WAVEfmt "[..], None, "audio/wav"),
+        ("other.wav", &b"RIFF1234AVI "[..], None, "text/markdown"),
         ("fixture.bin", &b"example"[..], None, "text/markdown"),
         (
             "fixture.NDJSON",

@@ -1378,6 +1378,19 @@ describe('the attachment rail', () => {
       Reflect.deleteProperty(navigator, 'share');
     }
   });
+  it('plays WAV files saved as generic binary attachments in the transcript', async () => {
+    const view = render(
+      <AttachmentRail
+        client={client}
+        sid="s1"
+        attachments={['live-supertonic.wav', 'zonos.WAV', 'notes.bin'].map((filename, index) => ({
+          filename, index, iteration_id: 'i1', media_type: 'application/octet-stream',
+        }))}
+      />,
+    );
+    await waitFor(() => expect(view.container.querySelectorAll('audio')).toHaveLength(2));
+    view.unmount();
+  });
   // Shares a recording and saves a recorded archive from the session, not only from Artifacts.
   it('shares a produced recording and downloads a recorded archive from the session', async () => {
     const attachmentBlob = vi.fn(async () => new Blob(['bytes']));

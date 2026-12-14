@@ -187,7 +187,9 @@ export function attachmentIsVideo(attachment: IterationAttachment): boolean {
 // A RECORDING is what the human asked to HEAR — a voice memo, a dictation, a clip
 // of a call. It has no frame to paint, so nothing here tries to give it one.
 export function attachmentIsAudio(attachment: IterationAttachment): boolean {
-  return (attachment.media_type ?? '').startsWith('audio/');
+  const media = baseMedia(attachment.media_type);
+  return media.startsWith('audio/') ||
+    ((!media || media === 'application/octet-stream') && extensionOf(attachment.filename) === 'wav');
 }
 // A PDF, an HTML page or a written note is a DOCUMENT: `attach` clamps it to
 // `audience: "user"`, so its bytes never reach the model and the app owes the

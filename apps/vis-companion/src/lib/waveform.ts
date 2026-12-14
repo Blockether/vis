@@ -18,10 +18,15 @@ const chunkId = (view: DataView, at: number) =>
 /** At most this many samples are read per bar: a bar is an average, not a survey. */
 const PER_BAR = 256;
 
-export function wavePeaks(buffer: ArrayBuffer, buckets: number): number[] {
-  if (buckets <= 0 || buffer.byteLength < 44) return [];
+export function hasWaveHeader(buffer: ArrayBuffer): boolean {
+  if (buffer.byteLength < 12) return false;
   const view = new DataView(buffer);
-  if (chunkId(view, 0) !== 'RIFF' || chunkId(view, 8) !== 'WAVE') return [];
+  return chunkId(view, 0) === 'RIFF' && chunkId(view, 8) === 'WAVE';
+}
+
+export function wavePeaks(buffer: ArrayBuffer, buckets: number): number[] {
+  if (buckets <= 0 || buffer.byteLength < 44 || !hasWaveHeader(buffer)) return [];
+  const view = new DataView(buffer);
 
   let format = 0;
   let channels = 0;

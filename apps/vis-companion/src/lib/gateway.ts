@@ -30,6 +30,7 @@ import {
   readCachedAttachment,
   writeCachedAttachment,
 } from './attachment-cache';
+import { hasWaveHeader } from './waveform';
 import type {
   PromptAuditDecision,
   PromptAuditState,
@@ -2047,6 +2048,14 @@ function attachmentPayloadBlob(attachment: InlineAttachmentPayload): Blob {
 }
 
 type AttachmentSource = { blob: Blob; url: string };
+
+// Older gateways stored WAV recordings as binary files, including in the device cache.
+async function playableSource(blob: Blob): Promise<AttachmentSource> {
+  if ((!blob.type || blob.type === 'application/octet-stream') && hasWaveHeader(await blob.slice(0, 12).arrayBuffer())) {
+    blob = blob.slice(0, blob.size, 'audio/wav');
+  }
+  return { blob, url: URL.createObjectURL(blob) };
+}
 
 export class GatewayClient {
   readonly base: string;
@@ -6333,7 +6342,7 @@ export class GatewayClient {
       const stored = await readCachedAttachment(endpoint);
       if (stored) {
         this.attachmentSizes.set(key, stored.size);
-        return { blob: stored, url: URL.createObjectURL(stored) };
+        return playableSource(stored);
       }
       let blob: Blob | null = null;
       // The live descriptor can beat the durable attachment row by a few hundred
@@ -6386,7 +6395,7 @@ export class GatewayClient {
       this.attachmentSizes.set(key, blob.size);
       // Keeping it is best-effort and never blocks the source it just produced.
       void writeCachedAttachment(endpoint, blob);
-      return { blob, url: URL.createObjectURL(blob) };
+      return playableSource(blob);
     })();
     pending.catch(() => this.attachmentSources.delete(key));
     this.attachmentSources.set(key, pending);
