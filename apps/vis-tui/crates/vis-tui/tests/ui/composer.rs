@@ -598,7 +598,7 @@ fn queue_controls_use_only_markable_gateway_rows() {
         .map(|x| buf[(x, resume.bounds.y)].symbol().to_owned())
         .collect();
     assert!(
-        line.contains("QUEUED · 4 · paused ▶") && !line.contains("Continue queue"),
+        line.contains("QUEUED · 4 · paused ›") && !line.contains("Continue queue"),
         "{line}"
     );
     let key = |k, m| queue::focus_event(KeyEvent::new(k, m));

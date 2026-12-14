@@ -6,7 +6,7 @@ import { hasPasteFence } from '../lib/paste';
 import { useCommands } from '../lib/commands';
 import type { QueuedTurn, QueuePausedInfo } from '../lib/types';
 import { MOTION_KEY, useListMotion } from '../lib/list-motion';
-import { ChevronIcon, PencilIcon, PlayIcon, SendIcon, TrashIcon } from './icons';
+import { ChevronIcon, PencilIcon, SendIcon, TrashIcon } from './icons';
 import { QueuedPreview } from './ChatContent';
 import { Button } from '@/components/ui/button';
 
@@ -101,7 +101,7 @@ export function QueuedTurnsTray({
                   void client.resumeQueue(sid).catch(report).finally(() => setResuming(false));
                 }}
               >
-                <PlayIcon className="size-4" />
+                <ChevronIcon className="size-4" />
               </Button>
             )}
             {/* Primary brings its own ink pair; the page ink vanishes on the dark band. */}

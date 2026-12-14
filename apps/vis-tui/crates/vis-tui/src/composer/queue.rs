@@ -296,11 +296,12 @@ impl TrayPaint<'_, '_> {
         let rule = (self.inner + 2).saturating_sub(BUTTON);
         if resume {
             let x = 3 + width(&title);
-            self.p.put(x, y, " ▶ ", bold);
+            let label = " › ";
+            self.p.put(x, y, label, bold);
             self.hit(
                 x,
                 y,
-                " ▶ ",
+                label,
                 Control::Resume {
                     session_id: self.tray.session_id.to_owned(),
                 },
