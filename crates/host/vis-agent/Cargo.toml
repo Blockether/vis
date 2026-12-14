@@ -15,22 +15,22 @@ vis-gateway = { path = "../vis-gateway" }
 vis-guest = { path = "../../guest/vis-guest", features = ["native"] }
 vis-providers = { path = "../../llm/vis-providers" }
 vis-model = { path = "../../llm/vis-model", features = ["native"] }
-miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
-ring = { version = "0.17", default-features = false, features = ["alloc"] }
-semver = "1"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-url = "2.5"
-tokio = { version = "1", features = ["rt", "time"] }
+miniz_oxide = { version = "=0.8.9", default-features = false, features = ["with-alloc"] }
+ring = { version = "=0.17.14", default-features = false, features = ["alloc"] }
+semver = "=1.0.28"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.157"
+url = "=2.5.9"
+tokio = { version = "=1.54.1", features = ["rt", "time"] }
 
 [dev-dependencies]
-ring = { version = "0.17", default-features = false, features = ["alloc"] }
+ring = { version = "=0.17.14", default-features = false, features = ["alloc"] }
 
 [target.'cfg(unix)'.dependencies]
-libc = "0.2"
+libc = "=0.2.191"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
 [lints]
 workspace = true

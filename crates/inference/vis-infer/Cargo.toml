@@ -8,8 +8,8 @@ publish.workspace = true
 links = "tstt"
 
 [build-dependencies]
-cc = "1.13"
-cmake = "0.1.58"
+cc = "=1.13.0"
+cmake = "=0.1.58"
 
 [lints]
 workspace = true

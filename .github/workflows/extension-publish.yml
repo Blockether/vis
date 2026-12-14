@@ -147,7 +147,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
-          node-version: '22'
+          node-version: '22.24.0'
           cache: npm
           cache-dependency-path: apps/vis-docs/package-lock.json
       - run: npm ci

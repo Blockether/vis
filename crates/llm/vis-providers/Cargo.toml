@@ -8,10 +8,10 @@ publish.workspace = true
 
 [dependencies]
 vis-codec = { path = "../../core/vis-codec" }
-base64 = "0.22"
-sha2 = "0.10"
-serde = { version = "1", features = ["derive", "rc"] }
-serde_json = "1"
+base64 = "=0.22.1"
+sha2 = "=0.10.9"
+serde = { version = "=1.0.229", features = ["derive", "rc"] }
+serde_json = "=1.0.157"
 
 [dev-dependencies]
 vis-testkit = { path = "../../test/vis-testkit" }

@@ -8,12 +8,12 @@ rust-version.workspace = true
 
 [dependencies]
 serde_json.workspace = true
-tokio = { version = "1.54.1", features = ["rt", "sync", "macros", "time", "io-util"] }
+tokio = { version = "=1.54.1", features = ["rt", "sync", "macros", "time", "io-util"] }
 vis-extension = { path = "../vis-extension" }
 
 [dev-dependencies]
 serde.workspace = true
-tokio = { version = "1.54.1", features = ["process"] }
+tokio = { version = "=1.54.1", features = ["process"] }
 
 [lints]
 workspace = true

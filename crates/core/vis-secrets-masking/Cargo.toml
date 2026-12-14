@@ -10,7 +10,7 @@ description = "Find secrets in text and replace them with stable markers before 
 [dependencies]
 
 [dev-dependencies]
-serde_json = "1"
+serde_json = "=1.0.157"
 
 [[bin]]
 name = "vis-secrets-masking"

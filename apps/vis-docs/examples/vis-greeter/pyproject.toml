@@ -2,4 +2,4 @@
 name = "vis-greeter"
 version = "1.0.0"
 requires-python = ">=3.12"
-dependencies = ["vis-agent>=0.8.0"]
+dependencies = ["vis-agent==0.10.5"]

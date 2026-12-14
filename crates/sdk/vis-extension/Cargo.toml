@@ -15,9 +15,9 @@ manifest = ["dep:schemars"]
 serde.workspace = true
 serde_json.workspace = true
 vis-contract = { path = "../../core/vis-contract" }
-tokio = { version = "1.54.1", features = ["rt", "sync", "macros", "time", "io-util", "io-std"] }
+tokio = { version = "=1.54.1", features = ["rt", "sync", "macros", "time", "io-util", "io-std"] }
 vis-extension-macros = { path = "../vis-extension-macros", optional = true }
-schemars = { version = "1", optional = true }
+schemars = { version = "=1.2.3", optional = true }
 
 [[example]]
 name = "greet"

@@ -5,7 +5,7 @@
   "description": "Universal (web / Android / iOS) companion for the vis gateway — React + Tailwind + Capacitor.",
   "type": "module",
   "engines": {
-    "node": "^24.15.0 || >=26.0.0"
+    "node": ">=24.15.0 <25 || >=26.0.0"
   },
   "scripts": {
     "sync:version": "node scripts/version.mjs",
