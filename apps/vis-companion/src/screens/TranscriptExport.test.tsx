@@ -133,7 +133,7 @@ describe('the subagent rows of an HTML export', () => {
     const user = userEvent.setup();
     renderExport(EXPORT);
     // A picture the person sent is a chip in the line; it opens the picture in a panel.
-    await user.click(await screen.findByRole('button', { name: /shot\.png/ }));
+    await user.click(await screen.findByRole('button', { name: 'Image #1' }));
     const image = await screen.findByRole('img', { name: 'shot.png' });
     expect(image.getAttribute('src')).toContain(exportFixture.chunks['vis-chunk-4']);
   });

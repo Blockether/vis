@@ -28,6 +28,10 @@ export const SCENES: Record<string, Scene> = {
     states: ['rows'],
     load: async () => (await import('./session-status')).SessionStatusScene,
   },
+  QueueEdit: {
+    states: ['message', 'paste'],
+    load: async () => (await import('./queue-edit')).QueueEditScene,
+  },
   PasteChip: {
     states: ['closed', 'open'],
     load: async () => (await import('./paste-chip')).PasteChipScene,

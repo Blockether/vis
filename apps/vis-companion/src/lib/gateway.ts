@@ -1819,7 +1819,7 @@ export function reorderQueuedTurns(rows: QueuedTurn[], order: readonly string[])
 
 /** Delivery updates omit display_request. A text edit must drop the old paste. */
 export function keepQueuedPaste(previous: QueuedTurn, row: QueuedTurn): QueuedTurn {
-  return previous.request === row.request && hasPasteFence(previous.preview)
+  return previous.request === row.request && hasPasteFence(previous.preview) && !hasPasteFence(row.preview)
     ? { ...row, preview: previous.preview }
     : row;
 }
@@ -6876,13 +6876,28 @@ export class GatewayClient {
   // A busy-time submitTurn is enqueued by the gateway and mirrored to every
   // channel via turn.queued/.updated/.deleted/.drained. These edit that backlog.
 
-  /** Edit a still-queued turn's prompt before it starts. */
-  updateQueuedTurn(sid: string, tid: string, request: string): Promise<unknown> {
-    return this.request(
-      'PATCH',
-      `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}`,
-      { request },
-    );
+  async editQueuedTurn(
+    sid: string,
+    tid: string,
+    token: string,
+    action: 'hold' | 'cancel' | 'save',
+    change?: { request: string; displayRequest: string; attachments: GatewayAttachment[] },
+  ): Promise<QueuedTurn> {
+    const batch = change ? await this.uploadTurnAttachments(sid, change.attachments) : [];
+    const path = `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}`;
+    const result = await this.request<Record<string, unknown>>('PATCH', path, {
+      edit_action: action,
+      edit_token: token,
+      ...(change && {
+        request: change.request,
+        display_request: change.displayRequest,
+        attachments: batch.map(({ row }) => row),
+      }),
+    });
+    for (const { upload } of batch) upload.discard();
+    if (change || action === 'hold') this.sentAttachments.delete(`${sid}\u0000${tid}`);
+    if (change) this.rememberSentAttachments(sid, tid, change.attachments);
+    return queuedTurnFromWire(result);
   }
 
   /** Move a queued turn to a 1-based place in the session queue. */

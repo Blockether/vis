@@ -68,8 +68,8 @@ export function ComposerEditor({
   onFocus: (event: ReactFocusEvent<ComposerEditorElement>) => void;
   'aria-label': string;
   'aria-controls'?: string;
-  'aria-autocomplete': 'list';
-  'aria-haspopup': 'listbox';
+  'aria-autocomplete'?: 'list';
+  'aria-haspopup'?: 'listbox';
 }) {
   const [chips, setChips] = useState<ChipHost[]>([]);
   const [viewing, setViewing] = useState<string | null>(null);

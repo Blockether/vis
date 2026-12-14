@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import * as attachments from "../lib/attachments";
 import {
@@ -517,7 +517,7 @@ it("keeps a queued image send in the tray while the gateway answers", async () =
   fireEvent.click(screen.getByRole("button", { name: "Queue message" }));
   await waitFor(() => expect(submitTurn).toHaveBeenCalledOnce());
   const tray = screen.getByRole("region", { name: "Queued messages" });
-  expect(tray.textContent).toContain("[IMAGE #1]");
+  expect(within(tray).getByRole("button", { name: "Image #1" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Remove queued message 1" })).toBeDisabled();
   await act(async () => accept({ turn_id: "queued-1", status: "queued" }));
   // Still the stand-in: the reply alone does not show the row.

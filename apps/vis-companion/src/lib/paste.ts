@@ -57,6 +57,24 @@ export function collapsePastePlaceholders(
   });
 }
 
+/** Undo the display fences, never a lookalike in the model's plain request. */
+export function queuedPastes(request: string, preview: string) {
+  const pastes = new Map<number, ComposerPaste>();
+  const text = preview.replace(FENCE, (fence, kind, summary, content) => {
+    const id = Number(/^\[Pasted #(\d+)/.exec(summary)?.[1]);
+    if (kind !== 'paste' || !id) return fence;
+    const paste = createComposerPaste(id, content);
+    pastes.set(id, paste);
+    return paste.token;
+  });
+  if (pastes.size) {
+    // Each closing fence adds one newline. Keep newlines authored by the user.
+    const restored = text.replace(/(\[Pasted #\d+: [^\]]+\])\n/g, '$1');
+    if (expandPastePlaceholders(restored, pastes).trim() === request.trim()) return { text: restored, pastes };
+  }
+  return { text: request, pastes: new Map<number, ComposerPaste>() };
+}
+
 export function hasPasteFence(text: string): boolean {
   return text.includes('````vis-paste\n');
 }

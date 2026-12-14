@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { collapsePastePlaceholders, createComposerPaste } from '../lib/paste';
 import { attached } from '../lib/attach-test-fixture';
 import { renderSessionScreen, sessionFixture, subscriptionHub } from './session-screen-harness';
 import type { QueuedTurn, Session, SseEvent } from '../lib/types';
@@ -403,86 +404,91 @@ describe('queue order', () => {
     expect(queuedRow(1)).toHaveTextContent('Other request');
   });
 
-  it.each([false, true])('uses the edited row’s place on submit (clear draft: %s)', async (clear) => {
-    const events = subscriptionHub();
-    const deleteQueuedTurn = vi.fn().mockResolvedValue(undefined);
-    const submitTurn = vi.fn(async () => {
-      events.emit({ type: 'turn.queued', seq: 1, turn_id: 'edited', request: 'New text' });
-      return { turn_id: 'edited', status: 'queued' };
-    });
-    const moveQueuedTurn = vi.fn(async () => {
-      events.emit({ type: 'turn.queued.moved', seq: 2, turn_id: 'edited', queue: ['waiting', 'edited', 'last'] });
-    });
-    await act(async () => {
-      renderSessionScreen({
-        client: {
-          cachedQueuedTurns: () => [waiting, other, last],
-          deleteQueuedTurn,
-          submitTurn,
-          moveQueuedTurn,
-        },
-        subscriptions: events,
-      });
-    });
-    const editor = screen.getByLabelText('Message Vis');
-    // A browser can place the selection at the start when the editor gains focus.
-    editor.addEventListener('focus', () => window.getSelection()?.collapse(editor, 0), { once: true });
+  it.each(['save', 'cancel'])('edits one row without touching the draft: %s', async (action) => {
+    const editQueuedTurn = vi.fn().mockResolvedValueOnce(other)
+      .mockResolvedValue({ ...other, request: 'New text', preview: 'New text' });
+    const deleteQueuedTurn = vi.fn();
+    const submitTurn = vi.fn();
+    renderSessionScreen({ client: {
+      cachedQueuedTurns: () => [waiting, other, last], editQueuedTurn, deleteQueuedTurn, submitTurn,
+    } });
+    const draft = screen.getByLabelText('Message Vis');
+    fireEvent.change(draft, { target: { value: 'Separate draft' } });
     fireEvent.click(await screen.findByRole('button', { name: 'Edit queued message 2' }));
-    await waitFor(() => expect(editor).toHaveValue('Other request'));
-    await waitFor(() => expect(editor).toHaveFocus());
-    expect(editor).toHaveProperty('selectionStart', 'Other request'.length);
-    expect(editor).toHaveProperty('selectionEnd', 'Other request'.length);
-    if (clear) fireEvent.change(editor, { target: { value: '' } });
+    const editor = await screen.findByLabelText('Queued message text');
+    expect(editor).toHaveFocus();
+    expect(editor).toHaveProperty('selectionStart', other.request.length);
+    expect(queuedRow(2)).toHaveTextContent(other.request);
     fireEvent.change(editor, { target: { value: 'New text' } });
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: /^(Send|Queue) message$/ })));
-    expect(deleteQueuedTurn).toHaveBeenCalledWith('s1', 'other');
-    expect(submitTurn).toHaveBeenCalledWith('s1', 'New text', expect.anything());
-    if (clear) expect(moveQueuedTurn).not.toHaveBeenCalled();
-    else expect(moveQueuedTurn).toHaveBeenCalledWith('s1', 'edited', 2);
-    await waitFor(() => expect(queuedRow(clear ? 3 : 2)).toHaveTextContent('New text'));
+    fireEvent.keyDown(editor, action === 'save' ? { key: 'Enter', ctrlKey: true } : { key: 'Escape' });
+    await waitFor(() => expect(editor).not.toBeInTheDocument());
+    const token = editQueuedTurn.mock.calls[0][2];
+    expect(editQueuedTurn).toHaveBeenCalledWith('s1', 'other', token, 'hold');
+    expect(editQueuedTurn.mock.calls[1].slice(0, 4)).toEqual(['s1', 'other', token, action]);
+    if (action === 'save') expect(editQueuedTurn.mock.calls[1][4]).toMatchObject({ request: 'New text' });
+    expect(queuedRow(2)).toHaveTextContent(action === 'save' ? 'New text' : other.request);
+    expect(draft).toHaveValue('Separate draft');
+    expect(deleteQueuedTurn).not.toHaveBeenCalled();
+    expect(submitTurn).not.toHaveBeenCalled();
   });
 
-  it('keeps the first place when two edited rows share a draft and the screen opens again', async () => {
-    let rows = [waiting, other, last];
-    const client = {
-      cachedQueuedTurns: () => rows,
-      deleteQueuedTurn: vi.fn(async (_sid: string, id: string) => {
-        rows = rows.filter((row) => row.turnId !== id);
-      }),
-      submitTurn: vi.fn().mockResolvedValue({ turn_id: 'merged', status: 'queued' }),
-      moveQueuedTurn: vi.fn().mockResolvedValue(undefined),
+  it('applies a paste inside the held row, then saves it with a dropped image', async () => {
+    const editQueuedTurn = vi.fn().mockResolvedValue(other);
+    const paste = createComposerPaste(1, 'first\nsecond');
+    const text = `Intro ${paste.token} after`;
+    const updated = {
+      ...other, request: `Intro ${paste.content} after`,
+      preview: collapsePastePlaceholders(text, new Map([[1, paste]])),
     };
-    const view = renderSessionScreen({ client });
-    const editor = () => screen.getByLabelText('Message Vis');
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit queued message 3' }));
-    await waitFor(() => expect(editor()).toHaveValue('Last request'));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit queued message 1' }));
-    await waitFor(() => expect(editor()).toHaveValue('Last request\n\nNext request'));
-    view.unmount();
-
-    await act(async () => renderSessionScreen({ client }));
-    expect(editor()).toHaveValue('Last request\n\nNext request');
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: /^(Send|Queue) message$/ })));
-    expect(client.moveQueuedTurn).toHaveBeenCalledWith('s1', 'merged', 1);
+    editQueuedTurn.mockResolvedValueOnce(updated);
+    renderSessionScreen({ client: { cachedQueuedTurns: () => [other], editQueuedTurn } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit queued message 1' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit pasted block 1' }));
+    const field = screen.getByLabelText('Paste text');
+    expect(field).toHaveValue(paste.content);
+    fireEvent.change(field, { target: { value: 'changed\ntext' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect(editQueuedTurn).toHaveBeenCalledTimes(1);
+    const editor = screen.getByLabelText('Queued message text');
+    const file = new File(['abc'], 'shot.png', { type: 'image/png' });
+    fireEvent.drop(editor, { dataTransfer: { files: [file], types: ['Files'] } });
+    await screen.findByLabelText('Open shot.png full screen');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(editor).not.toBeInTheDocument());
+    expect(editQueuedTurn.mock.calls[1][4]).toMatchObject({
+      request: 'Intro changed\ntext after [IMAGE #1]',
+      displayRequest: expect.stringContaining('````vis-paste\n[Pasted #1:'),
+      attachments: [expect.objectContaining({ filename: 'shot.png', reference: '[IMAGE #1]' })],
+    });
+    expect(screen.getByLabelText('Message Vis')).toHaveValue('');
   });
 
-  it('keeps an edited row in its own draft if the session changes before the delete reply', async () => {
+  it('retains the edit on a failed save, then cancels with the same token', async () => {
+    const editQueuedTurn = vi.fn().mockResolvedValueOnce(other)
+      .mockRejectedValueOnce(new Error('Save refused')).mockResolvedValueOnce(other);
+    renderSessionScreen({ client: { cachedQueuedTurns: () => [other], editQueuedTurn } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit queued message 1' }));
+    const editor = await screen.findByLabelText('Queued message text');
+    fireEvent.change(editor, { target: { value: 'Still here' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Save refused')).toBeVisible();
+    expect(editor).toHaveValue('Still here');
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(editor).not.toBeInTheDocument());
+    expect(editQueuedTurn).toHaveBeenLastCalledWith('s1', 'other', editQueuedTurn.mock.calls[0][2], 'cancel');
+  });
+
+  it('releases the hold if the session changed before the reply', async () => {
     const reply = deferred<void>();
-    const deleteQueuedTurn = vi.fn(() => reply.promise);
-    const view = renderSessionScreen({
-      client: {
-        cachedQueuedTurns: (sid: string) => sid === 's1' ? [waiting, other, last] : [],
-        deleteQueuedTurn,
-      },
-    });
-    const editor = () => screen.getByLabelText('Message Vis');
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit queued message 2' }));
-    expect(deleteQueuedTurn).toHaveBeenCalled();
+    const editQueuedTurn = vi.fn().mockImplementationOnce(() => reply.promise);
+    const view = renderSessionScreen({ client: {
+      cachedQueuedTurns: () => [other], editQueuedTurn,
+    } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit queued message 1' }));
     await act(async () => view.rerenderSession('s2'));
     await act(async () => reply.resolve());
-    expect(editor()).toHaveValue('');
-    await act(async () => view.rerenderSession('s1'));
-    expect(editor()).toHaveValue('Other request');
+    expect(editQueuedTurn).toHaveBeenLastCalledWith('s1', 'other', expect.any(String), 'cancel');
+    expect(screen.queryByLabelText('Queued message text')).toBeNull();
   });
 
   // Two clients move rows at the same time. The gateway applies the moves one by one and

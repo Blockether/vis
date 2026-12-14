@@ -1064,17 +1064,32 @@ it.each([false, true])('does not resurrect a removed row when the queued send re
   expect(t.control.mock.calls.at(-1)?.[1].attach).toEqual([{ session_id: 's1', attach_id: 1, after: 12, epoch: 'epoch-1' }]);
 });
 
-it.each([false, true])('does not move a removed edited row when the queued reply is late: elided=%s', async (elided) => {
+// An in-place edit must not leave a queue position on the next, unrelated send.
+async function editFirstRow() {
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Edit queued message 1' })));
+  const field = screen.getByLabelText('Queued message text');
+  fireEvent.change(field, { target: { value: 'Changed in place' } });
+  await act(async () => fireEvent.keyDown(field, { key: 'Enter', metaKey: true }));
+  expect(field).not.toBeInTheDocument();
+  expect(screen.getByText('Changed in place')).toBeInTheDocument();
+}
+
+const editQueuedTurn = async (_sid: string, turnId: string, _token: string, action: string) => {
+  const request = action === 'save' ? 'Changed in place' : 'Edit me';
+  return { turnId, request, preview: request, attachments: [] };
+};
+
+it.each([false, true])('does not move a removed row when the queued reply is late: elided=%s', async (elided) => {
   const { submitTurn, accept } = delayedSubmit();
   const row = { turnId: 'edit', request: 'Edit me', preview: 'Edit me', attachments: [] };
   const queuedTurns = vi.fn().mockResolvedValue({ turns: [], paused: null });
   const moveQueuedTurn = vi.fn(async () => {});
   const t = setup({ submitTurn, cachedQueuedTurns: () => [row], queuedTurns, moveQueuedTurn,
-    deleteQueuedTurn: async () => {} });
+    editQueuedTurn });
   await tick();
   act(() => t.stream.emit(attached('s1', { seq: 10, turn: turnSnapshot('a', 10) })));
   await tick();
-  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Edit queued message 1' })));
+  await editFirstRow();
   sendMessage('Edited message');
   act(() => {
     t.stream.emit({ type: 'turn.queued', seq: 11, session_id: 's1', turn_id: 'b', request: 'Edited message' });
@@ -1185,11 +1200,11 @@ it.each([false, true])('does not use a queued reply after deletion that never bo
   const queuedTurns = vi.fn(async () => ({ turns: [], paused: null }));
   const moveQueuedTurn = vi.fn(async () => {});
   const t = setup({ submitTurn, cachedQueuedTurns: () => [row], queuedTurns, moveQueuedTurn,
-    deleteQueuedTurn: async () => {} });
+    editQueuedTurn });
   await tick();
   act(() => t.stream.emit(attached('s1', { seq: 10, turn: turnSnapshot('a', 10) })));
   await tick();
-  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Edit queued message 1' })));
+  await editFirstRow();
   sendMessage('Send the edit');
   act(() => t.stream.emit(stub('b', 11, 'turn.queued')));
   await tick(200);
@@ -1394,11 +1409,11 @@ it('no late move after reset removes a bound send without any observed deletion 
   const { submitTurn, accept } = delayedSubmit();
   let queue = [qrow('edit', 'Edit me')];
   const moveQueuedTurn = vi.fn(async () => { throw new GatewayError(404, 'Gone'); });
-  const t = setup({ submitTurn, cachedQueuedTurns: () => queue, moveQueuedTurn, deleteQueuedTurn: async () => {} });
+  const t = setup({ submitTurn, cachedQueuedTurns: () => queue, moveQueuedTurn, editQueuedTurn });
   await tick();
   act(() => t.stream.emit(attached('s1', { seq: 10, turn: turnSnapshot('a', 10) })));
   await tick();
-  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Edit queued message 1' })));
+  await editFirstRow();
   sendMessage('Edited prompt');
   act(() => t.stream.emit(queueFrame('b', 11, 'Edited prompt')));
   await tick(200);

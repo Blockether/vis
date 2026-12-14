@@ -1441,7 +1441,7 @@ export const STORY_INERT_CLIENT = {} as GatewayClient;
 
 /** Queue actions settle locally in previews; the rows still remain gateway-owned. */
 export const STORY_QUEUE_CLIENT = {
-  updateQueuedTurn: async () => undefined,
+  editQueuedTurn: async () => undefined,
   moveQueuedTurn: async () => undefined,
   markQueuedTurn: async () => undefined,
   sendQueueNow: async () => undefined,

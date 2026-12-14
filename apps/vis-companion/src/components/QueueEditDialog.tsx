@@ -1,0 +1,256 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  attachmentsFromFiles, ATTACHMENTS_UNAVAILABLE, editedAttachment, hasAttachmentBytes,
+  pendingFromGateway, rejectionNotice, type AttachmentLimits, type PendingAttachment,
+} from '../lib/attachments';
+import { insertImageReferences, referencedAttachments } from '../lib/composer-images';
+import type { GatewayClient } from '../lib/gateway';
+import type { QueuedTurn } from '../lib/types';
+import {
+  collapsePastePlaceholders, createComposerPaste, expandPastePlaceholders, queuedPastes,
+  shouldCollapsePaste, type ComposerPaste,
+} from '../lib/paste';
+import { ComposerEditor, type ComposerEditorElement } from './ComposerEditor';
+import type { ComposerMark } from './ComposerMarks';
+import { SendIcon } from './icons';
+import { QueueEditTools } from './QueueEditTools';
+import { Button, CloseButton } from './ui/button';
+import { Dialog, useDialogFocus } from './ui/dialog';
+
+export type QueueEdit = { sid: string; item: QueuedTurn; token: string };
+type Authored = { request: string; attachments: PendingAttachment[]; pastes: Map<number, ComposerPaste> };
+
+export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
+  client: GatewayClient;
+  edit: QueueEdit;
+  limits: AttachmentLimits | null;
+  onSaved: (row: QueuedTurn, authored: Authored) => void;
+  onClose: () => void;
+}) {
+  const { item, sid, token } = edit;
+  const tid = item.turnId;
+  const frame = useRef<HTMLElement>(null);
+  const dialogKey = useDialogFocus(frame, () => void finish(false), (event) => {
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      event.stopPropagation();
+      void finish(true);
+    }
+  });
+  const editor = useRef<ComposerEditorElement>(null);
+  const inner = useRef<HTMLTextAreaElement>(null);
+  const [initial] = useState(() => queuedPastes(item.request, item.preview));
+  const [pastes, setPastes] = useState(initial.pastes);
+  const [paste, setPaste] = useState<ComposerPaste>();
+  const [text, setText] = useState(initial.text);
+  const [files, setFiles] = useState<PendingAttachment[]>([]);
+  const [ready, setReady] = useState(!item.attachments.length);
+  const [busy, setBusy] = useState(false);
+  const [voice, setVoice] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const imageNumber = useRef(0);
+  const pasteNumber = useRef(Math.max(0, ...initial.pastes.keys()));
+  const mounted = useRef(false);
+  const finishing = useRef(false);
+  const refresh = useRef<Promise<void> | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  async function release() {
+    if (refresh.current) await refresh.current;
+    await client.editQueuedTurn(sid, tid, token, 'cancel').catch(() => {});
+  }
+
+  useEffect(() => {
+    mounted.current = true;
+    let active = true;
+    if (item.attachments.length) {
+      void client.fetchTurnAttachments(sid, tid).then((rows) => {
+        if (!active) return;
+        const loaded = rows.filter(hasAttachmentBytes).map(pendingFromGateway);
+        if (loaded.length < item.attachments.length) throw new Error('Some attachments could not be loaded.');
+        setFiles(loaded);
+        setReady(true);
+      }).catch((cause) => { if (active) setError(cause.message); });
+    }
+    // Serialize the last refresh with release. A late hold would take the row back.
+    const timer = window.setInterval(() => {
+      if (finishing.current || refresh.current) return;
+      refresh.current = client.editQueuedTurn(sid, tid, token, 'hold')
+        .then(() => {})
+        .catch((cause) => { if (active) setError(cause.message); })
+        .finally(() => { refresh.current = null; });
+    }, 20_000);
+    return () => {
+      active = false;
+      mounted.current = false;
+      clearInterval(timer);
+      // Strict Mode can remount the same lease immediately. A disconnected
+      // client cannot release it, so the gateway also expires abandoned holds.
+      queueMicrotask(() => {
+        if (!mounted.current && !finishing.current) void release();
+      });
+    };
+  }, [client, item, sid, tid, token]);
+
+  useLayoutEffect(() => {
+    const field = paste ? inner.current : editor.current;
+    if (!field) return;
+    if (!paste && field.value !== text) field.value = text;
+    if (document.activeElement !== field) {
+      field.focus();
+      field.setSelectionRange(field.value.length, field.value.length);
+    }
+  }, [paste, text]);
+
+  function write(value: string, caret: number) {
+    setText(value);
+    const field = editor.current;
+    if (!field) return;
+    field.value = value;
+    field.focus();
+    field.setSelectionRange(caret, caret);
+  }
+
+  function insert(value: string) {
+    const field = editor.current;
+    if (!field) return;
+    const at = field.selectionStart;
+    write(field.value.slice(0, at) + value + field.value.slice(field.selectionEnd), at + value.length);
+  }
+
+  async function addFiles(incoming: File[]) {
+    if (!incoming.length || busy || !ready || paste) return;
+    if (!limits) return setError(ATTACHMENTS_UNAVAILABLE);
+    if (incoming.length + files.length > limits.maxFiles) return setError(`At most ${limits.maxFiles} attachments.`);
+    setBusy(true);
+    try {
+      const result = await attachmentsFromFiles(incoming, limits);
+      setError(rejectionNotice(result.rejected));
+      const field = editor.current;
+      if (!field || !result.attachments.length) return;
+      const next = insertImageReferences(field.value, field.selectionStart, result.attachments, imageNumber.current);
+      imageNumber.current = next.counter;
+      setFiles((current) => [...current, ...next.attachments]);
+      write(next.text, next.caret);
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function removeFile(id: string) {
+    const token = files.find((file) => file.id === id)?.reference;
+    if (token) setText(text.replaceAll(token, ''));
+    setFiles(files.filter((file) => file.id !== id));
+  }
+
+  const marks: ComposerMark[] = [
+    ...files.flatMap((file): ComposerMark[] => file.reference ? [{
+      kind: 'image', id: file.id, token: file.reference, name: file.filename, src: file.previewUrl,
+    }] : []),
+    ...Array.from(pastes.values(), (p): ComposerMark => ({
+      kind: 'paste', id: p.id, token: p.token, name: `pasted block ${p.id}`,
+    })),
+  ];
+  const blocked = saving || busy || voice || !ready || (!expandPastePlaceholders(text, pastes).trim() && !files.some((file) => !file.reference));
+  async function finish(save: boolean) {
+    if (finishing.current) return;
+    if (paste) {
+      if (save) {
+        const next = createComposerPaste(paste.id, inner.current?.value ?? paste.content);
+        setPastes(new Map(pastes).set(next.id, next));
+        setText(text.replaceAll(paste.token, next.content ? next.token : ''));
+      }
+      setPaste(undefined);
+      return;
+    }
+    if (!save) return onClose();
+    if (blocked) return;
+    finishing.current = true;
+    setSaving(true);
+    const value = (editor.current?.value ?? text).trim();
+    const attachments = referencedAttachments(value, files);
+    const request = expandPastePlaceholders(value, pastes) || 'Please inspect the attached file(s).';
+    const displayRequest = collapsePastePlaceholders(value, pastes);
+    try {
+      if (refresh.current) await refresh.current;
+      const row = await client.editQueuedTurn(sid, tid, token, 'save', { request, displayRequest, attachments });
+      if (!mounted.current) return;
+      onSaved(row, { request: value, pastes, attachments });
+      onClose();
+    } catch (cause) {
+      finishing.current = false;
+      if (!mounted.current) return release();
+      setError((cause as Error).message);
+      setSaving(false);
+    }
+  }
+
+  const cancel = () => void finish(false);
+  const apply = () => void finish(true);
+  const fieldClass = 'block w-full max-h-[60dvh] overflow-y-auto whitespace-pre-wrap break-words bg-input p-4 pr-12 text-body leading-[20px] outline-none';
+  return (
+    <Dialog variant="fit" onOpenChange={cancel} className="items-center bg-black/55 px-3" paneClassName="max-w-2xl sm:max-w-2xl">
+      <section ref={frame} tabIndex={-1} inert={saving} role="dialog" aria-modal="true" aria-label={paste ? 'Edit paste' : 'Edit queued message'}
+        className="relative w-full border border-dialog-edge bg-panel font-mono text-dialog-foreground shadow-float outline-none [@media(max-height:400px)]:overflow-y-auto"
+        onDragOver={(event) => event.preventDefault()}
+        onDrop={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          void addFiles(Array.from(event.dataTransfer.files));
+        }}
+        onKeyDown={dialogKey}
+      >
+        <div className="absolute right-1 top-1 text-dialog-hint"><CloseButton aria-label="Cancel" onClick={cancel} /></div>
+        {paste ? (
+          <textarea ref={inner} aria-label="Paste text" defaultValue={paste.content} spellCheck={false}
+            className={`${fieldClass} h-[240px] resize-none`} />
+        ) : (
+          <ComposerEditor editorRef={editor} marks={marks} disabled={false} placeholder=""
+            aria-label="Queued message text" className={`${fieldClass} min-h-40`}
+            commands={{
+              openPaste: (id) => { if (!voice && !busy) setPaste(pastes.get(id)); },
+              removePaste: (id) => {
+                const p = pastes.get(id);
+                if (p) setText(text.replaceAll(p.token, ''));
+              },
+              removeAttachment: removeFile,
+              editAttachment: async (id, blob) => {
+                const previous = files.find((file) => file.id === id);
+                if (!previous || !limits) throw new Error(ATTACHMENTS_UNAVAILABLE);
+                const next = await editedAttachment(previous, blob, limits);
+                setFiles((current) => current.map((file) => file.id === id ? next : file));
+              },
+            }}
+            onEdit={(field) => setText(field.value)}
+            onCaret={() => {}} onFocus={() => {}} onKeyDown={() => {}} onCopy={() => {}}
+            onPaste={(event) => {
+              const incoming = Array.from(event.clipboardData.files ?? []);
+              const content = event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
+              if (incoming.length) {
+                event.preventDefault();
+                void addFiles(incoming);
+              } else if (shouldCollapsePaste(content)) {
+                event.preventDefault();
+                const next = createComposerPaste(++pasteNumber.current, content);
+                setPastes(new Map(pastes).set(next.id, next));
+                insert(next.token);
+              }
+            }}
+          />
+        )}
+        {!paste && files.filter((file) => !file.reference).map((file) => (
+          <Button key={file.id} variant="ghost" onClick={() => removeFile(file.id)}>{file.filename} ×</Button>
+        ))}
+        {error && <div role="alert" className="max-h-20 overflow-y-auto px-3 text-meta text-warn">{error}</div>}
+        <footer className="flex items-center gap-2 border-t border-edge-strong bg-panel-2 px-2 py-1 text-dialog-hint text-meta">
+          {!paste && <QueueEditTools client={client} sid={sid} onFiles={addFiles} onText={insert} onError={setError} onBusy={setVoice} />}
+          <div className="flex-1" />
+          <Button variant="ghost" size="icon" className="text-accent-ink" aria-label={paste ? 'Apply' : 'Save'}
+            disabled={!paste && blocked} onClick={apply}><SendIcon className="size-4" /></Button>
+        </footer>
+      </section>
+    </Dialog>
+  );
+}

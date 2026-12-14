@@ -19,7 +19,7 @@ const queued: QueuedTurn[] = [
 
 function gateway(methods: Partial<GatewayClient> = {}): GatewayClient {
   return {
-    updateQueuedTurn: vi.fn().mockResolvedValue(undefined),
+    editQueuedTurn: vi.fn().mockResolvedValue(undefined),
     markQueuedTurn: vi.fn().mockResolvedValue(undefined),
     sendQueueNow: vi.fn().mockResolvedValue(undefined),
     deleteQueuedTurn: vi.fn().mockResolvedValue(undefined),
@@ -87,8 +87,7 @@ describe('queued turns tray', () => {
     expect(screen.getByText('(empty)')).toBeInTheDocument();
   });
 
-  // User request: a pencil takes the row back to the composer, where a picture can join it.
-  it('hands a row to the composer and keeps it when that fails', async () => {
+  it('keeps the row when opening the editor fails', async () => {
     const onEdit = vi.fn().mockRejectedValue(new Error('queue changed first'));
     const onError = vi.fn();
     render(
@@ -106,7 +105,7 @@ describe('queued turns tray', () => {
 
     const pencil = screen.getByRole('button', { name: 'Edit queued message 1' });
     fireEvent.click(pencil);
-    expect(onEdit).toHaveBeenCalledWith(queued[0], 1);
+    expect(onEdit).toHaveBeenCalledWith(queued[0]);
     expect(pencil).toBeDisabled();
     await waitFor(() => expect(onError).toHaveBeenCalledWith('queue changed first'));
     expect(pencil).toBeEnabled();

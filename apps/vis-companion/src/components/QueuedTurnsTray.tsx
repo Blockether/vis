@@ -22,8 +22,8 @@ type QueuedTurnsTrayProps = {
   running: boolean;
   moving?: boolean;
   onMove: (item: QueuedTurn, position: number) => void;
-  /** Take the row out of the queue and put it back in the composer, images included. */
-  onEdit: (item: QueuedTurn, position: number) => Promise<void>;
+  /** Edit this row without changing its position. */
+  onEdit: (item: QueuedTurn) => Promise<void>;
   onError: (message: string) => void;
 };
 
@@ -33,7 +33,7 @@ function canSendNow(item: QueuedTurn): boolean {
 }
 
 /**
- * Gateway-owned queued turns, including edit in the composer, remove, Send now (send into
+ * Gateway-owned queued turns, including in-place edit, remove, Send now (send into
  * the running turn at its next step) and paused-queue recovery.
  */
 export function QueuedTurnsTray({
@@ -207,16 +207,15 @@ export function QueuedTurnsTray({
                       >
                         <TrashIcon className="size-3.5" />
                       </Button>
-                      {/* User decision: edit in the composer, where a picture can join the text. */}
                       <Button
                         size="icon"
                         aria-label={`Edit queued message ${index + 1}`}
-                        title="Edit in the composer"
+                        title="Edit queued message"
                         variant="outline"
                         disabled={actionsDisabled}
                         onClick={() => {
                           markBusy(item.turnId, true);
-                          void onEdit(item, index + 1)
+                          void onEdit(item)
                             .catch(report)
                             .finally(() => markBusy(item.turnId, false));
                         }}

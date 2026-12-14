@@ -130,7 +130,7 @@ it('reads every attachment after a cut start replaces the same running turn', as
   expect(await screen.findByText(second.filename)).toBeVisible();
   expect(screen.getByText(first.filename)).toBeVisible();
   // A picture the person sent is a chip in the line; it opens the picture in a panel.
-  fireEvent.click(screen.getByRole('button', { name: new RegExp(image.filename.replace('.', '\\.')) }));
+  fireEvent.click(screen.getByRole('button', { name: 'Image #1' }));
   expect(await screen.findByRole('img', { name: image.filename })).toHaveAttribute('src', `data:image/png;base64,${base64}`);
   expect(screen.getByText(clip.filename)).toBeVisible();
 });

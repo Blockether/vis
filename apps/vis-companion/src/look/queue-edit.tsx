@@ -1,0 +1,47 @@
+import { useEffect } from 'react';
+import { PlusIcon, MicIcon, SendIcon } from '../components/icons';
+import { Button } from '../components/ui/button';
+import { QueuedTurnsTray } from '../components/QueuedTurnsTray';
+import { QueueEditDialog } from '../components/QueueEditDialog';
+import type { GatewayClient } from '../lib/gateway';
+import { collapsePastePlaceholders, createComposerPaste, expandPastePlaceholders } from '../lib/paste';
+
+const noop = () => {};
+const paste = createComposerPaste(1, 'Steps to reproduce:\n1. Paste a screenshot.\n2. Queue a message.\n3. Click the pencil.\n\nExpected: caret at end of message.');
+const pastes = new Map([[1, paste]]);
+const text = `[IMAGE #1] Tutaj też nie działa.\n${paste.token} Sprawdź proszę.`;
+const preview = collapsePastePlaceholders(text, pastes);
+const item = {
+  turnId: 'q', request: expandPastePlaceholders(text, pastes), preview,
+  attachments: [{ filename: 'screen.png', mediaType: 'image/png', sizeLabel: '' }],
+};
+const client = {
+  fetchTurnAttachments: async () => [{
+    filename: 'screen.png', media_type: 'image/png', base64: 'iVBORw0KGgo=', reference: '[IMAGE #1]',
+  }],
+  editQueuedTurn: async () => item,
+} as unknown as GatewayClient;
+
+export function QueueEditScene({ ready, state }: { ready: () => void; state: string }) {
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (state === 'paste') document.querySelector<HTMLElement>('[aria-label="Edit pasted block 1"]')?.click();
+      requestAnimationFrame(() => requestAnimationFrame(ready));
+    }, 420);
+    return () => clearTimeout(timer);
+  }, [ready, state]);
+  return (
+    <main className="mx-auto flex h-dvh max-w-5xl flex-col justify-end px-3 pb-3 font-mono text-ui text-dialog-foreground sm:px-6">
+      <div className="mb-12 text-dialog-hint">∴　Vis is working (iter 13)...　 1m 51s</div>
+      <QueuedTurnsTray client={client} sid="s" queued={[item]} running paused={null}
+        onEdit={async () => {}} onMove={noop} onError={noop} />
+      <div className="flex items-center gap-1 border border-field-edge bg-input p-1">
+        <Button variant="ghost" size="icon"><PlusIcon className="size-4" /></Button>
+        <Button variant="ghost" size="icon"><MicIcon className="size-4" /></Button>
+        A potem sprawdź wersję mobilną.<SendIcon className="ml-auto mr-2 size-4" />
+      </div>
+      <div className="py-2 text-meta text-dialog-hint">OPENAI-CODEX/GPT-6.3-ASTRA　　 BALANCED</div>
+      <QueueEditDialog edit={{ sid: 's', item, token: 'look' }} client={client} limits={null} onSaved={noop} onClose={noop} />
+    </main>
+  );
+}

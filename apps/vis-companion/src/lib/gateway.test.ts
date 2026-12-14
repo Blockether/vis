@@ -91,6 +91,35 @@ it('sends the group and launch options from the session create contract', async 
 });
 
 describe('GatewayClient queue order', () => {
+  it('holds, edits and releases the same row, uploading bytes before the save', async () => {
+    const row = { turn_id: 'tid', status: 'queued', request: 'current' };
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => new Response(JSON.stringify(
+      url.includes('/attachments?') ? { upload_id: 'image', size: 3 } : row,
+    )));
+    vi.stubGlobal('fetch', fetchMock);
+    const { GatewayClient } = await import('./gateway');
+    const client = new GatewayClient(conn);
+    const token = '718fa661-3998-47e8-90fc-963af70b470b';
+    const held = await client.editQueuedTurn('sid', 'tid', token, 'hold');
+    expect(held).toMatchObject({ turnId: 'tid', request: 'current' });
+    const image = { filename: 'edit.png', media_type: 'image/png', base64: 'data:image/png;base64,YWJj', reference: '[IMAGE #1]' };
+    await client.editQueuedTurn('sid', 'tid', token, 'save', {
+      request: 'new', displayRequest: 'display', attachments: [image],
+    });
+    expect(client.cachedSentAttachments('sid', 'tid')).toEqual([image]);
+    await client.editQueuedTurn('sid', 'tid', token, 'hold');
+    await client.editQueuedTurn('sid', 'tid', token, 'cancel');
+    const patches = fetchMock.mock.calls.filter(([, init]) => init.method === 'PATCH');
+    expect(patches.every(([url]) => url === `${conn.url}/v1/sessions/sid/turns/tid`)).toBe(true);
+    expect(patches.map(([, init]) => JSON.parse(init.body))).toEqual([
+      { edit_action: 'hold', edit_token: token },
+      { edit_action: 'save', edit_token: token, request: 'new', display_request: 'display',
+        attachments: [{ filename: 'edit.png', media_type: 'image/png', size: 3, upload_id: 'image', reference: '[IMAGE #1]' }] },
+      { edit_action: 'hold', edit_token: token },
+      { edit_action: 'cancel', edit_token: token },
+    ]);
+  });
+
   it('sends the one-based queue position in a PATCH', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ turn_id: 'turn-2' })));
     vi.stubGlobal('fetch', fetchMock);
