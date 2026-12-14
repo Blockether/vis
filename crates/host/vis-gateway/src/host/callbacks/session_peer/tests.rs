@@ -3,18 +3,6 @@ use super::*;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod transport;
 
-#[tokio::test]
-async fn bounded_lanes_admit_independent_calls_and_fail_fast_on_reentry() {
-    let lanes = Lanes::default();
-    let one = lanes.admit("first").unwrap();
-    let two = lanes.admit("second").unwrap();
-    assert!(lanes.admit("first").is_err());
-    drop(two);
-    assert!(lanes.admit("second").is_ok());
-    drop(one);
-    assert!(lanes.admit("first").is_ok());
-}
-
 #[test]
 fn a_seal_checks_generation_eval_and_revision() {
     let ticket = Ticket {

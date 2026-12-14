@@ -128,8 +128,7 @@ impl fmt::Debug for SharedPackage {
 impl SharedPackage {
     fn queue_call(&self, mut call: Call, mode: CallMode) -> RuntimeFuture<'_, Value> {
         call.package = Some(self.name.clone());
-        let live = Arc::clone(&self.live);
-        off_thread(move || live.request_mode(Operation::Call(call), mode))
+        self.live.queue(Operation::Call(call), mode)
     }
 }
 
@@ -152,7 +151,7 @@ impl RuntimeWorker for SharedPackage {
         self.live
             .state
             .lock()
-            .is_ok_and(|state| state.active.is_some())
+            .is_ok_and(|state| !state.active.is_empty())
     }
 
     fn request(&self, mut op: Operation) -> RuntimeFuture<'_, Value> {
@@ -173,8 +172,7 @@ impl RuntimeWorker for SharedPackage {
             }
             _ => return Box::pin(async { Err(protocol()) }),
         }
-        let live = Arc::clone(&self.live);
-        off_thread(move || live.request(op))
+        self.live.queue(op, CallMode::Root)
     }
 
     fn timed_call(&self, call: Call, timeout_ms: u64) -> RuntimeFuture<'_, Value> {

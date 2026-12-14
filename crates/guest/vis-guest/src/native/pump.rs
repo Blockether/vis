@@ -265,8 +265,7 @@ struct Worker(Arc<Live>);
 
 impl Worker {
     fn queue(&self, op: Operation, mode: CallMode) -> RuntimeFuture<'_, Value> {
-        let live = Arc::clone(&self.0);
-        off_thread(move || live.request_mode(op, mode))
+        self.0.queue(op, mode)
     }
 }
 
@@ -278,10 +277,10 @@ impl RuntimeWorker for Worker {
         }
         let call = {
             let state = live.state.lock().unwrap_or_else(PoisonError::into_inner);
-            state.active.as_ref().map(|active| {
+            for active in &state.active {
                 active.cancel(live.host.as_ref(), state.call_owned_signals());
-                active.block.clone()
-            })
+            }
+            state.active.last().map(|active| active.block.clone())
         };
         let cleanup = Arc::clone(&live);
         let task = thread::Builder::new()
@@ -309,7 +308,7 @@ impl RuntimeWorker for Worker {
         self.0
             .state
             .lock()
-            .is_ok_and(|state| state.active.is_some())
+            .is_ok_and(|state| !state.active.is_empty())
     }
 
     fn request(&self, mut op: Operation) -> RuntimeFuture<'_, Value> {
@@ -360,12 +359,14 @@ struct State {
     extension_bound: Option<BTreeSet<String>>,
     discovering: bool,
     binding: Option<CallbackCancel>,
-    active: Option<Active>,
-    parents: Vec<Active>,
+    active: Vec<Active>,
     closed: bool,
 }
 
 struct Active {
+    parallel: bool,
+    parent: Option<CallId>,
+    depth: usize,
     block: CallId,
     cancel: CallbackCancel,
     frames: u32,
@@ -460,10 +461,38 @@ impl CallMode {
 
 impl Live {
     fn request(&self, op: Operation) -> Answer {
-        self.request_mode(op, CallMode::Root)
+        self.request_mode(op, CallMode::Root, None)
     }
 
-    fn request_mode(&self, op: Operation, mode: CallMode) -> Answer {
+    // The blocking reader outlives a dropped future. Cancel only its own wire call.
+    fn queue(self: &Arc<Self>, op: Operation, mode: CallMode) -> RuntimeFuture<'_, Value> {
+        let owner = Arc::new(());
+        let cancel = if let Operation::Call(call) = &op {
+            Some((
+                Arc::downgrade(&owner),
+                Operation::Cancel {
+                    call: call.call.clone(),
+                    package: call.package.clone(),
+                },
+            ))
+        } else {
+            None
+        };
+        let live = Arc::clone(self);
+        let task = off_thread(move || live.request_mode(op, mode, cancel));
+        Box::pin(async move {
+            let answer = task.await;
+            drop(owner);
+            answer
+        })
+    }
+
+    fn request_mode(
+        &self,
+        op: Operation,
+        mode: CallMode,
+        mut cancel: Option<(std::sync::Weak<()>, Operation)>,
+    ) -> Answer {
         let (body, id, wait, until) = {
             // Serialize admission and writes to keep request IDs in wire order.
             let writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
@@ -478,6 +507,11 @@ impl Live {
         let stopping = matches!(body.op, Operation::Stop {});
         drop(body);
         loop {
+            if let Some((_, op)) = cancel.take_if(|(owner, _)| owner.strong_count() == 0)
+                && !self.aborting.load(Ordering::Acquire)
+            {
+                drop(self.request(op));
+            }
             let left = until.saturating_duration_since(Instant::now());
             match wait.recv_timeout(left.min(POLL)) {
                 Ok(result) => {
@@ -576,12 +610,15 @@ impl Live {
                 Effect::ExtensionBind
             }
             Operation::Call(call) => {
-                state.admit_call(call, &mode)?;
+                let depth = state.admit_call(call, &mode)?;
                 budget = mode.budget(call.kind);
-                if let Some(parent) = state.active.take() {
-                    state.parents.push(parent);
-                }
-                state.active = Some(Active {
+                state.active.push(Active {
+                    parallel: matches!(mode, CallMode::Root) && call.kind == CallKind::Tool,
+                    parent: match mode {
+                        CallMode::Nested(id) => id,
+                        CallMode::Root | CallMode::Timed(_) => None,
+                    },
+                    depth,
                     block: call.call.clone(),
                     cancel: CallbackCancel::new(),
                     frames: 0,
@@ -596,8 +633,8 @@ impl Live {
                 let call_owned_signals = state.call_owned_signals();
                 let active = state
                     .active
-                    .as_mut()
-                    .filter(|a| a.block == *call)
+                    .iter_mut()
+                    .find(|a| a.block == *call)
                     .ok_or_else(protocol)?;
                 active.cancel(self.host.as_ref(), call_owned_signals);
                 budget = CANCEL;
@@ -644,13 +681,9 @@ impl Live {
         }
         state.closed = true;
         let mut calls = Vec::new();
-        if let Some(active) = state.active.take() {
+        for active in state.active.drain(..) {
             calls.push(active.block.clone());
             active.cancel.cancel();
-        }
-        for parent in state.parents.drain(..) {
-            calls.push(parent.block.clone());
-            parent.cancel.cancel();
         }
         if let Some(cancel) = state.binding.take() {
             cancel.cancel();
@@ -704,15 +737,6 @@ impl Live {
 
     fn lane_frame(self: &Arc<Self>, frame: Value) -> Result<(), Fault> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(active) = state.active.as_mut() {
-            active.frames += 1;
-            if active.frames > MAX_FRAME_BURST {
-                return Err(fault(
-                    "runtime-frame-limit",
-                    "The runtime worker exceeded its frame limit.",
-                ));
-            }
-        }
         let mut row = match frame {
             Value::Object(row) => row,
             _ => return Err(protocol()),
@@ -746,7 +770,7 @@ impl Live {
         }
         if row.len() != 4
             || string(row.remove("op"))? != "host_call"
-            || (!state.closed && state.active.is_none() && state.binding.is_none())
+            || (!state.closed && state.active.is_empty() && state.binding.is_none())
         {
             return Err(protocol());
         }
@@ -758,7 +782,18 @@ impl Live {
         }
         state.accept_reverse(id)?;
         let bound = self.host.allows_extension_service(&service);
-        let cancel = if let Some(active) = state.active.as_mut() {
+        let owner = state.active.iter().position(|a| a.block == call);
+        // Charge invalid callbacks too, even if they name no live call.
+        if let Some(active) = state.active.get_mut(owner.unwrap_or_default()) {
+            active.frames += 1;
+            if active.frames > MAX_FRAME_BURST {
+                return Err(fault(
+                    "runtime-frame-limit",
+                    "The runtime worker exceeded its frame limit.",
+                ));
+            }
+        }
+        let cancel = if let Some(active) = owner.and_then(|i| state.active.get_mut(i)) {
             active.start_callback(bound, &call)?
         } else if service != "host-exec" {
             state
@@ -786,13 +821,7 @@ impl Live {
                 let answer = live.reverse(id, call.clone(), service, payload, &cancel);
                 {
                     let mut state = live.state.lock().unwrap_or_else(PoisonError::into_inner);
-                    let State {
-                        active, parents, ..
-                    } = &mut *state;
-                    if let Some(owner) = active
-                        .iter_mut()
-                        .chain(parents.iter_mut())
-                        .find(|active| active.block == call)
+                    if let Some(owner) = state.active.iter_mut().find(|active| active.block == call)
                         && !cancel.is_cancelled()
                     {
                         owner.callbacks -= 1;
@@ -893,7 +922,7 @@ impl Live {
 }
 
 impl State {
-    fn admit_call(&self, call: &Call, mode: &CallMode) -> Result<(), Fault> {
+    fn admit_call(&self, call: &Call, mode: &CallMode) -> Result<usize, Fault> {
         if !valid_text(&call.call.0, 256)
             || !valid_text(&call.target, 256)
             || !self.extension_bound.as_ref().is_some_and(|targets| {
@@ -905,34 +934,39 @@ impl State {
         {
             return Err(protocol());
         }
-        match (mode, &self.active) {
-            (CallMode::Root | CallMode::Timed(_) | CallMode::Nested(None), None)
-                if self.pending.is_empty() =>
-            {
-                Ok(())
-            }
-            (CallMode::Nested(Some(parent)), Some(active))
-                if active.block == *parent
-                    && active.callbacks > 0
-                    && !active.cancel.is_cancelled() =>
-            {
-                if self.parents.len() + 1 >= CALL_DEPTH {
-                    return Err(fault(
-                        "runtime-depth",
-                        "The runtime extension call depth limit was reached.",
-                    ));
-                }
-                if active.block == call.call || self.parents.iter().any(|a| a.block == call.call) {
-                    return Err(protocol());
-                }
-                Ok(())
-            }
-            (CallMode::Nested(_), _) => Err(fault(
-                "runtime-busy",
-                "The runtime extension is busy; the nested tool call cannot wait.",
-            )),
-            _ => Err(busy()),
+        if self.active.iter().any(|a| a.block == call.call) {
+            return Err(protocol());
         }
+        if self.active.len() >= 32 {
+            return Err(busy());
+        }
+        if let CallMode::Nested(Some(parent)) = mode {
+            let active = self
+                .active
+                .iter()
+                .find(|a| a.block == *parent && a.callbacks > 0 && !a.cancel.is_cancelled())
+                .ok_or_else(busy)?;
+            if active.depth >= CALL_DEPTH {
+                return Err(fault(
+                    "runtime-depth",
+                    "The runtime extension call depth limit was reached.",
+                ));
+            }
+            return Ok(active.depth.saturating_add(1));
+        }
+        if (self.pending.is_empty() && self.active.is_empty())
+            || (matches!(mode, CallMode::Root)
+                && call.kind == CallKind::Tool
+                && !self.active.is_empty()
+                && self.active.iter().all(|a| a.parallel || a.parent.is_some())
+                && self
+                    .pending
+                    .values()
+                    .all(|p| matches!(p.effect, Effect::ExtensionCall(_))))
+        {
+            return Ok(1);
+        }
+        Err(busy())
     }
 
     fn supports(&self, name: &str) -> bool {
@@ -985,14 +1019,15 @@ impl State {
                 self.extension_bound = Some(targets);
             }
             Effect::ExtensionCall(call) => {
-                if self
-                    .active
-                    .as_ref()
-                    .is_none_or(|active| active.block != *call)
-                {
+                if self.active.iter().any(|a| a.parent.as_ref() == Some(call)) {
                     return Err(protocol());
                 }
-                let active = self.active.take().ok_or_else(protocol)?;
+                let idx = self
+                    .active
+                    .iter()
+                    .position(|a| a.block == *call)
+                    .ok_or_else(protocol)?;
+                let active = self.active.swap_remove(idx);
                 let masked = match &answer {
                     Ok(value) => host.extension_reply_is_masked(&active.block, value),
                     Err(error) => {
@@ -1006,7 +1041,6 @@ impl State {
                     ));
                 }
                 active.cancel(host, self.call_owned_signals());
-                self.active = self.parents.pop();
             }
             _ => (),
         }
@@ -1339,8 +1373,29 @@ mod tests {
             live.request(Operation::Call(unbound)).unwrap_err().code,
             "runtime-protocol"
         );
-        let work = request(&live, call);
+        let work = request(&live, call.clone());
         assert_eq!(wire_read(&mut guest)["op"], "call");
+        let Operation::Call(mut sibling) = call else {
+            unreachable!()
+        };
+        sibling.call = CallId("sibling".into());
+        let second = request(&live, Operation::Call(sibling.clone()));
+        assert_eq!(wire_read(&mut guest)["call"], "sibling");
+        wire_send(&mut guest, json!({"id":4,"value":"second"}));
+        assert_eq!(second.join().unwrap().unwrap(), "second");
+        sibling.call = CallId("dropped".into());
+        let pending = Worker(live.clone());
+        let task = pending.request(Operation::Call(sibling));
+        assert_eq!(wire_read(&mut guest)["call"], "dropped");
+        drop(task);
+        let cancel = wire_read(&mut guest);
+        assert_eq!(cancel["op"], "cancel");
+        assert_eq!(cancel["call"], "dropped");
+        wire_send(&mut guest, json!({"id":6,"value":null}));
+        wire_send(
+            &mut guest,
+            json!({"id":5,"error":{"code":"cancelled","message":"Call cancelled."}}),
+        );
         wire_send(
             &mut guest,
             json!({"id":1,"op":"host_call","call":"fixture-call","service":"fs.read","payload":{}}),
@@ -1375,12 +1430,15 @@ mod tests {
         };
         let mut state = State {
             extension_bound: Some(BTreeSet::from(["test".into()])),
-            active: Some(Active {
+            active: vec![Active {
+                parallel: false,
+                parent: None,
+                depth: 1,
                 block: parent.clone(),
                 cancel: CallbackCancel::new(),
                 frames: 0,
                 callbacks: 0,
-            }),
+            }],
             ..Default::default()
         };
         let nested = CallMode::Nested(Some(parent));
@@ -1388,7 +1446,7 @@ mod tests {
             state.admit_call(&call, &nested).unwrap_err().code,
             "runtime-busy"
         );
-        state.active.as_mut().unwrap().callbacks = 1;
+        state.active.first_mut().unwrap().callbacks = 1;
         for mode in [
             CallMode::Root,
             CallMode::Nested(None),

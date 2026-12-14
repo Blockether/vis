@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     rc::{Rc, Weak},
 };
-use tokio::sync::Mutex;
+use tokio::sync::RwLock;
 use vis_core::{
     ApiError, Gateway,
     views::{WorkerListener, WorkerViews},
@@ -22,7 +22,8 @@ use vis_guest::{
 
 pub(in super::super) struct WorkerPeer {
     wire: Box<dyn RuntimeWorker>,
-    connection: Mutex<()>,
+    connection: RwLock<()>,
+    tools: Cell<usize>,
     identity: RefCell<Option<Rc<()>>>,
     root: Option<PathBuf>,
     sid: String,
@@ -37,7 +38,8 @@ impl WorkerPeer {
     ) -> Rc<Self> {
         let peer = Rc::new(Self {
             wire,
-            connection: Mutex::new(()),
+            connection: RwLock::new(()),
+            tools: Cell::new(0),
             identity: RefCell::new(Some(Rc::new(()))),
             root,
             sid,
@@ -58,8 +60,8 @@ impl WorkerPeer {
     }
 
     pub(in super::super) async fn request(&self, op: Operation) -> Result<Value, Fault> {
-        let _admitted = self.connection.lock().await;
         if matches!(&op, Operation::Call(call) if call.kind == CallKind::Tool) {
+            let _admitted = self.connection.read().await;
             let turn = self
                 .turn_context
                 .borrow()
@@ -69,14 +71,17 @@ impl WorkerPeer {
                         .invocation(&self.sid)
                         .map(|(run, _)| (relay.clone(), run.turn_id))
                 });
+            self.tools.set(self.tools.get().saturating_add(1));
             let mut work = RunningTool {
-                peer: Some(self),
+                peer: self,
+                finished: false,
                 turn,
             };
             let reply = self.wire.request(op).await;
-            work.peer = None;
+            work.finished = true;
             reply
         } else {
+            let _admitted = self.connection.write().await;
             self.wire.request(op).await
         }
     }
@@ -85,13 +90,16 @@ impl WorkerPeer {
 // The socket exchange runs on a host thread. Dropping its future alone does not
 // stop a worker blocked in native code. Only an admitted tool owns this stop.
 struct RunningTool<'a> {
-    peer: Option<&'a WorkerPeer>,
+    peer: &'a WorkerPeer,
+    finished: bool,
     turn: Option<(Weak<Relay>, String)>,
 }
 
 impl Drop for RunningTool<'_> {
     fn drop(&mut self) {
-        if let Some(peer) = self.peer {
+        let peer = self.peer;
+        peer.tools.set(peer.tools.get().saturating_sub(1));
+        if !self.finished && peer.tools.get() == 0 {
             if let Some((relay, turn)) = self.turn.take()
                 && let Some(relay) = relay.upgrade()
             {
@@ -120,7 +128,7 @@ impl RuntimeWorker for WorkerPeer {
     }
     fn timed_call(&self, call: Call, timeout_ms: u64) -> RuntimeFuture<'_, Value> {
         Box::pin(async move {
-            let _admitted = self.connection.lock().await;
+            let _admitted = self.connection.write().await;
             self.wire.timed_call(call, timeout_ms).await
         })
     }
@@ -296,7 +304,7 @@ async fn forward(
         }
         for event in events {
             let Some(gw) = gateway.upgrade() else { return };
-            let _admitted = peer.connection.lock().await;
+            let _admitted = peer.connection.write().await;
             if !listener.is_current(gw.views()) {
                 return;
             }
@@ -336,6 +344,44 @@ mod tests {
         testing::{CountedIds, InlineSpawner, ManualClock, ready},
     };
     use vis_events::Kind;
+
+    #[test]
+    fn lint_runs_while_tests_wait_and_dropping_lint_keeps_tests_alive() {
+        struct Waiting(Rc<Cell<usize>>);
+        impl RuntimeWorker for Waiting {
+            fn abort(&self) {
+                self.0.set(0);
+            }
+            fn request(&self, _: Operation) -> RuntimeFuture<'_, Value> {
+                self.0.set(self.0.get() + 1);
+                Box::pin(std::future::pending())
+            }
+        }
+        let count = Rc::new(Cell::new(0));
+        let peer = WorkerPeer::new(Box::new(Waiting(count.clone())), None, String::new());
+        let tool = |name: &str| {
+            Operation::Call(Call {
+                package: None,
+                call: CallId(name.into()),
+                target: name.into(),
+                kind: CallKind::Tool,
+                arguments: Object::new(),
+                context: Object::new(),
+            })
+        };
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut tests = Box::pin(peer.request(tool("run_tests")));
+        let mut lint = Box::pin(peer.request(tool("lint_code")));
+        assert!(tests.as_mut().poll(&mut cx).is_pending());
+        assert!(lint.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(count.get(), 2);
+        drop(lint);
+        assert!(peer.is_active());
+        assert!(tests.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(count.get(), 2);
+        drop(tests);
+        assert_eq!(count.get(), 0);
+    }
 
     struct EmptyStore;
     impl Store for EmptyStore {

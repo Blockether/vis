@@ -7,7 +7,7 @@ mod services;
 use super::*;
 use crate::host::runtime::catalog::Catalog;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     sync::{Mutex as SyncMutex, PoisonError},
 };
 use tokio::sync::Notify;
@@ -217,7 +217,6 @@ struct Services {
     native: Arc<dyn HostCalls>,
     namespace: Namespace,
     view_owner: String,
-    extension: Lanes,
     file_writes: Mutex<()>,
     shell_ops: Mutex<()>,
     app_writes: Mutex<()>,
@@ -237,7 +236,6 @@ impl Services {
             native: ports.native,
             namespace: ports.namespace,
             view_owner: ports.view_owner,
-            extension: Lanes::default(),
             file_writes: Mutex::default(),
             shell_ops: Mutex::default(),
             app_writes: Mutex::default(),
@@ -311,30 +309,6 @@ fn denied() -> ApiError {
         "permission-denied",
         "The session no longer has this tool grant.",
     )
-}
-
-#[derive(Default)]
-struct Lanes(RefCell<BTreeSet<String>>);
-
-struct Lane<'a>(&'a Lanes, String);
-
-impl Lanes {
-    fn admit(&self, name: &str) -> Result<Lane<'_>, ApiError> {
-        if !self.0.borrow_mut().insert(name.into()) {
-            return Err(ApiError::new(
-                409,
-                "service-busy",
-                "That service is already in use.",
-            ));
-        }
-        Ok(Lane(self, name.into()))
-    }
-}
-
-impl Drop for Lane<'_> {
-    fn drop(&mut self) {
-        self.0.0.borrow_mut().remove(&self.1);
-    }
 }
 
 #[cfg(test)]

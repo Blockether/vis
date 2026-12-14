@@ -124,12 +124,6 @@ impl Services {
             bindings,
             ..
         } = &self.dispatch;
-        let _nested = bindings
-            .installed
-            .as_ref()
-            .is_some_and(|ext| ext.contains(tool))
-            .then(|| self.extension.admit("installed-extension"))
-            .transpose()?;
         let _fold = if tool == PACKAGE_FOLD {
             Some(self.dispatch.fold.lock().await)
         } else {
