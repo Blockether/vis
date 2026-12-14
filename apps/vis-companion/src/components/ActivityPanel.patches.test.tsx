@@ -57,6 +57,24 @@ function openPatches(activity = projection()) {
   return view;
 }
 
+it('groups built-in edits by file and keeps the preview short', () => {
+  const rows = [1, 2, 3, 4].map((n) => {
+    const row = patchRow(n);
+    delete row.presentation;
+    row.presenter = 'generic';
+    row.fallback = { headline: 'Edited', object: row.summary };
+    return row;
+  });
+  openPatches(projection(rows));
+  expect(document.querySelectorAll('[data-activity-row]')).toHaveLength(1);
+  const row = document.querySelector('[data-activity-row]')! as HTMLElement;
+  expect(row).toHaveTextContent('+4 −4');
+  fireEvent.click(within(row).getByRole('button'));
+  expect(row).toHaveTextContent('after-1');
+  expect(row).not.toHaveTextContent('after-4');
+  expect(row).toHaveTextContent('Preview only');
+});
+
 it('combines same-file patches into one chronological diff without changing the receipt', () => {
   const activity = projection();
   const original = structuredClone(activity);

@@ -126,24 +126,36 @@ fn edit_reports_only_this_write_and_sends_the_patch_even_when_quiet() {
     let mut replace = |old: &str, new: &str, opts| {
         call(&mut tools, &caller, "edit", json!(["./x", old, new]), opts)
     };
-    let summary = "./x | +1 -1\n@@ -2,7 +2,7 @@";
+    let summary = "./x | 2 +-\n@@ -2,7 +2,7 @@";
     assert_eq!(replace("old", "first", Value::Null)["value"], summary);
     let row = log.0.take();
     let patch = &row["evidence"][0];
     assert_eq!(patch["text"], row["resources"][0]["id"]);
-    assert_eq!(patch["lines"][4], json!({"kind":"deletion","text":"old"}));
-    assert_eq!(patch["lines"][5], json!({"kind":"addition","text":"first"}));
+    assert_eq!(patch["lines"][1], json!({"kind":"deletion","text":"old"}));
+    assert_eq!(patch["lines"][2], json!({"kind":"addition","text":"first"}));
     let verbose = json!({"verbose":true});
     assert_eq!(
         replace("first", "second", verbose.clone())["value"],
-        format!("{summary}\n b\n c\n d\n-first\n+second\n e\n f\n g")
+        "--- a/x\n+++ b/x\n@@ -2,7 +2,7 @@\n b\n c\n d\n-first\n+second\n e\n f\n g\n"
     );
+    log.0.take();
     assert_eq!(replace("second", "second", verbose)["value"], "No changes.");
-    assert_eq!(log.0.take()["evidence"], json!([]));
+    assert!(log.0.take().is_null());
+    let many = "new\n".repeat(80);
+    let result = replace("second\n", &many, json!({"verbose":true}));
+    assert_eq!(
+        result["value"].as_str().unwrap().matches("+new\n").count(),
+        80
+    );
+    let row = log.0.take();
+    let patch = &row["evidence"][0];
+    assert_eq!(patch["additions"], 80);
+    assert_eq!(patch["is_truncated"], true);
+    assert_eq!(patch["lines"].as_array().unwrap().len(), 7);
 }
 
 #[test]
-fn edit_clips_wide_utf8_lines_without_clipping_the_write() {
+fn verbose_edit_preserves_wide_utf8_lines_and_crlf() {
     let file = file(&json!({"text":"lead\r\nx\n"}), None);
     let ids = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &ids);
@@ -158,10 +170,7 @@ fn edit_clips_wide_utf8_lines_without_clipping_the_write() {
     assert_eq!(*file.0.borrow(), format!("lead\r\n{wide}\n").as_bytes());
     assert_eq!(
         result["value"],
-        format!(
-            "x | +1 -1\n@@ -1,2 +1,2 @@\n lead\n-x\n+{}…\n… diff truncated.",
-            "é".repeat(400)
-        )
+        format!("--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n lead\r\n-x\n+{wide}\n")
     );
 }
 

@@ -463,15 +463,17 @@ impl<'a> Tools<'a> {
                 name
             },
         )?;
-        let mut diff = None;
-        let result = if name == "edit" {
-            file::edit(self.files, self.policy, caller, replay).map(|(value, evidence)| {
-                self.touched(caller, replay, Access::Write);
-                diff = evidence;
-                Window::Value(value)
-            })
+        let (result, diff) = if name == "edit" {
+            match file::edit(self.files, self.policy, caller, replay) {
+                Ok((value, None)) => return Ok(Window::Value(value)),
+                Ok((value, evidence)) => {
+                    self.touched(caller, replay, Access::Write);
+                    (Ok(Window::Value(value)), evidence)
+                }
+                Err(error) => (Err(error), None),
+            }
         } else {
-            self.run_verb(caller, replay)
+            (self.run_verb(caller, replay), None)
         };
         if let Some(activity) = self.activity
             && let Some(mut row) = activity_rows::call(replay, result.as_ref().err())

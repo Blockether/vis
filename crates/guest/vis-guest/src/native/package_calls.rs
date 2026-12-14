@@ -54,7 +54,7 @@ pub fn arguments(
                 take(&mut payload, "old"),
                 take(&mut payload, "new"),
             ],
-            None,
+            Some(payload),
         ),
         "__vis_attach_page__" => {
             let source = take(&mut payload, "source");
@@ -105,6 +105,19 @@ pub fn result(name: Option<&str>, value: Value) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edit_passes_verbose_for_single_and_batch_changes() {
+        for mut input in [
+            json!({"path":"x","old":"a","new":"b"}),
+            json!({"path":"x","old":[["a","b"]]}),
+        ] {
+            input["verbose"] = json!(true);
+            let (_, _, options) =
+                arguments("session.edit", input.as_object().unwrap().clone()).unwrap();
+            assert_eq!(options.unwrap().get("verbose"), Some(&json!(true)));
+        }
+    }
 
     #[test]
     fn attachment_calls_use_the_session_file_port_contract() {

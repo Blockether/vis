@@ -169,6 +169,14 @@ fn groups(rows: &[Value]) -> Vec<Value> {
             .unwrap_or(operation);
         let mut nested: Vec<_> = ordered_groups(&members, |r| match r["argument_key"].as_str() {
             Some(key) => (true, text(r, "operation"), key),
+            None if operation == "patch"
+                && r.get("fallback")
+                    .is_some_and(|f| text(f, "headline") == "Edited")
+                && text(r, "state") == "succeeded"
+                && !text(r, "summary").is_empty() =>
+            {
+                (false, "edit", text(r, "summary"))
+            }
             None => (false, "", text(r, "id")),
         })
         .into_iter()
@@ -640,7 +648,16 @@ impl Activity<'_> {
         } else {
             aside.to_owned()
         };
-        let tail = [aside.as_str(), duration.as_str()]
+        let delta = if let [diff] = diffs.as_slice()
+            && r.get("fallback")
+                .is_some_and(|f| text(f, "headline") == "Edited")
+        {
+            let count = |key: &str| diff.get(key).and_then(Value::as_u64).unwrap_or_default();
+            format!("+{} -{}", count("additions"), count("deletions"))
+        } else {
+            String::new()
+        };
+        let tail = [delta.as_str(), aside.as_str(), duration.as_str()]
             .into_iter()
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
@@ -832,6 +849,11 @@ impl Activity<'_> {
                     ),
                     style,
                 );
+                self.rows.push(row);
+            }
+            if diff.get("is_truncated").and_then(Value::as_bool) == Some(true) {
+                let mut row = Row::band(w, CODE);
+                row.push(col + 2, "… Preview only", ink(CODE, "dialog-hint"));
                 self.rows.push(row);
             }
         }

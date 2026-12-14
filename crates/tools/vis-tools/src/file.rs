@@ -208,94 +208,98 @@ pub(crate) fn edit(
     Ok((json!({"__vis_print__":null, "value":preview}), evidence))
 }
 
-const MAX_DIFF_ROWS: usize = 50;
-const MAX_DIFF_CHARS: usize = 400;
+const ACTIVITY_CHANGES: usize = 6;
+const ACTIVITY_COLUMNS: usize = 120;
 
-#[derive(Default)]
-struct Patch {
-    lines: Vec<Value>,
-    body: String,
-    truncated: bool,
+fn diffstat(path: &str, added: usize, removed: usize) -> String {
+    let total = added.saturating_add(removed);
+    // Scale large bars but keep both signs visible for mixed changes.
+    let scale = |count: usize| count.saturating_mul(40).div_ceil(total.max(40));
+    let plus = "+".repeat(scale(added));
+    let minus = "-".repeat(scale(removed));
+    format!("{path} | {total} {plus}{minus}")
 }
 
-impl Patch {
-    fn push(&mut self, kind: &str, marker: &str, text: &str) -> bool {
-        if self.lines.len() == MAX_DIFF_ROWS {
-            self.truncated = true;
-            return false;
-        }
-        let mut line: String = text.chars().take(MAX_DIFF_CHARS).collect();
-        if line.len() < text.len() {
-            self.truncated = true;
-            line.push('…');
-        }
-        self.body.push('\n');
-        self.body.push_str(marker);
-        self.body.push_str(&line);
-        self.lines.push(json!({"kind":kind, "text":line}));
-        true
+fn change_counts(diff: &similar::TextDiff<'_, '_, '_, str>) -> (usize, usize) {
+    let mut added = 0usize;
+    let mut removed = 0usize;
+    for op in diff
+        .ops()
+        .iter()
+        .filter(|op| op.tag() != similar::DiffTag::Equal)
+    {
+        added = added.saturating_add(op.new_range().len());
+        removed = removed.saturating_add(op.old_range().len());
     }
+    (added, removed)
 }
 
 fn edit_preview(path: &str, before: &str, after: &str, verbose: bool) -> (String, Option<Value>) {
-    use similar::{ChangeTag, DiffTag, TextDiff};
+    use similar::TextDiff;
     if before == after {
         return ("No changes.".into(), None);
     }
     let diff = TextDiff::configure()
         .timeout(std::time::Duration::from_millis(250))
         .diff_lines(before, after);
-    let mut added = 0usize;
-    let mut removed = 0usize;
-    for op in diff.ops().iter().filter(|op| op.tag() != DiffTag::Equal) {
-        added = added.saturating_add(op.new_range().len());
-        removed = removed.saturating_add(op.old_range().len());
-    }
-    let mut preview = format!("{path} | +{added} -{removed}");
-    let mut patch = Patch::default();
-    for (index, hunk) in diff
-        .unified_diff()
-        .context_radius(3)
-        .iter_hunks()
-        .enumerate()
-    {
-        let header = hunk.header().to_string();
-        if !verbose {
-            if index == MAX_DIFF_ROWS {
-                preview.push_str("\n… more hunks.");
+    let (added, removed) = change_counts(&diff);
+    let mut unified = diff.unified_diff();
+    unified.context_radius(3);
+    let preview = if verbose {
+        let name = path
+            .strip_prefix("./")
+            .unwrap_or(path)
+            .trim_start_matches('/');
+        unified
+            .header(&format!("a/{name}"), &format!("b/{name}"))
+            .to_string()
+    } else {
+        let mut summary = diffstat(path, added, removed);
+        for (index, hunk) in unified.iter_hunks().enumerate() {
+            if index == 50 {
+                summary.push_str("\n… more hunks.");
                 break;
             }
-            preview.push('\n');
-            preview.push_str(&header);
+            summary.push('\n');
+            summary.push_str(&hunk.header().to_string());
         }
-        if !patch.push("hunk", "", &header) {
-            if verbose {
-                break;
-            }
-            continue;
-        }
+        summary
+    };
+    (preview, Some(activity_preview(path, &diff, added, removed)))
+}
+
+fn activity_preview<'a>(
+    path: &str,
+    diff: &similar::TextDiff<'a, 'a, 'a, str>,
+    added: usize,
+    removed: usize,
+) -> Value {
+    use similar::ChangeTag;
+    let mut lines = Vec::new();
+    let mut shown = 0usize;
+    let mut truncated = false;
+    'hunks: for hunk in diff.unified_diff().context_radius(3).iter_hunks() {
+        lines.push(json!({"kind":"hunk", "text":hunk.header().to_string()}));
         for change in hunk.iter_changes() {
-            let (kind, marker) = match change.tag() {
-                ChangeTag::Equal => ("context", " "),
-                ChangeTag::Insert => ("addition", "+"),
-                ChangeTag::Delete => ("deletion", "-"),
+            let kind = match change.tag() {
+                ChangeTag::Equal => continue,
+                ChangeTag::Insert => "addition",
+                ChangeTag::Delete => "deletion",
             };
-            if !patch.push(kind, marker, change.value().trim_end_matches(['\r', '\n'])) {
-                break;
+            let text = change.value().trim_end_matches(['\r', '\n']);
+            let mut line: String = text.chars().take(ACTIVITY_COLUMNS).collect();
+            if line.len() < text.len() {
+                line.push('…');
+                truncated = true;
             }
-            if change.missing_newline() {
-                patch.push("context", "", "\\ No newline at end of file");
+            lines.push(json!({"kind":kind, "text":line}));
+            shown = shown.saturating_add(1);
+            if shown == ACTIVITY_CHANGES {
+                break 'hunks;
             }
         }
     }
-    if verbose {
-        preview.push_str(&patch.body);
-        if patch.truncated {
-            preview.push_str("\n… diff truncated.");
-        }
-    }
-    let evidence = json!({"kind":"diff", "text":path, "lines":patch.lines,
+    json!({"kind":"diff", "text":path, "lines":lines,
         "additions":added,"deletions":removed,"modifications":0,
-        "is_truncated":patch.truncated,"is_redacted":false});
-    (preview, Some(evidence))
+        "is_truncated":truncated || shown < added.saturating_add(removed),"is_redacted":false})
 }

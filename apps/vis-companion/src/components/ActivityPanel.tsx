@@ -204,6 +204,7 @@ function ActivityDiff({ diff }: { diff: ActivityDiffEvidence }) {
               <span className="pr-3">{line.text || ' '}</span>
             </span>
           ))}
+        {diff.is_truncated && <span className="px-2 text-dialog-hint">… Preview only</span>}
       </div>
     </div>
   );
@@ -1292,9 +1293,11 @@ function mergePatchRows(rows: readonly ActivityRow[]): ActivityRow[] {
       !row.children?.length &&
       !row.error_summary &&
       !row.evidence.some((item) => !['diff', 'arguments', 'result'].includes(item.kind)) &&
-      presentation?.headline === 'Patched' &&
-      !presentation.content.length &&
-      !presentation.sections?.length;
+      (presentation
+        ? presentation.headline === 'Patched' &&
+          !presentation.content.length &&
+          !presentation.sections?.length
+        : row.fallback?.headline === 'Edited' && row.fallback.object === target);
     const existing = eligible ? byTarget.get(target) : undefined;
     if (existing) existing.push(row);
     else {
@@ -1309,13 +1312,23 @@ function mergePatchRows(rows: readonly ActivityRow[]): ActivityRow[] {
     const diffs = patches.flatMap((row) =>
       row.evidence.filter((item): item is ActivityDiffEvidence => item.kind === 'diff'),
     );
+    const lines = diffs.flatMap((diff) => diff.lines);
+    // Keep the combined edit preview as short as a single one.
+    let changes = 0;
+    const end = first.fallback?.headline === 'Edited'
+      ? lines.findIndex((line) => {
+          if (line.kind === 'addition' || line.kind === 'deletion') changes++;
+          return changes === 6;
+        })
+      : -1;
+    const clipped = end >= 0 && end + 1 < lines.length;
     const mergedDiff: ActivityDiffEvidence = {
       ...diffs[0],
-      lines: diffs.flatMap((diff) => diff.lines),
+      lines: clipped ? lines.slice(0, end + 1) : lines,
       additions: diffs.reduce((sum, diff) => sum + diff.additions, 0),
       deletions: diffs.reduce((sum, diff) => sum + diff.deletions, 0),
       modifications: diffs.reduce((sum, diff) => sum + diff.modifications, 0),
-      is_truncated: diffs.some((diff) => diff.is_truncated),
+      is_truncated: clipped || diffs.some((diff) => diff.is_truncated),
       is_redacted: diffs.some((diff) => diff.is_redacted),
     };
     return {
