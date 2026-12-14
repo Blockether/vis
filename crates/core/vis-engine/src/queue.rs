@@ -154,6 +154,18 @@ pub struct Turn {
     epoch: u64,
 }
 
+/// How long a client holds a queued turn for editing before the queue takes it
+/// back, in milliseconds. A client that stays open refreshes the hold.
+pub const EDIT_HOLD_MS: u64 = 60_000;
+
+/// The client that holds a queued turn open in its editor. The row does not
+/// start while the hold is live, and keeps its ID, place and delivery mode.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EditHold {
+    pub token: String,
+    pub expires_at: u64,
+}
+
 /// Contains no resolved attachment bytes. This is safe to use at the wire boundary.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Presentation {
@@ -166,6 +178,55 @@ pub struct Presentation {
     pub request_preview: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachment_previews: Vec<Value>,
+    /// The editor that holds this queued turn, while the hold is live.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edit: Option<EditHold>,
+}
+
+impl Turn {
+    /// True while a client holds this queued turn for editing.
+    pub fn edit_held(&self, now: u64) -> bool {
+        self.presentation
+            .edit
+            .as_ref()
+            .is_some_and(|hold| hold.expires_at > now)
+    }
+
+    /// Apply the fields of an edit to this queued row, and take the hold when
+    /// the client released it. True when the row changed.
+    fn apply(&mut self, edit: &mut QueueEdit, hold: Option<EditHold>, release: bool) -> bool {
+        let held = hold.is_some();
+        if let Some(hold) = hold {
+            self.presentation.edit = Some(hold);
+        }
+        let sent = edit.request.is_some();
+        let named = edit.display_request.is_some();
+        if let Some(request) = edit.request.take() {
+            self.input.request = request.clone();
+            self.presentation.request = request;
+            self.presentation.request_preview = edit.previews.request.take();
+        }
+        if sent || named {
+            let display = edit.display_request.take().filter(|value| !blank(value));
+            self.input.display_request = display.clone();
+            self.presentation.display_request = display;
+        }
+        let files = edit.attachments.is_some();
+        if let Some(attachments) = edit.attachments.take() {
+            self.input.attachments = attachments;
+        }
+        // The chips follow the text that names them, and the files that arrived.
+        if sent || files {
+            self.presentation.attachment_previews = std::mem::take(&mut edit.previews.attachments);
+        }
+        if let Some(deliver) = edit.deliver {
+            self.deliver = Some(deliver);
+        }
+        // A hold that already ran out is only a stale marker.
+        let released = release && self.presentation.edit.take().is_some();
+        let text = sent || named;
+        held || text || files || edit.deliver.is_some() || released
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -293,54 +354,173 @@ pub struct SessionQueue {
     cancel_floor: Option<u64>,
 }
 
+/// What the editing client asks of a queued turn besides its new text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EditAction {
+    /// Acquire the hold, or extend the one this client owns.
+    Hold,
+    /// Release the hold and leave the turn queued.
+    Cancel,
+    /// Apply the edit and release the hold.
+    Save,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct QueueEdit {
-    pub request: Option<(String, Previews)>,
+    pub request: Option<String>,
+    pub display_request: Option<String>,
+    pub attachments: Option<Vec<serde_json::Map<String, Value>>>,
+    /// Previews of the new request and attachments, resolved by the host.
+    pub previews: Previews,
     pub deliver: Option<Deliver>,
     pub queue_position: Option<usize>,
+    pub action: Option<EditAction>,
+    /// The random UUID of the client that holds the row.
+    pub token: Option<String>,
 }
 
 impl QueueEdit {
     /// Parse the queue body before resolving any new preview data.
     pub fn parse(body: &Value) -> Result<Self, AdmissionError> {
-        if !["request", "deliver", "queue_position"]
-            .iter()
-            .any(|k| body.get(k).is_some())
-        {
-            return Err(invalid("request, deliver or queue_position is required"));
+        if !QUEUE_EDIT_FIELDS.iter().any(|key| body.get(*key).is_some()) {
+            return Err(invalid(
+                "request, display_request, attachments, deliver, queue_position or edit_action is required",
+            ));
         }
-        let queue_position = body
-            .get("queue_position")
-            .map(|v| {
-                v.as_u64()
-                    .filter(|n| *n > 0)
-                    .map(|n| usize::try_from(n).unwrap_or(usize::MAX))
-                    .ok_or_else(|| invalid("queue_position must be a positive integer"))
-            })
-            .transpose()?;
-        let request = body
-            .get("request")
-            .map(|v| {
-                v.as_str()
-                    .filter(|s| !blank(s))
-                    .map(|s| (s.into(), Previews::default()))
-                    .ok_or_else(|| invalid("request must be a non-blank string"))
-            })
-            .transpose()?;
-        let deliver = body
-            .get("deliver")
-            .map(|v| match v.as_str() {
-                Some("turn_end") => Ok(Deliver::TurnEnd),
-                Some("next_iteration") => Ok(Deliver::NextIteration),
-                _ => Err(invalid("deliver must be turn_end or next_iteration")),
-            })
-            .transpose()?;
+        let action = edit_action(body)?;
+        let token = edit_token(body)?;
+        if matches!(action, Some(EditAction::Hold | EditAction::Cancel)) && token.is_none() {
+            return Err(invalid(
+                "edit_token is required to hold or drop a queued turn",
+            ));
+        }
         Ok(Self {
-            request,
-            deliver,
-            queue_position,
+            request: request_field(body)?,
+            display_request: display_request_field(body)?,
+            attachments: attachments_field(body)?,
+            previews: Previews::default(),
+            deliver: deliver_field(body)?,
+            queue_position: position_field(body)?,
+            action,
+            token,
         })
     }
+}
+
+/// The body keys of an edit. One of them must be present.
+const QUEUE_EDIT_FIELDS: [&str; 6] = [
+    "request",
+    "display_request",
+    "attachments",
+    "deliver",
+    "queue_position",
+    "edit_action",
+];
+
+fn edit_action(body: &Value) -> Result<Option<EditAction>, AdmissionError> {
+    body.get("edit_action")
+        .map(|value| match value.as_str() {
+            Some("hold") => Ok(EditAction::Hold),
+            Some("cancel") => Ok(EditAction::Cancel),
+            Some("save") => Ok(EditAction::Save),
+            _ => Err(invalid("edit_action must be hold, cancel or save")),
+        })
+        .transpose()
+}
+
+fn edit_token(body: &Value) -> Result<Option<String>, AdmissionError> {
+    let Some(value) = body.get("edit_token") else {
+        return Ok(None);
+    };
+    value
+        .as_str()
+        .filter(|text| !blank(text))
+        .map(str::to_owned)
+        .map(Some)
+        .ok_or_else(|| invalid("edit_token must be a non-blank string"))
+}
+
+fn request_field(body: &Value) -> Result<Option<String>, AdmissionError> {
+    let Some(value) = body.get("request") else {
+        return Ok(None);
+    };
+    value
+        .as_str()
+        .filter(|text| !blank(text))
+        .map(str::to_owned)
+        .map(Some)
+        .ok_or_else(|| invalid("request must be a non-blank string"))
+}
+
+fn display_request_field(body: &Value) -> Result<Option<String>, AdmissionError> {
+    let Some(value) = body.get("display_request") else {
+        return Ok(None);
+    };
+    value
+        .as_str()
+        .map(str::to_owned)
+        .map(Some)
+        .ok_or_else(|| invalid("display_request must be a string"))
+}
+
+fn attachments_field(
+    body: &Value,
+) -> Result<Option<Vec<serde_json::Map<String, Value>>>, AdmissionError> {
+    let Some(value) = body.get("attachments") else {
+        return Ok(None);
+    };
+    let rows = value
+        .as_array()
+        .ok_or_else(|| invalid("attachments must be an array"))?;
+    rows.iter()
+        .map(|row| {
+            row.as_object()
+                .cloned()
+                .ok_or_else(|| invalid("each attachment must be an object"))
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
+}
+
+fn deliver_field(body: &Value) -> Result<Option<Deliver>, AdmissionError> {
+    body.get("deliver")
+        .map(|value| match value.as_str() {
+            Some("turn_end") => Ok(Deliver::TurnEnd),
+            Some("next_iteration") => Ok(Deliver::NextIteration),
+            _ => Err(invalid("deliver must be turn_end or next_iteration")),
+        })
+        .transpose()
+}
+
+fn position_field(body: &Value) -> Result<Option<usize>, AdmissionError> {
+    let Some(value) = body.get("queue_position") else {
+        return Ok(None);
+    };
+    value
+        .as_u64()
+        .filter(|place| *place > 0)
+        .map(|place| usize::try_from(place).unwrap_or(usize::MAX))
+        .map(Some)
+        .ok_or_else(|| invalid("queue_position must be a positive integer"))
+}
+
+/// Refuse an edit that names nothing, or a hold without the client that takes it.
+fn validate_edit(edit: &QueueEdit) -> Result<(), QueueError> {
+    if edit.queue_position == Some(0)
+        || edit.request.as_deref().is_some_and(blank)
+        || (edit.request.is_none()
+            && edit.display_request.is_none()
+            && edit.attachments.is_none()
+            && edit.deliver.is_none()
+            && edit.queue_position.is_none()
+            && edit.action.is_none())
+        || (matches!(edit.action, Some(EditAction::Hold | EditAction::Cancel))
+            && edit.token.is_none())
+    {
+        return Err(QueueError::InvalidEdit);
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -349,6 +529,8 @@ pub enum QueueError {
     NotQueued(Status),
     NotSteerable,
     NotOwner,
+    EditHeld,
+    EditExpired,
     InvalidEdit,
 }
 
@@ -377,6 +559,20 @@ impl QueueError {
                 409,
                 "not-steerable",
                 "a slash or bang command runs only as its own turn",
+            )
+            .extra("turn_status", "queued"),
+            // The turn stays queued and the other client keeps the row.
+            Self::EditHeld => ApiError::new(
+                409,
+                "edit-held",
+                "another client is editing this queued turn",
+            )
+            .extra("turn_status", "queued"),
+            // The editor stayed open past its hold and the row moved on.
+            Self::EditExpired => ApiError::new(
+                409,
+                "edit-expired",
+                "the edit hold on this queued turn ran out",
             )
             .extra("turn_status", "queued"),
             Self::InvalidEdit => ApiError::new(400, "invalid-request", "invalid queued turn edit"),
@@ -496,6 +692,17 @@ impl SessionQueue {
         payload["turn_id"] = json!(id);
         payload["deliver"] = json!(Deliver::TurnEnd);
         effects.events.push(Event::new("turn.queued", payload));
+    }
+
+    /// True while a client holds the queued turn `id` for editing.
+    fn edit_held(&self, id: &str, now: u64) -> bool {
+        self.turns.get(id).is_none_or(|turn| turn.edit_held(now))
+    }
+
+    /// True when the queued turn `id` sits behind the cancel fence.
+    fn fenced(&self, id: &str) -> bool {
+        self.cancel_floor
+            .is_some_and(|floor| self.turns.get(id).is_some_and(|turn| turn.epoch < floor))
     }
 
     pub fn set_running_position(&mut self, position: Option<u64>) {
@@ -661,6 +868,7 @@ impl SessionQueue {
                 display_request: input.display_request.clone().filter(|s| !blank(s)),
                 request_preview: previews.request,
                 attachment_previews: previews.attachments,
+                edit: None,
             },
             input,
         };
@@ -702,33 +910,32 @@ impl SessionQueue {
         Ok(turn)
     }
 
-    pub fn edit(&mut self, id: &str, edit: QueueEdit) -> Result<Vec<Event>, QueueError> {
-        if edit.queue_position == Some(0)
-            || edit.request.as_ref().is_some_and(|(s, _)| blank(s))
-            || (edit.request.is_none() && edit.deliver.is_none() && edit.queue_position.is_none())
-        {
-            return Err(QueueError::InvalidEdit);
-        }
-        let turn = self.queued_turn_mut(id)?;
-        let text = edit
-            .request
-            .as_ref()
-            .map_or(&turn.presentation.request, |(s, _)| s);
-        let deliver = edit.deliver.or(turn.deliver).unwrap_or_default();
-        if deliver == Deliver::NextIteration && command_request(text) {
-            return Err(QueueError::NotSteerable);
-        }
+    /// Apply an edit of the queued turn `id` at `now`: new text, attachments,
+    /// delivery mode, place and the editing client's hold. The turn keeps its
+    /// ID, place and delivery mode unless the edit names a new one.
+    pub fn edit(
+        &mut self,
+        id: &str,
+        mut edit: QueueEdit,
+        now: u64,
+    ) -> Result<Vec<Event>, QueueError> {
+        validate_edit(&edit)?;
+        self.guard_edit(
+            id,
+            edit.action,
+            edit.token.as_deref(),
+            edit.request.as_deref(),
+            edit.deliver,
+            now,
+        )?;
+        let hold = (edit.action == Some(EditAction::Hold)).then(|| EditHold {
+            token: edit.token.clone().unwrap_or_default(),
+            expires_at: now.saturating_add(EDIT_HOLD_MS),
+        });
+        let release = matches!(edit.action, Some(EditAction::Cancel | EditAction::Save));
         let mut events = Vec::new();
-        if edit.request.is_some() || edit.deliver.is_some() {
-            turn.deliver = Some(deliver);
-            if let Some((request, previews)) = edit.request {
-                turn.input.request = request.clone();
-                turn.input.display_request = None;
-                turn.presentation.request = request;
-                turn.presentation.display_request = None;
-                turn.presentation.request_preview = previews.request;
-                turn.presentation.attachment_previews = previews.attachments;
-            }
+        let changed = self.queued_turn_mut(id)?.apply(&mut edit, hold, release);
+        if changed && let Some(turn) = self.turns.get(id) {
             events.push(updated(turn));
         }
         if let Some(position) = edit.queue_position
@@ -748,7 +955,67 @@ impl SessionQueue {
         Ok(events)
     }
 
-    pub fn send_now(&mut self) -> SendNow {
+    /// Refuse an edit the row cannot take at `now`: a live hold belongs to one
+    /// client, and a save needs the live hold it belongs to. A hold that ran out
+    /// leaves only a stale marker, which a refused save drops.
+    fn guard_edit(
+        &mut self,
+        id: &str,
+        action: Option<EditAction>,
+        token: Option<&str>,
+        request: Option<&str>,
+        deliver: Option<Deliver>,
+        now: u64,
+    ) -> Result<(), QueueError> {
+        let turn = self.queued_turn_mut(id)?;
+        let live = turn
+            .presentation
+            .edit
+            .as_ref()
+            .filter(|hold| hold.expires_at > now)
+            .map(|hold| hold.token.clone());
+        if live.as_deref().is_some_and(|held| Some(held) != token) {
+            return Err(QueueError::EditHeld);
+        }
+        if action == Some(EditAction::Save) && token.is_some() && live.is_none() {
+            turn.presentation.edit = None;
+            return Err(QueueError::EditExpired);
+        }
+        let text = request.unwrap_or(&turn.presentation.request);
+        let deliver = deliver.or(turn.deliver).unwrap_or_default();
+        if deliver == Deliver::NextIteration && command_request(text) {
+            return Err(QueueError::NotSteerable);
+        }
+        Ok(())
+    }
+    /// Release the edit holds that outlived their client, one event per row.
+    pub fn expire_edits(&mut self, now: u64) -> Vec<Event> {
+        let held: Vec<String> = self
+            .queue
+            .iter()
+            .filter(|id| {
+                self.turns.get(*id).is_some_and(|turn| {
+                    turn.presentation
+                        .edit
+                        .as_ref()
+                        .is_some_and(|hold| hold.expires_at <= now)
+                })
+            })
+            .cloned()
+            .collect();
+        let mut events = Vec::new();
+        for id in held {
+            if let Some(turn) = self.turns.get_mut(&id) {
+                turn.presentation.edit = None;
+                events.push(updated(turn));
+            }
+        }
+        events
+    }
+
+    /// Mark every queued turn for the next iteration, except commands, the
+    /// turns a cancel fenced off and the rows a client holds for editing.
+    pub fn send_now(&mut self, now: u64) -> SendNow {
         let mut result = SendNow::default();
         for id in &self.queue {
             let Some(turn) = self.turns.get_mut(id) else {
@@ -758,6 +1025,8 @@ impl SessionQueue {
                 result.skipped.push((id.clone(), "not_steerable"));
             } else if self.cancel_floor.is_some_and(|floor| turn.epoch < floor) {
                 result.skipped.push((id.clone(), "held_by_cancel"));
+            } else if turn.edit_held(now) {
+                result.skipped.push((id.clone(), "held_by_edit"));
             } else {
                 result.marked.push(id.clone());
                 if turn.deliver != Some(Deliver::NextIteration) {
@@ -785,6 +1054,7 @@ impl SessionQueue {
             };
             if turn.deliver != Some(Deliver::NextIteration)
                 || self.cancel_floor.is_some_and(|floor| turn.epoch < floor)
+                || turn.edit_held(now)
             {
                 return true;
             }
@@ -1001,21 +1271,25 @@ impl SessionQueue {
         effects
     }
 
+    /// Start the first queued turn that is neither held for editing nor behind a
+    /// cancel fence. The queue stays idle while every row waits.
     pub fn drain_idle(&mut self, now: u64) -> QueueEffects {
-        let mut effects = QueueEffects::default();
+        let mut effects = QueueEffects {
+            events: self.expire_edits(now),
+            launch: None,
+        };
         if self.running.is_some() || self.draining || self.is_paused() {
             return effects;
         }
-        let Some(head) = self.queue.front() else {
+        // The first row no editor holds is the head. A fence behind it keeps
+        // the whole queue waiting; an editor never reorders a cancellation.
+        let Some(index) = self.queue.iter().position(|id| !self.edit_held(id, now)) else {
             return effects;
         };
-        if self
-            .cancel_floor
-            .is_some_and(|floor| self.turns.get(head).is_some_and(|turn| turn.epoch < floor))
-        {
+        if self.queue.get(index).is_some_and(|id| self.fenced(id)) {
             return effects;
         }
-        let Some(id) = self.queue.pop_front() else {
+        let Some(id) = self.queue.remove(index) else {
             return effects;
         };
         let Some(turn) = self.turns.get_mut(&id) else {
@@ -1038,19 +1312,40 @@ impl SessionQueue {
     reason = "Presentation has only string map keys, so it always serializes"
 )]
 fn presentation_json(presentation: &Presentation) -> Value {
-    serde_json::to_value(presentation).expect("presentation is JSON")
+    let mut value = serde_json::to_value(presentation).expect("presentation is JSON");
+    wire_edit(&mut value);
+    value
+}
+
+/// The wire view of a held row names the expiry only. Another client must not
+/// learn the token that owns the hold.
+pub fn wire_edit(value: &mut Value) {
+    if let Some(edit) = value.get_mut("edit").and_then(Value::as_object_mut) {
+        edit.remove("token");
+    }
 }
 
 fn updated(turn: &Turn) -> Event {
-    let mut payload =
-        json!({"turn_id":turn.turn_id, "request":turn.presentation.request,"deliver":turn.deliver});
+    let mut payload = serde_json::Map::new();
+    payload.insert("turn_id".into(), json!(turn.turn_id));
+    payload.insert("request".into(), json!(turn.presentation.request));
+    payload.insert("deliver".into(), json!(turn.deliver));
+    if let Some(display) = &turn.presentation.display_request {
+        payload.insert("display_request".into(), json!(display));
+    }
     if let Some(preview) = &turn.presentation.request_preview {
-        payload["request_preview"] = json!(preview);
+        payload.insert("request_preview".into(), json!(preview));
     }
     if !turn.presentation.attachment_previews.is_empty() {
-        payload["attachment_previews"] = json!(turn.presentation.attachment_previews);
+        payload.insert(
+            "attachment_previews".into(),
+            json!(turn.presentation.attachment_previews),
+        );
     }
-    Event::new("turn.queued.updated", payload)
+    if let Some(hold) = &turn.presentation.edit {
+        payload.insert("edit".into(), json!({"expires_at": hold.expires_at}));
+    }
+    Event::new("turn.queued.updated", Value::Object(payload))
 }
 
 #[cfg(test)]

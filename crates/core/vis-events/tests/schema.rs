@@ -87,6 +87,28 @@ fn sample(kind: Kind) -> Value {
 }
 
 #[test]
+fn a_held_queued_row_names_the_end_of_its_hold_only() {
+    // The token that owns a hold never reaches another client.
+    vis_testkit::assert_schema(
+        "gateway.json",
+        "turn_queued_updated_payload",
+        &json!({"turn_id":"t", "request":"Read this", "deliver":"turn_end",
+            "display_request":"Read", "attachment_previews":[],
+            "edit":{"expires_at":60}}),
+    );
+    vis_testkit::assert_schema(
+        "gateway.json",
+        "queued_turn_edit_hold",
+        &json!({"expires_at":60}),
+    );
+    vis_testkit::assert_schema(
+        "gateway.json",
+        "turn_queue_edit",
+        &json!({"edit_action":"hold", "edit_token":"k"}),
+    );
+}
+
+#[test]
 fn each_declared_kind_has_a_valid_wire_constructor() {
     let schema: Value =
         serde_json::from_str(include_str!("../../../../contract/schema/gateway.json")).unwrap();

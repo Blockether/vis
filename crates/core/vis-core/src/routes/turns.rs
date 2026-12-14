@@ -139,6 +139,18 @@ async fn run(g: &Gateway, r: &Request, p: Params<'_>, op: Operation) -> Result<R
             &mut body,
         )?;
     }
+    // An edit carries the attachments the row starts with, so it resolves the
+    // staged uploads a submit does.
+    if op == Operation::Edit && body.get("attachments").is_some() {
+        if !vis_events::valid_attach_start_input(&body) {
+            return Err(invalid("The turn request exceeds a start field limit."));
+        }
+        g.uploads.resolve(
+            &session.session.id,
+            g.ports().clock.monotonic_ms(),
+            &mut body,
+        )?;
+    }
     let query = crate::turns::Query {
         queued_only: r.query_str("status").as_deref() == Some("queued"),
         owner_wait_ms: if op == Operation::Get {

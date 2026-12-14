@@ -1125,6 +1125,8 @@ fn overlay_live(stored: &mut Value, turn: &Turn, terminal_content: Option<&Value
 
 pub(super) fn live(turn: &Turn) -> Value {
     let mut value = json!(turn);
+    // The row names the edit hold by its expiry only.
+    queue::wire_edit(&mut value);
     value["role"] = json!("assistant");
     if is_settled(turn.status) {
         value["confidence"] = Value::Null;
@@ -1133,6 +1135,28 @@ pub(super) fn live(turn: &Turn) -> Value {
         value["content"] = json!([]);
     }
     value
+}
+
+/// Previews for a queued edit: what it carries, else the row's own text and files.
+fn edit_previews(rows: &SessionQueue, tid: &str, edit: &mut queue::QueueEdit, root: Option<&str>) {
+    if edit.request.is_none() && edit.attachments.is_none() {
+        return;
+    }
+    let current = rows.get(tid);
+    let request = edit
+        .request
+        .as_deref()
+        .unwrap_or_else(|| current.map_or("", |turn| turn.presentation.request.as_str()));
+    let mut previews = queue::request_previews(request);
+    let attachments = edit
+        .attachments
+        .as_deref()
+        .or_else(|| current.map(|turn| turn.input.attachments.as_slice()));
+    previews.attachments = queue::attachment_previews(
+        attachments.unwrap_or_default(),
+        media::path_previews(request, root),
+    );
+    edit.previews = previews;
 }
 
 pub(super) fn saved(sid: &str, turn: vis_store::Turn) -> Value {
@@ -1417,6 +1441,64 @@ impl NativeTurns {
             }
             result => result.map_err(|error| error.api_error(tid)),
         }
+    }
+
+    /// Wake when a queued turn's edit hold runs out, so a closed editor never
+    /// blocks the queue. A refreshed hold wakes the later watcher instead.
+    fn watch_edit_hold(&self, sid: &str, expires_at: u64) {
+        let host = Rc::downgrade(&self.0);
+        let sid = sid.to_owned();
+        self.0.tasks.borrow_mut().spawn_local(async move {
+            let Some(inner) = host.upgrade() else { return };
+            Self(inner).sleep_until(expires_at).await;
+            let Some(inner) = host.upgrade() else { return };
+            if let Err(error) = Self(inner).expire_edits(&sid).await {
+                glog!(session = sid; "Cannot release a queued turn edit: {error:?}");
+            }
+        });
+    }
+
+    /// Sleep until `expires_at` in short slices, so a closed host ends the wait.
+    async fn sleep_until(&self, expires_at: u64) {
+        loop {
+            let left = expires_at.saturating_sub(self.wall_ms());
+            if left == 0 {
+                return;
+            }
+            self.0.clock.sleep(left.min(250)).await;
+        }
+    }
+
+    /// Release the edit holds of a session that ran out and start the row.
+    async fn expire_edits(&self, sid: &str) -> Result<(), ApiError> {
+        let state = self.session(sid);
+        let mut slot = Session::lock_for(&state, Operation::Edit).await;
+        if !slot.loaded {
+            return Ok(());
+        }
+        let now = self.wall_ms();
+        let mut queue = slot.queue.clone();
+        queue.set_draining(self.0.draining.get());
+        let effects = queue.expire_edits(now);
+        if effects.is_empty() {
+            return Ok(());
+        }
+        let next = queue.drain_idle(now);
+        let mut effects = QueueEffects {
+            events: effects,
+            launch: next.launch,
+        };
+        effects.events.extend(next.events);
+        let Some(facts) = self.0.store.session_get(sid.to_owned()).await? else {
+            return Ok(());
+        };
+        let started = self
+            .transition(&mut slot, queue, effects, &facts, state.clone())
+            .await?;
+        if let Some(started) = started {
+            drop(started.await);
+        }
+        Ok(())
     }
 
     async fn wait_turn(&self, call: Call, ms: u64) -> Result<Response, ApiError> {
@@ -1717,21 +1799,20 @@ impl NativeTurns {
                 let mut edit = queue::QueueEdit::parse(&body).map_err(|e| {
                     ApiError::new(e.status, e.code, e.message).extra("turn_id", tid.as_str())
                 })?;
-                if let Some((request, previews)) = &mut edit.request {
-                    *previews = queue::request_previews(request);
-                    previews.attachments = queue
-                        .get(&tid)
-                        .map(|turn| {
-                            queue::attachment_previews(
-                                &turn.input.attachments,
-                                media::path_previews(request, root.as_deref()),
-                            )
-                        })
-                        .unwrap_or_default();
-                }
+                edit_previews(&queue, &tid, &mut edit, root.as_deref());
+                let action = edit.action;
                 effects.events = self
-                    .queue_result(&sid, &tid, queue.edit(&tid, edit))
+                    .queue_result(&sid, &tid, queue.edit(&tid, edit, now))
                     .await?;
+                // A released row starts at once when nothing else runs.
+                if matches!(
+                    action,
+                    Some(queue::EditAction::Cancel | queue::EditAction::Save)
+                ) {
+                    let next = queue.drain_idle(now);
+                    effects.events.extend(next.events);
+                    effects.launch = next.launch;
+                }
                 queue.get(&tid).map_or(Value::Null, live)
             }
             Operation::Delete => {
@@ -1749,7 +1830,7 @@ impl NativeTurns {
                 json!({"turn":effects.launch.as_deref().and_then(|id|queue.get(id))})
             }
             Operation::SendNow => {
-                let sent = queue.send_now();
+                let sent = queue.send_now(now);
                 effects.events = sent.events;
                 json!({"marked":sent.marked,"skipped":sent.skipped.into_iter().map(|(id,reason)|json!({"turn_id":id,"reason":reason})).collect::<Vec<_>>()})
             }
@@ -1777,6 +1858,24 @@ impl NativeTurns {
             && turn.status == Status::Queued
         {
             value = live(turn);
+        }
+        // An edit that released the row let it start, so read it again.
+        if op == Operation::Edit
+            && value.get("status").and_then(Value::as_str) == Some("queued")
+            && let Some(turn) = slot.queue.get(&tid)
+            && turn.status != Status::Queued
+        {
+            value = live(turn);
+        }
+        // A hold ends the row's wait by itself when its client disappears.
+        if op == Operation::Edit
+            && let Some(expires_at) = slot
+                .queue
+                .get(&tid)
+                .and_then(|turn| turn.presentation.edit.as_ref())
+                .map(|hold| hold.expires_at)
+        {
+            self.watch_edit_hold(&sid, expires_at);
         }
         if let Some(seq) = submit_seq
             && let Some(object) = value.as_object_mut()

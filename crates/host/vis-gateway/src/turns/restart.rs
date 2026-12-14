@@ -144,6 +144,16 @@ impl NativeTurns {
             self.transition(&mut slot, queue, effects, &facts, state.clone())
                 .await?;
             slot.loaded = true;
+            // A hold that outlived the gateway still ends by itself.
+            if let Some(expires_at) = slot
+                .queue
+                .queued()
+                .filter_map(|turn| turn.presentation.edit.as_ref())
+                .map(|hold| hold.expires_at)
+                .min()
+            {
+                self.watch_edit_hold(&sid, expires_at);
+            }
         }
         Ok(())
     }

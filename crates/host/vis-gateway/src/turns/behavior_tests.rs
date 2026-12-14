@@ -1493,6 +1493,242 @@ fn a_secret_stored_later_is_masked_in_the_history_sent_to_the_model() {
     });
 }
 
+/// Stage bytes for a session the way an uploading client does.
+async fn upload(h: &Harness, sid: &str, name: &str, media: &str, bytes: Vec<u8>) -> String {
+    let path = format!("/v1/sessions/{sid}/attachments?filename={name}&media_type={media}");
+    let mut request = Request::new("POST", &path).with_body(bytes);
+    request.headers.insert("x-vis-protocol", "25");
+    let response = h.gateway.handle(request).await;
+    let body = match response.body {
+        Body::Bytes(bytes) => serde_json::from_slice::<Value>(&bytes).unwrap(),
+        _ => Value::Null,
+    };
+    assert_eq!(response.status, 201, "{body}");
+    body["upload_id"].as_str().expect("an upload id").to_owned()
+}
+
+/// The queued rows of a session in queue order.
+pub(super) async fn queued_rows(h: &Harness, sid: &str) -> Vec<Value> {
+    let (code, queue) = h
+        .call(
+            "GET",
+            &format!("/v1/sessions/{sid}/turns?status=queued"),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(code, 200, "{queue}");
+    queue["turns"].as_array().cloned().unwrap_or_default()
+}
+
+const EDITOR: &str = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
+
+/// A held row keeps its ID and place while the queue runs, and a save applies
+/// the new text and the bytes a client uploaded.
+#[test]
+fn a_held_queued_turn_saves_its_text_and_uploaded_attachments() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        script.hold("work done");
+        script.reply("Edited reply.");
+        script.reply("Last reply.");
+        let h = Harness::start(
+            &home,
+            "queued-hold",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            r#"{"titling":{"mode":"disabled"}}"#,
+        )
+        .await;
+        let sid = h.session(Some("Hold")).await;
+        let id = |reply: Value| reply["turn_id"].as_str().unwrap().to_owned();
+        let first = id(h.submit(&sid, json!({"request":"work"})).await);
+        h.until(async || script.calls.borrow().len() == 1).await;
+        let edited = id(h.submit(&sid, json!({"request":"alpha"})).await);
+        let later = id(h.submit(&sid, json!({"request":"beta"})).await);
+        let turn = |tid: &str| format!("/v1/sessions/{sid}/turns/{tid}");
+        let upload_id = upload(&h, &sid, "shot.png", "image/png", vec![1, 2, 3]).await;
+
+        let (code, held) = h
+            .call(
+                "PATCH",
+                &turn(&edited),
+                json!({"edit_action":"hold","edit_token":EDITOR}),
+            )
+            .await;
+        assert_eq!(code, 200, "{held}");
+        vis_testkit::assert_schema("gateway", "turn", &held);
+        assert_eq!(held["turn_id"], json!(edited));
+        assert_eq!(held["edit"]["expires_at"], json!(1_000 + 60_000));
+        assert!(
+            !format!("{held}").contains(EDITOR),
+            "the row names the end of the hold, never its token: {held}"
+        );
+        let (code, refused) = h
+            .call(
+                "PATCH",
+                &turn(&edited),
+                json!({"edit_action":"hold","edit_token":"7d9c1b2a-3e4f-4a5b-8c9d-0e1f2a3b4c5d"}),
+            )
+            .await;
+        assert_eq!(code, 409, "{refused}");
+        assert_eq!(refused["error"]["type"], "edit-held", "{refused}");
+
+        // Send-now reaches the rows the editor does not hold.
+        let (code, sent) = h
+            .call(
+                "POST",
+                &format!("/v1/sessions/{sid}/queue/send-now"),
+                Value::Null,
+            )
+            .await;
+        assert_eq!(code, 200, "{sent}");
+        assert_eq!(sent["marked"], json!([later]), "{sent}");
+        assert_eq!(
+            sent["skipped"],
+            json!([{"turn_id":edited,"reason":"held_by_edit"}]),
+            "{sent}"
+        );
+
+        h.clock.0.set(2_000);
+        let (code, saved) = h
+            .call(
+                "PATCH",
+                &turn(&edited),
+                json!({
+                    "edit_action":"save","edit_token":EDITOR,
+                    "request":"alpha edited","display_request":"Alpha",
+                    "attachments":[{"upload_id":upload_id}]
+                }),
+            )
+            .await;
+        assert_eq!(code, 200, "{saved}");
+        assert_eq!(saved["turn_id"], json!(edited), "the save keeps the ID");
+        assert_eq!(saved["request"], "alpha edited", "{saved}");
+        assert_eq!(saved["display_request"], "Alpha", "{saved}");
+        assert!(saved.get("edit").is_none(), "{saved}");
+        let chips = saved["attachment_previews"].as_array().unwrap();
+        assert_eq!(chips.len(), 1, "{saved}");
+        assert_eq!(chips[0]["filename"], "shot.png");
+        assert_eq!(chips[0]["size"], 3);
+        assert!(chips[0].get("base64").is_none(), "a chip carries no bytes");
+        let rows = queued_rows(&h, &sid).await;
+        let ids: Vec<_> = rows
+            .iter()
+            .map(|row| row["turn_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            ids,
+            [edited.as_str(), later.as_str()],
+            "the save keeps the place"
+        );
+        assert_eq!(rows[0]["deliver"], "turn_end", "the save keeps the mode");
+
+        // The hold is gone with the save, so a later save from the same editor is stale.
+        let (code, stale) = h
+            .call(
+                "PATCH",
+                &turn(&edited),
+                json!({"edit_action":"save","edit_token":EDITOR,"request":"again"}),
+            )
+            .await;
+        assert_eq!(code, 409, "{stale}");
+        assert_eq!(stale["error"]["type"], "edit-expired", "{stale}");
+        let (_, row) = h.call("GET", &turn(&edited), Value::Null).await;
+        assert_eq!(
+            row["request"], "alpha edited",
+            "a stale save changes nothing"
+        );
+
+        // The saved bytes belong to the turn the row starts.
+        script.release.notify_one();
+        h.until(async || status(&h, &sid, &first).await == "completed")
+            .await;
+        h.until(async || status(&h, &sid, &edited).await == "completed")
+            .await;
+        let (code, stored) = h
+            .call(
+                "GET",
+                &format!("{}/attachments", turn(&edited)),
+                Value::Null,
+            )
+            .await;
+        assert_eq!(code, 200, "{stored}");
+        vis_testkit::assert_schema("gateway", "turn_attachments", &stored);
+        assert_eq!(stored["attachments"][0]["filename"], "shot.png", "{stored}");
+        assert_eq!(
+            stored["attachments"][0]["base64"], "AQID",
+            "the saved bytes reach the turn: {stored}"
+        );
+        let asked = format!("{:?}", script.calls.borrow()[1].request);
+        assert!(asked.contains("alpha edited"), "{asked}");
+        h.stop().await;
+    });
+}
+
+/// An editor that disappears loses its hold and the row starts on its own.
+#[test]
+fn a_lost_editor_holds_no_row() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        script.hold("work done");
+        script.reply("Second reply.");
+        let h = Harness::start(
+            &home,
+            "queued-hold-lost",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            r#"{"titling":{"mode":"disabled"}}"#,
+        )
+        .await;
+        let sid = h.session(Some("Lost")).await;
+        let id = |reply: Value| reply["turn_id"].as_str().unwrap().to_owned();
+        let first = id(h.submit(&sid, json!({"request":"work"})).await);
+        h.until(async || script.calls.borrow().len() == 1).await;
+        let edited = id(h.submit(&sid, json!({"request":"alpha"})).await);
+        let turn = |tid: &str| format!("/v1/sessions/{sid}/turns/{tid}");
+        let (code, held) = h
+            .call(
+                "PATCH",
+                &turn(&edited),
+                json!({"edit_action":"hold","edit_token":EDITOR}),
+            )
+            .await;
+        assert_eq!(code, 200, "{held}");
+        // The client closes its editor: the hold runs out and the row is free.
+        h.clock.0.set(1_000 + 60_000);
+        h.until(async || {
+            let (_, row) = h.call("GET", &turn(&edited), Value::Null).await;
+            row["status"] == "queued" && row.get("edit").is_none()
+        })
+        .await;
+        let (code, stale) = h
+            .call(
+                "PATCH",
+                &turn(&edited),
+                json!({"edit_action":"save","edit_token":EDITOR,"request":"too late"}),
+            )
+            .await;
+        assert_eq!(code, 409, "{stale}");
+        assert_eq!(stale["error"]["type"], "edit-expired", "{stale}");
+        let rows = queued_rows(&h, &sid).await;
+        assert_eq!(rows[0]["request"], "alpha", "the expired hold lost no text");
+        script.release.notify_one();
+        h.until(async || status(&h, &sid, &first).await == "completed")
+            .await;
+        h.until(async || status(&h, &sid, &edited).await == "completed")
+            .await;
+        let asked = format!("{:?}", script.calls.borrow()[1].request);
+        assert!(asked.contains("alpha"), "{asked}");
+        h.stop().await;
+    });
+}
+
 /// A stored value under 8 bytes reaches neither the model nor the stored turn.
 #[test]
 fn a_short_stored_value_is_a_marker_for_the_model_and_the_store() {

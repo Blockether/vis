@@ -6,8 +6,8 @@ use vis_engine::{
         self, Audience, Extension, Guidance, GuidanceIndex, GuidanceScope, PromptInput, Runtime,
     },
     queue::{
-        Admission, Event, Landing, Previews, QueueEdit, QueueError, RoutePick, SessionQueue,
-        Status, validate_submission,
+        Admission, Deliver, EDIT_HOLD_MS, Event, Landing, Previews, QueueEdit, QueueError,
+        RoutePick, SessionQueue, Status, validate_submission,
     },
 };
 use vis_providers::canonical::{CacheTtl, Role};
@@ -60,16 +60,17 @@ fn queue_marks_moves_and_holds_a_sent_receipt() {
         accepted.effects.events.iter().for_each(wire_event);
     }
     let edit = QueueEdit::parse(&json!({"queue_position":1})).unwrap();
-    q.edit("b", edit).unwrap().iter().for_each(wire_event);
-    let sent = q.send_now();
+    q.edit("b", edit, 42).unwrap().iter().for_each(wire_event);
+    let sent = q.send_now(42);
     assert_eq!(sent.marked, ["b", "a"]);
     assert_eq!(sent.skipped, [("c".into(), "not_steerable")]);
     sent.events.iter().for_each(wire_event);
-    assert!(q.send_now().events.is_empty());
+    assert!(q.send_now(42).events.is_empty());
     assert_eq!(
         q.edit(
             "b",
-            QueueEdit::parse(&json!({"request":"! command"})).unwrap()
+            QueueEdit::parse(&json!({"request":"! command"})).unwrap(),
+            42
         ),
         Err(QueueError::NotSteerable)
     );
@@ -100,6 +101,155 @@ fn queue_marks_moves_and_holds_a_sent_receipt() {
         q.queued().map(|t| t.turn_id.as_str()).collect::<Vec<_>>(),
         ["c"]
     );
+}
+
+/// Hold, save, release and expiry keep the row's ID, place and delivery mode.
+#[test]
+fn a_held_queued_turn_waits_for_its_editor_alone() {
+    let hold =
+        |token: &str| QueueEdit::parse(&json!({"edit_action":"hold","edit_token":token})).unwrap();
+    let mut q = SessionQueue::new("s".into());
+    q.submit(admission("r", "first", "r")).unwrap();
+    q.submit(admission("a", "alpha", "a")).unwrap();
+    q.submit(admission("b", "beta", "b")).unwrap();
+
+    let held = q.edit("a", hold("t-a"), 100).unwrap();
+    held.iter().for_each(wire_event);
+    assert_eq!(held[0].kind, "turn.queued.updated");
+    assert_eq!(held[0].payload["request"], "alpha");
+    // The row names the end of the hold, never the token that owns it.
+    assert_eq!(
+        held[0].payload["edit"],
+        json!({"expires_at": 100 + EDIT_HOLD_MS})
+    );
+    assert_eq!(q.edit("a", hold("other"), 101), Err(QueueError::EditHeld));
+    let later = q.edit("a", hold("t-a"), 200).unwrap();
+    assert_eq!(
+        later[0].payload["edit"],
+        json!({"expires_at": 200 + EDIT_HOLD_MS})
+    );
+
+    // The held row keeps its place while the next row runs.
+    let marked = q.send_now(210);
+    assert_eq!(marked.marked, ["b"]);
+    assert_eq!(marked.skipped, [("a".into(), "held_by_edit")]);
+    let (deliveries, _) = q.take_marked("r", 2, 220);
+    assert_eq!(
+        deliveries
+            .iter()
+            .map(|d| d.turn_id.as_str())
+            .collect::<Vec<_>>(),
+        ["b"]
+    );
+    // The hold kept the row's delivery mode; the mark did not reach it.
+    assert_eq!(q.get("a").unwrap().deliver, Some(Deliver::TurnEnd));
+    let drained = q.settle("r", Landing::Completed, 230, 2, Vec::new());
+    assert_eq!(
+        drained.launch, None,
+        "the held row waits while its editor works"
+    );
+    assert!(q.queued().any(|turn| turn.turn_id == "a"));
+
+    // Saving applies the edit, drops the hold and keeps ID and mode.
+    let mut save = QueueEdit::parse(&json!({
+        "edit_action":"save","edit_token":"t-a","request":"alpha edited",
+        "display_request":"Alpha","attachments":[{"filename":"a.txt"}]
+    }))
+    .unwrap();
+    save.previews = Previews {
+        request: Some("alpha edited".into()),
+        attachments: vec![json!({"filename":"a.txt"})],
+    };
+    let saved = q.edit("a", save, 240).unwrap();
+    saved.iter().for_each(wire_event);
+    assert_eq!(saved[0].payload["request"], "alpha edited");
+    assert_eq!(saved[0].payload["display_request"], "Alpha");
+    assert_eq!(
+        saved[0].payload["attachment_previews"],
+        json!([{"filename":"a.txt"}])
+    );
+    assert!(saved[0].payload.get("edit").is_none());
+    let row = q.get("a").unwrap();
+    assert_eq!(row.turn_id, "a");
+    assert_eq!(row.deliver, Some(Deliver::TurnEnd));
+    assert_eq!(row.presentation.display_request.as_deref(), Some("Alpha"));
+    assert_eq!(
+        row.input.attachments,
+        [json!({"filename":"a.txt"}).as_object().unwrap().clone()]
+    );
+    let finished = q.drain_idle(250);
+    assert_eq!(finished.launch.as_deref(), Some("a"));
+    assert_eq!(
+        q.get("a").unwrap().input.request,
+        "alpha edited",
+        "the saved text is the one that starts"
+    );
+}
+
+/// A client that closes its editor loses the hold, and the row starts.
+#[test]
+fn an_expired_hold_releases_the_row() {
+    let hold =
+        |token: &str| QueueEdit::parse(&json!({"edit_action":"hold","edit_token":token})).unwrap();
+    let mut q = SessionQueue::new("s".into());
+    q.submit(admission("r", "first", "r")).unwrap();
+    q.submit(admission("a", "alpha", "a")).unwrap();
+    q.submit(admission("b", "beta", "b")).unwrap();
+    q.edit("a", hold("t-a"), 100).unwrap();
+    assert!(q.expire_edits(100 + EDIT_HOLD_MS - 1).is_empty());
+    let released = q.expire_edits(100 + EDIT_HOLD_MS);
+    released.iter().for_each(wire_event);
+    assert_eq!(released.len(), 1);
+    assert_eq!(released[0].payload["turn_id"], "a");
+    assert!(released[0].payload.get("edit").is_none());
+    // The release alone starts nothing while the first turn runs.
+    assert!(q.drain_idle(200).launch.is_none());
+    let drained = q.settle("r", Landing::Completed, 210, 1, Vec::new());
+    assert_eq!(drained.launch.as_deref(), Some("a"));
+
+    // Cancel releases the row without changing it.
+    let after_a = q.settle("a", Landing::Completed, 300, 1, Vec::new());
+    assert_eq!(after_a.launch.as_deref(), Some("b"));
+    q.submit(admission("c", "gamma", "c")).unwrap();
+    q.edit("c", hold("t-c"), 310).unwrap();
+    let cancelled = q
+        .edit(
+            "c",
+            QueueEdit::parse(&json!({"edit_action":"cancel","edit_token":"t-c"})).unwrap(),
+            320,
+        )
+        .unwrap();
+    cancelled.iter().for_each(wire_event);
+    assert!(cancelled[0].payload.get("edit").is_none());
+    assert_eq!(q.get("c").unwrap().presentation.request, "gamma");
+    let after = q.settle("b", Landing::Completed, 330, 1, Vec::new());
+    assert_eq!(after.launch.as_deref(), Some("c"));
+}
+
+/// A save from an editor whose hold ran out changes nothing.
+#[test]
+fn a_save_after_its_hold_ran_out_is_refused() {
+    let mut q = SessionQueue::new("s".into());
+    q.submit(admission("r", "first", "r")).unwrap();
+    q.submit(admission("a", "alpha", "a")).unwrap();
+    let hold = QueueEdit::parse(&json!({"edit_action":"hold","edit_token":"t-a"})).unwrap();
+    q.edit("a", hold, 100).unwrap();
+    let stale = QueueEdit::parse(&json!({
+        "edit_action":"save","edit_token":"t-a","request":"too late"
+    }))
+    .unwrap();
+    assert_eq!(
+        q.edit("a", stale, 100 + EDIT_HOLD_MS),
+        Err(QueueError::EditExpired)
+    );
+    let row = q.get("a").unwrap();
+    assert_eq!(row.presentation.request, "alpha");
+    assert_eq!(row.input.request, "alpha");
+    // The refused save left no marker behind: the row starts when its turn ends.
+    assert!(row.presentation.edit.is_none());
+    let drained = q.settle("r", Landing::Completed, 70_000, 1, Vec::new());
+    assert_eq!(drained.launch.as_deref(), Some("a"));
+    assert_eq!(q.get("a").unwrap().input.request, "alpha");
 }
 
 // Stop drops pre-stop work immediately, not later arrivals.

@@ -21,7 +21,7 @@ impl super::NativeTurns {
             deliver: Some(Deliver::NextIteration),
             ..Default::default()
         };
-        let Ok(events) = queue.edit(queued, edit) else {
+        let Ok(events) = queue.edit(queued, edit, self.wall_ms()) else {
             return;
         };
         if self

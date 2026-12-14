@@ -6586,7 +6586,7 @@
           "request_schema": "turn_queue_edit",
           "tag": "mutation",
           "summary": "Edit a queued turn",
-          "description": "Change the text, delivery mode or queue place of a queued turn. A change of text or delivery mode emits `turn.queued.updated`. Use `turn_end` to deliver after the running turn, or `next_iteration` to deliver into it. A change of `queue_position` emits `turn.queued.moved` with the new queue order. A turn that is not queued returns 409.",
+          "description": "Change the text, attachments, delivery mode or queue place of a queued turn, or hold it for an editor. A change of text, attachments or delivery mode emits `turn.queued.updated`. Use `turn_end` to deliver after the running turn, or `next_iteration` to deliver into it. A change of `queue_position` emits `turn.queued.moved` with the new queue order. `edit_action=hold` takes the row with `edit_token` and keeps it out of the drain, of send-now and of next-iteration delivery while the other queued turns run; the hold ends one minute after its last `hold`. The row field `edit` names that end. `cancel` releases the row and `save` applies the edit and releases it, and a released turn starts when the queue is idle. A row that another client holds returns 409 `edit-held`, and a `save` whose hold already ran out returns 409 `edit-expired` without changing the row. A turn that is not queued returns 409.",
           "section": "Queue",
           "statuses": {
             "200": {
@@ -10552,6 +10552,13 @@
           "type": "string",
           "$ref": "#/$defs/turn_started_payload/properties/request"
         },
+        "display_request": {
+          "type": "string",
+          "$ref": "#/$defs/turn_started_payload/properties/display_request"
+        },
+        "attachments": {
+          "$ref": "#/$defs/turn_started_payload/properties/attachments"
+        },
         "deliver": {
           "type": "string",
           "enum": [
@@ -10563,6 +10570,19 @@
           "type": "integer",
           "minimum": 1,
           "description": "The new 1-based place of the turn among the queued turns. A number past the end moves the turn to the end."
+        },
+        "edit_action": {
+          "enum": [
+            "hold",
+            "cancel",
+            "save"
+          ],
+          "description": "`hold` takes the row for editing or extends the hold, `cancel` releases it and leaves the turn queued, `save` applies the edit and releases it. A held row waits while other queued turns run."
+        },
+        "edit_token": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The client's random UUID. It owns the hold and must match the live hold to release or save the row."
         }
       }
     },
@@ -15545,7 +15565,8 @@
               "reason": {
                 "enum": [
                   "not_steerable",
-                  "held_by_cancel"
+                  "held_by_cancel",
+                  "held_by_edit"
                 ]
               }
             },
@@ -21542,6 +21563,9 @@
             "next_iteration"
           ]
         },
+        "display_request": {
+          "type": "string"
+        },
         "request_preview": {
           "type": "string"
         },
@@ -21550,6 +21574,9 @@
           "items": {
             "type": "object"
           }
+        },
+        "edit": {
+          "$ref": "#/$defs/queued_turn_edit_hold"
         }
       },
       "required": [
@@ -22096,6 +22123,20 @@
       "required": [
         "reason",
         "held"
+      ]
+    },
+    "queued_turn_edit_hold": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A client holds this queued turn in its editor. The row does not start while the hold is live, and the hold names its end, never the token that owns it.",
+      "properties": {
+        "expires_at": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "expires_at"
       ]
     },
     "session_created": {
