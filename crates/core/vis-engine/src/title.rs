@@ -171,14 +171,19 @@ impl Titling {
         source: &str,
         titler: Option<Titler>,
     ) {
-        if usable(current(gw, sid).await.as_deref()).is_none()
-            && let Some(local) = local_title(settings, source)
+        let current = current(gw, sid).await;
+        let local = local_title(settings, source);
+        let previous = usable(current.as_deref());
+        if previous.is_none()
+            && let Some(local) = local.clone()
             && set_title(gw, sid, local).await
         {
             self.mark(sid, true);
         }
+        // A cancelled turn can leave a title from an earlier request.
+        let previous = previous.filter(|title| Some(*title) != local.as_deref());
         if let Some(titler) = titler
-            && let Some(title) = model_title(gw, &titler, settings, sid, source).await
+            && let Some(title) = model_title(gw, &titler, settings, sid, source, previous).await
             && set_title(gw, sid, title).await
         {
             self.mark(sid, false);
@@ -269,7 +274,14 @@ fn title_route(titler: &Titler, settings: &Settings) -> (Option<Route>, bool) {
 }
 
 /// The one model request of a title.
-fn title_call(titler: &Titler, settings: &Settings, sid: &str, source: &str) -> CallRequest {
+fn title_call(
+    titler: &Titler,
+    settings: &Settings,
+    sid: &str,
+    source: &str,
+    previous: Option<&str>,
+) -> CallRequest {
+    let previous = previous.unwrap_or("<none>");
     let (route, fallback) = title_route(titler, settings);
     let mut features = serde_json::Map::new();
     features.insert("prefer_providers".into(), json!(TITLE_PROVIDERS));
@@ -292,7 +304,7 @@ fn title_call(titler: &Titler, settings: &Settings, sid: &str, source: &str) -> 
                     Role::User,
                     vec![
                         text(&format!(
-                            "Previous title: <none>\nLatest user request:\n{source}"
+                            "Previous title: {previous}\nLatest user request:\n{source}"
                         )),
                         text(SCHEMA_POINTER),
                     ],
@@ -319,8 +331,9 @@ async fn model_title(
     settings: &Settings,
     sid: &str,
     source: &str,
+    previous: Option<&str>,
 ) -> Option<String> {
-    let call = title_call(titler, settings, sid, source);
+    let call = title_call(titler, settings, sid, source, previous);
     let provider = Rc::clone(&titler.provider);
     let reply = async move {
         let mut stream = provider.request(call).await.ok()?;

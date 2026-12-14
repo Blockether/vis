@@ -691,6 +691,40 @@ fn a_model_title_replaces_the_local_title_once() {
 }
 
 #[test]
+fn title_after_cancellation_keeps_the_opening_topic() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        script.reply(r#"{"title":"Frozen session"}"#);
+        let h = Harness::start(
+            &home,
+            "vis.db",
+            Scripted {
+                script: script.clone(),
+                titles: true,
+            },
+            "{}",
+        )
+        .await;
+        let sid = h.session(None).await;
+        let opening = "The session froze";
+        h.turns.title_at_start(&sid, opening, true).await;
+        h.turns.title_after_turn(&sid, opening.into(), false);
+        h.turns.title_at_start(&sid, "OPRAW!P", true).await;
+        h.turns.title_after_turn(&sid, "OPRAW!P".into(), true);
+        h.until(async || title(&h, &sid).await == "Frozen session")
+            .await;
+        {
+            let calls = script.calls.borrow();
+            assert_eq!(calls.len(), 1);
+            let part = &calls[0].request.messages[1].parts[0];
+            assert!(matches!(&part.content, Content::Text { text } if text.contains(opening)));
+        }
+        h.stop().await;
+    });
+}
+
+#[test]
 fn a_given_title_and_a_disabled_mode_keep_the_session_name() {
     run(async {
         let home = Home::new();
