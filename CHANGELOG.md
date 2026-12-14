@@ -5,6 +5,85 @@ writes each section from the `Changelog:` and `Breaking:` commit trailers.
 
 ## [Unreleased]
 
+## [v1.7.0] - 2026-12-14
+
+### Highlights
+
+- Edit a queued message without losing your draft or your place in the queue.
+- Pick a model preset or set your own order for sessions and subagents.
+- Crop or mark up a picture in the chat and send a copy.
+
+### Breaking changes
+
+- Language: Inspect gather slots for exceptions and read count and also for repeated findings. <!-- d34698a6e -->
+- Routing: Replace subagent model arrays and primary or fallback router writes with model priority settings. <!-- d720ad2fc -->
+- Runtime: Pass verbose=true for numbered previews. Edits require directory access for atomic replacement. <!-- c1283533a -->
+
+### Added
+
+- Companion: Open or close Review from the session header when it is available. <!-- 083af70ad -->
+- Companion: Session search no longer repeats project and group names under each title. <!-- 3a5db4165 -->
+- Companion: Draw on or crop a picture from the conversation and attach a copy to your next message. <!-- dd446556b -->
+- Companion: Dictated phrases now appear in the draft while the microphone is still on. <!-- 275338641 -->
+- Companion: Live Speech plays a soft tone when it accepts your words and another before it speaks. <!-- 6deff70e8 -->
+- Companion: Council replies link directly to the sender and show its current session status. <!-- 2d80e6247 -->
+- Language: Successful tests omit runner logs, repeated findings list every location, and Python gather keeps successful results when a sibling fails. <!-- d34698a6e -->
+- Language: Python and Babashka print short language tool reports without changing the underlying results. Activity shows checks and formatting summaries. <!-- 14ff3f2ac -->
+- Prompt: Interactive agents now get guidance on drawing Mermaid diagrams and attaching files, charts and reports. <!-- c7f0dd12e -->
+- Routing: Choose a preset or rank models for sessions and subagents in Settings. <!-- d720ad2fc -->
+- Runtime: Tool results print short summaries, and edit reports changed lines by default. <!-- c1283533a -->
+- Runtime: Edit shows line counts and hunk ranges, with a contextual diff in verbose mode and Activity. <!-- fd377e58f -->
+- Terminal: Voice dictation shows the text while you speak instead of after the recording stops. <!-- 2933accc5 -->
+- Voice: Supertonic now reads live replies in the detected language of each sentence instead of always using English. <!-- c6ba9e06c -->
+
+### Fixed
+
+- Audit: Only the session that opened a prompt audit suggests the command and shows its decisions. <!-- 5ea982a3a -->
+- Companion: Diagrams no longer redraw with every line of a streamed answer. <!-- c8c3aa0e5 -->
+- Companion: Council previews show the request even when sender details are missing. <!-- 3fabb856d -->
+- Companion: Use the left and right arrows to move past attachments in the message box. <!-- 4e77a73cc -->
+- Companion: Dictation keeps the final microphone buffer, transcribes quiet passages and shows recording on the microphone without a second banner. <!-- ee2eb9432 -->
+- Companion: Attachment links open the named preview, and a single file tab has one close button. <!-- 85a0d6fb9 -->
+- Companion: Two line breaks after an image now insert exactly two lines at the cursor. <!-- 6d3b03848 -->
+- Companion: Arrow keys now stop before images and pastes at the start of a new line. <!-- 57b4b78ec -->
+- Companion: A period typed after an image or paste appears directly after the chip. <!-- 26eed6ad1 -->
+- Companion: After running /prompt-audit, reopen it from that session’s menu. <!-- d4836d893 -->
+- Companion: File and review comments now share a bordered panel for writing and reading. <!-- fc8bd3b07 -->
+- Companion: Audio attachments show their waveform and duration before playback when available. <!-- 271a0aa12 -->
+- Companion: Click a paste in the queue to read it without editing the message. <!-- e142a1d01 -->
+- Companion: Queuing a message keeps the same space below the live status when you are near the end of the chat. <!-- 1736f18ad -->
+- Companion: Recommended shows only the three presets. <!-- e59e74792 -->
+- Companion: Session text no longer rewraps when the second turn starts. <!-- 43bfb07f4 -->
+- Context: Vis waits for Codex to confirm context overflow and retries with less tool history when possible. <!-- 4e8ef32a5 -->
+- Edit: Edit returns a Git-style summary or a full verbose diff, and Activity groups short previews by file and skips unchanged edits. <!-- a6180d40b -->
+- Engine: Vis now retries oversized requests without older tool exchanges while keeping saved history intact. <!-- 046d96c8e -->
+- Engine: Session titles now use the earlier draft title when a short follow-up completes after cancellation. <!-- a7636bf98 -->
+- Extensions: Run tests and lint together without one call stopping the other. <!-- aed7e6676 -->
+- Extensions: MCP sign-in accepts tokens with colons and shows a clear result page with recovery steps. <!-- 1e6be3706 -->
+- Gateway: Shell commands now find tools from your Bash or PowerShell profile and use your home folder when HOME is missing. <!-- 1a8ea1bb7 -->
+- Gateway: Shell commands and extensions find your tool and configuration folders, and reviewed commands use PowerShell syntax on Windows. <!-- 71dc1491f -->
+- Gateway: HTML session export now works with the bundled web app. <!-- 5b7887c5d -->
+- Gateway: Python can read large attachments and inspect helper source even after a session restore. <!-- 0bfd8a474 -->
+- Gateway: Live Council replies now show the sending session title when available. <!-- 93f68f91e -->
+- Gateway: A slow extension load no longer blocks other sessions from loading extensions or providers. <!-- 32e6d4ba8 -->
+- Images: Image chips show just their number, open full screen on click in Companion, and take one arrow press to cross in the terminal. <!-- 96e089b7b -->
+- Install: Vis releases include the web client served by the local gateway. <!-- e6ca95df6 -->
+- Models: Anthropic subscriptions now offer only Opus, Sonnet and Haiku 5.5 and Fable 5.2. <!-- e45f668c6 -->
+- Oauth: MCP and provider sign-ins now use the same light and dark result page. <!-- 94c0229aa -->
+- Queue: Open pasted images in the Companion queue and start editing queued messages at the end in both clients. <!-- 4807f79bb -->
+- Queue: A paused queue takes no space when empty and shows a resume icon in its header otherwise. <!-- f9d4ac9b5 -->
+- Team: The team timeline keeps the leader’s latest note visible, including on phones. <!-- 3c3c4acfc -->
+- Terminal: Dictation splits at the actual pause and safely keeps manual edits when cancelled. <!-- 7087c9815 -->
+- Tokens: Vis no longer counts encrypted reasoning data as prompt text when estimating context usage. <!-- d3b39892b -->
+- Tokens: Vis now estimates only new context when continuing a turn with the same history and images. <!-- 423e8fd23 -->
+- Voice: Live voice now works with ZONOS3-Mini without a separate Supertonic download. <!-- 9ffffeae1 -->
+- Voice: Companion plays WAV recordings in the chat, including earlier files saved as generic downloads. <!-- a3e159c38 -->
+
+### Runtimes
+
+- vis-python-runtime: [a1047bc09 -> c88bc7a16](https://github.com/Blockether/vis-python-runtime/compare/a1047bc094fc52bd8fdddb45198ddf89fb0bbf76...c88bc7a16787229ec27196d09112df969f573262)
+- vis-runtime-babashka: [0c18f430a -> 887f59651](https://github.com/Blockether/vis-runtime-babashka/compare/0c18f430a11adc5086faefcaa5372320ff79980e...887f59651f73ea975d4888b31964658bb4366db7)
+
 ## [v1.6.1] - 2026-12-13
 
 ### Fixed
