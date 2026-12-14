@@ -20,7 +20,6 @@ import {
   DotsIcon,
   DownloadIcon,
   LivePanelIcon,
-  LogIcon,
   SearchIcon,
   SettingsIcon,
 } from './icons';
@@ -33,35 +32,6 @@ const PARENT_PATH_CLASS =
 
 const GOAL_STATUS = Object.fromEntries(GOAL_STATUSES.map(({ status, title }) => [status, title]));
 
-/**
- * The last rows of the menu: the tools a screen hands in, each row naming what pressing it
- * does. A screen that hands in neither draws none.
- */
-function ToolRows({
-  commands,
-  closeMenu,
-}: {
-  commands: SessionHeaderCommands;
-  closeMenu: () => void;
-}) {
-  return (
-    <>
-      {commands.promptAudit && (
-        <DropdownMenuItem
-          title="Prompt audit"
-          icon={<LogIcon className="size-3.5" />}
-          onSelect={() => {
-            closeMenu();
-            commands.promptAudit?.();
-          }}
-        />
-      )}
-      {commands.settings && (
-        <DropdownMenuItem title="Settings" icon={<SettingsIcon className="size-3.5" />} onSelect={() => { closeMenu(); commands.settings?.(); }} />
-      )}
-    </>
-  );
-}
 
 /** Active wall time includes tools; inactive goals keep their persisted duration. */
 function GoalTime({ goal }: { goal: SessionGoal }) {
@@ -138,8 +108,6 @@ export type SessionHeaderCommands = Readonly<{
   find?: { open: () => void; isOpen: boolean };
   /** Show the export formats under `anchor`. Absent for a session without turns. */
   exportSession?: (anchor: AnchorBox) => void;
-  /** Open the prompt audit of this session as a popup over it. */
-  promptAudit?: () => void;
   settings?: () => void;
   /** Open the session that started this subagent session. */
   openParent?: (sid: string) => void;
@@ -428,7 +396,9 @@ export function SessionHeader({
               }}
             />
           )}
-          <ToolRows commands={commands} closeMenu={closeMenu} />
+          {commands.settings && (
+            <DropdownMenuItem title="Settings" icon={<SettingsIcon className="size-3.5" />} onSelect={() => { closeMenu(); commands.settings?.(); }} />
+          )}
         </DropdownMenuContent></DropdownMenu>
       )}
     </header>

@@ -39,6 +39,15 @@ pub(super) const ROUTES: super::Area = &[
 
 /// The setting of an audited session that names its auditor.
 const AUDITOR: &str = "prompt_audit_auditor";
+const OPENED: &str = "prompt_audit_opened";
+
+pub(crate) async fn visible(g: &Gateway, sid: &str) -> bool {
+    g.services()
+        .store
+        .settings_read(SettingOwner::Session(sid.to_owned()))
+        .await
+        .is_ok_and(|settings| settings.contains_key(OPENED) || settings.contains_key(AUDITOR))
+}
 
 /// The audit of one session: its facts, its ledger, its auditor and the parts of
 /// every variant.
@@ -306,10 +315,22 @@ async fn load(g: &Gateway, req: &Request, id: &str) -> Result<Audit, ApiError> {
         .await?
         .ok_or_else(|| not_found("session", id))?;
     let ledger = g.services().audit.audit_read(facts.clone()).await?;
-    let auditor = stored_auditor(g, &facts.session.id).await?;
+    let owner = SettingOwner::Session(facts.session.id.clone());
+    let settings = g.services().store.settings_read(owner.clone()).await?;
+    let auditor = settings
+        .get(AUDITOR)
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     caller(req, &facts, auditor.as_deref())?;
     let base = baseline(&ledger);
     let variants = variants(g, &facts, &base).await?;
+    if !settings.contains_key(OPENED) {
+        let changes = BTreeMap::from([(OPENED.to_owned(), Some(json!(true)))]);
+        g.services()
+            .store
+            .settings_write(owner, settings, changes)
+            .await?;
+    }
     Ok(Audit {
         facts,
         ledger,
@@ -977,6 +998,31 @@ mod tests {
         );
         assert_eq!(reply.status, 200);
         assert_eq!(body(&reply)["by"], "agent");
+    }
+
+    #[test]
+    fn only_the_session_that_opened_the_audit_lists_it() {
+        let world = World::with_rules("rules");
+        let g = gateway(&world);
+        let listed = |id| {
+            let catalog = crate::testing::ready(crate::turns::slashes::catalog(
+                &g,
+                &facts(id),
+                crate::extensions::Channel::Web,
+            ))
+            .unwrap();
+            catalog["commands"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["name"] == "/prompt-audit")
+        };
+        assert!(!listed(LEADER));
+        let path = format!("/v1/sessions/{LEADER}/prompt-audit");
+        let (status, _) = crate::testing::ready(call(&g, "GET", &path, None, None)).unwrap();
+        assert_eq!(status, 200);
+        assert!(listed(LEADER));
+        assert!(!listed(OTHER));
     }
 
     #[test]

@@ -1,12 +1,4 @@
-//! The prompt audit ledger lives in the project: `<root>/.vis/prompt-audit`.
-//!
-//! ```text
-//! baseline.json    the audited parts of each variant
-//! decisions.jsonl  one decision per line, append-only
-//! ```
-//!
-//! The ledger belongs to the project, so no session id goes into it. The auditor
-//! of a session is found in the store: its external id is `prompt-audit:<sid>`.
+//! Each session keeps its baseline and decisions in `<root>/.vis/prompt-audit/<sid>`.
 
 use serde_json::Value;
 use std::{
@@ -29,9 +21,15 @@ fn failed() -> ApiError {
     )
 }
 
-fn dir(facts: &SessionFacts) -> Option<PathBuf> {
-    let root = facts.root.as_deref()?;
-    Some(Path::new(root).join(".vis").join("prompt-audit"))
+fn dir(root: &str, sid: &str) -> Option<PathBuf> {
+    if sid.is_empty()
+        || !sid
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return None;
+    }
+    Some(Path::new(root).join(".vis").join("prompt-audit").join(sid))
 }
 
 fn read(path: &Path) -> Option<String> {
@@ -58,7 +56,11 @@ fn put_json(path: &Path, value: &Value) -> std::io::Result<()> {
 impl PromptAuditStore for AuditFiles {
     fn audit_read(&self, facts: SessionFacts) -> ApiFuture<'_, AuditLedger> {
         Box::pin(async move {
-            let Some(dir) = dir(&facts) else {
+            let Some(dir) = facts
+                .root
+                .as_deref()
+                .and_then(|root| dir(root, &facts.session.id))
+            else {
                 return Ok(AuditLedger::default());
             };
             tokio::task::spawn_blocking(move || AuditLedger {
@@ -72,7 +74,11 @@ impl PromptAuditStore for AuditFiles {
 
     fn audit_write(&self, facts: SessionFacts, write: AuditWrite) -> ApiFuture<'_, ()> {
         Box::pin(async move {
-            let Some(dir) = dir(&facts) else {
+            let Some(dir) = facts
+                .root
+                .as_deref()
+                .and_then(|root| dir(root, &facts.session.id))
+            else {
                 let message = "This session has no root to hold `.vis/prompt-audit`.";
                 return Err(ApiError::new(400, "no-root", message).public(message));
             };
@@ -87,5 +93,19 @@ impl PromptAuditStore for AuditFiles {
             .map_err(|_| failed())?
             .map_err(|_| failed())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dir;
+
+    #[test]
+    fn sessions_under_one_root_use_separate_ledgers() {
+        let first = dir("/project", "first").unwrap();
+        let second = dir("/project", "second").unwrap();
+        assert_ne!(first, second);
+        assert!(first.ends_with(".vis/prompt-audit/first"));
+        assert!(dir("/project", "../second").is_none());
     }
 }

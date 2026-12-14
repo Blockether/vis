@@ -10,7 +10,7 @@ The prompt audit shows every part of the system prompt, who owns it, and how man
 
 ## Open the audit
 
-Type `/prompt-audit` in the web Companion, or open the prompt audit from the session menu. It needs the web build that the gateway serves: `npm run build:web` writes `apps/vis-companion/dist-web`, while a plain `npm run build` shows the pairing screen. [Install or serve a web build](distributions.md)
+Type `/prompt-audit` in the web Companion. After the audit opens, only that session suggests the command. It needs the web build that the gateway serves: `npm run build:web` writes `apps/vis-companion/dist-web`, while a plain `npm run build` shows the pairing screen. [Install or serve a web build](distributions.md)
 
 The panel lists one variant per runtime, as leader and as subagent.
 
@@ -30,14 +30,14 @@ A variant is `runtime/leader|subagent/interactive|cli`. The runtime of your sess
 
 ## The ledger
 
-The audit keeps its state in the project, next to the code:
+Each session keeps its own files under its root:
 
 | File | Content |
 |---|---|
-| `.vis/prompt-audit/baseline.json` | The accepted parts of each variant: `at`, `digest`, `tokens`, `note`, `parts`. |
-| `.vis/prompt-audit/decisions.jsonl` | One decision per line, append-only. A `{"type":"resolve","id":...}` line closes a decision. |
+| `.vis/prompt-audit/<sid>/baseline.json` | The accepted parts of each variant: `at`, `digest`, `tokens`, `note`, `parts`. |
+| `.vis/prompt-audit/<sid>/decisions.jsonl` | One decision per line, append-only. A `{"type":"resolve","id":...}` line closes a decision. |
 
-The ledger belongs to the project, so it holds no session id. The auditor of a session stays in the store, under the external id `prompt-audit:<sid>`; the session keeps its id in its own settings.
+`<sid>` is the audited session’s id. Vis ignores old files without a session id. Each session keeps its auditor’s id in its settings.
 
 A decision holds `id`, `at` (Unix seconds), `by` (`human` or `agent`), `key`, `variant`, `digest`, `verdict` (`keep`, `rewrite`, `move`, `question`) and `note`. The `digest` is the text the decision is about. When that text changes, the decision is `stale` and the panel says so.
 

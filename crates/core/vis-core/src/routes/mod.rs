@@ -17,7 +17,7 @@ mod manual;
 mod mcp;
 mod models;
 mod projects;
-mod prompt_audit;
+pub(crate) mod prompt_audit;
 mod providers;
 mod resources;
 mod routing;

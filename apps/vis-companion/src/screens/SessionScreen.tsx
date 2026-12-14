@@ -1461,7 +1461,7 @@ export function SessionScreen({
     () => client.transcriptWindow(sid).offset,
   );
   const [artifactsOpen, setArtifactsOpen] = useState(false);
-  const [promptAuditOpen, setPromptAuditOpen] = useState(false);
+  const [promptAuditSid, setPromptAuditSid] = useState<string | null>(null);
   const [linkedAttachmentId, setLinkedAttachmentId] = useState<string | null>(null);
   const [artifactLookup, setArtifactLookup] = useState<{ name: string; fallback?: () => void } | null>(null);
   // Read the full index only for the gallery or an unresolved file link.
@@ -1542,7 +1542,8 @@ export function SessionScreen({
   const [earlierFailed, setEarlierFailed] = useState(false);
   // The session that a late earlier page must still belong to.
   const earlierSidRef = useRef(sid);
-  const [slashCommands, setSlashCommands] = useState<SlashCommand[]>(FALLBACK_SLASHES);
+  const [catalog, setCatalog] = useState<{ sid: string; commands: SlashCommand[] } | null>(null);
+  const slashCommands = catalog?.sid === sid ? catalog.commands : FALLBACK_SLASHES;
   const [slashIndex, setSlashIndex] = useState(0);
   const [slashDismissed, setSlashDismissed] = useState(false);
   // Earlier prompts for ↑/↓ recall, and the current recall position (#372).
@@ -2912,7 +2913,7 @@ export function SessionScreen({
     const controller = new AbortController();
     slashRead.current = controller;
     void client.slashes(sid, controller.signal).then((commands) => {
-      if (!controller.signal.aborted) setSlashCommands(mergeSlashCommands(commands));
+      if (!controller.signal.aborted) setCatalog({ sid, commands: mergeSlashCommands(commands) });
     }).catch(() => undefined);
   }, [client, sid]);
   useEffect(() => {
@@ -4673,7 +4674,7 @@ export function SessionScreen({
       setPrompt('');
       setSlashDismissed(false);
       setError(null);
-      setPromptAuditOpen(true);
+      setPromptAuditSid(sid);
       return;
     }
 
@@ -6567,7 +6568,6 @@ export function SessionScreen({
     openParent: (parentId) => onOpenSession(parentId),
     returnTo: onReturn,
     exportSession: canExport ? askExport : undefined,
-    promptAudit: () => setPromptAuditOpen(true),
     settings: () => setSettingsOpen(true),
     toggleArtifacts: () => {
       setLinkedAttachmentId(null);
@@ -6629,8 +6629,8 @@ export function SessionScreen({
           {settingsOpen && (
             <ScopedSettingsScreen client={client} target={{ ...settingsTarget, label: headerModel.title }} onClose={() => setSettingsOpen(false)} />
           )}
-          {promptAuditOpen && (
-            <PromptAudit client={client} sid={sid} onClose={() => setPromptAuditOpen(false)} />
+          {promptAuditSid === sid && (
+            <PromptAudit client={client} sid={sid} onClose={() => setPromptAuditSid(null)} />
           )}
           <SessionHeader
               model={headerModel}
