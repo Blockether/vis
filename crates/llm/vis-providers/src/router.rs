@@ -1,5 +1,5 @@
 //! Pure fleet selection, probe decisions and request health.
-use crate::catalog::Model;
+use crate::catalog::{Model, offered};
 use crate::presets::preset;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -123,7 +123,7 @@ pub fn candidates(fleet: &[Provider], tags: Tags<'_>, policy: &RoutePolicy<'_>) 
             if policy.fallback != Some(false)
                 && (!p.reachable
                     || !p.available
-                    || !m.chat_capable()
+                    || !offered(preset(&p.id).copied(), m)
                     || lacks_tools
                     || policy.needs_vision
                         && !m
@@ -227,9 +227,9 @@ pub fn fleet_row(
     } else {
         status
     };
-    let model_details: Vec<_>=p.models.iter().map(|m|preset.map_or_else(||json!({"name":m.name,"is_reasoning_effort_configurable":m.effort_configurable.unwrap_or_default(),"reasoning_effort_options":m.effort_options,"verbosity_style":null,"thinking_display_style":null}),|preset|m.detail(*preset))).collect();
+    let model_details: Vec<_>=p.models.iter().filter(|m|offered(preset.copied(),m)).map(|m|preset.map_or_else(||json!({"name":m.name,"is_reasoning_effort_configurable":m.effort_configurable.unwrap_or_default(),"reasoning_effort_options":m.effort_options,"verbosity_style":null,"thinking_display_style":null}),|preset|m.detail(*preset))).collect();
     json!({"id":p.id,"label":p.label,"is_managed":managed,"auth_kind":auth_kind,"base_url":p.base_url.as_deref().or_else(||preset.map(|p|p.base_url)),
-        "models":p.models.iter().filter(|m|m.chat_capable()).map(|m|&m.name).collect::<Vec<_>>(),"model_details":model_details,
+        "models":p.models.iter().filter(|m|offered(preset.copied(),m)).map(|m|&m.name).collect::<Vec<_>>(),"model_details":model_details,
         "is_default":root.is_some(),"default_model":root.map(|p|&p.model),"is_fallback":fallback.is_some(),"fallback_model":fallback.map(|p|&p.model),
         "reasoning_level":p.reasoning_level,"reasoning_effort":p.reasoning_effort,"status":status,"limits":limits})
 }

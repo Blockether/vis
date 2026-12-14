@@ -1,12 +1,12 @@
 {
-  "description": "A models setting row of the settings catalog, its writes and values that the gateway refuses. The value lists chat models in order, each a provider and one of its models from GET /v1/models. An empty array names no model: for subagent_models, a subagent then uses the model of the agent that starts it.",
+  "description": "A model priority setting. Recommended uses a preset. Custom keeps its order across preset changes.",
   "row": {
     "id": "subagent_models",
     "label": "Subagent models",
     "type": "object",
     "editor": "models",
     "parent": "subagents",
-    "description": "Models for subagents, in priority order. Vis takes the first one with quota left and skips a model that hit its limit. Empty uses the model of the agent.",
+    "description": "Choose a preset or set the model order for subagents.",
     "scopes": [
       "global",
       "project"
@@ -15,54 +15,74 @@
     "source": "project",
     "is_override": true,
     "is_experimental": false,
-    "applies": "immediate",
-    "value": [
-      {
-        "provider": "anthropic",
-        "model": "claude-sonnet-4-5"
-      },
-      {
-        "provider": "openai",
-        "model": "gpt-5"
-      }
-    ],
-    "own_value": [
-      {
-        "provider": "anthropic",
-        "model": "claude-sonnet-4-5"
-      },
-      {
-        "provider": "openai",
-        "model": "gpt-5"
-      }
-    ],
-    "inherited_value": [],
+    "applies": "next_turn",
+    "value": {
+      "mode": "custom",
+      "preset": "balanced",
+      "custom": [
+        {
+          "provider": "anthropic",
+          "model": "claude-sonnet-4-5"
+        },
+        {
+          "provider": "openai",
+          "model": "gpt-5"
+        }
+      ]
+    },
+    "own_value": {
+      "mode": "custom",
+      "preset": "balanced",
+      "custom": [
+        {
+          "provider": "anthropic",
+          "model": "claude-sonnet-4-5"
+        },
+        {
+          "provider": "openai",
+          "model": "gpt-5"
+        }
+      ]
+    },
+    "inherited_value": {
+      "mode": "recommended",
+      "preset": "balanced",
+      "custom": null
+    },
     "inherited_source": "default"
   },
   "write": {
     "scope": "project",
     "id": "subagent_models",
     "action": "value",
-    "value": [
-      {
-        "provider": "anthropic",
-        "model": "claude-sonnet-4-5"
-      },
-      {
-        "provider": "openai",
-        "model": "gpt-5"
-      },
-      {
-        "provider": "anthropic",
-        "model": "claude-opus-4-1"
-      }
-    ]
+    "value": {
+      "mode": "custom",
+      "preset": "balanced",
+      "custom": [
+        {
+          "provider": "anthropic",
+          "model": "claude-sonnet-4-5"
+        },
+        {
+          "provider": "openai",
+          "model": "gpt-5"
+        },
+        {
+          "provider": "anthropic",
+          "model": "claude-opus-4-1"
+        }
+      ]
+    }
   },
   "clear_write": {
     "scope": "project",
     "id": "subagent_models",
     "action": "value",
-    "value": []
+    "value": {
+      "mode": "custom",
+      "preset": "balanced",
+      "custom": []
+    }
   },
   "invalid_values": [
     {
@@ -73,41 +93,69 @@
       "reason": "one model instead of a list"
     },
     {
-      "value": [
-        {}
-      ],
+      "value": {
+        "mode": "custom",
+        "preset": "balanced",
+        "custom": [
+          {}
+        ]
+      },
       "reason": "an entry that names no model"
     },
     {
-      "value": [
-        {
-          "provider": "anthropic"
-        }
-      ],
+      "value": {
+        "mode": "custom",
+        "preset": "balanced",
+        "custom": [
+          {
+            "provider": "anthropic"
+          }
+        ]
+      },
       "reason": "an entry without a model"
     },
     {
-      "value": [
-        {
-          "provider": "anthropic",
-          "model": "claude-sonnet-4-5"
-        },
-        {
-          "provider": "anthropic",
-          "model": "claude-sonnet-4-5"
-        }
-      ],
+      "value": {
+        "mode": "custom",
+        "preset": "balanced",
+        "custom": [
+          {
+            "provider": "anthropic",
+            "model": "claude-sonnet-4-5"
+          },
+          {
+            "provider": "anthropic",
+            "model": "claude-sonnet-4-5"
+          }
+        ]
+      },
       "reason": "the same model two times"
     },
     {
-      "value": [
-        {
-          "provider": "anthropic",
-          "model": "claude-sonnet-4-5",
-          "effort": "high"
-        }
-      ],
+      "value": {
+        "mode": "custom",
+        "preset": "balanced",
+        "custom": [
+          {
+            "provider": "anthropic",
+            "model": "claude-sonnet-4-5",
+            "effort": "high"
+          }
+        ]
+      },
       "reason": "a key other than provider and model"
+    },
+    {
+      "value": [],
+      "reason": "a bare list"
+    },
+    {
+      "value": {
+        "mode": "recommended",
+        "preset": "unknown",
+        "custom": null
+      },
+      "reason": "unknown preset"
     }
   ]
 }

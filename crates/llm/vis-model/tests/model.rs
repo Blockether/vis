@@ -690,14 +690,12 @@ async fn native_routes_validate_with_the_same_fleet_and_credential_state() {
         "Provider is not registered."
     );
     assert_eq!(listed["limits"]["dynamic"], limits["report"]["dynamic"]);
-    let selection = request(
+    request(
         ProviderOp::Select,
-        json!({"provider":id,"model":"script-chat"}),
-        "router_patch",
+        json!({"role":"thinking","provider":id,"setting":"reasoning_level","value":"high"}),
+        "router_fleet",
     )
     .await;
-    assert_eq!(selection["default_provider"], id);
-    assert_eq!(selection["default_model"], "script-chat");
     let fleet = hub.routing.snapshot(Probe::None).await.unwrap();
     assert_schema("gateway", "router_fleet", &fleet);
     assert!(fleet.to_string().contains("script-chat"));
@@ -730,7 +728,7 @@ async fn native_routes_validate_with_the_same_fleet_and_credential_state() {
         [
             ConfigChange::Add(_),
             ConfigChange::Key(_, Some(_)),
-            ConfigChange::Tags(_),
+            ConfigChange::Reasoning(_, _, _),
             ConfigChange::Key(_, None),
             ConfigChange::Remove(_)
         ]
@@ -1209,4 +1207,72 @@ async fn provider_metadata_keeps_the_registry_and_picker_orders_separate() {
         local["report"]["dynamic"],
         json!({"limits":[],"note":"Provider does not expose limit metadata."})
     );
+}
+
+// Codex lists far more than it chats: crossed-out names such as codex-auto-review
+// and gpt-reserve reached the picker and the router before this filter.
+#[tokio::test]
+async fn codex_catalog_and_picker_hide_crossed_out_models() {
+    let home = tempfile::tempdir().unwrap();
+    let names = [
+        "gpt-6.3-astra",
+        "codex-auto-review",
+        "gpt-reserve",
+        "gpt-6-luna",
+    ];
+    let hub = native_providers(
+        ProviderConfig {
+            providers: vec![ConfiguredProvider {
+                id: "openai-codex".into(),
+                models: names
+                    .map(|name| ConfiguredModel {
+                        name: name.into(),
+                        ..ConfiguredModel::default()
+                    })
+                    .to_vec(),
+                ..ConfiguredProvider::default()
+            }],
+            ..ProviderConfig::default()
+        },
+        NativeOptions::new(home.path().to_path_buf()),
+    );
+    let catalog = hub
+        .routes
+        .provider(ProviderOp::Catalog, None, None, Value::Null)
+        .await
+        .unwrap();
+    assert_schema("gateway", "models_catalog", &catalog);
+    let listed: Vec<_> = catalog["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["provider"] == "openai-codex")
+        .map(|row| row["name"].clone())
+        .collect();
+    assert_eq!(listed, vec![json!("gpt-6.3-astra"), json!("gpt-6-luna")]);
+
+    let picker = hub
+        .routes
+        .provider(
+            ProviderOp::Models,
+            Some("openai-codex".into()),
+            None,
+            json!({"show_all":false}),
+        )
+        .await
+        .unwrap();
+    assert_schema("gateway", "provider_models", &picker);
+    assert_eq!(picker["models"], json!(["gpt-6.3-astra", "gpt-6-luna"]));
+    assert_eq!(picker["hidden_count"], 2);
+    let all = hub
+        .routes
+        .provider(
+            ProviderOp::Models,
+            Some("openai-codex".into()),
+            None,
+            json!({"show_all":true}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(all["hidden_count"], 0);
 }

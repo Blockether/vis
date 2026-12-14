@@ -1078,59 +1078,96 @@ fn is_cooled(gw: &Gateway, provider: &str) -> bool {
         .is_some_and(|until| *until > gw.ports().clock.wall_ms())
 }
 
-/// True when a fresh usage report says some quota window of `provider` is used up.
-async fn exhausted(gw: &Gateway, sid: &str, provider: &str) -> bool {
-    let report = gw
-        .services()
-        .providers
-        .provider(
-            crate::services::ProviderOp::Limits,
-            Some(provider.into()),
-            Some(sid.into()),
-            json!({}),
-        )
-        .await;
-    report.is_ok_and(|r| {
-        r["report"]["dynamic"]["limits"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|row| row["presentation"]["is_exhausted"] == true)
-    })
+fn priority_list(setting: &Value) -> &Value {
+    static PRESETS: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
+        serde_json::from_str(include_str!(
+            "../../../../contract/engine/model-presets.json"
+        ))
+        .unwrap_or_default()
+    });
+    if setting["mode"] == "custom" && setting["custom"].is_array() {
+        &setting["custom"]
+    } else {
+        PRESETS
+            .get(setting["preset"].as_str().unwrap_or("balanced"))
+            .unwrap_or(&Value::Null)
+    }
 }
 
-/// The subagent models of the session, in priority order, without routes in a
-/// 429 cooldown, unavailable or out of quota. None when the setting is empty: a
-/// child then uses the model of its leader. When every listed model is out, the
-/// whole list stays, so the router still tries them in order.
-pub async fn subagent_routes(gw: &Gateway, sid: &str) -> Result<Option<Vec<ModelPin>>, ApiError> {
-    let setting =
-        crate::routes::settings::effective_setting(gw, Some(sid), "subagent_models").await?;
+/// Resolve against one project catalog and its cached limits, never a request per model.
+fn ordered_routes(
+    setting: &Value,
+    snapshot: &Value,
+    ready: impl Fn(&str) -> bool,
+) -> Vec<ModelPin> {
+    let providers = snapshot["providers"].as_array().into_iter().flatten();
     let mut listed = Vec::new();
-    for pair in setting
-        .as_ref()
-        .and_then(Value::as_array)
+    let mut live = Vec::new();
+    for pair in priority_list(setting)
+        .as_array()
         .into_iter()
         .flatten()
         .filter_map(model_pair)
     {
-        if let Ok(pair) = validate_pair(gw, sid, pair).await {
-            listed.push(pair);
-        }
-    }
-    if listed.is_empty() {
-        return Ok(None);
-    }
-    let mut live = Vec::new();
-    for pair in &listed {
-        if !is_cooled(gw, &pair.provider)
-            && gw.services().routing.route_available(&pair.provider)
-            && !exhausted(gw, sid, &pair.provider).await
+        let Some(row) = providers.clone().find(|row| row["id"] == pair.provider) else {
+            continue;
+        };
+        let status = &row["status"];
+        if (status["is_authenticated"] == false && status["auth_state"] != "unverified")
+            || !row["models"]
+                .as_array()
+                .is_some_and(|models| models.iter().any(|m| m == &pair.model))
         {
+            continue;
+        }
+        let exhausted = row["limits"]["dynamic"]["limits"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|limit| limit["presentation"]["is_exhausted"] == true);
+        if !exhausted && ready(&pair.provider) {
             live.push(pair.clone());
         }
+        listed.push(pair);
     }
-    Ok(Some(if live.is_empty() { listed } else { live }))
+    if live.is_empty() { listed } else { live }
+}
+
+async fn configured_routes(
+    gw: &Gateway,
+    sid: &str,
+    key: &str,
+) -> Result<Option<Vec<ModelPin>>, ApiError> {
+    let Some(setting) = crate::routes::settings::effective_setting(gw, Some(sid), key).await?
+    else {
+        return Ok(None);
+    };
+    if priority_list(&setting).as_array().is_none_or(Vec::is_empty) {
+        return Ok(None);
+    }
+    let router = &gw.services().routing;
+    let snapshot = router
+        .snapshot_scoped(crate::services::Probe::None, sid)
+        .await?;
+    let routes = ordered_routes(&setting, &snapshot, |id| {
+        !is_cooled(gw, id) && router.route_available(id)
+    });
+    if routes.is_empty() && setting["mode"] == "custom" {
+        return Err(ApiError::new(
+            503,
+            "no-provider",
+            "No model in the custom priority list is available.",
+        ));
+    }
+    Ok((!routes.is_empty()).then_some(routes))
+}
+
+pub async fn session_routes(gw: &Gateway, sid: &str) -> Result<Option<Vec<ModelPin>>, ApiError> {
+    configured_routes(gw, sid, "model_routing").await
+}
+
+pub async fn subagent_routes(gw: &Gateway, sid: &str) -> Result<Option<Vec<ModelPin>>, ApiError> {
+    configured_routes(gw, sid, "subagent_models").await
 }
 
 fn turn_failure(row: &Value, content: Option<&Value>, not_started: Option<&str>) -> Value {
@@ -2601,6 +2638,29 @@ mod tests {
         drop(watches);
         team.end_watches("leader");
         assert_eq!(team.watches.borrow().len(), 1);
+    }
+
+    #[test]
+    fn priority_uses_the_project_catalog_and_skips_exhausted_providers() {
+        let fleet = json!({"providers":[
+            {"id":"openai-codex","models":["gpt-6-luna","gpt-6.2-sol","gpt-6.3-astra"]},
+            {"id":"other","models":["local"],"limits":{"dynamic":{"limits":[{"presentation":{"is_exhausted":true}}]}}}
+        ]});
+        for (preset, model) in [
+            ("quality", "gpt-6.3-astra"),
+            ("balanced", "gpt-6.2-sol"),
+            ("cost", "gpt-6-luna"),
+        ] {
+            let setting = json!({"mode":"recommended", "preset":preset,"custom":[]});
+            assert_eq!(ordered_routes(&setting, &fleet, |_| true)[0].model, model);
+        }
+        let custom = json!({"mode":"custom","preset":"balanced","custom":[
+            {"provider":"other","model":"missing"}, {"provider":"other","model":"local"},
+            {"provider":"openai-codex","model":"gpt-6-luna"}]});
+        let routes = ordered_routes(&custom, &fleet, |_| true);
+        assert_eq!(routes.len(), 1);
+        assert_eq!(routes[0].model, "gpt-6-luna");
+        assert_eq!(ordered_routes(&custom, &fleet, |_| false)[0].model, "local");
     }
 
     #[test]

@@ -394,21 +394,6 @@ fn config_error(err: ConfigError) -> ApiError {
 }
 
 fn update(state: &mut Value, raw: &Value, change: ConfigChange) {
-    if let ConfigChange::Tags(tags) = change {
-        for (key, value) in [
-            ("default_provider", tags.default_provider),
-            ("default_model", tags.default_model),
-            ("fallback_provider", tags.fallback_provider),
-            ("fallback_model", tags.fallback_model),
-        ] {
-            if let Some(value) = value {
-                state[key] = json!(value);
-            } else if let Some(fields) = state.as_object_mut() {
-                fields.remove(key);
-            }
-        }
-        return;
-    }
     // Adding or removing changes the machine store, not lower-priority YAML.
     let membership = matches!(change, ConfigChange::Add(_) | ConfigChange::Remove(_));
     let mut providers = (if membership { &*state } else { raw })["providers"]
@@ -458,9 +443,7 @@ fn update(state: &mut Value, raw: &Value, change: ConfigChange) {
                 field.as_str()
             };
             set_provider(&mut providers, &id, field, value);
-        }
-        // The tags returned above.
-        ConfigChange::Tags(_) => {}
+        } // The tags returned above.
     }
     if membership && providers.is_empty() {
         if let Some(fields) = state.as_object_mut() {

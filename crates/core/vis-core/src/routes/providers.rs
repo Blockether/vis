@@ -141,28 +141,12 @@ fn nonblank(value: &Value) -> Option<&str> {
 }
 
 fn router_patch(body: Value) -> Result<Value, crate::ApiError> {
-    let role = nonblank(&body["role"])
-        .unwrap_or("primary")
-        .to_ascii_lowercase();
-    let provider = nonblank(&body["provider"]);
-    let model = nonblank(&body["model"]);
-    match role.as_str() {
-        "thinking" if provider.is_none() => {
-            return Err(invalid("provider must be a non-blank string"));
-        }
-        "thinking" => {}
-        "fallback" if provider.is_none() && model.is_none() => {}
-        "primary" | "fallback" if provider.is_none() || model.is_none() => {
-            return Err(invalid("provider and model must be non-blank strings"));
-        }
-        "primary" | "fallback" => {}
-        _ => {
-            return Err(invalid(
-                "role must be \"primary\", \"fallback\" or \"thinking\"",
-            ));
-        }
+    if body["role"] != "thinking" {
+        return Err(invalid("Use model_routing in settings to choose models."));
     }
+    let provider = nonblank(&body["provider"])
+        .ok_or_else(|| invalid("provider must be a non-blank string"))?;
     Ok(
-        json!({"role":role,"provider":provider,"model":model,"setting":body["setting"],"value":body["value"]}),
+        json!({"role":"thinking","provider":provider,"setting":body["setting"],"value":body["value"]}),
     )
 }

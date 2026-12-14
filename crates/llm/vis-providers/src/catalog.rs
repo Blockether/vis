@@ -13,6 +13,10 @@ use std::{
 pub const LIVE_FRESH_MS: u64 = 60_000;
 pub const OPENROUTER_FRESH_MS: u64 = 3_600_000;
 
+/// Codex chat models, best first. The Codex catalog also lists support and
+/// internal traffic; only these three reach the picker and the router.
+pub const CODEX_MODELS: &[&str] = &["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"];
+
 pub fn model_request(
     preset: Preset,
     facts: &ProviderFacts,
@@ -201,12 +205,10 @@ impl Model {
         ) {
             return true;
         }
-        if self.deprecated || name.contains("-preview") || name.contains(":preview") {
-            return false;
+        if preset.catalog == CatalogSource::Codex {
+            return CODEX_MODELS.contains(&name.as_str());
         }
-        if preset.catalog == CatalogSource::Codex
-            && (name == "gpt-6.1-sol" || name == "gpt-6.1-terra")
-        {
+        if self.deprecated || name.contains("-preview") || name.contains(":preview") {
             return false;
         }
         if preset.catalog == CatalogSource::Copilot && name == "grok-code-fast-1" {
@@ -214,7 +216,6 @@ impl Model {
         }
         if let Some(version) = gpt_version(&name) {
             match preset.catalog {
-                CatalogSource::Codex if version < (6, 1) => return false,
                 CatalogSource::Copilot if version < (5, 3) => return false,
                 _ => {}
             }
@@ -245,6 +246,14 @@ impl Model {
             "pricing":self.pricing,"pricing_source":self.pricing_source,"billing":preset.auth.billing(),"context":self.context,"input_limit":self.input_limit,"output_limit":self.output_limit,
             "is_reasoning_supported":self.reasoning.unwrap_or_default(),"reasoning_options":self.effort_options,"is_tools_supported":self.tool_call.unwrap_or_default(),"is_vision_supported":input.contains("image"),
             "modalities":{"input":input,"output":self.output_modalities},"knowledge_cutoff":self.knowledge_cutoff,"release_date":self.release_date,"is_available":available,"is_default":is_default,"limits":limits})
+    }
+}
+
+/// Only Codex limits the chat fleet to its picker list.
+pub fn offered(preset: Option<Preset>, model: &Model) -> bool {
+    match preset {
+        Some(preset) if preset.catalog == CatalogSource::Codex => model.visible(preset),
+        _ => model.chat_capable(),
     }
 }
 

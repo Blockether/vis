@@ -30,6 +30,23 @@
     ]
   },
   {
+    "id": "model_routing",
+    "label": "Model routing",
+    "description": "Choose a preset or set the model order for unpinned sessions.",
+    "group": "provider",
+    "scopes": [
+      "global",
+      "project"
+    ],
+    "type": "object",
+    "default": {
+      "mode": "recommended",
+      "preset": "balanced",
+      "custom": null
+    },
+    "editor": "models"
+  },
+  {
     "id": "provider_fallback",
     "label": "Automatic provider fallback",
     "description": "Rescue a failed turn on another provider or model. Off keeps the session on the picked one.",
@@ -145,14 +162,18 @@
   {
     "id": "subagent_models",
     "label": "Subagent models",
-    "description": "Models for subagents, in priority order. Vis takes the first one with quota left and skips a model that hit its limit. Empty uses the model of the agent.",
+    "description": "Choose a preset or set the model order for subagents.",
     "group": "council",
     "scopes": [
       "global",
       "project"
     ],
     "type": "object",
-    "default": [],
+    "default": {
+      "mode": "recommended",
+      "preset": "balanced",
+      "custom": null
+    },
     "parent": "subagents",
     "editor": "models"
   },

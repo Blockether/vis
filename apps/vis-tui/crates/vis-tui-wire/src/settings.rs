@@ -63,11 +63,6 @@ pub enum ProviderRead {
 }
 
 pub enum ProviderChange<'a> {
-    Primary {
-        provider: &'a str,
-        model: &'a str,
-    },
-    Fallback(Option<(&'a str, &'a str)>),
     Thinking {
         provider: &'a str,
         setting: &'a str,
@@ -357,13 +352,6 @@ impl Client {
 
     pub async fn change_router(&self, change: ProviderChange<'_>) -> Result<Value, Error> {
         let body = match change {
-            ProviderChange::Primary { provider, model } => {
-                json!({"role":"primary","provider":provider,"model":model})
-            }
-            ProviderChange::Fallback(Some((provider, model))) => {
-                json!({"role":"fallback","provider":provider,"model":model})
-            }
-            ProviderChange::Fallback(None) => json!({"role":"fallback"}),
             ProviderChange::Thinking {
                 provider,
                 setting,

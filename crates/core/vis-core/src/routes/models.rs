@@ -62,6 +62,9 @@ async fn preview_default(
     g: &Gateway,
     facts: &crate::store::SessionFacts,
 ) -> Result<Option<ModelPin>, ApiError> {
+    if let Some(routes) = crate::agents::session_routes(g, &facts.session.id).await? {
+        return Ok(routes.into_iter().next());
+    }
     let configured = g.services().providers.session_default(facts).await?;
     if let Some(next) = g.services().routing.preview_fallback(configured.as_ref())
         && super::settings::effective_setting(g, Some(&facts.session.id), "provider_fallback")

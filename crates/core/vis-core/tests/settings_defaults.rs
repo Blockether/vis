@@ -65,7 +65,11 @@ fn default_settings_nest_their_toggles_and_answer_in_batches() {
             .contains(&serde_json::json!("1 hour"))
     );
     let subagents = toggle("subagent_models");
-    assert_eq!(subagents["value"], serde_json::json!([]));
+    assert_eq!(
+        subagents["value"],
+        serde_json::json!({"mode":"recommended","preset":"balanced","custom":null})
+    );
+    assert_eq!(toggle("model_routing")["value"], subagents["value"]);
     assert_eq!(subagents["parent"], "subagents");
     assert_eq!(&batch["items"]["subagent_models"]["setting"], subagents);
 }

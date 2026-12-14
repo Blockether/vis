@@ -964,9 +964,9 @@ impl ModelDriver {
             .filter_map(Value::as_str)
             .collect();
         let excluded_models = self.media_exclusions(call, &config, &fleet);
-        // A subagent turn names its routes in priority order; only those run.
+        // A managed turn names its routes in priority order; only those run.
         let models: Vec<_> = features
-            .and_then(|m| m.get("subagent_models"))
+            .and_then(|m| m.get("model_priority"))
             .and_then(Value::as_array)
             .into_iter()
             .flatten()

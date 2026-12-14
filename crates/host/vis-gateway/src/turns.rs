@@ -920,6 +920,35 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
         });
         started
     }
+    /// Freeze the route order in the checkpoint, not when a turn joins the queue.
+    async fn apply_priority(&self, facts: &SessionFacts, turn: &mut Turn) -> Result<(), ApiError> {
+        let Some(gw) = self.gateway() else {
+            return Ok(());
+        };
+        let sid = &facts.session.id;
+        let child = self.0.store.agent_get(sid.clone()).await?.is_some();
+        let routes = if child {
+            agents::subagent_routes(&gw, sid).await?
+        } else if facts.session.model_pref.is_none() {
+            agents::session_routes(&gw, sid).await?
+        } else {
+            None
+        };
+        if let Some(features) = &mut turn.input.turn_features {
+            features.remove("model_priority");
+        }
+        if let Some(routes) = routes
+            && let Some(first) = routes.first()
+        {
+            turn.input.provider = Some(first.provider.clone());
+            turn.input.model = Some(first.model.clone());
+            turn.input
+                .turn_features
+                .get_or_insert_with(Default::default)
+                .insert("model_priority".into(), json!(routes));
+        }
+        Ok(())
+    }
     async fn transition(
         &self,
         slot: &mut Session,
@@ -938,21 +967,22 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
         let facts = current.as_ref().unwrap_or(facts);
         let rooted = launch.and_then(|turn| turn_facts(facts, turn));
         let facts = rooted.as_ref().unwrap_or(facts);
-        let execution = match launch {
+        let execution = match launch.cloned() {
             Some(turn)
                 if !self.0.draining.get()
-                    && (goals::local_only(turn)
-                        || (self.gateway().is_some() && host_commands::accepts(turn))) =>
+                    && (goals::local_only(&turn)
+                        || (self.gateway().is_some() && host_commands::accepts(&turn))) =>
             {
-                Some(host_commands::execution())
+                Some((turn, host_commands::execution()))
             }
-            Some(turn) if !self.0.draining.get() => {
+            Some(mut turn) if !self.0.draining.get() => {
+                self.apply_priority(facts, &mut turn).await?;
                 let execution = self
                     .0
                     .factories
-                    .build(facts, turn, self.warmer(sid))
+                    .build(facts, &turn, self.warmer(sid))
                     .await?;
-                Some(execution)
+                Some((turn, execution))
             }
             _ => None,
         };
@@ -962,8 +992,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
         let checkpoint = effects
             .launch
             .as_deref()
-            .and_then(|id| queue.get(id))
-            .zip(execution.as_ref())
+            .and(execution.as_ref())
             .map(|(turn, exec)| {
                 crate::store::restart::Checkpoint::initial(turn, exec.route.clone())
             });
@@ -972,20 +1001,13 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             .commit_queue(sid, &queue, checkpoint, Vec::new())
             .await?;
         drop(claiming);
-        let mut started = None;
-        if let Some((claim, exec)) = claim.zip(execution) {
-            queue.set_running_position(u64::try_from(claim.position).ok());
-            if let Some(turn) = queue.running().and_then(|id| queue.get(id)) {
-                started = Some(self.launch(
-                    facts.clone(),
-                    state,
-                    turn.clone(),
-                    claim.state_id,
-                    exec,
-                    None,
-                ));
-            }
-        }
+        let started = if let Some((claim, (mut turn, exec))) = claim.zip(execution) {
+            turn.position = u64::try_from(claim.position).ok();
+            queue.set_running_position(turn.position);
+            Some(self.launch(facts.clone(), state, turn, claim.state_id, exec, None))
+        } else {
+            None
+        };
         slot.queue = queue;
         slot.keep_committed_receipts();
         slot.changed.notify_waiters();
@@ -1277,41 +1299,7 @@ impl Turns for NativeTurns {
         })
     }
 }
-/// The provider, model and turn features of a council turn.
-type CouncilRoute = (
-    Option<String>,
-    Option<String>,
-    Option<serde_json::Map<String, Value>>,
-);
-
 impl NativeTurns {
-    /// The route of a council turn, or `None` for a child that has ended. The
-    /// gateway, not the model, picks the route of each subagent task: the first
-    /// usable model of `subagent_models`, with the list for the router.
-    async fn council_route(&self, facts: &SessionFacts) -> Result<Option<CouncilRoute>, ApiError> {
-        let sid = &facts.session.id;
-        let routes = match self.0.store.agent_get(sid.clone()).await? {
-            Some(row) if agents::terminal(&row["status"]) => return Ok(None),
-            Some(_) => match self.gateway() {
-                Some(gw) => agents::subagent_routes(&gw, sid).await?,
-                None => None,
-            },
-            None => None,
-        };
-        Ok(Some(match routes.as_deref() {
-            Some([first, ..]) => (
-                Some(first.provider.clone()),
-                Some(first.model.clone()),
-                json!({"subagent_models": routes}).as_object().cloned(),
-            ),
-            _ => (
-                facts.session.provider.clone(),
-                facts.session.model.clone(),
-                None,
-            ),
-        }))
-    }
-
     async fn admit_council(&self, facts: SessionFacts, entry: Value) -> Result<bool, ApiError> {
         let sid = &facts.session.id;
         let Some(entry_id) = entry["entry_id"].as_i64() else {
@@ -1334,9 +1322,15 @@ impl NativeTurns {
         if slot.queue.is_paused() {
             return Ok(false);
         }
-        let Some((provider, model, turn_features)) = self.council_route(&facts).await? else {
+        if self
+            .0
+            .store
+            .agent_get(sid.clone())
+            .await?
+            .is_some_and(|row| agents::terminal(&row["status"]))
+        {
             return Ok(false);
-        };
+        }
         let turn_id = NativeRandom
             .uuid()
             .ok_or_else(|| ApiError::new(500, "internal-error", "Cannot generate a turn ID."))?;
@@ -1352,9 +1346,8 @@ impl NativeTurns {
                     input: Submission {
                         request: entry["content"].as_str().unwrap_or_default().into(),
                         idempotency_key: Some(format!("council:{entry_id}")),
-                        provider,
-                        model,
-                        turn_features,
+                        provider: facts.session.provider.clone(),
+                        model: facts.session.model.clone(),
                         ..Default::default()
                     },
                 },

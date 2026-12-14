@@ -1,8 +1,8 @@
 //! I/O for settings effects. The App runs this outside the reducer and paint loop.
 
 use super::{
-    AuthOp, Editor, Effect, McpOp, Owner, ProviderOp, Route, SettingsMsg, Target, config,
-    extensions, oauth, provider,
+    AuthOp, Editor, Effect, McpOp, Owner, ProviderOp, SettingsMsg, Target, config, extensions,
+    oauth, provider,
 };
 use serde_json::{Value, json};
 use std::path::Path;
@@ -162,6 +162,23 @@ pub async fn run(
                     body: lines.join("\n"),
                 })))
             }
+            Editor::ModelPriority {
+                row,
+                priority,
+                available: None,
+                step,
+            } if step != super::models::Step::Mode => {
+                let fleet = client
+                    .settings_router(session.as_deref(), false)
+                    .await
+                    .unwrap_or_default();
+                Ok(Reply::Editor(Box::new(Editor::ModelPriority {
+                    row,
+                    priority,
+                    available: Some(provider::chat_models(&fleet)),
+                    step,
+                })))
+            }
             editor => Ok(Reply::Editor(Box::new(editor))),
         },
         Effect::Provider { target, id, op } => {
@@ -196,23 +213,12 @@ async fn provider_op(
     op: ProviderOp,
 ) -> Result<Reply, Error> {
     match op {
-        ProviderOp::Route(route) => {
-            let value;
-            let change = match &route {
-                Route::Primary(model) => ProviderChange::Primary {
-                    provider: id,
-                    model,
-                },
-                Route::Fallback(Some(model)) => ProviderChange::Fallback(Some((id, model))),
-                Route::Fallback(None) => ProviderChange::Fallback(None),
-                Route::Thinking { setting, value: v } => {
-                    value = v.as_deref().map_or(Value::Null, |v| json!(v));
-                    ProviderChange::Thinking {
-                        provider: id,
-                        setting,
-                        value: &value,
-                    }
-                }
+        ProviderOp::Thinking { setting, value } => {
+            let value = value.as_deref().map_or(Value::Null, |v| json!(v));
+            let change = ProviderChange::Thinking {
+                provider: id,
+                setting: &setting,
+                value: &value,
             };
             client.change_router(change).await?;
             Ok(Reply::Routed(Box::new(

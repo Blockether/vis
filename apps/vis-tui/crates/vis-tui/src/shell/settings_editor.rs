@@ -8,7 +8,7 @@ use crate::{
         TextView,
     },
     network::Feature,
-    settings::{self, AuthOp, Editor, Effect, Owner, Role, Route, Row, SettingsMsg},
+    settings::{self, AuthOp, Editor, Effect, Owner, Row, SettingsMsg, models},
 };
 
 use super::runtime::{Input, Runtime};
@@ -22,7 +22,13 @@ pub(super) enum Intent {
     Secret(Row),
     Provider(Row, Vec<settings::provider::Verb>),
     Mcp(Row, Vec<settings::mcp::Verb>),
-    Models(Row, Role),
+    Priority {
+        row: Row,
+        priority: models::Priority,
+        available: Option<Vec<models::Pick>>,
+        step: models::Step,
+        choices: Vec<PriorityChoice>,
+    },
     Thinking(Row, String),
     Confirm(Box<Effect>),
     Auth {
@@ -35,6 +41,20 @@ pub(super) enum Intent {
     McpField(Row, Box<settings::mcp::Form>, settings::mcp::Field),
     /// Closing the instructions cancels the sign-in.
     Login(tokio::sync::watch::Sender<bool>),
+}
+
+/// What one model priority item does.
+#[derive(Clone)]
+pub(super) enum PriorityChoice {
+    Preset(models::Preset),
+    Order,
+    Entry(usize),
+    MoveUp(usize),
+    MoveDown(usize),
+    Remove(usize),
+    Add,
+    Pick(models::Pick),
+    Save,
 }
 
 /// Commands in their groups. The value of each item is its position in the verb list.
@@ -96,7 +116,185 @@ fn details(lines: Vec<String>) -> Dialog {
     Dialog::Text(TextView::new(lines, false, false))
 }
 
+fn push(items: &mut Vec<Item>, label: String, hint: Option<String>, section: bool, value: usize) {
+    items.push(Item {
+        label,
+        hint,
+        section,
+        value: json!(value),
+        ..Item::default()
+    });
+}
+
+/// The steps of a model priority editor: the presets, the order, one entry, and the models to add.
+fn priority_dialog(
+    row: &Row,
+    priority: &models::Priority,
+    available: Option<&[models::Pick]>,
+    step: models::Step,
+) -> (String, Dialog, Option<Vec<PriorityChoice>>) {
+    let mut items = Vec::new();
+    let mut choices = Vec::new();
+    let mut selected = 0;
+    let title = match step {
+        models::Step::Mode => format!("{} priority", row.label),
+        models::Step::Order => format!("{} order", row.label),
+        models::Step::Entry(index) => format!("Model {}", index + 1),
+        models::Step::Add => "Add model".into(),
+    };
+    match step {
+        models::Step::Mode => {
+            push(&mut items, "Recommended".into(), None, true, 0);
+            for preset in models::Preset::ALL {
+                let current =
+                    priority.mode == models::Mode::Recommended && priority.preset == preset;
+                if current {
+                    selected = items.len();
+                }
+                let label = if current {
+                    format!("{} (current)", preset.label())
+                } else {
+                    preset.label().into()
+                };
+                push(
+                    &mut items,
+                    label,
+                    Some(preset.hint().into()),
+                    false,
+                    choices.len(),
+                );
+                choices.push(PriorityChoice::Preset(preset));
+            }
+            push(&mut items, "Custom".into(), None, true, 0);
+            if priority.mode == models::Mode::Custom {
+                selected = items.len();
+            }
+            push(
+                &mut items,
+                "Edit the model order…".into(),
+                Some(format!("{} models", priority.seeded().len())),
+                false,
+                choices.len(),
+            );
+            choices.push(PriorityChoice::Order);
+        }
+        models::Step::Order => {
+            for (index, pick) in priority.seeded().iter().enumerate() {
+                push(
+                    &mut items,
+                    format!("{}. {}", index + 1, pick.model),
+                    Some(pick.provider.clone()),
+                    false,
+                    choices.len(),
+                );
+                choices.push(PriorityChoice::Entry(index));
+            }
+            push(&mut items, "Order".into(), None, true, 0);
+            if priority.seeded().is_empty() {
+                selected = items.len();
+            }
+            let hint = if available.is_some_and(<[models::Pick]>::is_empty) {
+                "No models available"
+            } else {
+                "From the provider fleet"
+            };
+            push(
+                &mut items,
+                "Add model…".into(),
+                Some(hint.into()),
+                false,
+                choices.len(),
+            );
+            choices.push(PriorityChoice::Add);
+            push(
+                &mut items,
+                "Save order".into(),
+                Some("Vis tries the first model with quota left".into()),
+                false,
+                choices.len(),
+            );
+            choices.push(PriorityChoice::Save);
+        }
+        models::Step::Entry(index) => {
+            push(&mut items, "Model".into(), None, true, 0);
+            selected = 1;
+            for (label, key, choice) in [
+                ("Move up", 'u', PriorityChoice::MoveUp(index)),
+                ("Move down", 'n', PriorityChoice::MoveDown(index)),
+                ("Remove", 'r', PriorityChoice::Remove(index)),
+            ] {
+                items.push(Item {
+                    label: label.into(),
+                    hint: Some(key.to_string()),
+                    key: Some(key),
+                    value: json!(choices.len()),
+                    ..Item::default()
+                });
+                choices.push(choice);
+            }
+        }
+        models::Step::Add => {
+            let used = priority.seeded();
+            let free: Vec<&models::Pick> = available
+                .unwrap_or(&[])
+                .iter()
+                .filter(|pick| !used.contains(pick))
+                .collect();
+            if free.is_empty() {
+                return (
+                    title,
+                    details(vec![
+                        "No model left to add.".into(),
+                        "Every chat model of the fleet is already in this order.".into(),
+                    ]),
+                    None,
+                );
+            }
+            for pick in free {
+                push(
+                    &mut items,
+                    pick.model.clone(),
+                    Some(pick.provider.clone()),
+                    false,
+                    choices.len(),
+                );
+                choices.push(PriorityChoice::Pick(pick.clone()));
+            }
+        }
+    }
+    let options = PickerOptions {
+        selected,
+        content_height: matches!(step, models::Step::Mode | models::Step::Entry(_)),
+        ..PickerOptions::default()
+    };
+    (
+        title,
+        Dialog::Picker(Picker::new(items, options)),
+        Some(choices),
+    )
+}
+
 impl Runtime {
+    /// Reopen a model priority editor one step further, using the value that this dialog holds.
+    fn priority_editor(
+        &mut self,
+        row: Row,
+        priority: models::Priority,
+        available: Option<Vec<models::Pick>>,
+        step: models::Step,
+    ) -> Input {
+        self.settings_editor(Editor::ModelPriority {
+            row,
+            priority,
+            available,
+            step,
+        });
+        Input {
+            repaint: true,
+            ..Input::default()
+        }
+    }
+
     pub(super) fn settings_editor(&mut self, editor: Editor) {
         let (title, dialog, intent) = match editor {
             Editor::Text {
@@ -156,40 +354,22 @@ impl Runtime {
                 commands(actions.iter().map(|a| (a.group, a.key, a.label.to_owned()))),
                 Some(Intent::Mcp(row, actions.iter().map(|a| a.id).collect())),
             ),
-            Editor::Models {
+            Editor::ModelPriority {
                 row,
-                role,
-                models,
-                current,
+                priority,
+                available,
+                step,
             } => {
-                let selected = models
-                    .iter()
-                    .position(|m| Some(m) == current.as_ref())
-                    .unwrap_or_default();
-                let title = format!(
-                    "{} {} model",
-                    row.label,
-                    if role == Role::Primary {
-                        "default"
-                    } else {
-                        "fallback"
-                    }
-                );
-                (
-                    title,
-                    choose(
-                        models.into_iter().map(|m| {
-                            let label = if Some(&m) == current.as_ref() {
-                                format!("{m} (current)")
-                            } else {
-                                m.clone()
-                            };
-                            (label, Value::String(m))
-                        }),
-                        selected,
-                    ),
-                    Some(Intent::Models(row, role)),
-                )
+                let (title, dialog, choices) =
+                    priority_dialog(&row, &priority, available.as_deref(), step);
+                let intent = choices.map(|choices| Intent::Priority {
+                    row,
+                    priority,
+                    available,
+                    step,
+                    choices,
+                });
+                (title, dialog, intent)
             }
             Editor::Thinking {
                 row,
@@ -462,26 +642,89 @@ impl Runtime {
                     verb,
                 }
             }
-            (Some(Intent::Models(row, role)), DialogResult::Item(item)) => {
-                let Some(model) = item.value.as_str().map(str::to_owned) else {
-                    return Input::default();
+            (
+                Some(Intent::Priority {
+                    row,
+                    priority,
+                    available,
+                    step,
+                    choices,
+                }),
+                result,
+            ) => {
+                let picked = match result {
+                    DialogResult::Item(item) => item
+                        .value
+                        .as_u64()
+                        .and_then(|index| choices.get(index as usize))
+                        .cloned(),
+                    _ => None,
                 };
-                SettingsMsg::Route {
-                    row: Box::new(row),
-                    route: if role == Role::Primary {
-                        Route::Primary(model)
-                    } else {
-                        Route::Fallback(Some(model))
+                match picked {
+                    Some(PriorityChoice::Preset(preset)) => SettingsMsg::SetValue {
+                        row: Box::new(row),
+                        value: models::Priority {
+                            mode: models::Mode::Recommended,
+                            preset,
+                            custom: priority.custom.clone(),
+                        }
+                        .value(),
                     },
+                    Some(PriorityChoice::Order) => {
+                        let next = models::Priority {
+                            mode: models::Mode::Custom,
+                            preset: priority.preset,
+                            custom: Some(priority.seeded()),
+                        };
+                        return self.priority_editor(row, next, available, models::Step::Order);
+                    }
+                    Some(PriorityChoice::Entry(index)) => {
+                        return self.priority_editor(
+                            row,
+                            priority,
+                            available,
+                            models::Step::Entry(index),
+                        );
+                    }
+                    Some(PriorityChoice::MoveUp(index)) => {
+                        let next = models::edit(&priority, models::Edit::MoveUp(index))
+                            .unwrap_or(priority);
+                        return self.priority_editor(row, next, available, models::Step::Order);
+                    }
+                    Some(PriorityChoice::MoveDown(index)) => {
+                        let next = models::edit(&priority, models::Edit::MoveDown(index))
+                            .unwrap_or(priority);
+                        return self.priority_editor(row, next, available, models::Step::Order);
+                    }
+                    Some(PriorityChoice::Remove(index)) => {
+                        let next = models::edit(&priority, models::Edit::Remove(index))
+                            .unwrap_or(priority);
+                        return self.priority_editor(row, next, available, models::Step::Order);
+                    }
+                    Some(PriorityChoice::Add) => {
+                        return self.priority_editor(row, priority, available, models::Step::Add);
+                    }
+                    Some(PriorityChoice::Pick(pick)) => {
+                        let next =
+                            models::edit(&priority, models::Edit::Add(pick)).unwrap_or(priority);
+                        return self.priority_editor(row, next, available, models::Step::Order);
+                    }
+                    Some(PriorityChoice::Save) => SettingsMsg::SetValue {
+                        row: Box::new(row),
+                        value: priority.value(),
+                    },
+                    // Escape goes back to the order from its entry and add steps.
+                    None if matches!(step, models::Step::Entry(_) | models::Step::Add) => {
+                        return self.priority_editor(row, priority, available, models::Step::Order);
+                    }
+                    None => return Input::default(),
                 }
             }
             (Some(Intent::Thinking(row, setting)), DialogResult::Item(item)) => {
-                SettingsMsg::Route {
+                SettingsMsg::Thinking {
                     row: Box::new(row),
-                    route: Route::Thinking {
-                        setting,
-                        value: item.value.as_str().map(str::to_owned),
-                    },
+                    setting,
+                    value: item.value.as_str().map(str::to_owned),
                 }
             }
             (Some(Intent::Confirm(effect)), DialogResult::Item(item)) if item.value == true => {

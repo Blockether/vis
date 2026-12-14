@@ -79,7 +79,6 @@ pub enum ConfigChange {
     Key(String, Option<String>),
     /// One more secret of a provider entry, such as an Alibaba AccessKey half.
     Secret(String, &'static str, Option<String>),
-    Tags(TagsOwned),
     Reasoning(String, String, Option<String>),
 }
 impl std::fmt::Debug for ConfigChange {

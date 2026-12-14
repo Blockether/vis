@@ -154,10 +154,6 @@ impl Routes {
             .0
             .map(pin)
     }
-    fn selection(&self) -> Value {
-        let (p, f) = router::selections(&self.driver.fleet(), self.driver.config().tags.view());
-        json!({"default_provider":p.as_ref().map(|p|&p.provider),"default_model":p.as_ref().map(|p|&p.model),"fallback_provider":f.as_ref().map(|p|&p.provider),"fallback_model":f.as_ref().map(|p|&p.model)})
-    }
     async fn exchange(
         &self,
         request: HttpRequest,
@@ -513,7 +509,11 @@ impl Routes {
                 .driver
                 .probe_status(&provider.id)
                 .is_some_and(|s| s["is_authenticated"] == true);
-            for model in provider.models.iter().filter(|m| m.chat_capable()) {
+            for model in provider
+                .models
+                .iter()
+                .filter(|m| catalog::offered(Some(preset), m))
+            {
                 let is_default = primary
                     .as_ref()
                     .is_some_and(|p| p.provider == provider.id && p.model == model.name);
@@ -576,73 +576,35 @@ impl Routes {
     async fn select(&self, input: &Value) -> Result<Value, ApiError> {
         let _guard = self.mutation.lock().await;
         let mut config = self.current();
-        let role = text(&input["role"]).unwrap_or("primary");
+        if input["role"] != "thinking" {
+            return Err(sdk_error("invalid-request", "Expected the thinking role."));
+        }
         let id = text(&input["provider"]);
-        let model = text(&input["model"]);
-        if role == "thinking" {
-            let provider = id.ok_or_else(|| {
-                sdk_error("invalid-request", "provider must be a non-blank string")
-            })?;
-            let entry = config
-                .providers
-                .iter_mut()
-                .find(|p| p.id == provider)
-                .ok_or_else(|| sdk_error("invalid-request", "Unknown configured provider."))?;
-            let value = text(&input["value"]).map(str::to_owned);
-            let field = text(&input["setting"])
-                .ok_or_else(|| sdk_error("invalid-request", "Unknown thinking setting."))?;
-            let target = match field {
-                "reasoning_level" | "reasoning-level" => &mut entry.reasoning_level,
-                "reasoning_effort" | "reasoning-effort" => &mut entry.reasoning_effort,
-                _ => return Err(sdk_error("invalid-request", "Unknown thinking setting.")),
-            };
-            target.clone_from(&value);
-            self.hooks
-                .change(ConfigChange::Reasoning(
-                    provider.into(),
-                    field.into(),
-                    value,
-                ))
-                .await?;
-            self.configure(config);
-            return Ok(self.fleet(Probe::None).await);
-        }
-        if let Some(id) = id {
-            let row = self
-                .driver
-                .fleet()
-                .into_iter()
-                .find(|p| p.id == id)
-                .ok_or_else(|| sdk_error("invalid-request", "Unknown provider."))?;
-            if model.is_none_or(|m| !row.models.iter().any(|known| known.name == m)) {
-                return Err(sdk_error(
-                    "invalid-request",
-                    "Unknown model for this provider.",
-                ));
-            }
-            if role == "fallback" && self.primary().is_some_and(|p| p.provider == id) {
-                return Err(sdk_error(
-                    "invalid-request",
-                    "The fallback needs a different provider from the primary.",
-                ));
-            }
-        }
-        if role == "fallback" {
-            config.tags.fallback_provider = id.map(str::to_owned);
-            config.tags.fallback_model = model.map(str::to_owned);
-        } else {
-            config.tags.default_provider = id.map(str::to_owned);
-            config.tags.default_model = model.map(str::to_owned);
-            if config.tags.fallback_provider == config.tags.default_provider {
-                config.tags.fallback_provider = None;
-                config.tags.fallback_model = None;
-            }
-        }
+        let provider =
+            id.ok_or_else(|| sdk_error("invalid-request", "provider must be a non-blank string"))?;
+        let entry = config
+            .providers
+            .iter_mut()
+            .find(|p| p.id == provider)
+            .ok_or_else(|| sdk_error("invalid-request", "Unknown configured provider."))?;
+        let value = text(&input["value"]).map(str::to_owned);
+        let field = text(&input["setting"])
+            .ok_or_else(|| sdk_error("invalid-request", "Unknown thinking setting."))?;
+        let target = match field {
+            "reasoning_level" | "reasoning-level" => &mut entry.reasoning_level,
+            "reasoning_effort" | "reasoning-effort" => &mut entry.reasoning_effort,
+            _ => return Err(sdk_error("invalid-request", "Unknown thinking setting.")),
+        };
+        target.clone_from(&value);
         self.hooks
-            .change(ConfigChange::Tags(config.tags.clone()))
+            .change(ConfigChange::Reasoning(
+                provider.into(),
+                field.into(),
+                value,
+            ))
             .await?;
         self.configure(config);
-        Ok(self.selection())
+        Ok(self.fleet(Probe::None).await)
     }
     async fn reset(&self, id: &str, input: &Value) -> Result<Value, ApiError> {
         if preset(id).is_none() && self.lookup(id).is_none() {

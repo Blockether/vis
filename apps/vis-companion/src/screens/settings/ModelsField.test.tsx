@@ -11,18 +11,32 @@ import fixture from '../../../../../contract/fixtures/setting-models.json';
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const target: SettingsTarget = { scope: 'project', target_id: 'p' };
-const added = fixture.write.value[2];
-const provider: RouterProvider = {
-  id: added.provider,
-  label: 'Anthropic',
-  is_managed: false,
-  models: [fixture.row.value[0].model, added.model],
-  is_default: true,
-  default_model: null,
-  is_fallback: false,
-  fallback_model: null,
-  status: { is_authenticated: true, auth_state: 'verified' },
-};
+const chosen = fixture.row.value.custom;
+const added = fixture.write.value.custom[2];
+const fleet: RouterProvider[] = [
+  {
+    id: chosen[0].provider,
+    label: 'Anthropic',
+    is_managed: false,
+    models: [chosen[0].model, added.model],
+    is_default: true,
+    default_model: null,
+    is_fallback: false,
+    fallback_model: null,
+    status: { is_authenticated: true, auth_state: 'verified' },
+  },
+  {
+    id: chosen[1].provider,
+    label: 'OpenAI',
+    is_managed: false,
+    models: [chosen[1].model],
+    is_default: false,
+    default_model: null,
+    is_fallback: false,
+    fallback_model: null,
+    status: { is_authenticated: true, auth_state: 'verified' },
+  },
+];
 
 function open() {
   const client = new GatewayClient({ url: 'http://127.0.0.1:7890' });
@@ -36,7 +50,7 @@ function open() {
   vi.spyOn(client, 'cachedMcpServers').mockReturnValue([]);
   vi.spyOn(client, 'mcpServers').mockResolvedValue([]);
   vi.spyOn(client, 'cachedRouter').mockReturnValue(null);
-  vi.spyOn(client, 'router').mockResolvedValue([provider]);
+  vi.spyOn(client, 'router').mockResolvedValue(fleet);
   const write = vi.spyOn(client, 'setSetting').mockImplementation(async (_id, _action, value) => {
     row = { ...row, value: value as SettingValue };
     return row;
@@ -46,17 +60,18 @@ function open() {
 }
 const asWrite = (call: unknown[]) => ({ id: call[0], action: call[1], value: call[2], scope: (call[3] as SettingsTarget).scope });
 const name = (entry: { provider: string; model: string }) => `${entry.provider}/${entry.model}`;
+const priority = (custom: { provider: string; model: string }[], mode: 'custom' | 'recommended' = 'custom') =>
+  ({ mode, preset: 'balanced', custom }) as SettingValue;
 
-it('lists the models in priority order, adds one from the session picker, moves them and clears', async () => {
+it('lists the chosen models in order, adds one from the session picker, moves them and empties the list', async () => {
   const user = userEvent.setup();
   const write = open();
-  const list = await screen.findByLabelText(`${fixture.row.label} value`);
-  expect(list).toHaveTextContent(name(fixture.row.value[0]));
-  expect(list).toHaveTextContent(name(fixture.row.value[1]));
-  expect(list).not.toHaveTextContent('(default)');
-  expect(screen.getByRole('button', { name: `Move ${name(fixture.row.value[0])} up` })).toBeDisabled();
+  const rows = await screen.findAllByRole('listitem');
+  expect(rows[0]).toHaveTextContent(chosen[0].model);
+  expect(rows[1]).toHaveTextContent(chosen[1].model);
+  expect(screen.getByRole('button', { name: `Move ${name(chosen[0])} up` })).toBeDisabled();
 
-  await user.click(screen.getByRole('button', { name: `Add a model to ${fixture.row.label}` }));
+  await user.click(screen.getByRole('button', { name: 'Add model' }));
   const picker = screen.getByRole('dialog', { name: 'Model' });
   await user.click(await within(picker).findByRole('button', { name: /Anthropic/ }));
   await user.click(within(picker).getByRole('button', { name: added.model }));
@@ -65,12 +80,29 @@ it('lists the models in priority order, adds one from the session picker, moves 
 
   expect(screen.getByRole('button', { name: `Move ${name(added)} down` })).toBeDisabled();
   await user.click(await screen.findByRole('button', { name: `Move ${name(added)} up` }));
-  expect(write.mock.calls[1][2]).toEqual([fixture.row.value[0], added, fixture.row.value[1]]);
-  await user.click(await screen.findByRole('button', { name: `Move ${name(fixture.row.value[0])} down` }));
-  expect(write.mock.calls[2][2]).toEqual([added, fixture.row.value[0], fixture.row.value[1]]);
+  expect(write.mock.calls[1][2]).toEqual(priority([chosen[0], added, chosen[1]]));
+  await user.click(await screen.findByRole('button', { name: `Move ${name(chosen[0])} down` }));
+  expect(write.mock.calls[2][2]).toEqual(priority([added, chosen[0], chosen[1]]));
 
-  for (const entry of [added, fixture.row.value[0], fixture.row.value[1]])
+  for (const entry of [added, chosen[0], chosen[1]])
     await user.click(await screen.findByRole('button', { name: `Remove ${name(entry)}` }));
-  expect(asWrite(write.mock.calls[5])).toEqual(fixture.clear_write);
-  await waitFor(() => expect(screen.queryByRole('list', { name: `${fixture.row.label} value` })).toBeNull());
+  expect(write.mock.calls[5][2]).toEqual(priority([]));
+  await waitFor(() => expect(screen.queryAllByRole('listitem')).toHaveLength(0));
+});
+
+it('runs a preset and keeps the edited list for Custom', async () => {
+  const user = userEvent.setup();
+  const write = open();
+  await screen.findByLabelText('Model priority');
+
+  await user.click(screen.getByRole('tab', { name: 'Recommended' }));
+  expect(write.mock.calls[0][2]).toEqual(priority(chosen, 'recommended'));
+  expect(screen.queryByLabelText('Model priority')).toBeNull();
+
+  await user.click(screen.getByText('Cost effective'));
+  expect(write.mock.calls[1][2]).toEqual({ mode: 'recommended', preset: 'cost', custom: chosen });
+
+  await user.click(screen.getByRole('tab', { name: 'Custom' }));
+  expect(write.mock.calls[2][2]).toEqual({ mode: 'custom', preset: 'cost', custom: chosen });
+  expect((await screen.findAllByRole('listitem'))[0]).toHaveTextContent(chosen[0].model);
 });

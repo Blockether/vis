@@ -521,16 +521,13 @@ fn row_of(state: &SettingsState, id: &str) -> Box<settings::Row> {
 // the provider commands there.
 #[test]
 fn enter_on_a_provider_offers_its_commands_and_each_command_reaches_the_gateway() {
-    use settings::{ProviderOp, Role, Route, provider::Verb};
+    use settings::{ProviderOp, provider::Verb};
     let mut state = fleet_settings();
     let Editor::ProviderActions { actions, .. } = enter_on(&mut state, "OpenAI Codex") else {
         panic!("No provider commands")
     };
     let keys: String = actions.iter().map(|a| a.key).collect();
-    assert_eq!(
-        keys, "dtasrx",
-        "the default provider cannot be its own fallback"
-    );
+    assert_eq!(keys, "tasrx");
     assert!(
         actions
             .iter()
@@ -538,32 +535,6 @@ fn enter_on_a_provider_offers_its_commands_and_each_command_reaches_the_gateway(
     );
 
     let codex = row_of(&state, "openai-codex");
-    let [Effect::OpenEditor(models)] = &update(
-        &mut state,
-        SettingsMsg::ProviderVerb {
-            row: codex.clone(),
-            verb: Verb::Default,
-        },
-    )[..] else {
-        panic!("Set as Default asks for no model")
-    };
-    let Editor::Models {
-        role,
-        models,
-        current,
-        ..
-    } = models.as_ref()
-    else {
-        panic!("No model picker")
-    };
-    assert_eq!(*role, Role::Primary);
-    assert_eq!(models, &["gpt-5", "gpt-5-mini"]);
-    assert_eq!(current.as_deref(), Some("gpt-5"));
-    assert!(matches!(
-        &update(&mut state, SettingsMsg::Route { row: codex.clone(), route: Route::Primary("gpt-5-mini".into()) })[..],
-        [Effect::Provider { id, op: ProviderOp::Route(Route::Primary(m)), .. }] if id == "openai-codex" && m == "gpt-5-mini"
-    ));
-
     // Remove asks first. Only the confirmed answer sends the removal.
     let [Effect::OpenEditor(confirm)] = &update(
         &mut state,
@@ -597,33 +568,6 @@ fn enter_on_a_provider_offers_its_commands_and_each_command_reaches_the_gateway(
     assert!(matches!(
         &update(&mut state, SettingsMsg::ProviderVerb { row: codex, verb: Verb::Authenticate })[..],
         [Effect::Auth { owner: settings::Owner::Provider(id), op: settings::AuthOp::Start, .. }] if id == "openai-codex"
-    ));
-
-    let zai = row_of(&state, "zai");
-    let [Effect::OpenEditor(models)] = &update(
-        &mut state,
-        SettingsMsg::ProviderVerb {
-            row: zai.clone(),
-            verb: Verb::Fallback,
-        },
-    )[..] else {
-        panic!("Set as Fallback asks for no model")
-    };
-    assert!(
-        matches!(models.as_ref(), Editor::Models { role: Role::Fallback, current: Some(m), .. } if m == "glm-4.6")
-    );
-    assert!(matches!(
-        &update(
-            &mut state,
-            SettingsMsg::ProviderVerb {
-                row: zai,
-                verb: Verb::ClearFallback
-            }
-        )[..],
-        [Effect::Provider {
-            op: ProviderOp::Route(Route::Fallback(None)),
-            ..
-        }]
     ));
 }
 

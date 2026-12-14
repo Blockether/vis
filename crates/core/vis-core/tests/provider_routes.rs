@@ -4,7 +4,7 @@ use vis_core::{
     Body, Config, Gateway, Ports, Request, Response,
     ports::Readiness,
     services::{ApiFuture, ProviderOp, ProviderRoutes, Routing, Services},
-    store::{ModelPin, Session, SessionFacts, Store, StoreFuture},
+    store::{ModelPin, Session, SessionFacts, SettingOwner, Settings, Store, StoreFuture},
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
 };
 use vis_testkit::assert_schema;
@@ -48,7 +48,7 @@ impl ProviderRoutes for Host {
                 }
                 ProviderOp::Catalog => json!({"providers":[],"models":[]}),
                 ProviderOp::Select => {
-                    json!({"default_provider":"p","default_model":"test","fallback_provider":null,"fallback_model":null})
+                    json!({"providers":[]})
                 }
             })
         })
@@ -67,6 +67,9 @@ impl ProviderRoutes for Host {
 }
 
 impl Store for Host {
+    fn settings_read(&self, _: SettingOwner) -> StoreFuture<'_, Settings> {
+        Box::pin(async { Ok(Settings::new()) })
+    }
     fn agent_get(&self, _: String) -> StoreFuture<'_, Option<Value>> {
         Box::pin(async { Ok(None) })
     }
@@ -230,8 +233,8 @@ fn fleet_routes_dispatch_and_write_contract_values() {
         (
             "PATCH",
             "/v1/router",
-            json!({"role":" FALLBACK "}),
-            "router_patch",
+            json!({"role":"thinking","provider":"p","setting":"reasoning_level","value":"high"}),
+            "router_fleet",
         ),
         (
             "POST",
@@ -269,7 +272,7 @@ fn fleet_routes_dispatch_and_write_contract_values() {
             json!({"flow_id":"f","input":"sample"})
         )
     );
-    assert_eq!(calls[12].1["role"], "fallback");
+    assert_eq!(calls[12].1["role"], "thinking");
     assert_eq!(
         calls[13],
         (

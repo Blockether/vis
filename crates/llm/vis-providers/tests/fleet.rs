@@ -1,6 +1,6 @@
 use serde_json::json;
 use vis_providers::{
-    catalog::{Catalog, Model, model_request, parse_models},
+    catalog::{CODEX_MODELS, Catalog, Model, model_names, model_request, parse_models},
     limits::{parse_usage, present_report, rate_windows, reset_credit_detail},
     presets::{ApiStyle, PRESETS, effective_base, picker, preset},
     router::{
@@ -524,4 +524,58 @@ fn subagent_models_run_in_priority_order_and_nothing_else() {
         },
     );
     assert_eq!(ordered, models.to_vec());
+}
+
+#[test]
+fn codex_lists_only_its_three_chat_models() {
+    let codex = *preset("openai-codex").unwrap();
+    assert_eq!(codex.defaults, CODEX_MODELS);
+    let live = parse_models(
+        codex.catalog,
+        200,
+        &json!({"models":[
+            {"id":"gpt-6.3-astra"},{"id":"gpt-6.2-sol"},{"id":"gpt-6-luna"},
+            {"id":"gpt-6.2-astra"},{"id":"codex-auto-review"},{"id":"gpt-reserve"},
+            {"id":"gpt-5.3-codex-spark"},{"id":"gpt-image-1"}
+        ]}),
+    )
+    .unwrap();
+    let listed = model_names(codex, &live, false);
+    assert_eq!(
+        listed["models"],
+        json!(["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"])
+    );
+    assert_eq!(listed["hidden_count"], 5);
+    assert_eq!(
+        model_names(codex, &live, true)["models"]
+            .as_array()
+            .unwrap()
+            .len(),
+        8
+    );
+
+    let mut fleet = provider("openai-codex", &[]);
+    fleet.models = live;
+    let status = json!({"is_authenticated":true});
+    let row = fleet_row(&fleet, None, None, &status, &json!({}));
+    assert_schema(
+        "gateway",
+        "router_fleet",
+        &json!({"providers":[row.clone()]}),
+    );
+    assert_eq!(
+        row["models"],
+        json!(["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"])
+    );
+    assert_eq!(row["model_details"].as_array().unwrap().len(), 3);
+
+    // The chat router must not fall back to a crossed-out Codex model.
+    let routed = candidates(&[fleet], Tags::default(), &RoutePolicy::default());
+    assert_eq!(
+        routed,
+        ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"].map(|model| Pick {
+            provider: "openai-codex".into(),
+            model: model.into()
+        })
+    );
 }

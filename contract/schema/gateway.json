@@ -4045,15 +4045,15 @@
         "patch": {
           "request": "json",
           "response": "json",
-          "response_schema": "router_patch",
+          "response_schema": "router_fleet",
           "request_schema": "router_edit",
           "tag": "mutation",
-          "summary": "Set the router targets",
-          "description": "Tags one provider and model pair as `primary` or as `fallback`, or sets the thinking default of one provider. A `fallback` role with no provider and no model clears the fallback. A primary or fallback tag answers with both tags; a thinking default answers with the provider catalog.",
+          "summary": "Set provider thinking",
+          "description": "Sets the thinking default of one provider. Change model priority in settings.",
           "section": "Routing",
           "statuses": {
             "200": {
-              "description": "Both router tags, or the provider catalog for a thinking default."
+              "description": "The updated provider catalog."
             },
             "400": {
               "schema": "error_response",
@@ -10340,18 +10340,19 @@
     },
     "router_edit": {
       "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "role",
+        "setting"
+      ],
       "properties": {
         "provider": {
-          "type": "string"
-        },
-        "model": {
           "type": "string"
         },
         "role": {
           "type": "string",
           "enum": [
-            "primary",
-            "fallback",
             "thinking"
           ]
         },
@@ -14880,25 +14881,55 @@
       }
     },
     "models_value": {
-      "type": "array",
-      "uniqueItems": true,
-      "description": "The value of a models row: chat models in order, each a provider and one of its models. An empty array names no model, and the description of the row tells what applies then.",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "provider",
-          "model"
-        ],
-        "properties": {
-          "provider": {
-            "type": "string",
-            "minLength": 1
-          },
-          "model": {
-            "type": "string",
-            "minLength": 1
-          }
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "preset",
+        "custom"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "recommended",
+            "custom"
+          ]
+        },
+        "preset": {
+          "enum": [
+            "quality",
+            "balanced",
+            "cost"
+          ]
+        },
+        "custom": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "provider",
+                  "model"
+                ],
+                "properties": {
+                  "provider": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "model": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          ]
         }
       }
     },
@@ -22075,54 +22106,6 @@
         },
         {
           "$ref": "#/$defs/session"
-        }
-      ]
-    },
-    "router_selection": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "Both router tags. A role is null where it has no tag.",
-      "properties": {
-        "default_provider": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "default_model": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "fallback_provider": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "fallback_model": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "default_provider",
-        "default_model",
-        "fallback_provider",
-        "fallback_model"
-      ]
-    },
-    "router_patch": {
-      "description": "The answer of PATCH /v1/router: both router tags for the primary and fallback roles, or the provider fleet for the thinking role.",
-      "oneOf": [
-        {
-          "$ref": "#/$defs/router_selection"
-        },
-        {
-          "$ref": "#/$defs/router_fleet"
         }
       ]
     },

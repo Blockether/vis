@@ -127,17 +127,7 @@ impl Row {
                     )
                     .to_owned()
                 }
-                ("models", _) => {
-                    let all = presets::list(&self.data, "value");
-                    if all.is_empty() {
-                        "Not set".to_owned()
-                    } else {
-                        all.iter()
-                            .map(|row| format!("{}/{}", text(row, "provider"), text(row, "model")))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    }
-                }
+                ("models", _) => super::models::Priority::read(&self.data["value"]).summary(),
                 (_, "boolean") => yes_no(self.data["enabled"] == true),
                 (_, "enum") => match text(&self.data, "value") {
                     "auto" => "Auto",

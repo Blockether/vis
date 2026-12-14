@@ -412,12 +412,19 @@ impl Factories for NativeExecution {
     ) -> ApiFuture<'a, Execution> {
         Box::pin(async move {
             #[allow(unused_mut)]
-            let mut route = facts.session.model_pref.as_ref().and_then(|pin| {
-                Some(Route {
-                    provider: pin["provider"].as_str()?.into(),
-                    model: pin["model"].as_str()?.into(),
-                })
-            });
+            let mut route = turn
+                .input
+                .turn_features
+                .as_ref()
+                .and_then(|features| features.get("model_priority"))
+                .and_then(|routes| routes.get(0))
+                .or(facts.session.model_pref.as_ref())
+                .and_then(|pin| {
+                    Some(Route {
+                        provider: pin["provider"].as_str()?.into(),
+                        model: pin["model"].as_str()?.into(),
+                    })
+                });
             let provider = self.provider.clone();
             #[cfg(any(
                 all(

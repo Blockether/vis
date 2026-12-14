@@ -30,8 +30,6 @@ import {
   MinusIcon,
   PlusIcon,
   RefreshIcon,
-  SortIcon,
-  StarIcon,
   ThinkingIcon,
   TrashIcon,
 } from './icons';
@@ -294,9 +292,6 @@ export function ProviderSummary({
   );
 }
 
-/** The two ranks the fleet has. A model wears one of them, or neither. */
-export type ModelRole = 'default' | 'fallback';
-
 /**
  * A provider row's second line: the model it runs when it holds a rank, and how
  * this machine is signed in to it.
@@ -390,14 +385,6 @@ export interface ProviderAuth extends ProviderFleet {
   loadPresets: () => Promise<void>;
   addProvider: (preset: ProviderPreset, baseUrl?: string) => Promise<void>;
   removeProvider: (provider: RouterProvider) => Promise<void>;
-  /**
-   * Tag one of this provider's models with a rank. The rank belongs to a MODEL,
-   * not to an account — the gateway routes to `<provider>/<model>` — so the verb
-   * cannot be offered without one.
-   */
-  tagModel: (role: ModelRole, provider: RouterProvider, model: string) => Promise<void>;
-  /** Take the fallback rank back off: every turn then lives on the default. */
-  clearFallback: (provider: RouterProvider) => Promise<void>;
   /**
    * Whether the gateway uses simplified thinking modes. It chooses the list of the
    * thinking-default menu. `null` means that the gateway has not answered yet.
@@ -876,53 +863,6 @@ export function useProviderAuth(
     [client, setErr, setNote, setPending, setProviders],
   );
 
-  /**
-   * Tag one of this provider's models with a rank.
-   *
-   * The tag lands on the DAEMON, so the fleet is re-read with `force` instead of
-   * patched here: a rank arrives at one provider by leaving another, and only
-   * the gateway knows which one that was.
-   */
-  const tagModel = useCallback(
-    async (role: ModelRole, provider: RouterProvider, model: string) => {
-      if (!model) return;
-      setPending(`${role}:${provider.id}`);
-      setErr(null);
-      setNote(null);
-      const label = role === 'fallback' ? 'Fallback' : 'Default';
-      try {
-        if (role === 'fallback') await client.setFallbackModel(provider.id, model);
-        else await client.setDefaultModel(provider.id, model);
-        await reload(undefined, { force: true });
-        setNote(
-          `${label} set to ${provider.label} / ${model}.`,
-          provider.id,
-        );
-      } catch (e) {
-        setErr((e as Error).message, provider.id);
-      }
-      setPending(null);
-    },
-    [client, reload, setErr, setNote, setPending],
-  );
-
-  const clearFallback = useCallback(
-    async (provider: RouterProvider) => {
-      setPending(`fallback:${provider.id}`);
-      setErr(null);
-      setNote(null);
-      try {
-        await client.clearFallbackModel();
-        await reload(undefined, { force: true });
-        setNote('Fallback cleared.', provider.id);
-      } catch (e) {
-        setErr((e as Error).message, provider.id);
-      }
-      setPending(null);
-    },
-    [client, reload, setErr, setNote, setPending],
-  );
-
   const [simplifiedThinking, setSimplifiedThinking] = useState<boolean | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -978,8 +918,6 @@ export function useProviderAuth(
     loadPresets,
     addProvider,
     removeProvider,
-    tagModel,
-    clearFallback,
     simplifiedThinking,
     setThinking,
   };
@@ -1417,66 +1355,6 @@ function AddProviderBand({ children }: { children: ReactNode }) {
   );
 }
 
-/**
- * WHICH MODEL a rank runs on, hung under the cell that asked for it.
- *
- * A rank belongs to a model, not to an account — the gateway routes to
- * `<provider>/<model>` — so the rank verb opens this list instead of committing
- * a guess, the same way the machines panel binds an address. The model already
- * holding the rank wears `in use`, and the fallback list carries the one verb
- * that takes a rank back off.
- */
-function ProviderModelMenu({
-  provider,
-  role,
-  at,
-  onDismiss,
-  onSelect,
-  onClear,
-}: {
-  provider: RouterProvider;
-  role: ModelRole;
-  at: MenuPosition;
-  onDismiss: () => void;
-  onSelect: (model: string) => void;
-  onClear: () => void;
-}) {
-  const isHeld = role === 'fallback' ? provider.is_fallback : provider.is_default;
-  const held = role === 'fallback' ? provider.fallback_model : provider.default_model;
-  const models = preferredModelFirst(
-    provider.models,
-    held ?? provider.default_model ?? provider.fallback_model,
-  );
-  return (
-    <DropdownMenu open onOpenChange={onDismiss}><DropdownMenuContent label={`Models on ${provider.label}`} at={at}>
-      <DropdownMenuLabel>
-        {role === 'fallback'
-          ? `Fall back to ${provider.label} on…`
-          : `Run every turn on ${provider.label}…`}
-      </DropdownMenuLabel>
-      {models.map((model) => (
-        <DropdownMenuItem
-          key={model}
-          title={model}
-          badge={isHeld && model === held ? 'in use' : undefined}
-          icon={
-            role === 'fallback' ? <SortIcon className="size-4" /> : <StarIcon className="size-4" />
-          }
-          onSelect={() => onSelect(model)}
-        />
-      ))}
-      {role === 'fallback' && provider.is_fallback && (
-        <DropdownMenuItem
-          title="Clear fallback"
-          hint="Every turn stays on the default provider"
-          variant="destructive"
-          onSelect={onClear}
-        />
-      )}
-    </DropdownMenuContent></DropdownMenu>
-  );
-}
-
 /** The simplified thinking levels, lightest first. */
 export const THINKING_LEVELS = ['quick', 'balanced', 'deep'] as const;
 
@@ -1565,10 +1443,6 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
   const now = useClock(true, 60_000);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [removing, setRemoving] = useState<string | null>(null);
-  /** The provider whose model list is open, the rank it will tag, and where it hangs. */
-  const [tagging, setTagging] = useState<{ id: string; role: ModelRole; at: MenuPosition } | null>(
-    null,
-  );
   /** The provider whose thinking-default menu is open, and where it hangs. */
   const [thinkingAt, setThinkingAt] = useState<{ id: string; at: MenuPosition } | null>(null);
   // Escape unwinds THIS row's own surface first. Settings closes itself on an
@@ -1576,24 +1450,17 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
   // the whole dialog on one keystroke; a capture listener always runs before
   // that one, whatever order the two mounted in.
   useEffect(() => {
-    if (removing === null && tagging === null && thinkingAt === null) return;
+    if (removing === null && thinkingAt === null) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
       event.stopPropagation();
       setRemoving(null);
-      setTagging(null);
       setThinkingAt(null);
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [removing, tagging, thinkingAt]);
-
-  /** Hang this provider's models under the cell the press came from. */
-  function openModels(provider: RouterProvider, role: ModelRole, anchor: HTMLElement) {
-    const at = menuPosition(anchor.getBoundingClientRect(), MENU_WIDTH);
-    if (at) setTagging({ id: provider.id, role, at });
-  }
+  }, [removing, thinkingAt]);
 
   /** Hang this provider's thinking levels under the cell the press came from. */
   function openThinking(provider: RouterProvider, anchor: HTMLElement) {
@@ -1603,8 +1470,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
 
   const rows = defaultFirstProviders(providers ?? []);
   // The open provider, re-read from the live list: the row it was opened from is
-  // replaced whenever a status answers or a rank moves.
-  const tagged = tagging ? (rows.find((row) => row.id === tagging.id) ?? null) : null;
+  // replaced whenever a status answers.
   const thinkingRow = thinkingAt ? (rows.find((row) => row.id === thinkingAt.id) ?? null) : null;
   const focusRef = useRef<HTMLButtonElement | null>(null);
   const hasFocused = useRef(false);
@@ -1649,21 +1515,9 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
           );
 
         // THE VERBS OF THIS ACCOUNT, waiting under its own row's trailing edge.
-        // A rank verb needs a model to land on, so a provider that reports none
-        // carries neither; the default provider cannot also hold the fallback,
-        // which is the whole point of a fallback.
+        // Routing is a model priority, not a rank on an account, so no verb here
+        // names a default or a fallback.
         const actions: SwipeAction[] = [];
-        if (provider.models.length > 0)
-          actions.push({
-            key: 'default',
-            label: 'Default',
-            name: 'Make default',
-            icon: <StarIcon className="size-4" />,
-            // A RANK rather than an edit, so it wears the amber every rank mark
-            // in this app wears — the same slab `Primary` has.
-            tone: 'accent',
-            onSelect: (anchor) => openModels(provider, 'default', anchor),
-          });
         if (authed)
           actions.push({
             key: 'refresh',
@@ -1698,14 +1552,6 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
               if (cloud === 'linked') void auth.disconnectConsole(provider);
               else void auth.signIn(provider, 'console');
             },
-          });
-        if (provider.models.length > 0 && !provider.is_default)
-          actions.push({
-            key: 'fallback',
-            label: 'Fallback',
-            name: 'Make fallback',
-            icon: <SortIcon className="size-4" />,
-            onSelect: (anchor) => openModels(provider, 'fallback', anchor),
           });
         // The thinking level that sessions on this provider start with. The session
         // footer changes only its own session.
@@ -1817,22 +1663,6 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
           </div>
         );
       })}
-      {tagged && tagging && (
-        <ProviderModelMenu
-          provider={tagged}
-          role={tagging.role}
-          at={tagging.at}
-          onDismiss={() => setTagging(null)}
-          onSelect={(model) => {
-            setTagging(null);
-            void auth.tagModel(tagging.role, tagged, model);
-          }}
-          onClear={() => {
-            setTagging(null);
-            void auth.clearFallback(tagged);
-          }}
-        />
-      )}
       {thinkingRow && thinkingAt && (
         <ProviderThinkingMenu
           provider={thinkingRow}

@@ -60,11 +60,15 @@ Set **Subagent models** under **Subagents** in Settings or in the project's `vis
 ```yaml
 toggles:
   subagent_models:
-    - {provider: zai-coding-plan, model: glm-5.3}
-    - {provider: anthropic-coding-plan, model: claude-haiku-5}
+    mode: custom
+    preset: balanced
+    custom:
+      - {provider: zai-coding-plan, model: glm-5.3}
+      - {provider: anthropic-coding-plan, model: claude-haiku-5-5}
 ```
 
-Choose chat models from your providers and order them by priority. The agent does not choose a model; Vis does.
+**Recommended** uses the same [presets](configuration.md#model-routing) as session routing.
+The two choices are independent. **Custom** uses the list below. Vis picks the model, not the agent.
 
 | List | Model of a subagent |
 |---|---|

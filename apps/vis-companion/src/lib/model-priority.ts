@@ -7,6 +7,33 @@ export type ModelPriority = {
   custom: ModelChoice[] | null;
 };
 
+/** The priority a models setting starts with: the balanced preset, untouched. */
+export const DEFAULT_PRIORITY: ModelPriority = { mode: 'recommended', preset: 'balanced', custom: null };
+
+/** One entry of a priority list, or null for an entry that names no model. */
+function choiceOf(value: unknown): ModelChoice | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const { provider, model } = value as { provider?: unknown; model?: unknown };
+  return typeof provider === 'string' && provider && typeof model === 'string' && model
+    ? { provider, model }
+    : null;
+}
+
+/** A models setting value as a priority; a value of another shape reads as the default. */
+export function parsePriority(value: unknown): ModelPriority {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return DEFAULT_PRIORITY;
+  const { mode, preset, custom } = value as Record<string, unknown>;
+  if (mode !== 'recommended' && mode !== 'custom') return DEFAULT_PRIORITY;
+  if (preset !== 'quality' && preset !== 'balanced' && preset !== 'cost') return DEFAULT_PRIORITY;
+  return {
+    mode,
+    preset,
+    custom: Array.isArray(custom)
+      ? custom.map(choiceOf).filter((entry): entry is ModelChoice => entry !== null)
+      : null,
+  };
+}
+
 export function sameChoice(a: ModelChoice, b: ModelChoice) {
   return a.provider === b.provider && a.model === b.model;
 }

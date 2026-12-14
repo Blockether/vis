@@ -255,9 +255,6 @@ pub fn section(fleet: Option<&Value>, error: Option<&str>) -> Vec<Row> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verb {
-    Default,
-    Fallback,
-    ClearFallback,
     Thinking,
     Authenticate,
     /// Link or unlink the cloud account that reads the plan quota.
@@ -276,12 +273,7 @@ pub struct Action {
     pub label: String,
 }
 
-pub fn actions(
-    entry: &Value,
-    primary: bool,
-    fallback: bool,
-    available_resets: Option<u64>,
-) -> Vec<Action> {
+pub fn actions(entry: &Value, available_resets: Option<u64>) -> Vec<Action> {
     use Verb::*;
     let status = &entry["status"];
     let authenticated = status["is_authenticated"] == true;
@@ -298,13 +290,6 @@ pub fn actions(
             label: label.into(),
         })
     };
-    add(Default, 'd', routes, "Set as Default...");
-    if !primary {
-        add(Fallback, 'f', routes, "Set as Fallback...");
-    }
-    if fallback {
-        add(ClearFallback, 'c', routes, "Clear Fallback");
-    }
     add(Thinking, 't', routes, "Set Thinking Level...");
     if auth_kind != "none" && (!managed || auth_kind == "oauth") {
         let label = if status["auth_state"] == "rejected" {
@@ -434,32 +419,28 @@ fn model_pick(value: &Value) -> Option<ModelPick> {
     })
 }
 
-pub enum ModelEdit {
-    Add(ModelPick),
-    Default(usize),
-    Remove(usize),
-}
-
-pub fn change_models(value: &Value, action: ModelEdit) -> Option<Value> {
-    let mut rows = value.as_array().cloned().unwrap_or_default();
-    match action {
-        ModelEdit::Add(pick) => {
-            let row = json!({"provider":pick.provider,"model":pick.model});
-            if rows.contains(&row) {
-                return None;
-            }
-            rows.push(row);
-        }
-        ModelEdit::Default(index) if index > 0 && index < rows.len() => {
-            let row = rows.remove(index);
-            rows.insert(0, row);
-        }
-        ModelEdit::Remove(index) if index < rows.len() => {
-            rows.remove(index);
-        }
-        _ => return None,
-    }
-    Some(Value::Array(rows))
+/// Every chat model of the fleet, in gateway order, for a custom priority.
+pub fn chat_models(fleet: &Value) -> Vec<super::models::Pick> {
+    list(fleet, "providers")
+        .iter()
+        .flat_map(|provider| {
+            let id = text(provider, "id");
+            let models = if provider["model_details"].is_array() {
+                list(provider, "model_details")
+            } else {
+                list(provider, "models")
+            };
+            models
+                .iter()
+                .map(model_name)
+                .filter(|model| !model.is_empty() && !id.is_empty())
+                .map(|model| super::models::Pick {
+                    provider: id.into(),
+                    model: model.into(),
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 pub fn reset_title(outcome: &Value) -> Option<&'static str> {
@@ -537,23 +518,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn commands_avoid_invalid_fallbacks_and_gate_resets_to_signed_in_codex() {
+    fn commands_gate_resets_to_signed_in_codex() {
         let p = json!({"id":"openai-codex","auth_kind":"oauth","status":{"is_authenticated":true}});
-        let keys = |primary, fallback, credits| {
-            actions(&p, primary, fallback, credits)
+        let keys = |credits| {
+            actions(&p, credits)
                 .iter()
                 .map(|a| a.key)
                 .collect::<String>()
         };
-        assert_eq!(keys(true, false, Some(2)), "dtasrx");
-        assert_eq!(keys(false, true, None), "dfctasrx");
+        assert_eq!(keys(Some(2)), "tasrx");
+        assert_eq!(keys(None), "tasrx");
         let p = json!({"id":"other","is_managed":true,"status":{"is_authenticated":true}});
         assert_eq!(
-            actions(&p, false, false, None)
-                .iter()
-                .map(|a| a.key)
-                .collect::<String>(),
-            "dftsx"
+            actions(&p, None).iter().map(|a| a.key).collect::<String>(),
+            "tsx"
         );
     }
 
@@ -561,22 +539,19 @@ mod tests {
     fn an_alibaba_plan_offers_the_cloud_account_only_when_the_gateway_says_so() {
         let keys = |status: Value| {
             let p = json!({"id":"alibaba-coding-plan","auth_kind":"api-key","status":status});
-            actions(&p, false, false, None)
-                .iter()
-                .map(|a| a.key)
-                .collect::<String>()
+            actions(&p, None).iter().map(|a| a.key).collect::<String>()
         };
-        assert_eq!(keys(json!({"is_authenticated":true})), "dftasx");
+        assert_eq!(keys(json!({"is_authenticated":true})), "tasx");
         assert_eq!(
             keys(json!({"is_authenticated":true,"console":"available"})),
-            "dftalsx"
+            "talsx"
         );
         assert_eq!(
             keys(json!({"is_authenticated":false,"console":"available"})),
-            "dftasx"
+            "tasx"
         );
         let p = json!({"id":"alibaba-coding-plan","auth_kind":"api-key","status":{"is_authenticated":true,"console":"linked"}});
-        let linked = actions(&p, false, false, None);
+        let linked = actions(&p, None);
         assert!(
             linked
                 .iter()
@@ -652,25 +627,25 @@ mod tests {
             "../../../../../../contract/fixtures/setting-models.json"
         ))
         .unwrap();
-        let value = &fixture["row"]["value"];
-        let p = |provider: &str, model: &str| ModelPick {
-            provider: provider.into(),
-            model: model.into(),
-        };
+        use crate::settings::models::{Edit, Pick, Priority, edit};
+        let value = Priority::read(&fixture["row"]["value"]);
+        let added = edit(
+            &value,
+            Edit::Add(Pick {
+                provider: "anthropic".into(),
+                model: "claude-opus-4-1".into(),
+            }),
+        )
+        .unwrap();
+        assert_eq!(added.value(), fixture["write"]["value"]);
+        let promoted = edit(&value, Edit::MoveUp(1)).unwrap();
+        assert_eq!(promoted.order()[0], value.order()[1]);
+        let remaining = edit(&promoted, Edit::Remove(0)).unwrap();
         assert_eq!(
-            change_models(value, ModelEdit::Add(p("anthropic", "claude-opus-4-1"))).unwrap(),
-            fixture["write"]["value"]
-        );
-        assert_eq!(
-            change_models(value, ModelEdit::Default(1)).unwrap(),
-            json!([value[1], value[0]])
-        );
-        let remaining = change_models(value, ModelEdit::Remove(0)).unwrap();
-        assert_eq!(
-            change_models(&remaining, ModelEdit::Remove(0)).unwrap(),
+            edit(&remaining, Edit::Remove(0)).unwrap().value(),
             fixture["clear_write"]["value"]
         );
-        assert!(change_models(value, ModelEdit::Add(p("openai", "gpt-5"))).is_none());
+        assert!(edit(&value, Edit::Add(value.order()[0].clone())).is_none());
     }
 
     #[test]

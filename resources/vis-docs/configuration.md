@@ -334,29 +334,27 @@ Vis ignores case, treats `_` like `-`, and rejects unknown formats at load. With
 `responses_path` and no format, it uses `openai-responses`. Choose explicitly on gateways
 with both Chat Completions and Responses. Switching can return 400 on tool-call IDs.
 
-### Default and fallback
+### Model routing
 
-The UI saves the chosen provider and model as defaults.
-
-```yaml
-default_provider: zai-coding-plan
-default_model: glm-5.3        # or one line: zai-coding-plan/glm-5.3
-```
-
-Vis uses the provider's first model if `default_model` is missing from its catalog.
-Without a default, it uses the first provider and model.
+Choose **Settings → Providers → Model routing**. **Recommended** offers **Max quality**,
+**Balanced** (the default) and **Cost effective**. Vis chooses from the models available
+in the project. **Custom** lets you add, remove and reorder models. Switching to
+**Recommended** keeps your custom list.
 
 ```yaml
-fallback_provider: anthropic-coding-plan   # must differ from default_provider
-fallback_model: claude-sonnet-5
+toggles:
+  model_routing:
+    mode: custom
+    preset: balanced
+    custom:
+      - {provider: zai-coding-plan, model: glm-5.3}
+      - {provider: anthropic-coding-plan, model: claude-sonnet-5-5}
 ```
 
-On rate limits or failures, Vis tries the fallback after the default, then other providers
-in config order. Signing out clears that provider's pair.
-
-Use `~/.vis/config.yml`, `~/.vis/state.yml`, or gitignored `<project>/.vis/config.yml`.
-Vis warns and ignores either pair in shared `<project>/vis.yml`. `--model provider/model`
-selects for one run. Built-in presets with managed sign-in need no configuration.
+Set `mode: recommended` and `preset: quality`, `balanced` or `cost` to use a preset.
+Use `custom: null` if you have no saved order. Vis skips unavailable models and providers
+out of quota. An empty custom list leaves the choice to the provider configuration.
+A session pin takes precedence. `--model provider/model` selects for one run.
 
 ```bash
 vis-agent -p --model zai-coding-plan/glm-5.3 "task"

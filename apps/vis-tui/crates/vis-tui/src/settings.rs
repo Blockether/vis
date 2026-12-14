@@ -15,6 +15,8 @@ pub mod dialog;
 pub mod extensions;
 #[path = "settings/mcp.rs"]
 pub mod mcp;
+#[path = "settings/models.rs"]
+pub mod models;
 #[path = "settings/oauth.rs"]
 pub mod oauth;
 #[path = "settings/paint.rs"]
@@ -92,12 +94,13 @@ pub enum Editor {
         row: Row,
         actions: Vec<mcp::Action>,
     },
-    /// Pick the model for the default or the fallback route of a provider.
-    Models {
+    /// Choose the model priority of one row: a preset, or the custom order.
+    ModelPriority {
         row: Row,
-        role: Role,
-        models: Vec<String>,
-        current: Option<String>,
+        priority: models::Priority,
+        /// Every chat model of the fleet. `None` reads the fleet when the order opens.
+        available: Option<Vec<models::Pick>>,
+        step: models::Step,
     },
     /// Pick the default thinking level of a provider. `None` uses the built-in default.
     Thinking {
@@ -141,12 +144,6 @@ pub enum Editor {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Role {
-    Primary,
-    Fallback,
-}
-
 /// The owner of a sign-in. An MCP server is read in the scope of the settings target.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Owner {
@@ -155,20 +152,12 @@ pub enum Owner {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Route {
-    Primary(String),
-    /// `None` clears the fallback.
-    Fallback(Option<String>),
-    /// `None` removes the default, so sessions use the built-in level.
+pub enum ProviderOp {
+    /// `None` uses the built-in level of the provider.
     Thinking {
         setting: String,
         value: Option<String>,
     },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ProviderOp {
-    Route(Route),
     Remove,
     /// Read the reset credits, then ask before one is used.
     CheckReset,
@@ -338,10 +327,11 @@ pub enum SettingsMsg {
         row: Box<Row>,
         verb: mcp::Verb,
     },
-    /// A model or a thinking level picked for a provider.
-    Route {
+    /// A thinking level picked for a provider.
+    Thinking {
         row: Box<Row>,
-        route: Route,
+        setting: String,
+        value: Option<String>,
     },
     /// Save the edit form of an MCP server.
     SaveMcp {
@@ -927,12 +917,7 @@ fn editor(row: &Row, state: &SettingsState) -> Editor {
         let data = &row.data;
         return Editor::ProviderActions {
             row: row.clone(),
-            actions: provider::actions(
-                data,
-                data["is_default"] == true,
-                data["is_fallback"] == true,
-                data["available_resets"].as_u64(),
-            ),
+            actions: provider::actions(data, data["available_resets"].as_u64()),
         };
     }
     if row.kind == Kind::Mcp {
@@ -980,6 +965,14 @@ fn editor(row: &Row, state: &SettingsState) -> Editor {
             may_remove,
         };
     }
+    if configured == "models" {
+        return Editor::ModelPriority {
+            row: row.clone(),
+            priority: models::Priority::read(&data["value"]),
+            available: None,
+            step: models::Step::Mode,
+        };
+    }
     if matches!(ty, "array" | "object") {
         return Editor::Structured { row: row.clone() };
     }
@@ -1019,31 +1012,6 @@ fn provider_verb(state: &SettingsState, row: &Row, verb: provider::Verb) -> Effe
         op,
     };
     match verb {
-        Verb::Default | Verb::Fallback => {
-            let models: Vec<String> = presets::list(data, "models")
-                .iter()
-                .map(|m| provider::model_name(m).to_owned())
-                .filter(|m| !m.is_empty())
-                .collect();
-            if models.is_empty() {
-                return message(&row.label, "This provider has no chat model.");
-            }
-            let (role, flag, key) = if verb == Verb::Default {
-                (Role::Primary, "is_default", "default_model")
-            } else {
-                (Role::Fallback, "is_fallback", "fallback_model")
-            };
-            let current = (data[flag] == true)
-                .then(|| data[key].as_str().map(str::to_owned))
-                .flatten();
-            Effect::OpenEditor(Box::new(Editor::Models {
-                row: row.clone(),
-                role,
-                models,
-                current,
-            }))
-        }
-        Verb::ClearFallback => op(ProviderOp::Route(Route::Fallback(None))),
         Verb::Thinking => {
             let simplified = state
                 .rows
@@ -1552,10 +1520,14 @@ pub fn update(state: &mut SettingsState, msg: SettingsMsg) -> Vec<Effect> {
         }
         SettingsMsg::ProviderVerb { row, verb } => Some(provider_verb(state, &row, verb)),
         SettingsMsg::McpVerb { row, verb } => mcp_verb(state, &row, verb),
-        SettingsMsg::Route { row, route } => Some(Effect::Provider {
+        SettingsMsg::Thinking {
+            row,
+            setting,
+            value,
+        } => Some(Effect::Provider {
             target: state.target.clone(),
             id: row.id,
-            op: ProviderOp::Route(route),
+            op: ProviderOp::Thinking { setting, value },
         }),
         SettingsMsg::SaveMcp { row, form } => Some(match form.write(&row.id) {
             Ok(write) => Effect::Mcp {

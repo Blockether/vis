@@ -478,7 +478,7 @@ describe('ProviderRows', () => {
       current: null,
     });
   });
-  it('never offers the fallback to the provider that already runs every turn', () => {
+  it('ranks no provider over another: a model priority decides routing', () => {
     const html = renderToStaticMarkup(
       <ProviderRows
         auth={state({
@@ -486,22 +486,19 @@ describe('ProviderRows', () => {
         })}
       />,
     );
-    expect(html).toContain('Make default');
+    expect(html).not.toContain('Make default');
     expect(html).not.toContain('Make fallback');
   });
 
-  it.each([
-    [
-      'another provider',
-      false,
-      ['Make default', 'Refresh', 'Make fallback', 'Default thinking', 'Remove'],
-    ],
-    ['the default provider', true, ['Make default', 'Refresh', 'Default thinking', 'Remove']],
-  ] as const)('puts Make default first in the row menu for %s', async (_, is_default, verbs) => {
-    render(<ProviderRows auth={state({ providers: [signedIn({ is_default })] })} />);
+  it('offers the account verbs in order', async () => {
+    render(<ProviderRows auth={state({ providers: [signedIn()] })} />);
     fireEvent.click(screen.getByRole('button', { name: 'Actions for GITHUB-COPILOT' }));
     const menu = within(await screen.findByRole('dialog', { name: 'GITHUB-COPILOT actions' }));
-    expect(menu.getAllByRole('button').map((verb) => verb.textContent)).toEqual(verbs);
+    expect(menu.getAllByRole('button').map((verb) => verb.textContent)).toEqual([
+      'Refresh',
+      'Default thinking',
+      'Remove',
+    ]);
   });
 
   it.each(['verified', 'unverified', 'rejected', 'degraded'] as const)(
@@ -514,7 +511,7 @@ describe('ProviderRows', () => {
       };
       render(<ProviderRows auth={state({ providers: [row] })} />);
       expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull();
-      expect(screen.getByRole('button', { name: 'Make default' })).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Default thinking' })).toBeVisible();
     },
   );
 

@@ -220,6 +220,9 @@ impl Factories for Scripted {
 
 struct TestRouting;
 impl Routing for TestRouting {
+    fn snapshot(&self, _: vis_core::services::Probe) -> ApiFuture<'_, Value> {
+        Box::pin(async { Ok(json!({"providers":[{"id":"test","models":["first","second"]}]})) })
+    }
     fn default_model(&self) -> ApiFuture<'_, ModelPin> {
         Box::pin(async {
             Ok(ModelPin {
@@ -391,6 +394,24 @@ pub(super) fn run<F: Future<Output = ()>>(test: F) {
         .build()
         .unwrap()
         .block_on(tokio::task::LocalSet::new().run_until(test));
+}
+
+#[test]
+fn unpinned_turns_get_the_saved_order_at_launch() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        let h = Harness::start(&home, "priority", Scripted { script: script.clone(), titles:false },
+            "toggles:\n  model_routing: {mode: custom, preset: balanced, custom: [{provider: test, model: second}, {provider: test, model: first}]}\n").await;
+        let sid = h.session(Some("Priority")).await;
+        script.reply("answer");
+        h.submit(&sid, json!({"request":"hello"})).await;
+        h.until(async || !script.calls.borrow().is_empty()).await;
+        let features = script.calls.borrow()[0].turn_features.clone().unwrap();
+        assert_eq!(features["model_priority"][0]["model"], "second");
+        assert_eq!(features["model_priority"][1]["model"], "first");
+        h.stop().await;
+    });
 }
 
 #[test]

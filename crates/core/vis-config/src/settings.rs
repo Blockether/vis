@@ -219,7 +219,7 @@ impl SettingSpec {
     pub fn object_problem(&self, v: &Value) -> Option<String> {
         match self.editor.as_deref() {
             Some("models") if !validate_setting_value("models_value", v) => Some(
-                "The value must list different models, each with a provider and a model.".into(),
+                "Choose a preset and a mode. Custom models must have distinct provider and model pairs.".into(),
             ),
             Some("presets") => presets_problem(v),
             _ if !v.is_object() && !v.is_array() => Some("Choose a valid setting value".into()),
@@ -791,6 +791,26 @@ mod tests {
                 SettingSpec::extension(&row, "fixture", true),
                 expected,
                 "{row}"
+            );
+        }
+    }
+
+    #[test]
+    fn priority_settings_share_the_wire_contract() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../../contract/fixtures/setting-models.json"
+        ))
+        .unwrap();
+        for entry in ["row", "write", "clear_write"] {
+            assert!(validate_setting_value(
+                "models_value",
+                &fixture[entry]["value"]
+            ));
+        }
+        for bad in fixture["invalid_values"].as_array().unwrap() {
+            assert!(
+                !validate_setting_value("models_value", &bad["value"]),
+                "{bad}"
             );
         }
     }
