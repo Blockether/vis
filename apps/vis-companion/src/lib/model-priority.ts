@@ -1,0 +1,31 @@
+export type ModelChoice = { provider: string; model: string };
+export type ModelPresets = Record<'quality' | 'balanced' | 'cost', ModelChoice[]>;
+export type ModelPriority = {
+  mode: 'recommended' | 'custom';
+  preset: keyof ModelPresets;
+  // null seeds Custom from the current preset. An empty list is intentional.
+  custom: ModelChoice[] | null;
+};
+
+export function sameChoice(a: ModelChoice, b: ModelChoice) {
+  return a.provider === b.provider && a.model === b.model;
+}
+
+/** An omitted provider has no restriction. An empty allowlist hides every model. */
+export function availableChoices(
+  fleet: readonly { id: string; models: string[] }[],
+  allowed: Readonly<Record<string, readonly string[]>>,
+): ModelChoice[] {
+  return fleet.flatMap(({ id, models }) => {
+    const list = Object.hasOwn(allowed, id) ? allowed[id] : undefined;
+    return models.filter((model) => !list || list.includes(model)).map((model) => ({ provider: id, model }));
+  });
+}
+
+/** Preserve rank, not fleet order. Never silently substitute a model outside the list. */
+export function resolvePriority(value: ModelPriority, presets: ModelPresets, available: ModelChoice[]) {
+  const preset = presets[value.preset];
+  const order = value.mode === 'custom' ? value.custom ?? preset : preset;
+  return order.filter((entry, index) => available.some((item) => sameChoice(entry, item))
+    && order.findIndex((item) => sameChoice(entry, item)) === index);
+}

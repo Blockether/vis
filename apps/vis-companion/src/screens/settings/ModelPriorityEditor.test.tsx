@@ -1,0 +1,32 @@
+// @vitest-environment jsdom
+import { useState } from 'react';
+import { cleanup, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, expect, it } from 'vitest';
+import type { ModelPriority } from '@/lib/model-priority';
+import { ModelPriorityEditor } from './ModelPriorityEditor';
+
+afterEach(cleanup);
+
+function Editor() {
+  const [value, setValue] = useState<ModelPriority>({ mode: 'recommended', preset: 'balanced', custom: null });
+  const a = { provider: 'one', model: 'alpha' };
+  const b = { provider: 'two', model: 'beta' };
+  return <ModelPriorityEditor value={value} available={[a, b]} labels={{}}
+    presets={{ balanced: [a, b], quality: [b], cost: [a] }} onChange={setValue} onAdd={() => {}} />;
+}
+
+it('seeds Custom once and keeps edits across preset changes', async () => {
+  const user = userEvent.setup();
+  render(<Editor />);
+  await user.click(screen.getByText('Custom'));
+  await user.click(screen.getByLabelText('Move two/beta up'));
+  expect(screen.getAllByRole('listitem')[0]).toHaveTextContent('beta');
+  await user.click(screen.getByText('Recommended'));
+  await user.click(screen.getByText('Cost effective'));
+  expect(screen.queryByText('beta')).toBeNull();
+  await user.click(screen.getByText('Custom'));
+  expect(screen.getAllByRole('listitem')[0]).toHaveTextContent('beta');
+  await user.click(screen.getByLabelText('Remove two/beta'));
+  expect(screen.queryByText('beta')).toBeNull();
+});
