@@ -20,6 +20,7 @@ import {
   DotsIcon,
   DownloadIcon,
   LivePanelIcon,
+  LogIcon,
   SearchIcon,
   SettingsIcon,
 } from './icons';
@@ -108,6 +109,8 @@ export type SessionHeaderCommands = Readonly<{
   find?: { open: () => void; isOpen: boolean };
   /** Show the export formats under `anchor`. Absent for a session without turns. */
   exportSession?: (anchor: AnchorBox) => void;
+  onMenuOpen?: () => void;
+  promptAudit?: () => void;
   settings?: () => void;
   /** Open the session that started this subagent session. */
   openParent?: (sid: string) => void;
@@ -317,9 +320,10 @@ export function SessionHeader({
           className="-mr-2 mouse:-mr-1.5"
           aria-haspopup="dialog"
           aria-expanded={menu !== null}
-          onClick={(event) =>
-            setMenu(menuPosition(event.currentTarget.getBoundingClientRect(), MENU_WIDTH))
-          }
+          onClick={(event) => {
+            commands.onMenuOpen?.();
+            setMenu(menuPosition(event.currentTarget.getBoundingClientRect(), MENU_WIDTH));
+          }}
         >
           <DotsIcon className="size-3.5" />
         </Button>
@@ -393,6 +397,16 @@ export function SessionHeader({
                 const anchor = kebab.current?.getBoundingClientRect();
                 closeMenu();
                 if (anchor) commands.exportSession?.(anchor);
+              }}
+            />
+          )}
+          {commands.promptAudit && (
+            <DropdownMenuItem
+              title="Prompt audit"
+              icon={<LogIcon className="size-3.5" />}
+              onSelect={() => {
+                closeMenu();
+                commands.promptAudit?.();
               }}
             />
           )}

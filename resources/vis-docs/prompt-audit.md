@@ -10,7 +10,7 @@ The prompt audit shows every part of the system prompt, who owns it, and how man
 
 ## Open the audit
 
-Type `/prompt-audit` in the web Companion. After the audit opens, only that session suggests the command. It needs the web build that the gateway serves: `npm run build:web` writes `apps/vis-companion/dist-web`, while a plain `npm run build` shows the pairing screen. [Install or serve a web build](distributions.md)
+Type `/prompt-audit` in the web Companion. After the audit opens, only that session suggests the command and shows **Prompt audit** in its session menu. It needs the web build that the gateway serves: `npm run build:web` writes `apps/vis-companion/dist-web`, while a plain `npm run build` shows the pairing screen. [Install or serve a web build](distributions.md)
 
 The panel lists one variant per runtime, as leader and as subagent.
 

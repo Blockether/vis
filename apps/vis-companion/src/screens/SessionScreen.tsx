@@ -2905,7 +2905,7 @@ export function SessionScreen({
     return () => controller.abort();
   }, [client, prefixRead, sid, subscriptions, updateRunningTurn]);
 
-  // Read when the composer asks for slash commands or the gateway changes them.
+  // The composer and the session menu share the session’s command list.
   const slashMode = prompt.trimStart().startsWith('/');
   const slashRead = useRef<AbortController | null>(null);
   const refreshSlashCommands = useCallback(() => {
@@ -6568,6 +6568,10 @@ export function SessionScreen({
     openParent: (parentId) => onOpenSession(parentId),
     returnTo: onReturn,
     exportSession: canExport ? askExport : undefined,
+    onMenuOpen: refreshSlashCommands,
+    promptAudit: slashCommands.some((command) => command.name === '/prompt-audit')
+      ? () => setPromptAuditSid(sid)
+      : undefined,
     settings: () => setSettingsOpen(true),
     toggleArtifacts: () => {
       setLinkedAttachmentId(null);

@@ -107,6 +107,28 @@ afterEach(() => {
 });
 
 describe('/prompt-audit', () => {
+  it('adds Prompt audit to session actions only after this session opens it', async () => {
+    pointer('fine');
+    let opened = false;
+    const slashes = vi.fn(async () => opened ? [{ name: '/prompt-audit', doc: 'Open audit' }] : []);
+    const promptAudit = vi.fn(async () => {
+      opened = true;
+      return audit();
+    });
+    renderSessionScreen({ client: { slashes, promptAudit } });
+    const actions = await screen.findByRole('button', { name: /^Session actions/ });
+    fireEvent.click(actions);
+    expect(screen.queryByRole('button', { name: 'Prompt audit' })).toBeNull();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await runCommand('/prompt-audit');
+    await screen.findByText('Rules');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.click(actions);
+    fireEvent.click(await screen.findByRole('button', { name: 'Prompt audit' }));
+    expect(await screen.findByText('Rules')).toBeVisible();
+    expect(promptAudit).toHaveBeenCalledTimes(2);
+  });
+
   it('opens the popup and sends no turn', async () => {
     const promptAudit = vi.fn(async () => audit());
     const { dialog, submitTurn } = await openAudit({ promptAudit });
