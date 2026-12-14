@@ -13,8 +13,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-#[cfg(test)]
-use tokio::sync::oneshot;
+
 #[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
 use tokio::{
     sync::{Mutex, mpsc},

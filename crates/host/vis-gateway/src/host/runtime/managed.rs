@@ -65,7 +65,7 @@ fn sync_directory(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     fs::File::open(path)?.sync_all()?;
     #[cfg(windows)]
-    let _directory = path;
+    let _ = path;
     Ok(())
 }
 

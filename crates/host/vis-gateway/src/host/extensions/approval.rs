@@ -390,9 +390,10 @@ pub(super) fn resolve_program(name: &str, path: &std::ffi::OsStr) -> io::Result<
 }
 
 mod programs;
+#[cfg(unix)]
+pub(super) use programs::{HomeMode, allowed_host_env};
 pub(super) use programs::{
-    HomeMode, Program, allowed_host_env, check_moved, describe, review_executables,
-    verify_executables, worker_programs,
+    Program, check_moved, describe, review_executables, verify_executables, worker_programs,
 };
 
 /// The package asks for a program that no `PATH` folder of the gateway has. A

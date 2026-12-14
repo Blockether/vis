@@ -769,6 +769,7 @@ fn package_tool(
 }
 
 /// The jail resources of the running gateway bundle.
+#[cfg(unix)]
 pub(crate) fn gateway_resources() -> io::Result<PathBuf> {
     let exe = env::current_exe()?;
     bundle_resources(exe.parent().unwrap_or(&exe))

@@ -224,6 +224,7 @@ impl Access {
     }
 
     /// The approved values of the declared environment names.
+    #[cfg(unix)]
     pub(in crate::host::extensions) fn environment(&self) -> &BTreeMap<String, String> {
         &self.environment
     }

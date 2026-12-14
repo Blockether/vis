@@ -24,11 +24,13 @@ pub(in super::super) struct WorkerLaunch {
     pub namespace: Namespace,
     pub services: Arc<dyn HostCalls>,
     /// The shared process of the session, when the jail is off.
+    #[cfg(unix)]
     pub shared: Option<Shared>,
 }
 
 /// A loose extension that binds as a lane of the session's shared process.
 /// Each restart takes a new lane name: a process does not reuse one.
+#[cfg(unix)]
 pub(in super::super) struct Shared {
     pub pool: Rc<pool::Pool>,
     pub resources: PathBuf,

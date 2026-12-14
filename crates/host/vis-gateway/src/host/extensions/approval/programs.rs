@@ -114,6 +114,7 @@ impl Program {
     }
 
     /// Every network host, or None when the program may reach any host.
+    #[cfg(unix)]
     pub(crate) fn hosts(&self) -> Option<&[String]> {
         match self.network.as_deref() {
             Some([all]) if all == "*" => None,

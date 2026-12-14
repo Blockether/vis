@@ -195,7 +195,7 @@ async fn supervisor_routes_replies_and_cancels_a_parked_input() {
                     .await
                     .unwrap(),
             );
-            let (ticket, install) = oneshot::channel();
+            let (ticket, install) = tokio::sync::oneshot::channel();
             let (installed, ready) = std::sync::mpsc::channel();
             let worker = session.clone();
             let report = tokio::task::spawn_blocking(move || {

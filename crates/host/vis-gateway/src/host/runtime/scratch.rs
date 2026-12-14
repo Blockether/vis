@@ -22,9 +22,9 @@ pub(crate) fn create(family: &str) -> io::Result<(String, PathBuf)> {
         .ok_or_else(|| io::Error::other("Cannot generate a worker directory ID."))?;
     let name = format!("{family}p{}-{id}", std::process::id());
     let path = env::temp_dir().canonicalize()?.join(name);
-    let mut builder = fs::DirBuilder::new();
+    let builder = &mut fs::DirBuilder::new();
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    std::os::unix::fs::DirBuilderExt::mode(builder, 0o700);
     builder.create(&path)?;
     Ok((id, path))
 }

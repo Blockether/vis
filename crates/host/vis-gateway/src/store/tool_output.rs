@@ -72,7 +72,7 @@ fn write(home: &Path, sid: &str, raw: &str, step: u64, form: usize) -> io::Resul
 }
 
 fn create_directory(dir: &Path) -> io::Result<()> {
-    let mut directory = fs::DirBuilder::new();
+    let directory = &mut fs::DirBuilder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;

@@ -1550,8 +1550,6 @@ fn start_pooled<'a>(
                 }
                 _ => None,
             };
-            #[cfg(not(unix))]
-            let shared = None;
             let (peer, hello, bound) = loose::managed::WorkerLaunch {
                 runtime,
                 home,
@@ -1568,6 +1566,7 @@ fn start_pooled<'a>(
                 session: host.session.clone(),
                 namespace: prepared.namespace.clone(),
                 services: prepared.services.clone(),
+                #[cfg(unix)]
                 shared,
             }
             .start()

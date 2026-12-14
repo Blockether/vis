@@ -191,7 +191,7 @@ impl Stage {
             .fill(&mut id)
             .map_err(|_| invalid("Cannot make a package staging name."))?;
         let path = home.join(format!(".package-install-{}", hex(&id)));
-        let mut builder = fs::DirBuilder::new();
+        let builder = &mut fs::DirBuilder::new();
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
