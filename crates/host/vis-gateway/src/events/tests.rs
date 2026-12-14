@@ -747,6 +747,30 @@ async fn inline_view_events_replay_but_app_events_do_not_enter_the_journal() {
 }
 
 #[tokio::test]
+async fn live_council_start_carries_the_sending_session_title() {
+    let (native, facts, _home) = setup().await;
+    let sid = &facts.session.id;
+    let council = json!({"author_session_id":"parent", "author_title":"Parser work"});
+    native.set_running_turn(sid, json!({"turn_id":"task", "council":council}));
+    native
+        .publish(
+            sid,
+            Kind::TurnStarted,
+            fields(json!({"turn_id":"task", "request_kind":"council", "council":null})),
+            true,
+            false,
+        )
+        .await
+        .unwrap();
+    let cursor = native.hub.turn_start_seq(sid, "task").unwrap() - 1;
+    let mut stream = native
+        .hub
+        .subscribe_raw((sid.clone(), cursor as i64), 900, None);
+    assert_eq!(next(&mut stream)["type"], "subscription.ready");
+    assert_eq!(next(&mut stream)["council"], council);
+}
+
+#[tokio::test]
 async fn a_terminal_event_takes_precedence_over_a_stale_fleet_turn() {
     let (native, facts, _home) = setup().await;
     let sid = &facts.session.id;

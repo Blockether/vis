@@ -312,10 +312,18 @@ impl NativeEvents {
         &self,
         sid: &str,
         kind: Kind,
-        fields: Fields,
+        mut fields: Fields,
         stored: bool,
         mirror: bool,
     ) -> Result<bool, JournalError> {
+        if kind == Kind::TurnStarted
+            && fields.get("request_kind").and_then(Value::as_str) == Some("council")
+            && let Some(id) = fields.get("turn_id").and_then(Value::as_str)
+            && let Some(mut turn) = self.running_turn(sid, id)
+            && let Some(council) = turn.get_mut("council").filter(|value| value.is_object())
+        {
+            fields.insert("council".into(), council.take());
+        }
         let gateway = self.push.borrow().upgrade();
         let progress = gateway
             .as_ref()
