@@ -274,7 +274,7 @@ fn inspection_and_send_share_order_parts_and_audience() {
     assert!(
         interactive[0]
             .content
-            .contains("before the first tool call")
+            .contains("before the first tool call, even a read or search")
     );
     for hint in ["`mermaid`", "`attach`"] {
         assert!(interactive[0].parts[1].content.contains(hint));
