@@ -4780,6 +4780,7 @@ export function SessionScreen({
     // A locally or remotely observed running bubble means submit should enqueue without
     // replacing the answer currently streaming.
     if (running || runningTurn || queued.length) {
+      pinBeforeComposerGrowth();
       setAttachments([], pendingAttachments);
       setPrompt('');
       setPastes(new Map());
@@ -5073,9 +5074,9 @@ export function SessionScreen({
     settle(2);
   }
 
-  // Opening the keyboard re-pins only a reader who was measured at the end before the
-  // shell shrank. A reader in history keeps their position.
-  function handleComposerFocus() {
+  // Measure before the keyboard or queue takes space from the transcript.
+  // A reader in history keeps their position.
+  function pinBeforeComposerGrowth() {
     const viewport = scrollRef.current;
     if (!viewport) return;
     if (!followingRef.current && !isAtBottom(viewport)) return;
@@ -7064,7 +7065,7 @@ export function SessionScreen({
                     className="block max-h-20 min-h-8 w-full cursor-text overflow-y-auto whitespace-pre-wrap break-words border-0 bg-transparent px-1 py-2 text-ui leading-4 text-dialog-foreground outline-none empty:before:pointer-events-none empty:before:relative empty:before:-top-px mouse:empty:before:-top-[0.5px] empty:before:whitespace-nowrap empty:before:text-dialog-hint empty:before:content-[attr(data-placeholder)] aria-disabled:text-cancelled-foreground mouse:min-h-7 mouse:py-1.5 mouse:text-title"
                     onPaste={handlePaste}
                     onCopy={handleComposerCopy}
-                    onFocus={handleComposerFocus}
+                    onFocus={pinBeforeComposerGrowth}
                     onCaret={(editor) => {
                       const position = editor.selectionStart;
                       startTransition(() => setCaret(position));

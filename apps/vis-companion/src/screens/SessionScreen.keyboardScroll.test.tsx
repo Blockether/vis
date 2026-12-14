@@ -212,6 +212,46 @@ describe("the keyboard against the reader's place", () => {
 
     expect(moves).toEqual([]);
   });
+
+  it.each([32, 500])('keeps the live gap or the reading position when queuing %i px from the end', async (distance) => {
+    const paint = installFrames();
+    const box = { height: SHELL };
+    shellIs(SHELL);
+    const resize = installObserver();
+    renderSessionScreen({
+      session: sessionFixture({ status: 'running', live: true, current_turn_id: 'live' }),
+      client: {
+        transcript: async () => transcript(),
+        cachedRunningTurn: () => ({
+          seq: 1,
+          turn: { id: 'live', request: 'first', answer: '', iterations: [], startedAt: Date.now(), status: 'running' },
+        }),
+        submitTurn: async () => ({ turn_id: 'next', status: 'queued' }),
+      },
+    });
+    await act(async () => {});
+    const viewport = screen.getByRole('region', { name: 'Transcript' });
+    measure(viewport, box, []);
+    await paint();
+    act(() => resize(viewport));
+    const composer = screen.getByLabelText('Message Vis');
+    act(() => composer.focus());
+    fireEvent.input(composer, { target: { value: 'next' } });
+    viewport.scrollTop = TRANSCRIPT - SHELL;
+    fireEvent.scroll(viewport);
+    await paint();
+    viewport.scrollTop -= distance;
+    fireEvent.scroll(viewport);
+    await paint();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Queue message' }));
+    expect(screen.getByRole('region', { name: 'Queued messages' })).toBeInTheDocument();
+    box.height -= 65;
+    act(() => resize(viewport));
+    await paint();
+    expect(viewport.scrollTop).toBe(distance === 32 ? TRANSCRIPT - box.height : TRANSCRIPT - SHELL - distance);
+  });
+
   // Regression, user report ("I tap the input on iOS and the Latest pill appears —
   // I am writing a new message, that makes no sense"): nothing scrolled. The
   // keyboard took 274 px off the scroller's bottom, the newest turn stayed exactly
