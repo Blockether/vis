@@ -25,7 +25,7 @@ export function transcriptColumnClass({ outline, empty }: { outline: boolean; em
   }`;
 }
 
-/** The transcript shows its outline rail, and keeps the rail's gutter, from two turns. */
+/** The transcript shows its outline rail from two turns. */
 export const OUTLINE_MIN_TURNS = 2;
 
 /**

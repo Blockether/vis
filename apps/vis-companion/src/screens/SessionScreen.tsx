@@ -6411,10 +6411,8 @@ export function SessionScreen({
     runningStatus,
   ]);
   const outlineTotal = earlierRemaining + outlineEntries.length;
-  // The gutter beside the text comes from the turns that the veil already holds, so the
-  // reveal keeps the width of every line. Only the rail waits for the veil to drop.
-  const outlineGutter = outlineTotal >= OUTLINE_MIN_TURNS;
-  const showsOutline = !loading && outlineGutter;
+  // Reserve the gutter from the start so the second turn never rewraps the first.
+  const showsOutline = !loading && outlineTotal >= OUTLINE_MIN_TURNS;
   const readOutline = (signal: AbortSignal) =>
     client
       .forkPoints(sid, signal)
@@ -6788,7 +6786,7 @@ export function SessionScreen({
                 aria-label="Session turns"
                 aria-busy={loading || loadingEarlier || jumpTarget !== null || revealTarget !== null}
                 onKeyDown={handleFeedKey}
-                className={transcriptColumnClass({ outline: outlineGutter, empty: !turns.length && !runningTurn })}
+                className={transcriptColumnClass({ outline: true, empty: !turns.length && !runningTurn })}
               >
                 {error && <Alert variant="destructive">{error}</Alert>}
 
