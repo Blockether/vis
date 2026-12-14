@@ -667,6 +667,7 @@ async fn callback_loop(
     redirect: &'static str,
     listener: TcpListener,
 ) {
+    use crate::native::oauth_loopback::Outcome;
     crate::native::oauth_loopback::listen(listener, redirect, Duration::from_secs(900), &|input| {
         let routes = routes.clone();
         let id = id.clone();
@@ -677,9 +678,9 @@ async fn callback_loop(
                 .await
                 .is_ok()
             {
-                Some(true)
+                Some(Outcome::Complete)
             } else {
-                routes.flow(&id).ok().map(|_| false)
+                routes.flow(&id).ok().map(|_| Outcome::Retry)
             }
         })
     })

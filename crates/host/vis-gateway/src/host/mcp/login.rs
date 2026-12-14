@@ -927,17 +927,15 @@ impl Login {
                 return Err(oauth::not_found());
             }
             let result = match token {
-                Ok(row) => self.save(&owner, &server, row).await,
+                Ok(row) => self.save(&owner, &server, row).await.map_err(|e| (Box::new(e), "Vis could not save your credentials. Check file permissions and try again.")),
                 Err(e) => Err(e),
             };
             drop(locked);
             let mut flows = self.flows.borrow_mut();
-            let flow = flows.get_mut(id).ok_or_else(oauth::not_found)?;
-            flow.row["status"] = json!(if result.is_ok() { "ok" } else { "error" });
-            if result.is_err() {
-                flow.row["error"] = "MCP sign-in did not complete.".into();
-            }
-            result.map(|_| flow.row.clone())
+            flows
+                .get_mut(id)
+                .ok_or_else(oauth::not_found)?
+                .finish(result)
         })
     }
 
@@ -947,19 +945,49 @@ impl Login {
         extra: &[(&str, &str)],
         secret: Option<&str>,
         key: Option<&dpop::Key>,
-    ) -> Result<Value, ApiError> {
-        let client = text(previous, "client_id").ok_or_else(|| refuse("missing client id"))?;
-        let endpoint =
-            text(previous, "token_endpoint").ok_or_else(|| refuse("missing token endpoint"))?;
+    ) -> Result<Value, (Box<ApiError>, &'static str)> {
+        let config = |e| (Box::new(e), "Check the MCP client settings in Vis.");
+        let client = text(previous, "client_id")
+            .ok_or_else(|| refuse("missing client id"))
+            .map_err(config)?;
+        let endpoint = text(previous, "token_endpoint")
+            .ok_or_else(|| refuse("missing token endpoint"))
+            .map_err(config)?;
         let mut fields = extra.to_vec();
         if let Some(resource) = text(previous, "resource") {
             fields.push(("resource", resource));
         }
         let mut headers = Headers::new();
         let method = text(previous, "token_auth_method").unwrap_or("none");
-        client_auth(method, client, secret, &mut fields, &mut headers)?;
-        let reply = self.token_request(endpoint, &headers, &fields, key).await?;
-        token_row(previous, reply, key)
+        client_auth(method, client, secret, &mut fields, &mut headers).map_err(config)?;
+        let reply = self
+            .token_request(endpoint, &headers, &fields, key)
+            .await
+            .map_err(|e| {
+                (
+                    Box::new(e),
+                    "Vis could not reach the token endpoint. Check your connection and try again.",
+                )
+            })?;
+        // Never show provider-supplied text in the browser or poll result.
+        let hint = match reply.body.as_ref().and_then(|b| text(b, "error")) {
+            Some("invalid_grant") => {
+                "The authorization code was rejected. Start sign-in again in Vis."
+            }
+            Some("invalid_client") => {
+                "The server rejected the client. Check the MCP client settings in Vis."
+            }
+            Some("invalid_scope") => {
+                "The server rejected the requested permissions. Check the MCP scopes in Vis."
+            }
+            _ if reply.status >= 400 => {
+                "The server refused the token request. Start sign-in again in Vis."
+            }
+            _ => {
+                "The server did not return a usable access token. Check the MCP server settings in Vis."
+            }
+        };
+        token_row(previous, reply, key).map_err(|e| (Box::new(e), hint))
     }
 
     #[inline(never)]
@@ -1234,10 +1262,22 @@ fn bearer(value: &str) -> bool {
         && value.len() <= 8192
         && value
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-._~+/=".contains(&b))
+            .all(|b| b.is_ascii_alphanumeric() || b"-._~+/=:".contains(&b))
 }
 
 impl Flow {
+    fn finish(
+        &mut self,
+        result: Result<(), (Box<ApiError>, &'static str)>,
+    ) -> Result<Value, ApiError> {
+        self.row["status"] = json!(if result.is_ok() { "ok" } else { "error" });
+        if let Err((error, hint)) = result {
+            self.row["error"] = hint.into();
+            return Err(*error);
+        }
+        Ok(self.row.clone())
+    }
+
     fn callback(
         &self,
         input: &str,
@@ -1288,6 +1328,7 @@ impl Flow {
 }
 
 async fn callback(login: Weak<Login>, id: String, redirect: String, listener: TcpListener) {
+    use vis_model::native::oauth_loopback::Outcome;
     vis_model::native::oauth_loopback::listen(
         listener,
         &redirect,
@@ -1298,15 +1339,14 @@ async fn callback(login: Weak<Login>, id: String, redirect: String, listener: Tc
             Box::pin(async move {
                 let login = login.upgrade()?;
                 if login.complete(&id, &input).await.is_ok() {
-                    Some(true)
-                } else {
-                    login
-                        .flows
-                        .borrow()
-                        .get(&id)
-                        .filter(|f| f.proof.is_some())
-                        .map(|_| false)
+                    return Some(Outcome::Complete);
                 }
+                let flows = login.flows.borrow();
+                let flow = flows.get(&id)?;
+                if flow.proof.is_some() {
+                    return Some(Outcome::Retry);
+                }
+                text(&flow.row, "error").map(|s| Outcome::Failed(s.into()))
             })
         },
     )

@@ -211,6 +211,62 @@ fn proof_claims(proof: &str, jwk: &Value) -> Value {
 }
 
 #[tokio::test]
+async fn encoded_callback_reports_token_rejection() {
+    let fake = Fake::new(json!({}), json!({}));
+    let (_home, login, transport) = setup(&fake);
+    fake.token(
+        400,
+        vec![],
+        json!({"error":"invalid_grant","error_description":"private"}),
+    );
+    let row = login
+        .start(
+            SettingOwner::Global,
+            def(json!({"client_id":"fixed"})),
+            CallbackMode::App,
+            &transport,
+        )
+        .await
+        .unwrap();
+    let params = query(row["url"].as_str().unwrap());
+    let id = row["flow_id"].as_str().unwrap();
+    let input = format!(
+        "{APP}?code=a%3Ab%3Ac&state={}&iss=https%3A%2F%2Fauth.example.test",
+        params["state"]
+    );
+    assert!(login.action(id, Action::Complete(input)).await.is_err());
+    assert_eq!(fake.at(TOKEN)[0].fields()["code"], "a:b:c");
+    assert_eq!(
+        login.flows.borrow()[id].row["error"],
+        "The authorization code was rejected. Start sign-in again in Vis."
+    );
+}
+
+#[tokio::test]
+async fn opaque_colon_delimited_tokens_survive_sign_in() {
+    let fake = Fake::new(json!({}), json!({}));
+    let (_home, login, transport) = setup(&fake);
+    fake.token(
+        200,
+        vec![],
+        json!({"access_token":"id:part:signature","token_type":"Bearer"}),
+    );
+    let server = def(json!({"client_id":"fixed"}));
+    let (_, done) = sign_in(&login, &transport, server.clone()).await;
+    assert_eq!(done.unwrap()["status"], "ok");
+    assert_eq!(
+        login
+            .bearer(&SettingOwner::Global, &server, None)
+            .await
+            .as_deref(),
+        Some("id:part:signature")
+    );
+    for invalid in ["", "a b", "a:b\r\nInjected:bad", "a:b\0"] {
+        assert!(!bearer(invalid));
+    }
+}
+
+#[tokio::test]
 async fn a_dpop_sign_in_binds_its_token_and_refreshes_with_a_proof() {
     let fake = Fake::new(
         json!({"dpop_bound_access_tokens_required":true}),

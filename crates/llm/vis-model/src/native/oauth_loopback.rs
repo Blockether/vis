@@ -7,13 +7,53 @@ use tokio::{
 };
 use vis_providers::ports::LocalFuture;
 
-/// Listen for a matching callback path. The caller validates the proof and returns
-/// `Some(true)` on success, `Some(false)` to retry, or `None` when the flow is gone.
+#[derive(Debug)]
+pub enum Outcome {
+    Complete,
+    Retry,
+    Failed(String),
+}
+
+fn response(outcome: &Outcome) -> String {
+    let (status, state, title, icon) = match outcome {
+        Outcome::Complete => ("200 OK", "success", "You’re signed in", "M5 12l5 5L19 7"),
+        Outcome::Failed(_) | Outcome::Retry => (
+            "400 Bad Request",
+            "error",
+            "Sign-in failed",
+            "M12 6v8m0 4h.01",
+        ),
+    };
+    let message = match outcome {
+        Outcome::Complete => "Close this tab and return to Vis.",
+        Outcome::Retry => {
+            "This link doesn’t match the pending request. Start sign-in again in Vis."
+        }
+        Outcome::Failed(reason) => reason.as_str(),
+    };
+    let body = include_str!("oauth_loopback.html")
+        .replace("{{title}}", title)
+        .replace("{{state}}", state)
+        .replace("{{icon}}", icon)
+        .replace(
+            "{{message}}",
+            &message
+                .replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;"),
+        );
+    format!(
+        "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'\r\nX-Content-Type-Options: nosniff\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+/// The caller checks the proof. Only a retry keeps the listener open.
 pub async fn listen(
     listener: TcpListener,
     redirect: &str,
     lifetime: Duration,
-    complete: &dyn Fn(String) -> LocalFuture<'static, Option<bool>>,
+    complete: &dyn Fn(String) -> LocalFuture<'static, Option<Outcome>>,
 ) {
     let Some(path) = redirect.splitn(4, '/').nth(3) else {
         return;
@@ -24,17 +64,39 @@ pub async fn listen(
             let outcome = if let Ok(Some(query)) = query {
                 complete(format!("{redirect}?{query}")).await
             } else {
-                Some(false)
+                Some(Outcome::Retry)
             };
-            let response = if outcome == Some(true) {
-                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/plain\r\nReferrer-Policy: no-referrer\r\n\r\nSign-in complete. Return to Vis."
-            } else {
-                "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Type: text/plain\r\nReferrer-Policy: no-referrer\r\n\r\nSign-in did not complete. Return to Vis."
-            };
-            let _ = timeout(Duration::from_secs(2), socket.write_all(response.as_bytes())).await;
-            if outcome != Some(false) { break }
+            let outcome = outcome.unwrap_or_else(|| {
+                Outcome::Failed(
+                    "This request is no longer active. Start sign-in again in Vis.".into(),
+                )
+            });
+            let response = response(&outcome);
+            let _ = timeout(
+                Duration::from_secs(2),
+                socket.write_all(response.as_bytes()),
+            )
+            .await;
+            if !matches!(outcome, Outcome::Retry) {
+                break;
+            }
         }
-    }).await;
+    })
+    .await;
+}
+
+#[test]
+fn result_page_is_private_and_escapes_text() {
+    let success = response(&Outcome::Complete);
+    assert!(success.starts_with("HTTP/1.1 200 OK"));
+    assert!(success.contains("Content-Type: text/html"));
+    assert!(success.contains("Cache-Control: no-store"));
+    assert!(success.contains("Referrer-Policy: no-referrer"));
+    assert!(success.contains("You’re signed in"));
+    let failure = response(&Outcome::Failed("<test>".into()));
+    assert!(failure.starts_with("HTTP/1.1 400 Bad Request"));
+    assert!(failure.contains("&lt;test&gt;"));
+    assert!(!failure.contains("<test>"));
 }
 
 async fn read_callback(socket: &mut TcpStream, path: &str) -> Option<String> {
