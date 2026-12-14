@@ -183,11 +183,18 @@ pub(crate) fn edit(
         single = vec![json!([old, new])];
         &single
     };
+    let verbose = match args.options.get("verbose").unwrap_or_else(|| args.arg(3)) {
+        Value::Null => false,
+        Value::Bool(v) => *v,
+        Value::String(_) | Value::Array(_) | Value::Object(_) | Value::Number(_) => {
+            return Err(Error::file("TypeError", "edit: verbose must be boolean"));
+        }
+    };
     let path = spelling(path_arg(args.arg(0))?);
     let permit = policy.path(caller, Access::Write, &path)?;
     let file = files.open_edit(caller, &permit, MAX_TEXT_BYTES)?;
     let before = decode(&permit.display, file.bytes())?;
-    let (after, preview) = vis_guest::runtime::file_text::edit_text(before, changes)
+    let (after, preview) = vis_guest::runtime::file_text::edit_text(before, changes, verbose)
         .map_err(|error| Error::file(error.kind, error.message))?;
     if after != before {
         let current = policy.path(caller, Access::Write, &path)?;

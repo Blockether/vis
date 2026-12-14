@@ -1,0 +1,49 @@
+[
+  {
+    "tool": "apropos",
+    "value": [
+      {
+        "name": "go.run_tests",
+        "kind": "tool",
+        "body": "Run tests"
+      }
+    ],
+    "text": "go.run_tests · Run tests"
+  },
+  {
+    "tool": "council.members",
+    "value": [
+      {
+        "session_id": "abc",
+        "title": "Build",
+        "state": "running"
+      }
+    ],
+    "text": "abc · running · Build"
+  },
+  {
+    "tool": "go.repl_eval",
+    "value": {
+      "value": "4950",
+      "output": "",
+      "error": "",
+      "duration_ms": 3,
+      "is_running": true,
+      "language": "go",
+      "id": "demo"
+    },
+    "text": "4950"
+  },
+  {
+    "tool": "list_attachments",
+    "value": [
+      {
+        "id": "a1",
+        "filename": "demo.txt",
+        "size": 12,
+        "media_type": "text/plain"
+      }
+    ],
+    "text": "a1 · demo.txt · 12 B"
+  }
+]

@@ -55,7 +55,11 @@ struct Span<'a> {
     index: usize,
 }
 
-pub fn edit_text(before: &str, changes: &[Value]) -> Result<(String, String), FileFault> {
+pub fn edit_text(
+    before: &str,
+    changes: &[Value],
+    verbose: bool,
+) -> Result<(String, String), FileFault> {
     let mut spans = Vec::new();
     for (i, change) in changes.iter().enumerate() {
         let index = i.saturating_add(1);
@@ -138,6 +142,10 @@ pub fn edit_text(before: &str, changes: &[Value]) -> Result<(String, String), Fi
             rows.partition_point(|(start, _)| *start <= at)
         }
     };
+    if !verbose {
+        let summary = changed_lines(ranges, line_at);
+        return Ok((after, summary));
+    }
     let mut preview = String::new();
     let mut last = 0_usize;
     let mut shown = 0_usize;
@@ -172,6 +180,36 @@ pub fn edit_text(before: &str, changes: &[Value]) -> Result<(String, String), Fi
     Ok((after, preview))
 }
 
+fn changed_lines(ranges: Vec<(usize, usize)>, line_at: impl Fn(usize) -> usize) -> String {
+    let mut preview = String::new();
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    for (start, end) in ranges {
+        let first = line_at(start).max(1);
+        let finish = line_at(start.max(end.saturating_sub(1))).max(first);
+        if let Some((_, last)) = spans.last_mut()
+            && first <= last.saturating_add(1)
+        {
+            *last = finish.max(*last);
+        } else {
+            spans.push((first, finish));
+        }
+    }
+    for (first, last) in spans {
+        if !preview.is_empty() {
+            preview.push_str(", ");
+        }
+        preview.push_str(&first.to_string());
+        if last > first {
+            preview.push('-');
+            preview.push_str(&last.to_string());
+        }
+    }
+    if preview.is_empty() {
+        "No changes.".into()
+    } else {
+        format!("Lines {preview}")
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,10 +225,10 @@ mod tests {
 
     #[test]
     fn edit_counts_overlaps_and_clips_at_a_character_boundary() {
-        let error = edit_text("ééé", &[json!(["éé", "x"])]).unwrap_err();
+        let error = edit_text("ééé", &[json!(["éé", "x"])], false).unwrap_err();
         assert!(error.message.ends_with("expected one match, found 2"));
         let wide = "é".repeat(401);
-        let (after, preview) = edit_text("lead\r\nx\n", &[json!(["x", wide])]).unwrap();
+        let (after, preview) = edit_text("lead\r\nx\n", &[json!(["x", wide])], true).unwrap();
         assert_eq!(after, format!("lead\r\n{wide}\n"));
         assert_eq!(preview, format!("2│ {}…", "é".repeat(400)));
     }

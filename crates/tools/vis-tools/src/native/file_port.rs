@@ -400,14 +400,10 @@ impl EditFile for Edit<'_> {
                 .is_ok_and(|permit| permit.path == path)
         };
         if !allowed(parent_name) || !allowed(temp_name) {
-            // File-only grants permit this descriptor, not changes to names.
-            rewind(&mut self.opened.file, &grant.display)?;
-            self.opened
-                .file
-                .write_all(replacement)
-                .and_then(|_| self.opened.file.set_len(replacement.len() as u64))
-                .map_err(|e| io_error(e, &grant.display))?;
-            return Ok(());
+            return Err(Error::file(
+                "PermissionError",
+                "edit: atomic replacement requires directory write access",
+            ));
         }
         #[cfg(windows)]
         {

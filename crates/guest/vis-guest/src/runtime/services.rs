@@ -19,7 +19,12 @@ pub const FILES: &[FileService] = &[
         &["path"],
         &["start", "end", "limit"],
     ),
-    ("session.edit", "edit", &["path", "old"], &["new"]),
+    (
+        "session.edit",
+        "edit",
+        &["path", "old"],
+        &["new", "verbose"],
+    ),
     ("session.doc", "doc", &["facts", "target"], &["live"]),
     ("session.apropos", "apropos", &["facts", "pattern"], &[]),
     ("session.page", "__vis_page_call__", &["request"], &[]),
@@ -119,7 +124,7 @@ fn file_summary(service: &str) -> &'static str {
             "Read numbered lines from path. Optional start and end are 1-based and inclusive; limit defaults to 250."
         }
         "session.edit" => {
-            "Edit an existing file. Pass path, old, new or path and a list of (old, new) pairs. Each old text must be nonempty and match exactly once."
+            "Edit an existing file. Pass path, old, new or path and a list of (old, new) pairs. Default: changed line numbers only. Set verbose to true for numbered text. Each old text must be nonempty and match exactly once."
         }
         "session.doc" => "Read a tool, guide or skill by name.",
         "session.apropos" => "Search tools, guides and skills by regex.",
