@@ -155,7 +155,13 @@ impl App {
             .filter(|span| draft.text.get(span.body..span.end) == Some(span.text.as_str()));
         self.dictation = match owned {
             Some(span) if text.is_empty() => {
-                draft.text.replace_range(span.start..span.end, "");
+                // The user may have replaced the separator without moving the body.
+                let start = if draft.text.get(span.start..span.body) == Some("\n") {
+                    span.start
+                } else {
+                    span.body
+                };
+                draft.text.replace_range(start..span.end, "");
                 None
             }
             Some(span) => {

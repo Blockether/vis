@@ -2080,6 +2080,30 @@ fn dictated_chunks_replace_their_own_span_in_the_composer() {
 }
 
 #[test]
+fn dictation_boundary_keeps_a_polish_letter_typed_over_the_separator() {
+    use crate::voice::{VoiceEffect, VoiceMsg};
+    let mut app = open();
+    draft(&mut app, "a");
+    let started = voice_message(&mut app, "toggle-voice-recording");
+    let [VoiceEffect::StartCapture { id, .. }] = started.voice.as_slice() else {
+        panic!("{:?}", started.voice);
+    };
+    let id = *id;
+    app.reduce(Message::Voice(VoiceMsg::CaptureStarted {
+        id,
+        result: Ok(()),
+    }));
+    app.reduce(Message::Voice(VoiceMsg::Partial {
+        id,
+        text: "hello".into(),
+    }));
+    assert_eq!(session(&app).draft.text, "a\nhello");
+    draft(&mut app, "ąhello");
+    app.reduce(Message::Voice(VoiceMsg::CancelCapture));
+    assert_eq!(session(&app).draft.text, "ą");
+}
+
+#[test]
 fn a_typed_edit_during_dictation_is_not_overwritten() {
     use crate::voice::{VoiceEffect, VoiceMsg};
     let mut app = open();

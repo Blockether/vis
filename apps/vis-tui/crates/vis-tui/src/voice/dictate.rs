@@ -69,12 +69,12 @@ impl Chunker {
             } else {
                 self.quiet = 0;
             }
-            if self.pcm.len() >= MAX_CHUNK {
-                return Some(self.take(MAX_CHUNK, false));
+            if self.scanned >= MAX_CHUNK {
+                return Some(self.take(MAX_CHUNK));
             }
-            if self.pcm.len() >= MIN_CHUNK && self.quiet >= QUIET_CUT {
-                // Cut at the end of speech and keep the pause as the next chunk's lead-in.
-                return Some(self.take(self.pcm.len() - self.quiet, true));
+            if self.scanned >= MIN_CHUNK && self.quiet >= QUIET_CUT && self.scanned > self.quiet {
+                // A read may already include speech beyond the pause.
+                return Some(self.take(self.scanned - self.quiet));
             }
         }
         None
@@ -82,7 +82,7 @@ impl Chunker {
 
     /// Return the remaining speech, padded up to the recognizer minimum.
     pub(super) fn flush(&mut self) -> Option<Vec<i16>> {
-        let mut pcm = self.take(self.pcm.len(), false);
+        let mut pcm = self.take(self.pcm.len());
         while pcm.len() > WINDOW && rms(&pcm[pcm.len() - WINDOW..]) < QUIET_RMS {
             pcm.truncate(pcm.len() - WINDOW);
         }
@@ -93,17 +93,11 @@ impl Chunker {
         Some(pcm)
     }
 
-    fn take(&mut self, at: usize, quiet: bool) -> Vec<i16> {
+    fn take(&mut self, at: usize) -> Vec<i16> {
         let rest = self.pcm.split_off(at);
-        let chunk = std::mem::replace(&mut self.pcm, rest);
-        if quiet {
-            self.scanned = self.pcm.len();
-            self.quiet = self.pcm.len();
-        } else {
-            self.scanned = 0;
-            self.quiet = 0;
-        }
-        chunk
+        self.scanned = 0;
+        self.quiet = 0;
+        std::mem::replace(&mut self.pcm, rest)
     }
 }
 
@@ -413,6 +407,19 @@ mod tests {
         assert_eq!(chunk.len(), MIN_CHUNK);
         // The pause becomes the lead-in of the next chunk instead of its own chunk.
         assert!(chunker.flush().is_none());
+    }
+
+    #[test]
+    fn dictation_boundary_keeps_speech_after_a_pause_in_the_same_read() {
+        let mut chunker = Chunker::new();
+        let first = speech(MIN_CHUNK);
+        let next = speech(WINDOW * 4);
+        let packet = [first.clone(), silence(QUIET_CUT), next.clone()].concat();
+        let cut = chunker.push(&packet).unwrap();
+        assert_eq!(cut.len(), first.len());
+        assert_eq!(cut, first);
+        let tail = chunker.flush().unwrap();
+        assert_eq!(&tail[QUIET_CUT..QUIET_CUT + next.len()], &next);
     }
 
     #[test]
