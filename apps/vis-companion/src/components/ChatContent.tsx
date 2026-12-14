@@ -5461,7 +5461,7 @@ export const AssistantMessage = memo(function AssistantMessage({
             <>
               {' '}
               <span className="font-normal text-you-role">in reply to</span>{' '}
-              <CouncilChip council={turn.council} />
+              <CouncilChip turn={turn} />
             </>
           )}
         </span>
@@ -5886,7 +5886,9 @@ function CouncilRequestBody({ children }: { children: string }) {
 }
 
 /** The sender of a Council message as a chip; it opens the message like a paste chip opens a paste. */
-function CouncilChip({ council }: { council?: CouncilRequest }) {
+function CouncilChip({ turn }: { turn: TranscriptTurn }) {
+  const { council } = turn;
+  const content = councilRequestContent(council) || turn.display_request || turn.request;
   const openSession = useOpenSession();
   // A message without a known sender still opens from the chip.
   const sender = councilSender(council) ?? { short: 'Council', full: 'Council' };
@@ -5897,7 +5899,7 @@ function CouncilChip({ council }: { council?: CouncilRequest }) {
         data-council-body
         className={`min-h-0 flex-1 overflow-auto overscroll-contain px-3 py-2 font-normal text-ui [&>:first-child]:pr-7 mouse:text-title text-you-message-foreground ${PROSE}`}
       >
-        <UserCouncilMessageBody council={council} content={councilRequestContent(council) ?? ''} />
+        <UserCouncilMessageBody council={council} content={content || 'Council message unavailable.'} />
       </div>
       {openSession && authorSid && (
         <div className="shrink-0 px-3 pb-3 pt-1">

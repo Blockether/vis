@@ -38,10 +38,13 @@ describe('Council reply', () => {
   });
 
   // User request 2026-12-12: a hover on any chip shows its panel; a press pins it.
-  it('peeks on hover and leaves the page usable', () => {
+  it.each([
+    { label: 'Anti injection', council: turn.council },
+    { label: 'Council', council: undefined },
+  ])('peeks on hover over $label and leaves the page usable', ({ label, council }) => {
     vi.useFakeTimers();
-    render(<AssistantMessage turn={turn} />);
-    const chip = screen.getByRole('button', { name: /Anti injection/ });
+    render(<AssistantMessage turn={{ ...turn, council }} />);
+    const chip = screen.getByRole('button', { name: label });
     fireEvent.pointerEnter(chip, { pointerType: 'mouse' });
     act(() => void vi.advanceTimersByTime(300));
     const panel = screen.getByRole('dialog');
