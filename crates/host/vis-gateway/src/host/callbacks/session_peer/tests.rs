@@ -181,7 +181,11 @@ impl HostCalls for Echo {
                 .map_err(|_| HostFailure)?;
         }
         Ok(HostResult::Value {
-            value: source.into(),
+            value: if source == "large.wav" {
+                "YWJj".repeat(566_092).into()
+            } else {
+                source.into()
+            },
         })
     }
 }
@@ -210,6 +214,56 @@ fn worker(gw: &Rc<Gateway>, native: Arc<dyn HostCalls>, active: Rc<Cell<bool>>) 
         current: Rc::new(move || active.get()),
     }));
     bridge
+}
+
+#[tokio::test]
+async fn attachment_chunks_fit_the_wire_and_read_the_file_once() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (gw, _, _) = gateway();
+            let (_, held) = std::sync::mpsc::channel();
+            let (started, mut running) = mpsc::unbounded_channel();
+            let bridge = worker(
+                &gw,
+                Arc::new(Echo {
+                    release: SyncMutex::new(held),
+                    started,
+                }),
+                Rc::new(Cell::new(true)),
+            );
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            let mut target = json!("large.wav");
+            let mut data = String::new();
+            for id in 1..10 {
+                send(
+                    &bridge,
+                    &tx,
+                    id,
+                    "session.read_attachment",
+                    json!({"target":target}),
+                );
+                let result = finish(&mut rx).await.1.unwrap();
+                assert!(result.to_string().len() <= 1 << 20);
+                if let Some(last) = result.as_str() {
+                    data.push_str(last);
+                    break;
+                }
+                data.push_str(result["data"].as_str().unwrap());
+                target = json!({"__vis_attachment_next__":result["__vis_attachment_next__"]});
+            }
+            assert_eq!(data, "YWJj".repeat(566_092));
+            assert_eq!(running.try_recv().unwrap(), "large.wav");
+            assert!(running.try_recv().is_err());
+            send(
+                &bridge,
+                &tx,
+                10,
+                "session.read_attachment",
+                json!({"target":target}),
+            );
+            assert!(finish(&mut rx).await.1.is_err());
+        })
+        .await;
 }
 
 #[tokio::test]

@@ -88,6 +88,7 @@ impl Services {
             "session.app_open" | "session.app_operation" => {
                 return self.app(request, tool, args).await;
             }
+            "session.read_attachment" => return self.read_attachment(&request, args).await,
             "session.view_media" => return self.view_media(&request, &Value::Object(args)).await,
             "session.shell_wait" => return self.shell_wait(&request, args).await,
             _ => {}
@@ -115,6 +116,47 @@ impl Services {
             return self.gateway_call(&request, tool, args).await;
         }
         self.native_call(&request, tool, args).await
+    }
+
+    async fn read_attachment(&self, request: &Request<'_>, args: Object) -> Answer {
+        // Base64 is ASCII. Leave room for the envelope under the 1 MiB result
+        // limit and keep each cursor single-use and local to this eval.
+        const CHUNK: usize = 768 * 1024;
+        const CACHE_BYTES: usize = 64 * 1024 * 1024;
+        let reads = &self.scope.attachments;
+        let (data, offset) = if let Some(cursor) = args
+            .get("target")
+            .and_then(|v| v.get("__vis_attachment_next__"))
+        {
+            let id = cursor.as_u64().ok_or_else(invalid)?;
+            reads.borrow_mut().remove(&id).ok_or_else(invalid)?
+        } else {
+            let result = self
+                .native_call(request, "session.read_attachment", args)
+                .await?;
+            let Value::String(data) = result else {
+                return Ok(result);
+            };
+            if data.len() <= CHUNK {
+                return Ok(Value::String(data));
+            }
+            self.scope.get(request.scope.ticket)?;
+            let used: usize = reads.borrow().values().map(|(s, _)| s.len()).sum();
+            if data.len().saturating_add(used) > CACHE_BYTES {
+                return Err(overloaded());
+            }
+            (data, 0)
+        };
+        let end = offset.saturating_add(CHUNK);
+        if end >= data.len() {
+            return Ok(Value::String(
+                data.get(offset..).ok_or_else(failed)?.to_owned(),
+            ));
+        }
+        let part = data.get(offset..end).ok_or_else(failed)?;
+        let result = json!({"data":part,"__vis_attachment_next__":request.id});
+        reads.borrow_mut().insert(request.id, (data, end));
+        Ok(result)
     }
 
     async fn gateway_call(&self, request: &Request<'_>, tool: &str, args: Object) -> Answer {

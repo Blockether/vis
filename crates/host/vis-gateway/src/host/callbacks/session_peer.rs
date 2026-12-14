@@ -147,16 +147,22 @@ pub(in crate::host) struct EvalScope {
     pub current: Rc<dyn Fn() -> bool>,
 }
 
+type AttachmentReads = BTreeMap<u64, (String, usize)>;
+
 #[derive(Default, Clone)]
-pub(in crate::host) struct ScopeControl(Rc<RefCell<Option<Rc<EvalScope>>>>);
+pub(in crate::host) struct ScopeControl {
+    current: Rc<RefCell<Option<Rc<EvalScope>>>>,
+    attachments: Rc<RefCell<AttachmentReads>>,
+}
 
 impl ScopeControl {
     pub(in crate::host) fn set(&self, scope: Option<EvalScope>) {
-        self.0.replace(scope.map(Rc::new));
+        self.attachments.borrow_mut().clear();
+        self.current.replace(scope.map(Rc::new));
     }
 
     fn get(&self, ticket: Ticket) -> Result<Rc<EvalScope>, ApiError> {
-        let current = self.0.borrow().clone();
+        let current = self.current.borrow().clone();
         current
             .filter(|scope| scope.ticket == ticket && (scope.current)())
             .ok_or_else(stale)
