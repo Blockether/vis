@@ -642,6 +642,7 @@ function imageFence(body: string): { name: string; path: string; meta: string } 
 
 /** How a markdown text renders. All pieces of one text render with the same options. */
 type MarkdownOptions = {
+  streaming?: boolean;
   compact?: boolean;
   hardBreaks?: boolean;
   /** Compose authored reasoning lines separately while retaining their hard breaks. */
@@ -656,6 +657,7 @@ type MarkdownOptions = {
 /** One piece of a markdown text: whole top-level blocks, without the frame of the text. */
 const MarkdownPiece = memo(function MarkdownPiece({
   children,
+  streaming,
   compact = false,
   hardBreaks = false,
   justifyHardBreaks = false,
@@ -885,7 +887,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
         </JustifiedProse>
       );
     },
-    pre: ({ children: codeNode }) => {
+    pre: ({ children: codeNode, node }) => {
       const raw = extractText(codeNode).replace(/\n$/, '');
       const language = codeLanguage(codeNode);
       if (language === 'diff' || language === 'patch' || language === 'udiff') {
@@ -900,6 +902,17 @@ const MarkdownPiece = memo(function MarkdownPiece({
       // glyphs, this surface draws the same source as an SVG with Pele.
       // Anything Pele cannot draw falls back to the fence text.
       if (language === 'mermaid') {
+        // Markdown also emits a code node at EOF, before the closing fence arrives.
+        if (streaming && node?.position) {
+          const { start, end } = node.position;
+          const block = children.slice(start.offset, end.offset);
+          const marker = /^(`+|~+)/.exec(block)?.[0];
+          const lastLine = block.slice(block.lastIndexOf('\n') + 1);
+          const close = /^[> \t]*(`+|~+)[ \t]*$/.exec(lastLine)?.[1];
+          if (marker && !close?.startsWith(marker)) {
+            return <div className="text-meta text-dialog-hint">Waiting for diagram…</div>;
+          }
+        }
         return (
           <MermaidBlock
             source={stripMarks(raw)}
@@ -4211,10 +4224,12 @@ export function ErrorBlockCard({ block }: { block: ContentBlock }) {
 }
 export const ContentBlockView = memo(function ContentBlockView({
   block,
+  streaming,
   onOpenAttachment,
   searchText,
 }: {
   block: ContentBlock;
+  streaming?: boolean;
   onOpenAttachment?: OpenAttachment;
   /** Find in transcript searches this block: the answer, not a tool's output. */
   searchText?: boolean;
@@ -4224,7 +4239,7 @@ export const ContentBlockView = memo(function ContentBlockView({
     case 'prose':
     case 'visual':
       return block.markdown ? (
-        <Markdown searchPart={block.id} searchText={searchText && block.type === 'prose'} onOpenAttachment={onOpenAttachment}>{block.markdown}</Markdown>
+        <Markdown streaming={streaming} searchPart={block.id} searchText={searchText && block.type === 'prose'} onOpenAttachment={onOpenAttachment}>{block.markdown}</Markdown>
       ) : null;
     case 'conversation':
       return block.text ? <p data-search-parts={block.id} data-search-text={text} className="whitespace-pre-wrap break-words">{block.text}</p> : null;
@@ -5495,9 +5510,9 @@ export const AssistantMessage = memo(function AssistantMessage({
             data-transcript-part
           >
             {shownBlocks.map((block) => (
-              <ContentBlockView key={block.id} block={block} onOpenAttachment={onOpenAttachment} searchText />
+              <ContentBlockView key={block.id} block={block} streaming={inFlight} onOpenAttachment={onOpenAttachment} searchText />
             ))}
-            {fallback && <Markdown onOpenAttachment={onOpenAttachment}>{fallback}</Markdown>}
+            {fallback && <Markdown streaming={inFlight} onOpenAttachment={onOpenAttachment}>{fallback}</Markdown>}
             {emptyStatus && <span>{emptyStatus}</span>}
           </div>
         )}

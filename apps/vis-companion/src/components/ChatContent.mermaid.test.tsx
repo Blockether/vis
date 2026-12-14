@@ -10,6 +10,27 @@ import { Markdown } from './ChatContent';
 const FENCE = '```mermaid\nflowchart TD\n  A[Start] --> B[Stop]\n```';
 
 describe('a mermaid fence in a message', () => {
+  it('waits for the closing fence even when a partial diagram is valid', async () => {
+    const open = FENCE.slice(0, -3);
+    const { rerender } = render(<Markdown streaming>{open}</Markdown>);
+    const waiting = () => screen.queryByText('Waiting for diagram…');
+    expect(waiting()).toBeInTheDocument();
+    rerender(<Markdown streaming>{open + '``'}</Markdown>);
+    expect(waiting()).toBeInTheDocument();
+    expect(screen.queryByRole('img')).toBeNull();
+
+    rerender(<Markdown streaming>{FENCE}</Markdown>);
+    expect(await screen.findByRole('img', { name: 'Diagram' })).toBeInTheDocument();
+    expect(waiting()).not.toBeInTheDocument();
+  });
+
+  it('stops waiting when the stream ends without a closing fence', async () => {
+    const open = FENCE.slice(0, -3);
+    const { rerender } = render(<Markdown streaming>{open}</Markdown>);
+    rerender(<Markdown>{open}</Markdown>);
+    expect(await screen.findByRole('img', { name: 'Diagram' })).toBeInTheDocument();
+  });
+
   it('becomes a diagram instead of a code listing', async () => {
     render(<Markdown>{FENCE}</Markdown>);
 
