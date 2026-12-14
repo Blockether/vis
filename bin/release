@@ -518,12 +518,14 @@ DESKTOP_INSTALLERS = (
 
 def check_sums(folder, version):
     """Stop unless SHA256SUMS lists each other file of `folder` with its hash, and
-    the folder has the desktop installers of `version`. vis-agent finds the
+    the folder has the web app and desktop installers of `version`. vis-agent finds the
     desktop app only by its line in SHA256SUMS."""
     rows = {}
     for line in (folder / "SHA256SUMS").read_text().splitlines():
         digest, _, name = line.partition("  ")
         rows[name] = digest
+    if not (folder / "vis-web.tar.gz").is_file():
+        raise ValueError("The release has no web app vis-web.tar.gz.")
     for name in (f"vis-companion-{version}-{suffix}" for suffix in DESKTOP_INSTALLERS):
         if not (folder / name).is_file():
             raise ValueError(f"The release has no desktop installer {name}.")

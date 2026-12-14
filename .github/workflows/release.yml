@@ -112,13 +112,40 @@ jobs:
           path: target/release-artifacts/${{ matrix.target }}/
           if-no-files-found: error
 
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Build the web client served by the gateway
+        working-directory: apps/vis-companion
+        run: |
+          npm ci
+          npm run build:web
+          test -s dist-web/index.html
+          mkdir -p "$RUNNER_TEMP/web"
+          mv dist-web "$RUNNER_TEMP/web/vis-web"
+          cd "$RUNNER_TEMP/web"
+          tar -czf vis-web.tar.gz vis-web
+          sha256sum vis-web.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-web
+          path: |
+            ${{ runner.temp }}/web/vis-web.tar.gz
+            ${{ runner.temp }}/web/SHA256SUMS
+          if-no-files-found: error
+
   # Install the archives as a local release folder, as a user would: install.sh
   # or install.ps1, then an update, the terminal client and uninstall.
   # Each leg waits for all builds, but it needs only the bundle of its own
   # target. So a failed target does not stop the proof of the other targets.
   # The `ready` job still needs every build and every leg.
   install:
-    needs: [build]
+    needs: [build, web]
     if: ${{ !cancelled() }}
     permissions:
       contents: read
@@ -172,6 +199,10 @@ jobs:
         with:
           name: release-${{ matrix.target }}
           path: artifacts/release-${{ matrix.target }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-web
+          path: artifacts/release-web
       - name: Make a local release folder
         shell: bash
         env:
@@ -195,7 +226,8 @@ jobs:
         run: |
           export HOME="$RUNNER_TEMP/home" VIS_INSTALL_DIR="$RUNNER_TEMP/home/bin"
           mkdir -p "$HOME"
-          sh install.sh --components tui --no-modify-path
+          sh install.sh --components tui,web --no-modify-path
+          test -s "$HOME"/.vis/install/bundles/*/vis-web/index.html
           vis="$VIS_INSTALL_DIR/vis-agent"
           test "$("$vis" --version)" = "vis-agent ${VIS_TAG#v}"
           "$vis" update --list
@@ -208,7 +240,7 @@ jobs:
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'local'
           $env:VIS_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'bin'
           $null = New-Item -ItemType Directory -Force $env:LOCALAPPDATA
-          powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 --components tui --no-modify-path
+          powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 --components 'tui,web' --no-modify-path
           if ($LASTEXITCODE -ne 0) { throw "install.ps1 failed: $LASTEXITCODE" }
           $vis = Join-Path $env:VIS_INSTALL_DIR 'vis-agent.exe'
           $version = & $vis --version
@@ -260,7 +292,7 @@ jobs:
       id-token: write
 
   ready:
-    needs: [build, install, companion]
+    needs: [build, web, install, companion]
     runs-on: ubuntu-24.04
     steps:
       - run: echo "All release archives passed."

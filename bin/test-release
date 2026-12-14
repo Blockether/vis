@@ -376,9 +376,14 @@ class ReleaseTest(unittest.TestCase):
         for name in ["vis-1.2.3-x86_64-unknown-linux-gnu.tar.gz", "install.sh",
                      *(f"vis-companion-1.2.3-{suffix}" for suffix in RELEASE["DESKTOP_INSTALLERS"])]:
             (folder / name).write_bytes(name.encode())
+        # A release without the web bundle leaves local gateways without a client.
+        with self.assertRaisesRegex(ValueError, "vis-web.tar.gz"):
+            RELEASE["write_sums"](folder, "1.2.3")
+        (folder / "vis-web.tar.gz").write_bytes(b"web")
         RELEASE["write_sums"](folder, "1.2.3")
         self.assertIn("  vis-companion-1.2.3-macos-universal.dmg\n", (folder / "SHA256SUMS").read_text())
         sums = folder / "SHA256SUMS"
+        self.assertIn("  vis-web.tar.gz\n", sums.read_text())
         sums.write_text("".join(line + "\n" for line in sums.read_text().splitlines()
                                 if not line.endswith("windows-x64.msi")))
         with self.assertRaisesRegex(ValueError, "no line for vis-companion-1.2.3-windows-x64.msi"):
