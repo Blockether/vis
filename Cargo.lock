@@ -4627,7 +4627,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vis-agent"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "libc",
  "miniz_oxide 0.8.9",
@@ -4646,11 +4646,11 @@ dependencies = [
 
 [[package]]
 name = "vis-cli"
-version = "1.7.0"
+version = "1.7.1"
 
 [[package]]
 name = "vis-codec"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "ruzstd",
  "serde_json",
@@ -4660,7 +4660,7 @@ dependencies = [
 
 [[package]]
 name = "vis-config"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -4672,7 +4672,7 @@ dependencies = [
 
 [[package]]
 name = "vis-contract"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "schemars",
  "serde",
@@ -4682,7 +4682,7 @@ dependencies = [
 
 [[package]]
 name = "vis-core"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "futures-core",
  "jiff",
@@ -4701,7 +4701,7 @@ dependencies = [
 
 [[package]]
 name = "vis-engine"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -4714,7 +4714,7 @@ dependencies = [
 
 [[package]]
 name = "vis-events"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "futures-core",
  "rustix",
@@ -4726,14 +4726,14 @@ dependencies = [
 
 [[package]]
 name = "vis-expr"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "vis-extension"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "schemars",
  "serde",
@@ -4745,7 +4745,7 @@ dependencies = [
 
 [[package]]
 name = "vis-extension-macros"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4754,7 +4754,7 @@ dependencies = [
 
 [[package]]
 name = "vis-extension-test"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -4764,7 +4764,7 @@ dependencies = [
 
 [[package]]
 name = "vis-gateway"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "getrandom 0.3.4",
  "http-body-util",
@@ -4800,7 +4800,7 @@ dependencies = [
 
 [[package]]
 name = "vis-guest"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "libc",
  "rustix",
@@ -4816,7 +4816,7 @@ dependencies = [
 
 [[package]]
 name = "vis-infer"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "cc",
  "cmake",
@@ -4824,7 +4824,7 @@ dependencies = [
 
 [[package]]
 name = "vis-inference"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "fasttext-pure-rs",
  "futures-util",
@@ -4841,7 +4841,7 @@ dependencies = [
 
 [[package]]
 name = "vis-inference-ffi"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "libloading",
  "ort",
@@ -4849,7 +4849,7 @@ dependencies = [
 
 [[package]]
 name = "vis-lang"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "schemars",
  "serde",
@@ -4862,7 +4862,7 @@ dependencies = [
 
 [[package]]
 name = "vis-mcp"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "http-body-util",
  "hyper",
@@ -4877,7 +4877,7 @@ dependencies = [
 
 [[package]]
 name = "vis-model"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "futures-util",
  "getrandom 0.4.3",
@@ -4904,14 +4904,14 @@ dependencies = [
 
 [[package]]
 name = "vis-policy"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "regex-lite",
 ]
 
 [[package]]
 name = "vis-providers"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -4923,7 +4923,7 @@ dependencies = [
 
 [[package]]
 name = "vis-schema"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "fancy-regex 0.14.0",
  "regex-automata",
@@ -4932,14 +4932,14 @@ dependencies = [
 
 [[package]]
 name = "vis-secrets-masking"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "vis-store"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -4948,7 +4948,7 @@ dependencies = [
 
 [[package]]
 name = "vis-store-sqlite"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "base64 0.22.1",
  "memchr",
@@ -4964,7 +4964,7 @@ dependencies = [
 
 [[package]]
 name = "vis-testkit"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "jsonschema 0.64.1",
  "serde_json",
@@ -4973,7 +4973,7 @@ dependencies = [
 
 [[package]]
 name = "vis-tools"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "base64 0.22.1",
  "fff-search",
@@ -4994,7 +4994,7 @@ dependencies = [
 
 [[package]]
 name = "vis-tui"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -5034,7 +5034,7 @@ dependencies = [
 
 [[package]]
 name = "vis-tui-grid"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "ab_glyph",
  "image",
@@ -5046,7 +5046,7 @@ dependencies = [
 
 [[package]]
 name = "vis-tui-mermaid"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "ratatui",
  "regex",
@@ -5057,11 +5057,11 @@ dependencies = [
 
 [[package]]
 name = "vis-tui-syntax"
-version = "1.7.0"
+version = "1.7.1"
 
 [[package]]
 name = "vis-tui-text"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "pulldown-cmark",
  "ratatui",
@@ -5073,7 +5073,7 @@ dependencies = [
 
 [[package]]
 name = "vis-tui-theme"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "ratatui",
  "serde",
@@ -5083,7 +5083,7 @@ dependencies = [
 
 [[package]]
 name = "vis-tui-width"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "serde_json",
  "unicode-segmentation",
@@ -5092,7 +5092,7 @@ dependencies = [
 
 [[package]]
 name = "vis-tui-wire"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "base64 0.23.1",
  "reqwest",
@@ -5620,7 +5620,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "libc",
  "pulldown-cmark",

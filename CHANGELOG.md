@@ -5,7 +5,7 @@ writes each section from the `Changelog:` and `Breaking:` commit trailers.
 
 ## [Unreleased]
 
-## [v1.7.0] - 2026-12-14
+## [v1.7.1] - 2026-12-14
 
 ### Highlights
 
@@ -83,6 +83,10 @@ writes each section from the `Changelog:` and `Breaking:` commit trailers.
 
 - vis-python-runtime: [a1047bc09 -> c88bc7a16](https://github.com/Blockether/vis-python-runtime/compare/a1047bc094fc52bd8fdddb45198ddf89fb0bbf76...c88bc7a16787229ec27196d09112df969f573262)
 - vis-runtime-babashka: [0c18f430a -> 887f59651](https://github.com/Blockether/vis-runtime-babashka/compare/0c18f430a11adc5086faefcaa5372320ff79980e...887f59651f73ea975d4888b31964658bb4366db7)
+
+## [v1.7.0] - 2026-12-14
+
+Not published. Its changes ship in v1.7.1.
 
 ## [v1.6.1] - 2026-12-13
 
