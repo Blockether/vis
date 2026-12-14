@@ -138,6 +138,38 @@ fn bundled_web(engine: &Path) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
+#[tokio::test]
+async fn html_export_reads_the_bundled_web_app() {
+    use vis_core::services::SessionHost;
+
+    if std::env::var_os("VIS_TEST_BUNDLED_EXPORT").is_some() {
+        let host = crate::server::NativeSessionHost::default();
+        assert_eq!(
+            host.transcript_template().await.unwrap().as_deref(),
+            Some("page")
+        );
+        return;
+    }
+    // Run a copy so no other test sees the bundle or a changed environment.
+    let bundle = std::env::temp_dir().join(format!("vis-export-{}", std::process::id()));
+    let web = bundle.join("vis-web");
+    fs::create_dir_all(&web).unwrap();
+    fs::write(web.join("index.html"), "ready").unwrap();
+    fs::write(web.join("transcript-export.html"), "page").unwrap();
+    let engine = bundle
+        .join("gateway-test")
+        .with_extension(std::env::consts::EXE_EXTENSION);
+    fs::copy(std::env::current_exe().unwrap(), &engine).unwrap();
+    let status = std::process::Command::new(engine)
+        .arg("html_export_reads_the_bundled_web_app")
+        .env_remove("VIS_WEB_DIR")
+        .env("VIS_TEST_BUNDLED_EXPORT", "1")
+        .status();
+    fs::remove_dir_all(bundle).unwrap();
+    assert!(status.unwrap().success());
+}
+
+#[cfg(test)]
 #[test]
 fn a_running_gateway_finds_a_new_dev_web_build() {
     let bundle = std::env::temp_dir().join(format!("vis-web-{}", std::process::id()));

@@ -314,15 +314,14 @@ impl SessionHost for NativeSessionHost {
 
     fn transcript_template(&self) -> ApiFuture<'_, Option<String>> {
         Box::pin(async {
-            let Some(root) = std::env::var_os("VIS_WEB_DIR").filter(|dir| !dir.is_empty()) else {
-                return Ok(None);
-            };
-            let read = tokio::task::spawn_blocking(move || {
-                let root = std::path::Path::new(&root);
-                if !root.join("index.html").is_file() {
+            let read = tokio::task::spawn_blocking(|| {
+                let Some(root) = crate::site::web_root() else {
                     return Ok(None);
-                }
-                std::fs::read_to_string(root.join("transcript-export.html")).map(Some)
+                };
+                let file = root.join("transcript-export.html").canonicalize()?;
+                file.starts_with(&root)
+                    .then(|| std::fs::read_to_string(file))
+                    .transpose()
             })
             .await
             .map_err(|_| {
