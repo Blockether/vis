@@ -33,7 +33,7 @@ export function ModelPriorityEditor({ value, presets, available, labels, onChang
       onSelect={(id) => onChange(id === 'custom'
         ? { ...value, mode: 'custom', custom: value.custom ?? models }
         : { ...value, mode: 'recommended' })}>
-      {!editing && (
+      {!editing ? (
         <div className="divide-y divide-edge">
           {profiles.map(([id, label, hint]) => (
             <Item key={id} selected={value.preset === id} aria-pressed={value.preset === id}
@@ -46,40 +46,41 @@ export function ModelPriorityEditor({ value, presets, available, labels, onChang
             </Item>
           ))}
         </div>
+      ) : (
+        <>
+          <div className="border-y border-edge-strong bg-panel-2 px-4 py-3">
+            <Text as="p" variant="label">Model priority</Text>
+            <Text as="p" variant="description">Vis tries the first model with quota left.</Text>
+          </div>
+          <ol className="divide-y divide-edge" aria-label="Model priority">
+            {models.map(({ provider, model }, index) => (
+              <li key={JSON.stringify([provider, model])} className="flex items-center gap-2 px-3 py-2">
+                <Text variant="meta" className="w-5 text-center">{index + 1}</Text>
+                <span className="grid min-w-0 flex-1">
+                  <Text variant="option" className="break-all">{model}</Text>
+                  <Text variant="meta">{labels[provider] ?? provider}</Text>
+                </span>
+                <Button size="icon" variant="ghost" aria-label={`Move ${provider}/${model} up`}
+                  disabled={index === 0} onClick={() => move(index, -1)}>
+                  <MoveUpIcon className="size-4" />
+                </Button>
+                <Button size="icon" variant="ghost" aria-label={`Move ${provider}/${model} down`}
+                  disabled={index === models.length - 1} onClick={() => move(index, 1)}>
+                  <MoveDownIcon className="size-4" />
+                </Button>
+                <Button size="icon" variant="remove" aria-label={`Remove ${provider}/${model}`}
+                  onClick={() => update(models.filter((_, at) => at !== index))}>
+                  <TrashIcon className="size-4" />
+                </Button>
+              </li>
+            ))}
+          </ol>
+          {!models.length && <Text as="p" variant="description" className="p-4">No models available in this list.</Text>}
+          <Item className="gap-2 border-t border-edge" onClick={onAdd}>
+            <PlusIcon className="size-4" /> Add model
+          </Item>
+        </>
       )}
-      <div className="border-y border-edge-strong bg-panel-2 px-4 py-3">
-        <Text as="p" variant="label">Model priority</Text>
-        <Text as="p" variant="description">Vis tries the first model with quota left.</Text>
-      </div>
-      <ol className="divide-y divide-edge" aria-label="Model priority">
-        {models.map(({ provider, model }, index) => (
-          <li key={JSON.stringify([provider, model])} className="flex items-center gap-2 px-3 py-2">
-            <Text variant="meta" className="w-5 text-center">{index + 1}</Text>
-            <span className="grid min-w-0 flex-1">
-              <Text variant="option" className="break-all">{model}</Text>
-              <Text variant="meta">{labels[provider] ?? provider}</Text>
-            </span>
-            {editing && <>
-              <Button size="icon" variant="ghost" aria-label={`Move ${provider}/${model} up`}
-                disabled={index === 0} onClick={() => move(index, -1)}>
-                <MoveUpIcon className="size-4" />
-              </Button>
-              <Button size="icon" variant="ghost" aria-label={`Move ${provider}/${model} down`}
-                disabled={index === models.length - 1} onClick={() => move(index, 1)}>
-                <MoveDownIcon className="size-4" />
-              </Button>
-              <Button size="icon" variant="remove" aria-label={`Remove ${provider}/${model}`}
-                onClick={() => update(models.filter((_, at) => at !== index))}>
-                <TrashIcon className="size-4" />
-              </Button>
-            </>}
-          </li>
-        ))}
-      </ol>
-      {!models.length && <Text as="p" variant="description" className="p-4">No models available in this list.</Text>}
-      {editing && <Item className="gap-2 border-t border-edge" onClick={onAdd}>
-        <PlusIcon className="size-4" /> Add model
-      </Item>}
     </Tabs>
   );
 }

@@ -19,6 +19,8 @@ function Editor() {
 it('seeds Custom once and keeps edits across preset changes', async () => {
   const user = userEvent.setup();
   render(<Editor />);
+  expect(screen.queryByText('Model priority')).toBeNull();
+  expect(screen.queryByRole('list')).toBeNull();
   await user.click(screen.getByText('Custom'));
   await user.click(screen.getByLabelText('Move two/beta up'));
   expect(screen.getAllByRole('listitem')[0]).toHaveTextContent('beta');
