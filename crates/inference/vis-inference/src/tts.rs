@@ -43,6 +43,15 @@ impl Model {
         Ok(Self(model))
     }
 
+    fn speak_live(
+        &self,
+        text: &str,
+        language: &crate::LiveLanguage,
+        voice: Option<&str>,
+    ) -> Result<Vec<f32>, String> {
+        self.speak(text, &language.for_sentence(text), voice)
+    }
+
     /// Speaks `text` at `RATE`.
     pub(crate) fn speak(
         &self,
@@ -126,7 +135,7 @@ impl crate::speech::Worker {
     pub(crate) fn tts_stream(
         &self,
         voice: Option<&str>,
-        language: &str,
+        language: &crate::LiveLanguage,
         text: &str,
         target: u32,
         cancelled: &dyn Fn() -> bool,
@@ -138,7 +147,7 @@ impl crate::speech::Worker {
                 return Ok(());
             }
             let (samples, rate) = match &model {
-                LiveTts::Supertonic(model) => (model.speak(sentence, language, voice)?, RATE),
+                LiveTts::Supertonic(model) => (model.speak_live(sentence, language, voice)?, RATE),
                 LiveTts::Zonos(preset) => {
                     (self.zonos_speak(preset, sentence, 7)?, crate::zonos::RATE)
                 }
@@ -179,6 +188,26 @@ impl crate::speech::Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_supertonic_matches_explicit_language_audio() {
+        let Some(path) = crate::env_path("VIS_INFER_TTS_MODEL") else {
+            return;
+        };
+        let model = Model(vis_infer::Model::open(&path).unwrap());
+        let language = crate::LiveLanguage::default();
+        for (tag, text) in [
+            ("pl", "Dzień dobry, jak mogę ci dzisiaj pomóc?"),
+            ("en", "How can I help you today?"),
+        ] {
+            let audio = model.speak_live(text, &language, Some("F1")).unwrap();
+            assert!(audio.iter().any(|sample| sample.abs() > 0.001));
+            assert!(
+                audio == model.speak(text, tag, Some("F1")).unwrap(),
+                "{tag}"
+            );
+        }
+    }
 
     #[test]
     fn batch_speech_uses_the_primary_language_or_none() {

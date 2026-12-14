@@ -21,7 +21,7 @@ Run the examples inside the client context. Get a saved session with `Session.ge
 
 ## Live voice sessions
 
-The gateway supports one live local voice session in English. [Desktop and native mobile setup](sessions.md#use-hands-free-voice).
+The gateway supports one live local voice session. The `language` hint guides recognition but does not force the reply language. [Desktop and native mobile setup](sessions.md#use-hands-free-voice).
 
 ### Check readiness and start
 

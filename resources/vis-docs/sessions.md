@@ -10,7 +10,9 @@ Vis saves each conversation as a session you can reopen or fork. To manage sessi
 
 ## Use hands-free voice
 
-Hands-free voice listens while answers play. This experimental mode works in English only. The gateway finds speech in the microphone stream and submits a complete utterance after 1,100 milliseconds of silence. Partial transcripts never start work. Spoken follow-ups reach the running voice task at its next step. Other requests use the normal queue.
+Hands-free voice listens while answers play. With Supertonic, you can ask in Polish for an answer in Italian. Vis detects the language of each sentence locally and keeps the same voice. If the language is unclear, Vis uses the last confident match, then the microphone language hint, or neutral pronunciation if neither is available.
+
+The gateway finds speech in the microphone stream and submits a complete utterance after 1,100 milliseconds of silence. Partial transcripts never start work. Spoken follow-ups reach the running voice task at its next step. Other requests use the normal queue.
 
 ### Start a conversation
 

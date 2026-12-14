@@ -20,6 +20,8 @@ mod injection;
 mod jobs;
 mod laya;
 mod live;
+mod live_language;
+pub use live_language::LiveLanguage;
 mod pressure;
 mod resident;
 mod zonos;
@@ -80,6 +82,7 @@ impl NativeInference {
         &self,
         text: String,
         voice: Option<String>,
+        language: LiveLanguage,
     ) -> Result<(LiveUpdates, tokio::sync::oneshot::Receiver<()>), ApiError> {
         if text.trim().is_empty() || text.encode_utf16().count() > 600 {
             return Err(failure("Invalid live speech text length"));
@@ -90,7 +93,7 @@ impl NativeInference {
         tokio::task::spawn_blocking(move || {
             let done = worker.tts_stream(
                 voice.as_deref(),
-                "en",
+                &language,
                 &text,
                 24_000,
                 &|| tx.is_closed(),
@@ -183,6 +186,7 @@ pub fn speech_licenses(markdown: bool) -> String {
         }
         out.push('\n');
     }
+    out.push_str("lid.176.ftz  [CC BY-SA 3.0]\n  fastText by Facebook AI Research (unchanged)\n  https://fasttext.cc/docs/en/language-identification.html\n  https://creativecommons.org/licenses/by-sa/3.0/\n");
     out
 }
 
@@ -379,7 +383,7 @@ impl Inference for NativeInference {
         Box::pin(async move {
             if let LiveWork::Synthesize { text, voice } = work {
                 return self
-                    .start_live_speech(text, voice)
+                    .start_live_speech(text, voice, LiveLanguage::default())
                     .map(|(updates, _)| updates);
             }
             let updates = blocking(move || worker.live_asr(id, work)).await?;
@@ -480,10 +484,17 @@ mod tests {
         port.work.prepare_live().expect("prepare local voice");
         let mut audio = Vec::new();
         port.work
-            .tts_stream(None, "en", "Hello there.", 24_000, &|| false, &mut |pcm| {
-                audio.extend_from_slice(pcm);
-                true
-            })
+            .tts_stream(
+                None,
+                &LiveLanguage::default(),
+                "Hello there.",
+                24_000,
+                &|| false,
+                &mut |pcm| {
+                    audio.extend_from_slice(pcm);
+                    true
+                },
+            )
             .expect("render live speech");
         assert!(audio.iter().any(|sample| sample.abs() > 0.001));
     }

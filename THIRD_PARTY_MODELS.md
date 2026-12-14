@@ -3,6 +3,8 @@
 Vis uses third-party models for speech and decisions. This table lists
 their licenses, authors and download sources.
 
+The gateway includes the unchanged [fastText lid.176.ftz model](https://fasttext.cc/docs/en/language-identification.html) by Facebook AI Research under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). It detects the language of spoken replies.
+
 This file is generated from `resources/vis-models/manifest.json` and
 `resources/vis-models/decisions.json`. Edit the manifests, then run
 `vis-agent speech models licenses --markdown > THIRD_PARTY_MODELS.md`. Tests check that the document matches the manifest.

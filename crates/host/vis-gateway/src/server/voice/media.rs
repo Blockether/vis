@@ -862,7 +862,7 @@ pub(super) async fn run(
         host_turns,
         store,
         input: Input::new(inputs, &lease.limits),
-        output: Output::default(),
+        output: Output::new(lease.language.clone()),
         turns: BTreeMap::new(),
         views: BTreeMap::new(),
     };
