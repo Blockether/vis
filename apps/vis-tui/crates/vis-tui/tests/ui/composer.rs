@@ -567,7 +567,7 @@ fn queue_controls_use_only_markable_gateway_rows() {
         }),
         "drop.png LOOK AT THIS"
     );
-    // The last action on a held queue is Continue queue.
+    // Resume belongs in the existing header.
     let pause = queue::Pause {
         held: Some(2),
         reason: Some("turn_failed".into()),
@@ -594,12 +594,11 @@ fn queue_controls_use_only_markable_gateway_rows() {
                 }
         })
         .expect("Continue queue control");
-    assert_eq!(resume.bounds.right(), 128);
     let line: String = (0..130)
         .map(|x| buf[(x, resume.bounds.y)].symbol().to_owned())
         .collect();
     assert!(
-        line.contains("Queue paused · 2 held · turn failed"),
+        line.contains("QUEUED · 4 · paused ▶") && !line.contains("Continue queue"),
         "{line}"
     );
     let key = |k, m| queue::focus_event(KeyEvent::new(k, m));
@@ -837,9 +836,8 @@ fn a_queued_row_with_only_attachments_shows_their_names() {
     assert!(text.contains("(empty)"), "{text}");
 }
 
-// User report: a paused queue with no rows hid the pause and its Continue control.
 #[test]
-fn a_paused_queue_with_no_rows_still_offers_continue() {
+fn a_paused_queue_with_no_rows_takes_no_space() {
     let pause = queue::Pause {
         held: Some(0),
         reason: Some("turn_failed".into()),
@@ -850,18 +848,7 @@ fn a_paused_queue_with_no_rows_still_offers_continue() {
         pause: Some(&pause),
         ..Default::default()
     };
-    assert!(queue::height(tray) > 0);
-    let (text, hits) = tray_text(tray, 80);
-    assert!(
-        text.contains("Queue paused · 0 held · turn failed"),
-        "{text}"
-    );
-    assert!(
-        hits.iter().any(
-            |h| matches!(&h.action, queue::Control::Resume { session_id } if session_id == "s1")
-        ),
-        "{hits:?}"
-    );
+    assert_eq!(queue::height(tray), 0);
 }
 
 // The Java queue uses row buttons at rest and keyboard controls while focused.

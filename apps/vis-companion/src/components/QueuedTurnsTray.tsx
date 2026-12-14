@@ -6,7 +6,7 @@ import { hasPasteFence } from '../lib/paste';
 import { useCommands } from '../lib/commands';
 import type { QueuedTurn, QueuePausedInfo } from '../lib/types';
 import { MOTION_KEY, useListMotion } from '../lib/list-motion';
-import { ChevronIcon, PencilIcon, SendIcon, TrashIcon } from './icons';
+import { ChevronIcon, PencilIcon, PlayIcon, SendIcon, TrashIcon } from './icons';
 import { QueuedPreview } from './ChatContent';
 import { Button } from '@/components/ui/button';
 
@@ -84,35 +84,26 @@ export function QueuedTurnsTray({
 
   return (
     <>
-      {paused && (
-        <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-none border border-edge-strong bg-warn-surface px-2.5 py-1.5 font-mono text-meta text-warn">
-          <span className="size-1.5 shrink-0 bg-warn-strong" aria-hidden="true" />
-          <span className="font-bold text-warn">Queue paused</span>
-          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-            {paused.held} held · {paused.reason.replace(/_/g, ' ')}
-          </span>
-          <Button
-            variant="meta-picker"
-            disabled={resuming}
-            className="shrink-0 disabled:opacity-50"
-            onClick={() => {
-              setResuming(true);
-              void client
-                .resumeQueue(sid)
-                .catch(report)
-                .finally(() => setResuming(false));
-            }}
-          >
-            {resuming ? 'Continuing…' : 'Continue queue'}
-          </Button>
-        </div>
-      )}
-
       {/* The queue shares the composer's flat square frame above the dock. */}
       {queued.length > 0 && (
         <div className="@container mb-1.5 overflow-clip rounded-none border border-edge-strong bg-panel">
           <div className="flex items-center gap-1.5 border-b border-edge-strong bg-dialog-title px-2.5 py-1 font-mono text-meta font-bold text-dialog-title-foreground">
             QUEUED · {queued.length}
+            {paused && (
+              <Button
+                variant="meta-picker"
+                aria-label="Continue queue"
+                title="Continue queue"
+                disabled={resuming}
+                className="ml-auto shrink-0 text-inherit disabled:opacity-50"
+                onClick={() => {
+                  setResuming(true);
+                  void client.resumeQueue(sid).catch(report).finally(() => setResuming(false));
+                }}
+              >
+                <PlayIcon className="size-4" />
+              </Button>
+            )}
             {/* Primary brings its own ink pair; the page ink vanishes on the dark band. */}
             {/* User decision: one markable row has its own button, so this one starts at two. */}
             {markable.length > 1 && (

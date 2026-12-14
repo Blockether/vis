@@ -134,6 +134,14 @@ describe('queued turns tray', () => {
     }
   });
 
+  it('renders nothing for a paused queue without messages', () => {
+    const { container } = render(
+      <QueuedTurnsTray client={gateway()} sid="session-1" queued={[]} running={false}
+        paused={{ held: 0, reason: 'turn_failed' }} onMove={() => {}} onEdit={noEdit} onError={() => {}} />,
+    );
+    expect(container).toBeEmptyDOMElement();
+  });
+
   it('owns removal and paused-queue recovery, including failures', async () => {
     const failure = new Error('queue changed first');
     const client = gateway({
@@ -153,7 +161,7 @@ describe('queued turns tray', () => {
       />,
     );
 
-    expect(screen.getByText('2 held · turn failed')).toBeVisible();
+    expect(screen.queryByText(/Queue paused|Continue queue/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Continue queue' }));
     expect(client.resumeQueue).toHaveBeenCalledWith('session-1');
 

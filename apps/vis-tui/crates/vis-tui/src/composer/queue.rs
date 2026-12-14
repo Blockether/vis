@@ -177,15 +177,11 @@ pub struct Hit {
 }
 
 pub fn height(tray: Tray<'_>) -> usize {
-    if tray.rows.is_empty() && tray.pause.is_none() {
+    if tray.rows.is_empty() {
         return 0;
     }
     // Frame, header and a blank row before the prompt.
-    tray.rows.len()
-        + 4
-        + usize::from(!tray.under_team)
-        + usize::from(tray.pause.is_some())
-        + usize::from(tray.focus.is_some())
+    tray.rows.len() + 4 + usize::from(!tray.under_team) + usize::from(tray.focus.is_some())
 }
 
 fn path_preview(line: &str) -> &str {
@@ -289,10 +285,27 @@ impl TrayPaint<'_, '_> {
             ""
         };
         let title = format!("QUEUED · {}{suffix}", self.tray.rows.len());
-        let title = ellipsize(&title, self.inner);
+        let resume = self.tray.pause.is_some() && self.inner >= 3;
+        let title = if resume && width(&title) + 3 > self.inner {
+            format!("QUEUED {} paused", self.tray.rows.len())
+        } else {
+            title
+        };
+        let title = ellipsize(&title, self.inner - if resume { 3 } else { 0 });
         self.p.put(3, y, &title, bold);
         let rule = (self.inner + 2).saturating_sub(BUTTON);
-        if self.send_all
+        if resume {
+            let x = 3 + width(&title);
+            self.p.put(x, y, " ▶ ", bold);
+            self.hit(
+                x,
+                y,
+                " ▶ ",
+                Control::Resume {
+                    session_id: self.tray.session_id.to_owned(),
+                },
+            );
+        } else if self.send_all
             && let Some(chord) = self.keymap.chord("queue-send-all-now")
         {
             let end = rule.saturating_sub(1);
@@ -328,7 +341,7 @@ impl TrayPaint<'_, '_> {
                 .chord("queue-edit")
                 .map_or(String::new(), |chord| format!(" ({chord})"));
             let x = (self.inner + 3).saturating_sub(width(label) + width(&tail));
-            if x >= 3 + width(&title) + 2 {
+            if x >= 3 + width(&title) + 2 + usize::from(resume) * 3 {
                 self.p.put(x, y, label, bold);
                 self.p.put(x + width(label), y, &tail, mono);
                 self.hit(x, y, &format!("{label}{tail}"), Control::Edit);
@@ -419,45 +432,6 @@ impl TrayPaint<'_, '_> {
             );
         }
     }
-    /// Mirror the Companion hold banner: the held count, the reason and Continue queue.
-    fn pause(&mut self, y: usize, pause: &Pause) {
-        let reason = pause
-            .reason
-            .as_deref()
-            .unwrap_or("turn_failed")
-            .replace('_', " ");
-        let held = pause.held.unwrap_or(self.tray.rows.len() as u64);
-        let cap = if self.tray.focus.is_some() {
-            " Continue queue (c) "
-        } else {
-            " Continue queue "
-        };
-        let room = self.inner.saturating_sub(width(cap) + 1);
-        self.border(y, None);
-        self.p.put(
-            3,
-            y,
-            &ellipsize(&format!("Queue paused · {held} held · {reason}"), room),
-            self.p.style("dialog-hint", "terminal-bg"),
-        );
-        if self.inner > width(cap) {
-            let x = self.inner + 4 - width(cap);
-            let style = self
-                .p
-                .style("code-block-fg", "terminal-bg")
-                .bg(self.secondary)
-                .add_modifier(Modifier::BOLD);
-            self.p.put(x, y, cap, style);
-            self.hit(
-                x,
-                y,
-                cap,
-                Control::Resume {
-                    session_id: self.tray.session_id.to_owned(),
-                },
-            );
-        }
-    }
     fn note(&mut self, y: usize, note: &str) {
         self.border(y, None);
         self.p.put(
@@ -533,10 +507,6 @@ pub fn render(
             ui.note(y, &format!("… {hidden} more queued"));
             y += 1;
         }
-    }
-    if let Some(pause) = tray.pause {
-        ui.pause(y, pause);
-        y += 1;
     }
     if let Some(focus) = tray.focus {
         ui.note(y, &format!("↑↓ select · Shift+↑↓ move · Space mark · Enter edit · s send now · l send later · Del remove{} · Esc back", if focus.undo { " · u undo" } else { "" }));

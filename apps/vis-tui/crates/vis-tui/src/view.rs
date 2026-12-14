@@ -162,7 +162,7 @@ impl Features for PromptView<'_> {
                     && self
                         .app
                         .active_session()
-                        .is_some_and(|s| !s.queue.rows.is_empty() || s.queue.paused.is_some())
+                        .is_some_and(|s| !s.queue.rows.is_empty())
             }
             Slot::Attachments => self.shown && !self.runtime.prompt.editor.attachments.is_empty(),
             _ => false,

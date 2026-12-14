@@ -64,7 +64,7 @@ describe('a queued turn after a failed request', () => {
         subscriptions: events,
       });
     });
-    expect(screen.queryByText('Queue paused')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Continue queue' })).toBeNull();
 
     await advance(5_000);
     expect(readSession).toHaveBeenCalledTimes(1);
@@ -73,7 +73,7 @@ describe('a queued turn after a failed request', () => {
     expect(readSession).toHaveBeenLastCalledWith('s1', expect.any(AbortSignal), true);
     expect(queuedTurns).not.toHaveBeenCalled();
     expect(screen.getByText('Next request')).toBeVisible();
-    expect(screen.getByText('1 held · turn failed')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Continue queue' })).toBeVisible();
   });
 
   it.each([
@@ -127,21 +127,21 @@ describe('a queued turn after a failed request', () => {
       await advance(150);
       fireEvent.click(screen.getByRole('button', { name: 'Continue queue' }));
       expect(resumeQueue).toHaveBeenCalledWith('s1');
-      expect(screen.getByText('Queue paused')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Continue queue' })).toBeInTheDocument();
     }
     act(() => events.emit({ type, seq: 2, ...paused } as unknown as SseEvent));
     await advance(150);
-    expect(screen.queryByText('Queue paused') !== null).toBe(!resumes);
+    expect(screen.queryByRole('button', { name: 'Continue queue' }) !== null).toBe(!resumes);
 
     await act(async () => {
       staleRead.resolve();
     });
-    expect(screen.queryByText('Queue paused') !== null).toBe(!resumes);
+    expect(screen.queryByRole('button', { name: 'Continue queue' }) !== null).toBe(!resumes);
     expect(screen.getByText('Next request')).toBeInTheDocument();
 
     // A reset takes the canonical pause after the gateway loses the gap.
     await act(async () => events.emit(attached('s1')));
-    expect(screen.queryByText('Queue paused') !== null).toBe(resumes);
+    expect(screen.queryByRole('button', { name: 'Continue queue' }) !== null).toBe(resumes);
   });
 
   // Review of `→` (Council #240): `turn.queued.updated` changed the row but left no
@@ -230,12 +230,12 @@ describe('a queued turn after a failed request', () => {
     await act(async () => {
       view.rerenderSession('s2');
     });
-    expect(screen.queryByText('Queue paused')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Continue queue' })).toBeNull();
 
     await act(async () => {
       oldSession.resolve(sessionFixture());
     });
-    expect(screen.queryByText('Queue paused')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Continue queue' })).toBeNull();
     expect(screen.getByText('Next request')).toBeInTheDocument();
   });
 });
