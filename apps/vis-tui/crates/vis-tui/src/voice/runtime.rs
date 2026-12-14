@@ -4,22 +4,32 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU64, Ordering},
 };
+use tempfile::TempPath;
 use tokio::task::JoinHandle;
 use vis_tui_wire::{Client, VoiceOptions};
 
 use super::{
-    VoiceEffect, VoiceMsg, playback,
+    VoiceEffect, VoiceMsg, dictate, playback,
     recorder::{CaptureError, Recorder},
     recordings::{RecordingCache, temp_audio},
 };
 
 type Capture = Arc<Mutex<Option<(u64, Recorder)>>>;
+type Dictations = Arc<Mutex<Option<Dictation>>>;
+
+/// A running progressive transcript: the feeder thread and the chunk uploads.
+struct Dictation {
+    id: u64,
+    control: dictate::Control,
+    task: JoinHandle<dictate::Outcome>,
+}
 
 #[derive(Default)]
 pub struct VoiceRuntime {
     capture: Capture,
     playback: Arc<AtomicU64>,
     cache: RecordingCache,
+    dictation: Dictations,
 }
 
 impl VoiceRuntime {
@@ -28,6 +38,7 @@ impl VoiceRuntime {
             capture: Capture::default(),
             playback: Arc::default(),
             cache,
+            dictation: Dictations::default(),
         }
     }
 
@@ -40,20 +51,26 @@ impl VoiceRuntime {
         send: impl Fn(VoiceMsg) + Clone + Send + Sync + 'static,
     ) -> Option<JoinHandle<()>> {
         match effect {
-            VoiceEffect::Notify { .. } | VoiceEffect::Append { .. } => None,
+            VoiceEffect::Notify { .. }
+            | VoiceEffect::Append { .. }
+            | VoiceEffect::Dictate { .. }
+            | VoiceEffect::Submit { .. } => None,
             VoiceEffect::StopPlayback { generation } => {
                 self.playback.fetch_max(generation, Ordering::AcqRel);
                 None
             }
-            VoiceEffect::StartCapture { id } => {
+            VoiceEffect::StartCapture { id, owner, engine } => {
                 let slot = self.capture.clone();
+                let dictation = self.dictation.clone();
+                let client = client.clone();
                 Some(tokio::spawn(async move {
-                    let result = tokio::task::spawn_blocking(move || {
+                    let started = tokio::task::spawn_blocking(move || {
                         let recorder = Recorder::start()?;
                         let mut capture = slot.lock().map_err(|_| anyhow::anyhow!("microphone state unavailable"))?;
                         anyhow::ensure!(capture.is_none(), "Voice recording is already running");
+                        let path = recorder.path().to_path_buf();
                         *capture = Some((id, recorder));
-                        Ok(())
+                        Ok(path)
                     }).await.map_err(anyhow::Error::from).and_then(|r| r).map_err(|error| {
                         if let Some(cause) = error.downcast_ref::<CaptureError>() {
                             tracing::error!(target: "vis_tui::voice", reason = ?cause.reason, attempts = ?cause.attempts,
@@ -61,7 +78,38 @@ impl VoiceRuntime {
                         } else { tracing::error!(target: "vis_tui::voice", %error, "voice-recording-failed"); }
                         error.to_string()
                     });
-                    send(VoiceMsg::CaptureStarted { id, result });
+                    let path = match started {
+                        Ok(path) => path,
+                        Err(error) => {
+                            send(VoiceMsg::CaptureStarted {
+                                id,
+                                result: Err(error),
+                            });
+                            return;
+                        }
+                    };
+                    if let Ok(mut slot) = dictation.lock()
+                        && let Some(old) = slot.take()
+                    {
+                        old.control.stop.store(true, Ordering::Release);
+                        old.task.abort();
+                    }
+                    let control = dictate::Control::default();
+                    let task = tokio::spawn(dictate::run(
+                        dictate::Request {
+                            id,
+                            owner,
+                            engine,
+                            path,
+                        },
+                        control.clone(),
+                        client,
+                        send.clone(),
+                    ));
+                    if let Ok(mut slot) = dictation.lock() {
+                        *slot = Some(Dictation { id, control, task });
+                    }
+                    send(VoiceMsg::CaptureStarted { id, result: Ok(()) });
                 }))
             }
             VoiceEffect::FinishCapture {
@@ -71,45 +119,69 @@ impl VoiceRuntime {
                 transcribe,
             } => {
                 let slot = self.capture.clone();
+                let dictation = self.dictation.clone();
+                let cache = self.cache.clone();
                 Some(tokio::spawn(async move {
-                    let result = tokio::task::spawn_blocking(move || {
-                        let recorder = {
-                            let mut capture = slot
-                                .lock()
-                                .map_err(|_| anyhow::anyhow!("microphone state unavailable"))?;
-                            anyhow::ensure!(
-                                capture.as_ref().is_some_and(|(active, _)| *active == id),
-                                "Voice recording is not running"
-                            );
-                            capture.take().expect("active recorder").1
-                        };
-                        recorder.stop()
-                    })
-                    .await
-                    .map_err(anyhow::Error::from)
-                    .and_then(|r| r);
-                    match result {
-                        Ok(file) => {
-                            send(VoiceMsg::CaptureStopped { id, result: Ok(()) });
-                            if transcribe {
-                                let options = VoiceOptions {
-                                    engine: engine.as_deref(),
-                                    ..VoiceOptions::default()
-                                };
-                                let result = client.transcribe_audio(&owner.session_id, &file, options,
-                                    |job| send(VoiceMsg::JobProgress { id, job: job.clone() })).await
-                                    .map_err(|error| {
-                                        tracing::error!(target: "vis_tui::voice", audio_file = %file.display(), %error, "voice-asr-failed");
-                                        error.to_string()
-                                    });
-                                send(VoiceMsg::Transcript { id, result });
+                    let result =
+                        tokio::task::spawn_blocking(move || -> anyhow::Result<TempPath> {
+                            let recorder = {
+                                let mut capture = slot
+                                    .lock()
+                                    .map_err(|_| anyhow::anyhow!("microphone state unavailable"))?;
+                                anyhow::ensure!(
+                                    capture.as_ref().is_some_and(|(active, _)| *active == id),
+                                    "Voice recording is not running"
+                                );
+                                capture.take().expect("active recorder").1
+                            };
+                            recorder.stop()
+                        })
+                        .await
+                        .map_err(anyhow::Error::from)
+                        .and_then(|r| r);
+                    let failed = result.as_ref().err().map(ToString::to_string);
+                    if let Some(error) = failed {
+                        send(VoiceMsg::CaptureStopped {
+                            id,
+                            result: Err(error),
+                        });
+                    } else {
+                        send(VoiceMsg::CaptureStopped { id, result: Ok(()) });
+                    }
+                    // Stop the stream before the fallback, so no chunk lands after the transcript.
+                    let streamed = finish_dictation(&dictation, id, !transcribe).await;
+                    let Ok(file) = result else {
+                        return;
+                    };
+                    if !transcribe {
+                        return;
+                    }
+                    if streamed.is_some_and(|outcome| outcome.complete) {
+                        send(VoiceMsg::Dictated { id, result: Ok(()) });
+                        return;
+                    }
+                    let options = VoiceOptions {
+                        engine: engine.as_deref(),
+                        ..VoiceOptions::default()
+                    };
+                    let result = client.transcribe_audio(&owner.session_id, &file, options,
+                        |job| send(VoiceMsg::JobProgress { id, job: job.clone() })).await
+                        .map_err(|error| {
+                            tracing::error!(target: "vis_tui::voice", audio_file = %file.display(), %error, "voice-asr-failed");
+                            error.to_string()
+                        });
+                    if result.is_err() {
+                        // Keep the audio of a recording nothing could transcribe.
+                        match cache.keep(&file) {
+                            Ok(path) => {
+                                tracing::info!(target: "vis_tui::voice", audio_file = %path.display(), "voice-audio-kept")
+                            }
+                            Err(error) => {
+                                tracing::warn!(target: "vis_tui::voice", %error, "voice-audio-backup-failed")
                             }
                         }
-                        Err(error) => send(VoiceMsg::CaptureStopped {
-                            id,
-                            result: Err(error.to_string()),
-                        }),
                     }
+                    send(VoiceMsg::Transcript { id, result });
                 }))
             }
             VoiceEffect::Play {
@@ -184,6 +256,18 @@ impl Drop for VoiceRuntime {
     fn drop(&mut self) {
         self.playback.store(u64::MAX, Ordering::Release);
     }
+}
+
+/// Stop the dictation stream of `id` and wait until its queue is drained.
+async fn finish_dictation(slot: &Dictations, id: u64, cancel: bool) -> Option<dictate::Outcome> {
+    let entry = slot
+        .lock()
+        .ok()
+        .and_then(|mut slot| slot.take())
+        .filter(|entry| entry.id == id)?;
+    entry.control.cancel.store(cancel, Ordering::Release);
+    entry.control.stop.store(true, Ordering::Release);
+    entry.task.await.ok()
 }
 
 fn ended(send: impl Fn(VoiceMsg), id: u64, result: anyhow::Result<()>, failure: &str) {

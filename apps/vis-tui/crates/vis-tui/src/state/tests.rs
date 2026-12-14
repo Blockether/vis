@@ -2003,7 +2003,7 @@ fn voice_message(app: &mut App, verb: &str) -> Update {
 fn simulated_transcription(app: &mut App, before_finish: impl FnOnce(&mut App)) -> Update {
     use crate::voice::{VoiceEffect, VoiceMsg};
     let started = voice_message(app, "toggle-voice-recording");
-    let [VoiceEffect::StartCapture { id }] = started.voice.as_slice() else {
+    let [VoiceEffect::StartCapture { id, .. }] = started.voice.as_slice() else {
         panic!("{:?}", started.voice);
     };
     app.reduce(Message::Voice(VoiceMsg::CaptureStarted {
@@ -2048,6 +2048,61 @@ fn voice_appends_only_to_its_original_tab_and_auto_submits_only_if_focused() {
         if row.draft.text == "first line\nspoken text\nspoken text")
     );
     assert!(session(&app).draft.text.is_empty());
+}
+
+#[test]
+fn dictated_chunks_replace_their_own_span_in_the_composer() {
+    use crate::voice::{VoiceEffect, VoiceMsg};
+    let mut app = open();
+    draft(&mut app, "first line");
+    let started = voice_message(&mut app, "toggle-voice-recording");
+    let [VoiceEffect::StartCapture { id, .. }] = started.voice.as_slice() else {
+        panic!("{:?}", started.voice);
+    };
+    let id = *id;
+    app.reduce(Message::Voice(VoiceMsg::CaptureStarted {
+        id,
+        result: Ok(()),
+    }));
+    let update = app.reduce(Message::Voice(VoiceMsg::Partial {
+        id,
+        text: " hello".into(),
+    }));
+    assert!(update.voice.is_empty());
+    assert_eq!(session(&app).draft.text, "first line\nhello");
+    app.reduce(Message::Voice(VoiceMsg::Partial {
+        id,
+        text: "there".into(),
+    }));
+    assert_eq!(session(&app).draft.text, "first line\nhello there");
+    app.reduce(Message::Voice(VoiceMsg::CancelCapture));
+    assert_eq!(session(&app).draft.text, "first line");
+}
+
+#[test]
+fn a_typed_edit_during_dictation_is_not_overwritten() {
+    use crate::voice::{VoiceEffect, VoiceMsg};
+    let mut app = open();
+    let started = voice_message(&mut app, "toggle-voice-recording");
+    let [VoiceEffect::StartCapture { id, .. }] = started.voice.as_slice() else {
+        panic!("{:?}", started.voice);
+    };
+    let id = *id;
+    app.reduce(Message::Voice(VoiceMsg::CaptureStarted {
+        id,
+        result: Ok(()),
+    }));
+    app.reduce(Message::Voice(VoiceMsg::Partial {
+        id,
+        text: "hello".into(),
+    }));
+    draft(&mut app, "hand written");
+    app.reduce(Message::Voice(VoiceMsg::Partial {
+        id,
+        text: "there".into(),
+    }));
+    // The typed text stays, and the dictation continues as a fresh span under it.
+    assert_eq!(session(&app).draft.text, "hand written\nhello there");
 }
 
 #[test]

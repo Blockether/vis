@@ -2,6 +2,7 @@
 
 #[macro_use]
 mod sample;
+mod dictate;
 mod picker;
 mod playback;
 pub mod recorder;

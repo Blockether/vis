@@ -15,7 +15,7 @@ use std::{
 };
 use tempfile::{NamedTempFile, TempPath};
 
-const RATE: u32 = 16000;
+pub(super) const RATE: u32 = 16000;
 const STARTUP: Duration = Duration::from_millis(150);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -259,6 +259,11 @@ impl Recorder {
         Ok(Self { backend, path })
     }
 
+    /// The file the backend writes. Read it while recording to stream chunks.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     pub fn stop(self) -> anyhow::Result<TempPath> {
         match self.backend {
             Backend::Native(native) => native.finish()?,
@@ -486,6 +491,8 @@ fn write_capture(
                 writer.sample(i16::from_sample(sample))?;
             }
         }
+        // Keep an incremental reader close to the microphone, not to the write buffer.
+        writer.flush()?;
     }
     writer.finish()
 }
@@ -524,6 +531,10 @@ impl WaveWriter {
         self.out.write_all(&data.to_le_bytes())?;
         self.size += 2;
         Ok(())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.out.flush()
     }
 
     fn finish(mut self) -> io::Result<u32> {

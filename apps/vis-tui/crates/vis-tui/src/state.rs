@@ -314,6 +314,8 @@ pub struct App {
     pub theme_id: Option<String>,
     pub notices: VecDeque<Value>,
     pub voice: VoiceState,
+    /// Composer range a running dictation writes, replaced in place on every chunk.
+    dictation: Option<voice::DictationSpan>,
     voice_submit_serial: u64,
     tabs: Vec<String>,
     models: BTreeMap<String, SessionState>,
@@ -337,6 +339,7 @@ impl App {
             theme_id,
             notices: VecDeque::new(),
             voice: VoiceState::default(),
+            dictation: None,
             voice_submit_serial: 0,
             tabs: Vec::new(),
             models: BTreeMap::new(),

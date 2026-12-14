@@ -211,6 +211,10 @@ struct Capture {
     owner: VoiceOwner,
     engine: Option<String>,
     phase: CapturePhase,
+    /// Text already handed to the composer while the recording continued.
+    dictated: String,
+    /// Progress note appended to the recording label, such as a model download.
+    notice: Option<String>,
 }
 
 #[derive(Debug)]
@@ -258,6 +262,16 @@ pub enum VoiceMsg {
         id: u64,
         result: Result<String, String>,
     },
+    /// A transcribed chunk, shown in the composer while the recording continues.
+    Partial {
+        id: u64,
+        text: String,
+    },
+    /// Progressive dictation covered the whole recording, so the composer already holds it.
+    Dictated {
+        id: u64,
+        result: Result<(), String>,
+    },
     PlayRecordings {
         session_id: String,
         oldest_first: Vec<Recording>,
@@ -300,6 +314,8 @@ pub enum VoiceEffect {
     },
     StartCapture {
         id: u64,
+        owner: VoiceOwner,
+        engine: Option<String>,
     },
     FinishCapture {
         id: u64,
@@ -322,6 +338,16 @@ pub enum VoiceEffect {
     },
     StopPlayback {
         generation: u64,
+    },
+    /// Replace the text this recording owns in the composer; an empty text removes it.
+    Dictate {
+        owner: VoiceOwner,
+        id: u64,
+        text: String,
+    },
+    /// Send the draft a dictation has already written into the composer.
+    Submit {
+        owner: VoiceOwner,
     },
 }
 
@@ -366,11 +392,13 @@ fn start(
     let id = state.id();
     state.capture = Some(Capture {
         id,
-        owner,
-        engine,
+        owner: owner.clone(),
+        engine: engine.clone(),
         phase: CapturePhase::Starting { pending: None },
+        dictated: String::new(),
+        notice: None,
     });
-    effects.push(VoiceEffect::StartCapture { id });
+    effects.push(VoiceEffect::StartCapture { id, owner, engine });
 }
 
 fn stop(state: &mut VoiceState, action: Stop, effects: &mut Vec<VoiceEffect>) {
@@ -399,6 +427,14 @@ fn stop(state: &mut VoiceState, action: Stop, effects: &mut Vec<VoiceEffect>) {
         capture.phase = CapturePhase::Finishing(action);
         if action == Stop::Cancel {
             state.input_status = Slot::default();
+            if !capture.dictated.trim().is_empty() {
+                effects.push(VoiceEffect::Dictate {
+                    owner: capture.owner.clone(),
+                    id: capture.id,
+                    text: String::new(),
+                });
+                capture.dictated.clear();
+            }
         }
         effects.push(VoiceEffect::FinishCapture {
             id: capture.id,
@@ -467,21 +503,22 @@ pub fn update(state: &mut VoiceState, msg: VoiceMsg) -> Vec<VoiceEffect> {
         VoiceMsg::CancelCapture => stop(state, Stop::Cancel, &mut effects),
         VoiceMsg::Tick(now) => {
             state.now_ms = state.now_ms.max(now);
-            if let Some(Capture {
-                phase: CapturePhase::Recording { since },
-                ..
-            }) = &state.capture
-            {
-                let elapsed = state.now_ms.saturating_sub(*since) / 1000;
-                let text = format!("● Recording {:02}:{:02}", elapsed / 60, elapsed % 60);
-                if state
+            let label = match &state.capture {
+                Some(Capture {
+                    phase: CapturePhase::Recording { since },
+                    notice,
+                    ..
+                }) => Some(recording_label(state.now_ms, *since, notice.as_deref())),
+                _ => None,
+            };
+            if let Some(text) = label
+                && state
                     .input_status
                     .status
                     .as_ref()
                     .is_none_or(|s| s.text != text)
-                {
-                    state.input_status.set(state.sequence, text, Level::Warn);
-                }
+            {
+                state.input_status.set(state.sequence, text, Level::Warn);
             }
         }
         VoiceMsg::CaptureStarted { id, result } => {
@@ -493,6 +530,8 @@ pub fn update(state: &mut VoiceState, msg: VoiceMsg) -> Vec<VoiceEffect> {
                         capture.phase = CapturePhase::Recording {
                             since: state.now_ms,
                         };
+                        capture.dictated.clear();
+                        capture.notice = None;
                         state
                             .input_status
                             .set(state.sequence, "● Recording 00:00", Level::Warn);
@@ -542,6 +581,12 @@ pub fn update(state: &mut VoiceState, msg: VoiceMsg) -> Vec<VoiceEffect> {
                 state
                     .input_status
                     .set(state.sequence, progress_label(&job), Level::Info);
+            } else if let Some(capture) = state.capture.as_mut().filter(|capture| capture.id == id)
+                && let CapturePhase::Recording { since } = &capture.phase
+            {
+                capture.notice = Some(progress_note(&job));
+                let text = recording_label(state.now_ms, *since, capture.notice.as_deref());
+                state.input_status.set(state.sequence, text, Level::Warn);
             }
         }
         VoiceMsg::Transcript { id, result } => {
@@ -557,6 +602,13 @@ pub fn update(state: &mut VoiceState, msg: VoiceMsg) -> Vec<VoiceEffect> {
                         None,
                     ),
                     Ok(text) => {
+                        if !capture.dictated.trim().is_empty() {
+                            effects.push(VoiceEffect::Dictate {
+                                owner: capture.owner.clone(),
+                                id,
+                                text: String::new(),
+                            });
+                        }
                         let auto_submit = state.active.as_deref() == Some(&capture.owner.tab_key)
                             && state.armed(&capture.owner.tab_key);
                         effects.push(VoiceEffect::Append {
@@ -564,6 +616,67 @@ pub fn update(state: &mut VoiceState, msg: VoiceMsg) -> Vec<VoiceEffect> {
                             text,
                             auto_submit,
                         });
+                        notify(
+                            &mut effects,
+                            "✓ Voice appended to input",
+                            Level::Success,
+                            None,
+                        );
+                    }
+                    Err(error) => {
+                        state
+                            .input_status
+                            .set(state.sequence, "○ Voice failed", Level::Error);
+                        state.input_status.expires = Some(state.now_ms.saturating_add(3000));
+                        notify(
+                            &mut effects,
+                            format!("Voice failed: {error}"),
+                            Level::Error,
+                            None,
+                        );
+                    }
+                }
+            }
+        }
+        VoiceMsg::Partial { id, text } => {
+            if let Some(capture) = state.capture.as_mut().filter(|capture| capture.id == id) {
+                let text = text.trim();
+                let live = !text.is_empty()
+                    && !matches!(capture.phase, CapturePhase::Finishing(Stop::Cancel));
+                if live {
+                    if !capture.dictated.is_empty() {
+                        capture.dictated.push(' ');
+                    }
+                    capture.dictated.push_str(text);
+                    capture.notice = None;
+                    effects.push(VoiceEffect::Dictate {
+                        owner: capture.owner.clone(),
+                        id,
+                        text: capture.dictated.clone(),
+                    });
+                }
+            }
+        }
+        VoiceMsg::Dictated { id, result } => {
+            if transcribing(state, id)
+                && let Some(capture) = state.capture.take()
+            {
+                state.input_status = Slot::default();
+                match result {
+                    Ok(()) if capture.dictated.trim().is_empty() => notify(
+                        &mut effects,
+                        "Voice produced no audible text",
+                        Level::Warn,
+                        None,
+                    ),
+                    Ok(()) => {
+                        if state.active.as_deref() == Some(&capture.owner.tab_key)
+                            && state.armed(&capture.owner.tab_key)
+                        {
+                            effects.push(VoiceEffect::Submit {
+                                owner: capture.owner,
+                            });
+                        }
                         notify(
                             &mut effects,
                             "✓ Voice appended to input",
@@ -692,6 +805,25 @@ pub fn update(state: &mut VoiceState, msg: VoiceMsg) -> Vec<VoiceEffect> {
         }
     }
     effects
+}
+
+/// Recording label with the elapsed time and the live progress note.
+fn recording_label(now_ms: u64, since: u64, notice: Option<&str>) -> String {
+    let elapsed = now_ms.saturating_sub(since) / 1000;
+    let mut text = format!("● Recording {:02}:{:02}", elapsed / 60, elapsed % 60);
+    if let Some(notice) = notice {
+        text.push_str(" · ");
+        text.push_str(notice);
+    }
+    text
+}
+
+/// The progress label without its leading dot, for use beside the recording label.
+fn progress_note(value: &Value) -> String {
+    progress_label(value)
+        .trim_start_matches('●')
+        .trim_start()
+        .to_owned()
 }
 
 fn transcribing(state: &VoiceState, id: u64) -> bool {

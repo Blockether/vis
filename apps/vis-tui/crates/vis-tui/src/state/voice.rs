@@ -3,6 +3,21 @@
 use super::{App, Draft, SessionMsg, SessionState, Turn, TurnStatus, Update};
 use crate::voice::{self, VoiceEffect, VoiceMsg, VoiceOwner, recordings};
 
+/// The composer range a running dictation owns, so it can be replaced or retracted.
+#[derive(Clone, Debug)]
+pub(super) struct DictationSpan {
+    owner: VoiceOwner,
+    id: u64,
+    /// Start of the text, before the separator that joined it to the draft.
+    start: usize,
+    /// Start of the dictated text, after that separator.
+    body: usize,
+    /// End of the dictated text.
+    end: usize,
+    /// The text last written there, so a user edit is never overwritten blindly.
+    text: String,
+}
+
 fn owner(session: &SessionState) -> VoiceOwner {
     VoiceOwner {
         session_id: session.id.clone(),
@@ -47,6 +62,10 @@ impl App {
                 } => {
                     self.append_transcript(owner, text, auto_submit, out);
                 }
+                VoiceEffect::Dictate { owner, id, text } => {
+                    self.dictate(owner, id, text, out);
+                }
+                VoiceEffect::Submit { owner } => self.submit_voice_draft(owner, out),
                 effect => out.voice.push(effect),
             }
         }
@@ -102,16 +121,104 @@ impl App {
         });
         session.action(SessionMsg::SetDraft(draft), out);
         out.repaint |= focused;
-        if auto_submit && focused && !session.cancelling() {
-            let now_ms = self.voice.now_ms();
-            self.voice_submit_serial = self.voice_submit_serial.wrapping_add(1);
-            let client_id = format!(
-                "tui-voice-{}-{now_ms}-{}",
-                std::process::id(),
-                self.voice_submit_serial
-            );
-            session.action(SessionMsg::Submit { client_id, now_ms }, out);
+        if auto_submit {
+            self.submit_voice_draft(owner, out);
         }
+    }
+
+    /// Replace the span a running dictation owns; an empty text removes it.
+    fn dictate(&mut self, owner: VoiceOwner, id: u64, text: String, out: &mut Update) {
+        if !self.tabs.contains(&owner.session_id) {
+            if self.dictation.as_ref().is_some_and(|span| span.id == id) {
+                self.dictation = None;
+            }
+            return;
+        }
+        let focused = self
+            .opened
+            .as_ref()
+            .is_some_and(|s| s.id == owner.session_id);
+        let span = self
+            .dictation
+            .clone()
+            .filter(|span| span.id == id && span.owner.session_id == owner.session_id);
+        let Some(session) = self
+            .models
+            .get_mut(&owner.session_id)
+            .filter(|s| tab_key(s) == owner.tab_key)
+        else {
+            return;
+        };
+        let mut draft = session.draft.clone();
+        let owned = span
+            .as_ref()
+            .filter(|span| draft.text.get(span.body..span.end) == Some(span.text.as_str()));
+        self.dictation = match owned {
+            Some(span) if text.is_empty() => {
+                draft.text.replace_range(span.start..span.end, "");
+                None
+            }
+            Some(span) => {
+                draft.text.replace_range(span.body..span.end, &text);
+                Some(DictationSpan {
+                    end: span.body + text.len(),
+                    text,
+                    ..span.clone()
+                })
+            }
+            None if text.is_empty() => None,
+            None => {
+                if draft.text.trim().is_empty() {
+                    draft.text.clear();
+                }
+                let start = draft.text.len();
+                if start > 0 {
+                    draft.text.push('\n');
+                }
+                let body = draft.text.len();
+                draft.text.push_str(&text);
+                Some(DictationSpan {
+                    owner,
+                    id,
+                    start,
+                    body,
+                    end: draft.text.len(),
+                    text,
+                })
+            }
+        };
+        draft.cursor = None;
+        session.action(SessionMsg::SetDraft(draft), out);
+        out.repaint |= focused;
+    }
+
+    /// Send the draft that a dictation already wrote into the composer.
+    fn submit_voice_draft(&mut self, owner: VoiceOwner, out: &mut Update) {
+        let focused = self
+            .opened
+            .as_ref()
+            .is_some_and(|s| s.id == owner.session_id);
+        if !focused {
+            return;
+        }
+        let now_ms = self.voice.now_ms();
+        let Some(session) = self
+            .models
+            .get_mut(&owner.session_id)
+            .filter(|s| tab_key(s) == owner.tab_key)
+        else {
+            return;
+        };
+        if session.cancelling() {
+            return;
+        }
+        self.voice_submit_serial = self.voice_submit_serial.wrapping_add(1);
+        let client_id = format!(
+            "tui-voice-{}-{now_ms}-{}",
+            std::process::id(),
+            self.voice_submit_serial
+        );
+        session.action(SessionMsg::Submit { client_id, now_ms }, out);
     }
 }
 

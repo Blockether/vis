@@ -243,6 +243,18 @@ pub(super) fn temp_audio(filename: &str) -> io::Result<TempPath> {
 }
 
 impl RecordingCache {
+    /// Copy a finished recording aside so a failed transcription keeps its audio.
+    pub fn keep(&self, source: &Path) -> io::Result<PathBuf> {
+        let name = source
+            .file_name()
+            .unwrap_or_else(|| std::ffi::OsStr::new("dictation.wav"));
+        let dir = self.root.join("dictation");
+        fs::create_dir_all(&dir)?;
+        let target = dir.join(name);
+        fs::copy(source, &target)?;
+        Ok(target)
+    }
+
     pub fn new(root: PathBuf) -> Self {
         Self {
             root,

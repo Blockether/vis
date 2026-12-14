@@ -27,7 +27,7 @@ fn start(state: &mut VoiceState, owner: VoiceOwner) -> u64 {
             engine: None,
         },
     );
-    let [VoiceEffect::StartCapture { id }] = effects.as_slice() else {
+    let [VoiceEffect::StartCapture { id, .. }] = effects.as_slice() else {
         panic!("{effects:?}")
     };
     *id
@@ -40,6 +40,146 @@ fn finish(state: &mut VoiceState, owner: &VoiceOwner, id: u64) {
 
 fn notify(effects: &[VoiceEffect], expected: &str, level: Level) {
     assert!(effects.iter().any(|effect| matches!(effect, VoiceEffect::Notify { text, level: l, .. } if text == expected && *l == level)), "{effects:?}");
+}
+
+fn partial(state: &mut VoiceState, id: u64, text: &str) -> Vec<VoiceEffect> {
+    update(
+        state,
+        VoiceMsg::Partial {
+            id,
+            text: text.into(),
+        },
+    )
+}
+
+#[test]
+fn streamed_chunks_grow_the_composer_text_while_recording() {
+    let mut state = VoiceState::default();
+    let original = owner("tab-1", "s1");
+    let id = start(&mut state, original.clone());
+    update(&mut state, VoiceMsg::CaptureStarted { id, result: Ok(()) });
+    let effects = partial(&mut state, id, " hello");
+    assert!(
+        matches!(effects.as_slice(), [VoiceEffect::Dictate { owner: observed, id: actual, text }]
+        if *observed == original && *actual == id && text == "hello")
+    );
+    let effects = partial(&mut state, id, "there ");
+    assert!(
+        matches!(effects.as_slice(), [VoiceEffect::Dictate { text, .. }] if text == "hello there")
+    );
+    assert_eq!(state.status().unwrap().text, "● Recording 00:00");
+}
+
+#[test]
+fn engine_progress_rides_beside_the_recording_label() {
+    let mut state = VoiceState::default();
+    let original = owner("tab-1", "s1");
+    let id = start(&mut state, original.clone());
+    update(&mut state, VoiceMsg::CaptureStarted { id, result: Ok(()) });
+    update(&mut state, VoiceMsg::Tick(4000));
+    update(
+        &mut state,
+        VoiceMsg::JobProgress {
+            id,
+            job: json!({"phase":"preparing", "progress":40}),
+        },
+    );
+    assert_eq!(
+        state.status().unwrap().text,
+        "● Recording 00:04 · Preparing voice engine 40%"
+    );
+    partial(&mut state, id, "hello");
+    update(&mut state, VoiceMsg::Tick(5000));
+    assert_eq!(state.status().unwrap().text, "● Recording 00:05");
+}
+
+#[test]
+fn a_dictated_capture_commits_without_uploading_the_file_again() {
+    let mut state = VoiceState::default();
+    let original = owner("tab-1", "s1");
+    let id = start(&mut state, original.clone());
+    update(&mut state, VoiceMsg::CaptureStarted { id, result: Ok(()) });
+    partial(&mut state, id, "hello");
+    finish(&mut state, &original, id);
+    update(&mut state, VoiceMsg::CaptureStopped { id, result: Ok(()) });
+    let effects = update(&mut state, VoiceMsg::Dictated { id, result: Ok(()) });
+    assert!(
+        !effects
+            .iter()
+            .any(|effect| matches!(effect, VoiceEffect::Append { .. })),
+        "{effects:?}"
+    );
+    notify(&effects, "✓ Voice appended to input", Level::Success);
+    assert!(state.status().is_none());
+    assert!(!state.recording());
+}
+
+#[test]
+fn an_armed_dictated_capture_submits_the_existing_draft() {
+    let mut state = VoiceState::default();
+    update(&mut state, VoiceMsg::SetActive(Some("tab-1".into())));
+    update(&mut state, VoiceMsg::ToggleConversation("tab-1".into()));
+    let original = owner("tab-1", "s1");
+    let id = start(&mut state, original.clone());
+    update(&mut state, VoiceMsg::CaptureStarted { id, result: Ok(()) });
+    partial(&mut state, id, "hello");
+    finish(&mut state, &original, id);
+    update(&mut state, VoiceMsg::CaptureStopped { id, result: Ok(()) });
+    assert!(matches!(
+        update(&mut state, VoiceMsg::Dictated { id, result: Ok(()) }).first(),
+        Some(VoiceEffect::Submit { owner }) if *owner == original
+    ));
+}
+
+#[test]
+fn cancelling_a_dictated_capture_retracts_the_composer_text() {
+    let mut state = VoiceState::default();
+    let original = owner("tab-1", "s1");
+    let id = start(&mut state, original.clone());
+    update(&mut state, VoiceMsg::CaptureStarted { id, result: Ok(()) });
+    partial(&mut state, id, "hello");
+    let effects = update(&mut state, VoiceMsg::CancelCapture);
+    assert!(
+        matches!(effects.first(), Some(VoiceEffect::Dictate { text, .. }) if text.is_empty()),
+        "{effects:?}"
+    );
+    assert!(matches!(
+        effects.get(1),
+        Some(VoiceEffect::FinishCapture {
+            transcribe: false,
+            ..
+        })
+    ));
+    update(&mut state, VoiceMsg::CaptureStopped { id, result: Ok(()) });
+    assert!(!state.recording());
+    // A chunk that lands after the cancel cannot bring the text back.
+    assert!(partial(&mut state, id, "late").is_empty());
+}
+
+#[test]
+fn a_fallback_transcript_replaces_the_streamed_text() {
+    let mut state = VoiceState::default();
+    let original = owner("tab-1", "s1");
+    let id = start(&mut state, original.clone());
+    update(&mut state, VoiceMsg::CaptureStarted { id, result: Ok(()) });
+    partial(&mut state, id, "hello");
+    finish(&mut state, &original, id);
+    update(&mut state, VoiceMsg::CaptureStopped { id, result: Ok(()) });
+    let effects = update(
+        &mut state,
+        VoiceMsg::Transcript {
+            id,
+            result: Ok("hello whole file".into()),
+        },
+    );
+    assert!(
+        matches!(effects.first(), Some(VoiceEffect::Dictate { text, .. }) if text.is_empty()),
+        "{effects:?}"
+    );
+    assert!(
+        matches!(effects.get(1), Some(VoiceEffect::Append { text, .. }) if text == "hello whole file"),
+        "{effects:?}"
+    );
 }
 
 #[test]
