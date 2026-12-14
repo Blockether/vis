@@ -12,7 +12,8 @@
  */
 import { desktopInvoke } from './desktop';
 import { machineLabel, type FleetMachine } from './fleet';
-import { GatewayClient } from './gateway';
+import { GatewayClient, normalizeBase } from './gateway';
+import { currentLiveVoice, isLiveVoiceOf } from './live-voice-owner';
 import type { PushPermission } from './push';
 import { getGatewayNotify } from './storage';
 import type { GatewayConn, Session, SessionAlert } from './types';
@@ -179,6 +180,11 @@ export async function notifyDesktopFleet(machines: FleetMachine[]): Promise<void
         current.set(session.id, now);
         if (!wanted) continue;
         const reason = reasonFor(before?.get(session.id), now);
+        const voice = currentLiveVoice();
+        if (
+          reason === 'answer' && voice?.view.phase === 'live' && voice.view.turnId &&
+          !voice.view.outputMuted && isLiveVoiceOf(voice, normalizeBase(url), session.id)
+        ) continue;
         if (reason) pending.push({ conn: machine.conn, machine: label, session, reason });
       }
     }

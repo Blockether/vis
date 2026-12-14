@@ -29,6 +29,7 @@ const remote = vi.hoisted(() => ({
 }));
 
 vi.mock('./gateway', () => ({
+  normalizeBase: (url: string) => url,
   GatewayClient: class {
     async sessionAlert(_sid: string, reason: string) {
       if (!remote.isReachable) throw new Error('machine unreachable');
@@ -39,6 +40,7 @@ vi.mock('./gateway', () => ({
 }));
 
 import { notifyDesktopFleet, resetDesktopAlerts } from './desktop-notify';
+import * as voice from './live-voice-owner';
 import { setGatewayNotify } from './storage';
 import type { FleetMachine } from './fleet';
 import type { Session } from './types';
@@ -82,6 +84,18 @@ beforeEach(async () => {
 afterEach(() => {
   delete (window as DesktopWindow).__TAURI__;
   vi.restoreAllMocks();
+});
+
+it('skips the live answer but keeps other sessions and questions', async () => {
+  const invoke = stubDesktopHost();
+  vi.spyOn(voice, 'currentLiveVoice').mockReturnValue({
+    base: MACHINE, sid: 'a', view: { phase: 'live', outputMuted: false, turnId: 'turn' },
+  } as voice.LiveVoiceOwner);
+  await notifyDesktopFleet(fleet([session('a'), session('b')]));
+  await notifyDesktopFleet(fleet([session('a', { answer_count: 1 }), session('b', { answer_count: 1 })]));
+  await notifyDesktopFleet(fleet([session('a', { answer_count: 1, is_awaiting_input: true })]));
+  expect(remote.asked).toEqual(['answer', 'question']);
+  expect(alerts(invoke)).toHaveLength(2);
 });
 
 it('says nothing about the sessions that were already there', async () => {

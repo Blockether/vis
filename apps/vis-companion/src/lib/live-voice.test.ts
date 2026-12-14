@@ -127,11 +127,11 @@ function harness(muted = false) {
         samples,
       }),
     });
-  const commit = (epoch = 1, segment = 1) => {
+  const commit = (epoch = 1, segment = 1, turn = tid) => {
     emit({
       type: 'utterance.admitted',
       utterance_id: 1,
-      turn_id: tid,
+      turn_id: turn,
       idempotency_key: 'v:1',
       status: 'running',
     });
@@ -139,7 +139,7 @@ function harness(muted = false) {
       type: 'speech.committed',
       output_epoch: epoch,
       segment_id: segment,
-      turn_id: tid,
+      turn_id: turn,
       text: 'Hello',
       source: 'final',
     });
@@ -174,7 +174,66 @@ function harness(muted = false) {
   };
 }
 
+const cueFrames = 280 / L.frame_ms;
 describe('hands-free live session', () => {
+  it('plays Felt on admission and first audio only, without speech receipts', async () => {
+    const h = harness();
+    await h.session.start();
+    h.ready();
+    h.commit();
+    const samples = () => vi.mocked(h.audio.play).mock.calls.map(([pcm]) => pcm);
+    expect(samples()).toHaveLength(cueFrames);
+    h.output();
+    h.output();
+    h.commit(1, 2);
+    h.output(1, 0, 2);
+    expect(samples()).toHaveLength(2 * cueFrames + 2);
+    for (const [index, hz] of [147, 196].entries()) {
+      const frames = samples().slice(index * cueFrames, (index + 1) * cueFrames);
+      const pcm = frames.flatMap((frame) => Array.from(frame));
+      expect(Math.max(...pcm.map(Math.abs))).toBe(2300);
+      const cycles = pcm.filter((s, i) => s > 0 && pcm[i - 1] <= 0).length;
+      expect(Math.abs(cycles - hz * 0.28)).toBeLessThan(2);
+    }
+    for (const played of h.progress.slice(0, 2 * cueFrames)) played(L.frame_samples);
+    expect(h.controls().filter((event) => event.type === 'playback.receipt')).toEqual([]);
+  });
+
+  it('drops queued speech when interrupted during Felt', async () => {
+    const h = harness();
+    await h.session.start();
+    h.ready();
+    h.commit();
+    const limit = L.output_credit_ms / L.frame_ms;
+    for (let frame = 0; frame < limit; frame++) h.output(1, frame);
+    h.session.interrupt();
+    for (const played of h.progress.slice()) played(L.frame_samples);
+    expect(h.progress).toHaveLength(limit);
+    expect(h.controls().filter((event) => event.type === 'playback.receipt')).toEqual([]);
+  });
+
+  it('keeps Felt silent with muted output', async () => {
+    const h = harness();
+    await h.session.start();
+    h.ready();
+    h.session.setOutputMuted(true);
+    h.commit();
+    expect(h.audio.play).not.toHaveBeenCalled();
+  });
+
+  it('fits a full speech burst behind Felt without exceeding device credit', async () => {
+    const h = harness();
+    await h.session.start();
+    h.ready();
+    h.commit();
+    const limit = L.output_credit_ms / L.frame_ms;
+    for (let frame = 0; frame < limit; frame++) h.output(1, frame);
+    expect(h.progress).toHaveLength(limit);
+    for (const played of h.progress.slice(0, 2 * cueFrames)) played(L.frame_samples);
+    expect(h.progress).toHaveLength(limit + 2 * cueFrames);
+    expect(h.controls().filter((event) => event.type === 'playback.receipt')).toEqual([]);
+  });
+
   it('tells the user that the local speech model is preparing until the gateway is ready', async () => {
     const h = harness();
     await h.session.start();
@@ -198,7 +257,7 @@ describe('hands-free live session', () => {
     });
     expect(h.audio.stopOutput).toHaveBeenCalledTimes(stops);
     expect(h.controls().filter((event) => event.type === 'output.interrupt')).toEqual([]);
-    h.progress[0](480);
+    h.progress.at(-1)!(480);
     expect(h.controls().at(-1)).toMatchObject({ type: 'playback.receipt', played: 480 });
     expect(h.audio.capture).not.toHaveBeenCalled();
   });
@@ -219,7 +278,7 @@ describe('hands-free live session', () => {
     const captureStop = vi.mocked(h.audio.stopCapture).mock.invocationCallOrder.at(-1)!;
     expect(outputStop).toBeLessThan(captureStop);
     const receipts = h.controls().filter((event) => event.type === 'playback.receipt');
-    h.progress[0](480);
+    h.progress.at(-1)!(480);
     expect(h.controls().filter((event) => event.type === 'playback.receipt')).toEqual(receipts);
   });
 
@@ -534,7 +593,7 @@ describe('hands-free live session', () => {
         type: 'session.state',
         state: { ...state, output_epoch: turn + 1, agent: 'running' },
       });
-      h.commit(turn + 1, turn);
+      h.commit(turn + 1, turn, tid.slice(0, -2) + String(turn).padStart(2, '0'));
       h.output(turn + 1, 0, turn);
       h.output(turn + 1, 1, turn);
       h.progress.at(-2)!(480);
@@ -546,7 +605,7 @@ describe('hands-free live session', () => {
         sample_count: 960,
       });
     }
-    expect(h.audio.play).toHaveBeenCalledTimes(20);
+    expect(h.audio.play).toHaveBeenCalledTimes(10 * (2 * cueFrames + 2));
     expect(h.controls().filter((event) => String(event.type).startsWith('utterance'))).toEqual([]);
     expect(h.audio.capture).toHaveBeenCalledTimes(1);
     expect(h.controls().some((event) => event.type === 'task.cancel')).toBe(false);
@@ -640,7 +699,7 @@ describe('hands-free live session', () => {
     h.ready();
     h.commit();
     h.output();
-    expect(h.audio.play).toHaveBeenCalledTimes(1);
+    expect(h.audio.play).toHaveBeenCalledTimes(2 * cueFrames + 1);
     const stops = vi.mocked(h.audio.stopOutput).mock.calls.length;
     h.heard(2);
     h.emit({ type: 'output.interrupted', output_epoch: 2, abort: 'requested' });
@@ -648,10 +707,10 @@ describe('hands-free live session', () => {
     expect(vi.mocked(h.audio.stopOutput).mock.calls.length).toBeGreaterThan(stops);
     expect(h.session.current()).toMatchObject({ transcript: '', final: false });
     h.output();
-    expect(h.audio.play).toHaveBeenCalledTimes(1);
+    expect(h.audio.play).toHaveBeenCalledTimes(2 * cueFrames + 1);
     h.commit(2, 2);
     h.output(2, 0, 2);
-    expect(h.audio.play).toHaveBeenCalledTimes(2);
+    expect(h.audio.play).toHaveBeenCalledTimes(2 * cueFrames + 2);
     expect(h.controls().some((event) => event.type === 'output.interrupt')).toBe(false);
   });
   it('reports only played samples and ignores duplicate frames', async () => {
@@ -661,9 +720,9 @@ describe('hands-free live session', () => {
     h.commit();
     h.output();
     h.output();
-    expect(h.audio.play).toHaveBeenCalledTimes(1);
+    expect(h.audio.play).toHaveBeenCalledTimes(2 * cueFrames + 1);
     expect(h.controls().filter((event) => event.type === 'playback.receipt')).toEqual([]);
-    h.progress[0](240);
+    h.progress.at(-1)!(240);
     expect(h.controls().at(-1)).toEqual({
       type: 'playback.receipt',
       output_epoch: 1,
@@ -671,7 +730,7 @@ describe('hands-free live session', () => {
       played: 240,
     });
     h.session.interrupt();
-    h.progress[0](480);
+    h.progress.at(-1)!(480);
     expect(
       h
         .controls()

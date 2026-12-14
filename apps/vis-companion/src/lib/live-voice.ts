@@ -1,4 +1,5 @@
 import type { LiveVoiceAudio, LiveVoiceControl, LiveVoiceStatus } from './live-voice-audio';
+import { VoicePlayback } from './live-voice-playback';
 import { VoiceEchoGuard } from './live-voice-dsp';
 import {
   LIVE_VOICE_LIMITS as L,
@@ -61,6 +62,7 @@ export function liveVoiceStatus(view: LiveVoiceView): LiveVoiceStatus | null {
   };
 }
 type Segment = {
+  turnId: string;
   epoch: number;
   id: number;
   received: number;
@@ -106,7 +108,8 @@ export class LiveVoiceSession {
   private interruptEpoch: number | null = null;
   private segments = new Map<number, Segment>();
   private transcriptRevision = new Map<number, number>();
-  private ownedTurns = new Set<string>();
+  private ownedTurns = new Map<string, 'admitted' | 'speaking'>();
+  private readonly playback: VoicePlayback;
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   private connectTimer: ReturnType<typeof setTimeout> | null = null;
   private lastServerMessage = 0;
@@ -122,6 +125,9 @@ export class LiveVoiceSession {
     this.gateway = options.gateway;
     this.sid = options.sid;
     this.audio = options.audio;
+    this.playback = new VoicePlayback(this.audio, this.echo, () => {
+      void this.stop('Voice output failed.', true);
+    });
     this.changed = options.changed;
     this.socketFactory =
       options.socketFactory ?? ((url, protocols) => new WebSocket(url, protocols));
@@ -274,8 +280,7 @@ export class LiveVoiceSession {
         if (!this.view.state || event.output_epoch < this.view.state.output_epoch) return;
         if (!this.suppressed && event.output_epoch === this.view.state.output_epoch) return;
         if (this.interruptEpoch !== null && event.output_epoch <= this.interruptEpoch) return;
-        this.audio.stopOutput();
-        this.echo.stopOutput();
+        this.playback.stop();
         this.segments.clear();
         this.suppressed = false;
         this.interruptEpoch = null;
@@ -321,9 +326,12 @@ export class LiveVoiceSession {
         break;
       case 'utterance.admitted':
         this.uncertainAdmissions.delete(event.utterance_id);
-        this.ownedTurns.add(event.turn_id);
+        if (!this.ownedTurns.has(event.turn_id)) {
+          this.ownedTurns.set(event.turn_id, 'admitted');
+          if (!this.view.outputMuted && !this.suppressed) this.playback.cue('admitted');
+        }
         if (this.ownedTurns.size > 128)
-          this.ownedTurns.delete(this.ownedTurns.values().next().value!);
+          this.ownedTurns.delete(this.ownedTurns.keys().next().value!);
         // A notice describes an earlier request. A later admission makes it stale.
         this.update({ turnId: event.turn_id, message: null });
         break;
@@ -341,6 +349,7 @@ export class LiveVoiceSession {
         if (this.segments.size >= L.max_pending_segments)
           throw new Error('Too many pending speech segments.');
         this.segments.set(event.segment_id, {
+          turnId: event.turn_id,
           epoch: event.output_epoch,
           id: event.segment_id,
           received: 0,
@@ -383,8 +392,7 @@ export class LiveVoiceSession {
     )
       return;
     if (previous && state.output_epoch !== previous.output_epoch) {
-      this.audio.stopOutput();
-      this.echo.stopOutput();
+      this.playback.stop();
       this.segments.clear();
     }
     this.update({ state });
@@ -449,10 +457,12 @@ export class LiveVoiceSession {
       throw new Error('Voice output is out of order.');
     segment.received += frame.samples.length;
     const start = frame.sampleOffset;
-    const rendered = this.echo.submitted(frame.samples, this.audio.outputReferenceStartMs);
-    this.audio.play(frame.samples, (count) => {
+    if (this.ownedTurns.get(segment.turnId) === 'admitted') {
+      this.ownedTurns.set(segment.turnId, 'speaking');
+      this.playback.cue('speaking');
+    }
+    this.playback.play(frame.samples, (count) => {
       if (this.stopped || this.segments.get(segment.id) !== segment) return;
-      rendered(count);
       segment.played = Math.max(segment.played, start + count);
       try {
         this.receipt(segment);
@@ -475,8 +485,7 @@ export class LiveVoiceSession {
       this.segments.delete(segment.id);
   }
   interrupt(): void {
-    this.audio.stopOutput();
-    this.echo.stopOutput();
+    this.playback.stop();
     this.segments.clear();
     if (!this.ready || !this.view.state || this.stopped || this.suppressed) return;
     this.suppressed = true;
@@ -494,8 +503,10 @@ export class LiveVoiceSession {
   private releaseCapture(restartsOutput = this.captureGeneration !== null): void {
     // Native mute releases the microphone by changing the audio session.
     // Invalidate old output before that change instead of inventing playback credit.
-    if (this.audio.captureRestartsOutput && restartsOutput && this.segments.size)
-      this.interrupt();
+    if (this.audio.captureRestartsOutput && restartsOutput) {
+      if (this.segments.size) this.interrupt();
+      else if (this.playback.active) this.playback.stop();
+    }
     this.audio.stopCapture();
   }
   setMuted(muted: boolean): void {
@@ -536,7 +547,7 @@ export class LiveVoiceSession {
     if (this.stopped || this.stopping) return;
     this.stopping = true;
     // Flush conservative receipts before invalidating this connection.
-    this.audio.stopOutput();
+    this.playback.stop();
     if (this.socket?.readyState === 1) {
       try {
         this.send({ type: 'session.end' });
