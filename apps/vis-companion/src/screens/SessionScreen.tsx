@@ -1868,7 +1868,13 @@ export function SessionScreen({
       noteQueueDelta(item.turnId, null);
       setQueued((current) => current.filter((row) => row.turnId !== item.turnId));
       restoreCancelledQueued(item.turnId, item.request, images, { position, stored: false });
-      requestAnimationFrame(() => composerRef.current?.focus());
+      requestAnimationFrame(() => {
+        const editor = composerRef.current;
+        if (!editor || visit !== intakeGenerationRef.current) return;
+        editor.focus();
+        const end = editor.textLength;
+        editor.setSelectionRange(end, end);
+      });
     },
     [client, sid, draftMessageId, noteQueueDelta, restoreCancelledQueued],
   );

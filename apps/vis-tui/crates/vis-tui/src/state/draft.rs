@@ -32,6 +32,7 @@ impl Draft {
             other.text.clear();
         }
         self.append_with_separator(other, "\n\n");
+        self.cursor = Some(self.text.len());
     }
 
     fn append_with_separator(&mut self, other: Self, separator: &str) {

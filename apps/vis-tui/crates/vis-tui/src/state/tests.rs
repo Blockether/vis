@@ -2599,6 +2599,20 @@ fn older_history_reads_from_the_oldest_offset_down_to_explicit_zero() {
 #[path = "attach_recovery_tests.rs"]
 mod attach_recovery;
 
+#[test]
+fn editing_a_picture_only_row_moves_the_caret_past_the_existing_draft() {
+    let mut draft = Draft {
+        text: "już napisane".into(),
+        cursor: Some(0),
+        ..Draft::default()
+    };
+    draft.append_queued(Draft {
+        attachments: vec![json!({"filename":"shot.png"})],
+        ..Draft::default()
+    });
+    assert_eq!(draft.cursor, Some(draft.text.len()));
+}
+
 // User report: editing a row that another device queued with a picture brought back
 // only the text. The gateway holds the bytes; read them before the row is deleted.
 #[test]
@@ -2629,6 +2643,7 @@ fn editing_another_devices_row_reads_its_images_before_it_deletes_the_row() {
         2,
     );
     assert_eq!(session(&app).draft.text, "look at this");
+    assert_eq!(session(&app).draft.cursor, Some("look at this".len()));
     assert_eq!(session(&app).draft.attachments, [image]);
     assert!(session(&app).queue.rows.is_empty());
 }

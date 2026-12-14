@@ -6,6 +6,7 @@ import { useCommands } from '../lib/commands';
 import type { QueuedTurn, QueuePausedInfo } from '../lib/types';
 import { MOTION_KEY, useListMotion } from '../lib/list-motion';
 import { ChevronIcon, PencilIcon, SendIcon, TrashIcon } from './icons';
+import { QueuedPreview } from './ChatContent';
 import { Button } from '@/components/ui/button';
 
 type QueuedTurnsTrayProps = {
@@ -177,9 +178,11 @@ export function QueuedTurnsTray({
                     {/* No row number: a person can move the rows, so the place is the order. */}
                     <div className="flex min-w-0 flex-1 items-baseline gap-2 font-mono">
                       <span className="min-w-0 flex-1 truncate text-ui text-dialog-foreground">
-                        {item.preview ||
-                          item.attachments.map((attachment) => attachment.filename).join(', ') ||
-                          '(empty)'}
+                        {item.preview.includes('[IMAGE #') && item.attachments.length ? (
+                          <QueuedPreview item={item} client={client} sid={sid} />
+                        ) : (
+                          item.preview || item.attachments.map((attachment) => attachment.filename).join(', ') || '(empty)'
+                        )}
                       </span>
                       {isMarked && (
                         <span className="shrink-0 text-meta text-accent-ink">next iter</span>

@@ -38,11 +38,14 @@ const second: QueuedTurn = {
 };
 
 describe('queued turns tray', () => {
-  it('shows image references once, without a redundant filename badge', () => {
+  it('shows image references once, without a redundant filename badge', async () => {
     const preview = '[IMAGE #1] Inspect the screenshot';
+    const fetchTurnAttachments = vi.fn().mockResolvedValue([
+      { filename: 'manifest.png', media_type: 'image/png', base64: 'iVBORw0KGgo=' },
+    ]);
     render(
       <QueuedTurnsTray
-        client={gateway()}
+        client={gateway({ fetchTurnAttachments })}
         sid="session-1"
         onMove={() => {}}
         onEdit={noEdit}
@@ -53,8 +56,14 @@ describe('queued turns tray', () => {
       />,
     );
 
-    expect(screen.getByText(preview)).toBeVisible();
+    const chip = screen.getByRole('button', { name: 'Image #1' });
+    expect(chip).toBeVisible();
+    expect(screen.queryByText(/\[IMAGE #1\]/)).not.toBeInTheDocument();
+    expect(screen.getByText('Inspect the screenshot')).toBeVisible();
     expect(screen.queryByText('manifest.png')).not.toBeInTheDocument();
+    await waitFor(() => expect(fetchTurnAttachments).toHaveBeenCalledWith('session-1', 'turn-2', expect.any(AbortSignal)));
+    fireEvent.click(chip);
+    expect(await screen.findByRole('img', { name: 'manifest.png' })).toBeVisible();
   });
 
   it('keeps attachment-only and empty messages identifiable', () => {

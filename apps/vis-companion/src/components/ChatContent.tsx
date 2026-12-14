@@ -120,6 +120,7 @@ import type {
   ContentBlock,
   GatewayAttachment,
   DeliveredUserInput,
+  QueuedTurn,
   IterationAttachment,
   JsonValue,
   TranscriptAttachment,
@@ -3384,6 +3385,17 @@ function deliveredPictures(
     const media_type = typeof preview.media_type === 'string' ? preview.media_type : 'image/png';
     return { filename, media_type, source: 'user', ...(reference ? { reference } : {}) };
   });
+}
+
+/** Keep the queue's short preview, but open its pictures like a delivered message. */
+export function QueuedPreview({ item, client, sid }: { item: QueuedTurn; client: GatewayClient; sid: string }) {
+  const previews = item.attachments.map(({ filename, mediaType }) => ({ filename, media_type: mediaType }));
+  const fetched = useDeliveredPictures(client, sid, {
+    queued_turn_id: item.sending ? undefined : item.turnId,
+    request: item.request,
+    attachment_previews: previews,
+  });
+  return <UserMessageParts parts={parseUserMessage(item.preview)} pictures={deliveredPictures(previews, fetched)} />;
 }
 
 /** One delivered message: its text, its stored pictures once read, else its chips. */

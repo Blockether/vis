@@ -407,8 +407,13 @@ describe('queue order', () => {
       });
     });
     const editor = screen.getByLabelText('Message Vis');
+    // A browser can place the selection at the start when the editor gains focus.
+    editor.addEventListener('focus', () => window.getSelection()?.collapse(editor, 0), { once: true });
     fireEvent.click(await screen.findByRole('button', { name: 'Edit queued message 2' }));
     await waitFor(() => expect(editor).toHaveValue('Other request'));
+    await waitFor(() => expect(editor).toHaveFocus());
+    expect(editor).toHaveProperty('selectionStart', 'Other request'.length);
+    expect(editor).toHaveProperty('selectionEnd', 'Other request'.length);
     if (clear) fireEvent.change(editor, { target: { value: '' } });
     fireEvent.change(editor, { target: { value: 'New text' } });
     await act(async () => fireEvent.click(screen.getByRole('button', { name: /^(Send|Queue) message$/ })));
