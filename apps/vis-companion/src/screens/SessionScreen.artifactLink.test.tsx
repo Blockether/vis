@@ -64,14 +64,14 @@ describe('an attachment link in an answer', () => {
     expect(screen.getByRole('dialog', { name: 'mobile-preview.png' })).toBeInTheDocument();
   });
   // #193: a report generated in the TUI arrives as a durable session attachment.
-  it('opens a linked Markdown report using the attachment reader', async () => {
+  it.each(['attachment://', 'attachment:'])('opens a linked Markdown report using %s', async (scheme) => {
     const reportRow = {
       ...row,
       content: [
         {
           id: 'answer',
           type: 'prose',
-          markdown: `[Report](attachment://${ATTACHMENT_ID})`,
+          markdown: `[Report](${scheme}${ATTACHMENT_ID})`,
         },
       ],
       iterations: [

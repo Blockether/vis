@@ -68,10 +68,19 @@ function show(
 }
 
 describe("FilePanel", () => {
+  it("keeps only the tab close button for a single file", () => {
+    const onCloseFile = vi.fn();
+    show(gateway(), [{ path: APP }], APP, { onCloseFile });
+    expect(screen.queryByRole("button", { name: "Close files" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Close app.ts" }));
+    expect(onCloseFile).toHaveBeenCalledWith(APP);
+  });
+
   it("shows one tab for each file and the chosen file with code colours at its line", async () => {
     const client = gateway();
     show(client, [{ path: APP, line: 2 }, { path: NOTES }], APP);
 
+    expect(screen.getByRole("button", { name: "Close files" })).toBeVisible();
     const tabs = screen.getAllByRole("tab");
     expect(tabs.map((tab) => tab.textContent)).toEqual(["app.ts", "NOTES.md"]);
     expect(tabs[0]).toHaveAttribute("aria-selected", "true");

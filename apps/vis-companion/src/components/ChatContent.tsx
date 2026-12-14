@@ -524,7 +524,7 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
 type OpenAttachment = (attachmentId: string) => void;
 
 const ATTACHMENT_HREF =
-  /^attachment:\/\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+  /^attachment:(?:\/\/)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 function attachmentIdFromHref(href: string): string | null {
   return ATTACHMENT_HREF.exec(href)?.[1] ?? null;
 }

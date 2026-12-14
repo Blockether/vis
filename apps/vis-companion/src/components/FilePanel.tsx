@@ -226,12 +226,14 @@ export function FilePanel({
             );
           })}
         </div>
-        <CloseButton
-          aria-label="Close files"
-          size="sm"
-          className="self-center"
-          onClick={onClose}
-        />
+        {files.length > 1 && (
+          <CloseButton
+            aria-label="Close files"
+            size="sm"
+            className="self-center"
+            onClick={onClose}
+          />
+        )}
       </div>
       {shown && (
         <div

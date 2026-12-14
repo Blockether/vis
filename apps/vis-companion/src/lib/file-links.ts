@@ -36,6 +36,7 @@ const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:(?!\d)/;
 /** Resolve a file on the session host and its optional line range. */
 function fileTarget(raw: string): [string, Lines | null] | null {
   let text = raw.trim();
+  if (/^attachment:/i.test(text)) return null;
   if (/^file:\/\/\/./i.test(text)) text = text.slice(7);
   else if (!text || /^[#?]/.test(text) || text.startsWith('//') || SCHEME.test(text)) return null;
   const [encoded, lines] = splitLines(text);
