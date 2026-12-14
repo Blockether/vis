@@ -1,6 +1,112 @@
 use super::*;
+use vis_engine::cache::{Fingerprint, fingerprints};
 use vis_engine::transcript::text_message;
 use vis_providers::canonical::Role;
+
+/// The gateway appends replayed images after the growing conversation.
+/// Match that suffix separately so its measured charge is carried only once.
+struct Sample {
+    run: Run,
+    iteration: u64,
+    route: String,
+    tools: [u8; 32],
+    messages: Vec<Fingerprint>,
+    images: Option<Fingerprint>,
+    units: u64,
+    input: u64,
+}
+
+#[derive(Default)]
+pub(super) struct Prediction {
+    pub(super) units: u64,
+    pub(super) tokens: u64,
+    sample: Option<Sample>,
+}
+
+#[derive(Default)]
+pub(super) struct Measurements(std::collections::VecDeque<Sample>);
+
+fn has_image(message: &vis_providers::canonical::Message) -> bool {
+    message
+        .parts
+        .iter()
+        .any(|part| matches!(part.content, Content::Image { .. }))
+}
+
+impl Measurements {
+    pub(super) fn predict(
+        &self,
+        call: &CallRequest,
+        route: &str,
+        request: &CanonicalRequest,
+        history: Option<&vis_engine::driver::SettledHistory>,
+        table: &vis_engine::request_health::Calibration,
+    ) -> Prediction {
+        let units = vis_engine::request_health::estimate_input_with_history(
+            request,
+            history.map(|h| &h.estimate),
+        );
+        let mut prediction = Prediction {
+            units,
+            tokens: table.tokens(route, units),
+            sample: None,
+        };
+        let run = &call.run;
+        if run.run_id.is_empty() || run.session_id.is_empty() {
+            return prediction;
+        }
+        let mut messages = fingerprints(
+            &request.messages,
+            history.and_then(|h| h.fingerprints.as_ref()),
+        );
+        if messages.is_empty() {
+            return prediction;
+        }
+        let images = if request.messages.last().is_some_and(has_image) {
+            messages.pop()
+        } else {
+            None
+        };
+        let tools =
+            vis_codec::etag::sha256(&serde_json::to_vec(&request.tools).unwrap_or_default());
+        if let Some(old) = self
+            .0
+            .iter()
+            .find(|old| &old.run == run && old.route == route)
+            && old.iteration.checked_add(1) == Some(call.iteration)
+            && old.tools == tools
+            && old.images == images
+            && messages.starts_with(&old.messages)
+            && let Some(delta) = units.checked_sub(old.units)
+            && let Some(suffix) = request.messages.get(old.messages.len()..messages.len())
+            && !suffix.iter().any(has_image)
+        {
+            prediction.tokens = old.input.saturating_add(table.tokens(route, delta));
+        }
+        prediction.sample = Some(Sample {
+            run: run.clone(),
+            iteration: call.iteration,
+            route: route.into(),
+            messages,
+            images,
+            tools,
+            units,
+            input: 0,
+        });
+        prediction
+    }
+
+    pub(super) fn record(&mut self, prediction: Prediction, input: u64) {
+        if let Some(mut sample) = prediction.sample
+            && input > 0
+        {
+            sample.input = input;
+            self.0.retain(|old| old.run != sample.run);
+            self.0.push_front(sample);
+            self.0.truncate(64);
+        }
+    }
+}
 
 impl ModelDriver {
     pub(super) async fn preflight(
@@ -9,16 +115,13 @@ impl ModelDriver {
         facts: &ProviderFacts,
         style: ApiStyle,
         model: &Model,
-        history: Option<&vis_engine::request_health::EstimateSpan>,
-        route: &str,
-    ) -> Result<(Option<ExactInputCount>, u64), Failed> {
-        let estimate = vis_engine::request_health::estimate_input_with_history(request, history);
+        tokens: u64,
+    ) -> Result<Option<ExactInputCount>, Failed> {
         // Codex has no exact input counter. Let the server decide whether the
         // request fits; keep the byte estimate for learning from accepted usage.
         if facts.provider == "openai-codex" && style == ApiStyle::Responses {
-            return Ok((None, estimate));
+            return Ok(None);
         }
-        let tokens = self.0.calibration.table.borrow().tokens(route, estimate);
         // This check does not reserve output tokens by default.
         let limit = model.input_budget(0);
         let direct =
@@ -34,10 +137,7 @@ impl ModelDriver {
             model: request.model.clone(),
             tokens: count.tokens,
         });
-        if let Some(exact) = &exact {
-            self.0.learn(route, request, estimate, exact.tokens);
-        }
-        Ok((exact, estimate))
+        Ok(exact)
     }
 
     /// Count a system prompt with the provider's own counter, as the model sees it.

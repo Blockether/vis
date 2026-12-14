@@ -287,6 +287,16 @@ pub struct FingerprintSpan {
     marks: Arc<Vec<Fingerprint>>,
 }
 
+/// Reuse the settled prefix without retaining prompt contents.
+pub fn fingerprints(messages: &[Message], history: Option<&FingerprintSpan>) -> Vec<Fingerprint> {
+    if messages.len() > MESSAGE_LIMIT {
+        return Vec::new();
+    }
+    history
+        .and_then(|span| span.collect(messages))
+        .unwrap_or_else(|| messages.iter().map(fingerprint).collect())
+}
+
 impl FingerprintSpan {
     pub fn new(start: usize, marks: Arc<Vec<Fingerprint>>) -> Self {
         Self { start, marks }
@@ -334,13 +344,7 @@ impl Sample {
         breakpoints: Vec<usize>,
         history: Option<&FingerprintSpan>,
     ) -> Self {
-        let fingerprints = if messages.len() <= MESSAGE_LIMIT {
-            history
-                .and_then(|span| span.collect(messages))
-                .unwrap_or_else(|| messages.iter().map(fingerprint).collect())
-        } else {
-            Vec::new()
-        };
+        let fingerprints = fingerprints(messages, history);
         Self {
             route,
             context,

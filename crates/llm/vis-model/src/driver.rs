@@ -310,6 +310,7 @@ type SaveCalibration = Rc<dyn Fn(&vis_engine::request_health::Calibration)>;
 /// a restart keeps them.
 #[derive(Default)]
 struct Learned {
+    measurements: RefCell<preflight::Measurements>,
     table: RefCell<vis_engine::request_health::Calibration>,
     save: Option<SaveCalibration>,
 }
@@ -383,6 +384,7 @@ impl ModelDriverBuilder {
         save: SaveCalibration,
     ) -> Self {
         self.0.calibration = Rc::new(Learned {
+            measurements: RefCell::default(),
             table: RefCell::new(saved),
             save: Some(save),
         });
@@ -1314,7 +1316,7 @@ impl ModelDriver {
         let mut repaired = false;
         let mut needs_preflight = true;
         let mut exact_count = None;
-        let mut estimate = 0;
+        let mut prediction = preflight::Prediction::default();
         let route = format!("{id}/{}", model.name);
         loop {
             if id == "opencode-go" && !call.run.session_id.is_empty() {
@@ -1345,9 +1347,16 @@ impl ModelDriver {
                 .as_ref()
                 .filter(|_| std::ptr::eq(sent, &request));
             if needs_preflight {
-                let span = history.map(|history| &history.estimate);
-                (exact_count, estimate) = self
-                    .preflight(sent, &facts, style, model, span, &route)
+                let learned = &self.0.calibration;
+                prediction = learned.measurements.borrow().predict(
+                    call,
+                    &route,
+                    sent,
+                    history,
+                    &learned.table.borrow(),
+                );
+                exact_count = self
+                    .preflight(sent, &facts, style, model, prediction.tokens)
                     .await?;
                 needs_preflight = false;
             }
@@ -1378,8 +1387,20 @@ impl ModelDriver {
             };
             let failed = match result {
                 Ok((mut reply, can_replay)) => {
-                    let input = reply.usage.as_ref().map_or(0, |usage| usage.input);
-                    self.0.learn(&route, sent, estimate, input);
+                    let input = reply
+                        .usage
+                        .as_ref()
+                        .map(|usage| usage.input)
+                        .filter(|input| *input > 0)
+                        .or_else(|| exact_count.as_ref().map(|exact| exact.tokens))
+                        .unwrap_or_default();
+                    self.0.learn(&route, sent, prediction.units, input);
+                    reply.continuation.estimated_input_tokens = Some(prediction.tokens);
+                    self.0
+                        .calibration
+                        .measurements
+                        .borrow_mut()
+                        .record(prediction, input);
                     reply.continuation.exact_input_count = exact_count;
                     self.0.health.borrow_mut().accepted(id);
                     if can_replay {

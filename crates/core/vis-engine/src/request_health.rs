@@ -372,10 +372,12 @@ pub fn estimate_text(text: &str) -> u64 {
     estimate(text.len())
 }
 
-/// Add the disk-only guidance facts of the other filesystem roots, like the
-/// pinned request health. The usage route derives the two root counts.
-pub fn add_roots(health: &mut Value, roots: &[Value]) {
+/// Keep the prediction made before usage arrived, separate from the byte breakdown.
+pub fn add_diagnostics(health: &mut Value, roots: &[Value], estimate: Option<u64>) {
     if let Some(map) = health.as_object_mut() {
+        if let Some(tokens) = estimate {
+            map.insert("estimated_input_tokens".into(), tokens.into());
+        }
         map.insert("roots".into(), Value::Array(roots.to_vec()));
     }
 }

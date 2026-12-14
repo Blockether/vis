@@ -349,6 +349,50 @@ fn opencode_uses_the_run_session_in_both_request_styles() {
 }
 
 #[test]
+fn measured_context_follows_the_run_not_the_shared_route() {
+    let mock = Rc::new(Mock::default());
+    let driver = driver(mock.clone());
+    let measured = |input, tokens| {
+        let mut response = terminal("measured");
+        response["response"]["usage"] = json!({"input_tokens":tokens,"output_tokens":1});
+        mock.response.borrow_mut().clear();
+        mock.response
+            .borrow_mut()
+            .push_back(serde_json::to_vec(&response).unwrap());
+        let reply = scripted_reply(&driver, input);
+        assert_eq!(reply.usage.unwrap().input, tokens);
+        reply.continuation.estimated_input_tokens
+    };
+    let mut image = text_message(Role::User, "attachment");
+    image.parts.push(
+        Content::Image {
+            url: "data:image/png;base64,AAAA".into(),
+            detail: None,
+        }
+        .into(),
+    );
+    let mut input = call(vec![text_message(Role::User, "x".repeat(8000)), image]);
+    input.iteration = 1;
+    let cold = measured(input.clone(), 1500);
+    let mut other = input.clone();
+    other.run.session_id = "other".into();
+    assert_eq!(measured(other, 3000), cold);
+    input
+        .request_mut()
+        .messages
+        .insert(1, text_message(Role::User, "more"));
+    input.iteration = 2;
+    // Only the five new estimate units use the cold route factor (1.6).
+    assert_eq!(measured(input.clone(), 1510), Some(1508));
+    input.iteration = 3;
+    input.request_mut().messages[0] = text_message(Role::User, "y".repeat(8000));
+    assert_ne!(measured(input.clone(), 1600), Some(1510));
+    input.iteration = 4;
+    input.request_mut().messages.pop();
+    assert_ne!(measured(input, 1400), Some(1600));
+}
+
+#[test]
 fn codex_context_estimate_does_not_reject_an_accepted_request() {
     let mock = Rc::new(Mock::default());
     let driver = driver(mock.clone());

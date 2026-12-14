@@ -289,6 +289,9 @@ pub struct ExactInputCount {
 pub struct ContinuationFacts {
     #[serde(skip)]
     pub exact_input_count: Option<ExactInputCount>,
+    /// Local prediction before the provider returned usage.
+    #[serde(skip)]
+    pub estimated_input_tokens: Option<u64>,
     pub response_id: Option<String>,
     pub request_id: Option<String>,
     pub terminal_kind: Option<TerminalKind>,

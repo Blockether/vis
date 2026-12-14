@@ -2340,7 +2340,8 @@ impl driver::Policy for TurnPolicy {
                 tokens.input,
                 reply.continuation.exact_input_count.as_ref(),
             );
-            vis_engine::request_health::add_roots(&mut fields, &self.roots);
+            let estimate = reply.continuation.estimated_input_tokens;
+            vis_engine::request_health::add_diagnostics(&mut fields, &self.roots, estimate);
             let cache = route.filter(|_| tokens.input > 0).map(|route| {
                 fields["prompt_cache"] =
                     slot.cache_meter
