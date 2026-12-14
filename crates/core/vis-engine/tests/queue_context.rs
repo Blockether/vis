@@ -276,7 +276,7 @@ fn inspection_and_send_share_order_parts_and_audience() {
             .content
             .contains("before the first tool call, even a read or search")
     );
-    for hint in ["`mermaid`", "`attach`"] {
+    for hint in ["`mermaid`", "`attach`", "HTML", "audio"] {
         assert!(interactive[0].parts[1].content.contains(hint));
         assert!(!sections[0].content.contains(hint));
     }
