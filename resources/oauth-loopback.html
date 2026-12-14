@@ -20,17 +20,14 @@ body {
   background: var(--bg); color: var(--fg); font: 1rem/1.55 system-ui, sans-serif;
 }
 main { width: min(26rem, 84vw); border-top: 3px solid var(--accent); padding: 1.5rem 0 }
-h1 { display: flex; align-items: center; gap: .65rem; margin: 0; font-size: clamp(1.4rem, 5vw, 1.8rem); line-height: 1.25; letter-spacing: -.03em }
-svg { flex: none; color: var(--ok) }
-.error svg { color: var(--error) }
+h1 { margin: 0; font-size: clamp(1.4rem, 5vw, 1.8rem); line-height: 1.25; letter-spacing: -.03em }
+.success h1 { color: var(--ok) }
+.error h1 { color: var(--error) }
 p { color: var(--hint); margin: .75rem 0 0 }
 </style>
 <body class="{{state}}">
 <main>
-  <h1>
-    <svg aria-hidden="true" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="{{icon}}"/></svg>
-    {{title}}
-  </h1>
+  <h1>{{title}}</h1>
   <p>{{message}}</p>
 </main>
 </body>

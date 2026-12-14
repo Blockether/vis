@@ -4,14 +4,13 @@ import { join } from 'node:path';
 /** Embed the shared page in the Java and Swift receivers, which run before token exchange. */
 export function embedOAuthPage(source) {
   const template = readFileSync(new URL('../../../resources/oauth-loopback.html', import.meta.url), 'utf8');
-  const page = (state, title, icon, message) => JSON.stringify(template
+  const page = (state, title, message) => JSON.stringify(template
     .replaceAll('{{state}}', state)
     .replaceAll('{{title}}', title)
-    .replaceAll('{{icon}}', icon)
     .replaceAll('{{message}}', message));
   return source
-    .replace('"Invalid sign-in return."', () => page('error', 'Sign-in failed', 'M12 4v10m0 3v3', 'This link doesn’t match the pending request. Start sign-in again in Vis.'))
-    .replace('"Sign-in received. Return to Vis."', () => page('received', 'Sign-in received', 'M3 12l6 6L21 6', 'Return to Vis to see the result.'));
+    .replace('"Invalid sign-in return."', () => page('error', 'Sign-in failed', 'This link doesn’t match the pending request. Start sign-in again in Vis.'))
+    .replace('"Sign-in received. Return to Vis."', () => page('received', 'Sign-in received', 'Return to Vis to see the result.'));
 }
 
 /** The generated host gets the same native sources exercised by the socket tests.

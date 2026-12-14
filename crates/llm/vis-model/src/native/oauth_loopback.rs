@@ -15,14 +15,9 @@ pub enum Outcome {
 }
 
 fn response(outcome: &Outcome) -> String {
-    let (status, state, title, icon) = match outcome {
-        Outcome::Complete => ("200 OK", "success", "You’re signed in", "M3 12l6 6L21 6"),
-        Outcome::Failed(_) | Outcome::Retry => (
-            "400 Bad Request",
-            "error",
-            "Sign-in failed",
-            "M12 4v10m0 3v3",
-        ),
+    let (status, state, title) = match outcome {
+        Outcome::Complete => ("200 OK", "success", "You’re signed in"),
+        Outcome::Failed(_) | Outcome::Retry => ("400 Bad Request", "error", "Sign-in failed"),
     };
     let message = match outcome {
         Outcome::Complete => "Close this tab and return to Vis.",
@@ -34,7 +29,6 @@ fn response(outcome: &Outcome) -> String {
     let body = include_str!("../../../../../resources/oauth-loopback.html")
         .replace("{{title}}", title)
         .replace("{{state}}", state)
-        .replace("{{icon}}", icon)
         .replace(
             "{{message}}",
             &message
