@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -7,6 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { AttachImageContext } from '../lib/attach-image';
 import { PEN_COLORS, flattenAnnotations, type PenToken } from '../lib/annotate';
 import { copyImage } from '../lib/image-share';
 import { editedFilename } from '../lib/image-file';
@@ -162,7 +164,7 @@ export function ImageViewer({
   name,
   onClose,
   onApply,
-  applyLabel = 'Save',
+  applyLabel = onApply ? 'Save' : 'Attach to message',
   pictures,
   at,
 }: ImageViewerProps) {
@@ -201,7 +203,8 @@ export function ImageViewer({
   const found = gallery ? gallery.findIndex((picture) => picture.src === shownSrc) : -1;
   const step = found < 0 ? (at ?? 0) : found;
   const untrimmed = (found < 0 ? undefined : gallery?.[found]) ?? { src, name };
-  const editable = onApply !== undefined;
+  const attach = useContext(AttachImageContext);
+  const editable = onApply !== undefined || attach !== null;
   const drawing = editable && drawingRequested;
   const shown = trimmed ?? untrimmed;
   const hasEdits = strokeCount > 0 || trimmed !== null;
@@ -351,17 +354,18 @@ export function ImageViewer({
    * changes the tool in place instead of adding a detached verb to the title band.
    */
   async function applyEdit() {
-    if (!onApply) return;
+    if (!editable) return;
     setDrawing(false);
     // Save on an untouched pending attachment means "keep this one and leave".
     // Re-encoding a phone photo to a full-resolution PNG did no work for the
     // human and could pin WebKit's main thread long enough to lock the app.
-    if (!hasEdits) {
+    if (onApply && !hasEdits) {
       onClose();
       return;
     }
     await run('apply', 'Could not save this edit', async (blob) => {
-      await onApply(blob);
+      if (onApply) await onApply(blob);
+      else if (attach) await attach(blob, editedFilename(shown.name));
       onClose();
       return '';
     });

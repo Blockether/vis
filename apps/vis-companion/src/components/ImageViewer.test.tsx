@@ -3,6 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AttachImageContext } from '../lib/attach-image';
 import { ExpandableImage, ImageViewer } from './ImageViewer';
 import { MediaGrid, MediaTile } from './Media';
 
@@ -466,7 +467,7 @@ describe('a mouse while the pen is out', () => {
     expect(named('Undo').disabled).toBe(true);
   });
 
-  it('still draws with a drag on the picture', () => {
+  function drawStroke() {
     Element.prototype.setPointerCapture = vi.fn();
     act(() => control('Draw on image').click());
     const { viewport, stage } = surface();
@@ -480,6 +481,48 @@ describe('a mouse while the pen is out', () => {
     mouse(viewport, 'pointermove', 260, 240);
     mouse(viewport, 'pointerup', 260, 240);
 
+    return stage;
+  }
+
+  it('attaches the edited gallery picture to the next message', async () => {
+    const attach = vi.fn().mockResolvedValue(undefined);
+    const close = vi.fn();
+    act(() =>
+      root.render(
+        <AttachImageContext.Provider value={attach}>
+          <ImageViewer
+            src="blob:one"
+            name="one.png"
+            pictures={[
+              { src: 'blob:one', name: 'one.png' },
+              { src: 'blob:two', name: 'two.jpg' },
+            ]}
+            onClose={close}
+          />
+        </AttachImageContext.Provider>,
+      ),
+    );
+    act(() => control('Next picture').click());
+    drawStroke();
+    const image = document.querySelector('[role="dialog"] img');
+    expect(image).toHaveAttribute('src', 'blob:two');
+    Object.defineProperties(image, { naturalWidth: { value: 400 }, naturalHeight: { value: 300 } });
+    const drawImage = vi.fn();
+    vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
+    const blob = new Blob(['edited'], { type: 'image/png' });
+    const encode = vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((done) => done(blob));
+    try {
+      await act(async () => control('Attach to message').click());
+      expect(drawImage).toHaveBeenCalledTimes(2);
+      expect(attach).toHaveBeenCalledWith(blob, 'two.png');
+      expect(close).toHaveBeenCalledOnce();
+    } finally {
+      encode.mockRestore();
+    }
+  });
+
+  it('still draws with a drag on the picture', () => {
+    const stage = drawStroke();
     expect(stage.style.transform).toMatch(/^translate3d\(0px, 0px, 0(?:px)?\) scale\(1\)$/);
     expect(named('Undo').disabled).toBe(false);
   });
