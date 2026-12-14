@@ -7007,7 +7007,7 @@ export function SessionScreen({
                     aria-haspopup="listbox"
                     // The box grows with its text up to 80px, then scrolls. Its own height is
                     // one line: 16px between 8px paddings, 28px with a mouse.
-                    className="block max-h-20 min-h-8 w-full cursor-text overflow-y-auto whitespace-pre-wrap break-words border-0 bg-transparent px-1 py-2 text-ui leading-4 text-dialog-foreground outline-none empty:before:pointer-events-none empty:before:whitespace-nowrap empty:before:text-dialog-hint empty:before:content-[attr(data-placeholder)] aria-disabled:text-cancelled-foreground mouse:min-h-7 mouse:py-1.5 mouse:text-title"
+                    className="block max-h-20 min-h-8 w-full cursor-text overflow-y-auto whitespace-pre-wrap break-words border-0 bg-transparent px-1 py-2 text-ui leading-4 text-dialog-foreground outline-none empty:before:pointer-events-none empty:before:relative empty:before:-top-px mouse:empty:before:-top-[0.5px] empty:before:whitespace-nowrap empty:before:text-dialog-hint empty:before:content-[attr(data-placeholder)] aria-disabled:text-cancelled-foreground mouse:min-h-7 mouse:py-1.5 mouse:text-title"
                     onPaste={handlePaste}
                     onCopy={handleComposerCopy}
                     onFocus={handleComposerFocus}

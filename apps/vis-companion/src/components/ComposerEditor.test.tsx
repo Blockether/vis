@@ -106,6 +106,25 @@ describe('ComposerEditor', () => {
     expect(editor.value).toBe('a [IMAGE #1]');
   });
 
+  it.each(['insertParagraph', 'insertLineBreak'])('keeps two %s breaks after an image at the caret', (inputType) => {
+    const { editor } = mount('[IMAGE #1] text');
+    editor.focus();
+    editor.setSelectionRange(13, 13);
+    // Native insertText can split the editable into blocks and reset the selection.
+    const native = vi.fn(() => true);
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: native });
+    try {
+      for (let i = 0; i < 2; i++) {
+        fireEvent(editor, new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType }));
+      }
+      expect(editor.value).toBe('[IMAGE #1] te\n\nxt');
+      expect(editor.selectionStart).toBe(15);
+      expect(editor.selectionEnd).toBe(15);
+    } finally {
+      Reflect.deleteProperty(document, 'execCommand');
+    }
+  });
+
   it('types a line break as a newline and keeps the last line open', () => {
     const onEdit = vi.fn();
     const { editor } = mount('one', { onEdit });

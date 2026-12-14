@@ -274,8 +274,12 @@ class Box {
   /** Puts `text` in place of the selection, as typing would. */
   insert(text: string) {
     const document = this.root.ownerDocument;
-    // The browser's own insertion keeps its undo history; jsdom has none.
-    if (this.focused() && typeof document.execCommand === 'function' && document.execCommand('insertText', false, text)) return;
+    // Native insertText can turn consecutive newlines into extra blocks. Keep the
+    // plain-text caret for Enter; keep native undo for paste and cut.
+    if (
+      text !== '\n' && this.focused() && typeof document.execCommand === 'function' &&
+      document.execCommand('insertText', false, text)
+    ) return;
     const { start, end } = this.selection();
     const value = this.read();
     this.build(value.slice(0, start) + text + value.slice(end));

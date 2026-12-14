@@ -65,6 +65,8 @@ describe('a press on the microphone during dictation', () => {
   it('shows recording on the microphone without a second listening banner', async () => {
     await startDictation();
     expect(screen.queryByText(/tap the microphone again/i)).not.toBeInTheDocument();
+    expect(editor()).toHaveAttribute('data-placeholder', 'Listening…');
+    expect(editor()).toHaveClass('empty:before:-top-px');
   });
 
   it('finishes the dictation on a long press and does not switch the mode', async () => {
