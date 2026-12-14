@@ -939,6 +939,39 @@ fn ordinary_overflow_folds_only_settled_tool_pairs() {
     assert_eq!(host.invocations.borrow().len(), 2);
 }
 
+#[test]
+fn unmeasured_overflow_retries_even_when_user_input_exceeds_half_the_request() {
+    let host = Scripted::new(vec![
+        Script::Frames(vec![finish(
+            vec![call("old", "do", json!({"src":"ready"}))],
+            FinishReason::ToolCalls,
+        )]),
+        Script::Frames(vec![ProviderFrame::Failure(
+            vis_providers::canonical::StreamFailure {
+                code: Some("context_length_exceeded".into()),
+                message: "Input exceeds the context window.".into(),
+                status: None,
+                reached_output: false,
+            },
+        )]),
+        reply("done"),
+    ]);
+    host.results.borrow_mut().push_back(ToolResult {
+        stdout: Some("x".repeat(2000)),
+        ..ToolResult::default()
+    });
+    let mut plan = plan();
+    let user = text_message(Role::User, "keep".repeat(2000));
+    std::sync::Arc::make_mut(&mut plan.base).messages = vec![user.clone()];
+    let result =
+        terminal(run_ready(run_turn(host.ports(&Ordinary), plan, &Cancel::default())).unwrap());
+    let requests = host.requests.borrow();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[2].request.messages[0], user);
+    assert_eq!(result.iteration_count, 2);
+    assert_eq!(host.invocations.borrow().len(), 1);
+}
+
 struct Overflow;
 impl Policy for Overflow {
     fn overflow_size(&self, _: &CallRequest) -> Option<(u64, usize)> {

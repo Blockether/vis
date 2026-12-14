@@ -892,7 +892,9 @@ impl<P: Policy> Driver<'_, P> {
                         self.ports
                             .policy
                             .overflow_projection(request, n)
-                            .filter(|(count, _)| *count <= target)
+                            // Without a measured limit the target is only a guess.
+                            // Allow the last smaller projection as a fallback.
+                            .filter(|(count, _)| measured.is_none() || *count <= target)
                             .map_or((u64::MAX, None), |(tokens, messages)| {
                                 (tokens, Some(messages))
                             })

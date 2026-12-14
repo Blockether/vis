@@ -349,6 +349,47 @@ fn opencode_uses_the_run_session_in_both_request_styles() {
 }
 
 #[test]
+fn codex_context_estimate_does_not_reject_an_accepted_request() {
+    let mock = Rc::new(Mock::default());
+    let driver = driver(mock.clone());
+    driver.0.config.borrow_mut().providers[0].models[0].input_limit = Some(272_000);
+    let input = call(vec![text_message(Role::User, "a".repeat(700_000))]);
+    assert!(scripted_frames(&driver, input).is_ok());
+    assert_eq!(mock.sent.borrow().len(), 1);
+}
+
+#[test]
+fn codex_context_error_without_http_status_reaches_overflow_recovery() {
+    let mock = Rc::new(Mock::default());
+    let failure = json!({
+        "type": "response.failed",
+        "response": {"status": "failed", "error": {
+            "code": "context_length_exceeded",
+            "message": "Input exceeds the context window."
+        }}
+    });
+    mock.response
+        .borrow_mut()
+        .push_back(serde_json::to_vec(&failure).unwrap());
+    let driver = driver(mock);
+    let mut frames = ready(driver.request(call(vec![text_message(Role::User, "hello")]))).unwrap();
+    loop {
+        match ready(poll_fn(|cx| frames.as_mut().poll_frame(cx))).expect("frame") {
+            ProviderFrame::Classified(failure) => {
+                assert_eq!(
+                    failure.classification.category,
+                    Category::ContextLengthExceeded
+                );
+                assert!(!failure.stream.reached_output);
+                break;
+            }
+            ProviderFrame::Event(_) => {}
+            _ => panic!("expected a classified context error"),
+        }
+    }
+}
+
+#[test]
 fn sends_only_the_proven_suffix_on_the_same_socket() {
     let mock = Rc::new(Mock::default());
     let driver = driver(mock.clone());

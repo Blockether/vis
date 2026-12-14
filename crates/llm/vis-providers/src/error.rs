@@ -72,6 +72,7 @@ impl<'a> From<&'a StreamFailure> for Evidence<'a> {
         let code = error.code.as_deref();
         Self {
             kind: match code {
+                Some("context_length_exceeded") => Some(FailureKind::ContextOverflow),
                 Some("stream_truncated") => Some(FailureKind::Truncated),
                 Some("stream_incomplete") => Some(FailureKind::Incomplete),
                 Some(

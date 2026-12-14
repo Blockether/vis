@@ -13,6 +13,11 @@ impl ModelDriver {
         route: &str,
     ) -> Result<(Option<ExactInputCount>, u64), Failed> {
         let estimate = vis_engine::request_health::estimate_input_with_history(request, history);
+        // Codex has no exact input counter. Let the server decide whether the
+        // request fits; keep the byte estimate for learning from accepted usage.
+        if facts.provider == "openai-codex" && style == ApiStyle::Responses {
+            return Ok((None, estimate));
+        }
         let tokens = self.0.calibration.table.borrow().tokens(route, estimate);
         // This check does not reserve output tokens by default.
         let limit = model.input_budget(0);
