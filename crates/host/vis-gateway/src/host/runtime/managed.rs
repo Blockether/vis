@@ -58,14 +58,8 @@ fn read(store: &Path, id: &str) -> io::Result<Option<State>> {
 
 fn write(store: &Path, id: &str, state: &State) -> io::Result<()> {
     crate::discovery::write_atomic(&path(store, id), &serde_json::to_vec(state)?)?;
-    sync_directory(store)
-}
-
-fn sync_directory(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
-    fs::File::open(path)?.sync_all()?;
-    #[cfg(windows)]
-    let _ = path;
+    fs::File::open(store)?.sync_all()?;
     Ok(())
 }
 
@@ -283,10 +277,12 @@ fn publish_tree(
         write(store, &d.id, &state)?;
         return Err(error);
     }
+    #[cfg(unix)]
     let parent = destination
         .parent()
         .ok_or_else(|| invalid("The runtime has no store directory."))?;
-    sync_directory(parent)?;
+    #[cfg(unix)]
+    fs::File::open(parent)?.sync_all()?;
     Ok(state)
 }
 

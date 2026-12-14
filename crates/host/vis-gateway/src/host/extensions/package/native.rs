@@ -82,24 +82,20 @@ pub(super) fn entry(root: &Path, name: &str) -> io::Result<PathBuf> {
         ));
     }
     let path = confined(root, name, SOURCE_PRIVATE)?;
-    if !path.is_file() || !runnable(&path)? {
+    let metadata = path.metadata()?;
+    #[cfg(unix)]
+    let executable = {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o111 != 0
+    };
+    #[cfg(windows)]
+    let executable = path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"));
+    if !metadata.is_file() || !executable {
         return Err(bad("The native worker entry must be executable."));
     }
     Ok(path)
-}
-
-#[cfg(unix)]
-fn runnable(path: &Path) -> io::Result<bool> {
-    use std::os::unix::fs::PermissionsExt;
-    Ok(path.metadata()?.permissions().mode() & 0o111 != 0)
-}
-
-#[cfg(windows)]
-fn runnable(path: &Path) -> io::Result<bool> {
-    Ok(path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe")))
 }
 
 /// A release that Extension Center approved for a catalog ID.

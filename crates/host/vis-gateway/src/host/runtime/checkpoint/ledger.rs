@@ -348,6 +348,7 @@ pub(crate) fn fork_peer_state(
     }
     #[cfg(unix)]
     flush(&File::open(&dest)?)?;
+    #[cfg(unix)]
     sync_parents(&dest)?;
     Ok(staged)
 }
@@ -359,14 +360,15 @@ fn artifact_dir(home: &Path, session: &str) -> io::Result<PathBuf> {
         result => result?,
     }
     check_private_dir(&dir)?;
+    #[cfg(unix)]
     sync_parents(&dir)?;
     Ok(dir)
 }
 
 // A committed row must survive a crash even when the directory was just made.
-fn sync_parents(_dir: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    for parent in _dir.ancestors().skip(1).take(2) {
+#[cfg(unix)]
+fn sync_parents(dir: &Path) -> io::Result<()> {
+    for parent in dir.ancestors().skip(1).take(2) {
         flush(&File::open(parent)?)?;
     }
     Ok(())

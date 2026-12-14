@@ -1056,12 +1056,10 @@ mod conpty {
             return Err(io::Error::last_os_error());
         }
         // SAFETY: CreatePipe returned two new handles that nothing else owns.
-        Ok(unsafe {
-            (
-                OwnedHandle::from_raw_handle(read),
-                OwnedHandle::from_raw_handle(write),
-            )
-        })
+        let read = unsafe { OwnedHandle::from_raw_handle(read) };
+        // SAFETY: the other end is a distinct, newly owned handle.
+        let write = unsafe { OwnedHandle::from_raw_handle(write) };
+        Ok((read, write))
     }
 
     fn wide(text: &std::ffi::OsStr) -> Vec<u16> {
@@ -1141,7 +1139,10 @@ mod conpty {
             .spawn(move || {
                 let mut buffer = [0; 8192];
                 while let Ok(count) = source.read(&mut buffer) {
-                    if count == 0 || sink.write_all(&buffer[..count]).is_err() {
+                    let Some(bytes) = buffer.get(..count) else {
+                        break;
+                    };
+                    if bytes.is_empty() || sink.write_all(bytes).is_err() {
                         break;
                     }
                 }
@@ -1172,6 +1173,13 @@ mod conpty {
         env: &BTreeMap<String, String>,
         console: HPCON,
     ) -> io::Result<(OwnedHandle, u32, Job)> {
+        struct List(*mut c_void);
+        impl Drop for List {
+            fn drop(&mut self) {
+                // SAFETY: the list was initialized and is deleted once.
+                unsafe { DeleteProcThreadAttributeList(self.0) };
+            }
+        }
         let mut size = 0;
         // SAFETY: a null list asks only for the size of one attribute.
         unsafe { InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &mut size) };
@@ -1180,13 +1188,6 @@ mod conpty {
         // SAFETY: `list` has the size that the first call asked for.
         if unsafe { InitializeProcThreadAttributeList(attributes, 1, 0, &mut size) } == 0 {
             return Err(io::Error::last_os_error());
-        }
-        struct List(*mut c_void);
-        impl Drop for List {
-            fn drop(&mut self) {
-                // SAFETY: the list was initialized and is deleted once.
-                unsafe { DeleteProcThreadAttributeList(self.0) };
-            }
         }
         let _list = List(attributes);
         // SAFETY: the attribute value is the console handle itself, as documented.
@@ -1253,12 +1254,9 @@ mod conpty {
             return Err(io::Error::last_os_error());
         }
         // SAFETY: CreateProcessW returned two new handles that nothing else owns.
-        let (process, thread) = unsafe {
-            (
-                OwnedHandle::from_raw_handle(info.hProcess),
-                OwnedHandle::from_raw_handle(info.hThread),
-            )
-        };
+        let process = unsafe { OwnedHandle::from_raw_handle(info.hProcess) };
+        // SAFETY: the new thread handle is independent of the process handle.
+        let thread = unsafe { OwnedHandle::from_raw_handle(info.hThread) };
         let job = super::job().and_then(|job| {
             // SAFETY: both handles are open; the child is still suspended.
             if unsafe { AssignProcessToJobObject(job.0, process.as_raw_handle()) } == 0 {
@@ -1298,6 +1296,12 @@ pub struct JailedShell {
     pub authority: Arc<dyn Authority + Send + Sync>,
     pub environment: Box<dyn shell::Environment>,
 }
+
+type Spawned = (
+    Jailed,
+    Option<Box<dyn Write + Send>>,
+    Vec<std::sync::mpsc::Receiver<()>>,
+);
 
 impl crate::native::Launcher for JailedShell {
     fn launch(
@@ -1344,11 +1348,6 @@ impl crate::native::Launcher for JailedShell {
             .current_dir(plain(Path::new(&cwd.path)))
             .env_clear()
             .envs(env);
-        type Spawned = (
-            Jailed,
-            Option<Box<dyn Write + Send>>,
-            Vec<std::sync::mpsc::Receiver<()>>,
-        );
         let spawn = || -> io::Result<Spawned> {
             let mut jail =
                 open(&self.resources, &profile.read_write, &profile.read_only)?.seal()?;
