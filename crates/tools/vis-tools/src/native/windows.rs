@@ -1344,11 +1344,12 @@ impl crate::native::Launcher for JailedShell {
             .current_dir(plain(Path::new(&cwd.path)))
             .env_clear()
             .envs(env);
-        let spawn = || -> io::Result<(
+        type Spawned = (
             Jailed,
             Option<Box<dyn Write + Send>>,
             Vec<std::sync::mpsc::Receiver<()>>,
-        )> {
+        );
+        let spawn = || -> io::Result<Spawned> {
             let mut jail =
                 open(&self.resources, &profile.read_write, &profile.read_only)?.seal()?;
             let mut process = jail.spawn(&plain_command(&command), stdio(request.tty))?;
