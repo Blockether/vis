@@ -205,8 +205,8 @@ impl Model {
         ) {
             return true;
         }
-        if preset.catalog == CatalogSource::Codex {
-            return CODEX_MODELS.contains(&name.as_str());
+        if curated(preset) {
+            return preset.defaults.contains(&name.as_str());
         }
         if self.deprecated || name.contains("-preview") || name.contains(":preview") {
             return false;
@@ -249,10 +249,14 @@ impl Model {
     }
 }
 
-/// Only Codex limits the chat fleet to its picker list.
+/// These subscriptions offer only their curated defaults, even after a live refresh.
+fn curated(preset: Preset) -> bool {
+    preset.catalog == CatalogSource::Codex || preset.id == "anthropic-coding-plan"
+}
+
 pub fn offered(preset: Option<Preset>, model: &Model) -> bool {
     match preset {
-        Some(preset) if preset.catalog == CatalogSource::Codex => model.visible(preset),
+        Some(preset) if curated(preset) => model.visible(preset),
         _ => model.chat_capable(),
     }
 }

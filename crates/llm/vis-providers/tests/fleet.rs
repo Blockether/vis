@@ -527,6 +527,33 @@ fn subagent_models_run_in_priority_order_and_nothing_else() {
 }
 
 #[test]
+fn anthropic_subscription_offers_only_curated_models() {
+    let plan = *preset("anthropic-coding-plan").unwrap();
+    let picks = [
+        "claude-opus-5-5",
+        "claude-sonnet-5-5",
+        "claude-haiku-5-5",
+        "claude-fable-5-2",
+    ];
+    let mut names = picks.to_vec();
+    names.extend(["claude-fable-5-1", "claude-opus-5", "claude-sonnet-4-6"]);
+    let fleet = provider(plan.id, &names);
+    let row = fleet_row(&fleet, None, None, &json!({}), &json!({}));
+    assert_eq!(row["models"], json!(picks));
+    assert_eq!(row["model_details"].as_array().unwrap().len(), picks.len());
+    assert_eq!(
+        model_names(plan, &fleet.models, false)["models"],
+        json!(picks)
+    );
+    assert_eq!(plan.defaults, picks);
+    let api = provider("anthropic", &names);
+    assert_eq!(
+        fleet_row(&api, None, None, &json!({}), &json!({}))["models"],
+        json!(names)
+    );
+}
+
+#[test]
 fn codex_lists_only_its_three_chat_models() {
     let codex = *preset("openai-codex").unwrap();
     assert_eq!(codex.defaults, CODEX_MODELS);
