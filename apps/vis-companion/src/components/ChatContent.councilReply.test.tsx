@@ -3,7 +3,10 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { OpenSessionContext } from '../lib/open-session';
-import type { TranscriptTurn } from '../lib/types';
+import type { GatewayClient } from '../lib/gateway';
+import { SessionEventsContext } from '../lib/session-events';
+import type { SessionSubscriptionHub } from '../lib/subscriptions';
+import type { SseEvent, TranscriptTurn } from '../lib/types';
 import { AssistantMessage } from './ChatContent';
 import { StoredTurnRow } from './TranscriptRows';
 
@@ -24,17 +27,44 @@ describe('Council reply', () => {
     expect(view.container.textContent).not.toContain('Message from');
   });
 
-  it('opens the message from the sender chip and goes to the sender session', () => {
+  it('opens the message and links directly to the sender session', () => {
     const open = vi.fn();
     render(
       <OpenSessionContext.Provider value={open}>
         <AssistantMessage turn={turn} />
       </OpenSessionContext.Provider>,
     );
-    fireEvent.click(screen.getByRole('button', { name: /Anti injection/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'in reply to' }));
     expect(screen.getByRole('dialog')).toHaveTextContent('Keep target/injection-bench.');
-    fireEvent.click(screen.getByRole('button', { name: /Open Anti injection/ }));
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('Open Anti injection');
+    fireEvent.click(screen.getByRole('button', { name: 'Anti injection' }));
     expect(open).toHaveBeenCalledWith('anti');
+  });
+
+  it('updates the sender status on old replies, not the status of the reply itself', async () => {
+    let receive!: (event: SseEvent) => void;
+    const off = vi.fn();
+    const hub = { subscribeFleet(listener: typeof receive) { receive = listener; return off; } } as unknown as SessionSubscriptionHub;
+    const session = vi.fn().mockResolvedValueOnce({ live: true })
+      .mockResolvedValueOnce({ live: false }).mockResolvedValueOnce({ live: false, was_failed: true });
+    const client = { session } as unknown as GatewayClient;
+    const view = render(
+      <SessionEventsContext.Provider value={hub}>
+        <OpenSessionContext.Provider value={vi.fn()}>
+          <AssistantMessage turn={turn} client={client} />
+        </OpenSessionContext.Provider>
+      </SessionEventsContext.Provider>,
+    );
+    const status = (live: boolean) => act(() => receive({ type: 'session.status', session_id: 'anti', is_live: live }));
+    expect(await screen.findByText('Running')).toBeVisible();
+    status(false);
+    expect(await screen.findByText('Completed')).toBeVisible();
+    status(true);
+    expect(screen.getByText('Running')).toBeVisible();
+    status(false);
+    expect(await screen.findByText('Failed')).toBeVisible();
+    view.unmount();
+    expect(off).toHaveBeenCalled();
   });
 
   // User request 2026-12-12: a hover on any chip shows its panel; a press pins it.

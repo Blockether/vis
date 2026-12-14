@@ -1,3 +1,6 @@
+import type { GatewayClient } from '../lib/gateway';
+import { SessionEventsContext } from '../lib/session-events';
+import type { SessionSubscriptionHub } from '../lib/subscriptions';
 import { useEffect } from 'react';
 import { AssistantMessage } from '../components/ChatContent';
 import { OpenSessionContext } from '../lib/open-session';
@@ -30,13 +33,16 @@ const turn = {
     thread_id: 1129,
     content: MESSAGE,
     author_session_id: 's-anti',
-    author_title: 'Anti injection',
+    author_title: 'Naprawa wklejania tekstu',
   },
   content: [{ id: 'answer', type: 'prose', markdown: ANSWER }],
 } as unknown as TranscriptTurn;
 
-/** A reply to a Council message: the sender is a chip that opens the message. States: closed, open. */
+const hub = { subscribeFleet: () => () => {} } as unknown as SessionSubscriptionHub;
+
+/** The reply opens the message; the sender links to its session. */
 export function CouncilReplyScene({ state, ready }: { state: string; ready: () => void }) {
+  const client = { session: async () => ({ live: state === 'running', was_failed: state === 'failed' }) } as unknown as GatewayClient;
   useEffect(() => {
     void (async () => {
       await frame();
@@ -49,7 +55,7 @@ export function CouncilReplyScene({ state, ready }: { state: string; ready: () =
       }
       await frame();
       // Wait out the panel's entry animation, so the shot shows it settled.
-      await Promise.all(document.getAnimations().map((animation) => animation.finished));
+      await Promise.all(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((animation) => animation.finished));
       await frame();
       ready();
     })();
@@ -57,7 +63,9 @@ export function CouncilReplyScene({ state, ready }: { state: string; ready: () =
   return (
     <div className="mx-auto max-w-3xl p-4">
       <OpenSessionContext.Provider value={() => {}}>
-        <AssistantMessage turn={turn} whole settled />
+        <SessionEventsContext.Provider value={hub}>
+          <AssistantMessage turn={turn} client={client} whole settled />
+        </SessionEventsContext.Provider>
       </OpenSessionContext.Provider>
     </div>
   );

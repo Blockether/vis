@@ -66,7 +66,7 @@ import {
   wholeSplit,
   type SplitPiece,
 } from '../lib/markdown-trees';
-import { AlertIcon, ArrowOutIcon, CheckIcon, ChevronIcon, ImageIcon, PasteIcon, PauseIcon, PlayIcon } from './icons';
+import { AlertIcon, ArrowOutIcon, CheckIcon, ChevronIcon, CircleCheckIcon, CircleXIcon, ImageIcon, LoadingIcon, PasteIcon, PauseIcon, PlayIcon } from './icons';
 import { archiveOpenVerb, keepArchive } from '../lib/artifact-open';
 import { artifactShareVerb, shareArtifact } from '../lib/artifact-share';
 import {
@@ -112,6 +112,8 @@ import { fileLinkLabel, fileLocation } from '../lib/file-links';
 import { TEXT_LINK as MARKDOWN_LINK, fileUrlLink, linkedText, WebLink, type OpenPath } from './linked-text';
 import { repeatsUrl } from '../lib/web-links';
 import { useOpenPath } from '../lib/open-path';
+import { sessionWasStopped } from '../lib/fleet';
+import { SessionEventsContext } from '../lib/session-events';
 import { useOpenSession } from '../lib/open-session';
 import { formatCost, formatTokens, turnUsage } from '../lib/usage';
 import { isViewportRotating, onViewportRotation } from '../lib/viewport';
@@ -5494,13 +5496,7 @@ export const AssistantMessage = memo(function AssistantMessage({
       >
         <span className="flex min-w-0 items-center gap-[1ch]">
           <span>{agentName}</span>
-          {turn.request_kind === 'council' && (
-            <>
-              {' '}
-              <span className="font-normal text-you-role">in reply to</span>{' '}
-              <CouncilChip turn={turn} />
-            </>
-          )}
+          {turn.request_kind === 'council' && <CouncilReply turn={turn} client={client} />}
         </span>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-x-[1ch] gap-y-1">
           <TurnStamp position={turn.position} createdAt={turn.created_at ?? startedAt} />
@@ -5922,30 +5918,91 @@ function CouncilRequestBody({ children }: { children: string }) {
   );
 }
 
-/** The sender of a Council message as a chip; it opens the message like a paste chip opens a paste. */
-function CouncilChip({ turn }: { turn: TranscriptTurn }) {
+function CouncilReply({ turn, client }: { turn: TranscriptTurn; client?: GatewayClient }) {
   const { council } = turn;
   const content = councilRequestContent(council) || turn.display_request || turn.request;
   const openSession = useOpenSession();
-  // A message without a known sender still opens from the chip.
   const sender = councilSender(council) ?? { short: 'Council', full: 'Council' };
-  const authorSid = council?.author_session_id;
+  const sid = council?.author_session_id;
+  const linked = openSession && sid;
   return (
-    <InlineChip kind="council" label={sender.short}>
-      <div
-        data-council-body
-        className={`min-h-0 flex-1 overflow-auto overscroll-contain px-3 py-2 font-normal text-ui [&>:first-child]:pr-7 mouse:text-title text-you-message-foreground ${PROSE}`}
-      >
-        <UserCouncilMessageBody council={council} content={content || 'Council message unavailable.'} />
-      </div>
-      {openSession && authorSid && (
-        <div className="shrink-0 px-3 pb-3 pt-1">
-          <Button variant="default" size="sm" data-council-open onClick={() => openSession(authorSid)}>
-            Open {sender.short}
-          </Button>
+    <>
+      {' '}
+      {!linked && <span className="whitespace-nowrap font-normal text-you-role">in reply to </span>}
+      <InlineChip kind="council" label={linked ? 'in reply to' : sender.short} muted={!!linked}>
+        <div
+          data-council-body
+          className={`min-h-0 flex-1 overflow-auto overscroll-contain px-3 py-2 font-normal text-ui [&>:first-child]:pr-7 mouse:text-title text-you-message-foreground ${PROSE}`}
+        >
+          <UserCouncilMessageBody council={council} content={content || 'Council message unavailable.'} />
         </div>
+      </InlineChip>
+      {linked && (
+        <>
+          {' '}
+          <button
+            type="button"
+            title={sender.full}
+            className="ml-0.5 inline-flex min-w-0 cursor-pointer items-center gap-1 font-semibold text-accent-ink hover:underline focus-visible:outline-accent"
+            onClick={() => openSession(sid)}
+          >
+            <span className="truncate">{sender.short}</span>
+            <ArrowOutIcon className="size-3" />
+          </button>
+          {client && <CouncilStatus key={sid} client={client} sid={sid} />}
+        </>
       )}
-    </InlineChip>
+    </>
+  );
+}
+
+const councilStates = {
+  Running: [LoadingIcon, 'text-result-path-foreground'],
+  Completed: [CircleCheckIcon, 'text-code-success'],
+  Failed: [CircleXIcon, 'text-code-error'],
+} as const;
+
+function CouncilStatus({ client, sid }: { client: GatewayClient; sid: string }) {
+  const hub = useContext(SessionEventsContext);
+  const [status, setStatus] = useState<keyof typeof councilStates>();
+  useEffect(() => {
+    if (!hub) return;
+    let read: AbortController | undefined;
+    const refresh = () => {
+      read?.abort();
+      read = new AbortController();
+      const { signal } = read;
+      void client.session(sid, signal).then((row) => {
+        if (!signal.aborted) setStatus(row.live ? 'Running' : sessionWasStopped(row) ? 'Failed' : 'Completed');
+      }).catch(() => {
+        if (!signal.aborted) setStatus(undefined);
+      });
+    };
+    refresh();
+    const stop = hub.subscribeFleet((event) => {
+      if (event.type === 'stream.ready' || event.type === 'event.elided') return refresh();
+      if ((event.session_id ?? event.sid) !== sid) return;
+      if (event.type === 'session.deleted') {
+        read?.abort();
+        setStatus(undefined);
+      } else if (event.type === 'session.status') {
+        // The fleet frame reports liveness, not how the turn ended.
+        if (!event.is_live) return refresh();
+        read?.abort();
+        setStatus('Running');
+      }
+    });
+    return () => {
+      read?.abort();
+      stop();
+    };
+  }, [client, hub, sid]);
+  if (!status) return null;
+  const [Icon, color] = councilStates[status];
+  return (
+    <span className={`inline-flex h-[1em] shrink-0 items-center gap-1 border-l border-field-edge pl-2 font-normal ${color}`}>
+      <Icon className="size-3" />{status}
+    </span>
   );
 }
 
@@ -6124,12 +6181,13 @@ function unmarkedPictures(pictures: TranscriptAttachment[]) {
  * message. The panel starts at the foot of the chip's line and has one close button.
  */
 function InlineChip({
-  label, icon, kind, children, hidden, onOpen,
+  label, icon, kind, children, hidden, onOpen, muted,
 }: {
   label: string;
   icon?: ReactNode;
   /** `paste`, `image` or `council`: the data attribute that copy and tests find the chip by. */
   kind: 'paste' | 'image' | 'council';
+  muted?: boolean;
   onOpen?: () => void;
   children: ReactNode;
   /** Kept in the DOM beside the chip, e.g. the pasted text for `copyWithPastes`. */
@@ -6199,7 +6257,9 @@ function InlineChip({
           setAt(place(event.currentTarget));
           setPinned(true);
         }}
-        className="mx-0.5 inline-block cursor-pointer whitespace-nowrap border border-field-edge bg-code px-1 align-baseline font-mono text-meta font-semibold leading-[12px] text-accent-ink transition-colors hover:border-accent-ink aria-expanded:border-accent-ink focus-visible:outline-2 focus-visible:outline-accent"
+        className={kind === 'council'
+          ? `cursor-pointer whitespace-nowrap hover:underline focus-visible:outline-accent ${muted ? 'font-normal text-you-role' : 'font-semibold text-accent-ink'}`
+          : "mx-0.5 inline-block cursor-pointer whitespace-nowrap border border-field-edge bg-code px-1 align-baseline font-mono text-meta font-semibold leading-[12px] text-accent-ink transition-colors hover:border-accent-ink aria-expanded:border-accent-ink focus-visible:outline-2 focus-visible:outline-accent"}
       >
         {icon}
         {label}

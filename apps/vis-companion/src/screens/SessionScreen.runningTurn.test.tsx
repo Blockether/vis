@@ -70,7 +70,7 @@ describe('turn header metadata', () => {
 });
 
 describe('Council transcript requests', () => {
-  it('shows each stored Council message as a sender chip on its reply and opens it from the chip', async () => {
+  it('links each sender and opens the stored message from in reply to', async () => {
     const turns: TranscriptTurn[] = councilWake.turns.map((turn) => ({ ...turn, request_kind: 'council', status: 'done' }));
     renderSessionScreen({ client: { transcript: async () => turns } });
     for (const { council } of councilWake.turns) {
@@ -79,14 +79,15 @@ describe('Council transcript requests', () => {
     }
     expect(screen.queryByText(/^Message$/)).toBeNull();
     expect(screen.queryByText('Please review the release notes.')).toBeNull();
-    fireEvent.click((await screen.findAllByRole('button', { name: /peer/ }))[0]);
+    const peer = (await screen.findAllByRole('button', { name: /peer/ }))[0];
+    fireEvent.click(within(peer.closest('article')!).getByRole('button', { name: 'in reply to' }));
     expect(screen.getByRole('dialog')).toHaveTextContent('Please review the release notes.');
   });
 
   it('shows the content of each Council entry when the chip is opened', async () => {
     const turn = councilWake.turns.find(({ turn_id }) => turn_id === 't5')!;
     renderSessionScreen({ client: { transcript: async () => [{ ...turn, status: 'done' }] } });
-    fireEvent.click(await screen.findByRole('button', { name: /check/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'in reply to' }));
     expect(screen.getByRole('dialog')).toHaveTextContent('All parser tests pass.');
   });
 
