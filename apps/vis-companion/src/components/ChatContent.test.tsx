@@ -1300,8 +1300,34 @@ describe('the attachment rail', () => {
   afterEach(() => vi.unstubAllGlobals());
   const client = {
     attachmentUrl: async () => 'blob:none',
+    attachmentBlob: async () => new Blob(),
     retainAttachment: () => () => {},
   } as unknown as GatewayClient;
+
+  it.each([true, false])('draws a produced WAV before play (metadata: %s)', async (known) => {
+    // Two mono samples: silence then full scale.
+    const bytes = Uint8Array.from(atob('UklGRigAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQQAAAAAAP9/'), (c) => c.charCodeAt(0));
+    const attachmentBlob = vi.fn(async () => ({ arrayBuffer: async () => bytes.buffer }));
+    const view = render(
+      <AttachmentRail
+        client={{ ...client, attachmentBlob } as unknown as GatewayClient}
+        sid="s1"
+        attachments={[{
+          filename: 'bop.wav', media_type: 'audio/wav', size: bytes.length, iteration_id: 'i1', index: 0,
+          ...(known ? { duration: 2, peaks: [0, 100] } : {}),
+        }]}
+      />,
+    );
+    const slider = await view.findByRole('slider', { name: 'Seek' });
+    await waitFor(() => expect(slider.querySelector('rect:last-child')?.getAttribute('height')).not.toBe(
+      slider.querySelector('rect:first-child')?.getAttribute('height'),
+    ));
+    expect(attachmentBlob).toHaveBeenCalledTimes(known ? 0 : 1);
+    if (known) expect(view.getByText('0:00 / 0:02')).toBeVisible();
+    else expect(view.container.querySelector('audio')?.preload).toBe('metadata');
+    view.unmount();
+  });
+
   const rail = (count: number, size: number) =>
     renderToStaticMarkup(
       <AttachmentRail

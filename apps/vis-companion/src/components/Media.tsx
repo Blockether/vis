@@ -523,7 +523,7 @@ export function AudioWaveform({
                 width={WAVE_BAR}
                 height={height}
                 rx={1}
-                className={index < played ? 'fill-accent-ink' : 'meter-rest fill-edge'}
+                className={index < played ? 'fill-accent-ink' : 'meter-rest fill-footer-muted'}
               />
             );
           })}
@@ -668,7 +668,7 @@ export function RecordingPlayer({
         <audio
           ref={audioRef}
           src={src}
-          preload="none"
+          preload={src?.startsWith('blob:') && !duration ? 'metadata' : 'none'}
           className="hidden"
           onLoadedMetadata={(event) => setMediaDuration(event.currentTarget.duration)}
           onDurationChange={(event) => setMediaDuration(event.currentTarget.duration)}

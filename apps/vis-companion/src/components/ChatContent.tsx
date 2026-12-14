@@ -139,6 +139,7 @@ import {
   type BlockBusy,
 } from '../lib/running-turn';
 import { speechOutput } from '../lib/speech';
+import { wavePeaks } from '../lib/waveform';
 import type { SpokenTrack } from '../lib/speech';
 import { ExpandableImage, ImageViewer } from './ImageViewer';
 import {
@@ -2366,6 +2367,25 @@ const AttachmentTile = memo(function AttachmentTile({
     };
   }, [client, sid, iterationId, index, isPlayable, attempt, visible]);
 
+  const [wavPeaks, setWavPeaks] = useState<number[]>([]);
+  const measureWave = isAudio && !attachment.peaks?.length && (
+    artifactMedia(attachment) === 'WAV' || /^audio\/(?:x-|vnd\.)?wave?(?:;|$)/i.test(attachment.media_type ?? '')
+  );
+  useEffect(() => {
+    if (!url || !measureWave) return;
+    // The retained URL and blob share one cache entry. Playback does not wait for the bars.
+    let alive = true;
+    client.attachmentBlob(sid, iterationId, index)
+      .then((blob) => blob.arrayBuffer())
+      .then((bytes) => {
+        if (alive) setWavPeaks(wavePeaks(bytes, 240).map((peak) => peak * 100));
+      })
+      .catch(() => {
+        // A missing preview must not hide a playable recording.
+      });
+    return () => { alive = false; };
+  }, [client, sid, iterationId, index, url, measureWave]);
+
   const captionsIteration = captions?.iteration_id ?? '';
   const captionsIndex = captions?.index ?? 0;
   const hasOwnLines = (attachment.transcription_segments ?? []).length > 0;
@@ -2428,7 +2448,12 @@ const AttachmentTile = memo(function AttachmentTile({
         ) : !url ? (
           <div ref={placeholderRef} className="h-11 w-full animate-pulse bg-thinking-surface" aria-hidden="true" />
         ) : (
-          <RecordingPlayer src={url} onError={() => setFailed(true)} />
+          <RecordingPlayer
+            src={url}
+            duration={attachment.duration}
+            peaks={attachment.peaks?.length ? attachment.peaks : wavPeaks}
+            onError={() => setFailed(true)}
+          />
         )}
       </MediaRecording>
     );
