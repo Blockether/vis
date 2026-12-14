@@ -276,6 +276,10 @@ fn inspection_and_send_share_order_parts_and_audience() {
             .content
             .contains("before the first tool call")
     );
+    for hint in ["`mermaid`", "`attach`"] {
+        assert!(interactive[0].parts[1].content.contains(hint));
+        assert!(!sections[0].content.contains(hint));
+    }
     assert!(!sections[0].content.contains("## Tell the user"));
     assert!(sections[1].content.contains("  Keep whitespace.\n"));
     assert!(sections[1].content.contains("- AGENTS.md in ~/a, ~/b"));

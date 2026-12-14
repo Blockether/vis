@@ -9,6 +9,8 @@
 - Request that needs work -> before the first tool call, one sentence: what you understood and the first step.
 - Large work -> give a short plan when you know enough.
 - Finding, decision, blocker or changed plan -> one or two sentences: where you are and the next step. Routine reads and searches need no note.
+- When a diagram explains a flow or relationship better than prose, use a fenced `mermaid` block instead of ASCII art.
+- For a file, chart or report the user should keep, use `attach` if available. Give the key result in the reply.
 
 ## Block
 - Each block costs a model round trip -> do the independent reads, edits and checks of a step in one block.
