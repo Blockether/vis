@@ -111,6 +111,61 @@ pub(crate) fn call(
 }
 
 #[test]
+fn edit_reports_only_this_write_and_sends_the_patch_even_when_quiet() {
+    struct Log(RefCell<Value>);
+    impl Activity for Log {
+        fn call(&self, _: &Caller, row: Value) {
+            self.0.replace(row);
+        }
+    }
+    let log = Log(RefCell::default());
+    let file = file(&json!({"text":"a\nb\nc\nd\nold\ne\nf\ng\nh\n"}), None);
+    let ids = Ids::default();
+    let mut tools = Tools::new(&file, &TestPolicy, &ids).with_activity(&log);
+    let caller = caller("session");
+    let mut replace = |old: &str, new: &str, opts| {
+        call(&mut tools, &caller, "edit", json!(["./x", old, new]), opts)
+    };
+    let summary = "./x | +1 -1\n@@ -2,7 +2,7 @@";
+    assert_eq!(replace("old", "first", Value::Null)["value"], summary);
+    let row = log.0.take();
+    let patch = &row["evidence"][0];
+    assert_eq!(patch["text"], row["resources"][0]["id"]);
+    assert_eq!(patch["lines"][4], json!({"kind":"deletion","text":"old"}));
+    assert_eq!(patch["lines"][5], json!({"kind":"addition","text":"first"}));
+    let verbose = json!({"verbose":true});
+    assert_eq!(
+        replace("first", "second", verbose.clone())["value"],
+        format!("{summary}\n b\n c\n d\n-first\n+second\n e\n f\n g")
+    );
+    assert_eq!(replace("second", "second", verbose)["value"], "No changes.");
+    assert_eq!(log.0.take()["evidence"], json!([]));
+}
+
+#[test]
+fn edit_clips_wide_utf8_lines_without_clipping_the_write() {
+    let file = file(&json!({"text":"lead\r\nx\n"}), None);
+    let ids = Ids::default();
+    let mut tools = Tools::new(&file, &TestPolicy, &ids);
+    let wide = "é".repeat(401);
+    let result = call(
+        &mut tools,
+        &caller("session"),
+        "edit",
+        json!(["x", "x", wide, true]),
+        Value::Null,
+    );
+    assert_eq!(*file.0.borrow(), format!("lead\r\n{wide}\n").as_bytes());
+    assert_eq!(
+        result["value"],
+        format!(
+            "x | +1 -1\n@@ -1,2 +1,2 @@\n lead\n-x\n+{}…\n… diff truncated.",
+            "é".repeat(400)
+        )
+    );
+}
+
+#[test]
 fn file_verb_fixture() {
     let fixture = load_fixture("file-verbs");
     for case in fixture["cases"].as_array().unwrap() {

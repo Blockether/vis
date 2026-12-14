@@ -166,7 +166,7 @@ pub(crate) fn edit(
     policy: &dyn Policy,
     caller: &Caller,
     args: &Replay,
-) -> Result<Value, Error> {
+) -> Result<(Value, Option<Value>), Error> {
     let old = args.arg(1);
     let new = args.arg(2);
     let single;
@@ -190,12 +190,14 @@ pub(crate) fn edit(
             return Err(Error::file("TypeError", "edit: verbose must be boolean"));
         }
     };
-    let path = spelling(path_arg(args.arg(0))?);
+    let requested = path_arg(args.arg(0))?;
+    let path = spelling(requested);
     let permit = policy.path(caller, Access::Write, &path)?;
     let file = files.open_edit(caller, &permit, MAX_TEXT_BYTES)?;
     let before = decode(&permit.display, file.bytes())?;
-    let (after, preview) = vis_guest::runtime::file_text::edit_text(before, changes, verbose)
+    let after = vis_guest::runtime::file_text::edit_text(before, changes)
         .map_err(|error| Error::file(error.kind, error.message))?;
+    let (preview, evidence) = edit_preview(requested, before, &after, verbose);
     if after != before {
         let current = policy.path(caller, Access::Write, &path)?;
         if current.path != permit.path {
@@ -203,5 +205,97 @@ pub(crate) fn edit(
         }
         file.commit(policy, caller, &current, after.as_bytes())?;
     }
-    Ok(json!({"__vis_print__":null, "value":preview}))
+    Ok((json!({"__vis_print__":null, "value":preview}), evidence))
+}
+
+const MAX_DIFF_ROWS: usize = 50;
+const MAX_DIFF_CHARS: usize = 400;
+
+#[derive(Default)]
+struct Patch {
+    lines: Vec<Value>,
+    body: String,
+    truncated: bool,
+}
+
+impl Patch {
+    fn push(&mut self, kind: &str, marker: &str, text: &str) -> bool {
+        if self.lines.len() == MAX_DIFF_ROWS {
+            self.truncated = true;
+            return false;
+        }
+        let mut line: String = text.chars().take(MAX_DIFF_CHARS).collect();
+        if line.len() < text.len() {
+            self.truncated = true;
+            line.push('…');
+        }
+        self.body.push('\n');
+        self.body.push_str(marker);
+        self.body.push_str(&line);
+        self.lines.push(json!({"kind":kind, "text":line}));
+        true
+    }
+}
+
+fn edit_preview(path: &str, before: &str, after: &str, verbose: bool) -> (String, Option<Value>) {
+    use similar::{ChangeTag, DiffTag, TextDiff};
+    if before == after {
+        return ("No changes.".into(), None);
+    }
+    let diff = TextDiff::configure()
+        .timeout(std::time::Duration::from_millis(250))
+        .diff_lines(before, after);
+    let mut added = 0usize;
+    let mut removed = 0usize;
+    for op in diff.ops().iter().filter(|op| op.tag() != DiffTag::Equal) {
+        added = added.saturating_add(op.new_range().len());
+        removed = removed.saturating_add(op.old_range().len());
+    }
+    let mut preview = format!("{path} | +{added} -{removed}");
+    let mut patch = Patch::default();
+    for (index, hunk) in diff
+        .unified_diff()
+        .context_radius(3)
+        .iter_hunks()
+        .enumerate()
+    {
+        let header = hunk.header().to_string();
+        if !verbose {
+            if index == MAX_DIFF_ROWS {
+                preview.push_str("\n… more hunks.");
+                break;
+            }
+            preview.push('\n');
+            preview.push_str(&header);
+        }
+        if !patch.push("hunk", "", &header) {
+            if verbose {
+                break;
+            }
+            continue;
+        }
+        for change in hunk.iter_changes() {
+            let (kind, marker) = match change.tag() {
+                ChangeTag::Equal => ("context", " "),
+                ChangeTag::Insert => ("addition", "+"),
+                ChangeTag::Delete => ("deletion", "-"),
+            };
+            if !patch.push(kind, marker, change.value().trim_end_matches(['\r', '\n'])) {
+                break;
+            }
+            if change.missing_newline() {
+                patch.push("context", "", "\\ No newline at end of file");
+            }
+        }
+    }
+    if verbose {
+        preview.push_str(&patch.body);
+        if patch.truncated {
+            preview.push_str("\n… diff truncated.");
+        }
+    }
+    let evidence = json!({"kind":"diff", "text":path, "lines":patch.lines,
+        "additions":added,"deletions":removed,"modifications":0,
+        "is_truncated":patch.truncated,"is_redacted":false});
+    (preview, Some(evidence))
 }

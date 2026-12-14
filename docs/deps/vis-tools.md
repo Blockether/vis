@@ -2,6 +2,7 @@
 
 | Dependency | Use | Size cost |
 |---|---|---|
+| `similar` | Compute edit hunks from in-memory text without Git. | One Rust crate with no extra dependencies. |
 | `serde_json` | Callback values and integers above `u64`. Activity data needs `native` | The gateway already links it. |
 | `vis-contract` | Typed language results for Activity presentation | Already in the gateway; no new dependencies. |
 | `vis-core` | Clock and random ports. SDK shell route port needs `native` | The gateway already links it. |

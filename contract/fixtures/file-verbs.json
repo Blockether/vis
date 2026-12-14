@@ -323,7 +323,7 @@
         "new": "new"
       },
       "expect": {
-        "preview": "Lines 1",
+        "preview": "rows.txt | +1 -1\n@@ -1 +1 @@",
         "file": {
           "text": "new"
         }
@@ -340,7 +340,7 @@
         "new": "new"
       },
       "expect": {
-        "preview": "Lines 2",
+        "preview": "rows.txt | +1 -1\n@@ -1,3 +1,3 @@",
         "file": {
           "base64": "YmVmb3JlDQpuZXcNYWZ0ZXIK"
         }
@@ -499,7 +499,7 @@
         ]
       },
       "expect": {
-        "preview": "Lines 1-2",
+        "preview": "rows.txt | +1 -1\n@@ -1,2 +1,2 @@",
         "file": {
           "text": "beta\ngamma\n"
         }
@@ -559,7 +559,7 @@
         "new": ""
       },
       "expect": {
-        "preview": "Lines 2",
+        "preview": "rows.txt | +0 -1\n@@ -1,2 +1 @@",
         "file": {
           "text": "a\n"
         }

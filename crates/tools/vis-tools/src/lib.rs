@@ -463,10 +463,24 @@ impl<'a> Tools<'a> {
                 name
             },
         )?;
-        let result = self.run_verb(caller, replay);
+        let mut diff = None;
+        let result = if name == "edit" {
+            file::edit(self.files, self.policy, caller, replay).map(|(value, evidence)| {
+                self.touched(caller, replay, Access::Write);
+                diff = evidence;
+                Window::Value(value)
+            })
+        } else {
+            self.run_verb(caller, replay)
+        };
         if let Some(activity) = self.activity
-            && let Some(row) = activity_rows::call(replay, result.as_ref().err())
+            && let Some(mut row) = activity_rows::call(replay, result.as_ref().err())
         {
+            if let Some(diff) = diff
+                && let Some(evidence) = row.get_mut("evidence")
+            {
+                *evidence = json!([diff]);
+            }
             activity.call(caller, row);
         }
         result
@@ -480,11 +494,6 @@ impl<'a> Tools<'a> {
                 let window = file::show(self, caller, replay)?;
                 self.touched(caller, replay, Access::Read);
                 Ok(window)
-            }
-            "edit" => {
-                let value = file::edit(self.files, self.policy, caller, replay)?;
-                self.touched(caller, replay, Access::Write);
-                Ok(Window::Value(value))
             }
             "apropos" => discovery::apropos(
                 replay.arg(0),

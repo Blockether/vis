@@ -18,6 +18,7 @@ native = [
 ]
 
 [dependencies]
+similar = "2.7"
 base64 = "0.22"
 regex-automata = { version = "0.4", default-features = false, features = ["std", "meta", "unicode"] }
 regex-syntax = { version = "0.8", default-features = false }
