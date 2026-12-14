@@ -56,6 +56,36 @@ describe('ComposerEditor', () => {
     expect(editor.value).toBe('see [IMAGE #1] here');
   });
 
+  it('steps across a lone chip in either direction without changing the text', () => {
+    const { editor } = mount(image.token);
+    editor.focus();
+    expect(fireEvent.keyDown(editor, { key: 'ArrowLeft' })).toBe(false);
+    expect(editor.selectionStart).toBe(0);
+    expect(fireEvent.keyDown(editor, { key: 'ArrowRight' })).toBe(false);
+    expect(editor.selectionStart).toBe(image.token.length);
+    expect(editor.value).toBe(image.token);
+  });
+
+  it('leaves text, selections and modified arrows to the browser', () => {
+    const { editor } = mount('a[IMAGE #1]b');
+    editor.focus();
+    editor.setSelectionRange(1, 1);
+    expect(fireEvent.keyDown(editor, { key: 'ArrowLeft' })).toBe(true);
+    expect(fireEvent.keyDown(editor, { key: 'ArrowRight', shiftKey: true })).toBe(true);
+    editor.setSelectionRange(1, 2 + image.token.length);
+    expect(fireEvent.keyDown(editor, { key: 'ArrowRight' })).toBe(true);
+  });
+
+  it('reserves one space after a chip unless the text already supplies it', () => {
+    const { editor } = mount(image.token);
+    const chip = editor.querySelector('[data-mark]')!;
+    expect(chip.classList.contains('pr-[1ch]')).toBe(true);
+    act(() => {
+      editor.value = `${image.token} next`;
+    });
+    expect(chip.classList.contains('pr-[1ch]')).toBe(false);
+  });
+
   it('keeps the caret off the middle of a marker', () => {
     const { editor } = mount('see [IMAGE #1] here');
     editor.focus();

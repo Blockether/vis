@@ -221,6 +221,7 @@ class Box {
       root.addEventListener(type, run);
       this.undo.push(() => root.removeEventListener(type, run));
     };
+    listen('keydown', (event) => this.stepOverChip(event));
     listen('beforeinput', (event) => this.beforeInput(event));
     listen('input', () => this.edited());
     // A test or an autofill sets `value` and fires change, as it would on a textarea.
@@ -318,6 +319,27 @@ class Box {
     if (live && this.focused()) this.place(live);
   }
 
+  // WebKit can leave the caret stuck beside a non-editable chip.
+  private stepOverChip(event: KeyboardEvent) {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || this.composing || event.isComposing) return;
+    if (event.defaultPrevented || !this.hosts.size || event.target !== this.root) return;
+    const caret = this.live();
+    if (!caret || caret.start !== caret.end) return;
+    const left = event.key === 'ArrowLeft';
+    let start = 0;
+    for (const [index, node] of this.root.childNodes.entries()) {
+      const end = start + pieceOf(node, index, this.root).length;
+      if (node instanceof HTMLElement && node.dataset.mark && caret.start === (left ? end : start)) {
+        event.preventDefault();
+        const next = left ? start : end;
+        this.select(next, next);
+        return;
+      }
+      start = end;
+    }
+  }
+
   private beforeInput(event: InputEvent) {
     const type = event.inputType;
     if (type === 'insertParagraph' || type === 'insertLineBreak') {
@@ -394,6 +416,10 @@ class Box {
   }
 
   private syncChips() {
+    // Leave one space for the caret without adding whitespace to the message.
+    for (const host of this.hosts.values()) {
+      host.classList.toggle('pr-[1ch]', !/^[ \t]/.test(host.nextSibling?.textContent ?? ''));
+    }
     const keys = [...this.hosts.keys()].join('\n');
     if (keys === this.chipKeys) return;
     this.chipKeys = keys;
@@ -432,7 +458,7 @@ function chipHost(document: Document, token: string, key: string): HTMLElement {
   host.contentEditable = 'false';
   host.dataset.mark = token;
   host.dataset.key = key;
-  host.className = 'mx-px select-none';
+  host.className = 'inline-flex select-none align-top';
   return host;
 }
 
