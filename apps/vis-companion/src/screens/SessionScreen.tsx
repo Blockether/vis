@@ -157,6 +157,7 @@ import {
   TURN_TERMINAL_EVENT_TYPES,
   isSettledTurnStatus,
   isTerminalTurnStatus,
+  keepQueuedPaste,
   mergeQueueBacklog,
   onExtensionsReloaded,
   onSettingChange,
@@ -3511,7 +3512,7 @@ export function SessionScreen({
             proveQueueDelta(event, tid);
             setQueued((current) =>
               current.some((item) => item.turnId === tid)
-                ? current.map((item) => (item.turnId === tid ? { ...item, ...row } : item))
+                ? current.map((item) => (item.turnId === tid ? keepQueuedPaste(item, row) : item))
                 : [...current, row],
             );
             break;

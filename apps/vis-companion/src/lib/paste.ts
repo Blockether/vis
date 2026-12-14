@@ -57,6 +57,10 @@ export function collapsePastePlaceholders(
   });
 }
 
+export function hasPasteFence(text: string): boolean {
+  return text.includes('````vis-paste\n');
+}
+
 export function parseUserMessage(text: string): UserMessagePart[] {
   const parts: UserMessagePart[] = [];
   let offset = 0;

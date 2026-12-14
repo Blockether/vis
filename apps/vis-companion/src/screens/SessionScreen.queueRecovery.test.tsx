@@ -198,6 +198,24 @@ describe('a queued turn after a failed request', () => {
     expect(screen.getByText('Next request')).toBeInTheDocument();
   });
 
+  it('opens a queued paste and keeps it folded when delivery changes', async () => {
+    const events = subscriptionHub();
+    renderSessionScreen({ subscriptions: events });
+    const request = 'Check first\nsecond';
+    const row = { turn_id: 'paste', request, request_preview: 'Check first second' };
+    act(() => events.emit({
+      ...row, type: 'turn.queued', seq: 1,
+      display_request: ['Check ', '````vis-paste', '[Pasted #1: 2 lines, 12B]', 'first', 'second', '````'].join('\n'),
+    } as unknown as SseEvent));
+    const chip = { name: /^Pasted #1/ };
+    fireEvent.click(await screen.findByRole('button', chip));
+    const lines = document.querySelectorAll('[data-paste-body] > :not(:has([data-slot]))');
+    expect(Array.from(lines, (line) => line.textContent)).toEqual(['first', 'second']);
+    act(() => events.emit({ ...row, type: 'turn.queued.updated', seq: 2, deliver: 'next_iteration' } as unknown as SseEvent));
+    expect(await screen.findByText('next iter')).toBeVisible();
+    expect(screen.getByRole('button', chip)).toBeVisible();
+  });
+
   it('does not carry a late paused snapshot into another session', async () => {
     const oldSession = deferred<Session>();
     const view = renderSessionScreen({

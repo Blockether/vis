@@ -5,6 +5,7 @@
 // we send it on every request. A 401 surfaces as GatewayError so the UI can
 // prompt a re-pair.
 
+import { hasPasteFence } from './paste';
 import { getSpeechPrefs } from './storage';
 import { privateLinkRoute, type PrivateLinkRoute, type ProxyAnswer } from './private-links';
 import {
@@ -1816,6 +1817,13 @@ export function reorderQueuedTurns(rows: QueuedTurn[], order: readonly string[])
     : ordered;
 }
 
+/** Delivery updates omit display_request. A text edit must drop the old paste. */
+export function keepQueuedPaste(previous: QueuedTurn, row: QueuedTurn): QueuedTurn {
+  return previous.request === row.request && hasPasteFence(previous.preview)
+    ? { ...row, preview: previous.preview }
+    : row;
+}
+
 /**
  * Fold a `?status=queued` re-read into the deltas that arrived while it was in
  * flight.
@@ -1853,7 +1861,8 @@ export function mergeQueueBacklog(
       continue;
     }
     if (delta.row) {
-      if (byId.has(tid)) byId.set(tid, delta.row);
+      const previous = byId.get(tid);
+      if (previous) byId.set(tid, keepQueuedPaste(previous, delta.row));
       else appended.push(delta.row);
     } else {
       byId.delete(tid);
@@ -2008,7 +2017,9 @@ export function queuedTurnFromWire(row: Record<string, unknown>): QueuedTurn {
   return {
     turnId: String(row.turn_id ?? ''),
     request,
-    preview: preview || request,
+    preview: typeof row.display_request === 'string' && hasPasteFence(row.display_request)
+      ? row.display_request
+      : preview || request,
     attachments,
     deliver: row.deliver === 'next_iteration' ? 'next_iteration' : 'turn_end',
   };
