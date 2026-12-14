@@ -897,6 +897,48 @@ fn routing_wait_uses_the_port_clock_and_keeps_the_iteration() {
     assert_eq!(host.requests.borrow()[1].attempt, 1);
 }
 
+#[test]
+fn ordinary_overflow_folds_only_settled_tool_pairs() {
+    let tool = |id| {
+        Script::Frames(vec![finish(
+            vec![call(id, "do", json!({"src":"ready"}))],
+            FinishReason::ToolCalls,
+        )])
+    };
+    let mut error = failure(vis_providers::error::FailureKind::ContextOverflow);
+    error.recovery.reported_input = Some(272105);
+    error.recovery.reported_limit = Some(272000);
+    let host = Scripted::new(vec![
+        tool("old"),
+        tool("new"),
+        Script::Frames(vec![ProviderFrame::Classified(Box::new(error))]),
+        reply("done"),
+    ]);
+    for stdout in ["x".repeat(8000), "recent".into()] {
+        host.results.borrow_mut().push_back(ToolResult {
+            stdout: Some(stdout),
+            ..ToolResult::default()
+        });
+    }
+    let result =
+        terminal(run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap());
+    assert_eq!(host.requests.borrow().len(), 4);
+    assert_eq!(result.iteration_count, 3);
+    let requests = host.requests.borrow();
+    let refused = &requests[2].request.messages;
+    let retry = &requests[3].request.messages;
+    assert_eq!(retry[0], text_message(Role::User, "Hello"));
+    assert_eq!(
+        retry[1],
+        text_message(
+            Role::User,
+            vis_engine::fold::transport_gist(vis_engine::fold::TransportReason::Overflow, 0, 1, 1)
+        )
+    );
+    assert_eq!(retry[2..], refused[3..]);
+    assert_eq!(host.invocations.borrow().len(), 2);
+}
+
 struct Overflow;
 impl Policy for Overflow {
     fn overflow_size(&self, _: &CallRequest) -> Option<(u64, usize)> {

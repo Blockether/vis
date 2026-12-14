@@ -170,6 +170,40 @@ pub trait Events {
     fn emit<'a>(&'a self, run: &'a Run, event: Event) -> LocalFuture<'a, Result<(), RunError>>;
 }
 
+/// Step replay emits one assistant message followed by all its results.
+fn settled_pairs(messages: &[Message]) -> impl Iterator<Item = (std::ops::Range<usize>, usize)> {
+    messages.windows(2).enumerate().filter_map(|(index, pair)| {
+        let [assistant, results] = pair else {
+            return None;
+        };
+        if assistant.role != Role::Assistant
+            || results.role != Role::User
+            || results.parts.is_empty()
+        {
+            return None;
+        }
+        let mut calls = assistant.parts.iter().filter_map(|part| {
+            if let Content::ToolCall(call) = &part.content {
+                Some(&call.id)
+            } else {
+                None
+            }
+        });
+        for part in &results.parts {
+            let Content::ToolResult { id, .. } = &part.content else {
+                return None;
+            };
+            if calls.next()? != id {
+                return None;
+            }
+        }
+        calls
+            .next()
+            .is_none()
+            .then_some((index..index.checked_add(pair.len())?, results.parts.len()))
+    })
+}
+
 /// The host refreshes boundaries and supplies requests for the exact provider route.
 /// The defaults are for an ordinary interactive model turn without extensions or goals.
 #[allow(async_fn_in_trait)]
@@ -251,16 +285,38 @@ pub trait Policy {
         None
     }
     /// Return the refused size and the number of oldest-first fold units.
-    fn overflow_size(&self, _request: &CallRequest) -> Option<(u64, usize)> {
-        None
+    fn overflow_size(&self, request: &CallRequest) -> Option<(u64, usize)> {
+        let units = settled_pairs(&request.request.messages).count();
+        (units > 0).then(|| {
+            (
+                crate::request_health::estimate_input(&request.request),
+                units,
+            )
+        })
     }
     /// Replace the projection only. Do not write a semantic fold or change canonical history.
     fn overflow_projection(
         &self,
-        _request: &CallRequest,
-        _units: usize,
+        request: &CallRequest,
+        units: usize,
     ) -> Option<(u64, Vec<Message>)> {
-        None
+        use crate::fold::{TransportReason, transport_gist};
+        let messages = &request.request.messages;
+        let pairs: Vec<_> = settled_pairs(messages).take(units).collect();
+        let first = pairs.first()?.0.start;
+        let calls = pairs.iter().map(|(_, calls)| calls).sum();
+        let gist = transport_gist(TransportReason::Overflow, 0, pairs.len(), calls);
+        let mut projected = request.request.as_ref().clone();
+        for (span, _) in pairs.into_iter().rev() {
+            projected.messages.drain(span);
+        }
+        projected
+            .messages
+            .insert(first, text_message(Role::User, gist));
+        Some((
+            crate::request_health::estimate_input(&projected),
+            projected.messages,
+        ))
     }
     /// Provider-specific recovery after the base stream retry ladder (for example overflow).
     fn recover(&self, _request: &mut CallRequest, _failure: &StreamFailure) -> Option<Retry> {
