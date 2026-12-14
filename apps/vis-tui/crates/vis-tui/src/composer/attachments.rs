@@ -150,10 +150,10 @@ impl Attachment {
     }
 
     pub fn label(&self) -> String {
-        let kind = self.image_number.map_or_else(
-            || kind(&self.media_type).to_owned(),
-            |id| format!("IMAGE #{id}"),
-        );
+        if let Some(id) = self.image_number {
+            return format!("Image #{id}");
+        }
+        let kind = kind(&self.media_type);
         let name = if self.filename.is_empty() {
             "unnamed attachment"
         } else {

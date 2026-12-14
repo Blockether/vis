@@ -59,7 +59,7 @@ describe('a queued message delivered into the turn', () => {
     const [band] = bands(container);
     expect(band?.textContent).toContain('Compare with this [paste 3 lines]');
     expect(band?.textContent).not.toContain('raw paste');
-    expect(band?.textContent).toContain('shot.png');
+    expect(band?.textContent).toContain('Image #1');
   });
 
   // User report: a paste sent with `→` showed its raw ````vis-paste fence in the band.
@@ -244,7 +244,7 @@ describe('a queued message delivered into the turn', () => {
       const [band] = bands(container);
       expect(band?.textContent).not.toContain('[IMAGE #1]');
       expect(band?.querySelectorAll('[data-image]')).toHaveLength(1);
-      expect(band?.querySelector('[data-image]')?.textContent).toBe('Image #1 · shot.png');
+      expect(band?.querySelector('[data-image]')?.textContent).toBe('Image #1');
     });
 
     it('paints the stored pictures and asks again while the step stores them', async () => {
@@ -255,7 +255,7 @@ describe('a queued message delivered into the turn', () => {
 
       await settle(0);
       const [band] = bands(container);
-      expect(band?.querySelector('[data-image]')?.textContent).toContain('shot.png');
+      expect(band?.querySelector('[data-image]')?.textContent).toBe('Image #1');
       expect(band?.querySelector('img')).toBeNull();
 
       await settle(1000);
@@ -264,8 +264,14 @@ describe('a queued message delivered into the turn', () => {
       // User request: the human saw the picture they sent. It stays a chip in the line,
       // and the chip opens the stored picture.
       expect(band?.querySelector('img')).toBeNull();
-      fireEvent.click(band?.querySelector('[data-image] button') as HTMLElement);
-      const panel = document.body.querySelector('[data-slot="popover-content"]') as HTMLElement;
+      const chip = band?.querySelector('[data-image] button') as HTMLElement;
+      fireEvent.pointerEnter(chip, { pointerType: 'mouse' });
+      await settle(300);
+      expect(document.body.querySelector('[data-image-body] img')).not.toBeNull();
+      expect(document.body.querySelector('[aria-modal="true"]')).toBeNull();
+      fireEvent.click(chip);
+      const panel = document.body.querySelector('[role="dialog"][aria-modal="true"]') as HTMLElement;
+      expect(document.body.querySelector('[data-image-body]')).toBeNull();
       expect(panel.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAYYAAANMCAYAAAA=');
       fireEvent.keyDown(panel, { key: 'Escape' });
     });
@@ -278,7 +284,7 @@ describe('a queued message delivered into the turn', () => {
 
       await settle(10_000);
       expect(fetchTurnAttachments).toHaveBeenCalledTimes(4);
-      expect(bands(container)[0]?.querySelector('[data-image]')?.textContent).toContain('shot.png');
+      expect(bands(container)[0]?.querySelector('[data-image]')?.textContent).toBe('Image #1');
     });
   });
 });

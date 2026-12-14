@@ -140,7 +140,7 @@ import {
 } from '../lib/running-turn';
 import { speechOutput } from '../lib/speech';
 import type { SpokenTrack } from '../lib/speech';
-import { ExpandableImage } from './ImageViewer';
+import { ExpandableImage, ImageViewer } from './ImageViewer';
 import {
   blobPictureSize,
   inlinePictureSize,
@@ -3392,7 +3392,7 @@ function DeliveredMessage({
         return (
           <Fragment key={previewIndex}>
             {' '}
-            <ImageChip label={name} src={null} alt={name} cue={<p className="text-meta text-dialog-hint">The picture is still on its way.</p>} />
+            <ImageChip label={`Image #${pictures.length + previewIndex + 1}`} src={null} alt={name} cue={<p className="text-meta text-dialog-hint">The picture is still on its way.</p>} />
           </Fragment>
         );
       })}
@@ -6018,7 +6018,7 @@ function UserMessageParts({
         <Fragment key={key}>
           {separateChips ? ' ' : null}
           <StoredImageChip
-            summary={`Image #${imageCount + ordinal}: ${attachment.filename || 'image'}`}
+            summary={`Image #${imageCount + ordinal}`}
             attachment={attachment}
             stored={stored}
             sid={sid}
@@ -6056,7 +6056,7 @@ function markedPictures(parts: UserMessagePart[], pictures: TranscriptAttachment
       if (start > offset)
         split.push({ type: 'text', text: part.text.slice(offset, start), key: `${part.key}-m${index++}` });
       const key = `${part.key}-m${index++}`;
-      split.push({ type: 'image', summary: `Image #${match[1]}: ${picture.filename || 'image'}`, key });
+      split.push({ type: 'image', summary: `Image #${match[1]}`, key });
       byKey.set(key, picture);
       claimed.add(picture);
       offset = start + match[0].length;
@@ -6087,18 +6087,19 @@ function unmarkedPictures(pictures: TranscriptAttachment[]) {
  * message. The panel starts at the foot of the chip's line and has one close button.
  */
 function InlineChip({
-  label, icon, kind, children, hidden,
+  label, icon, kind, children, hidden, onOpen,
 }: {
   label: string;
   icon?: ReactNode;
   /** `paste`, `image` or `council`: the data attribute that copy and tests find the chip by. */
   kind: 'paste' | 'image' | 'council';
+  onOpen?: () => void;
   children: ReactNode;
   /** Kept in the DOM beside the chip, e.g. the pasted text for `copyWithPastes`. */
   hidden?: ReactNode;
 }) {
   const [at, setAt] = useState<MenuPosition | null>(null);
-  // A hover opens a peek; a press pins it. Only a pinned panel takes focus and a scrim.
+  // A press pins the peek unless the chip opens its own viewer.
   const [pinned, setPinned] = useState(false);
   useHoldChunk(at !== null);
   const chipRef = useRef<HTMLButtonElement>(null);
@@ -6149,6 +6150,11 @@ function InlineChip({
         onPointerLeave={leave}
         onClick={(event) => {
           window.clearTimeout(hoverTimer.current);
+          if (onOpen) {
+            close();
+            onOpen();
+            return;
+          }
           if (pinned) {
             close();
             return;
@@ -6241,22 +6247,27 @@ function ImageChip({
   /** What the panel shows while the bytes are not read yet. */
   cue?: ReactNode;
 }) {
+  const overlayKey = useMemo(() => overlayId ? `image:attachment:${overlayId}` : `image:${src}`, [overlayId, src]);
+  const [open, setOpen] = useStickyOverlay(overlayKey);
+  useHoldChunk(open);
   return (
-    <InlineChip kind="image" label={label} icon={<ImageIcon className={CHIP_ICON} />}>
-      <div data-image-body className="flex min-h-0 flex-1 items-center justify-center overflow-auto px-3 pb-3 pt-9">
-        {src ? (
-          <ExpandableImage
-            src={src}
-            overlayId={overlayId}
-            alt={alt}
-            frameClassName="max-w-full"
-            className="max-h-[60vh] max-w-full object-contain"
-          />
-        ) : (
-          cue ?? <p className="text-meta text-dialog-hint">The picture is not stored with this message.</p>
-        )}
-      </div>
-    </InlineChip>
+    <>
+      <InlineChip
+        kind="image"
+        label={label}
+        icon={<ImageIcon className={CHIP_ICON} />}
+        onOpen={src ? () => setOpen(true) : undefined}
+      >
+        <div data-image-body className="flex min-h-0 flex-1 items-center justify-center overflow-auto px-3 pb-3 pt-9">
+          {src ? (
+            <img src={src} alt={alt} className="max-h-[60vh] max-w-full object-contain" />
+          ) : (
+            cue ?? <p className="text-meta text-dialog-hint">The picture is not stored with this message.</p>
+          )}
+        </div>
+      </InlineChip>
+      {open && src && <ImageViewer src={src} name={alt} onClose={() => setOpen(false)} />}
+    </>
   );
 }
 
@@ -6270,24 +6281,19 @@ function StoredImageChip({
   sid?: string;
   turnId?: string;
 }) {
-  const label = imageChipLabel(summary, attachment);
+  const number = /^\[?Image #(\d+)/i.exec(summary)?.[1];
   const src = attachment
     ? stored?.asset(attachment)?.url ?? (hasAttachmentBytes(attachment) ? attachmentSrc(attachment) : null)
     : null;
   return (
     <ImageChip
-      label={label}
+      label={number ? `Image #${number}` : 'Image'}
       src={src}
-      alt={attachment?.filename || label}
+      alt={attachment?.filename || summary}
       overlayId={attachment?.id && sid && turnId ? `${sid}/${turnId}/${attachment.id}` : undefined}
       cue={attachment && stored ? <StoredBytesCue attachment={attachment} noun="picture" stored={stored} /> : undefined}
     />
   );
-}
-
-/** `Image #1: shot.png` as `Image #1 · shot.png`. No size: it comes with the bytes and would widen the chip. */
-function imageChipLabel(summary: string, attachment?: TranscriptAttachment): string {
-  return summary.replace(/^\[|\]$/g, '').replace(/: |, /g, ' · ').trim() || attachment?.filename || 'Image';
 }
 
 function UserAttachments({

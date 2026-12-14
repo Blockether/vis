@@ -466,7 +466,7 @@ describe('user bubble pictures', () => {
   it('shows a sent picture as a chip in the line, not a plate', () => {
     const markup = html();
     expect(markup).toContain('data-image');
-    expect(markup).toContain('shot.png');
+    expect(markup).toContain('Image #1');
     expect(markup).not.toContain('<img');
     expect(markup).not.toContain('aspect-ratio');
   });

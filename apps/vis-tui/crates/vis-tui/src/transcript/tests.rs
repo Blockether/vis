@@ -984,9 +984,11 @@ fn user_message_starts_at_the_edge_and_has_no_surface() {
     assert!(!rows.iter().any(|row| row.text().contains('┌')));
     let chip = rows
         .iter()
-        .find(|row| row.text().contains("Image #1 · saved.png"))
+        .find(|row| row.text().contains("Image #1"))
         .unwrap();
     assert!(chip.text().starts_with("Keep this picture and make a note"));
+    assert!(!chip.text().contains("saved.png"));
+    assert!(!chip.text().contains("3x2"));
     assert!(matches!(&chip.hits[..], [(_, _, Target::Path(path))] if path == "/tmp/saved.png"));
     let surface = |style: &vis_tui_text::Style| style.bg == "user-bubble-bg";
     assert!(rows.iter().all(|row| {

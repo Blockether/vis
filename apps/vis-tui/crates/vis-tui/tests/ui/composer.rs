@@ -423,6 +423,10 @@ fn rail_labels_focus_and_image_ownership() {
     update(&mut state, key(K::Delete, M::NONE));
     assert_eq!(state.editor.text(), "abc[IMAGE #4][IMAGE #5] ");
     assert_eq!(state.image_counter, 6);
+    assert_eq!(
+        composer::attachment_label(&state.attachments[0]),
+        "Image #5"
+    );
     update(&mut state, key(K::Esc, M::NONE));
     let at = state.editor.caret();
     state.editor.insert("[IMAGE #5]");
@@ -1013,6 +1017,15 @@ fn java_queue_reference_frames() {
 }
 
 #[test]
+fn arrows_step_over_an_image_in_one_move() {
+    let mut state = walk("see [IMAGE #1]", &[]);
+    update(&mut state, key(K::Left, M::NONE));
+    assert_eq!(state.editor.caret(), 4);
+    update(&mut state, key(K::Right, M::NONE));
+    assert_eq!(state.editor.caret(), state.editor.text().len());
+}
+
+#[test]
 fn an_image_marker_in_the_composer_has_the_colours_of_a_sent_chip() {
     let palette = Theme::by_id("vis-dark").unwrap();
     let state = walk("see [IMAGE #1] here", &[]);
@@ -1020,6 +1033,8 @@ fn an_image_marker_in_the_composer_has_the_colours_of_a_sent_chip() {
     term.draw(|f| composer::render(Rect::new(0, 0, 40, 6), f.buffer_mut(), &state, palette))
         .unwrap();
     let buf = term.backend().buffer();
+    let text: String = buf.content.iter().map(|cell| cell.symbol()).collect();
+    assert!(text.contains("see  Image #1  here"), "{text}");
     let cell = buf
         .content
         .iter()

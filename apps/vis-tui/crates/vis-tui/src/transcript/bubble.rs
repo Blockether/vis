@@ -331,25 +331,20 @@ struct Chip {
 fn chip(kind: &str, body: &str, key: String) -> Option<Chip> {
     let (summary, rest) = body.split_once('\n').unwrap_or((body, ""));
     let name = summary.trim().trim_start_matches('[').trim_end_matches(']');
-    let name = name.replace(": ", " · ").replace(", ", " · ");
     if kind == "vis-paste" {
         let payload = rest.strip_suffix('\n').unwrap_or(rest);
         return Some(Chip {
-            label: name,
+            label: name.replace(": ", " · ").replace(", ", " · "),
             target: Some(Target::Toggle(key.clone())),
             paste: Some((payload.to_owned(), key)),
         });
     }
-    let mut lines = rest.lines().map(str::trim);
-    let path = lines.next().unwrap_or("");
-    let dims = lines.nth(1).filter(|dims| {
-        dims.split_once('x')
-            .is_some_and(|(w, h)| w.parse::<u32>().is_ok() && h.parse::<u32>().is_ok())
-    });
-    let label = match dims {
-        Some(dims) if !name.ends_with(dims) => format!("{name} · {dims}"),
-        _ => name,
-    };
+    let path = rest.lines().next().unwrap_or("").trim();
+    let label = name
+        .strip_prefix("Image #")
+        .and_then(|tail| tail.split([':', ',']).next())
+        .and_then(|id| id.parse::<u64>().ok())
+        .map_or_else(|| "Image".to_owned(), |id| format!("Image #{id}"));
     Some(Chip {
         label,
         target: (!path.is_empty()).then(|| Target::Path(path.to_owned())),

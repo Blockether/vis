@@ -27,8 +27,8 @@ it('keeps a marker that no sent picture backs as text', () => {
 });
 
 // User report: the chip grew a size once the bytes came, so the line wrapped again.
-it('names the picture without its size', () => {
+it('shows only the picture number', () => {
   const view = render(<UserMessage attachments={[shot]}>{'[IMAGE #1] look'}</UserMessage>);
   const chip = view.getByRole('button', { name: /Image #1/ });
-  expect(chip.textContent).toBe('Image #1 · image.png');
+  expect(chip.textContent).toBe('Image #1');
 });

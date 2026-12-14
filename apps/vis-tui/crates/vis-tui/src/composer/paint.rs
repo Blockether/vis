@@ -158,7 +158,6 @@ pub fn render(area: Rect, buffer: &mut Buffer, state: &ComposerState, palette: &
         let y = 1 + i;
         p.fill(0, y, cols, normal);
         if let Some(row) = layout.rows.get(scroll + i) {
-            let end = row.start + row.text.len();
             // Compute styles at grapheme boundaries so chips can cross soft wraps.
             let mut x = pad;
             let mut offset = row.start;
@@ -170,18 +169,24 @@ pub fn render(area: Rect, buffer: &mut Buffer, state: &ComposerState, palette: &
                 if x + w > pad + inner {
                     break;
                 }
-                let mut style = if tokens
-                    .iter()
-                    .any(|t| t.range.contains(&offset) && t.range.start < end)
-                {
-                    chip
-                } else {
-                    normal
+                // The display prefix has the same width as `[IMAGE `, even across wraps.
+                let token = tokens.iter().find(|t| t.range.contains(&offset));
+                let glyph = match token {
+                    Some(t) if t.kind == paste::Kind::Image => {
+                        let i = offset - t.range.start;
+                        if offset + 1 == t.range.end {
+                            " "
+                        } else {
+                            " Image ".get(i..i + 1).unwrap_or(g)
+                        }
+                    }
+                    _ => g,
                 };
+                let mut style = if token.is_some() { chip } else { normal };
                 if selected.as_ref().is_some_and(|s| s.contains(&offset)) {
                     style = style.add_modifier(Modifier::REVERSED);
                 }
-                p.put(x, y, g, style);
+                p.put(x, y, glyph, style);
                 x += w;
                 offset += g.len();
             }

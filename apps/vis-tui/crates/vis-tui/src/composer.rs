@@ -561,6 +561,22 @@ fn key_event(state: &mut ComposerState, key: KeyEvent, effects: &mut Vec<Compose
         _ => None,
     };
     if let Some(edit) = motion {
+        if matches!(edit, Edit::Left | Edit::Right) && (shift || state.editor.selection().is_none())
+        {
+            let caret = state.editor.caret();
+            let target = paste::tokens(state.editor.text()).find_map(|token| {
+                let range = token.range;
+                match edit {
+                    Edit::Left if range.start < caret && caret <= range.end => Some(range.start),
+                    Edit::Right if range.contains(&caret) => Some(range.end),
+                    _ => None,
+                }
+            });
+            if let Some(target) = target {
+                state.editor.set_caret(target, shift && !ctrl && !alt);
+                return;
+            }
+        }
         if edit == Edit::Backspace && state.editor.selection().is_none() {
             let caret = state.editor.caret();
             let at = &state.editor.text()[..caret];
