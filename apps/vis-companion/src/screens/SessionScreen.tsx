@@ -3042,11 +3042,25 @@ export function SessionScreen({
   // notice (Android) then say "Transcribed" until the next transcription starts.
   const [voiceTranscribed, setVoiceTranscribed] = useState(false);
 
+  const dictatedRef = useRef(false);
+  const appendDictation = useCallback((words: string) => {
+    const text = words.trim();
+    if (!text) return;
+    setPrompt((current) => `${current.trimEnd()}${current.trim() ? ' ' : ''}${text}`);
+    dictatedRef.current = true;
+    setVoiceTranscribed(true);
+    revealComposerEnd();
+  }, [setPrompt, revealComposerEnd]);
+
   // Turn captured audio into composer text. Kept apart from the mic button
   // because the button is no longer the only thing that ends a recording.
   const transcribeVoice = useCallback(
     async (wav: Blob, options: { isOutboxRetry?: boolean } = {}) => {
-      setVoiceTranscribed(false);
+      const visit = voiceVisitRef.current;
+      if (options.isOutboxRetry) {
+        dictatedRef.current = false;
+        setVoiceTranscribed(false);
+      }
       // Durable BEFORE a new request, never only after it fails: iOS tears the
       // webview down mid-flight (reclaim, crash, reload) and audio that lives in
       // this closure alone dies with it. A retry uses the row already there;
@@ -3056,24 +3070,24 @@ export function SessionScreen({
       try {
         const engine = await chosenAsrEngine(capabilities);
         const transcript = await client.transcribeVoice(sid, wav, {
-          onProgress: setVoiceProgress,
+          onProgress: (progress) => {
+            if (visit === voiceVisitRef.current) setVoiceProgress(progress);
+          },
           engine,
         });
+        if (visit !== voiceVisitRef.current) return;
         pendingVoiceRef.current = null;
         void clearPendingVoice(voiceMailboxId);
         const text = transcript.text.trim();
         // A transcript that comes back empty is a REAL outcome (a muted or
         // hijacked mic records perfect silence), so it has to say so: dropping it
         // silently is what makes the button feel dead.
-        if (text) {
-          setPrompt((current) => `${current.trimEnd()}${current.trim() ? ' ' : ''}${text}`);
-          setVoiceTranscribed(true);
-          // Show the TAIL of the dictation, not its opening line.
-          revealComposerEnd();
-        } else {
+        appendDictation(text);
+        if (!dictatedRef.current) {
           setComposerNotice('No speech recognised — nothing was captured.');
         }
       } catch (cause) {
+        if (visit !== voiceVisitRef.current) return;
         const message = (cause as Error).message;
         const unreachable =
           message.startsWith('network error') ||
@@ -3092,6 +3106,7 @@ export function SessionScreen({
           pendingVoiceRef.current = null;
           await clearPendingVoice(voiceMailboxId);
         }
+        if (visit !== voiceVisitRef.current) return;
         setComposerNotice(
           unreachable
             ? 'Saved what you said — it transcribes as soon as the gateway is reachable.'
@@ -3101,7 +3116,7 @@ export function SessionScreen({
       setVoicePhase('idle');
       setVoiceProgress(null);
     },
-    [capabilities, chosenAsrEngine, client, sid, revealComposerEnd, setPrompt, voiceMailboxId],
+    [appendDictation, capabilities, chosenAsrEngine, client, sid, voiceMailboxId],
   );
 
   // End dictation and transcribe what WAS captured. Every path that takes the
@@ -3115,6 +3130,7 @@ export function SessionScreen({
     async (options?: { notice?: string }) => {
       const recording = recordingRef.current;
       if (!recording) return;
+      const visit = voiceVisitRef.current;
       recordingRef.current = null;
       setVoicePhase('transcribing');
       if (options?.notice) setComposerNotice(options.notice);
@@ -3122,13 +3138,24 @@ export function SessionScreen({
       try {
         wav = await recording.stop();
       } catch (cause) {
+        if (visit !== voiceVisitRef.current) return;
         setComposerNotice((cause as Error).message);
+        setVoicePhase('idle');
+        return;
+      }
+      if (visit !== voiceVisitRef.current) {
+        if (wav.size) await savePendingVoice(voiceMailboxId, wav);
+        return;
+      }
+      if (!wav.size) {
+        void clearPendingVoice(voiceMailboxId);
+        if (!dictatedRef.current) setComposerNotice('No speech recognised — nothing was captured.');
         setVoicePhase('idle');
         return;
       }
       await transcribeVoice(wav);
     },
-    [transcribeVoice],
+    [transcribeVoice, voiceMailboxId],
   );
 
   const finishVoiceRef = useRef(finishVoice);
@@ -3200,8 +3227,9 @@ export function SessionScreen({
     if (voicePhaseRef.current !== 'idle') return;
     // The ref is only a fast path: after a cold start it is empty and the
     // outbox is the sole record that anything was ever said.
+    const visit = voiceVisitRef.current;
     const wav = pendingVoiceRef.current ?? (await readPendingVoice(voiceMailboxId));
-    if (!wav || voicePhaseRef.current !== 'idle') return;
+    if (!wav || visit !== voiceVisitRef.current || voicePhaseRef.current !== 'idle') return;
     setVoicePhase('transcribing');
     await transcribeVoice(wav, { isOutboxRetry: true });
   }, [transcribeVoice, voiceMailboxId]);
@@ -4521,11 +4549,26 @@ export function SessionScreen({
     // round trip is slowest exactly while a turn streams, which is when this
     // was reported.
     const operation = { cancelled: false };
+    const visit = voiceVisitRef.current;
+    dictatedRef.current = false;
+    setVoiceTranscribed(false);
     voiceAcquisitionRef.current = operation;
     setVoiceStarting(true);
     let recording: WavRecording | null = null;
     const acquire = async () => {
       recording = await startWavRecording({
+        onPending: (wav) => savePendingVoice(voiceMailboxId, wav),
+        onSegment: async (wav, signal) => {
+          // Frames can arrive while the voice model is still being checked.
+          await acquisition;
+          if (signal.aborted || operation.cancelled || visit !== voiceVisitRef.current) return;
+          const engine = await chosenAsrEngine(capabilities);
+          const transcript = await client.transcribeVoice(sid, wav, { signal, engine });
+          if (signal.aborted || operation.cancelled || visit !== voiceVisitRef.current) {
+            throw new DOMException('Dictation ended', 'AbortError');
+          }
+          appendDictation(transcript.text);
+        },
         // The mic can die without ending the turn: suspension, a call, another
         // app. Close the sentence on the spot instead of leaving a recorder
         // nobody will ever stop.

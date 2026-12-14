@@ -116,6 +116,71 @@ function fakeAudio({ resumes = true } = {}) {
   return { events, speak, wired, speakers, processor, sink };
 }
 
+it('streams speech before stop and returns only the padded, unacknowledged tail', async () => {
+  const { processor, speak } = fakeAudio();
+  const onSegment = vi.fn(async () => {});
+  const recording = await startWavRecording({ onSegment });
+  const feed = (level: number) => processor.onaudioprocess?.({
+    inputBuffer: { getChannelData: () => new Float32Array(4000).fill(level) },
+  });
+  for (let n = 0; n < 5; n++) feed(0.5);
+  feed(0);
+  await vi.waitFor(() => expect(onSegment).toHaveBeenCalledTimes(1));
+  feed(0.2);
+  const tail = recording.stop();
+  speak();
+  expect((await tail).size).toBe(44 + 16000 * 2);
+});
+
+it('bounds uninterrupted speech and keeps failed audio for the outbox', async () => {
+  const { processor, speak } = fakeAudio();
+  const onSegment = vi.fn().mockRejectedValue(new Error('offline'));
+  const recording = await startWavRecording({ onSegment });
+  for (let n = 0; n < 8; n++) {
+    processor.onaudioprocess?.({ inputBuffer: { getChannelData: () => new Float32Array(16000).fill(0.2) } });
+  }
+  await vi.waitFor(() => expect(onSegment).toHaveBeenCalledTimes(1));
+  expect(onSegment.mock.calls[0][0].size).toBeLessThanOrEqual(44 + 4 * 16000 * 2);
+  const tail = recording.stop();
+  speak();
+  expect((await tail).size).toBe(44 + (8 * 16000 + 64) * 2);
+});
+
+it('does not send silent sections or retransmit a completed phrase on stop', async () => {
+  const { processor } = fakeAudio();
+  const onSegment = vi.fn(async () => {});
+  const recording = await startWavRecording({ onSegment });
+  const feed = (level: number) => processor.onaudioprocess?.({
+    inputBuffer: { getChannelData: () => new Float32Array(4000).fill(level) },
+  });
+  for (let n = 0; n < 8; n++) feed(0);
+  expect(onSegment).not.toHaveBeenCalled();
+  for (let n = 0; n < 5; n++) feed(0.5);
+  feed(0);
+  const tail = recording.stop();
+  feed(0);
+  expect((await tail).size).toBe(0);
+  expect(onSegment).toHaveBeenCalledTimes(1);
+});
+
+it('saves outstanding audio while a phrase is in flight and never overtakes it', async () => {
+  const { processor, speak } = fakeAudio();
+  let acknowledge!: () => void;
+  const onSegment = vi.fn(() => new Promise<void>((resolve) => { acknowledge = resolve; }));
+  const onPending = vi.fn(async (_wav: Blob) => {});
+  const recording = await startWavRecording({ onSegment, onPending });
+  for (let n = 0; n < 6; n++) {
+    processor.onaudioprocess?.({ inputBuffer: { getChannelData: () => new Float32Array(16000).fill(0.2) } });
+  }
+  expect(onSegment).toHaveBeenCalledTimes(1);
+  const tail = recording.stop();
+  speak();
+  await vi.waitFor(() => expect(onPending).toHaveBeenCalledTimes(1));
+  expect(onPending.mock.calls[0][0].size).toBe(44 + (6 * 16000 + 64) * 2);
+  acknowledge();
+  expect((await tail).size).toBe(44 + (3 * 16000 + 64) * 2);
+});
+
 it('keeps the last microphone buffer delivered just after the finish tap', async () => {
   const { speak } = fakeAudio();
   const recording = await startWavRecording();

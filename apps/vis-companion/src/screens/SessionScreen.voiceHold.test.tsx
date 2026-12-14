@@ -28,6 +28,7 @@ vi.mock('../lib/live-voice-audio', () => ({
 
 import { renderSessionScreen } from './session-screen-harness';
 import { startWavRecording } from '../lib/voice';
+import { clearDraftMessage, draftMessageKey } from '../lib/draft-messages';
 
 const capabilities = {
   version: 1,
@@ -58,8 +59,35 @@ const editor = () => screen.getByLabelText('Message Vis') as HTMLTextAreaElement
 // finishes it and keeps the mode.
 describe('a press on the microphone during dictation', () => {
   beforeEach(() => {
+    clearDraftMessage(draftMessageKey('http://gateway.example.com', 's1'));
     voice.stop.mockReset().mockResolvedValue(new Blob([new Uint8Array(44)], { type: 'audio/wav' }));
     voice.cancel.mockReset().mockResolvedValue(undefined);
+  });
+
+  it('puts each recognised phrase into the draft before the finish tap', async () => {
+    const { transcribeVoice, mic } = await startDictation();
+    const options = vi.mocked(startWavRecording).mock.calls.at(-1)?.[0];
+    expect(options?.onSegment).toBeDefined();
+    const phrase = new Blob(['first']);
+    await act(async () => options!.onSegment!(phrase, new AbortController().signal));
+    expect(editor().value).toBe('Spoken words');
+    expect(voice.stop).not.toHaveBeenCalled();
+    transcribeVoice.mockResolvedValueOnce({ text: 'next phrase' });
+    fireEvent.click(mic);
+    await waitFor(() => expect(editor().value).toBe('Spoken words next phrase'));
+    expect(transcribeVoice).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not upload a completed phrase twice or report a silent tail as failure', async () => {
+    const { transcribeVoice, mic } = await startDictation();
+    const options = vi.mocked(startWavRecording).mock.calls.at(-1)?.[0];
+    await act(async () => options!.onSegment!(new Blob(['first']), new AbortController().signal));
+    voice.stop.mockResolvedValueOnce(new Blob());
+    fireEvent.click(mic);
+    await screen.findByRole('button', { name: /^Dictate message/ });
+    expect(editor().value).toBe('Spoken words');
+    expect(transcribeVoice).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/No speech recognised/)).not.toBeInTheDocument();
   });
 
   it('shows recording on the microphone without a second listening banner', async () => {

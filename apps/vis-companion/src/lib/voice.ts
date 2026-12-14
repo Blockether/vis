@@ -56,6 +56,9 @@ export interface WavRecordingOptions {
    * with it, but it must be told, because nothing else here ever fires again.
    */
   onInterrupted?: (reason: string) => void;
+  /** Resolve only after the words are in the draft. Stop returns the remaining audio. */
+  onSegment?: (wav: Blob, signal: AbortSignal) => Promise<void>;
+  onPending?: (wav: Blob) => Promise<void>;
 }
 
 // A dictation nobody ends still buffers audio, and on iOS the OS answers a
@@ -106,6 +109,99 @@ function encodePcmWav(chunks: Int16Array[], sampleRate: number): Blob {
     }
   }
   return new Blob([buffer], { type: 'audio/wav' });
+}
+
+// Only one request at a time. Until it succeeds its samples still belong to
+// the recorder, so stopping offline can hand the outbox the whole unsent suffix.
+class DictationBuffer {
+  private readonly controller = new AbortController();
+  private readonly rate: number;
+  private readonly send: NonNullable<WavRecordingOptions['onSegment']>;
+  private readonly frames: Int16Array[] = [];
+  private readonly ready: Int16Array[][] = [];
+  private pending?: Promise<void>;
+  private paused = false;
+  private samples = 0;
+  private quiet = 0;
+  private bestEnergy = Infinity;
+  private boundary = 0;
+
+  constructor(rate: number, send: NonNullable<WavRecordingOptions['onSegment']>) {
+    this.rate = rate;
+    this.send = send;
+  }
+
+  push(frame: Int16Array) {
+    if (this.paused) {
+      this.frames.push(frame);
+      return;
+    }
+    // Look for a pause in 20 ms windows. In continuous speech cut at the
+    // quietest point in the last second rather than in the middle of a vowel.
+    const step = Math.max(1, Math.round(this.rate / 50));
+    for (let i = 0; i < frame.length; i += step) {
+      const part = frame.subarray(i, i + step);
+      this.frames.push(part);
+      this.samples += part.length;
+      let energy = 0;
+      for (const sample of part) energy += sample * sample;
+      energy /= part.length;
+      this.quiet = energy < 200 ** 2 ? this.quiet + part.length : 0;
+      if (this.samples >= 2 * this.rate && energy <= this.bestEnergy) {
+        this.bestEnergy = energy;
+        this.boundary = this.frames.length;
+      }
+      if (this.samples < this.rate) continue;
+      const pause = this.quiet >= this.rate * 0.18;
+      if (!pause && this.samples < 3 * this.rate) continue;
+      const phrase = this.frames.splice(0, pause ? this.frames.length : this.boundary);
+      this.samples = this.frames.reduce((n, frame) => n + frame.length, 0);
+      this.quiet = 0;
+      this.bestEnergy = Infinity;
+      if (hasAudio(phrase)) {
+        this.ready.push(phrase);
+        this.drain();
+      }
+    }
+  }
+
+  private drain() {
+    if (this.pending || this.paused || !this.ready.length) return;
+    const wav = encodePcmWav(this.ready[0], this.rate);
+    this.pending = this.send(wav, this.controller.signal)
+      .then(() => { this.ready.shift(); })
+      .catch(() => { this.paused = true; })
+      .finally(() => {
+        this.pending = undefined;
+        this.drain();
+      });
+  }
+
+  cancel() {
+    this.paused = true;
+    this.controller.abort();
+  }
+
+  private remaining() {
+    return this.ready.flat().concat(this.frames);
+  }
+
+  async finish(save?: (wav: Blob) => Promise<void>): Promise<Blob> {
+    this.paused = true;
+    if (this.pending) {
+      await Promise.all([this.pending, save?.(encodePcmWav(this.remaining(), this.rate))]);
+    }
+    const tail = this.remaining();
+    if (!hasAudio(tail)) return new Blob();
+    // The local recogniser needs a full second, even for the last syllable.
+    const count = tail.reduce((n, frame) => n + frame.length, 0);
+    if (count < this.rate) tail.push(new Int16Array(Math.ceil(this.rate - count)));
+    return encodePcmWav(tail, this.rate);
+  }
+}
+
+function hasAudio(frames: Int16Array[]): boolean {
+  return frames.some((frame) => frame.some((sample) => Math.abs(sample) > 3));
 }
 
 // WHY A DICTATION USED TO DIE THE MOMENT THE APP LEFT THE FOREGROUND.
@@ -234,6 +330,7 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
   const ratio = Math.max(1, context.sampleRate / TARGET_SAMPLE_RATE);
   const outputRate = context.sampleRate / ratio;
   const limitSamples = MAX_RECORDING_SECONDS * outputRate;
+  const dictation = options.onSegment && new DictationBuffer(outputRate, options.onSegment);
   // Box-filter resampler state, carried ACROSS frames on purpose: a fractional
   // ratio (44100/16000 = 2.756…) never lines up with a 4096-sample frame, so
   // restarting the accumulator per frame would click every 85 ms.
@@ -271,7 +368,9 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
       }
     }
     if (!written) return;
-    chunks.push(written === frame.length ? frame : frame.subarray(0, written));
+    const pcm = frame.subarray(0, written);
+    if (dictation) dictation.push(pcm);
+    else chunks.push(pcm);
     sampleCount += written;
     finishFrame?.();
     if (sampleCount >= limitSamples) {
@@ -362,15 +461,18 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
         finishFrame = undefined;
       }
       await close();
-      if (!chunks.length) throw new Error('No audio was recorded');
+      if (!sampleCount) throw new Error('No audio was recorded');
       // Digital silence means the track was live but muted (another app holds the
       // mic, or the OS denied it after the fact). Transcribing it returns an empty
       // string the composer cannot explain, so name the cause here.
       if (peak < 1e-4)
         throw new Error('Microphone captured only silence — check that nothing else is using it');
-      return encodePcmWav(chunks, outputRate);
+      return dictation ? dictation.finish(options.onPending) : encodePcmWav(chunks, outputRate);
     },
-    cancel: close,
+    cancel: async () => {
+      dictation?.cancel();
+      await close();
+    },
     isCapturing: () => !closed && !interrupted && context.state === 'running',
   };
 }
