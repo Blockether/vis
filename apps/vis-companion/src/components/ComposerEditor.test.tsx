@@ -56,6 +56,22 @@ describe('ComposerEditor', () => {
     expect(editor.value).toBe('see [IMAGE #1] here');
   });
 
+  it.each<ComposerMark>([image, { kind: 'paste', token: '[Pasted #1]', id: 1, name: 'paste' }])(
+    'gives the caret an editable stop before a line-leading $kind chip', (mark) => {
+      const prefix = 'first\n';
+      const { editor } = mount(prefix + mark.token, { marks: [mark] });
+      editor.focus();
+      fireEvent.keyDown(editor, { key: 'ArrowLeft' });
+      expect(editor.selectionStart).toBe(prefix.length);
+      const stop = editor.querySelector('[data-mark]')!.previousSibling!;
+      expect(stop.textContent).toBe('');
+      expect(document.getSelection()?.anchorNode).toBe(stop);
+      fireEvent.keyDown(editor, { key: 'ArrowRight' });
+      expect(editor.selectionStart).toBe(editor.textLength);
+      expect(editor.value).toBe(prefix + mark.token);
+    },
+  );
+
   it('steps across a lone chip in either direction without changing the text', () => {
     const { editor } = mount(image.token);
     editor.focus();

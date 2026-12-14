@@ -27,7 +27,7 @@ export interface ComposerEditorElement extends HTMLDivElement {
 
 type Span = { start: number; end: number };
 
-/** What the box holds, in order: runs of text, chips and the closing line break. */
+/** What the box holds, in order: text, caret stops, chips and the closing line break. */
 type Shape = string[];
 
 /**
@@ -382,6 +382,8 @@ class Box {
         if (!data) continue;
         if (shape.length && shape[shape.length - 1].startsWith('t')) shape[shape.length - 1] += data;
         else shape.push(`t${data}`);
+      } else if (isCaretStop(node) && !node.hasChildNodes()) {
+        shape.push('s');
       } else if (node instanceof HTMLElement && node.dataset.mark !== undefined && this.hosts.get(node.dataset.key ?? '') === node) {
         shape.push(`m${node.dataset.mark}`);
       } else if (node instanceof HTMLBRElement && index === nodes.length - 1) {
@@ -404,6 +406,11 @@ class Box {
       if (piece.mark === undefined) {
         children.push(document.createTextNode(piece.text));
         continue;
+      }
+      if (piece.stop) {
+        const stop = document.createElement('span');
+        stop.dataset.caretStop = '';
+        children.push(stop);
       }
       const count = (seen.get(piece.mark) ?? 0) + 1;
       seen.set(piece.mark, count);
@@ -515,6 +522,7 @@ function pointAt(root: HTMLElement, offset: number): [Node, number] {
     const node = nodes[index];
     const length = pieceOf(node, index, root).length;
     if (node.nodeType === Node.TEXT_NODE) {
+      if (offset === at + length && isCaretStop(node.nextSibling)) return [node.nextSibling, 0];
       if (offset <= at + length) return [node, offset - at];
     } else if (offset <= at) {
       return [root, index];
@@ -535,6 +543,7 @@ function indexOf(node: Node): number {
 function shapeOf(text: string, pattern: RegExp | null): Shape {
   const shape: Shape = [];
   for (const piece of piecesOfText(text, pattern)) {
+    if (piece.stop) shape.push('s');
     if (piece.mark !== undefined) shape.push(`m${piece.mark}`);
     else if (piece.text) shape.push(`t${piece.text}`);
   }
@@ -546,14 +555,21 @@ function sameShape(left: Shape, right: Shape): boolean {
   return left.length === right.length && left.every((part, index) => part === right[index]);
 }
 
-function piecesOfText(text: string, pattern: RegExp | null): Array<{ text: string; mark?: string }> {
+function isCaretStop(node: Node | null): node is HTMLSpanElement {
+  return node instanceof HTMLSpanElement && node.dataset.caretStop !== undefined;
+}
+
+type Piece = { text: string; mark?: string; stop?: boolean };
+
+function piecesOfText(text: string, pattern: RegExp | null): Piece[] {
   if (!pattern) return text ? [{ text }] : [];
-  const pieces: Array<{ text: string; mark?: string }> = [];
+  const pieces: Piece[] = [];
   let offset = 0;
   for (const match of text.matchAll(pattern)) {
     const at = match.index ?? 0;
     if (at > offset) pieces.push({ text: text.slice(offset, at) });
-    pieces.push({ text: match[0], mark: match[0] });
+    // Without an editable stop after a newline, browsers skip straight past the chip.
+    pieces.push({ text: match[0], mark: match[0], stop: text[at - 1] === '\n' });
     offset = at + match[0].length;
   }
   if (offset < text.length) pieces.push({ text: text.slice(offset) });
