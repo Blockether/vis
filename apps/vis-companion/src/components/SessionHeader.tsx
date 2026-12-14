@@ -179,6 +179,8 @@ export function SessionHeader({
   const kebab = useRef<HTMLButtonElement>(null);
   // The session apps command opens this menu: the app rows are in it.
   const asked = apps?.asked ?? 0;
+  const review = apps?.items.find((item) => item.id === apps.reviewId);
+  const isReviewOpen = review !== undefined && review.id === apps?.openId;
   const answered = useRef(asked);
   useEffect(() => {
     if (answered.current === asked) return;
@@ -294,6 +296,20 @@ export function SessionHeader({
         </div>
       </div>
       <div className="flex min-w-0 shrink items-center gap-2 self-center pl-1 pr-[max(1rem,env(safe-area-inset-right))]">
+        {apps && review && (
+          <Button
+            size="icon"
+            variant={isReviewOpen ? 'default' : 'ghost'}
+            aria-label="Review"
+            aria-pressed={isReviewOpen}
+            aria-keyshortcuts="Meta+D Control+D"
+            title="Review (⌘/Ctrl+D)"
+            disabled={!isReviewOpen && !canOpenApp(review)}
+            onClick={() => isReviewOpen ? apps.onClose() : apps.onPick(review.id)}
+          >
+            <AppIcon name="review" className="size-3.5" />
+          </Button>
+        )}
         {commands.find && (
           <Button size="icon" variant="ghost" aria-label="Find in transcript" aria-expanded={commands.find.isOpen} onClick={commands.find.open}>
             <SearchIcon className="size-3.5" />

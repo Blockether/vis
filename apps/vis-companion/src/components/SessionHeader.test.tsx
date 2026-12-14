@@ -81,6 +81,24 @@ describe('SessionHeader', () => {
     expect(screen.queryByRole('dialog', { name: 'Session actions' })).toBeNull();
   });
 
+  it('toggles Review from the header without opening the menu', () => {
+    const onPick = vi.fn();
+    const onClose = vi.fn();
+    const header = (openId: string | null) => (
+      <SessionHeader
+        model={model}
+        commands={{ back: vi.fn(), toggleArtifacts: vi.fn() }}
+        apps={{ items: [{ id: 'a', title: 'Review', icon: 'review' }], reviewId: 'a', openId, onPick, onClose }}
+      />
+    );
+    const { rerender } = render(header(null));
+    fireEvent.click(screen.getByRole('button', { name: 'Review', pressed: false }));
+    expect(onPick).toHaveBeenCalledWith('a');
+    rerender(header('a'));
+    fireEvent.click(screen.getByRole('button', { name: 'Review', pressed: true }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   // User report: the session apps must be in the three-dots menu by name, not in a dialog.
   it('lists each session app by name in the menu, and a press opens or closes it', () => {
     const onPick = vi.fn();
