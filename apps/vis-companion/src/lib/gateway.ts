@@ -2910,7 +2910,8 @@ export class GatewayClient {
   ): Promise<VoiceJob> {
     const budget = voiceTimeoutMs(wav.size);
     const seconds = Math.round(budget / 1000);
-    const path = withEngine(`/v1/sessions/${encodeURIComponent(sid)}/voice`, engine);
+    // A quiet last sentence after a pause can fall outside the detected speech windows.
+    const path = withEngine(`/v1/sessions/${encodeURIComponent(sid)}/voice?preserve_audio=true`, engine);
     return new Promise<VoiceJob>((resolve, reject) => {
       if (signal?.aborted) {
         reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));

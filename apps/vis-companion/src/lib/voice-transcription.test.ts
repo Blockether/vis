@@ -201,7 +201,7 @@ describe('transcribeVoice', () => {
     expect(upload.headers['content-type']).toBe('audio/wav');
     expect(upload.headers['authorization']).toBe('Bearer secret');
     expect(upload.url).toBe(
-      'http://gateway.example.com:7777/v1/sessions/s1/voice?engine=gigaam-local',
+      'http://gateway.example.com:7777/v1/sessions/s1/voice?preserve_audio=true&engine=gigaam-local',
     );
     // SENDING is distinct from TRANSCRIBING, and each carries its own number.
     expect(seen.map((p) => `${p.phase}:${p.progress}`)).toEqual([

@@ -116,6 +116,15 @@ function fakeAudio({ resumes = true } = {}) {
   return { events, speak, wired, speakers, processor, sink };
 }
 
+it('keeps the last microphone buffer delivered just after the finish tap', async () => {
+  const { speak } = fakeAudio();
+  const recording = await startWavRecording();
+  speak();
+  const wav = recording.stop();
+  speak();
+  expect((await wav).size).toBe(44 + 2 * 64 * 2);
+});
+
 it('releases the iOS audio session before the microphone stops when a dictation ends', async () => {
   const { events, speak } = fakeAudio();
   const recording = await startWavRecording();

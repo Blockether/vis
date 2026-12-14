@@ -226,7 +226,8 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
   }
   const context = new AudioContext({ latencyHint: 'interactive' });
   const source = context.createMediaStreamSource(stream);
-  const processor = context.createScriptProcessor(4096, 1, 1);
+  const frameSize = 4096;
+  const processor = context.createScriptProcessor(frameSize, 1, 1);
   const sink = context.createAnalyser();
   const chunks: Int16Array[] = [];
   // Ratio is >= 1; a device already at or below 16 kHz passes through untouched.
@@ -245,6 +246,7 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
   // Late-bound on purpose: frames start arriving during the `resume()` await
   // below, before `interrupt` exists, and the callback must never reach into a
   // binding that is still in its temporal dead zone.
+  let finishFrame: (() => void) | undefined;
   let onLimit: ((reason: string) => void) | null = null;
 
   processor.onaudioprocess = (event) => {
@@ -271,6 +273,7 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
     if (!written) return;
     chunks.push(written === frame.length ? frame : frame.subarray(0, written));
     sampleCount += written;
+    finishFrame?.();
     if (sampleCount >= limitSamples) {
       onLimit?.(
         `Dictation stopped at the ${Math.round(MAX_RECORDING_SECONDS / 60)}-minute limit — transcribing what was said.`,
@@ -338,6 +341,7 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
   const close = async () => {
     if (closed) return;
     closed = true;
+    finishFrame?.();
     processor.onaudioprocess = null;
     context.onstatechange = null;
     await release();
@@ -345,6 +349,18 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
 
   return {
     stop: async () => {
+      // The tap can arrive before Web Audio delivers the buffer containing the last word.
+      // A stalled microphone must not block transcription or hold the audio session.
+      if (!closed && !interrupted && context.state === 'running') {
+        await new Promise<void>((resolve) => {
+          const timeout = setTimeout(resolve, Math.ceil(1000 * frameSize / context.sampleRate) + 50);
+          finishFrame = () => {
+            clearTimeout(timeout);
+            resolve();
+          };
+        });
+        finishFrame = undefined;
+      }
       await close();
       if (!chunks.length) throw new Error('No audio was recorded');
       // Digital silence means the track was live but muted (another app holds the

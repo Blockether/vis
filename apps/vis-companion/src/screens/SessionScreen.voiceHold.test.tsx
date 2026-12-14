@@ -62,6 +62,11 @@ describe('a press on the microphone during dictation', () => {
     voice.cancel.mockReset().mockResolvedValue(undefined);
   });
 
+  it('shows recording on the microphone without a second listening banner', async () => {
+    await startDictation();
+    expect(screen.queryByText(/tap the microphone again/i)).not.toBeInTheDocument();
+  });
+
   it('finishes the dictation on a long press and does not switch the mode', async () => {
     const { transcribeVoice, mic } = await startDictation();
 
