@@ -1,5 +1,6 @@
 //! Wire records shared by language tools. Coverage percentages are accessors, not fields.
 
+pub mod grouped;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -54,6 +55,7 @@ pub struct LintResult {
     pub files: u64,
     pub errors: u64,
     pub warnings: u64,
+    #[serde(with = "grouped")]
     pub diagnostics: Vec<Diagnostic>,
     pub is_clean: bool,
     #[serde(default)]
@@ -66,6 +68,7 @@ pub struct LintResult {
 pub struct SyntaxResult {
     pub language: String,
     pub files: u64,
+    #[serde(with = "grouped")]
     pub diagnostics: Vec<Diagnostic>,
     pub is_clean: bool,
 }
@@ -122,6 +125,7 @@ pub struct TestResult {
     pub failed: u64,
     pub skipped: u64,
     pub duration_ms: u64,
+    #[serde(with = "grouped")]
     pub failures: Vec<TestFailure>,
     #[serde(default)]
     pub output: String,
@@ -143,6 +147,7 @@ pub struct BuildResult {
     pub language: String,
     pub target: String,
     pub artifacts: Vec<BuildArtifact>,
+    #[serde(with = "grouped")]
     pub diagnostics: Vec<Diagnostic>,
     pub errors: u64,
     pub warnings: u64,
@@ -366,5 +371,62 @@ impl BuildResult {
             output: build.output,
             is_built: build.is_built && errors == 0,
         }
+    }
+}
+impl grouped::Finding for Diagnostic {
+    type Site = grouped::DiagnosticSite<u64>;
+    fn key(&self) -> (&str, &str, &str) {
+        let level = match self.level {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+            Severity::Info => "info",
+        };
+        (level, &self.rule, &self.message)
+    }
+    fn site(&self, position: usize) -> Self::Site {
+        Self::Site {
+            position,
+            path: self.path.clone(),
+            line: self.line,
+            column: self.column,
+        }
+    }
+    fn at(&self, s: Self::Site) -> (usize, Self) {
+        (
+            s.position,
+            Self {
+                path: s.path,
+                line: s.line,
+                column: s.column,
+                level: self.level,
+                rule: self.rule.clone(),
+                message: self.message.clone(),
+            },
+        )
+    }
+}
+impl grouped::Finding for TestFailure {
+    type Site = grouped::TestSite<u64>;
+    fn key(&self) -> (&str, &str, &str) {
+        ("", "", &self.message)
+    }
+    fn site(&self, position: usize) -> Self::Site {
+        Self::Site {
+            position,
+            path: self.path.clone(),
+            line: self.line,
+            test: self.test.clone(),
+        }
+    }
+    fn at(&self, s: Self::Site) -> (usize, Self) {
+        (
+            s.position,
+            Self {
+                path: s.path,
+                line: s.line,
+                test: s.test,
+                message: self.message.clone(),
+            },
+        )
     }
 }

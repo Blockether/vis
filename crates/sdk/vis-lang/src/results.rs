@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
+use vis_contract::language::grouped;
 
 macro_rules! shape {
     ($(#[$meta:meta])* pub struct $name:ident { $($body:tt)* }) => {
@@ -132,7 +133,9 @@ shape! {
         /// Findings at warning level.
         pub warnings: u32,
         /// The findings, in file order.
-        pub diagnostics: Vec<Diagnostic>,
+        #[serde(with="grouped")]
+#[cfg_attr(feature="manifest", schemars(with="Vec<grouped::Group<Diagnostic, grouped::DiagnosticSite<u32>>>"))]
+pub diagnostics: Vec<Diagnostic>,
         /// Whether the linter reported nothing at all.
         pub is_clean: bool,
         #[serde(default)]
@@ -166,7 +169,9 @@ shape! {
         /// Number of files or source strings the parser read.
         pub files: u32,
         /// The first error in each source that does not parse, in file order.
-        pub diagnostics: Vec<Diagnostic>,
+        #[serde(with="grouped")]
+#[cfg_attr(feature="manifest", schemars(with="Vec<grouped::Group<Diagnostic, grouped::DiagnosticSite<u32>>>"))]
+pub diagnostics: Vec<Diagnostic>,
         /// Whether every source parsed.
         pub is_clean: bool,
     }
@@ -251,28 +256,76 @@ shape! {
     }
 }
 
-shape! {
-    /// What a test run did.
-    pub struct TestResult {
-        pub language: String,
-        /// Tests the runner executed.
-        pub total: u32,
-        pub passed: u32,
-        /// Tests that failed or errored.
-        pub failed: u32,
-        pub skipped: u32,
-        /// Wall time of the run in milliseconds.
-        pub duration_ms: u64,
-        pub failures: Vec<TestFailure>,
-        /// Tail of the runner's own output.
-        #[serde(default)]
-        pub output: String,
-        /// Whether the run finished with no failure.
-        #[serde(default)]
-        pub is_passed: bool,
-        /// Coverage of the run; absent unless it was asked for.
-        #[serde(default)]
-        pub coverage: Option<CoverageResult>,
+/// What a test run did.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[cfg_attr(feature = "manifest", derive(schemars::JsonSchema))]
+pub struct TestResult {
+    pub language: String,
+    /// Tests the runner executed.
+    pub total: u32,
+    pub passed: u32,
+    /// Tests that failed or errored.
+    pub failed: u32,
+    pub skipped: u32,
+    /// Wall time of the run in milliseconds.
+    pub duration_ms: u64,
+    #[serde(with = "grouped")]
+    #[cfg_attr(
+        feature = "manifest",
+        schemars(with = "Vec<grouped::Group<TestFailure, grouped::TestSite<u32>>>")
+    )]
+    pub failures: Vec<TestFailure>,
+    /// Tail of the runner's own output.
+    #[serde(default)]
+    pub output: String,
+    /// Whether the run finished with no failure.
+    #[serde(default)]
+    pub is_passed: bool,
+    /// Coverage of the run; absent unless it was asked for.
+    #[serde(default)]
+    pub coverage: Option<CoverageResult>,
+}
+
+impl Serialize for TestResult {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Report<'a> {
+            language: &'a str,
+            total: u32,
+            passed: u32,
+            failed: u32,
+            skipped: u32,
+            duration_ms: u64,
+            is_passed: bool,
+            #[serde(serialize_with = "grouped::serialize")]
+            failures: &'a [TestFailure],
+            #[serde(skip_serializing_if = "Option::is_none")]
+            output: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            coverage: Option<&'a CoverageResult>,
+        }
+        let clean =
+            self.is_passed && self.failed == 0 && self.failures.is_empty() && self.passed > 0;
+        let output = if clean {
+            self.output
+                .lines()
+                .find(|line| line.starts_with("No coverage:"))
+        } else {
+            Some(self.output.as_str())
+        };
+        Report {
+            language: &self.language,
+            total: self.total,
+            passed: self.passed,
+            failed: self.failed,
+            skipped: self.skipped,
+            duration_ms: self.duration_ms,
+            is_passed: self.is_passed,
+            failures: &self.failures,
+            output,
+            coverage: self.coverage.as_ref(),
+        }
+        .serialize(serializer)
     }
 }
 
@@ -295,7 +348,9 @@ shape! {
         /// What was built, as the toolchain names it.
         pub target: String,
         pub artifacts: Vec<BuildArtifact>,
-        pub diagnostics: Vec<Diagnostic>,
+        #[serde(with="grouped")]
+#[cfg_attr(feature="manifest", schemars(with="Vec<grouped::Group<Diagnostic, grouped::DiagnosticSite<u32>>>"))]
+pub diagnostics: Vec<Diagnostic>,
         pub errors: u32,
         pub warnings: u32,
         pub duration_ms: u64,
@@ -349,6 +404,63 @@ shape! {
     }
 }
 
+impl grouped::Finding for Diagnostic {
+    type Site = grouped::DiagnosticSite<u32>;
+    fn key(&self) -> (&str, &str, &str) {
+        let level = match self.level {
+            Level::Error => "error",
+            Level::Warning => "warning",
+            Level::Info => "info",
+        };
+        (level, &self.rule, &self.message)
+    }
+    fn site(&self, position: usize) -> Self::Site {
+        Self::Site {
+            position,
+            path: self.path.clone(),
+            line: self.line,
+            column: self.column,
+        }
+    }
+    fn at(&self, s: Self::Site) -> (usize, Self) {
+        (
+            s.position,
+            Self {
+                path: s.path,
+                line: s.line,
+                column: s.column,
+                level: self.level,
+                rule: self.rule.clone(),
+                message: self.message.clone(),
+            },
+        )
+    }
+}
+impl grouped::Finding for TestFailure {
+    type Site = grouped::TestSite<u32>;
+    fn key(&self) -> (&str, &str, &str) {
+        ("", "", &self.message)
+    }
+    fn site(&self, position: usize) -> Self::Site {
+        Self::Site {
+            position,
+            path: self.path.clone(),
+            line: self.line,
+            test: self.test.clone(),
+        }
+    }
+    fn at(&self, s: Self::Site) -> (usize, Self) {
+        (
+            s.position,
+            Self {
+                path: s.path,
+                line: s.line,
+                test: s.test,
+                message: self.message.clone(),
+            },
+        )
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -372,6 +484,46 @@ mod tests {
         row.column = 0;
         row.rule.clear();
         assert_eq!(row.to_string(), "source:3 warning unused x");
+    }
+
+    #[test]
+    fn repeats_keep_every_location_in_input_order() {
+        let row = |line, rule: &str| Diagnostic {
+            line,
+            rule: rule.into(),
+            message: "same".into(),
+            ..Default::default()
+        };
+        let lint = LintResult::of("Go", 1, vec![row(1, "A"), row(2, "B"), row(3, "A")]);
+        let wire = serde_json::to_value(&lint).unwrap();
+        assert_eq!(wire["errors"], 3);
+        assert_eq!(wire["diagnostics"][0]["count"], 2);
+        assert_eq!(wire["diagnostics"][0]["also"][0]["line"], 3);
+        assert_eq!(wire["diagnostics"].as_array().unwrap().len(), 2);
+        assert_eq!(serde_json::from_value::<LintResult>(wire).unwrap(), lint);
+    }
+
+    #[test]
+    fn clean_tests_omit_runner_noise_but_keep_coverage_warnings() {
+        let mut run = TestResult {
+            total: 3,
+            passed: 3,
+            duration_ms: 50,
+            is_passed: true,
+            output: "... 3 passed".into(),
+            ..Default::default()
+        };
+        let wire = serde_json::to_value(&run).unwrap();
+        assert!(wire.get("output").is_none());
+        assert_eq!(wire["passed"], 3);
+        assert_eq!(wire["duration_ms"], 50);
+        run.output.push_str("\nNo coverage: missing plugin");
+        assert!(
+            serde_json::to_value(run).unwrap()["output"]
+                .as_str()
+                .unwrap()
+                .contains("missing plugin")
+        );
     }
 
     #[test]

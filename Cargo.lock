@@ -4659,6 +4659,7 @@ dependencies = [
 name = "vis-contract"
 version = "1.6.1"
 dependencies = [
+ "schemars",
  "serde",
  "serde_json",
  "vis-testkit",
@@ -4838,6 +4839,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "vis-contract",
  "vis-extension",
  "vis-extension-test",
 ]

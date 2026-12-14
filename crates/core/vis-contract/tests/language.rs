@@ -122,6 +122,43 @@ fn diagnostic(level: Severity) -> Diagnostic {
 }
 
 #[test]
+fn grouped_rows_follow_the_schema_and_restore_locations() {
+    let rows = vec![
+        diagnostic(Severity::Error),
+        diagnostic(Severity::Error),
+        diagnostic(Severity::Warning),
+    ];
+    let lint = LintResult::of("Go", rows, 1);
+    let mut wire = json!(lint);
+    assert_schema("language-result", "lint_result", &wire);
+    assert_eq!(decode::<LintResult>(&wire), lint);
+    wire["diagnostics"][0]["count"] = json!(42);
+    assert!(serde_json::from_value::<LintResult>(wire).is_err());
+    let failures = ["a", "b"].map(|test| TestFailure {
+        test: test.into(),
+        path: "test.go".into(),
+        line: 12,
+        message: "missing".into(),
+    });
+    let run = TestResult::of(
+        "Go",
+        TestCounts {
+            total: 2,
+            failed: 2,
+            ..Default::default()
+        },
+        10,
+        failures.to_vec(),
+        "",
+        None,
+    );
+    let wire = json!(run);
+    assert_schema("language-result", "test_result", &wire);
+    assert_eq!(wire["failures"][0]["also"][0]["test"], "b");
+    assert_eq!(decode::<TestResult>(&wire), run);
+}
+
+#[test]
 fn diagnostics_validate_level_and_drive_verdicts() {
     let mut invalid = json!(diagnostic(Severity::Error));
     invalid["level"] = json!("fatal");
