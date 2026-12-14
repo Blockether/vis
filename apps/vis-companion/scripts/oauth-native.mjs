@@ -1,6 +1,19 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+/** Embed the shared page in the Java and Swift receivers, which run before token exchange. */
+export function embedOAuthPage(source) {
+  const template = readFileSync(new URL('../../../resources/oauth-loopback.html', import.meta.url), 'utf8');
+  const page = (state, title, icon, message) => JSON.stringify(template
+    .replaceAll('{{state}}', state)
+    .replaceAll('{{title}}', title)
+    .replaceAll('{{icon}}', icon)
+    .replaceAll('{{message}}', message));
+  return source
+    .replace('"Invalid sign-in return."', () => page('error', 'Sign-in failed', 'M12 4v10m0 3v3', 'This link doesn’t match the pending request. Start sign-in again in Vis.'))
+    .replace('"Sign-in received. Return to Vis."', () => page('received', 'Sign-in received', 'M3 12l6 6L21 6', 'Return to Vis to see the result.'));
+}
+
 /** The generated host gets the same native sources exercised by the socket tests.
  * Also callable for local native verification, without running release/keychain preparation.
  */
@@ -27,10 +40,11 @@ export function prepareAndroidOAuth(root, appId) {
   ]) {
     mkdirSync(target, { recursive: true });
     for (const file of files) {
-      const source = readFileSync(join(root, 'native', directory, file), 'utf8').replace(
+      const code = readFileSync(join(root, 'native', directory, file), 'utf8').replace(
         'package com.blockether.viscompanion;',
         `package ${appId};`,
       );
+      const source = file === 'OAuthLoopback.java' ? embedOAuthPage(code) : code;
       const path = join(target, file);
       if (!existsSync(path) || readFileSync(path, 'utf8') !== source) writeFileSync(path, source);
     }

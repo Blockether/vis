@@ -218,7 +218,7 @@ public final class OAuthLoopback {
         let status = input == nil ? "400 Bad Request" : "200 OK"
         let body = input == nil ? "Invalid sign-in return." : "Sign-in received. Return to Vis."
         let reply =
-          "HTTP/1.1 \(status)\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: \(body.utf8.count)\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'\r\nConnection: close\r\n\r\n\(body)"
+          "HTTP/1.1 \(status)\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(body.utf8.count)\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'\r\nConnection: close\r\n\r\n\(body)"
         let data = Data(reply.utf8).withUnsafeBytes { DispatchData(bytes: $0) }
         channel.write(offset: 0, data: data, queue: .main) { [weak self] written, _, error in
           if written || error != 0 {

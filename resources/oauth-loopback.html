@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}} · Vis</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #faf3eb; --fg: #262626; --hint: #625d57;
+  --accent: #f0ad00; --ok: #107636; --error: #c12121;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1117; --fg: #f3f4f6; --hint: #9ca3af;
+    --accent: #ffc420; --ok: #4ade80; --error: #f87171;
+  }
+}
+body {
+  margin: 0; min-height: 100svh; display: grid; place-items: center;
+  background: var(--bg); color: var(--fg); font: 1rem/1.55 system-ui, sans-serif;
+}
+main { width: min(26rem, 84vw); border-top: 3px solid var(--accent); padding: 1.5rem 0 }
+h1 { display: flex; align-items: center; gap: .65rem; margin: 0; font-size: clamp(1.4rem, 5vw, 1.8rem); line-height: 1.25; letter-spacing: -.03em }
+svg { flex: none; color: var(--ok) }
+.error svg { color: var(--error) }
+p { color: var(--hint); margin: .75rem 0 0 }
+</style>
+<body class="{{state}}">
+<main>
+  <h1>
+    <svg aria-hidden="true" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="{{icon}}"/></svg>
+    {{title}}
+  </h1>
+  <p>{{message}}</p>
+</main>
+</body>
+</html>

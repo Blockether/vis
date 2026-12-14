@@ -31,6 +31,7 @@ it('stamps and registers the tested Android receiver idempotently, without relea
     expect(readFileSync(join(java, 'OAuthReturnService.java'), 'utf8')).toContain('FOREGROUND_SERVICE_TYPE_SHORT_SERVICE');
     expect(before.match(/registerPlugin\(OAuthLoopbackPlugin.class\)/g)).toHaveLength(1);
     expect(readFileSync(join(java, 'OAuthLoopback.java'), 'utf8')).toContain('class OAuthLoopback');
+    expect(readFileSync(join(java, 'OAuthLoopback.java'), 'utf8')).toContain('<!doctype html>');
     expect(readFileSync(join(java, 'OAuthLoopbackPlugin.java'), 'utf8')).toContain(
       'name = "OAuthLoopback"',
     );

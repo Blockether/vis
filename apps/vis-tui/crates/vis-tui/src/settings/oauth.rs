@@ -129,18 +129,35 @@ async fn respond(stream: &mut TcpStream, accepted: bool, ok: bool) {
     } else {
         "400 Bad Request"
     };
-    let message = if !accepted {
-        "This link does not match. Start sign-in again in Vis."
+    let (state, title, icon, message) = if !accepted {
+        (
+            "error",
+            "Sign-in failed",
+            "M12 4v10m0 3v3",
+            "This link doesn’t match the pending request. Start sign-in again in Vis.",
+        )
     } else if ok {
-        "Vis is signed in. Close this tab and go back to Vis."
+        (
+            "success",
+            "You’re signed in",
+            "M3 12l6 6L21 6",
+            "Close this tab and return to Vis.",
+        )
     } else {
-        "Vis received the callback. Go back to Vis to see the result."
+        (
+            "received",
+            "Sign-in received",
+            "M3 12l6 6L21 6",
+            "Return to Vis to see the result.",
+        )
     };
-    let body = format!(
-        "<!doctype html><html lang=en><meta charset=utf-8><title>Vis</title><p>{message}</p></html>"
-    );
+    let body = include_str!("../../../../../../resources/oauth-loopback.html")
+        .replace("{{title}}", title)
+        .replace("{{state}}", state)
+        .replace("{{icon}}", icon)
+        .replace("{{message}}", message);
     let msg = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; frame-ancestors 'none'\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     );
     let _ = timeout(Duration::from_secs(2), stream.write_all(msg.as_bytes())).await;

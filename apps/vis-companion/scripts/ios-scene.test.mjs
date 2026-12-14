@@ -19,6 +19,9 @@ describe('iOS scene life cycle preparation', () => {
     try {
       mkdirSync(dirname(script), { recursive: true });
       cpSync(join(root, 'scripts/ios-prepare.mjs'), script);
+      cpSync(join(root, 'scripts/oauth-native.mjs'), join(fixture, 'scripts/oauth-native.mjs'));
+      mkdirSync(join(temporary, 'resources'));
+      cpSync(resolve(root, '../../resources/oauth-loopback.html'), join(temporary, 'resources/oauth-loopback.html'));
       for (const path of [
         'native-assets/ios', 'native/ios', 'native/oauth/Sources',
         'native/shortcuts/Sources', 'native/live-voice/Sources',
@@ -41,6 +44,7 @@ describe('iOS scene life cycle preparation', () => {
       expect(prepared.stderr).toBe('');
       expect(prepared.status).toBe(0);
       const plist = readFileSync(plistPath, 'utf8');
+      expect(readFileSync(join(app, 'OAuthLoopback.swift'), 'utf8')).toContain('<!doctype html>');
       const manifest = /<key>UIApplicationSceneManifest<\/key>\s*<dict>([\s\S]*?)<\/array>/.exec(plist);
       expect(manifest).not.toBeNull();
       expect(manifest[1]).toMatch(/<key>UISceneDelegateClassName<\/key>\s*<string>\$\(PRODUCT_MODULE_NAME\)\.SceneDelegate<\/string>/);

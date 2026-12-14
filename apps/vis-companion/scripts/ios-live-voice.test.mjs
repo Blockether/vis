@@ -19,6 +19,9 @@ describe('iOS live voice preparation', () => {
       mkdirSync(ios, { recursive: true });
       mkdirSync(dirname(script), { recursive: true });
       cpSync(join(root, 'scripts/ios-prepare.mjs'), script);
+      cpSync(join(root, 'scripts/oauth-native.mjs'), join(fixture, 'scripts/oauth-native.mjs'));
+      mkdirSync(join(temporary, 'resources'));
+      cpSync(resolve(root, '../../resources/oauth-loopback.html'), join(temporary, 'resources/oauth-loopback.html'));
       for (const path of [
         'native-assets/ios', 'native/ios', 'native/oauth/Sources',
         'native/shortcuts/Sources', 'native/live-voice/Sources',

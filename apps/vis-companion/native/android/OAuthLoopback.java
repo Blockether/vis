@@ -224,12 +224,12 @@ public final class OAuthLoopback {
             String reply =
                     "HTTP/1.1 "
                             + status
-                            + "\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: "
-                            + body.length()
+                            + "\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: "
+                            + body.getBytes(StandardCharsets.UTF_8).length
                             + "\r\n"
                             + "Cache-Control: no-store\r\n"
                             + "Referrer-Policy: no-referrer\r\n"
-                            + "Content-Security-Policy: default-src 'none'\r\n"
+                            + "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'\r\n"
                             + "Connection: close\r\n\r\n"
                             + body;
             try {

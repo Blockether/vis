@@ -35,6 +35,7 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { embedOAuthPage } from './oauth-native.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const check = process.argv.slice(2).includes('--check');
@@ -1103,7 +1104,7 @@ public class VisHostPlugin: CAPPlugin, CAPBridgedPlugin {
 const hostFileOk = fileOk(hostSwift, hostSource);
 const oauthSwift = join(appDir, 'OAuthLoopback.swift');
 const oauthSource =
-  readFileSync(join(root, 'native/oauth/Sources/OAuthLoopback/OAuthLoopback.swift'), 'utf8') +
+  embedOAuthPage(readFileSync(join(root, 'native/oauth/Sources/OAuthLoopback/OAuthLoopback.swift'), 'utf8')) +
   '\n' +
   readFileSync(join(root, 'native/ios/OAuthLoopbackPlugin.swift'), 'utf8');
 const oauthFileOk = fileOk(oauthSwift, oauthSource);
