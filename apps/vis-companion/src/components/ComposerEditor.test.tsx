@@ -9,6 +9,8 @@ import type { ComposerMark } from './ComposerMarks';
 const commands = { openPaste: () => {}, removePaste: () => {}, editAttachment: () => {}, removeAttachment: () => {} };
 const image: ComposerMark = { token: '[IMAGE #1]', name: 'image.png', kind: 'image', id: 'a', src: '' };
 
+const chips: ComposerMark[] = [image, { kind: 'paste', token: '[Pasted #1]', id: 1, name: 'paste' }];
+
 function Composer({ marks = [image], onEdit = () => {} }: { marks?: ComposerMark[]; onEdit?: (editor: ComposerEditorElement) => void }) {
   const editor = useRef<ComposerEditorElement>(null);
   return (
@@ -56,7 +58,7 @@ describe('ComposerEditor', () => {
     expect(editor.value).toBe('see [IMAGE #1] here');
   });
 
-  it.each<ComposerMark>([image, { kind: 'paste', token: '[Pasted #1]', id: 1, name: 'paste' }])(
+  it.each(chips)(
     'gives the caret an editable stop before a line-leading $kind chip', (mark) => {
       const prefix = 'first\n';
       const { editor } = mount(prefix + mark.token, { marks: [mark] });
@@ -71,6 +73,20 @@ describe('ComposerEditor', () => {
       expect(editor.value).toBe(prefix + mark.token);
     },
   );
+
+  it.each(chips)('keeps a period typed after a lone $kind chip on its right', (mark) => {
+    const { editor } = mount(mark.token, { marks: [mark] });
+    editor.focus();
+    const chip = editor.querySelector('[data-mark]')!;
+    const stop = document.getSelection()!.anchorNode!;
+    expect(stop).toBe(chip.nextSibling);
+    stop.appendChild(document.createTextNode('.'));
+    document.getSelection()!.collapse(stop, 1);
+    fireEvent.input(editor);
+    expect(editor.value).toBe(`${mark.token}.`);
+    expect(editor.selectionStart).toBe(mark.token.length + 1);
+    expect(chip.classList.contains('pr-[1ch]')).toBe(false);
+  });
 
   it('steps across a lone chip in either direction without changing the text', () => {
     const { editor } = mount(image.token);

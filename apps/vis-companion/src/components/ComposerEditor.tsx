@@ -403,14 +403,15 @@ class Box {
     const children: Node[] = [];
     const seen = new Map<string, number>();
     for (const piece of piecesOfText(text, pattern)) {
-      if (piece.mark === undefined) {
-        children.push(document.createTextNode(piece.text));
-        continue;
-      }
       if (piece.stop) {
         const stop = document.createElement('span');
         stop.dataset.caretStop = '';
         children.push(stop);
+        continue;
+      }
+      if (piece.mark === undefined) {
+        children.push(document.createTextNode(piece.text));
+        continue;
       }
       const count = (seen.get(piece.mark) ?? 0) + 1;
       seen.set(piece.mark, count);
@@ -429,7 +430,7 @@ class Box {
   private syncChips() {
     // Leave one space for the caret without adding whitespace to the message.
     for (const host of this.hosts.values()) {
-      host.classList.toggle('pr-[1ch]', !/^[ \t]/.test(host.nextSibling?.textContent ?? ''));
+      host.classList.toggle('pr-[1ch]', !/^[ \t.,!?;:…]/.test(host.nextSibling?.textContent ?? ''));
     }
     const keys = [...this.hosts.keys()].join('\n');
     if (keys === this.chipKeys) return;
@@ -525,7 +526,7 @@ function pointAt(root: HTMLElement, offset: number): [Node, number] {
       if (offset === at + length && isCaretStop(node.nextSibling)) return [node.nextSibling, 0];
       if (offset <= at + length) return [node, offset - at];
     } else if (offset <= at) {
-      return [root, index];
+      return isCaretStop(node) ? [node, 0] : [root, index];
     } else if (offset < at + length) {
       return [root, offset - at < length / 2 ? index : index + 1];
     }
@@ -569,10 +570,13 @@ function piecesOfText(text: string, pattern: RegExp | null): Piece[] {
     const at = match.index ?? 0;
     if (at > offset) pieces.push({ text: text.slice(offset, at) });
     // Without an editable stop after a newline, browsers skip straight past the chip.
-    pieces.push({ text: match[0], mark: match[0], stop: text[at - 1] === '\n' });
+    if (text[at - 1] === '\n') pieces.push({ text: '', stop: true });
+    pieces.push({ text: match[0], mark: match[0] });
     offset = at + match[0].length;
   }
   if (offset < text.length) pieces.push({ text: text.slice(offset) });
+  // WebKit can type before a trailing chip when the selection ends on the editor itself.
+  else if (offset > 0) pieces.push({ text: '', stop: true });
   return pieces;
 }
 
