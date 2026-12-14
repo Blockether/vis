@@ -373,7 +373,7 @@ mod tests {
             origin: Some("https://example.test".into()),
             readiness: LiveReadiness {
                 asr: true,
-                tts: true,
+                tts: Some("supertonic-local"),
             },
         };
         let row = registry.start(start()).await.unwrap();

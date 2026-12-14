@@ -467,6 +467,28 @@ mod tests {
     }
 
     #[test]
+    fn offline_live_zonos_without_supertonic() {
+        if std::env::var("VIS_INFERENCE_TEST_LIVE_ZONOS").as_deref() != Ok("1") {
+            return;
+        }
+        let home = env_path("VIS_INFERENCE_TEST_HOME").expect("set the test home");
+        let dir = env_path("VIS_INFERENCE_LIB_DIR").expect("set the sidecar directory");
+        let port = NativeInference::open(&home, &dir).expect("load sidecars");
+        let caps = port.work.live_readiness().capabilities();
+        assert_eq!(caps["available"], true);
+        assert_eq!(caps["engines"]["tts"]["engine"], zonos::ENGINE);
+        port.work.prepare_live().expect("prepare local voice");
+        let mut audio = Vec::new();
+        port.work
+            .tts_stream(None, "en", "Hello there.", 24_000, &|| false, &mut |pcm| {
+                audio.extend_from_slice(pcm);
+                true
+            })
+            .expect("render live speech");
+        assert!(audio.iter().any(|sample| sample.abs() > 0.001));
+    }
+
+    #[test]
     fn offline_batch_media() {
         if std::env::var("VIS_INFERENCE_TEST").as_deref() != Ok("1") {
             return;

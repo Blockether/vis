@@ -324,7 +324,7 @@ impl DecisionUpload {
 #[derive(Clone, Debug, Default)]
 pub struct LiveReadiness {
     pub asr: bool,
-    pub tts: bool,
+    pub tts: Option<&'static str>,
 }
 
 impl LiveReadiness {
@@ -344,13 +344,20 @@ impl LiveReadiness {
         let limits: Value = Self::limits();
         let rate = limits["sample_rate"].as_u64().unwrap_or_default();
         let max_samples = rate * limits["max_utterance_ms"].as_u64().unwrap_or_default() / 1000;
-        let available = asr && tts;
-        let reason = (!available).then_some("Local ASR or Supertonic voice model is missing.");
+        let available = asr && tts.is_some();
+        let reason = match (asr, tts) {
+            (true, Some(_)) => None,
+            (false, Some(_)) => Some("Install GigaAM with FireRedVAD for live speech recognition."),
+            (true, None) => Some("Install Supertonic or ZONOS3-Mini for live speech output."),
+            (false, None) => {
+                Some("Install GigaAM with FireRedVAD and either Supertonic or ZONOS3-Mini.")
+            }
+        };
         let mut engines = json!({"available": available,
             "asr": {"available": asr, "engine": "gigaam-local", "sample_rate": rate,
                 "max_samples": max_samples, "concurrency": 1,
                 "languages": ASR_LANGUAGES, "abort_bound_ms": null},
-            "tts": {"available": tts, "engine": "supertonic-local", "sample_rate": rate,
+            "tts": {"available": tts.is_some(), "engine": tts.unwrap_or("supertonic-local"), "sample_rate": rate,
                 "max_characters": 600, "concurrency": 1, "abort_bound_ms": null}});
         if let Some(reason) = reason {
             engines["reason"] = json!(reason);

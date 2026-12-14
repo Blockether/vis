@@ -160,7 +160,7 @@ fn start<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
             .services()
             .voice_media
             .as_deref()
-            .filter(|_| readiness.asr && readiness.tts)
+            .filter(|_| readiness.asr && readiness.tts.is_some())
         else {
             return Err(refusal(425, "engines_not_ready"));
         };

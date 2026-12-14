@@ -427,7 +427,7 @@ fn live_missing_assets_preserve_protocol_auth_lease_and_readiness_order() {
     let caps = check(&g, caps, 200, "voice_live_capabilities");
     assert_eq!(
         caps["reason"],
-        "Local ASR or Supertonic voice model is missing."
+        "Install GigaAM with FireRedVAD and either Supertonic or ZONOS3-Mini."
     );
     assert_eq!(caps["engines"]["asr"]["max_samples"], 720000);
     assert_eq!(caps["engines"]["tts"]["max_characters"], 600);
@@ -878,7 +878,7 @@ impl Inference for Models {
         Box::pin(async {
             Ok(LiveReadiness {
                 asr: true,
-                tts: true,
+                tts: Some("supertonic-local"),
             })
         })
     }
@@ -1132,7 +1132,7 @@ impl VoiceMedia for Media {
         Box::pin(async move {
             assert_eq!(req.origin.as_deref(), Some("https://companion.example"));
             assert_eq!(req.session, SID);
-            assert!(req.readiness.asr && req.readiness.tts);
+            assert!(req.readiness.asr && req.readiness.tts.is_some());
             let caps = self.caps.borrow();
             Ok(
                 json!({"voice_session_id": VID, "client_id": req.body["client_id"],

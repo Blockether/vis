@@ -58,28 +58,6 @@ impl Model {
             .speak(text, language, voice)
             .map_err(|err| err.to_string())
     }
-
-    /// Speaks `text` sentence by sentence at `target` Hz; stops when `cancelled` or the sink refuses audio.
-    pub(crate) fn stream(
-        &self,
-        text: &str,
-        language: &str,
-        voice: Option<&str>,
-        target: u32,
-        cancelled: &dyn Fn() -> bool,
-        sink: &mut dyn FnMut(&[f32]) -> bool,
-    ) -> Result<(), String> {
-        for sentence in sentences(text) {
-            if cancelled() {
-                return Ok(());
-            }
-            let pcm = crate::asr::resample_to(self.speak(sentence, language, voice)?, RATE, target);
-            if !sink(&pcm) {
-                return Ok(());
-            }
-        }
-        Ok(())
-    }
 }
 
 /// Splits after `.`, `!`, `?` or `…` followed by space, and at line breaks; drops empty parts.
@@ -112,7 +90,24 @@ fn model_language(tag: Option<&str>) -> String {
         .to_owned()
 }
 
+pub(crate) enum LiveTts {
+    Supertonic(Model),
+    Zonos(String),
+}
+
 impl crate::speech::Worker {
+    pub(crate) fn live_tts(&self) -> Result<LiveTts, String> {
+        match self.live_readiness().tts {
+            Some(ENGINE) => self.tts_model().map(LiveTts::Supertonic),
+            Some(crate::zonos::ENGINE) => {
+                // Live voice IDs belong to Supertonic. Use the batch default for ZONOS3.
+                self.with_zonos(|_| Ok(()))?;
+                self.default_zonos_voice().map(LiveTts::Zonos)
+            }
+            _ => Err("No live speech model is installed".into()),
+        }
+    }
+
     /// The loaded model; opens it on first use and keeps it.
     pub(crate) fn tts_model(&self) -> Result<Model, String> {
         if !self.assets.installed(self.assets.entry(ASSET)) {
@@ -137,8 +132,23 @@ impl crate::speech::Worker {
         cancelled: &dyn Fn() -> bool,
         sink: &mut dyn FnMut(&[f32]) -> bool,
     ) -> Result<(), String> {
-        self.tts_model()?
-            .stream(text, language, voice, target, cancelled, sink)
+        let model = self.live_tts()?;
+        for sentence in sentences(text) {
+            if cancelled() {
+                return Ok(());
+            }
+            let (samples, rate) = match &model {
+                LiveTts::Supertonic(model) => (model.speak(sentence, language, voice)?, RATE),
+                LiveTts::Zonos(preset) => {
+                    (self.zonos_speak(preset, sentence, 7)?, crate::zonos::RATE)
+                }
+            };
+            let pcm = crate::asr::resample_to(samples, rate, target);
+            if !sink(&pcm) {
+                return Ok(());
+            }
+        }
+        Ok(())
     }
 
     /// Speaks one batch request in its language; without one the model reads language-neutral.

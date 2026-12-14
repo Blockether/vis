@@ -158,7 +158,7 @@ impl Worker {
         self.asr.prepare(&self.assets)?;
         self.speech_detector()?;
         // Load the model now and keep it for the first sentence.
-        self.tts_model().map(|_| ())
+        self.live_tts().map(|_| ())
     }
 
     /// Loads the detector weights on the first call.

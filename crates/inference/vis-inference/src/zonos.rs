@@ -10,7 +10,7 @@ use vis_core::ports::{Audio, SpeechWork};
 
 pub(crate) const ENGINE: &str = "zonos3-local";
 pub(crate) const ASSET: &str = "zonos3-mini";
-const RATE: u32 = 44_100;
+pub(crate) const RATE: u32 = 44_100;
 const SAMPLE: &str =
     "This is how I sound, reading at an ordinary pace, with the pauses left where they fall.";
 
@@ -67,14 +67,17 @@ impl Worker {
     pub(crate) fn zonos_synthesize(&self, work: &SpeechWork) -> Result<(u32, Audio), String> {
         let voice = match &work.voice {
             Some(voice) => voice.clone(),
-            None => self
-                .zonos_voices()
-                .first()
-                .map(|row| field(row, "id").to_owned())
-                .ok_or("No ZONOS3 voice is available")?,
+            None => self.default_zonos_voice()?,
         };
         let samples = self.zonos_speak(&voice, &work.text, work.seed.unwrap_or(7))?;
         Ok((RATE, wave(&samples)?))
+    }
+
+    pub(crate) fn default_zonos_voice(&self) -> Result<String, String> {
+        self.zonos_voices()
+            .first()
+            .map(|row| field(row, "id").to_owned())
+            .ok_or_else(|| "No ZONOS3 voice is available".into())
     }
 
     /// Key of an imported clip: changes when the clip file or its transcript changes.
@@ -142,7 +145,10 @@ impl Worker {
             .map_err(|_| format!("Cannot read the ZONOS3 voice {id:?}"))
     }
 
-    fn zonos_speak(&self, id: &str, text: &str, seed: u32) -> Result<Vec<f32>, String> {
+    pub(crate) fn with_zonos<T>(
+        &self,
+        run: impl FnOnce(&vis_infer::Zonos) -> Result<T, String>,
+    ) -> Result<T, String> {
         if !self.zonos_ready() {
             return Err("The ZONOS3 model is not installed".into());
         }
@@ -152,10 +158,16 @@ impl Worker {
             *slot = Some(vis_infer::Zonos::open(&dir).map_err(|err| err.to_string())?);
         }
         let model = slot.as_ref().ok_or("The speech worker failed")?;
-        let embedding = self.zonos_embedding(model, id)?;
-        model
-            .speak(text, &embedding, seed)
-            .map_err(|err| err.to_string())
+        run(model)
+    }
+
+    pub(crate) fn zonos_speak(&self, id: &str, text: &str, seed: u32) -> Result<Vec<f32>, String> {
+        self.with_zonos(|model| {
+            let embedding = self.zonos_embedding(model, id)?;
+            model
+                .speak(text, &embedding, seed)
+                .map_err(|err| err.to_string())
+        })
     }
 
     pub(crate) fn zonos_sample(&self, id: &str) -> Result<Option<Audio>, String> {
