@@ -1571,11 +1571,8 @@ header .icon-control:focus-visible * {
   font-size: var(--text-body);
   line-height: var(--text-body--line-height);
 }
-.diff-submit-hint {
-  flex: 1;
-  color: var(--dialog-hint);
-  font-size: 11px;
-  line-height: 16px;
+.comment-panel {
+  @apply min-w-0 border border-edge-strong bg-panel-2 px-3 py-2;
 }
 @media (pointer: fine) {
   .diff-file-header {
@@ -1601,9 +1598,6 @@ header .icon-control:focus-visible * {
 }
 .diff-gutter {
   color: var(--color-diff-gutter);
-}
-.diff-threads {
-  padding: 8px 12px;
 }
 .diff-threads p {
   font-size: var(--text-body);

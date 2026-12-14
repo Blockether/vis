@@ -125,7 +125,9 @@ describe('DiffNodeView', () => {
     const app = actions();
     render(<DiffNodeView node={DIFF} actions={app} />);
     openLine(screen.getByRole('button', { name: 'Comment on a.txt line 1' }));
-    expect(screen.getByRole('button', { name: 'Comment' })).toBeDisabled();
+    const submit = screen.getByRole('button', { name: 'Comment' });
+    expect(submit).toBeDisabled();
+    expect(screen.getByRole('textbox').closest('.comment-panel')).toContainElement(submit);
     expect(app.draft).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('textbox')).toBeNull();

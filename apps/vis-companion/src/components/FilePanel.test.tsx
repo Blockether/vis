@@ -198,8 +198,10 @@ describe("open files", () => {
       shiftKey: true,
     });
     const field = screen.getByRole("textbox", { name: "Comment on L1-2" });
+    const submit = screen.getByRole("button", { name: "Comment" });
+    expect(field.closest(".comment-panel")).toContainElement(submit);
     fireEvent.change(field, { target: { value: "Inline the answer." } });
-    fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+    fireEvent.click(submit);
     expect(comments).toEqual([
       {
         id: "c0",

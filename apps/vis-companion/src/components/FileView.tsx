@@ -59,7 +59,7 @@ function CommentNote({
       <section
         data-comment={comment.id}
         aria-label={`Comment on ${commentLines(comment)}`}
-        className="min-w-0 space-y-2 border-l border-edge-strong bg-panel-2 px-3 py-2"
+        className="comment-panel space-y-2"
       >
         <div className="min-w-0">
           <span className="block font-mono text-ui text-dialog-hint">
@@ -97,8 +97,7 @@ function CommentForm({
     if (body.trim()) onSave(body.trim());
   };
   return (
-    // The same editor as a new comment in Review.
-    <div className="space-y-2 px-2 py-2">
+    <div className="comment-panel m-2 space-y-2">
       <Textarea
         autoFocus
         rows={3}

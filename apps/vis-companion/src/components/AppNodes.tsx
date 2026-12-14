@@ -253,7 +253,7 @@ export function DraftEditor({
         rows={3}
         placeholder={placeholder}
         // The row count sets the initial height.
-        className="min-h-0 px-2.5 py-1 text-ui transition-none disabled:text-muted"
+        className="min-h-0 px-2.5 py-1 font-mono text-body transition-none disabled:text-muted"
         value={text}
         aria-invalid={isTooLong || Boolean(failureReason) || undefined}
         aria-label={label}
@@ -284,7 +284,7 @@ export function DraftEditor({
         <p role="alert" className="break-words font-mono text-ui text-err-ink">{failureReason}</p>
       )}
       <div className="diff-draft-actions flex flex-wrap items-center gap-2">
-        <span className="diff-submit-hint">⌘/Ctrl Enter to save</span>
+        <span className="flex-1 font-mono text-chip text-dialog-hint">⌘/Ctrl Enter to save</span>
         <Button type="button" variant="outline" onClick={close}>
           Cancel
         </Button>
@@ -328,7 +328,7 @@ function ThreadBlock({ thread, nodeId, actions, title }: ThreadBlockProps) {
   };
   return (
     <section
-      className="min-w-0 space-y-2 border-l border-edge-strong bg-panel-2 px-3 py-2"
+      className="comment-panel space-y-2"
       aria-label={title ?? 'Thread'}
       data-thread-id={thread.id}
     >
@@ -663,19 +663,21 @@ function LineThreads({ lines, model }: LineThreadsProps) {
             />
           ))}
           {opened && model.actions && (
-            <DraftEditor
-              memoryId={`${model.nodeId}:${anchorKey(startOf(opened))}:${anchorKey(opened)}`}
-              label={`Comment on ${model.file.path} ${anchorLines(opened)}`}
-              saved=""
-              submitLabel="Comment"
-              onSave={(body) =>
-                model.actions!.draft(model.nodeId, {
-                  anchor: opened,
-                  body,
-                })
-              }
-              onClose={model.onClose}
-            />
+            <div className="comment-panel">
+              <DraftEditor
+                memoryId={`${model.nodeId}:${anchorKey(startOf(opened))}:${anchorKey(opened)}`}
+                label={`Comment on ${model.file.path} ${anchorLines(opened)}`}
+                saved=""
+                submitLabel="Comment"
+                onSave={(body) =>
+                  model.actions!.draft(model.nodeId, {
+                    anchor: opened,
+                    body,
+                  })
+                }
+                onClose={model.onClose}
+              />
+            </div>
           )}
         </div>
       </td>
