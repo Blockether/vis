@@ -24,3 +24,5 @@ Sending and inspecting share section text from files, settings, packages and ses
 A jailed session recorded 1,388 Foundation bytes and 444 normalized standing bytes.
 
 Conversation messages are labeled `User requests`. The estimate groups parts in order by label and optional path, with separate framing and tool declaration counts. The provider measures actual usage.
+
+See the [session context implementation plan](SESSION-CONTEXT.md) for snapshots, updates and folds.
