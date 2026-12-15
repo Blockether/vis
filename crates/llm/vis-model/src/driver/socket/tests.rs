@@ -573,6 +573,107 @@ fn scripted_reply(driver: &ModelDriver, input: CallRequest) -> FinalResponse {
     }
 }
 
+fn vision_driver(replies: &[&str]) -> (ModelDriver, Rc<ScriptedHttp>) {
+    let transport = Rc::new(ScriptedHttp {
+        replies: RefCell::new(replies.iter().map(|text| (200, Headers::from([("content-type".into(), "application/json".into())]), json!({"choices":[{"index":0,"message":{"role":"assistant","content":text},"finish_reason":"stop"}]}).to_string().into_bytes())).collect()),
+        ..ScriptedHttp::default()
+    });
+    let mut eyes = Model::from_name("eyes");
+    eyes.vision = Some(true);
+    let config = Configured {
+        providers: vec![Definition {
+            id: "local".into(),
+            base_url: Some("http://local".into()),
+            style: Some(ApiStyle::Chat),
+            models: vec![Model::from_name("glm-5.3"), eyes],
+            ..Definition::default()
+        }],
+        ..Configured::default()
+    };
+    let time = Rc::new(Time::default());
+    let driver = ModelDriver::builder(
+        config,
+        transport.clone(),
+        time.clone(),
+        time,
+        Rc::new(Mock::default()),
+    )
+    .build();
+    (driver, transport)
+}
+
+fn image_call() -> CallRequest {
+    let image = Content::Image {
+        url: "data:image/png;base64,AAAA".into(),
+        detail: None,
+    };
+    let mut input = call(vec![
+        text_message(Role::User, "private history"),
+        Message::new(Role::User, vec![image.into()]),
+    ]);
+    input.route = Some(Route {
+        provider: "local".into(),
+        model: "glm-5.3".into(),
+    });
+    input
+}
+
+#[test]
+fn replayed_image_keeps_the_text_model_and_reuses_the_description() {
+    let (driver, transport) = vision_driver(&["blue square", "answer", "again"]);
+    for _ in 0..2 {
+        let reply = scripted_reply(&driver, image_call());
+        assert_eq!(reply.route.unwrap().model, "glm-5.3");
+        assert!(reply.continuation.routing_trace.is_empty());
+    }
+    let calls = transport.calls.borrow();
+    let bodies: Vec<_> = calls
+        .iter()
+        .map(|r| String::from_utf8_lossy(&r.body))
+        .collect();
+    assert_eq!(bodies.len(), 3);
+    assert!(!bodies[0].contains("private history"));
+    assert!(bodies[0].contains("data:image"));
+    for body in &bodies[1..] {
+        assert!(!body.contains("data:image"));
+        assert!(body.contains("blue square"));
+        assert!(body.contains("private history"));
+    }
+}
+
+#[test]
+fn failed_description_does_not_move_the_turn_or_retry_on_replay() {
+    let (driver, transport) = vision_driver(&["", "answer", "again"]);
+    for _ in 0..2 {
+        let reply = scripted_reply(&driver, image_call());
+        assert_eq!(reply.route.unwrap().model, "glm-5.3");
+    }
+    let calls = transport.calls.borrow();
+    assert_eq!(calls.len(), 3);
+    assert!(String::from_utf8_lossy(&calls[1].body).contains("Image unavailable"));
+}
+
+#[test]
+fn vision_target_or_disabled_descriptions_use_the_normal_image_route() {
+    for enabled in [false, true] {
+        let (driver, transport) = vision_driver(&["answer"]);
+        let mut input = image_call();
+        if enabled {
+            input.route.as_mut().unwrap().model = "eyes".into();
+        } else {
+            input.turn_features = Some(serde_json::Map::from_iter([(
+                "vision_fallback_describe".into(),
+                json!(false),
+            )]));
+        }
+        assert_eq!(scripted_reply(&driver, input).route.unwrap().model, "eyes");
+        let calls = transport.calls.borrow();
+        assert_eq!(calls.len(), 1);
+        let body = String::from_utf8_lossy(&calls[0].body);
+        assert!(body.contains("data:image") && body.contains("private history"));
+    }
+}
+
 #[path = "preflight_tests.rs"]
 mod preflight;
 

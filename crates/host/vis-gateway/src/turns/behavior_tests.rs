@@ -1515,6 +1515,10 @@ fn produced_images_reach_later_turns_without_the_four_image_cutoff() {
                     .filter(|p| matches!(p.content, Content::Image { .. }))
                     .count();
                 assert_eq!(images, count.min(16));
+                assert_eq!(
+                    calls.last().unwrap().turn_features.as_ref().unwrap()["vision_fallback_describe"],
+                    true
+                );
                 let text = calls
                     .last()
                     .unwrap()

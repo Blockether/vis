@@ -2585,6 +2585,27 @@ impl driver::Policy for TurnPolicy {
             .await
             .map_err(|_| RunError::Store("Cannot read replay images.".into()))?
             .project(&mut request);
+        if !request
+            .request
+            .messages
+            .iter()
+            .flat_map(|m| &m.parts)
+            .any(|p| matches!(p.content, canonical::Content::Image { .. }))
+        {
+            return Ok(request);
+        }
+        let Some(gw) = self.host.gateway() else {
+            return Ok(request);
+        };
+        let features = request.turn_features.get_or_insert_with(Default::default);
+        for key in ["vision_fallback_describe", "provider_fallback"] {
+            if !features.contains_key(key) {
+                let value = vis_core::session_setting(&gw, &self.sid, key)
+                    .await
+                    .unwrap_or(Value::Bool(false));
+                features.insert(key.into(), value);
+            }
+        }
         Ok(request)
     }
 

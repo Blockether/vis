@@ -13,6 +13,7 @@ use wire::Body;
 mod calibration;
 mod client;
 mod credentials;
+pub(crate) use credentials::write_at;
 mod h2;
 mod host;
 pub mod oauth_loopback;

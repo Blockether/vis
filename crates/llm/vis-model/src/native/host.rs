@@ -278,6 +278,7 @@ pub(crate) fn native_routes(
     )
     .with_policy(options.observer, options.timeouts)
     .with_retry_policy(options.retry)
+    .with_descriptions(home.join("image-descriptions"))
     .with_thread_cursors(threads)
     .with_calibration(
         saved,

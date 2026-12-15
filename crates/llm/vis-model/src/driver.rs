@@ -3,6 +3,7 @@ mod prompt_cache;
 #[cfg(any(test, feature = "websocket"))]
 mod socket;
 pub(crate) mod thread;
+mod vision;
 mod warm;
 
 use crate::{
@@ -283,6 +284,7 @@ struct Driver {
     health: RefCell<Health>,
     probes: RefCell<ProbeCache>,
     windows: RefCell<BTreeMap<String, BTreeMap<&'static str, RateWindow>>>,
+    descriptions: Rc<vision::Descriptions>,
     catalog: Catalog,
     http: Rc<dyn HttpPort>,
     clock: Rc<dyn ClockPort>,
@@ -433,6 +435,7 @@ impl ModelDriver {
             timeouts: Timeouts::default(),
             retry: RetryPolicy::default(),
             spend: Rc::new(RefCell::new((0, 0.0))),
+            descriptions: Rc::default(),
             calibration: Rc::default(),
         })
     }
@@ -467,6 +470,7 @@ impl ModelDriver {
         if let Some(store) = self.0.threads.borrow().store() {
             driver = driver.with_thread_cursors(store);
         }
+        driver.0.descriptions = self.0.descriptions.clone();
         driver.0.spend = self.0.spend.clone();
         driver.0.calibration = self.0.calibration.clone();
         driver.build()
@@ -924,15 +928,6 @@ impl ModelDriver {
     }
 
     async fn run(&self, call: &CallRequest, slot: &Slot) -> Result<FinalResponse, Failed> {
-        if let Some(message) = self.budget_spent() {
-            return Err(self.failed(
-                Evidence {
-                    message,
-                    ..Evidence::default()
-                },
-                "budget_exhausted",
-            ));
-        }
         let config = self.config();
         let mut fleet = self.fleet();
         for p in &mut fleet {
@@ -977,6 +972,19 @@ impl ModelDriver {
                 })
             })
             .collect();
+        let projected = self
+            .describe_images(call, &config, &fleet, pin.as_ref(), &models)
+            .await;
+        let call = projected.as_ref().unwrap_or(call);
+        if let Some(message) = self.budget_spent() {
+            return Err(self.failed(
+                Evidence {
+                    message,
+                    ..Evidence::default()
+                },
+                "budget_exhausted",
+            ));
+        }
         let order = router::candidates(
             &fleet,
             config.tags.view(),
