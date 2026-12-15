@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   isAppForeground,
+  isSoftKeyboardUp,
   useKeyboardInset,
   useVisualViewportShell,
   watchKeyboardInset,
@@ -73,6 +74,45 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe('the native shell after rotation', () => {
+  it.each(['closed', 'dismissed', 'open'])('restores portrait with the keyboard %s', (state) => {
+    vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) =>
+      window.setTimeout(() => fn(performance.now()), 16),
+    );
+    vi.stubGlobal('cancelAnimationFrame', window.clearTimeout);
+    window.innerWidth = 844;
+    window.innerHeight = 390;
+    Object.assign(window.visualViewport!, { width: 844, height: 390 });
+    render(<ViewportProbe />);
+    const composer = screen.getByRole('textbox');
+    act(() => {
+      if (state !== 'closed') {
+        composer.focus();
+        native.keyboard.get('keyboardWillShow')?.({ keyboardHeight: 180 });
+      }
+      window.dispatchEvent(new Event('orientationchange'));
+      window.innerWidth = 390;
+      window.innerHeight = 844;
+      if (state === 'dismissed') {
+        composer.blur();
+        native.keyboard.get('keyboardDidHide')?.({ keyboardHeight: 0 });
+      }
+      if (state === 'open') native.keyboard.get('keyboardWillShow')?.({ keyboardHeight: 300 });
+      // WKWebView reports a shortened viewport even after the rotation guard expires.
+      Object.assign(window.visualViewport!, { width: 390, height: 640 });
+      vi.advanceTimersByTime(1600);
+      document.documentElement.scrollTop = 90;
+      window.dispatchEvent(new Event('scroll'));
+      vi.advanceTimersByTime(100);
+    });
+    const open = state === 'open';
+    expect(screen.getByTestId('shell').style.height).toBe(open ? '544px' : '');
+    expect(document.documentElement.scrollTop).toBe(0);
+    expect(isSoftKeyboardUp()).toBe(open);
+    expect(screen.getByTestId('inset').textContent).toBe(open ? '300' : '0');
+  });
 });
 
 describe('the native shell after backgrounding', () => {

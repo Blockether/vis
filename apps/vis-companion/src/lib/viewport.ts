@@ -975,9 +975,10 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
         // would outlive the state it described.
         if (document.visibilityState === 'hidden') return;
         const metrics = readViewportMetrics();
-        // iOS Safari raises its keyboard only for a focused editor. Without one, a
-        // short visual viewport is the keyboard still sliding down, not a keyboard.
+        // Native iOS uses resize: none. A short visual viewport can outlast
+        // rotation. Trust native keyboard events there, and require focus in Safari.
         const covered =
+          !nativeKeyboard &&
           isKeyboardCovering(metrics) &&
           !(webKeyboard && !isKeyboardInputElement(document.activeElement));
         // A resume can hand back a layout viewport TALLER than the device (see
@@ -1145,11 +1146,10 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
       document.addEventListener('touchend', onTouchEnd, { capture: true, passive: false });
     }
     // A layout-viewport scroll moves the document-rooted shell but fires no
-    // visual-viewport event, so the browser fallback watches it explicitly. On
-    // native iOS, Keyboard.setScroll and WKWebView scrolling are disabled; a
-    // capture listener there would only intercept transcript scrolling at 60 Hz
-    // and force useless viewport reads.
-    if (!nativeKeyboard) window.addEventListener('scroll', onPageScroll, true);
+    // visual-viewport event. Native WebKit can pan the document after rotation
+    // even with scrolling disabled. Skip capture there to ignore nested scrollers.
+    if (nativeKeyboard) window.addEventListener('scroll', resetLayoutScroll);
+    else window.addEventListener('scroll', onPageScroll, true);
 
     // Rotation, not a wake: `start` drops the stale pin in the frame the flip
     // happens, the settles re-check cheaply, and only the end pays for a full
@@ -1170,6 +1170,8 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
       const repinned = repinKeyboard();
       keyboardExpectedAfterRotation = false;
       if (repinned) return;
+      // A hide during rotation is synthetic only if the editor kept focus.
+      if (nativeKeyboard && !isKeyboardInputElement(document.activeElement)) softKeyboardUp = false;
       resync();
     });
 
@@ -1464,6 +1466,7 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
       document.removeEventListener('focusout', onFocusOut);
       document.removeEventListener('touchstart', onTouchStart, true);
       document.removeEventListener('touchend', onTouchEnd, true);
+      window.removeEventListener('scroll', resetLayoutScroll);
       window.removeEventListener('scroll', onPageScroll, true);
       stopRotation();
       disposeNative();
