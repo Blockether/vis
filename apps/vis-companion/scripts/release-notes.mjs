@@ -31,10 +31,6 @@ export const COMPANION_SCOPE = ['apps/vis-companion'];
 // No CHANGELOG yet (first ever run): summarise this many commits rather than the whole history.
 const FALLBACK_COMMITS = 15;
 
-// Subjects that describe the plumbing, not the product. A tester gains nothing from them.
-const NOISE =
-  /^(merge\b|revert:?\s*$|wip\b|fixup!|squash!|amend\b|bump\b|chore\(deps\)|format\b|reformat\b|lint\b|typo\b|whitespace\b|release:\s*(update|bump|prepare)|version bump|v?\d+\.\d+\.\d+$|\.{3}$)/i;
-
 const capture = (cmd, args, opts = {}) => {
   const res = spawnSync(cmd, args, { encoding: 'utf8', cwd: repoRoot, ...opts });
   return res.status === 0 ? res.stdout.trim() : '';
@@ -42,25 +38,16 @@ const capture = (cmd, args, opts = {}) => {
 
 // ── notes from git ────────────────────────────────────────────────────────────────────
 
-const tidy = (subject) => {
-  // Conventional-commit prefixes are for the log, not for a tester.
-  const stripped = subject.replace(
-    /^(feat|fix|perf|refactor|docs|build|ci|test|style|chore)(\([^)]*\))?!?:\s*/i,
-    '',
-  );
-  return stripped.charAt(0).toUpperCase() + stripped.slice(1);
-};
-
-/** Git arguments for Companion commit subjects since `sinceSha`, newest first. */
+/** Git arguments for Companion subjects and changelog trailers since `sinceSha`, newest first. */
 export const gitLogArgs = (sinceSha, scope = COMPANION_SCOPE, known = false) => {
-  const args = ['log', '--no-merges', '--pretty=format:%H\u001f%s'];
+  const args = ['log', '--no-merges', '--pretty=format:%s%x1f%(trailers:key=Changelog,valueonly,unfold,separator=%x1f)'];
   if (known) args.push(`${sinceSha}..HEAD`);
   else args.push('-n', String(FALLBACK_COMMITS));
   if (scope.length) args.push('--', ...scope);
   return args;
 };
 
-/** Commit subjects since `sinceSha` (exclusive), newest first, de-noised and de-duplicated. */
+/** Tester notes since `sinceSha` (exclusive), newest first, de-noised and de-duplicated. */
 export const collectCommits = (sinceSha, scope = COMPANION_SCOPE) => {
   // A CHANGELOG sha can outlive its commit (rebase, shallow clone) — verify, never assume.
   const known = Boolean(
@@ -70,19 +57,23 @@ export const collectCommits = (sinceSha, scope = COMPANION_SCOPE) => {
   );
   const args = gitLogArgs(sinceSha, scope, known);
 
-  const out = capture('git', args);
+  return noteBullets(capture('git', args));
+};
+
+export const noteBullets = (out) => {
   const seen = new Set();
   const bullets = [];
   for (const line of out.split('\n')) {
-    if (!line.trim()) continue;
-    const subject = line.split('\u001f')[1] ?? '';
-    if (!subject || NOISE.test(subject)) continue;
-    const text = tidy(subject);
-    const key = text.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    bullets.push(text);
-    if (bullets.length >= MAX_BULLETS) break;
+    const [subject, ...notes] = line.split('\u001f');
+    if (/^\w+\((deps|release)\)!?:/i.test(subject)) continue;
+    for (const note of notes) {
+      const text = note.trim();
+      const key = text.toLowerCase();
+      if (!text || key === 'none' || seen.has(key)) continue;
+      seen.add(key);
+      bullets.push(text);
+      if (bullets.length >= MAX_BULLETS) return bullets;
+    }
   }
   return bullets;
 };

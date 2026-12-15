@@ -20,7 +20,7 @@ vi.mock('./asc.mjs', () => ({
   },
 }));
 
-import { gitLogArgs, publishNotes } from './release-notes.mjs';
+import { noteBullets, gitLogArgs, publishNotes } from './release-notes.mjs';
 
 const publish = (notes = '• Something a tester can see') =>
   publishNotes({
@@ -39,12 +39,23 @@ const reset = () => {
   localizations = [];
 };
 
+it('uses tester notes, not release titles or internal changes', () => {
+  const log = [
+    'fix(deps): patch Vite\u001fThe docs now use a newer Vite.',
+    'chore(release): v1.7.1\u001f',
+    'fix(queue): add controls\u001fnone',
+    'feat(companion): edit queued messages\u001fEdit messages in the queue.',
+    'fix(queue): edit pastes\u001fEdit messages in the queue.',
+  ];
+  expect(noteBullets(log.join('\n'))).toEqual(['Edit messages in the queue.']);
+});
+
 describe('gitLogArgs', () => {
   it('limits generated release notes to Companion changes by default', () => {
     expect(gitLogArgs('abc1234', undefined, true)).toEqual([
       'log',
       '--no-merges',
-      '--pretty=format:%H\u001f%s',
+      '--pretty=format:%s%x1f%(trailers:key=Changelog,valueonly,unfold,separator=%x1f)',
       'abc1234..HEAD',
       '--',
       'apps/vis-companion',
