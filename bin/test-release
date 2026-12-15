@@ -373,6 +373,25 @@ class ReleaseTest(unittest.TestCase):
         sums = (output / target / "SHA256SUMS").read_text()
         self.assertIn(f"  vis-agent-{target}{exe}\n", sums)
 
+    def test_candidate_requires_complete_native_assets(self):
+        folder = self.work / "assets"
+        folder.mkdir()
+        for name in ["install.sh", "install.ps1", "vis-web.tar.gz",
+                     *(f"vis-companion-1.2.3-{suffix}" for suffix in RELEASE["DESKTOP_INSTALLERS"])]:
+            (folder / name).write_bytes(name.encode())
+        RELEASE["write_sums"](folder, "1.2.3")
+        with self.assertRaisesRegex(ValueError, "missing"):
+            RELEASE["check_candidate"](folder, "1.2.3")
+        for target in RELEASE["TARGETS"]:
+            windows = target.endswith("-msvc")
+            (folder / f"vis-1.2.3-{target}{'.zip' if windows else '.tar.gz'}").write_bytes(b"archive")
+            (folder / f"vis-agent-{target}{'.exe' if windows else ''}").write_bytes(b"agent")
+        RELEASE["write_sums"](folder, "1.2.3")
+        RELEASE["check_candidate"](folder, "1.2.3")
+        (folder / "install.sh").write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "wrong hash"):
+            RELEASE["check_candidate"](folder, "1.2.3")
+
     def test_sums_list_every_desktop_installer(self):
         # Report: the 1.0.1 SHA256SUMS had no desktop installer, so vis-agent found no desktop app.
         folder = self.work / "assets"

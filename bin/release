@@ -540,6 +540,19 @@ def check_sums(folder, version):
         raise ValueError(f"SHA256SUMS lists files that the release does not have: {', '.join(sorted(rows))}.")
 
 
+def check_candidate(folder, version):
+    """Require both binaries for each native target, not just the files that survived download."""
+    check_sums(folder, version)
+    expected = {"install.sh", "install.ps1"}
+    for target in RELEASE_TARGETS:
+        windows = target.endswith("-msvc")
+        expected.add(f"vis-{version}-{target}{'.zip' if windows else '.tar.gz'}")
+        expected.add(f"vis-agent-{target}{'.exe' if windows else ''}")
+    missing = expected - {path.name for path in folder.iterdir()}
+    if missing:
+        raise ValueError(f"Candidate missing: {', '.join(sorted(missing))}")
+
+
 def write_sums(folder, version):
     """Write one SHA256SUMS for all files of `folder`, then check it."""
     lines = [f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}"
@@ -565,11 +578,14 @@ def main():
         except (OSError, ValueError, sp.CalledProcessError) as err:
             sys.exit(f"release: {err}")
         return
-    if sys.argv[1:2] == ["--sums"]:
+    if sys.argv[1:2] in (["--sums"], ["--check-candidate"]):
         if len(sys.argv) != 4:
-            sys.exit("usage: release --sums FOLDER VERSION")
+            sys.exit("usage: release --sums|--check-candidate FOLDER VERSION")
         try:
-            write_sums(Path(sys.argv[2]), sys.argv[3])
+            folder, version = Path(sys.argv[2]), sys.argv[3]
+            if sys.argv[1] == "--sums":
+                write_sums(folder, version)
+            check_candidate(folder, version)
         except (OSError, ValueError) as err:
             sys.exit(f"release: {err}")
         return

@@ -9,6 +9,7 @@ Do these steps only when the user asks for a release.
 
 - `[workspace.package] version` in the root `Cargo.toml` is the product version. `bin/release`, the gateway, the terminal client and `npm run sync:version` in `apps/vis-companion` read it. Do not edit the npm package versions by hand.
 - A product release bumps that version, commits as `chore(release): vX.Y.Z`, pushes `main`, then pushes the annotated `vX.Y.Z` tag. The tag, the version and the current `main` must agree.
+- To stage a release before tagging, run `gh workflow run release.yml --ref main` on the release commit. Wait for success. Check that `main` and the run still point to that commit before tagging. For seven days the tag can reuse the verified assets and notes without rebuilding. A second manual run verifies the candidate without uploading to a draft. Use `-f rebuild=true` to build again.
 - The release workflow (`.github/workflows/release.yml`) runs `bin/release` on each target. Each target gives a `vis` archive and the bootstrap executable, and `SHA256SUMS`. Check an archive with `bin/test-release <archive> --verify-only`.
 - Never move a published tag. Publish a new version instead.
 - An app-only rebuild keeps the version and uses the git commit count as the build number.

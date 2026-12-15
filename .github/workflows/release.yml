@@ -6,9 +6,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Version without v, for a build that is not on a tag (for example 0.10.0). A tag build takes the tag.
+        description: Defaults to the workspace version. An override is for a dry run only.
         required: false
         default: ''
+      rebuild:
+        description: Build again even if this commit has a verified candidate
+        type: boolean
+        default: false
   push:
     tags: ['v*']
 
@@ -19,9 +23,50 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      version: ${{ steps.find.outputs.version }}
+      artifact: ${{ steps.find.outputs.artifact }}
+      seal: ${{ steps.find.outputs.seal }}
+    steps:
+      - uses: actions/checkout@v6
+      - id: find
+        name: Find a verified main build of this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          REBUILD: ${{ inputs.rebuild }}
+        run: |
+          set -euo pipefail
+          workspace=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)
+          if [ "$GITHUB_REF_TYPE" = tag ]; then VERSION=${GITHUB_REF_NAME#v}; fi
+          version=${VERSION:-$workspace}
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" = push ] || { [ "$GITHUB_REF" = refs/heads/main ] && [ "$version" = "$workspace" ]; }; then
+            echo "seal=true" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$REBUILD" = true ] || [ "$version" != "$workspace" ]; then exit 0; fi
+          api="repos/$GITHUB_REPOSITORY/actions"
+          runs=$(gh api "$api/workflows/release.yml/runs?event=workflow_dispatch&branch=main&status=success&head_sha=$GITHUB_SHA" \
+            --jq '.workflow_runs[] | select(.head_repository.id == .repository.id) | .id')
+          for run in $runs; do
+            id=$(gh api "$api/runs/$run/artifacts?name=candidate-$GITHUB_SHA-$version" \
+              --jq '.artifacts[] | select(.expired == false) | .id')
+            if [[ "$id" =~ ^[0-9]+$ ]]; then
+              echo "Using verified candidate from run $run (artifact $id)"
+              echo "artifact=$id" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+
   # Start each platform's install as soon as its archive is ready.
   target:
-    needs: web
+    needs: [plan, web]
     strategy:
       fail-fast: false
       matrix:
@@ -36,9 +81,11 @@ jobs:
       target: ${{ matrix.target }}
       runner: ${{ matrix.runner }}
       image: ${{ matrix.image || '' }}
-      version: ${{ inputs.version || '' }}
+      version: ${{ needs.plan.outputs.version }}
 
   web:
+    needs: plan
+    if: needs.plan.outputs.artifact == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -65,42 +112,30 @@ jobs:
             ${{ runner.temp }}/web/SHA256SUMS
           if-no-files-found: error
 
-  # The desktop Companion installers. The publish job attaches them and lists
-  # them in SHA256SUMS, where vis-agent finds the desktop app.
+  # Include desktop installers in SHA256SUMS so vis-agent can find them.
   companion:
+    needs: plan
+    if: needs.plan.outputs.artifact == ''
     uses: ./.github/workflows/desktop-companion.yml
     with:
       tag: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+      version: ${{ needs.plan.outputs.version }}
       attach: false
     secrets: inherit
     permissions:
       contents: write
       id-token: write
 
-  # The gate of a release: each archive is built and verified, and each operating
-  # system installs, uses, updates and removes it. A publish job must need this job.
-  # It has no `if`, so one failed or skipped job in `needs` skips it.
+  # Only a green build can seal a candidate. Keep notes outside the upload set.
   ready:
-    needs: [target, web, companion]
+    needs: [plan, target, web, companion]
     runs-on: ubuntu-24.04
-    steps:
-      - run: echo "All release archives passed."
-
-  # Only a v* tag publishes, and only to its draft release: a published release
-  # is immutable. Make the draft with `gh release create <tag> --draft` first.
-  publish:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [ready]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
     env:
-      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    outputs:
+      artifact: ${{ steps.seal.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v6
-      - uses: ./.github/actions/require-draft-release
-        with:
-          tag: ${{ github.ref_name }}
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -109,19 +144,68 @@ jobs:
         with:
           path: artifacts
           pattern: vis-companion-desktop-*
-      - name: Attach the archives and the installers to the draft
+      - name: Assemble and verify all assets
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/assets"
+          out="$RUNNER_TEMP/candidate/assets"
           mkdir -p "$out"
           find artifacts -type f ! -name SHA256SUMS -exec cp {} "$out/" \;
           cp install.sh install.ps1 "$out/"
-          # One SHA256SUMS for all assets, the desktop installers included.
-          bin/release --sums "$out" "${GITHUB_REF_NAME#v}"
-          ls -l "$out"
-          gh release upload "$GITHUB_REF_NAME" "$out"/* --clobber --repo "$GITHUB_REPOSITORY"
-      - name: Take the release notes from CHANGELOG.md
+          bin/release --sums "$out" "$VERSION"
+          for src in artifacts/release-*/SHA256SUMS; do
+            (cd "$out" && sha256sum -c "$GITHUB_WORKSPACE/$src")
+          done
+      - name: Prepare the draft notes once
+        if: needs.plan.outputs.seal == 'true'
+        run: cargo run -q --locked -j2 -p xtask -- changelog notes "v$VERSION" > "$RUNNER_TEMP/candidate/notes.md"
+      - id: seal
+        if: needs.plan.outputs.seal == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: candidate-${{ github.sha }}-${{ env.VERSION }}
+          path: ${{ runner.temp }}/candidate/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  # A manual cache hit exercises the same verification without touching a draft.
+  promote:
+    needs: [plan, ready]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      ((needs.plan.outputs.artifact != '' && needs.ready.result == 'skipped') ||
+       (github.event_name == 'push' && needs.ready.result == 'success'))
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      ARTIFACT: ${{ needs.plan.outputs.artifact || needs.ready.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Verify the immutable archive and each release file
         run: |
           set -euo pipefail
-          cargo run -q --locked -p xtask -- changelog notes "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
-          gh release edit "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" --repo "$GITHUB_REPOSITORY"
+          [[ "$ARTIFACT" =~ ^[0-9]+$ ]]
+          api="repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT"
+          digest=$(gh api "$api" | jq -er --arg name "candidate-$GITHUB_SHA-$VERSION" \
+            'select(.name == $name and .expired == false) | .digest')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          cd "$RUNNER_TEMP"
+          gh api "$api/zip" > candidate.zip
+          echo "${digest#sha256:}  candidate.zip" | sha256sum -c -
+          unzip -q candidate.zip -d candidate
+          test -s candidate/notes.md
+          "$GITHUB_WORKSPACE/bin/release" --check-candidate candidate/assets "$VERSION"
+      - uses: ./.github/actions/require-draft-release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        with:
+          tag: ${{ github.ref_name }}
+      - name: Attach the verified release to its draft
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP/candidate/assets/"* --clobber --repo "$GITHUB_REPOSITORY"
+          gh release edit "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/candidate/notes.md" --repo "$GITHUB_REPOSITORY"

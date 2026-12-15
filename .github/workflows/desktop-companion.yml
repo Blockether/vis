@@ -16,6 +16,9 @@ on:
         description: "Release tag to attach the installers to (defaults to the calling ref)"
         type: string
         required: false
+      version:
+        type: string
+        required: false
       attach:
         description: "Attach the installers to the draft. release.yml attaches them itself."
         type: boolean
@@ -38,6 +41,8 @@ concurrency:
 jobs:
   package:
     name: Package ${{ matrix.label }}
+    env:
+      VIS_RELEASE_VERSION: ${{ inputs.version }}
     runs-on: ${{ matrix.runner }}
     environment: ${{ startsWith(matrix.asset, 'windows-') && 'windows-signing' || 'desktop-build' }}
     strategy:
