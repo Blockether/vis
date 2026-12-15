@@ -652,6 +652,17 @@ impl Child {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    fn leader_only(&self) -> bool {
+        let mut members: [libc::pid_t; 2] = [0; 2];
+        let Ok(bytes) = libc::c_int::try_from(size_of_val(&members)) else {
+            return false;
+        };
+        // SAFETY: the buffer holds two PIDs and bytes is its full size.
+        let count = unsafe { libc::proc_listpgrppids(self.pid, members.as_mut_ptr().cast(), bytes) };
+        count == 1 && members[0] == self.pid
+    }
+
     fn group_or_root_signal(&mut self, signal: i32, tree: bool) -> io::Result<()> {
         if self.group && tree && self.status.is_none() {
             // SAFETY: the unreaped child slot holds the private group ID.
@@ -659,6 +670,12 @@ impl Child {
                 return Ok(());
             }
             let error = io::Error::last_os_error();
+            // Darwin can return EPERM while the last member is exiting, even
+            // before waitpid sees it. Only fall back if the leader is alone.
+            #[cfg(target_os = "macos")]
+            if error.raw_os_error() == Some(libc::EPERM) && self.leader_only() {
+                return self.root_signal(signal);
+            }
             if error.raw_os_error() != Some(libc::ESRCH) {
                 return Err(error);
             }

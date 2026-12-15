@@ -167,6 +167,35 @@ fn an_unconfined_launcher_gives_the_files_and_path_of_the_user() {
 #[test]
 #[cfg(target_os = "macos")]
 #[ignore = "needs the pinned macOS jail release resources"]
+fn stopping_an_exited_unconfined_group_preserves_its_status() {
+    let temp = Temp::new();
+    let root = &temp.0;
+    let launcher = Launcher::unconfined(mac_jail(root), root.clone(), root.clone());
+    let mut command = Command::new("/usr/bin/true");
+    command.current_dir(root).env_clear();
+    let mut child = launcher
+        .spawn(command, LaunchPurpose::Version, LaunchStdio::default())
+        .unwrap();
+    // Observe exit without taking the launcher's wait slot.
+    let mut info = std::mem::MaybeUninit::uninit();
+    // SAFETY: this is our child and waitid writes a siginfo_t into info.
+    let result = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            child.id(),
+            info.as_mut_ptr(),
+            libc::WEXITED | libc::WNOWAIT,
+        )
+    };
+    assert_eq!(result, 0, "{}", io::Error::last_os_error());
+    child.signal(StopScope::Tree, false).unwrap();
+    child.signal(StopScope::Tree, true).unwrap();
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "needs the pinned macOS jail release resources"]
 fn stop_worker_then_clean_up_its_detached_descendants() {
     let temp = Temp::new();
     let root = &temp.0;
