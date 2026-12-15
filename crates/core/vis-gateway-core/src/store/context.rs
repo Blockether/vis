@@ -2,6 +2,49 @@
 
 use serde_json::{Value, json};
 
+/// Use the measured input for both the stored snapshot and its public projection.
+pub fn budget_metrics(health: &mut Value, input: u64) {
+    let Some(fields) = health.as_object_mut() else {
+        return;
+    };
+    let at = |key: &str| {
+        fields
+            .get(key)
+            .and_then(Value::as_u64)
+            .is_some_and(|n| input >= n)
+    };
+    let budget = fields
+        .get("budget_tokens")
+        .and_then(Value::as_u64)
+        .unwrap_or_default();
+    let state = if budget == 0 {
+        "budget-unreported"
+    } else if at("model_input_limit") {
+        "input-limit"
+    } else if input >= budget {
+        "over-budget"
+    } else if at("reminder_tokens") {
+        "fold-reminder"
+    } else {
+        "within-budget"
+    };
+    fields.insert("budget_state".into(), json!(state));
+    if budget > 0 {
+        let ratio = input as f64 / budget as f64;
+        fields.insert(
+            "budget_used_percent".into(),
+            json!((ratio * 100.0).round() as i64),
+        );
+        fields.insert("budget_used_ratio".into(), json!(ratio.min(1.0)));
+        let key = if input < budget {
+            "budget_remaining_tokens"
+        } else {
+            "budget_overage_tokens"
+        };
+        fields.insert(key.into(), json!(input.abs_diff(budget)));
+    }
+}
+
 #[derive(Debug)]
 pub struct Snapshot<'a> {
     pub sid: &'a str,

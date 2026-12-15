@@ -43,7 +43,12 @@ pub trait Provider {
     ) -> LocalFuture<'_, Result<Pin<Box<dyn ProviderStream>>, StreamFailure>>;
 }
 
+/// Prepared input for a pending fold. May change on rerouting or repair.
+pub type InputObserver = std::rc::Rc<dyn Fn(u64) -> LocalFuture<'static, ()>>;
+
 pub trait ProviderStream {
+    fn observe_input(self: Pin<&mut Self>, _observer: InputObserver) {}
+
     fn poll_frame(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<ProviderFrame>>;
 }
 
@@ -248,6 +253,9 @@ pub trait Policy {
     }
     /// Save the exact model input for delegation, including a retry projection.
     fn before_send(&self, _request: &CallRequest) {}
+    fn input_observer(&self, _run: &Run) -> Option<InputObserver> {
+        None
+    }
     /// Only a reply confirms the exact prepared attempt, not a dispatch or retry.
     fn confirmed(&self, _iteration: u64, _attempt: usize, _wire: &CanonicalRequest) {}
     /// Refresh facts after every saved step, even when there is no next request.
@@ -300,17 +308,15 @@ pub trait Policy {
     fn send_extra(&self, _messages: &[Message]) -> u64 {
         0
     }
+    /// Size all retry candidates in the same local units, including replay media.
+    fn overflow_tokens(&self, request: &CanonicalRequest) -> u64 {
+        crate::request_health::estimate_input(request)
+            .saturating_add(self.send_extra(&request.messages))
+    }
     /// Return the refused size and the number of oldest-first fold units.
     fn overflow_size(&self, request: &CallRequest) -> Option<(u64, usize)> {
         let units = settled_pairs(&request.request.messages).count();
-        (units > 0).then(|| {
-            let messages = &request.request.messages;
-            (
-                crate::request_health::estimate_input(&request.request)
-                    .saturating_add(self.send_extra(messages)),
-                units,
-            )
-        })
+        (units > 0).then(|| (self.overflow_tokens(&request.request), units))
     }
     /// Replace the projection only. Do not write a semantic fold or change canonical history.
     fn overflow_projection(
@@ -331,8 +337,7 @@ pub trait Policy {
         projected
             .messages
             .insert(first, text_message(Role::User, gist));
-        let tokens = crate::request_health::estimate_input(&projected)
-            .saturating_add(self.send_extra(&projected.messages));
+        let tokens = self.overflow_tokens(&projected);
         Some((tokens, projected.messages))
     }
     /// Enrich only the chosen projection, never the sizing probes.
@@ -899,7 +904,12 @@ impl<P: Policy> Driver<'_, P> {
             else {
                 return Ok(Asked::Cancelled);
             };
-            let (sent, response) = attempt?;
+            let (sent, mut response) = attempt?;
+            if let Ok(stream) = &mut response
+                && let Some(observer) = self.ports.policy.input_observer(&sent.run)
+            {
+                stream.as_mut().observe_input(observer);
+            }
             let mut routing_retry = None;
             let failure =
                 match response {

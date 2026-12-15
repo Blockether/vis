@@ -326,6 +326,7 @@ async fn inspect(g: &Gateway, id: &str, fields: &Selectors) -> Result<Value, Api
             result["usage"] = store
                 .session_usage(sid.clone())
                 .await?
+                .map(sessions::cache_metrics)
                 .unwrap_or(Value::Null)
         }
         "blocks" => {

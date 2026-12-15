@@ -219,6 +219,20 @@ fn read(db: &dyn db::Store, sid: &str) -> db::Result<Option<(Identity, Value)>> 
 }
 
 impl Worker {
+    /// A projection exists only while this revision is live. Never rebuild it from history.
+    pub(super) fn projected_input(&mut self, sid: &str) -> db::Result<Option<u64>> {
+        let Some(revision) = self.db.context_revision(sid)? else {
+            return Ok(None);
+        };
+        Ok(self
+            .contexts
+            .touch(sid, revision, Instant::now())
+            .and_then(|view| {
+                view.pointer("/session_utilization/projected_input_tokens")?
+                    .as_u64()
+            }))
+    }
+
     pub(super) fn forget_context(&mut self, sid: &str) {
         self.identities.remove(sid);
         self.contexts.remove(sid);

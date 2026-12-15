@@ -942,20 +942,11 @@ impl Store for NativeStore {
                 + extensions.as_ref().map_or(0.0, |u| u.cost_usd);
             let mut answer = serde_json::to_value(&usage)?;
             answer["total_cost_usd"] = json!(total);
-            answer["reusable_prefix_estimated"] =
-                json!(usage.prompt_cache_estimated_sample_count > 0);
-            let share = |part: i64, whole: i64| {
-                ((part as f64 / whole as f64 * 100.0).round() as u64).min(100)
-            };
-            if usage.input_tokens > 0 {
-                answer["cache_read_share_percent"] =
-                    json!(share(usage.input_cache_read_tokens, usage.input_tokens));
-            }
-            if usage.prompt_cache_reusable_tokens > 0 {
-                answer["reusable_prefix_coverage_percent"] = json!(share(
-                    usage.prompt_cache_reused_tokens,
-                    usage.prompt_cache_reusable_tokens,
-                ));
+            if let Some(health) = answer.get_mut("health").and_then(Value::as_object_mut)
+                && health.get("stale").and_then(Value::as_bool) == Some(true)
+                && let Some(tokens) = w.projected_input(&id)?
+            {
+                health.insert("projected_input_tokens".into(), tokens.into());
             }
             if let Some(u) = subagents {
                 answer["subagents"] = serde_json::to_value(u)?;

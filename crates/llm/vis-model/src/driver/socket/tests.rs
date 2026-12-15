@@ -563,10 +563,25 @@ impl HttpPort for ScriptedHttp {
 
 fn scripted_reply(driver: &ModelDriver, input: CallRequest) -> FinalResponse {
     let mut stream = ready(driver.request(input)).unwrap();
+    let observed = Rc::new(std::cell::Cell::new(None));
+    let sink = observed.clone();
+    stream.as_mut().observe_input(Rc::new(move |count| {
+        sink.set(Some(count));
+        Box::pin(async {})
+    }));
     let mut cx = Context::from_waker(Waker::noop());
     loop {
         match stream.as_mut().poll_frame(&mut cx) {
-            Poll::Ready(Some(ProviderFrame::Reply(reply))) => return *reply,
+            Poll::Ready(Some(ProviderFrame::Reply(reply))) => {
+                let expected = reply
+                    .continuation
+                    .exact_input_count
+                    .as_ref()
+                    .map(|n| n.tokens)
+                    .or(reply.continuation.estimated_input_tokens);
+                assert_eq!(observed.get(), expected);
+                return *reply;
+            }
             Poll::Ready(Some(ProviderFrame::Event(_) | ProviderFrame::Cache(_))) => {}
             other => panic!("expected a scripted reply: {other:?}"),
         }

@@ -1554,7 +1554,7 @@ pub(crate) async fn session_usage(g: &Gateway, id: &str) -> Result<Value, ApiErr
         .map(usage_metrics);
     Ok(json!({"usage":usage}))
 }
-pub(super) fn usage_metrics(mut usage: Value) -> Value {
+pub(super) fn cache_metrics(mut usage: Value) -> Value {
     let count = |key| usage[key].as_i64().unwrap_or_default();
     let input = count("input_tokens");
     let ready = count("prompt_cache_reusable_tokens");
@@ -1569,6 +1569,11 @@ pub(super) fn usage_metrics(mut usage: Value) -> Value {
     if ready > 0 {
         usage["reusable_prefix_coverage_percent"] = json!(percent(reused, ready));
     }
+    usage
+}
+
+pub(super) fn usage_metrics(usage: Value) -> Value {
+    let mut usage = cache_metrics(usage);
     if let Some(health) = usage.get_mut("health") {
         health_metrics(health);
     }
@@ -1607,31 +1612,11 @@ fn health_metrics(health: &mut Value) {
     if let Some(map) = health.as_object_mut() {
         map.remove("prompt_cache");
     }
-    let input = health["last_request_tokens"].as_i64().unwrap_or_default();
-    let budget = health["budget_tokens"].as_i64().unwrap_or_default();
-    let at = |key| health[key].as_i64().is_some_and(|n| input >= n);
-    let state = if budget <= 0 {
-        "budget-unreported"
-    } else if at("model_input_limit") {
-        "input-limit"
-    } else if at("budget_tokens") {
-        "over-budget"
-    } else if at("reminder_tokens") {
-        "fold-reminder"
-    } else {
-        "within-budget"
-    };
-    health["budget_state"] = json!(state);
-    if budget > 0 {
-        let ratio = input as f64 / budget as f64;
-        health["budget_used_percent"] = json!((ratio * 100.0).round() as i64);
-        health["budget_used_ratio"] = json!(ratio.clamp(0.0, 1.0));
-        if input < budget {
-            health["budget_remaining_tokens"] = json!(budget - input);
-        } else {
-            health["budget_overage_tokens"] = json!(input - budget);
-        }
-    }
+    let input = health
+        .get("last_request_tokens")
+        .and_then(Value::as_u64)
+        .unwrap_or_default();
+    crate::store::context::budget_metrics(health, input);
     for key in [
         "estimated_input_tokens",
         "estimate_difference_tokens",
@@ -1642,7 +1627,7 @@ fn health_metrics(health: &mut Value) {
         }
     }
     if let Some(rows) = health.get_mut("breakdown").and_then(Value::as_array_mut) {
-        split_reported(rows, u64::try_from(input).unwrap_or_default());
+        split_reported(rows, input);
     }
     if let Some(roots) = health["roots"].as_array() {
         let len = roots.len();

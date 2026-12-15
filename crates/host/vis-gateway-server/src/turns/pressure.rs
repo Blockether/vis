@@ -49,24 +49,23 @@ impl TurnPolicy {
             .filter(|_| self.awaiting_measurement())
     }
 
-    /// Only the rebuilt send includes the gist, new results and surviving pictures.
-    pub(super) async fn publish_projection(&self, request: &driver::CallRequest) {
+    /// Only the provider knows the final route, prepared prompt and counter.
+    pub(super) fn projection(&self, run: &Run) -> Option<driver::InputObserver> {
         if !self.awaiting_measurement() {
-            return;
+            return None;
         }
-        let tokens = vis_engine::request_health::estimate_input_with_history(
-            &request.request,
-            request.history.as_ref().map(|h| &h.estimate),
-        );
-        if let Err(error) = self
-            .host
-            .0
-            .store
-            .project_input(request.run.clone(), tokens)
-            .await
-        {
-            store_warning("cache projected input", error);
-        }
+        let store = self.host.0.store.clone();
+        let run = run.clone();
+        Some(Rc::new(move |tokens| {
+            let store = store.clone();
+            let run = run.clone();
+            Box::pin(async move {
+                store
+                    .project_input(run, tokens)
+                    .await
+                    .unwrap_or_else(|error| store_warning("cache projected input", error));
+            })
+        }))
     }
 
     pub(super) fn context_budget(

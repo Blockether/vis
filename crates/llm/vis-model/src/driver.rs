@@ -20,7 +20,7 @@ use std::{
     task::{Context, Poll},
 };
 use vis_engine::{
-    driver::{CallRequest, Provider, ProviderFrame, ProviderStream, Run},
+    driver::{CallRequest, InputObserver, Provider, ProviderFrame, ProviderStream, Run},
     provider_failure::{Failure, Recovery},
 };
 use vis_providers::{
@@ -563,10 +563,17 @@ impl Credentials for ScopedCredentials {
 #[derive(Default)]
 struct Slot {
     frame: RefCell<Option<ProviderFrame>>,
+    observer: std::cell::OnceCell<InputObserver>,
     warm_generation: Option<u64>,
     silent: bool,
 }
 impl Slot {
+    async fn publish_input(&self, estimate: u64, exact: Option<&ExactInputCount>) {
+        if let Some(observer) = self.observer.get() {
+            observer(exact.map_or(estimate, |count| count.tokens)).await;
+        }
+    }
+
     fn silent() -> Self {
         Self {
             silent: true,
@@ -594,6 +601,10 @@ struct Frames {
     work: Option<LocalFuture<'static, Result<FinalResponse, Failed>>>,
 }
 impl ProviderStream for Frames {
+    fn observe_input(self: Pin<&mut Self>, observer: InputObserver) {
+        self.slot.observer.get_or_init(|| observer);
+    }
+
     fn poll_frame(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<ProviderFrame>> {
         let Some(work) = &mut self.work else {
             return Poll::Ready(None);
@@ -1366,6 +1377,8 @@ impl ModelDriver {
                 exact_count = self
                     .preflight(sent, &facts, style, model, prediction.tokens)
                     .await?;
+                slot.publish_input(prediction.tokens, exact_count.as_ref())
+                    .await;
                 needs_preflight = false;
             }
             #[cfg(any(test, feature = "websocket"))]

@@ -83,9 +83,23 @@ impl Script {
     }
 }
 
-struct Once(Option<ProviderFrame>);
+struct Once(Option<ProviderFrame>, Option<LocalFuture<'static, ()>>);
+
 impl ProviderStream for Once {
-    fn poll_frame(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<ProviderFrame>> {
+    fn observe_input(mut self: Pin<&mut Self>, observer: driver::InputObserver) {
+        let hold = self.1.take();
+        self.1 = Some(Box::pin(async move {
+            observer(617).await;
+            if let Some(hold) = hold {
+                hold.await;
+            }
+        }));
+    }
+    fn poll_frame(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<ProviderFrame>> {
+        if let Some(wait) = &mut self.1 {
+            std::task::ready!(wait.as_mut().poll(cx));
+            self.1 = None;
+        }
         Poll::Ready(self.0.take())
     }
 }
@@ -115,8 +129,10 @@ impl Provider for Model {
                     finish: Some(canonical::FinishReason::Stop),
                     ..Default::default()
                 };
-                Ok(Box::pin(Once(Some(ProviderFrame::Reply(Box::new(reply)))))
-                    as Pin<Box<dyn ProviderStream>>)
+                Ok(
+                    Box::pin(Once(Some(ProviderFrame::Reply(Box::new(reply))), None))
+                        as Pin<Box<dyn ProviderStream>>,
+                )
             });
         }
         self.0.calls.borrow_mut().push(call);
@@ -147,9 +163,10 @@ impl Provider for Model {
                     reached_output: false,
                 });
             };
-            if step.hold {
-                self.0.release.notified().await;
-            }
+            let hold = step.hold.then(|| -> LocalFuture<'static, ()> {
+                let script = self.0.clone();
+                Box::pin(async move { script.release.notified().await })
+            });
             let (part, finish) = if self.0.tool_output.is_some() && self.0.calls.borrow().len() == 1
             {
                 (
@@ -175,8 +192,10 @@ impl Provider for Model {
                 finish: Some(finish),
                 ..FinalResponse::default()
             };
-            Ok(Box::pin(Once(Some(ProviderFrame::Reply(Box::new(reply)))))
-                as Pin<Box<dyn ProviderStream>>)
+            Ok(
+                Box::pin(Once(Some(ProviderFrame::Reply(Box::new(reply))), hold))
+                    as Pin<Box<dyn ProviderStream>>,
+            )
         })
     }
 }
@@ -1674,6 +1693,10 @@ fn image_rescue(compact: Option<&'static str>) {
                 .unwrap();
             db.iteration_append(&vis_store::NewIteration {
                 turn_id: turn.clone(),
+                tokens: Some(vis_store::Tokens {
+                    input: Some(810),
+                    ..Default::default()
+                }),
                 forms: vec![json!({
                     "src":"read()", "stdout":"x".repeat(8000),
                     "tool_name": Runtime::default().tool_name, "tool_call_id":"pictures"
@@ -1715,15 +1738,17 @@ fn image_rescue(compact: Option<&'static str>) {
                 .submit(&sid, json!({"request":"Review the pictures"}))
                 .await;
             if hold {
-                h.until(async || script.calls.borrow().len() == 2).await;
+                h.until(async || h.store.session_context(sid.clone()).await.unwrap().unwrap()["session_utilization"]["projected_input_tokens"].is_number()).await;
                 let view = h.store.session_context(sid.clone()).await.unwrap().unwrap();
                 let pending = &view["session_utilization"];
                 assert_eq!(pending["stale"], true);
                 assert_eq!(pending["latest_measured_input_tokens"], 810);
                 assert_eq!(
-                    pending["projected_input_tokens"],
-                    vis_engine::request_health::estimate_input(&script.calls.borrow()[1].request)
+                    pending["projected_input_tokens"], 617,
+                    "display the provider projection, not the raw request size"
                 );
+                let usage = h.store.session_usage(sid.clone()).await.unwrap().unwrap();
+                assert_eq!(usage["health"]["projected_input_tokens"], 617);
                 script.release.notify_one();
             }
             let tid = receipt["turn_id"].as_str().unwrap();

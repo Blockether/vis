@@ -2681,7 +2681,6 @@ impl driver::Policy for TurnPolicy {
         // Reminders are for this send, not for delegation or replay after overflow.
         self.project_pressure(&mut request);
         self.images.borrow_mut().project(&mut request);
-        self.publish_projection(&request).await;
         if !request
             .request
             .messages
@@ -2713,6 +2712,10 @@ impl driver::Policy for TurnPolicy {
         retry: &mut driver::Overflow,
     ) -> Result<(), RunError> {
         self.rescue(provider, request, retry).await
+    }
+
+    fn input_observer(&self, run: &Run) -> Option<driver::InputObserver> {
+        self.projection(run)
     }
 
     fn before_send(&self, request: &driver::CallRequest) {

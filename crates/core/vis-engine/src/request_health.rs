@@ -541,7 +541,6 @@ pub fn health(
     };
     let cap = budget.auto_compress_above;
     let reminder = cap - cap / 4;
-    let ratio = measured as f64 / cap.max(1) as f64;
     let mut health = json!({
         "breakdown":Value::Array(breakdown),
         "counted_projection":if exact.is_some() { "prepared-request" } else { "logical-request" },
@@ -551,19 +550,8 @@ pub fn health(
             |count| count.model.as_str(),
         ),
         "budget_tokens":cap,"reminder_tokens":reminder,"model_input_limit":budget.model_input_limit,
-        "budget_used_percent":(ratio * 100.0).round() as u64,"budget_used_ratio":ratio.min(1.0),
-        "budget_state":if measured >= budget.model_input_limit { "input-limit" }
-            else if measured >= cap { "over-budget" }
-            else if measured >= reminder { "fold-reminder" } else { "within-budget" },
     });
-    let (key, tokens) = if measured >= cap {
-        ("budget_overage_tokens", measured - cap)
-    } else {
-        ("budget_remaining_tokens", cap - measured)
-    };
-    if let Some(map) = health.as_object_mut() {
-        map.insert(key.into(), json!(tokens));
-    }
+    vis_gateway_core::store::context::budget_metrics(&mut health, measured);
     health
 }
 

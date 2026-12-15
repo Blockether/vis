@@ -5,7 +5,6 @@ use driver::{CallRequest, Overflow, Provider, ProviderFrame};
 use std::{collections::BTreeSet, future::poll_fn, time::Duration};
 use vis_engine::{
     fold::{Intent, Scope},
-    request_health::estimate_input,
     transcript::{answer_text, fold_message},
 };
 use vis_providers::canonical::{Route, Usage};
@@ -161,9 +160,7 @@ fn replace(
         return false;
     };
     *marker = message;
-    if estimate_input(&candidate).saturating_add(policy.send_extra(&candidate.messages))
-        > retry.limit
-    {
+    if policy.overflow_tokens(&candidate) > retry.limit {
         return false;
     }
     retry.messages = candidate.messages;
