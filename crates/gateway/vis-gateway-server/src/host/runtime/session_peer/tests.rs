@@ -161,5 +161,12 @@ fn session_peer_is_available_for_windows_x64_system_interpreter() {
     assert_eq!(available(&descriptor), cfg!(target_arch = "x86_64"));
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod jailed;
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+#[test]
+#[ignore = "needs a staged interpreter package and home probe"]
+fn session_home_matches_native_expansion() {
+    jailed::check_home(&std::env::var("VIS_TEST_HOME_PROBE").unwrap());
+}

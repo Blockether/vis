@@ -1,22 +1,18 @@
-//! Test a staged interpreter package, using the release's real jail.
+//! Test a staged interpreter package with the native launcher.
 
 use super::super::super::{Package, Target, interpreter, launcher, prepare};
 use serde_json::{Value, json};
 use std::{
-    io,
     path::PathBuf,
     sync::{Arc, Mutex, mpsc},
     thread,
     time::{Duration, Instant},
 };
-use vis_guest::native::{
-    CommandKind, CommandPaths,
-    session_peer::{
-        supervise::{
-            Call, CallHandler, CallReply, InterruptReason, Launch, Offer, Session, SessionError,
-        },
-        wire::{Codec, Limits},
+use vis_guest::native::session_peer::{
+    supervise::{
+        Call, CallHandler, CallReply, InterruptReason, Launch, Offer, Session, SessionError,
     },
+    wire::{Codec, Limits},
 };
 
 #[derive(Default)]
@@ -65,34 +61,34 @@ fn launch(
     calls: Arc<Calls>,
     generation: u64,
 ) -> (Session, Codec, Arc<super::super::super::WorkerAuthority>) {
-    use vis_guest::runtime::package::State;
+    launch_session(calls, generation, false)
+}
 
+fn launch_session(
+    calls: Arc<Calls>,
+    generation: u64,
+    probe_home: bool,
+) -> (Session, Codec, Arc<super::super::super::WorkerAuthority>) {
+    let jailed = !probe_home || cfg!(target_os = "macos");
     let home = path("VIS_HOME");
-    let (jail, scope, authority, scratch) = prepare(
+    let (jail, mut scope, authority, scratch) = prepare(
         &home,
         None,
         "peer-conformance".into(),
         &path("VIS_GATEWAY_RESOURCES"),
-        &json!({"jail":{"enabled":true}}),
-        &json!({"jail":{"enabled":true}}),
+        &json!({"jail":{"enabled":jailed}}),
+        &json!({"jail":{"enabled":jailed}}),
     )
     .unwrap();
     let found =
         Package::read_at(&path("VIS_TEST_SESSION_PACKAGE"), Target::host().unwrap()).unwrap();
+    if probe_home {
+        scope.home = scratch.join("Dom Ż");
+        std::fs::create_dir(&scope.home).unwrap();
+        std::fs::write(scope.home.join("probe.txt"), "session-home").unwrap();
+    }
     let package = interpreter::bind(found, &json!({})).unwrap();
-    let state = &package.descriptor().session.as_ref().unwrap().state;
-    let State::Stored {
-        format_id,
-        format_version,
-        ..
-    } = state
-    else {
-        panic!("Expected a codec")
-    };
-    let codec = Codec {
-        id: format_id.clone(),
-        version: *format_version,
-    };
+    let codec = super::super::live::codec(package.descriptor()).unwrap();
     let authority = Arc::new(authority);
     let launcher = launcher(
         jail,
@@ -115,20 +111,7 @@ fn launch(
             calls,
             retired: Arc::new(|_| {}),
         },
-        || -> io::Result<_> {
-            let mut command = package.command(
-                CommandKind::Session,
-                CommandPaths {
-                    scratch_dir: Some(&scratch),
-                    package_dir: Some(package.root()),
-                },
-            )?;
-            command
-                .current_dir(&scope.root)
-                .env("HOME", &scope.home)
-                .env("TMPDIR", &scratch);
-            Ok(command)
-        },
+        || super::super::live::session_command(&package, &scope.root, &scope.home, &scratch),
     )
     .unwrap();
     peer.configure(
@@ -142,6 +125,19 @@ fn launch(
     )
     .unwrap();
     (peer, codec, authority)
+}
+
+pub(super) fn check_home(source: &str) {
+    let (peer, _, _guard) = launch_session(Arc::new(Calls::default()), 105, true);
+    let report = peer.eval(source, None, Duration::from_secs(10)).unwrap();
+    let output: String = report
+        .output
+        .iter()
+        .map(|event| event.text.as_str())
+        .collect();
+    assert_eq!(output.trim(), "session-home", "{report:?}");
+    peer.shutdown(Instant::now() + Duration::from_secs(8))
+        .unwrap();
 }
 
 #[test]

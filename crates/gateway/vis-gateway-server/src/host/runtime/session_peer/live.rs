@@ -110,10 +110,6 @@ impl Runtime for RuntimeStart {
         clippy::excessive_nesting,
         reason = "the blocking launch owns the confined command and starts its pipe peer"
     )]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the reviewed package, codec, and live connection are published together"
-    )]
     fn start(&self, descriptor: Descriptor, _: Role) -> RuntimeFuture<'_, Box<dyn RuntimeWorker>> {
         Box::pin(async move {
             let codec = codec(&descriptor).map_err(fault)?;
@@ -150,21 +146,7 @@ impl Runtime for RuntimeStart {
                         calls,
                         retired: Arc::new(|_| {}),
                     },
-                    || {
-                        let mut command = package.command(
-                            CommandKind::Session,
-                            CommandPaths {
-                                scratch_dir: Some(&scratch),
-                                package_dir: Some(package.root()),
-                            },
-                        )?;
-                        command
-                            .current_dir(root)
-                            .env("HOME", home)
-                            .env("VIS_HOME", &scratch)
-                            .env("TMPDIR", &scratch);
-                        Ok(command)
-                    },
+                    || session_command(&package, &root, &home, &scratch),
                 )
             })
             .await
@@ -187,7 +169,31 @@ impl Runtime for RuntimeStart {
     }
 }
 
-fn codec(descriptor: &Descriptor) -> io::Result<Codec> {
+pub(super) fn session_command(
+    package: &Package,
+    root: &std::path::Path,
+    home: &std::path::Path,
+    scratch: &std::path::Path,
+) -> io::Result<std::process::Command> {
+    let mut command = package.command(
+        CommandKind::Session,
+        CommandPaths {
+            scratch_dir: Some(scratch),
+            package_dir: Some(package.root()),
+        },
+    )?;
+    command
+        .current_dir(root)
+        .env("HOME", home)
+        .env("VIS_HOME", scratch)
+        .env("TMPDIR", scratch);
+    // Windows expanduser reads USERPROFILE, not HOME. Set it before inheritance.
+    #[cfg(windows)]
+    command.env("USERPROFILE", home);
+    Ok(command)
+}
+
+pub(super) fn codec(descriptor: &Descriptor) -> io::Result<Codec> {
     use vis_guest::runtime::package::State;
     if let Some(session) = &descriptor.session
         && let State::Stored {
