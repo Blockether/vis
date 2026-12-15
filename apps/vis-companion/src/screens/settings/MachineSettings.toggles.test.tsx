@@ -57,6 +57,11 @@ async function openSettings() {
   return await screen.findByRole('combobox', { name: 'Sample mode' });
 }
 
+it('reserves the same space for short and long enum values on phone and desktop', async () => {
+  const trigger = await openSettings();
+  expect(trigger).toHaveClass('w-28', 'sm:w-40');
+});
+
 it('uses the shared touch picker for enum settings without saving a dismissed choice', async () => {
   const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
   const save = vi.spyOn(GatewayClient.prototype, 'setSetting');

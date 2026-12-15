@@ -78,7 +78,7 @@ export function EnumSetting({
 }) {
   return (
     <Select
-      className="self-center"
+      className="w-28 self-center sm:w-40"
       aria-label={toggle.label}
       aria-busy={busy}
       value={typeof toggle.value === 'string' ? toggle.value : ''}
