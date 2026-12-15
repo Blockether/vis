@@ -7034,14 +7034,18 @@ export function SessionScreen({
                       const position = editor.selectionStart;
                       startTransition(() => setCaret(position));
                     }}
-                    onEdit={(editor, deletedToken) => {
+                    onEdit={(editor, deletedText) => {
                       const text = editor.value;
                       const position = editor.selectionStart;
                       // Only an explicit chip deletion drops the last copy's payload.
-                      if (deletedToken && !text.includes(deletedToken) &&
-                          attachmentsRef.current.some((item) => item.reference === deletedToken)) {
-                        setAttachments((current) => current.filter((item) => item.reference !== deletedToken));
-                        if (!attachmentsRef.current.some((item) => item.reference)) imageCounterRef.current = 0;
+                      if (deletedText) {
+                        const remaining = attachmentsRef.current.filter(({ reference }) =>
+                          !reference || !deletedText.includes(reference) || text.includes(reference),
+                        );
+                        if (remaining.length !== attachmentsRef.current.length) {
+                          setAttachments(remaining);
+                          if (!remaining.some((item) => item.reference)) imageCounterRef.current = 0;
+                        }
                       }
                       const detached = detachLostReferences(text, attachmentsRef.current);
                       if (detached !== attachmentsRef.current) {
@@ -7060,6 +7064,7 @@ export function SessionScreen({
                       });
                     }}
                     onKeyDown={(event) => {
+                      if (event.defaultPrevented) return;
                       // Asked per keystroke, so a keyboard folded onto a tablet
                       // mid-session changes the answer without a remount.
                       const enterSends = isEnterSendKeyboard();

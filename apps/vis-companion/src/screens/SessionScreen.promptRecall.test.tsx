@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { renderSessionScreen } from './session-screen-harness';
 
@@ -64,6 +64,29 @@ describe('prompt recall in the composer', () => {
     expect(composer.value).toBe('second prompt');
     press(composer, 'ArrowDown');
     await waitFor(() => expect(composer.value).toBe('half typed'));
+  });
+
+  it('moves up a wrapped row of chips before recalling a prompt', async () => {
+    mount();
+    const composer = (await screen.findByLabelText('Message Vis')) as HTMLTextAreaElement;
+    await screen.findByText('second prompt');
+    composer.focus();
+    fireEvent.input(composer, { target: { value: '' } });
+    for (const body of ['one', 'two']) {
+      fireEvent.paste(composer, { clipboardData: { files: [], getData: () => `${body}\n`.repeat(50) } });
+    }
+    const draft = composer.value;
+    const hosts = composer.querySelectorAll<HTMLElement>('[data-mark]');
+    expect(hosts).toHaveLength(2);
+    hosts.forEach((host, i) => vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, i * 16, 90, 16)));
+    press(composer, 'ArrowUp');
+    expect(composer.value).toBe(draft);
+    expect(composer.selectionStart).toBe(hosts[0].dataset.mark!.length);
+    press(composer, 'ArrowUp');
+    expect(composer.value).toBe('second prompt');
+    press(composer, 'ArrowDown');
+    expect(composer.value).toBe(draft);
+    fireEvent.input(composer, { target: { value: '' } });
   });
 
   it('moves the caret between lines before it recalls', async () => {

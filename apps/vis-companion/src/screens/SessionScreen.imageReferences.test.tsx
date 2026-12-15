@@ -138,6 +138,44 @@ it("restarts after removing every image from the shelf, including a reopened dra
   expect(editor().value).toBe("Compare  [IMAGE #1]");
 });
 
+it.each(["Backspace", "Delete", "mobile"])("removes only the selected middle image on %s", async (key) => {
+  const submitTurn = vi.fn().mockResolvedValue({ turn_id: "selected", status: "running" });
+  renderSessionScreen({ client: { submitTurn } });
+  const field = editor();
+  field.focus();
+  for (let i = 0; i < 3; i++) await pasteImage();
+  const middle = field.value.indexOf("[IMAGE #2]");
+  field.setSelectionRange(middle, middle);
+  fireEvent.keyDown(field, { key: "ArrowRight", shiftKey: true });
+  if (key === "mobile") {
+    fireEvent(field, new InputEvent("beforeinput", { cancelable: true, inputType: "deleteContentBackward" }));
+  } else {
+    fireEvent.keyDown(field, { key });
+  }
+  expect(field.value).toBe("[IMAGE #1]  [IMAGE #3]");
+  expect(field.selectionStart).toBe(middle);
+  expect(screen.queryByRole("button", { name: "Remove photo-2.png" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  expect(submitTurn.mock.calls[0][2].attachments).toEqual([
+    expect.objectContaining({ filename: "photo-1.png" }),
+    expect.objectContaining({ filename: "photo-3.png" }),
+  ]);
+});
+
+it("keeps an image still used outside a deleted multi-chip selection", async () => {
+  renderSessionScreen();
+  const field = editor();
+  field.focus();
+  await pasteImage();
+  await pasteImage();
+  fireEvent.input(field, { target: { value: "[IMAGE #1][IMAGE #2][IMAGE #1]" } });
+  field.setSelectionRange(0, 20);
+  fireEvent.keyDown(field, { key: "Backspace" });
+  expect(field.value).toBe("[IMAGE #1]");
+  expect(screen.getByRole("button", { name: "Remove photo-1.png" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Remove photo-2.png" })).not.toBeInTheDocument();
+});
+
 it("removes the image payload on a mobile backspace without a keydown", async () => {
   renderSessionScreen();
   await pasteImage();

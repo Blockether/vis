@@ -57,7 +57,7 @@ export function ComposerEditor({
   placeholder: string;
   className: string;
   /** The person changed the text. */
-  onEdit: (editor: ComposerEditorElement, deletedToken?: string) => void;
+  onEdit: (editor: ComposerEditorElement, deletedText?: string) => void;
   /** The caret or the selection moved. */
   onCaret: (editor: ComposerEditorElement) => void;
   onKeyDown: (event: ReactKeyboardEvent<ComposerEditorElement>) => void;
@@ -168,7 +168,7 @@ type ChipHost = { key: string; token: string; host: HTMLElement };
 
 type Latest = RefObject<{
   marks: ComposerMark[];
-  onEdit: (editor: ComposerEditorElement, deletedToken?: string) => void;
+  onEdit: (editor: ComposerEditorElement, deletedText?: string) => void;
   onCaret: (editor: ComposerEditorElement) => void;
   setChips: (chips: ChipHost[]) => void;
 }>;
@@ -181,6 +181,8 @@ class Box {
   private saved: Span = { start: 0, end: 0 };
   private composing = false;
   private pointer = false;
+  // One offset at a soft wrap belongs to both the row end and the next row start.
+  private rowEnd: number | undefined;
   private hosts = new Map<string, HTMLElement>();
   private chipKeys = '';
   private readonly undo: Array<() => void> = [];
@@ -234,6 +236,7 @@ class Box {
       this.edited();
     });
     listen('pointerdown', () => {
+      this.rowEnd = undefined;
       this.pointer = true;
     });
     listen('focus', () => {
@@ -247,6 +250,8 @@ class Box {
     });
     const moved = () => {
       const live = this.live();
+      const range = live && live.start !== live.end ? document.getSelection()?.getRangeAt(0) : null;
+      for (const host of this.hosts.values()) host.toggleAttribute('data-selected', !!range?.intersectsNode(host));
       if (!live) return;
       this.saved = live;
       this.latest.current.onCaret(editor);
@@ -287,11 +292,11 @@ class Box {
     return start !== end && this.pattern()?.test(this.read().slice(start, end));
   }
 
-  private replace({ start, end }: Span, text: string, deletedToken?: string) {
+  private replace({ start, end }: Span, text: string, deletedText?: string) {
     const value = this.read();
     this.build(value.slice(0, start) + text + value.slice(end));
     this.select(start + text.length, start + text.length);
-    this.latest.current.onEdit(this.root as ComposerEditorElement, deletedToken);
+    this.latest.current.onEdit(this.root as ComposerEditorElement, deletedText);
   }
 
   /** Copies the selected text, markers as markers. True when it did. */
@@ -337,17 +342,76 @@ class Box {
       this.deleteChip(event, event.key === 'Backspace');
       return;
     }
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    const vertical = event.key === 'ArrowUp' || event.key === 'ArrowDown';
+    if (!vertical) this.rowEnd = undefined;
+    if (vertical && this.root.hasAttribute('aria-controls')) return;
+    if (!vertical && event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     const selection = this.root.ownerDocument.getSelection();
     if (!selection?.focusNode || !this.live() || (!selection.isCollapsed && !event.shiftKey)) return;
     const at = offsetAt(this.root, selection.focusNode, selection.focusOffset);
-    const left = event.key === 'ArrowLeft';
-    const chip = this.adjacentChip(at, left);
-    if (!chip) return;
+    const next = vertical
+      ? this.verticalChip(at, event.key === 'ArrowUp')
+      : this.horizontalChip(at, event.key === 'ArrowLeft');
+    if (next === undefined) return;
     event.preventDefault();
-    const next = left ? chip.start : chip.end;
     if (event.shiftKey) selection.extend(...pointAt(this.root, next));
     else this.select(next, next);
+  }
+
+  private horizontalChip(at: number, left: boolean) {
+    const chip = this.adjacentChip(at, left);
+    if (chip) return left ? chip.start : chip.end;
+    // A native step across a line break can also take the chip on the other side.
+    const next = at + (left ? -1 : 1);
+    if (this.read()[Math.min(at, next)] === '\n' && this.adjacentChip(next, left)) return next;
+  }
+
+  // Native arrows can skip an entire row of non-editable chips. Use their
+  // rendered edges, not the lengths of the underlying markers, even on wraps.
+  private verticalChip(at: number, up: boolean) {
+    const edges: { at: number; x: number; rect: DOMRect }[] = [];
+    let offset = 0;
+    for (const [index, node] of this.root.childNodes.entries()) {
+      const end = offset + pieceOf(node, index, this.root).length;
+      if (node instanceof HTMLElement && node.dataset.mark) {
+        const rect = node.getBoundingClientRect();
+        edges.push({ at: offset, x: rect.left, rect }, { at: end, x: rect.right, rect });
+      }
+      offset = end;
+    }
+    if (this.rowEnd !== at) edges.reverse();
+    const from = edges.find((edge) => edge.at === at);
+    this.rowEnd = undefined;
+    const document = this.root.ownerDocument;
+    let source = from?.rect;
+    if (!source) {
+      const caret = document.createRange();
+      caret.setStart(...pointAt(this.root, at));
+      caret.collapse(true);
+      source = caret.getBoundingClientRect?.();
+    }
+    if (!source?.height) return;
+    const x = from?.x ?? source.left;
+    const height = parseFloat(getComputedStyle(this.root).lineHeight) || source.height;
+    const y = source.top + (up ? -height : height);
+    let best: typeof from;
+    for (const edge of edges) {
+      if (Math.abs(edge.rect.top - y) > height / 2) continue;
+      if (x < edge.rect.left || x > edge.rect.right) continue;
+      if (!best || Math.abs(edge.x - x) < Math.abs(best.x - x)) best = edge;
+    }
+    if (!best) {
+      if (!from) return;
+      const hit = document.caretPositionFromPoint?.(x, y + height / 2);
+      if (hit?.offsetNode.parentNode !== this.root || hit.offsetNode.nodeType !== Node.TEXT_NODE) return;
+      const target = offsetAt(this.root, hit.offsetNode, hit.offset);
+      return (up ? target < at : target > at) ? target : undefined;
+    }
+    if (best.x === best.rect.right) this.rowEnd = best.at;
+    const box = this.root.getBoundingClientRect();
+    if (best.rect.top < box.top) this.root.scrollTop += best.rect.top - box.top;
+    else if (best.rect.bottom > box.bottom) this.root.scrollTop += best.rect.bottom - box.bottom;
+    return best.at;
   }
 
   private adjacentChip(at: number, left: boolean) {
@@ -363,9 +427,14 @@ class Box {
 
   // Phone keyboards may send beforeinput without a keydown.
   private deleteChip(event: Event, backward: boolean) {
-    const { start, end } = this.selection();
-    if (start !== end) return;
-    const chip = this.adjacentChip(start, backward);
+    const range = this.selection();
+    if (range.start !== range.end) {
+      if (!this.includesChip(range)) return;
+      event.preventDefault();
+      this.replace(range, '', this.read().slice(range.start, range.end));
+      return;
+    }
+    const chip = this.adjacentChip(range.start, backward);
     if (!chip) return;
     event.preventDefault();
     this.replace(chip, '', chip.token);
@@ -375,15 +444,14 @@ class Box {
     if (event.defaultPrevented || !event.cancelable || event.isComposing || this.composing || this.root.getAttribute('aria-disabled') === 'true') return;
     const type = event.inputType;
     const deleting = type === 'deleteContentBackward' || type === 'deleteContentForward';
-    if (this.hosts.size && (deleting || (type === 'insertText' && event.data !== null))) {
+    if (this.hosts.size && deleting) {
+      this.deleteChip(event, type === 'deleteContentBackward');
+    } else if (this.hosts.size && type === 'insertText' && event.data !== null) {
       const range = this.live();
-      if (!range) return;
-      if (deleting && range.start === range.end) {
-        this.deleteChip(event, type === 'deleteContentBackward');
-      } else if (this.includesChip(range)) {
+      if (range && this.includesChip(range)) {
         // WebKit can leave a line break when replacing a non-editable selection.
         event.preventDefault();
-        this.replace(range, deleting ? '' : event.data ?? '');
+        this.replace(range, event.data);
       }
     }
     if (type === 'insertParagraph' || type === 'insertLineBreak') {
@@ -451,6 +519,7 @@ class Box {
   }
 
   private build(text: string) {
+    this.rowEnd = undefined;
     const document = this.root.ownerDocument;
     const pattern = this.pattern();
     const used = new Map<string, HTMLElement>();
@@ -524,7 +593,7 @@ function chipHost(document: Document, token: string, key: string): HTMLElement {
   host.contentEditable = 'false';
   host.dataset.mark = token;
   host.dataset.key = key;
-  host.className = 'inline-flex select-none align-top';
+  host.className = 'inline-flex select-none align-top data-[selected]:outline-2 data-[selected]:outline-accent';
   return host;
 }
 

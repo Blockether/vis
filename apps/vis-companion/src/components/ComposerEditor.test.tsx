@@ -189,6 +189,91 @@ describe('ComposerEditor', () => {
     expect(editor.selectionStart).toBe(editor.textLength);
   });
 
+  it.each([0, image.token.length])('moves vertically on the same side of each chip at column %i', (column) => {
+    const { editor } = mount('[IMAGE #1]\n[Pasted #1]\n[IMAGE #1]', { marks: chips });
+    const hosts = editor.querySelectorAll<HTMLElement>('[data-mark]');
+    hosts.forEach((host, i) => vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, i * 16, 90, 16)));
+    editor.focus();
+    editor.setSelectionRange(column, column);
+    fireEvent.keyDown(editor, { key: 'ArrowDown' });
+    const middle = column ? 22 : 11;
+    expect(editor.selectionStart).toBe(middle);
+    fireEvent.keyDown(editor, { key: 'ArrowDown', shiftKey: true });
+    expect([editor.selectionStart, editor.selectionEnd]).toEqual([middle, 23 + column]);
+    fireEvent.keyDown(editor, { key: 'ArrowUp', shiftKey: true });
+    expect([editor.selectionStart, editor.selectionEnd]).toEqual([middle, middle]);
+    fireEvent.keyDown(editor, { key: 'ArrowUp' });
+    expect(editor.selectionStart).toBe(column);
+  });
+
+  it('moves between wrapped rows without skipping a column', () => {
+    const { editor } = mount(image.token.repeat(6));
+    editor.querySelectorAll<HTMLElement>('[data-mark]').forEach((host, i) => {
+      vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(new DOMRect(i % 2 * 90, Math.floor(i / 2) * 16, 90, 16));
+    });
+    editor.focus();
+    editor.setSelectionRange(30, 30);
+    fireEvent.keyDown(editor, { key: 'ArrowUp' });
+    expect(editor.selectionStart).toBe(10);
+    fireEvent.keyDown(editor, { key: 'ArrowDown', shiftKey: true });
+    expect([editor.selectionStart, editor.selectionEnd]).toEqual([10, 30]);
+    editor.setSelectionRange(60, 60);
+    fireEvent.keyDown(editor, { key: 'ArrowUp' });
+    expect(editor.selectionStart).toBe(40);
+    fireEvent.keyDown(editor, { key: 'ArrowDown' });
+    expect(editor.selectionStart).toBe(60);
+  });
+
+  it('selects only the line break between chips in either direction', () => {
+    const { editor } = mount('[IMAGE #1]\n[Pasted #1]', { marks: chips });
+    editor.focus();
+    for (const [at, key] of [[10, 'ArrowRight'], [11, 'ArrowLeft']] as const) {
+      editor.setSelectionRange(at, at);
+      fireEvent.keyDown(editor, { key, shiftKey: true });
+      expect([editor.selectionStart, editor.selectionEnd]).toEqual([10, 11]);
+    }
+  });
+
+  it('leaves vertical movement to the browser when the next column contains text', () => {
+    const { editor } = mount('[IMAGE #1]\nplain text [IMAGE #1]');
+    editor.querySelectorAll<HTMLElement>('[data-mark]').forEach((host, i) => {
+      vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(new DOMRect(i * 120, i * 16, 90, 16));
+    });
+    editor.focus();
+    editor.setSelectionRange(0, 0);
+    expect(fireEvent.keyDown(editor, { key: 'ArrowDown' })).toBe(true);
+  });
+
+  it('shows which of several chips is selected, then clears the highlight', () => {
+    const { editor } = mount(image.token.repeat(3));
+    editor.focus();
+    editor.setSelectionRange(10, 20);
+    fireEvent(document, new Event('selectionchange'));
+    const hosts = editor.querySelectorAll('[data-mark]');
+    expect(Array.from(editor.querySelectorAll('[data-selected]'))).toEqual([hosts[1]]);
+    editor.setSelectionRange(20, 20);
+    fireEvent(document, new Event('selectionchange'));
+    expect(editor.querySelector('[data-selected]')).toBeNull();
+  });
+
+  it('uses the text under the chip edge instead of jumping to a later chip on that row', () => {
+    const { editor } = mount('[IMAGE #1]\nplain text [IMAGE #1]');
+    const [first, second] = editor.querySelectorAll<HTMLElement>('[data-mark]');
+    vi.spyOn(first, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 90, 16));
+    vi.spyOn(second, 'getBoundingClientRect').mockReturnValue(new DOMRect(120, 16, 90, 16));
+    editor.focus();
+    editor.setSelectionRange(0, 0);
+    Object.defineProperty(document, 'caretPositionFromPoint', {
+      configurable: true, value: () => ({ offsetNode: first.nextSibling, offset: 1 }),
+    });
+    try {
+      fireEvent.keyDown(editor, { key: 'ArrowDown' });
+      expect(editor.selectionStart).toBe(11);
+    } finally {
+      Reflect.deleteProperty(document, 'caretPositionFromPoint');
+    }
+  });
+
   it('leaves text, selections and modified arrows to the browser', () => {
     const { editor } = mount('a[IMAGE #1]b');
     editor.focus();
