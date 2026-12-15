@@ -74,6 +74,19 @@ describe('ComposerEditor', () => {
     },
   );
 
+  it.each(chips)('keeps a space typed at the start before a $kind chip', (mark) => {
+    const { editor } = mount(mark.token, { marks: [mark] });
+    editor.focus();
+    editor.setSelectionRange(0, 0);
+    const stop = document.getSelection()!.anchorNode!;
+    expect(stop).toBe(editor.querySelector('[data-mark]')!.previousSibling);
+    stop.appendChild(document.createTextNode(' '));
+    document.getSelection()!.collapse(stop, 1);
+    fireEvent.input(editor);
+    expect(editor.value).toBe(` ${mark.token}`);
+    expect(editor.selectionStart).toBe(1);
+  });
+
   it.each(chips)('keeps a period typed after a lone $kind chip on its right', (mark) => {
     const { editor } = mount(mark.token, { marks: [mark] });
     editor.focus();

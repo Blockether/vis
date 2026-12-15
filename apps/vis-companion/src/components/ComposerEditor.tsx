@@ -569,8 +569,8 @@ function piecesOfText(text: string, pattern: RegExp | null): Piece[] {
   for (const match of text.matchAll(pattern)) {
     const at = match.index ?? 0;
     if (at > offset) pieces.push({ text: text.slice(offset, at) });
-    // Without an editable stop after a newline, browsers skip straight past the chip.
-    if (text[at - 1] === '\n') pieces.push({ text: '', stop: true });
+    // Browsers can skip a chip at the start of a line without an editable stop.
+    if (at === 0 || text[at - 1] === '\n') pieces.push({ text: '', stop: true });
     pieces.push({ text: match[0], mark: match[0] });
     offset = at + match[0].length;
   }
