@@ -158,6 +158,9 @@ impl crate::speech::Worker {
             if !sink(&pcm) {
                 return Ok(());
             }
+            if !cancelled() {
+                self.listen_back(sentence, &pcm, target);
+            }
         }
         Ok(())
     }
@@ -170,6 +173,7 @@ impl crate::speech::Worker {
             &model_language(work.language.as_deref()),
             work.voice.as_deref(),
         )?;
+        self.listen_back(&work.text, &pcm, RATE);
         Ok((RATE, crate::speech::wav(RATE, &pcm)?))
     }
 

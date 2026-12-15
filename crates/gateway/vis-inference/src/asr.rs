@@ -66,6 +66,12 @@ impl Model {
         })
     }
 
+    /// Read the synthetic audio without applying learned corrections.
+    pub(crate) fn raw(&self, pcm: &[f32]) -> Option<String> {
+        self.0.set_language(None).ok()?;
+        self.0.transcribe(pcm, None).ok()
+    }
+
     pub(crate) fn batch(
         &mut self,
         pcm: &[f32],

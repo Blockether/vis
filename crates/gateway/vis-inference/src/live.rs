@@ -37,6 +37,38 @@ impl State {
     }
 }
 
+impl Worker {
+    /// Learn only from short, already generated speech. Never load a model,
+    /// interrupt a stream or wait for the decoder to become free.
+    pub(crate) fn listen_back(&self, text: &str, samples: &[f32], rate: u32) {
+        if samples.is_empty()
+            || samples.len() > usize::try_from(rate).unwrap_or_default().saturating_mul(6)
+            || !self
+                .lexicon
+                .readings
+                .lock()
+                .is_ok_and(|r| r.needs_audio(text))
+        {
+            return;
+        }
+        let Ok(state) = self.asr.state.try_lock() else {
+            return;
+        };
+        if state.active.is_some() {
+            return;
+        }
+        let Some(model) = &state.model else { return };
+        let pcm = asr::resample(samples.to_vec(), rate);
+        let raw = model.raw(&pcm);
+        drop(state);
+        if let Some(raw) = raw
+            && let Ok(mut readings) = self.lexicon.readings.lock()
+        {
+            readings.observe(text, &raw);
+        }
+    }
+}
+
 impl Decoder {
     pub(crate) fn prepare(&self, assets: &Assets) -> Result<(), String> {
         let mut state = self.state.lock().map_err(|_| "The ASR worker failed")?;
@@ -129,6 +161,42 @@ fn readiness(ready: impl Fn(&str) -> bool) -> LiveReadiness {
             None
         },
     }
+}
+
+#[test]
+fn offline_zonos_learns_a_new_name_only_while_idle() {
+    if std::env::var("VIS_INFERENCE_TEST_LIVE_ZONOS").as_deref() != Ok("1") {
+        return;
+    }
+    let home = crate::env_path("VIS_INFERENCE_TEST_HOME").unwrap();
+    let dir = crate::env_path("VIS_INFERENCE_LIB_DIR").unwrap();
+    let port = crate::NativeInference::open(&home, &dir).unwrap();
+    let worker = &port.work;
+    worker.prepare_live().unwrap();
+    let speak = |text: &str| {
+        worker
+            .zonos_synthesize(&vis_gateway_core::ports::SpeechWork {
+                engine: crate::zonos::ENGINE.into(),
+                voice: Some("ginevra".into()),
+                text: text.into(),
+                seed: Some(7),
+                language: None,
+            })
+            .unwrap();
+    };
+    let line = "U nas model voice check działa poprawnie.";
+    let busy = worker.asr.state.lock().unwrap();
+    speak("Testujemy model VoiceCheck na komputerze.");
+    drop(busy);
+    speak("Czy model VoiceCheck działa dobrze?");
+    speak("Sprawdzam model VoiceCheck na serwerze.");
+    assert_eq!(worker.lexicon.recognized(line), line);
+    speak("Pobieram model VoiceCheck na komputer.");
+    assert_eq!(
+        worker.lexicon.recognized(line),
+        "U nas model VoiceCheck działa poprawnie."
+    );
+    assert_eq!(worker.lexicon.spelling(line), line);
 }
 
 #[test]

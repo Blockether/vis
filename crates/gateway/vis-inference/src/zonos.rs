@@ -74,6 +74,7 @@ impl Worker {
             &self.lexicon.spelling(&work.text),
             work.seed.unwrap_or(7),
         )?;
+        self.listen_back(&work.text, &samples, RATE);
         Ok((RATE, wave(&samples)?))
     }
 

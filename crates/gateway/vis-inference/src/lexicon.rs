@@ -23,6 +23,7 @@ const TERMS: &[&str] = &[
 pub(crate) struct Lexicon {
     path: Option<std::path::PathBuf>,
     seen: Mutex<BTreeSet<&'static str>>,
+    pub(crate) readings: Mutex<crate::readings::Readings>,
 }
 
 fn software_context(clause: &str) -> bool {
@@ -66,6 +67,11 @@ impl Lexicon {
     /// Require prior evidence of the name and a local software testing context.
     pub(crate) fn recognized<'a>(&self, text: &'a str) -> Cow<'a, str> {
         let spelled = self.spelling(text);
+        if let Ok(readings) = self.readings.lock()
+            && let Some(fixed) = readings.correct(&spelled)
+        {
+            return Cow::Owned(fixed);
+        }
         if !spelled.contains("parakit") && !spelled.contains("Parakit") {
             return spelled;
         }
@@ -101,6 +107,7 @@ impl Lexicon {
         Self {
             path: Some(path),
             seen: Mutex::new(seen),
+            readings: Mutex::default(),
         }
     }
 
