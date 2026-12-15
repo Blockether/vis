@@ -2130,6 +2130,84 @@ fn a_typed_edit_during_dictation_is_not_overwritten() {
 }
 
 #[test]
+fn the_full_recording_transcript_replaces_the_preview_in_place() {
+    use crate::voice::{VoiceEffect, VoiceMsg};
+    let mut app = open();
+    draft(&mut app, "first line");
+    let started = voice_message(&mut app, "toggle-voice-recording");
+    let [VoiceEffect::StartCapture { id, .. }] = started.voice.as_slice() else {
+        panic!("{:?}", started.voice);
+    };
+    let id = *id;
+    app.reduce(Message::Voice(VoiceMsg::CaptureStarted {
+        id,
+        result: Ok(()),
+    }));
+    app.reduce(Message::Voice(VoiceMsg::Partial {
+        id,
+        text: "hello".into(),
+    }));
+    app.reduce(Message::Voice(VoiceMsg::Partial {
+        id,
+        text: "there".into(),
+    }));
+    assert_eq!(session(&app).draft.text, "first line\nhello there");
+    voice_message(&mut app, "toggle-voice-recording");
+    app.reduce(Message::Voice(VoiceMsg::CaptureStopped {
+        id,
+        result: Ok(()),
+    }));
+    app.reduce(Message::Voice(VoiceMsg::Transcript {
+        id,
+        result: Ok("Hello there, and the rest of the recording.".into()),
+    }));
+    assert_eq!(
+        session(&app).draft.text,
+        "first line\nHello there, and the rest of the recording."
+    );
+}
+
+#[test]
+fn a_typed_edit_survives_the_full_recording_transcript_without_a_duplicate() {
+    use crate::voice::{VoiceEffect, VoiceMsg};
+    let mut app = open();
+    let started = voice_message(&mut app, "toggle-voice-recording");
+    let [VoiceEffect::StartCapture { id, .. }] = started.voice.as_slice() else {
+        panic!("{:?}", started.voice);
+    };
+    let id = *id;
+    app.reduce(Message::Voice(VoiceMsg::CaptureStarted {
+        id,
+        result: Ok(()),
+    }));
+    app.reduce(Message::Voice(VoiceMsg::Partial {
+        id,
+        text: "hello".into(),
+    }));
+    scoped(
+        &mut app,
+        SessionMsg::SetDraft(Draft {
+            text: "hand written".into(),
+            cursor: Some(4),
+            ..Draft::default()
+        }),
+    );
+    voice_message(&mut app, "toggle-voice-recording");
+    app.reduce(Message::Voice(VoiceMsg::CaptureStopped {
+        id,
+        result: Ok(()),
+    }));
+    app.reduce(Message::Voice(VoiceMsg::Transcript {
+        id,
+        result: Ok("Hello there, and the rest of the recording.".into()),
+    }));
+    // The person replaced those words, so the second transcript is dropped, not appended,
+    // and their caret stays where they left it.
+    assert_eq!(session(&app).draft.text, "hand written");
+    assert_eq!(session(&app).draft.cursor, Some(4));
+}
+
+#[test]
 fn live_voice_answer_is_spoken_once_and_snapshots_do_not_speak() {
     use crate::voice::VoiceEffect;
     let mut app = open();

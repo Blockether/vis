@@ -54,6 +54,7 @@ impl VoiceRuntime {
             VoiceEffect::Notify { .. }
             | VoiceEffect::Append { .. }
             | VoiceEffect::Dictate { .. }
+            | VoiceEffect::Revise { .. }
             | VoiceEffect::Submit { .. } => None,
             VoiceEffect::StopPlayback { generation } => {
                 self.playback.fetch_max(generation, Ordering::AcqRel);
@@ -156,7 +157,9 @@ impl VoiceRuntime {
                     if !transcribe {
                         return;
                     }
-                    if streamed.is_some_and(|outcome| outcome.complete) {
+                    // The whole file decodes in long windows instead of short standalone
+                    // chunks, so its text replaces the preview built from those chunks.
+                    if streamed.is_some_and(|outcome| !outcome.needs_whole_file()) {
                         send(VoiceMsg::Dictated { id, result: Ok(()) });
                         return;
                     }

@@ -267,7 +267,7 @@ pub enum VoiceMsg {
         id: u64,
         text: String,
     },
-    /// Progressive dictation covered the whole recording, so the composer already holds it.
+    /// One chunk was the whole recording, so the composer already holds its text.
     Dictated {
         id: u64,
         result: Result<(), String>,
@@ -341,6 +341,13 @@ pub enum VoiceEffect {
     },
     /// Replace the text this recording owns in the composer; an empty text removes it.
     Dictate {
+        owner: VoiceOwner,
+        id: u64,
+        text: String,
+    },
+    /// Replace the previewed text with the transcript of the whole recording. Words a person
+    /// edited are kept, and the transcript is dropped rather than repeated after them.
+    Revise {
         owner: VoiceOwner,
         id: u64,
         text: String,
@@ -602,20 +609,29 @@ pub fn update(state: &mut VoiceState, msg: VoiceMsg) -> Vec<VoiceEffect> {
                         None,
                     ),
                     Ok(text) => {
-                        if !capture.dictated.trim().is_empty() {
-                            effects.push(VoiceEffect::Dictate {
-                                owner: capture.owner.clone(),
-                                id,
-                                text: String::new(),
-                            });
-                        }
                         let auto_submit = state.active.as_deref() == Some(&capture.owner.tab_key)
                             && state.armed(&capture.owner.tab_key);
-                        effects.push(VoiceEffect::Append {
-                            owner: capture.owner,
-                            text,
-                            auto_submit,
-                        });
+                        let previewed = !capture.dictated.trim().is_empty();
+                        if previewed {
+                            // The preview already holds these words, so the whole recording
+                            // rewrites them where they stand instead of adding them again.
+                            effects.push(VoiceEffect::Revise {
+                                owner: capture.owner.clone(),
+                                id,
+                                text,
+                            });
+                            if auto_submit {
+                                effects.push(VoiceEffect::Submit {
+                                    owner: capture.owner,
+                                });
+                            }
+                        } else {
+                            effects.push(VoiceEffect::Append {
+                                owner: capture.owner,
+                                text,
+                                auto_submit,
+                            });
+                        }
                         notify(
                             &mut effects,
                             "✓ Voice appended to input",

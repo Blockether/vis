@@ -132,6 +132,88 @@ fn an_armed_dictated_capture_submits_the_existing_draft() {
 }
 
 #[test]
+fn the_whole_recording_transcript_rewrites_the_preview_instead_of_appending() {
+    let mut state = VoiceState::default();
+    let original = owner("tab-1", "s1");
+    let id = start(&mut state, original.clone());
+    update(&mut state, VoiceMsg::CaptureStarted { id, result: Ok(()) });
+    partial(&mut state, id, "hello");
+    finish(&mut state, &original, id);
+    update(&mut state, VoiceMsg::CaptureStopped { id, result: Ok(()) });
+    let effects = update(
+        &mut state,
+        VoiceMsg::Transcript {
+            id,
+            result: Ok("Hello there, the whole recording.".into()),
+        },
+    );
+    assert!(
+        matches!(effects.first(), Some(VoiceEffect::Revise { owner, id: actual, text })
+            if *owner == original && *actual == id && text == "Hello there, the whole recording."),
+        "{effects:?}"
+    );
+    assert!(
+        !effects
+            .iter()
+            .any(|effect| matches!(effect, VoiceEffect::Append { .. })),
+        "{effects:?}"
+    );
+    assert!(state.status().is_none());
+}
+
+#[test]
+fn an_armed_rewritten_dictation_submits_the_composer_text() {
+    let mut state = VoiceState::default();
+    update(&mut state, VoiceMsg::SetActive(Some("tab-1".into())));
+    update(&mut state, VoiceMsg::ToggleConversation("tab-1".into()));
+    let original = owner("tab-1", "s1");
+    let id = start(&mut state, original.clone());
+    update(&mut state, VoiceMsg::CaptureStarted { id, result: Ok(()) });
+    partial(&mut state, id, "hello");
+    finish(&mut state, &original, id);
+    update(&mut state, VoiceMsg::CaptureStopped { id, result: Ok(()) });
+    let effects = update(
+        &mut state,
+        VoiceMsg::Transcript {
+            id,
+            result: Ok("Hello there.".into()),
+        },
+    );
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, VoiceEffect::Submit { owner } if *owner == original)),
+        "{effects:?}"
+    );
+}
+
+#[test]
+fn a_failed_whole_recording_pass_keeps_the_preview_text() {
+    let mut state = VoiceState::default();
+    let original = owner("tab-1", "s1");
+    let id = start(&mut state, original.clone());
+    update(&mut state, VoiceMsg::CaptureStarted { id, result: Ok(()) });
+    partial(&mut state, id, "hello");
+    finish(&mut state, &original, id);
+    update(&mut state, VoiceMsg::CaptureStopped { id, result: Ok(()) });
+    let effects = update(
+        &mut state,
+        VoiceMsg::Transcript {
+            id,
+            result: Err("gateway HTTP 502".into()),
+        },
+    );
+    assert!(
+        !effects.iter().any(|effect| matches!(
+            effect,
+            VoiceEffect::Revise { .. } | VoiceEffect::Dictate { .. } | VoiceEffect::Append { .. }
+        )),
+        "{effects:?}"
+    );
+    notify(&effects, "Voice failed: gateway HTTP 502", Level::Error);
+}
+
+#[test]
 fn cancelling_a_dictated_capture_retracts_the_composer_text() {
     let mut state = VoiceState::default();
     let original = owner("tab-1", "s1");
@@ -154,32 +236,6 @@ fn cancelling_a_dictated_capture_retracts_the_composer_text() {
     assert!(!state.recording());
     // A chunk that lands after the cancel cannot bring the text back.
     assert!(partial(&mut state, id, "late").is_empty());
-}
-
-#[test]
-fn a_fallback_transcript_replaces_the_streamed_text() {
-    let mut state = VoiceState::default();
-    let original = owner("tab-1", "s1");
-    let id = start(&mut state, original.clone());
-    update(&mut state, VoiceMsg::CaptureStarted { id, result: Ok(()) });
-    partial(&mut state, id, "hello");
-    finish(&mut state, &original, id);
-    update(&mut state, VoiceMsg::CaptureStopped { id, result: Ok(()) });
-    let effects = update(
-        &mut state,
-        VoiceMsg::Transcript {
-            id,
-            result: Ok("hello whole file".into()),
-        },
-    );
-    assert!(
-        matches!(effects.first(), Some(VoiceEffect::Dictate { text, .. }) if text.is_empty()),
-        "{effects:?}"
-    );
-    assert!(
-        matches!(effects.get(1), Some(VoiceEffect::Append { text, .. }) if text == "hello whole file"),
-        "{effects:?}"
-    );
 }
 
 #[test]

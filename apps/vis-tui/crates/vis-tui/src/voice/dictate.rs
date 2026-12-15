@@ -259,9 +259,19 @@ pub(super) struct Request {
 
 #[derive(Debug, Default)]
 pub(super) struct Outcome {
-    /// Every chunk reached the recognizer, so the whole file need not be uploaded again.
+    /// Every chunk reached the recognizer.
     pub complete: bool,
+    /// Chunks the recognizer answered.
+    pub jobs: usize,
     pub error: Option<String>,
+}
+
+impl Outcome {
+    /// Only a single chunk is the whole recording already. Several short chunks lose words
+    /// and switch language, so the file is decoded once more in long windows.
+    pub(super) fn needs_whole_file(&self) -> bool {
+        !self.complete || self.jobs > 1
+    }
 }
 
 enum Piece {
@@ -285,11 +295,13 @@ pub(super) async fn run(
     {
         return Outcome {
             complete: false,
+            jobs: 0,
             error: Some(error.to_string()),
         };
     }
     let mut outcome = Outcome {
         complete: true,
+        jobs: 0,
         error: None,
     };
     let options = VoiceOptions {
@@ -319,7 +331,10 @@ pub(super) async fn run(
             .transcribe_audio(&request.owner.session_id, &file, options, |_| {})
             .await
         {
-            Ok(text) => partial(&send, request.id, &text),
+            Ok(text) => {
+                outcome.jobs += 1;
+                partial(&send, request.id, &text);
+            }
             Err(error) => {
                 tracing::warn!(target: "vis_tui::voice", %error, "voice-chunk-asr-failed");
                 outcome.complete = false;
@@ -397,6 +412,40 @@ mod tests {
 
     fn growing(path: &Path) -> fs::File {
         fs::OpenOptions::new().append(true).open(path).unwrap()
+    }
+
+    #[test]
+    fn a_single_complete_chunk_is_the_whole_recording_already() {
+        let outcome = Outcome {
+            complete: true,
+            jobs: 1,
+            error: None,
+        };
+        assert!(!outcome.needs_whole_file());
+        let silent = Outcome {
+            complete: true,
+            jobs: 0,
+            error: None,
+        };
+        assert!(!silent.needs_whole_file());
+    }
+
+    #[test]
+    fn several_chunks_or_a_failed_one_need_the_whole_file() {
+        for outcome in [
+            Outcome {
+                complete: true,
+                jobs: 2,
+                error: None,
+            },
+            Outcome {
+                complete: false,
+                jobs: 1,
+                error: Some("gateway HTTP 502".into()),
+            },
+        ] {
+            assert!(outcome.needs_whole_file(), "{outcome:?}");
+        }
     }
 
     #[test]

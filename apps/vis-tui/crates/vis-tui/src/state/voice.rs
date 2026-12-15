@@ -63,7 +63,10 @@ impl App {
                     self.append_transcript(owner, text, auto_submit, out);
                 }
                 VoiceEffect::Dictate { owner, id, text } => {
-                    self.dictate(owner, id, text, out);
+                    self.dictate(owner, id, text, true, out);
+                }
+                VoiceEffect::Revise { owner, id, text } => {
+                    self.dictate(owner, id, text, false, out);
                 }
                 VoiceEffect::Submit { owner } => self.submit_voice_draft(owner, out),
                 effect => out.voice.push(effect),
@@ -126,8 +129,20 @@ impl App {
         }
     }
 
-    /// Replace the span a running dictation owns; an empty text removes it.
-    fn dictate(&mut self, owner: VoiceOwner, id: u64, text: String, out: &mut Update) {
+    /// Write the words of a running dictation into the composer.
+    ///
+    /// A live chunk may claim a fresh span at the end of the draft, `append`. The transcript of
+    /// the whole recording only rewrites the span the dictation still owns: words a person
+    /// edited stay as they typed them, and the transcript is dropped instead of repeating them.
+    /// An empty text removes the span.
+    fn dictate(
+        &mut self,
+        owner: VoiceOwner,
+        id: u64,
+        text: String,
+        append: bool,
+        out: &mut Update,
+    ) {
         if !self.tabs.contains(&owner.session_id) {
             if self.dictation.as_ref().is_some_and(|span| span.id == id) {
                 self.dictation = None;
@@ -153,6 +168,7 @@ impl App {
         let owned = span
             .as_ref()
             .filter(|span| draft.text.get(span.body..span.end) == Some(span.text.as_str()));
+        let mut write = true;
         self.dictation = match owned {
             Some(span) if text.is_empty() => {
                 // The user may have replaced the separator without moving the body.
@@ -172,7 +188,11 @@ impl App {
                     ..span.clone()
                 })
             }
-            None if text.is_empty() => None,
+            None if text.is_empty() || !append => {
+                // Nothing to rewrite: leave the caret and the draft of the person alone.
+                write = false;
+                None
+            }
             None => {
                 if draft.text.trim().is_empty() {
                     draft.text.clear();
@@ -193,9 +213,11 @@ impl App {
                 })
             }
         };
-        draft.cursor = None;
-        session.action(SessionMsg::SetDraft(draft), out);
-        out.repaint |= focused;
+        if write {
+            draft.cursor = None;
+            session.action(SessionMsg::SetDraft(draft), out);
+            out.repaint |= focused;
+        }
     }
 
     /// Send the draft that a dictation already wrote into the composer.
