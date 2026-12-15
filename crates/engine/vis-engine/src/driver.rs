@@ -8,7 +8,7 @@ use crate::{
     queue::{Event, Status, Turn},
     reducer::{AnswerGate, Outcome, Reducer, Settled, bounded, form_payload},
     transcript::{
-        Form, Step, ToolResult, answer_text, normalize_calls, progress_prose, push_current,
+        Form, Step, ToolResult, answer_text, finish_replay, normalize_calls, progress_prose,
         text_message,
     },
 };
@@ -250,6 +250,14 @@ pub trait Policy {
     /// Hydrate provider-only input after making the checkpoint used for delegation.
     async fn provider_request(&self, request: CallRequest) -> Result<CallRequest, RunError> {
         Ok(request)
+    }
+    /// Compact once per iteration before the first delegation checkpoint.
+    async fn compact_before_send(
+        &self,
+        _provider: &dyn Provider,
+        _request: &mut CallRequest,
+    ) -> Result<(), RunError> {
+        Ok(())
     }
     /// Save the exact model input for delegation, including a retry projection.
     fn before_send(&self, _request: &CallRequest) {}
@@ -778,7 +786,7 @@ impl<P: Policy> Driver<'_, P> {
                 crate::cache::root_key(self.plan.root.as_deref(), self.plan.leader_id.as_deref());
         }
         let (ledger, mut shown) = self.ports.policy.folds();
-        push_current(
+        finish_replay(
             &mut request.messages,
             &mut shown,
             &self.plan.steps,
@@ -886,6 +894,18 @@ impl<P: Policy> Driver<'_, P> {
         initial: &mut Option<CallRequest>,
     ) -> Result<Asked, RunError> {
         let started_at = self.ports.clock.wall_ms();
+        let Some(compacted) = self
+            .cancel
+            .race(
+                self.ports
+                    .policy
+                    .compact_before_send(self.ports.provider, request),
+            )
+            .await
+        else {
+            return Ok(Asked::Cancelled);
+        };
+        compacted?;
         let mut recovery_attempt = 0;
         let mut routing_attempt = 0;
         let mut overflow_attempt = 0;

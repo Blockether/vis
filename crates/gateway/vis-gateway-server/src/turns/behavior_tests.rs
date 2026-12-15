@@ -1,4 +1,6 @@
 //! HTTP tests of the native turn owner with a scripted model.
+mod compaction;
+
 use super::*;
 use std::{
     collections::VecDeque,
@@ -52,6 +54,7 @@ pub(super) struct Script {
     /// Rates for every priced call, so a test can read the money back.
     pub(super) rates: RefCell<Option<Value>>,
     pub(super) measured: Cell<Option<u64>>,
+    pub(super) input_limit: Option<i64>,
     pub(super) tool_output: Option<String>,
     pub(super) steps: RefCell<VecDeque<Step>>,
     pub(super) calls: RefCell<Vec<CallRequest>>,
@@ -219,7 +222,10 @@ pub(super) struct Scripted {
 }
 impl Factories for Scripted {
     fn input_limit(&self, _: &Route, _: &CallRequest) -> Option<i64> {
-        self.script.measured.get().map(|_| 1000)
+        self.script
+            .measured
+            .get()
+            .map(|_| self.script.input_limit.unwrap_or(1000))
     }
 
     fn pricing(&self, _: &Route) -> Option<Value> {

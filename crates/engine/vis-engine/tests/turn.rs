@@ -592,6 +592,31 @@ fn saved_progress_prose_is_separate_from_the_final_answer() {
 }
 
 #[test]
+fn stop_during_compaction_skips_dispatch() {
+    struct Waiting;
+    impl Policy for Waiting {
+        async fn compact_before_send(
+            &self,
+            _: &dyn Provider,
+            _: &mut CallRequest,
+        ) -> Result<(), RunError> {
+            pending().await
+        }
+    }
+    let cancel = Cancel::default();
+    let host = Scripted::new(vec![Script::Wait]);
+    let mut turn = pin!(run_turn(host.ports(&Waiting), plan(), &cancel));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert_eq!(turn.as_mut().poll(&mut cx), Poll::Pending);
+    cancel.stop();
+    let Poll::Ready(Ok(result)) = turn.as_mut().poll(&mut cx) else {
+        panic!("stop wakes compaction")
+    };
+    assert_eq!(terminal(result).status, Status::Cancelled);
+    assert!(host.requests.borrow().is_empty());
+}
+
+#[test]
 fn stop_while_provider_waits_does_not_run_tools() {
     let cancel = Cancel::default();
     let host = Scripted::new(vec![Script::Wait]);
@@ -1041,6 +1066,23 @@ fn unmeasured_overflow_retries_even_when_user_input_exceeds_half_the_request() {
 
 struct Overflow;
 impl Policy for Overflow {
+    async fn compact_before_send(
+        &self,
+        _: &dyn Provider,
+        request: &mut CallRequest,
+    ) -> Result<(), RunError> {
+        assert_eq!(request.attempt, 0);
+        request.request_mut().messages = vec![text_message(Role::User, "Compacted")];
+        Ok(())
+    }
+    fn before_send(&self, request: &CallRequest) {
+        if request.attempt == 0 {
+            assert_eq!(
+                request.request.messages,
+                [text_message(Role::User, "Compacted")]
+            );
+        }
+    }
     fn overflow_size(&self, _: &CallRequest) -> Option<(u64, usize)> {
         Some((100, 4))
     }
@@ -1070,6 +1112,7 @@ fn context_overflow_uses_smallest_fitting_fold_without_charging_an_iteration() {
             run_ready(run_turn(host.ports(&Overflow), plan(), &Cancel::default())).unwrap(),
         );
         assert_eq!(result.iteration_count, 1, "{expected}");
+        assert_eq!(host.requests.borrow()[1].attempt, 1);
         assert_eq!(
             host.requests.borrow()[1].request.messages,
             [text_message(Role::User, expected)],

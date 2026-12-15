@@ -15,10 +15,29 @@ const MAX_IMAGE_BYTES: i64 = 5 * 1024 * 1024;
 pub(crate) struct ImageReplay {
     images: Vec<(Scope, String, [Part; 2])>,
     pub(super) omitted: Vec<(Scope, Value)>,
-    paired: Option<BTreeSet<Scope>>,
+    paired: BTreeSet<Scope>,
+}
+
+fn result_scopes(messages: &[Message]) -> BTreeSet<Scope> {
+    messages
+        .iter()
+        .filter_map(|m| {
+            let (turn, iteration) = m.parts.result_scope()?;
+            Some(Scope { turn, iteration })
+        })
+        .collect()
 }
 
 impl ImageReplay {
+    /// Only results present before planning can hide images when removed.
+    /// Uploads and steps replayed as plain text have no matching result.
+    pub(crate) fn freeze(mut self, messages: &[Message]) -> Self {
+        if !self.images.is_empty() || !self.omitted.is_empty() {
+            self.paired = result_scopes(messages);
+        }
+        self
+    }
+
     pub(crate) fn references(&self, scopes: &BTreeSet<Scope>) -> Vec<&str> {
         self.images
             .iter()
@@ -46,7 +65,7 @@ impl ImageReplay {
     }
 
     /// Sizing probes visit borrowed parts instead of copying megabytes of base64.
-    pub(crate) fn extra(&mut self, messages: &[Message]) -> u64 {
+    pub(crate) fn extra(&self, messages: &[Message]) -> u64 {
         let mut tokens = 0u64;
         self.visit(messages, |part| {
             tokens = tokens.saturating_add(vis_engine::request_health::replay_tokens(part));
@@ -58,7 +77,7 @@ impl ImageReplay {
         }
     }
 
-    pub(crate) fn project(&mut self, request: &mut vis_engine::driver::CallRequest) {
+    pub(crate) fn project(&self, request: &mut vis_engine::driver::CallRequest) {
         let mut parts = Vec::new();
         self.visit(&request.request.messages, |part| parts.push(part.clone()));
         if parts.is_empty() {
@@ -72,21 +91,12 @@ impl ImageReplay {
     }
 
     /// The message this host appends to a projection: omitted pictures, then the visible ones.
-    fn visit(&mut self, messages: &[Message], mut add: impl FnMut(&Part)) {
+    fn visit(&self, messages: &[Message], mut add: impl FnMut(&Part)) {
         if self.images.is_empty() && self.omitted.is_empty() {
             return;
         }
-        // Only a result that actually disappeared can hide a picture. Uploads and
-        // steps replayed as plain text have no pair in the original projection.
-        let present: BTreeSet<_> = messages
-            .iter()
-            .filter_map(|m| {
-                let (turn, iteration) = m.parts.result_scope()?;
-                Some(Scope { turn, iteration })
-            })
-            .collect();
-        let paired = self.paired.get_or_insert_with(|| present.clone());
-        let visible = |s: &Scope| !paired.contains(s) || present.contains(s);
+        let present = result_scopes(messages);
+        let visible = |s: &Scope| !self.paired.contains(s) || present.contains(s);
         let rows = self
             .omitted
             .iter()
@@ -270,6 +280,41 @@ fn select(db: &dyn db::Store, candidates: Vec<Candidate>) -> db::Result<ImageRep
     Ok(replay)
 }
 
+fn prune_items(snapshot: &mut Value, folds: &FoldSnapshot) -> bool {
+    let Some(items) = snapshot.get_mut("items").and_then(Value::as_array_mut) else {
+        return false;
+    };
+    let visible = folds.visibility();
+    let count = items.len();
+    items.retain(|row| {
+        let Some(label) = row.get("scope").and_then(Value::as_str) else {
+            return false;
+        };
+        Scope::parse(label).map_or_else(
+            || {
+                label
+                    .strip_prefix('t')
+                    .and_then(|turn| turn.parse().ok())
+                    .is_some_and(|turn| !visible.hidden(turn, None))
+            },
+            |scope| !visible.hidden(scope.turn, Some(scope)),
+        )
+    });
+    items.len() != count
+}
+
+impl Worker {
+    // Overflow retries keep the original image budget. Never refill it here.
+    pub(super) fn prune_omitted_images(&mut self, sid: &str, folds: &FoldSnapshot) {
+        let Some(mut snapshot) = self.omitted.get(sid, (), Instant::now()) else {
+            return;
+        };
+        if prune_items(&mut snapshot, folds) {
+            self.set_omitted_images(sid, snapshot);
+        }
+    }
+}
+
 impl NativeStore {
     pub(crate) fn replay_images(
         &self,
@@ -281,6 +326,7 @@ impl NativeStore {
             let replay = replay(&*w.db, &run, iteration, &folds)?;
             if w.db
                 .turn_run_is_session_tip(&run.session_id, &run.turn_id, &run.run_id)?
+                && folds.committed_head().unwrap_or_default() == w.db.fold_head(&run.session_id)?
             {
                 w.set_omitted_images(&run.session_id, replay.snapshot());
             }
@@ -467,6 +513,93 @@ mod tests {
     }
 
     #[test]
+    fn pruning_ignores_missing_items_and_keeps_visible_turn_uploads() {
+        let folds = Ledger::default().snapshot();
+        let mut snapshot = json!({});
+        assert!(!prune_items(&mut snapshot, &folds));
+        assert_eq!(snapshot, json!({}));
+        let mut snapshot = json!({"items":[{"scope":"t1"},{"scope":"bad"},{}]});
+        assert!(prune_items(&mut snapshot, &folds));
+        assert_eq!(snapshot, json!({"items":[{"scope":"t1"}]}));
+    }
+
+    #[tokio::test]
+    async fn manual_and_overflow_folds_prune_omissions_before_the_next_replay() {
+        let home = crate::store::tests::Shadow::new();
+        let path = home.0.join("fold.db").to_string_lossy().into_owned();
+        let (store, opened, worker) = NativeStore::start(path, home.0.clone()).unwrap();
+        opened.await.unwrap().unwrap();
+        let run = store
+            .call(|w| {
+                let run = create_run(&*w.db);
+                for name in ["first", "second"] {
+                    let mut invalid = image(name);
+                    invalid.media_type = "image/jpeg".into();
+                    append(&*w.db, &run, vec![invalid]);
+                }
+                Ok(run)
+            })
+            .await
+            .unwrap();
+        let view = || store.session_context(run.session_id.clone());
+        let before = store
+            .saved_folds(run.session_id.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        let replay = store
+            .replay_images(run.clone(), 3, before.clone())
+            .await
+            .unwrap();
+        assert_eq!(replay.omitted.len(), 2);
+        store
+            .fold_session(run.clone(), 3, json!([]), None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            view().await.unwrap().unwrap()["session_omitted_images"],
+            replay.snapshot()
+        );
+
+        let (_, manual) = store
+            .fold_session(run.clone(), 3, json!("t1/i1"), Some(json!("first")))
+            .await
+            .unwrap()
+            .unwrap();
+        let compact = |head| {
+            store.compact_session(
+                run.clone(),
+                3,
+                json!(["t1/i2"]),
+                Some(json!("second")),
+                head,
+            )
+        };
+        assert!(
+            compact(before.committed_head().unwrap())
+                .await
+                .unwrap()
+                .is_err()
+        );
+        let current = view().await.unwrap().unwrap();
+        assert_eq!(
+            current["session_omitted_images"]["items"],
+            json!([replay.omitted[0].1])
+        );
+        compact(manual.committed_head().unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        let late = store.replay_images(run.clone(), 3, before).await.unwrap();
+        assert_eq!(late.snapshot(), replay.snapshot());
+        let after = view().await.unwrap().unwrap();
+        assert_eq!(after["session_omitted_images"]["items"], json!([]));
+        drop(store);
+        worker.join().unwrap();
+    }
+
+    #[test]
     fn replay_uses_the_captured_fold_even_after_replacement() {
         let (db, run) = setup();
         append(&db, &run, vec![image("first")]);
@@ -550,11 +683,15 @@ mod tests {
     }
 
     #[test]
-    fn overflow_hides_only_the_removed_steps_images_until_the_next_request() {
+    fn planning_and_retries_share_image_scopes_and_references() {
         use vis_engine::driver::{CallRequest, Policy};
         use vis_providers::canonical::ToolCall;
-        struct Ordinary;
-        impl Policy for Ordinary {}
+        struct Host(ImageReplay);
+        impl Policy for Host {
+            fn send_extra(&self, messages: &[Message]) -> u64 {
+                self.0.extra(messages)
+            }
+        }
         let (db, run) = setup();
         append(&db, &run, vec![image("old")]);
         append(&db, &run, vec![image("new")]);
@@ -603,88 +740,37 @@ mod tests {
                 .filter(|p| matches!(p.content, Content::Image { .. }))
                 .count()
         };
-        let mut first = request.clone();
-        let mut replay = plan(&db, &run, 3, &[]);
-        replay.project(&mut first);
-        assert_eq!(count(&first), 2);
-        for remaining in [1, 0] {
-            let (_, messages) = Ordinary.overflow_projection(&request, 1).unwrap();
-            request.request_mut().messages = messages;
-            request.attempt += 1;
-            let mut retry = request.clone();
-            replay.project(&mut retry);
-            assert_eq!(count(&retry), remaining);
-        }
-        assert_eq!(labels(&plan(&db, &run, 4, &[])).len(), 2);
-    }
-
-    #[test]
-    fn overflow_sizing_counts_only_the_images_the_retry_still_shows() {
-        use vis_engine::driver::{CallRequest, Policy};
-        use vis_providers::canonical::ToolCall;
-        struct Host(std::cell::RefCell<ImageReplay>);
-        impl Policy for Host {
-            fn send_extra(&self, messages: &[Message]) -> u64 {
-                self.0.borrow_mut().extra(messages)
+        let host = Host(plan(&db, &run, 3, &[]).freeze(&request.request.messages));
+        let old = [Scope {
+            turn: 1,
+            iteration: 1,
+        }]
+        .into();
+        let ids = host.0.references(&old);
+        assert_eq!(ids.len(), 1);
+        assert!(labels(&host.0)[1].contains(ids[0]));
+        // A reduced projection may be the first probe, before any provider send.
+        assert_eq!(host.send_extra(&[]), 0);
+        let mut size = host.overflow_tokens(&request.request);
+        assert!(size > vis_engine::request_health::estimate_input(&request.request));
+        for remaining in [2, 1, 0] {
+            let mut wire = request.clone();
+            host.0.project(&mut wire);
+            assert_eq!(count(&wire), remaining);
+            assert_eq!(
+                size,
+                vis_engine::request_health::estimate_input(&wire.request)
+            );
+            assert_eq!(host.0.references(&old), ids);
+            if remaining > 0 {
+                let (next, messages) = host.overflow_projection(&request, 1).unwrap();
+                assert!(next < size);
+                size = next;
+                request.request_mut().messages = messages;
+                request.attempt += 1;
             }
         }
-        let (db, run) = setup();
-        append(&db, &run, vec![image("old")]);
-        append(&db, &run, vec![image("new")]);
-        let mut request = CallRequest {
-            run: run.clone(),
-            iteration: 3,
-            route: None,
-            attempt: 0,
-            request: Default::default(),
-            reasoning_default: Value::Null,
-            standing_context: None,
-            extra_body: None,
-            turn_features: None,
-            cache: None,
-            history: None,
-        };
-        for iteration in 1..=2 {
-            let call = ToolCall {
-                id: "same".into(),
-                name: "view".into(),
-                input: json!({}),
-            };
-            let mut result = Message::new(
-                Role::User,
-                vec![
-                    Content::ToolResult {
-                        id: call.id.clone(),
-                        text: "ok".into(),
-                        is_error: false,
-                    }
-                    .into(),
-                ],
-            );
-            result.parts.mark_result_scope(1, iteration);
-            request.request_mut().messages.extend([
-                Message::new(Role::Assistant, vec![Content::ToolCall(call).into()]),
-                result,
-            ]);
-        }
-        let host = Host(std::cell::RefCell::new(plan(&db, &run, 3, &[])));
-        // What the host sends for a projection: the messages plus its own extra parts.
-        let size = |messages: &[Message]| {
-            let probe = vis_providers::canonical::CanonicalRequest {
-                messages: messages.to_vec(),
-                ..Default::default()
-            };
-            vis_engine::request_health::estimate_input(&probe) + host.0.borrow_mut().extra(messages)
-        };
-        let full = size(&request.request.messages);
-        assert!(full > vis_engine::request_health::estimate_input(&request.request));
-        assert!(host.0.borrow_mut().extra(&request.request.messages) > 0);
-        let (one, messages) = host.overflow_projection(&request, 1).unwrap();
-        assert_eq!(one, size(&messages));
-        assert!(one < full);
-        let (two, messages) = host.overflow_projection(&request, 2).unwrap();
-        assert!(two < one);
-        assert_eq!(host.0.borrow_mut().extra(&messages), 0);
+        assert_eq!(labels(&plan(&db, &run, 4, &[])).len(), 2);
     }
 
     #[test]
@@ -700,7 +786,7 @@ mod tests {
             &run,
             (0..10).map(|i| image(&format!("new-{i}"))).collect(),
         );
-        let mut replay = plan(&db, &run, 3, &[]);
+        let replay = plan(&db, &run, 3, &[]);
         let names = labels(&replay);
         assert_eq!(names.len(), 16);
         assert!(names[..10].iter().all(|n| n.contains("new-")));

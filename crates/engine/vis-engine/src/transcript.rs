@@ -7,6 +7,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::{HashMap, hash_map::Entry};
 use vis_gateway_core::tool_output::inline;
 use vis_providers::canonical::{
     Content, FinishReason, GeneratedImage, Message, ModelFallback, Part, Role, Route, ToolCall,
@@ -369,8 +370,14 @@ impl Step {
         if meaningful {
             out.push(assistant);
         }
+        let protected = self.input.iter().chain(&self.follow_up).any(|message| {
+            message.parts.context_iteration().is_none() && !message.parts.is_empty()
+        });
         if !results.is_empty() {
             let mut message = Message::new(Role::User, results);
+            if protected {
+                message.parts.mark_protected_step();
+            }
             if let Some(turn) = old_turn.or(self.turn_position) {
                 message.parts.mark_result_scope(turn, self.position);
             }
@@ -409,6 +416,9 @@ impl Step {
                 .map_or_else(String::new, |s| format!("\n\n{s}"));
             let mut replay = text_message(Role::User, format!("{header}{text}{delta}"));
             replay.parts.mark_tool_replay();
+            if protected {
+                replay.parts.mark_protected_step();
+            }
             out.push(replay);
         } else if let Some(delta) = &self.result_delta {
             out.push(text_message(Role::User, delta));
@@ -492,7 +502,7 @@ pub fn project_history(
         }
         messages.extend(turn_ending(turn));
     }
-    push_current(
+    finish_replay(
         &mut messages,
         &mut shown,
         current_steps,
@@ -503,7 +513,7 @@ pub fn project_history(
     messages
 }
 
-pub(crate) fn push_current(
+pub(crate) fn finish_replay(
     messages: &mut Vec<Message>,
     shown: &mut [bool],
     steps: &[Step],
@@ -522,6 +532,24 @@ pub(crate) fn push_current(
             push_gist(messages, shown, visible, owner);
         } else {
             messages.extend(step.replay(target, None));
+        }
+    }
+
+    // A retry can drop just one pair. Mark every result sharing its scope
+    // while prior and current replay are still complete.
+    let mut first = HashMap::new();
+    for message in messages {
+        let Some(scope) = message.parts.result_scope() else {
+            continue;
+        };
+        match first.entry(scope) {
+            Entry::Vacant(slot) => {
+                slot.insert(&mut message.parts);
+            }
+            Entry::Occupied(mut slot) => {
+                slot.get_mut().mark_protected_step();
+                message.parts.mark_protected_step();
+            }
         }
     }
 }
@@ -705,4 +733,76 @@ pub(crate) fn progress_prose(
         }
     }
     (!blank(remainder)).then(|| text.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tool_step() -> Step {
+        let call = ToolCall {
+            id: "a".into(),
+            name: "run".into(),
+            input: json!({}),
+        };
+        serde_json::from_value(json!({
+            "position": 2, "turn_position": 3, "input": [], "follow_up": [],
+            "assistant": Message::new(Role::Assistant, vec![Content::ToolCall(call.clone()).into()]),
+            "forms": [{"call": call, "code": "", "finished_at_ms": 1, "result": ToolResult::default()}]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn removing_one_pair_cannot_make_its_scope_safe_to_fold() {
+        let step = tool_step();
+        let mut other = step.clone();
+        other.position += 1;
+        let steps = [step.clone(), other, step];
+        let messages = project_history(&[], &steps, 3, None, &[]);
+        for removed in [0..2, 4..6] {
+            let mut retry = messages.clone();
+            retry.drain(removed);
+            let mut flags = retry
+                .iter()
+                .filter_map(|m| Some((m.parts.result_scope()?, m.parts.protected_step())))
+                .collect::<Vec<_>>();
+            flags.sort_unstable();
+            assert_eq!(flags, [((3, 2), true), ((3, 3), false)]);
+        }
+    }
+
+    #[test]
+    fn replay_protects_results_with_queued_input_across_turns() {
+        let mut step = tool_step();
+        let result = |step: &Step, turn| step.replay(None, turn).pop().unwrap().parts;
+        assert!(!result(&step, None).protected_step());
+        let mut context = text_message(Role::User, "live facts");
+        context.parts.mark_context(2);
+        step.input.push(context);
+        assert!(!result(&step, Some(3)).protected_step());
+        step.input.push(text_message(Role::User, "queued"));
+        assert!(result(&step, None).protected_step());
+        step.clear_context_input();
+        let old = result(&step, Some(3));
+        assert_eq!(old.result_scope(), Some((3, 2)));
+        assert!(old.protected_step());
+        step.forms[0].result.error = Some("failed".into());
+        let failed = result(&step, Some(3));
+        assert!(failed.is_tool_replay() && failed.protected_step());
+    }
+
+    #[test]
+    fn council_input_protects_the_whole_step_on_either_side_of_the_pair() {
+        let mut step = tool_step();
+        let protected = |step: &Step| {
+            step.replay(None, Some(3))
+                .iter()
+                .any(|m| m.parts.result_scope().is_some() && m.parts.protected_step())
+        };
+        step.input.push(text_message(Role::User, "Council ping"));
+        assert!(protected(&step));
+        step.follow_up = std::mem::take(&mut step.input);
+        assert!(protected(&step));
+    }
 }

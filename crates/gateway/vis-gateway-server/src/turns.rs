@@ -775,6 +775,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             let policy = TurnPolicy {
                 turn_position: turn.position.unwrap_or(1),
                 measured: Cell::new(pressure::Measurement::load(measured, folds.as_ref().map(|f| f.revision()))),
+                failed_compaction: Cell::new(None),
                 host: this.clone(),
                 state: state.clone(),
                 sid: sid.clone(),
@@ -2286,6 +2287,7 @@ struct TurnPolicy {
     turn_position: u64,
     /// Token count and the fold revision the provider actually saw.
     measured: Cell<pressure::Measurement>,
+    failed_compaction: Cell<Option<u64>>,
     host: NativeTurns,
     state: Rc<Mutex<Session>>,
     sid: String,
@@ -2590,7 +2592,7 @@ impl driver::Policy for TurnPolicy {
     }
 
     fn send_extra(&self, messages: &[Message]) -> u64 {
-        self.images.borrow_mut().extra(messages)
+        self.images.borrow().extra(messages)
     }
 
     async fn accepted_reply(
@@ -2658,29 +2660,9 @@ impl driver::Policy for TurnPolicy {
         &self,
         mut request: driver::CallRequest,
     ) -> Result<driver::CallRequest, RunError> {
-        if self.view_revision.borrow().is_none() {
-            return Err(RunError::Store("Cannot read app notes.".into()));
-        }
-        // Freeze the selection before the first send. A retry must not refill
-        // space freed by overflow with images outside the original budget.
-        if request.attempt == 0 {
-            let folds = self
-                .folds
-                .as_ref()
-                .map(|f| f.snapshot())
-                .unwrap_or_default();
-            let replay = self
-                .host
-                .0
-                .store
-                .replay_images(request.run.clone(), request.iteration, folds)
-                .await
-                .map_err(|_| RunError::Store("Cannot read replay images.".into()))?;
-            self.images.replace(replay);
-        }
         // Reminders are for this send, not for delegation or replay after overflow.
         self.project_pressure(&mut request);
-        self.images.borrow_mut().project(&mut request);
+        self.images.borrow().project(&mut request);
         if !request
             .request
             .messages
@@ -2703,6 +2685,32 @@ impl driver::Policy for TurnPolicy {
             }
         }
         Ok(request)
+    }
+
+    async fn compact_before_send(
+        &self,
+        provider: &dyn driver::Provider,
+        request: &mut driver::CallRequest,
+    ) -> Result<(), RunError> {
+        if self.view_revision.borrow().is_none() {
+            return Err(RunError::Store("Cannot read app notes.".into()));
+        }
+        // The driver runs this once per iteration, outside the retry loop.
+        let folds = self
+            .folds
+            .as_ref()
+            .map(|f| f.snapshot())
+            .unwrap_or_default();
+        let replay = self
+            .host
+            .0
+            .store
+            .replay_images(request.run.clone(), request.iteration, folds)
+            .await
+            .map_err(|_| RunError::Store("Cannot read replay images.".into()))?;
+        self.images
+            .replace(replay.freeze(&request.request.messages));
+        self.compact_before(provider, request).await
     }
 
     async fn compact_overflow(

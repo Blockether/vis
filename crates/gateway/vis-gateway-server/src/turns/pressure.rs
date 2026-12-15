@@ -11,6 +11,10 @@ pub(super) struct Measurement {
 }
 
 impl Measurement {
+    fn compaction_limit(self, revision: u64, cap: u64) -> Option<u64> {
+        (!self.stale && self.revision == Some(revision) && self.tokens? >= cap).then_some(cap)
+    }
+
     pub(super) fn load(view: Option<Value>, revision: Option<u64>) -> Self {
         let Some(view) = view else {
             return Self {
@@ -33,6 +37,14 @@ impl Measurement {
 }
 
 impl TurnPolicy {
+    pub(super) fn compaction_limit(&self, request: &driver::CallRequest) -> Option<u64> {
+        let revision = self.revision()?;
+        let budget = self.context_budget(request, request.route.as_ref());
+        self.measured
+            .get()
+            .compaction_limit(revision, budget.auto_compress_above)
+    }
+
     fn revision(&self) -> Option<u64> {
         self.folds.as_ref().map(|f| f.revision())
     }
@@ -227,6 +239,26 @@ fn newest_range(mut descending: impl Iterator<Item = u64>) -> Option<(u64, u64)>
 mod tests {
     use super::*;
     use vis_engine::fold::Intent;
+
+    #[test]
+    fn compact_only_at_the_cap_with_fresh_provider_input() {
+        let sample = |tokens, stale| {
+            Measurement::load(
+                Some(json!({
+                    "latest_measured_input_tokens": tokens,
+                    "projected_input_tokens": 200,
+                    "stale": stale,
+                })),
+                Some(7),
+            )
+        };
+        assert_eq!(sample(0, false).compaction_limit(7, 90), None);
+        assert_eq!(sample(89, false).compaction_limit(7, 90), None);
+        assert_eq!(sample(90, false).compaction_limit(7, 90), Some(90));
+        assert_eq!(sample(100, false).compaction_limit(7, 90), Some(90));
+        assert_eq!(sample(100, true).compaction_limit(7, 90), None);
+        assert_eq!(sample(100, false).compaction_limit(8, 90), None);
+    }
 
     #[test]
     fn do_not_fold_the_fold_receipt() {

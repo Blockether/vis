@@ -11,6 +11,7 @@ use std::{
 
 #[derive(Debug, Default)]
 struct Snapshot {
+    head: Option<(u64, u64)>,
     intents: Vec<Intent>,
     index: Arc<Index>,
 }
@@ -21,8 +22,32 @@ pub struct FoldSnapshot(Arc<Snapshot>, u64);
 
 impl FoldSnapshot {
     pub fn new(revision: u64, intents: Vec<Intent>) -> Self {
+        Self::build(revision, None, intents)
+    }
+
+    pub fn committed(head: (u64, u64), intents: Vec<Intent>) -> Self {
+        Self::build(head.0, Some(head), intents)
+    }
+
+    fn build(revision: u64, head: Option<(u64, u64)>, intents: Vec<Intent>) -> Self {
         let index = Arc::new(Index::new(&intents));
-        Self(Arc::new(Snapshot { intents, index }), revision)
+        Self(
+            Arc::new(Snapshot {
+                head,
+                intents,
+                index,
+            }),
+            revision,
+        )
+    }
+
+    /// Stored (revision, event ID), independent of the local ledger revision.
+    pub fn committed_head(&self) -> Option<(u64, u64)> {
+        self.0.head
+    }
+
+    pub fn event_id(&self) -> Option<u64> {
+        self.0.head.map(|(_, id)| id)
     }
 
     pub fn revision(&self) -> u64 {
@@ -671,8 +696,9 @@ mod tests {
     #[test]
     fn installing_same_revision_invalidates_local_readers_and_shares_index() {
         let folds = Ledger::default();
-        let first = FoldSnapshot::new(7, ledger(1));
-        let next = FoldSnapshot::new(7, ledger(2));
+        assert_eq!(folds.snapshot().committed_head(), None);
+        let first = FoldSnapshot::committed((7, 41), ledger(1));
+        let next = FoldSnapshot::committed((7, 52), ledger(2));
         folds.install(first);
         let before = folds.snapshot();
         folds.install(next.clone());
@@ -680,6 +706,9 @@ mod tests {
         assert_ne!(before.revision(), folds.revision());
         assert_eq!(after.revision(), folds.revision());
         assert_eq!(next.revision(), 7);
+        assert_eq!(before.committed_head(), Some((7, 41)));
+        assert_eq!(after.committed_head(), Some((7, 52)));
+        assert_eq!(after.event_id(), Some(52));
         assert_eq!(after.intents(), next.intents());
         assert!(Arc::ptr_eq(
             &after.visibility().index,

@@ -236,7 +236,7 @@ fn saved_folds(
     }
     let (head, saved) = db.fold_snapshot(sid)?;
     let snapshot = match ledger(saved.intents) {
-        Ok(intents) => FoldSnapshot::new(saved.revision, intents),
+        Ok(intents) => FoldSnapshot::committed(head, intents),
         Err(error) => return Ok(Err(error)),
     };
     warm(views, sid, head, &snapshot);
@@ -260,7 +260,45 @@ impl NativeStore {
         key: Value,
         gist: Option<Value>,
     ) -> StoreFuture<'_, Result<(String, FoldSnapshot), FoldError>> {
-        self.call(move |w| fold_session(&*w.db, &mut w.fold_views, &run, iteration, key, gist))
+        self.save_fold(run, iteration, key, gist, None)
+    }
+
+    pub(crate) fn compact_session(
+        &self,
+        run: vis_engine::driver::Run,
+        iteration: u64,
+        key: Value,
+        gist: Option<Value>,
+        expected: db::FoldHead,
+    ) -> StoreFuture<'_, Result<(String, FoldSnapshot), FoldError>> {
+        self.save_fold(run, iteration, key, gist, Some(expected))
+    }
+
+    fn save_fold(
+        &self,
+        run: vis_engine::driver::Run,
+        iteration: u64,
+        key: Value,
+        gist: Option<Value>,
+        expected: Option<db::FoldHead>,
+    ) -> StoreFuture<'_, Result<(String, FoldSnapshot), FoldError>> {
+        self.call(move |w| {
+            let result = fold_session(
+                &*w.db,
+                &mut w.fold_views,
+                &run,
+                iteration,
+                key,
+                gist,
+                expected,
+            )?;
+            if let Ok((_, snapshot)) = &result
+                && snapshot.committed_head().is_some()
+            {
+                w.prune_omitted_images(&run.session_id, snapshot);
+            }
+            Ok(result)
+        })
     }
 }
 
@@ -271,6 +309,7 @@ fn fold_session(
     iteration: u64,
     key: Value,
     gist: Option<Value>,
+    expected: Option<db::FoldHead>,
 ) -> db::Result<Result<(String, FoldSnapshot), FoldError>> {
     let stale = || {
         refusal(
@@ -282,10 +321,15 @@ fn fold_session(
         return Ok(Err(stale()));
     }
     let sid = &run.session_id;
-    let (expected, saved) = match saved_folds(db, views, sid)? {
+    let (head, saved) = match saved_folds(db, views, sid)? {
         Ok(snapshot) => snapshot,
         Err(error) => return Ok(Err(error)),
     };
+    // Compaction must use the ledger the model saw. append_fold checks it again under lock.
+    let expected = expected.unwrap_or(head);
+    if expected != head {
+        return Ok(Err(stale()));
+    }
     let rows = db.turn_history(&run.session_id)?;
     let Some((index, row)) = rows
         .iter()
@@ -375,7 +419,7 @@ fn fold_session(
         return Ok(Err(stale()));
     };
     intents.push(selection.intent);
-    let snapshot = FoldSnapshot::new(head.0, intents);
+    let snapshot = FoldSnapshot::committed(head, intents);
     warm(views, sid, head, &snapshot);
     Ok(Ok((message, snapshot)))
 }
@@ -395,7 +439,15 @@ mod tests {
         key: Value,
         gist: Option<Value>,
     ) -> db::Result<Result<(String, FoldSnapshot), FoldError>> {
-        super::fold_session(db, &mut FoldViews::default(), run, iteration, key, gist)
+        super::fold_session(
+            db,
+            &mut FoldViews::default(),
+            run,
+            iteration,
+            key,
+            gist,
+            None,
+        )
     }
 
     #[test]
@@ -474,6 +526,71 @@ mod tests {
         for scope in ["oops", "t0/i1", "t1/i0", "t01/i1", "t2/i3", "t3/i1"] {
             let intents = json!([{"issued_turn":2,"issued_iteration":3,"scopes":[scope]}]);
             assert!(ledger(intents).is_err(), "{scope}");
+        }
+    }
+
+    #[test]
+    fn compaction_requires_the_head_seen_before_the_model_call() {
+        let db = vis_store_sqlite::SqliteStore::memory().unwrap();
+        let sid = db
+            .session_create(&db::NewSession {
+                root: "/fold-fixture".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let turn = db
+            .turn_create(&db::NewTurn {
+                session_id: sid.clone(),
+                ..Default::default()
+            })
+            .unwrap();
+        let run = Run {
+            session_id: sid.clone(),
+            run_id: db.turn_states(&turn).unwrap()[0].state_id.clone(),
+            turn_id: turn.clone(),
+        };
+        db.iteration_append(&db::NewIteration {
+            turn_id: turn,
+            code: "settled work".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        let mut views = FoldViews::default();
+        let (before, empty) = saved_folds(&db, &mut views, &sid).unwrap().unwrap();
+        assert_eq!(empty.committed_head(), Some(before));
+        let (_, manual) = fold_session(&db, &run, 2, json!("t1/i1"), Some(json!("manual")))
+            .unwrap()
+            .unwrap();
+        let head = db.fold_head(&sid).unwrap();
+        assert_eq!(manual.committed_head(), Some(head));
+        let mut compact = |expected| {
+            super::fold_session(
+                &db,
+                &mut views,
+                &run,
+                2,
+                json!("t1/i1"),
+                Some(json!("model")),
+                Some(expected),
+            )
+            .unwrap()
+        };
+        for stale in [before, (head.0, before.1), (before.0, head.1)] {
+            assert_eq!(
+                compact(stale).unwrap_err().code,
+                "vis/fold-checkpoint-rejected"
+            );
+            assert_eq!(db.fold_head(&sid).unwrap(), head);
+            assert_eq!(db.session_folds(&sid).unwrap().intents[0]["gist"], "manual");
+        }
+        let (_, updated) = compact(head).unwrap();
+        let next = db.fold_head(&sid).unwrap();
+        assert_ne!(next, head);
+        assert_eq!(updated.committed_head(), Some(next));
+        for _ in 0..2 {
+            let (_, loaded) = saved_folds(&db, &mut views, &sid).unwrap().unwrap();
+            assert_eq!(loaded.committed_head(), Some(next));
+            views.remove(&sid);
         }
     }
 

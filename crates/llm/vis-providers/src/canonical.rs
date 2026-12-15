@@ -92,6 +92,7 @@ pub struct Parts(
     #[serde(skip)] bool,
     #[serde(skip)] Option<(u64, u64)>,
     #[serde(skip)] Option<u64>,
+    #[serde(skip)] bool,
 );
 
 impl Parts {
@@ -101,6 +102,15 @@ impl Parts {
     }
     pub fn result_scope(&self) -> Option<(u64, u64)> {
         self.2
+    }
+
+    /// Folding this scope would also hide another pair or queued input.
+    pub fn mark_protected_step(&mut self) {
+        self.4 = true;
+    }
+
+    pub fn protected_step(&self) -> bool {
+        self.4
     }
 
     /// Local provenance. Neither providers nor user text can mark a boundary.
@@ -124,7 +134,7 @@ impl Parts {
 
 impl From<Vec<Part>> for Parts {
     fn from(parts: Vec<Part>) -> Self {
-        Self(Arc::new(parts), false, None, None)
+        Self(Arc::new(parts), false, None, None, false)
     }
 }
 
@@ -429,6 +439,20 @@ pub fn place_cache_breakpoints(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn step_protection_survives_cloning_only_in_memory() {
+        let mut parts = Parts::from(vec![]);
+        parts.mark_protected_step();
+        assert!(parts.clone().protected_step());
+        let wire = serde_json::to_value(parts).unwrap();
+        assert_eq!(wire, json!([]));
+        assert!(
+            !serde_json::from_value::<Parts>(wire)
+                .unwrap()
+                .protected_step()
+        );
+    }
 
     #[test]
     fn message_parts_share_until_a_provider_changes_them() {
