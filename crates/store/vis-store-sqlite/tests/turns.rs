@@ -306,6 +306,21 @@ fn context_revision_isolates_metadata_and_invalidates_unknown_writes() {
 }
 
 #[test]
+fn revision_keeps_the_most_recent_thousand_sessions() {
+    let db = SqliteStore::memory().unwrap();
+    let revision = |id: &str| db.context_revision(id).unwrap().unwrap();
+    let hot = revision("hot");
+    let cold = revision("cold");
+    for i in 2..1_000 {
+        revision(&format!("session-{i}"));
+    }
+    assert_eq!(revision("hot"), hot);
+    revision("new");
+    assert_eq!(revision("hot"), hot);
+    assert_ne!(revision("cold"), cold);
+}
+
+#[test]
 fn context_revision_never_reuses_an_evicted_token() {
     let db = SqliteStore::memory().unwrap();
     let sid = session(&db);

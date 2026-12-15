@@ -2,7 +2,7 @@
 
 use super::{BTreeMap, Duration, Instant, Value};
 
-pub(super) const MAX_SESSIONS: usize = 64;
+use vis_store::CONTEXT_CACHE_SESSIONS;
 const TTL: Duration = Duration::from_secs(600);
 
 struct ByteCount(usize);
@@ -41,7 +41,7 @@ pub(in crate::store) struct Cache<R> {
 
 impl<R: Copy + Eq> Default for Cache<R> {
     fn default() -> Self {
-        Self::new(MAX_SESSIONS, 4 * 1024 * 1024)
+        Self::new(CONTEXT_CACHE_SESSIONS, 4 * 1024 * 1024)
     }
 }
 

@@ -1361,7 +1361,7 @@ fn app_notes_evict_idle_sessions() {
     let (idle, _) = views
         .app_notes("bbbbbbbb-0000-4000-8000-000000000002")
         .unwrap();
-    for i in 0..64 {
+    for i in 0..db::CONTEXT_CACHE_SESSIONS {
         let sid = format!("cccccccc-0000-4000-8000-{i:012}");
         views.app_notes(&sid).unwrap();
         assert!(hot.ptr_eq(&views.app_notes(active).unwrap().0));

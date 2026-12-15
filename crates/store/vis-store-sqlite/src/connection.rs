@@ -97,37 +97,52 @@ impl Identity {
 struct Revisions {
     accounted: u64,
     next: u64,
-    sessions: BTreeMap<String, u64>,
+    clock: u64,
+    sessions: BTreeMap<Arc<str>, (u64, u64)>,
+    recency: BTreeMap<u64, Arc<str>>,
 }
 
 impl Revisions {
     fn token(&mut self, sid: &str, changes: u64) -> Result<u64> {
         if self.accounted != changes {
             self.sessions.clear();
+            self.recency.clear();
             self.accounted = changes;
         }
-        if let Some(token) = self.sessions.get(sid) {
+        // A hit advances recency without changing the session's revision.
+        self.clock = self
+            .clock
+            .checked_add(1)
+            .ok_or(Error::Invalid("LRU clock exhausted."))?;
+        if let Some((token, last)) = self.sessions.get_mut(sid) {
+            if let Some(key) = self.recency.remove(last) {
+                self.recency.insert(self.clock, key);
+            }
+            *last = self.clock;
             return Ok(*token);
         }
-        // Never restart the sequence on eviction or global invalidation.
         self.next = self
             .next
             .checked_add(1)
             .ok_or(Error::Invalid("Session revision counter exhausted."))?;
-        if self.sessions.len() >= 256
-            && let Some(oldest) = self.sessions.values().min().copied()
+        if self.sessions.len() >= vis_store::CONTEXT_CACHE_SESSIONS
+            && let Some((_, oldest)) = self.recency.pop_first()
         {
-            self.sessions.retain(|_, token| *token != oldest);
+            self.sessions.remove(&oldest);
         }
-        self.sessions.insert(sid.to_owned(), self.next);
+        let key = Arc::<str>::from(sid);
+        self.recency.insert(self.clock, key.clone());
+        self.sessions.insert(key, (self.next, self.clock));
         Ok(self.next)
     }
 
     fn account(&mut self, sid: Option<&str>, before: u64, after: u64) {
         // A scoped write must never hide an earlier unclassified write.
         if self.accounted == before {
-            if let Some(sid) = sid {
-                self.sessions.remove(sid);
+            if let Some(sid) = sid
+                && let Some((_, last)) = self.sessions.remove(sid)
+            {
+                self.recency.remove(&last);
             }
             self.accounted = after;
         }

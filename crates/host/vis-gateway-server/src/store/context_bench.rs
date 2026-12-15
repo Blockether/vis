@@ -79,7 +79,7 @@ async fn change_root(store: &NativeStore, sid: &str, root: &'static str) {
 
 async fn eviction_sessions(store: &NativeStore) -> Vec<String> {
     let mut ids = Vec::new();
-    for _ in 0..129 {
+    for _ in 0..db::CONTEXT_CACHE_SESSIONS {
         ids.push(session(store, 0).await);
     }
     ids

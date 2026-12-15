@@ -156,7 +156,6 @@ impl ViewStore {
         &mut self,
         sid: &str,
     ) -> db::Result<(Weak<()>, Vec<serde_json::Value>)> {
-        const LIMIT: usize = 64;
         let Some(dir) = self.scope(Some(sid)) else {
             return Ok((Weak::new(), Vec::new()));
         };
@@ -174,7 +173,7 @@ impl ViewStore {
         };
         let reply = (Arc::downgrade(&entry.revision), entry.rows.clone());
         self.notes.push_front(entry);
-        self.notes.truncate(LIMIT);
+        self.notes.truncate(db::CONTEXT_CACHE_SESSIONS);
         Ok(reply)
     }
 

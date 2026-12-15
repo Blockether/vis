@@ -4,6 +4,9 @@
 //! `vis-store-sqlite`, implements each focused trait.
 //! The host calls a store on one store thread, so a method is synchronous.
 
+/// Session count limit for context views and their revision tokens.
+pub const CONTEXT_CACHE_SESSIONS: usize = 1_000;
+
 mod error;
 mod port;
 

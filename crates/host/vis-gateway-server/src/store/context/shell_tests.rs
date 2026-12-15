@@ -8,7 +8,7 @@ fn store() -> NativeStore {
 fn shell_reads_refresh_recency_and_idle_samples_expire() {
     let store = store();
     let live = Shells::from_iter([("terminal".into(), json!({"running":true}))]);
-    for i in 0..64 {
+    for i in 0..db::CONTEXT_CACHE_SESSIONS {
         store.set_session_shells(&i.to_string(), &live);
     }
     assert_eq!(store.shells.current("0"), live);
@@ -45,11 +45,11 @@ fn unchanged_shell_publication_refreshes_without_encoding_again() {
     let store = store();
     let live = Shells::from_iter([("terminal".into(), json!({"running":true}))]);
     store.set_session_shells("a", &live);
-    for i in 1..64 {
+    for i in 1..db::CONTEXT_CACHE_SESSIONS {
         store.set_session_shells(&i.to_string(), &live);
     }
     store.set_session_shells("a", &live);
-    assert_eq!(store.shells.lock().encodes, 64);
+    assert_eq!(store.shells.lock().encodes, db::CONTEXT_CACHE_SESSIONS);
     store.set_session_shells("new", &live);
     assert_eq!(store.shells.current("a"), live);
     assert!(store.shells.current("1").is_empty());

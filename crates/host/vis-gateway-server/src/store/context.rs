@@ -264,7 +264,7 @@ impl Worker {
         // A sample published before any identity was known cannot be trusted.
         self.forget_context(sid);
         // Four caches plus one batch between sweeps.
-        if self.identities.len() >= 5 * cache::MAX_SESSIONS {
+        if self.identities.len() >= 5 * db::CONTEXT_CACHE_SESSIONS {
             self.prune_identities();
         }
         self.identities.insert(sid.to_owned(), identity);
