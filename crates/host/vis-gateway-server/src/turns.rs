@@ -2303,7 +2303,7 @@ struct TurnPolicy {
     trusted_task: Option<i64>,
     unacked: RefCell<Vec<i64>>,
     context_sync: RefCell<vis_engine::context::ContextSync>,
-    view_revision: RefCell<Option<std::sync::Weak<()>>>,
+    view_revision: RefCell<Option<crate::view_store::NotesRevision>>,
     due: RefCell<Vec<i64>>,
     resumed: bool,
     sections: Vec<prompt::Section>,
@@ -2835,18 +2835,22 @@ impl driver::Policy for TurnPolicy {
     async fn input(&self, run: &Run, index: u64) -> Vec<Message> {
         let mut input = Vec::new();
         let store = &self.host.0.store;
+        let checked_at = std::time::Instant::now();
         if self
             .view_revision
             .borrow()
             .as_ref()
-            .is_none_or(|revision| revision.strong_count() == 0)
+            .is_none_or(|revision| !revision.is_current(checked_at))
         {
             let Ok((revision, rows)) = store.app_notes(self.sid.clone()).await else {
                 self.view_revision.take();
                 return input;
             };
             self.context_sync.borrow_mut().replace_apps(rows);
-            self.view_revision.replace(Some(revision));
+            self.view_revision
+                .replace(Some(crate::view_store::NotesRevision::new(
+                    revision, checked_at,
+                )));
         }
         let sample = index == 1
             || self

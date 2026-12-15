@@ -3,7 +3,7 @@ use crate::{
     sessions::latest_state,
     turns::{CHAIN, latest_turn},
 };
-use rusqlite::{Connection, ToSql, params, types::Value as SqlValue};
+use rusqlite::{Connection, params, params_from_iter, types::Value as SqlValue};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -33,16 +33,12 @@ fn copy(
             })
             .collect::<rusqlite::Result<Vec<_>>>()
     })?;
-    let parameters = values
-        .iter()
-        .map(|value| value as &dyn ToSql)
-        .collect::<Vec<_>>();
     db.execute(
         &format!(
             "INSERT INTO {table}({}) VALUES ({marks})",
             columns.join(",")
         ),
-        parameters.as_slice(),
+        params_from_iter(values),
     )?;
     Ok(())
 }
@@ -56,12 +52,113 @@ fn iteration_copy_fields(db: &Connection) -> Result<String> {
         .join(","))
 }
 
+#[derive(Default)]
+struct ForkIds {
+    attachments: BTreeMap<String, String>,
+}
+
+struct CopiedRun<'a> {
+    old_turn: &'a str,
+    old_state: &'a str,
+    turn: &'a str,
+    state: &'a str,
+}
+
+impl CopiedRun<'_> {
+    fn iteration(&self, scope: &Value) -> Option<u64> {
+        if scope.get("turn_id")? != self.old_turn || scope.get("state_id")? != self.old_state {
+            return None;
+        }
+        scope.get("iteration")?.as_u64()
+    }
+
+    fn scope(&self, iteration: u64) -> Value {
+        serde_json::json!({"turn_id":self.turn,"state_id":self.state,"iteration":iteration})
+    }
+
+    fn remap_scope(&self, scope: &Value, outcomes: &BTreeMap<u64, bool>) -> Option<Value> {
+        let iteration = self.iteration(scope)?;
+        let previous = scope
+            .get("previous")
+            .and_then(|prior| self.iteration(prior))
+            .filter(|position| outcomes.get(position) == Some(&true))
+            .map(|position| self.scope(position));
+        // A missing iteration is still pending. A failed one cannot show an image.
+        if outcomes.get(&iteration) == Some(&false) {
+            return previous;
+        }
+        let mut mapped = self.scope(iteration);
+        if let Some(previous) = previous {
+            mapped.as_object_mut()?.insert("previous".into(), previous);
+        }
+        Some(mapped)
+    }
+
+    fn reinspections(&self, db: &Connection, ids: &ForkIds, text: &str) -> Result<SqlValue> {
+        let Value::Object(shown) = payload::json(text)? else {
+            return Err(Error::Invalid("Image reinspections must be an object."));
+        };
+        let outcomes = rows(
+            db,
+            "SELECT position,status='done' FROM session_turn_iteration WHERE session_turn_state_id=?1",
+            [self.old_state],
+            |r| Ok((r.get::<_, u64>(0)?, r.get::<_, bool>(1)?)),
+        )?
+        .into_iter()
+        .collect::<BTreeMap<_, _>>();
+        let mut copied = serde_json::Map::new();
+        for (id, scope) in shown {
+            let Some(attachment) = ids.attachments.get(&id) else {
+                continue;
+            };
+            if let Some(mapped) = self.remap_scope(&scope, &outcomes) {
+                copied.insert(attachment.clone(), mapped);
+            }
+        }
+        if copied.is_empty() {
+            return Ok(SqlValue::Null);
+        }
+        Ok(payload::pack(&Value::Object(copied))?.into())
+    }
+
+    // Only folds and pressure inherit across retries. Image deltas belong to one run.
+    fn turn_facts(&self, db: &Connection, ids: &ForkIds) -> Result<Vec<(&'static str, SqlValue)>> {
+        let mut statement = db.prepare_cached(
+            "SELECT fold_intents,fold_revision,pressure_measurement,pressure_stale,
+                    CASE WHEN id=?2 THEN image_reinspections END AS shown
+             FROM session_turn_state WHERE session_turn_soul_id=?1 ORDER BY version DESC",
+        )?;
+        let mut attempts = statement.query([self.old_turn, self.old_state])?;
+        let mut facts = vec![
+            ("fold_intents", SqlValue::Null),
+            ("fold_revision", SqlValue::Null),
+            ("pressure_measurement", SqlValue::Null),
+            ("pressure_stale", SqlValue::Null),
+        ];
+        let mut shown = SqlValue::Null;
+        while let Some(row) = attempts.next()? {
+            for (field, value) in facts
+                .iter_mut()
+                .filter(|(_, value)| value == &SqlValue::Null)
+            {
+                *value = row.get(*field)?;
+            }
+            if let Some(text) = row.get::<_, Option<String>>("shown")? {
+                shown = self.reinspections(db, ids, &text)?;
+            }
+        }
+        facts.push(("image_reinspections", shown));
+        Ok(facts)
+    }
+}
+
 fn copy_turn(
     db: &Connection,
     old: &str,
     new_state: &str,
     position: i64,
     now: i64,
+    ids: &mut ForkIds,
 ) -> Result<String> {
     let id = new_id(db)?;
     let state = new_id(db)?;
@@ -70,12 +167,52 @@ fn copy_turn(
         SELECT ?2,position,council_entry_id FROM session_turn_council_entry WHERE session_turn_soul_id=?1",params![old,id])?;
     db.execute("INSERT INTO session_turn_soul(id,session_state_id,position,user_request,request_kind,council_entry_id,created_at,display_request,checkpoint_pruned)
         SELECT ?2,?3,?4,user_request,request_kind,council_entry_id,min(created_at,?5-1),display_request,checkpoint_pruned FROM session_turn_soul WHERE id=?1",params![old,id,new_state,position,now])?;
-    let mut state_changes = vec![
+    let source = rows(
+        db,
+        "SELECT id FROM session_turn_iteration WHERE session_turn_state_id=?1 ORDER BY id",
+        [&old_state],
+        |r| r.get::<_, String>(0),
+    )?;
+    // The gallery sorts by iteration ID within a turn. Keep the order when
+    // assigning the fresh IDs, independently of the transcript step order.
+    let mut copies = source
+        .iter()
+        .map(|_| new_id(db))
+        .collect::<Result<Vec<_>>>()?;
+    copies.sort_unstable();
+    let iterations: BTreeMap<_, _> = source.into_iter().zip(copies).collect();
+    let mut attachments = BTreeMap::new();
+    for (from, owner) in rows(
+        db,
+        "SELECT id,session_turn_iteration_id FROM session_attachment WHERE session_turn_soul_id=?1",
+        [old],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
+    )? {
+        if owner
+            .as_ref()
+            .is_none_or(|key| iterations.contains_key(key))
+        {
+            let to = new_id(db)?;
+            ids.attachments.insert(from.clone(), to.clone());
+            attachments.insert(from, (to, owner));
+        }
+    }
+    let run = CopiedRun {
+        old_turn: old,
+        old_state: &old_state,
+        turn: &id,
+        state: &state,
+    };
+    let mut state_changes = run.turn_facts(db, ids)?;
+    state_changes.extend([
         ("id", state.clone().into()),
         ("session_turn_soul_id", id.clone().into()),
         ("version", 0.into()),
         ("forked_from_session_turn_state_id", SqlValue::Null),
-    ];
+        // The insert trigger fills these keys for states with facts.
+        ("fact_branch", SqlValue::Null),
+        ("fact_position", SqlValue::Null),
+    ]);
     if one(
         db,
         "SELECT 1 FROM session_turn_state WHERE id=?1 AND status='running'",
@@ -104,34 +241,6 @@ fn copy_turn(
         ]);
     }
     copy(db, "session_turn_state", "*", &old_state, &state_changes)?;
-    let source = rows(
-        db,
-        "SELECT id FROM session_turn_iteration WHERE session_turn_state_id=?1 ORDER BY id",
-        [&old_state],
-        |r| r.get::<_, String>(0),
-    )?;
-    // The gallery sorts by iteration ID within a turn. Keep the order when
-    // assigning the fresh IDs, independently of the transcript step order.
-    let mut copies = source
-        .iter()
-        .map(|_| new_id(db))
-        .collect::<Result<Vec<_>>>()?;
-    copies.sort_unstable();
-    let iterations: BTreeMap<_, _> = source.into_iter().zip(copies).collect();
-    let mut attachments = BTreeMap::new();
-    for (from, owner) in rows(
-        db,
-        "SELECT id,session_turn_iteration_id FROM session_attachment WHERE session_turn_soul_id=?1",
-        [old],
-        |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
-    )? {
-        if owner
-            .as_ref()
-            .is_none_or(|key| iterations.contains_key(key))
-        {
-            attachments.insert(from, (new_id(db)?, owner));
-        }
-    }
     let fields = iteration_copy_fields(db)?;
     for from in rows(
         db,
@@ -217,9 +326,11 @@ impl SqliteStore {
                 SELECT s.group_id,s.project_id,coalesce((SELECT max(member.project_position)+1
                 FROM session_soul member WHERE member.project_id=s.project_id),0) FROM session_soul s WHERE s.id=?1)
                 WHERE dest.id=?2",params![sid,id])?;
+            let mut ids = ForkIds::default();
             let mut remap = Vec::with_capacity(last + 1);
-            for (position, turn) in turns.iter().take(last + 1).enumerate() {
-                remap.push((turn.clone(), copy_turn(db,turn,&state,position as i64+1,now)?));
+            for (position, turn) in (1_i64..).zip(turns.iter().take(last + 1)) {
+                let copied = copy_turn(db, turn, &state, position, now, &mut ids)?;
+                remap.push((turn.clone(), copied));
             }
             let whole = last + 1 == turns.len();
             let checkpoints = crate::checkpoints::fork(db, sid, &id, &remap, whole)?;
@@ -244,4 +355,67 @@ fn remap_attachment_ids<'a>(input: &mut Value, id_for: impl Fn(&str) -> Option<&
         }
     }
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Connection, CopiedRun, ForkIds, Result, SqlValue, payload};
+    use serde_json::json;
+
+    #[test]
+    fn fork_keeps_pending_images_and_falls_back_after_failure() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(
+            "CREATE TABLE session_turn_iteration(session_turn_state_id,position,status);
+             INSERT INTO session_turn_iteration VALUES ('s',1,'done'),('s',2,'failed');",
+        )?;
+        let run = CopiedRun {
+            old_turn: "t",
+            old_state: "s",
+            turn: "copy",
+            state: "new",
+        };
+        let mut ids = ForkIds::default();
+        ids.attachments.insert("a".into(), "x".into());
+        ids.attachments.insert("b".into(), "y".into());
+        let previous = json!({"turn_id":"t","state_id":"s","iteration":1});
+        let shown = json!({
+            "a":{"turn_id":"t","state_id":"s","iteration":2,"previous":previous},
+            "b":{"turn_id":"t","state_id":"s","iteration":3,"previous":previous}
+        });
+        let done = json!({"turn_id":"copy","state_id":"new","iteration":1});
+        let expected = json!({
+            "x":done,
+            "y":{"turn_id":"copy","state_id":"new","iteration":3,"previous":done}
+        });
+        assert_eq!(
+            run.reinspections(&db, &ids, &payload::pack(&shown)?)?,
+            SqlValue::Text(payload::pack(&expected)?)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn fork_takes_latest_non_null_value_per_fact() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(
+            "CREATE TABLE session_turn_state(id,session_turn_soul_id,version,fold_intents,
+                fold_revision,pressure_measurement,pressure_stale,image_reinspections);
+             INSERT INTO session_turn_state VALUES
+                ('old','t',0,'[]',1,'{}',0,'{}'),
+                ('s','t',1,'[1]',2,NULL,1,NULL);",
+        )?;
+        let run = CopiedRun {
+            old_turn: "t",
+            old_state: "s",
+            turn: "copy",
+            state: "new",
+        };
+        let facts = run.turn_facts(&db, &ForkIds::default())?;
+        assert!(facts.contains(&("fold_revision", SqlValue::Integer(2))));
+        assert!(facts.contains(&("pressure_measurement", SqlValue::Text("{}".into()))));
+        assert!(facts.contains(&("pressure_stale", SqlValue::Integer(1))));
+        assert!(facts.contains(&("image_reinspections", SqlValue::Null)));
+        Ok(())
+    }
 }

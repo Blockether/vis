@@ -17,6 +17,35 @@ impl Drop for Temp {
 }
 
 #[test]
+fn exhausted_revisions_never_reuse_a_cache_token() {
+    let store = SqliteStore::memory().unwrap();
+    store.pool().unwrap().revisions.lock().unwrap().next = u64::MAX - 1;
+    let last = store.session_revision("last").unwrap();
+    assert_eq!(last.0, u64::MAX);
+    assert!(store.session_revision("other").is_err());
+    assert_eq!(store.session_revision("last").unwrap(), last);
+}
+
+#[test]
+fn only_changed_session_metadata_invalidates_its_token() {
+    let store = SqliteStore::memory().unwrap();
+    let a = store.session_revision("a").unwrap();
+    let b = store.session_revision("b").unwrap();
+    store.write_session_metadata("a", |_| Ok(())).unwrap();
+    assert_eq!(store.session_revision("a").unwrap(), a);
+    store
+        .write_session_metadata("a", |db| {
+            db.execute_batch(
+                "CREATE TEMP TABLE changes(n INTEGER); INSERT INTO changes VALUES(1);",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert_ne!(store.session_revision("a").unwrap(), a);
+    assert_eq!(store.session_revision("b").unwrap(), b);
+}
+
+#[test]
 fn checkpoint_rows_stay_bounded_across_captures() {
     let store = SqliteStore::memory().unwrap();
     let key = vis_store::CheckpointIdentity {
@@ -266,8 +295,7 @@ fn upgrades_old_iteration_layout_without_rewriting_rows() {
 #[test]
 fn upgrades_generation_31_with_display_request() {
     let temp = Temp::new();
-    SqliteStore::open(&temp.0).unwrap().close();
-    let conn = Connection::open(temp.0.join("store.db")).unwrap();
+    let conn = legacy_turn_store(&temp);
     conn.execute_batch(
         "DROP TABLE secret; -- the table of generation 38
          DROP TABLE runtime_checkpoint;
@@ -281,6 +309,10 @@ fn upgrades_generation_31_with_display_request() {
     .unwrap();
     drop(conn);
     let store = SqliteStore::open(&temp.0).unwrap();
+    assert_eq!(
+        store.session_reinspections("session").unwrap()["photo"],
+        serde_json::json!({"turn_id":"a","iteration":1})
+    );
     store
         .read(|db| {
             assert_eq!(
@@ -1363,4 +1395,397 @@ fn upgrade_keeps_checkpoint_data_when_the_saved_release_is_gone() {
     assert_eq!(head.identity, key);
     assert_eq!(head.codec.id, "toy-data");
     assert_no_release_columns(&store);
+}
+
+fn empty_legacy_store(temp: &Temp) -> Connection {
+    SqliteStore::open(&temp.0).unwrap().close();
+    let db = Connection::open(temp.0.join("store.db")).unwrap();
+    db.execute_batch(
+        "DROP TRIGGER trg_turn_fact_ai;
+         DROP TRIGGER trg_turn_fact_au;
+         DROP INDEX idx_turn_fact_fold_intents;
+         DROP INDEX idx_turn_fact_fold_revision;
+         DROP INDEX idx_turn_fact_pressure_measurement;
+         DROP INDEX idx_turn_fact_pressure_stale;
+         DROP INDEX idx_turn_fact_image_reinspections;
+         ALTER TABLE session_turn_state DROP COLUMN fact_branch;
+         ALTER TABLE session_turn_state DROP COLUMN fact_position;
+         ALTER TABLE session_turn_state DROP COLUMN fold_intents;
+         ALTER TABLE session_turn_state DROP COLUMN fold_revision;
+         ALTER TABLE session_turn_state DROP COLUMN pressure_measurement;
+         ALTER TABLE session_turn_state DROP COLUMN pressure_stale;
+         ALTER TABLE session_turn_state DROP COLUMN image_reinspections;
+         ALTER TABLE session_turn_state ADD COLUMN ctx TEXT;
+         UPDATE vis_schema SET generation=41 WHERE id=1;",
+    )
+    .unwrap();
+    db
+}
+
+#[test]
+fn empty_turn_table_upgrades_to_the_fresh_schema() {
+    let temp = Temp::new();
+    let columns = |store: &SqliteStore| {
+        store
+            .read(|db| {
+                rows(
+                    db,
+                    "SELECT name FROM pragma_table_info('session_turn_state') ORDER BY cid",
+                    [],
+                    |r| r.get::<_, String>(0),
+                )
+            })
+            .unwrap()
+    };
+    let fresh = columns(&SqliteStore::memory().unwrap());
+    assert!(!fresh.iter().any(|name| name == "ctx"));
+    drop(empty_legacy_store(&temp));
+    assert_eq!(columns(&SqliteStore::open(&temp.0).unwrap()), fresh);
+}
+
+fn legacy_turn_store(temp: &Temp) -> Connection {
+    let db = empty_legacy_store(temp);
+    db.execute_batch(
+        "INSERT INTO session_soul(id,created_at) VALUES('session',0);
+         INSERT INTO session_root(id,root,created_at) VALUES('work','/',0),('l','/',1),('r','/',2);
+         INSERT INTO session_state(id,session_soul_id,root_id,version,parent_state_id,created_at)
+         VALUES('base','session','work',0,NULL,0),('left','session','l',1,'base',1),
+               ('right','session','r',2,'base',2);
+         INSERT INTO session_turn_soul(id,session_state_id,position,created_at)
+         VALUES('a','base',1,0),('b','left',1,1),('c','right',1,2);
+         INSERT INTO session_turn_state(id,session_turn_soul_id,version,status,created_at,ctx)
+         VALUES('parent','a',0,'done',0,NULL),
+               ('sibling','b',0,'done',1,'{\"session_summaries\":[],\"session_summaries_revision\":9}'),
+               ('child','c',0,'done',2,'{\"pressure_stale\":false,\"session_env\":{}}');
+         INSERT INTO session_turn_iteration(id,session_turn_state_id,position,status,code,created_at)
+         VALUES('parent-step','parent',1,'done','',0);
+         UPDATE session_turn_state SET ctx='{\"image_reinspections\":{\"photo\":{\"turn_id\":\"a\",\"iteration\":1}}}'
+         WHERE id='parent';
+         UPDATE session_turn_state SET duration_ms=123,content_json='[1]' WHERE id='parent';",
+    )
+    .unwrap();
+    db
+}
+
+#[test]
+fn upgraded_measurements_follow_branches_retries_and_exclusions() {
+    use vis_store::UsageStore as _;
+
+    let temp = Temp::new();
+    let db = legacy_turn_store(&temp);
+    db.execute_batch(
+        "UPDATE session_turn_state SET status='running' WHERE id='parent';
+         UPDATE session_turn_iteration SET input_tokens=11 WHERE id='parent-step';
+         INSERT INTO session_turn_iteration(id,session_turn_state_id,position,status,code,created_at,input_tokens)
+         VALUES('other','sibling',1,'done','',7,99),('old','child',1,'done','',2,22),
+               ('zero','child',2,'done','',3,0);
+         INSERT INTO session_turn_state(id,session_turn_soul_id,version,status,created_at)
+         VALUES('retry','c',1,'running',4);
+         DROP VIEW session_turn_contribution_source;
+         CREATE VIEW session_turn_contribution_source AS SELECT turn_id FROM session_turn_contribution;
+         CREATE TRIGGER trg_session_turn_contribution_refresh
+         INSTEAD OF INSERT ON session_turn_contribution_source BEGIN SELECT 1; END;
+         DROP INDEX idx_iteration_measured;
+         DROP INDEX idx_turn_measured;
+         ALTER TABLE session_turn_contribution DROP COLUMN measured_branch;",
+    )
+    .unwrap();
+    drop(db);
+    let store = SqliteStore::open(&temp.0).unwrap();
+    let latest = |exclude| {
+        store
+            .previous_session_request_usage("session", exclude)
+            .unwrap()
+            .map(|usage| usage.last_request_tokens)
+    };
+    let health = || {
+        store
+            .session_usage("session", false)
+            .unwrap()
+            .unwrap()
+            .health
+            .unwrap()
+    };
+    assert_eq!(health().last_request_tokens, 11);
+    assert!(health().stale);
+    assert_eq!(latest(None), Some(11));
+    assert_eq!(latest(Some("a")), None);
+    store
+        .write(|db| {
+            db.execute_batch(
+                "INSERT INTO session_turn_iteration(id,session_turn_state_id,position,status,code,created_at,input_tokens)
+                 VALUES('new','retry',1,'done','',5,33);",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(latest(None), Some(33));
+    assert_eq!(health().last_request_tokens, 33);
+    assert_eq!(health().call, 2);
+    assert!(!health().stale);
+    assert_eq!(latest(Some("c")), Some(11));
+    store
+        .write(|db| {
+            db.execute(
+                "UPDATE session_turn_iteration SET input_tokens=0 WHERE id='new'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(latest(None), Some(11));
+    store
+        .write(|db| {
+            db.execute("DELETE FROM session_turn_state WHERE id='retry'", [])?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(latest(None), Some(22));
+}
+
+#[test]
+fn upgraded_sparse_facts_follow_turn_position_and_skip_empty_runs() {
+    let temp = Temp::new();
+    let db = legacy_turn_store(&temp);
+    db.execute_batch(
+        r#"INSERT INTO session_turn_soul(id,session_state_id,position,created_at)
+           VALUES('d','right',2,3),('e','right',3,4);
+           INSERT INTO session_turn_state(id,session_turn_soul_id,version,status,created_at,ctx)
+           VALUES('second','d',0,'done',3,'{"session_summaries":[],"session_summaries_revision":2}'),
+                 ('empty','e',0,'running',4,NULL),
+                 ('retry','c',1,'done',2,'{"session_summaries":[],"session_summaries_revision":1}');"#,
+    )
+    .unwrap();
+    drop(db);
+
+    let store = SqliteStore::open(&temp.0).unwrap();
+    assert_eq!(store.session_folds("session").unwrap().revision, 2);
+    let intents = serde_json::json!([{"gist":"new"}]);
+    assert!(store.save_folds("e", "empty", 2, &intents).unwrap());
+    let folds = store.session_folds("session").unwrap();
+    assert_eq!(folds.revision, 3);
+    assert_eq!(folds.intents, intents);
+    assert!(store.session_pressure("session").unwrap().stale);
+
+    store
+        .write(|db| {
+            db.execute_batch(
+                "UPDATE session_turn_state SET status='done' WHERE id='empty';
+                 INSERT INTO session_turn_soul(id,session_state_id,position,created_at)
+                 VALUES('f','right',4,5);
+                 INSERT INTO session_turn_state(id,session_turn_soul_id,version,status,created_at,
+                                                fold_revision,fold_intents,fact_branch,fact_position)
+                 VALUES('copy','f',0,'done',5,4,'[]','left',1);",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(store.session_folds("session").unwrap().revision, 4);
+}
+
+#[test]
+fn a_legacy_projection_alone_leaves_no_fact_keys() {
+    let temp = Temp::new();
+    let db = legacy_turn_store(&temp);
+    db.execute_batch(
+        r#"UPDATE session_turn_state SET ctx='{"projected_input_tokens":500,
+           "session_utilization":{"projected_input_tokens":500}}' WHERE id='child';"#,
+    )
+    .unwrap();
+    drop(db);
+    let store = SqliteStore::open(&temp.0).unwrap();
+    store
+        .read(|db| {
+            assert!(db.prepare(
+                "SELECT 1 FROM session_turn_state WHERE id='child' AND fact_branch IS NULL
+                 AND fact_position IS NULL AND pressure_measurement IS NULL AND pressure_stale IS NULL"
+            )?.exists([])?);
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn upgrade_keeps_turn_facts_on_their_branches_across_reopen() {
+    use serde_json::json;
+
+    let temp = Temp::new();
+    let db = legacy_turn_store(&temp);
+    let intents = json!([{"gist":"long summary ".repeat(100_000)}]);
+    let measurement = json!({
+        "latest_measured_input_tokens":42000, "model_input_limit":50000, "auto_compress_above":45000
+    });
+    let mut utilization = measurement.clone();
+    utilization["projected_input_tokens"] = json!(777);
+    utilization["hint"] = json!("Fold t1 now");
+    utilization["policy"] = json!({"fold":"t1"});
+    let packed = crate::packed_json::pack(&json!({
+        "session_summaries":intents, "session_summaries_revision":3,
+        "session_utilization":utilization, "pressure_stale":true, "projected_input_tokens":777,
+        "image_reinspections":{"photo":{"turn_id":"a","iteration":1}}, "session_public":{"discard":true}
+    }))
+    .unwrap();
+    assert!(matches!(packed, rusqlite::types::Value::Blob(_)));
+    db.execute(
+        "UPDATE session_turn_state SET ctx=?1 WHERE id='parent'",
+        [packed],
+    )
+    .unwrap();
+    // A later projection without a measurement must not mask the parent's reading.
+    db.execute(
+        "UPDATE session_turn_state SET ctx=?1 WHERE id='child'",
+        [json!({
+            "pressure_stale":false,"session_utilization":{"hint":"Fold t2"},
+            "image_reinspections":{"photo":{"turn_id":"a","iteration":1}}
+        })
+        .to_string()],
+    )
+    .unwrap();
+    drop(db);
+
+    for _ in 0..2 {
+        let store = SqliteStore::open(&temp.0).unwrap();
+        let folds = store.session_folds("session").unwrap();
+        assert_eq!(folds.revision, 3);
+        assert_eq!(folds.intents, intents);
+        let pressure = store.session_pressure("session").unwrap();
+        assert_eq!(pressure.measurement.as_ref(), Some(&measurement));
+        assert!(!pressure.stale);
+        assert_eq!(
+            store.session_reinspections("session").unwrap()["photo"],
+            json!({"turn_id":"a","iteration":1})
+        );
+        store
+            .read(|db| {
+                assert!(
+                    !db.prepare(
+                        "SELECT name FROM pragma_table_info('session_turn_state')
+                                WHERE name='ctx'"
+                    )?
+                    .exists([])?
+                );
+                assert!(
+                    db.prepare(
+                        "SELECT 1 FROM session_turn_state WHERE id='parent'
+                AND duration_ms=123 AND content_json='[1]' AND pressure_stale=1"
+                    )?
+                    .exists([])?
+                );
+                assert!(
+                    db.prepare(
+                        "SELECT 1 FROM session_turn_state WHERE id='sibling'
+                AND fold_revision=9 AND fold_intents='[]' AND pressure_stale IS NULL"
+                    )?
+                    .exists([])?
+                );
+                assert!(
+                    db.prepare(
+                        "SELECT 1 FROM session_turn_state WHERE id='child'
+                AND pressure_stale=0 AND pressure_measurement IS NULL AND fold_revision IS NULL
+                AND fold_intents IS NULL AND image_reinspections IS NULL"
+                    )?
+                    .exists([])?
+                );
+                Ok(())
+            })
+            .unwrap();
+    }
+}
+
+#[test]
+fn upgrade_binds_only_committed_local_reinspections_to_their_run() {
+    use serde_json::json;
+
+    let temp = Temp::new();
+    let db = legacy_turn_store(&temp);
+    db.execute_batch(
+        r#"UPDATE session_turn_state SET ctx='{"image_reinspections":{
+             "local":{"turn_id":"c","iteration":1},
+             "failed":{"turn_id":"c","iteration":2},
+             "missing":{"turn_id":"c","iteration":3},
+             "wrong":{"turn_id":"c","iteration":1,"state_id":"parent"},
+             "photo":{"turn_id":"a","iteration":1}
+           }}' WHERE id='child';
+           INSERT INTO session_turn_state(id,session_turn_soul_id,version,status,created_at,ctx)
+           VALUES('retry','c',1,'done',3,'{"pressure_stale":true,"image_reinspections":{
+             "local":{"turn_id":"c","iteration":1},
+             "stale":{"turn_id":"c","iteration":1,"state_id":"child"},
+             "verified":{"turn_id":"c","iteration":1,"state_id":"retry"}
+           }}');
+           INSERT INTO session_turn_iteration(id,session_turn_state_id,position,status,code,created_at)
+           VALUES('first','child',1,'done','',2),('failed','child',2,'error','',2),
+                 ('again','retry',1,'done','',3);"#,
+    )
+    .unwrap();
+    drop(db);
+
+    let store = SqliteStore::open(&temp.0).unwrap();
+    store
+        .read(|db| {
+            for (state, key) in [
+                ("parent", "photo"),
+                ("child", "local"),
+                ("retry", "verified"),
+            ] {
+                let delta = db.query_row(
+                    "SELECT image_reinspections FROM session_turn_state WHERE id=?1",
+                    [state],
+                    |r| crate::packed_json::json(r, "image_reinspections"),
+                )?;
+                let turn = if state == "parent" { "a" } else { "c" };
+                let scope = json!({"turn_id":turn,"state_id":state,"iteration":1});
+                assert_eq!(delta, Some(json!({(key):scope})));
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert!(store.session_pressure("session").unwrap().stale);
+    let shown = store.session_reinspections("session").unwrap();
+    assert_eq!(shown.len(), 2);
+    assert_eq!(shown["photo"], json!({"turn_id":"a","iteration":1}));
+    assert_eq!(shown["verified"], json!({"turn_id":"c","iteration":1}));
+}
+
+#[test]
+fn invalid_turn_payload_rolls_back_schema_and_preceding_rows() {
+    for invalid in [
+        "x'00'",
+        "'{'",
+        "'{\"session_summaries\":42}'",
+        r#"'{"image_reinspections":[]}'"#,
+        r#"'{"session_utilization":[]}'"#,
+        r#"'{"session_utilization":{"latest_measured_input_tokens":-1}}'"#,
+        r#"'{"session_utilization":{"latest_measured_input_tokens":42,"model_input_limit":"bad"}}'"#,
+        r#"'{"session_utilization":{"auto_compress_above":1.5}}'"#,
+    ] {
+        let temp = Temp::new();
+        let db = legacy_turn_store(&temp);
+        db.execute_batch(&format!(
+            "UPDATE session_turn_state SET ctx={invalid} WHERE id='child';"
+        ))
+        .unwrap();
+        drop(db);
+        assert!(SqliteStore::open(&temp.0).is_err());
+        let db = Connection::open(temp.0.join("store.db")).unwrap();
+        assert_eq!(
+            db.query_row(GENERATION_READ, [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            41
+        );
+        assert!(
+            db.prepare("SELECT fold_intents FROM session_turn_state")
+                .is_err()
+        );
+        let raw: String = db
+            .query_row(
+                "SELECT ctx FROM session_turn_state WHERE id='sibling'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            raw,
+            r#"{"session_summaries":[],"session_summaries_revision":9}"#
+        );
+    }
 }

@@ -249,6 +249,218 @@ fn fork_at_turn_copies_a_prefix_with_fresh_ids_and_settings() {
 }
 
 #[test]
+fn fork_collapses_sparse_retries_at_each_prefix() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db, "source");
+    let first = turn(&db, &sid, "measure");
+    let state = db.turn_states(&first).unwrap()[0].state_id.clone();
+    let measurement = json!({"tokens":42});
+    assert!(db.save_pressure(&first, &state, &measurement).unwrap());
+    let retry = db.turn_retry(&first, None, None, None).unwrap().unwrap();
+    let intents = json!([{"summary":"early"}]);
+    assert!(db.save_folds(&first, &retry, 0, &intents).unwrap());
+    db.turn_retry(&first, None, None, None).unwrap().unwrap();
+    db.session_fork(
+        &sid,
+        &ForkSession {
+            root: "/branch".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .unwrap();
+    let second = turn(&db, &sid, "measure again");
+    let state = db.turn_states(&second).unwrap()[0].state_id.clone();
+    assert!(
+        db.save_pressure(&second, &state, &json!({"tokens":9}))
+            .unwrap()
+    );
+    let later = turn(&db, &sid, "later fold");
+    let state = db.turn_states(&later).unwrap()[0].state_id.clone();
+    assert!(db.save_folds(&later, &state, 1, &json!([])).unwrap());
+
+    let fork = |source: &str, through: &str| {
+        db.session_fork_with_state(source, through, "/fork", &mut |_, _| Ok(()))
+            .unwrap()
+            .unwrap()
+    };
+    let child = fork(&sid, &second);
+    let folds = FoldFacts {
+        revision: 1,
+        intents,
+    };
+    assert_eq!(db.session_folds(&child).unwrap(), folds);
+    assert_eq!(
+        db.session_pressure(&child).unwrap(),
+        PressureFacts {
+            measurement: Some(json!({"tokens":9})),
+            stale: false,
+        }
+    );
+    let prefix = fork(&child, &db.session_turns(&child).unwrap()[0].meta.id);
+    assert_eq!(db.session_folds(&prefix).unwrap(), folds);
+    assert_eq!(
+        db.session_pressure(&prefix).unwrap(),
+        PressureFacts {
+            measurement: Some(measurement),
+            stale: true,
+        }
+    );
+}
+
+#[test]
+fn fork_does_not_assign_a_discarded_show_to_the_same_retry_position() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db, "source");
+    let image = NewAttachment {
+        media_type: "image/png".into(),
+        base64: Some("eA==".into()),
+        ..Default::default()
+    };
+    let first = db
+        .turn_create(&NewTurn {
+            session_id: sid.clone(),
+            attachments: vec![image.clone()],
+            ..Default::default()
+        })
+        .unwrap();
+    let photo = db.turn_attachments(&first).unwrap()[0].info.id.clone();
+    let first_state = db.turn_states(&first).unwrap()[0].state_id.clone();
+    assert!(
+        db.save_reinspection(&first, &first_state, &photo, 1)
+            .unwrap()
+    );
+    db.iteration_append(&NewIteration {
+        turn_id: first.clone(),
+        ..Default::default()
+    })
+    .unwrap();
+    let done = FinishTurn {
+        status: Some(TurnStatus::Done),
+        ..Default::default()
+    };
+    assert!(db.turn_finish_run(&first, &first_state, &done).unwrap());
+    let point = turn(&db, &sid, "inspect");
+    let state = db.turn_states(&point).unwrap()[0].state_id.clone();
+    let step = NewIteration {
+        turn_id: point.clone(),
+        ..Default::default()
+    };
+    let original = db.iteration_append(&step).unwrap();
+    let discarded = db
+        .append_iteration_attachment(&original, &image)
+        .unwrap()
+        .unwrap();
+    assert!(db.save_reinspection(&point, &state, &photo, 2).unwrap());
+    assert!(db.save_reinspection(&point, &state, "outside", 2).unwrap());
+    db.iteration_append(&step).unwrap();
+    assert!(
+        db.save_reinspection(&point, &state, &discarded.id, 3)
+            .unwrap()
+    );
+    db.iteration_append(&step).unwrap();
+    let shown = db.session_reinspections(&sid).unwrap();
+    assert_eq!(shown[&photo], json!({"turn_id":point,"iteration":2}));
+    assert_eq!(shown[&discarded.id], json!({"turn_id":point,"iteration":3}));
+    db.turn_retry(&point, None, None, None).unwrap().unwrap();
+    db.iteration_append(&step).unwrap();
+    db.iteration_append(&step).unwrap();
+    db.iteration_append(&step).unwrap();
+    let shown = db.session_reinspections(&sid).unwrap();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[&photo], json!({"turn_id":first,"iteration":1}));
+    let later = turn(&db, &sid, "inspect again");
+    let state = db.turn_states(&later).unwrap()[0].state_id.clone();
+    assert!(db.save_reinspection(&later, &state, &photo, 1).unwrap());
+    db.iteration_append(&NewIteration {
+        turn_id: later.clone(),
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(
+        db.session_reinspections(&sid).unwrap()[&photo],
+        json!({"turn_id":later,"iteration":1})
+    );
+
+    let child = db
+        .session_fork_with_state(&sid, &point, "/fork", &mut |_, _| Ok(()))
+        .unwrap()
+        .unwrap();
+    let copied = db.session_turns(&child).unwrap();
+    let key = db.turn_attachments(&copied[0].meta.id).unwrap()[0]
+        .info
+        .id
+        .clone();
+    assert_ne!(key, photo);
+    let shown = db.session_reinspections(&child).unwrap();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(
+        shown[&key],
+        json!({"turn_id":copied[0].meta.id,"iteration":1})
+    );
+}
+
+#[test]
+fn fork_skips_pending_shows_and_remaps_the_last_success() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db, "source");
+    let point = db
+        .turn_create(&NewTurn {
+            session_id: sid.clone(),
+            attachments: vec![NewAttachment {
+                media_type: "image/png".into(),
+                base64: Some("eA==".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+    let photo = db.turn_attachments(&point).unwrap()[0].info.id.clone();
+    let state = db.turn_retry(&point, None, None, None).unwrap().unwrap();
+    let check = |has_success: bool| {
+        let child = db
+            .session_fork_with_state(&sid, &point, "/fork", &mut |_, _| Ok(()))
+            .unwrap()
+            .unwrap();
+        let copied = &db.session_turns(&child).unwrap()[0].meta.id;
+        let key = db.turn_attachments(copied).unwrap()[0].info.id.clone();
+        assert_ne!(key, photo);
+        let shown = db.session_reinspections(&child).unwrap();
+        let replay = db
+            .replay_reinspections(&child, copied, &[(&key, copied, 1)])
+            .unwrap();
+        if !has_success {
+            assert!(shown.is_empty());
+            assert!(replay.is_empty());
+            return;
+        }
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[&key], json!({"turn_id":copied,"iteration":1}));
+        assert_eq!(replay.len(), 1);
+        assert_eq!(replay[0].attachment.info.id, key);
+        assert_eq!(replay[0].scope, Some((1, 1)));
+    };
+    assert!(db.save_reinspection(&point, &state, &photo, 1).unwrap());
+    assert!(db.save_reinspection(&point, &state, "outside", 1).unwrap());
+    check(false);
+    db.iteration_append(&NewIteration {
+        turn_id: point.clone(),
+        ..Default::default()
+    })
+    .unwrap();
+    check(true);
+    assert!(db.save_reinspection(&point, &state, &photo, 2).unwrap());
+    check(true);
+    db.iteration_append(&NewIteration {
+        turn_id: point.clone(),
+        error: Some(json!({"message":"failed"})),
+        ..Default::default()
+    })
+    .unwrap();
+    check(true);
+}
+
+#[test]
 fn fork_before_first_checkpoint_stays_empty_even_after_pruning() {
     let db = SqliteStore::memory().unwrap();
     let parent = db
@@ -516,6 +728,36 @@ fn iteration_attachment_identity_uses_shared_fixture() {
 }
 
 #[test]
+fn interrupted_usage_counts_the_summary_once_and_excludes_cache_warms() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db, "summary");
+    for with_step in [false, true] {
+        let tid = turn(&db, &sid, "cancel");
+        if with_step {
+            db.iteration_append(&NewIteration {
+                turn_id: tid.clone(),
+                cost_usd: Some(0.25),
+                request_health: Some(json!({"cache-warms":[{"cost-usd":0.125}]})),
+                ..Default::default()
+            })
+            .unwrap();
+        }
+        let finish = FinishTurn {
+            status: Some(TurnStatus::Interrupted),
+            cost: Some(TurnCost {
+                total_cost: Some(if with_step { 0.875 } else { 0.5 }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(db.turn_finish(&tid, &finish).unwrap());
+    }
+    let usage = db.session_usage(&sid, false).unwrap().unwrap();
+    assert_eq!(usage.iteration_count, 1);
+    assert_eq!(usage.cost_usd, 1.25);
+}
+
+#[test]
 fn a_fold_invalidates_the_measured_call_even_before_the_next_iteration() {
     let db = SqliteStore::memory().unwrap();
     let sid = session(&db, "fold");
@@ -541,40 +783,20 @@ fn a_fold_invalidates_the_measured_call_even_before_the_next_iteration() {
     };
     measure(1200);
     assert!(!health().stale);
-    assert!(
-        db.turn_checkpoint_ctx(
-            &tid,
-            &state,
-            &json!({"session_summaries_revision":1,"pressure_stale":true})
-        )
-        .unwrap()
-    );
+    assert!(db.save_folds(&tid, &state, 0, &json!([])).unwrap());
     assert!(health().stale);
     assert!(
-        db.turn_merge_ctx(
-            &tid,
-            &state,
-            [("projected_input_tokens".into(), json!(700))]
-                .into_iter()
-                .collect()
-        )
-        .unwrap()
+        db.save_pressure(&tid, &state, &json!({"projected_input_tokens":700}))
+            .is_err()
     );
+    assert!(db.session_pressure(&sid).unwrap().stale);
     measure(0);
     let pending = health();
     assert_eq!(pending.last_request_tokens, 1200);
-    assert_eq!(pending.details["projected_input_tokens"], 700);
-    assert!(
-        db.turn_merge_ctx(
-            &tid,
-            &state,
-            [("pressure_stale".into(), json!(false))]
-                .into_iter()
-                .collect()
-        )
-        .unwrap()
-    );
+    assert!(!pending.details.contains_key("projected_input_tokens"));
     measure(720);
+    let reading = json!({"latest_measured_input_tokens":720});
+    assert!(db.save_pressure(&tid, &state, &reading).unwrap());
     let actual = health();
     assert!(!actual.stale);
     assert_eq!(actual.last_request_tokens, 720);

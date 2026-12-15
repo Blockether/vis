@@ -63,57 +63,298 @@ fn exact_turn_read_and_cas() {
 }
 
 #[test]
-fn confirmed_turn_context_cannot_overwrite_a_newer_run_or_drop_folds() {
+fn sparse_facts_follow_turn_order_across_retries_and_forks() {
     let db = SqliteStore::memory().unwrap();
     let sid = session(&db);
-    let first = turn(&db, &sid, "Fold the history");
-    let fold = json!({"session_summaries_revision":1,"session_summaries":[]});
-    db.turn_finish(
-        &first,
-        &FinishTurn {
-            status: Some(TurnStatus::Done),
-            ctx: Some(fold.clone()),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let id = turn(&db, &sid, "Open the runtime");
-    let state = db.turn_states(&id).unwrap()[0].state_id.clone();
-    let facts = || {
-        json!({"session_access":{"is_jailed":true,"changes_require":"reload"},
-        "session_env":{"host":{"os":"macos"}},"session_council":{"default_group_id":"fixture"}})
-        .as_object()
-        .unwrap()
-        .clone()
-    };
-    assert!(db.turn_merge_ctx(&id, &state, facts()).unwrap());
-    let saved = db.session_latest_ctx(&sid).unwrap().unwrap();
-    assert_eq!(
-        saved["session_summaries_revision"],
-        fold["session_summaries_revision"]
-    );
-    assert_eq!(saved["session_summaries"], fold["session_summaries"]);
-    assert_eq!(saved["session_access"]["is_jailed"], true);
+    assert_eq!(db.session_folds(&sid).unwrap().intents, json!([]));
+    assert_eq!(db.session_pressure(&sid).unwrap(), PressureFacts::default());
+    assert!(db.session_reinspections(&sid).unwrap().is_empty());
 
-    db.turn_finish_run(
-        &id,
-        &state,
-        &FinishTurn {
-            status: Some(TurnStatus::Done),
+    let first = turn(&db, &sid, "Measure");
+    let state = db.turn_states(&first).unwrap()[0].state_id.clone();
+    let measurement = json!({"latest_measured_input_tokens":100});
+    assert!(db.save_pressure(&first, &state, &measurement).unwrap());
+    assert!(db.save_reinspection(&first, &state, "a", 1).unwrap());
+    let step = NewIteration {
+        turn_id: first.clone(),
+        ..Default::default()
+    };
+    db.iteration_append(&step).unwrap();
+    assert_eq!(
+        db.session_reinspections(&sid).unwrap()["a"],
+        json!({"turn_id":first,"iteration":1})
+    );
+    let retry = db.turn_retry(&first, None, None, None).unwrap().unwrap();
+    db.iteration_append(&step).unwrap();
+    assert!(db.session_reinspections(&sid).unwrap().is_empty());
+    let intents = json!([{"summary":"first"}]);
+    assert!(!db.save_pressure(&first, &state, &json!({})).unwrap());
+    assert!(!db.save_reinspection(&first, &state, "b", 2).unwrap());
+    assert!(!db.save_folds(&first, &state, 0, &intents).unwrap());
+    assert!(db.save_folds(&first, &retry, 0, &intents).unwrap());
+    assert!(db.turn_finish(&first, &FinishTurn::default()).unwrap());
+    assert!(!db.save_folds(&first, &retry, 1, &json!([])).unwrap());
+    assert_eq!(
+        db.session_pressure(&sid).unwrap(),
+        PressureFacts {
+            measurement: Some(measurement.clone()),
+            stale: true
+        }
+    );
+
+    db.session_fork(
+        &sid,
+        &ForkSession {
+            root: "/fork".into(),
             ..Default::default()
         },
     )
     .unwrap();
-    assert!(!db.turn_merge_ctx(&id, &state, facts()).unwrap());
-    let retry = db.turn_retry(&id, None, None, None).unwrap().unwrap();
-    assert!(!db.turn_merge_ctx(&id, &state, facts()).unwrap());
-    assert!(db.turn_merge_ctx(&id, &retry, facts()).unwrap());
-    assert_eq!(db.session_latest_ctx(&sid).unwrap(), Some(saved));
-    let without_group = serde_json::Map::from_iter([("session_council".into(), json!(null))]);
-    assert!(db.turn_merge_ctx(&id, &retry, without_group).unwrap());
-    let saved = db.session_latest_ctx(&sid).unwrap().unwrap();
-    assert!(saved.get("session_council").is_none());
-    assert_eq!(saved["session_summaries"], fold["session_summaries"]);
+    let next = turn(&db, &sid, "Reinspect");
+    let run = db.turn_states(&next).unwrap()[0].state_id.clone();
+    let step = NewIteration {
+        turn_id: next.clone(),
+        ..Default::default()
+    };
+    db.iteration_append(&step).unwrap();
+    assert!(db.save_reinspection(&next, &run, "b", 2).unwrap());
+    db.iteration_append(&step).unwrap();
+    assert!(!db.save_folds(&next, &run, 0, &json!([])).unwrap());
+    assert_eq!(
+        db.session_folds(&sid).unwrap(),
+        FoldFacts {
+            revision: 1,
+            intents
+        }
+    );
+    assert!(db.save_pressure(&next, &run, &measurement).unwrap());
+    assert!(!db.session_pressure(&sid).unwrap().stale);
+    assert!(db.save_folds(&next, &run, 1, &json!([])).unwrap());
+    let pressure = db.session_pressure(&sid).unwrap();
+    assert_eq!(pressure.measurement, Some(measurement));
+    assert!(pressure.stale);
+    let shown = db.session_reinspections(&sid).unwrap();
+    assert_eq!(shown.len(), 1);
+    assert!(!shown.contains_key("a"));
+    assert_eq!(shown["b"], json!({"turn_id":next,"iteration":2}));
+    let later = turn(&db, &sid, "Unrelated");
+    assert!(!db.save_reinspection(&next, &run, "c", 1).unwrap());
+    assert!(db.turn_finish(&later, &FinishTurn::default()).unwrap());
+    assert_eq!(db.session_folds(&sid).unwrap().revision, 2);
+    assert_eq!(db.session_reinspections(&sid).unwrap(), shown);
+    assert_eq!(db.session_pressure(&sid).unwrap(), pressure);
+}
+
+#[test]
+fn fold_cas_uses_the_current_branch_and_rejects_running_siblings() {
+    let dir = std::env::temp_dir().join(format!("vis-fold-branch-{}", std::process::id()));
+    let db = SqliteStore::open(&dir).unwrap();
+    let sid = session(&db);
+    let base = turn(&db, &sid, "Base");
+    let state = db.turn_states(&base).unwrap()[0].state_id.clone();
+    assert!(db.save_folds(&base, &state, 0, &json!(["base"])).unwrap());
+    assert!(db.turn_finish(&base, &FinishTurn::default()).unwrap());
+    let fork = || {
+        db.session_fork(
+            &sid,
+            &ForkSession {
+                root: "/branch".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .unwrap()
+    };
+    fork();
+    let left = turn(&db, &sid, "Left");
+    let run = db.turn_states(&left).unwrap()[0].state_id.clone();
+    assert!(db.save_folds(&left, &run, 1, &json!(["left"])).unwrap());
+    let right_branch = fork();
+    let root = db.session_states(&sid).unwrap()[0].state_id.clone();
+    let external = rusqlite::Connection::open(db.path().unwrap()).unwrap();
+    external
+        .execute(
+            "UPDATE session_state SET parent_state_id=?2 WHERE id=?1",
+            [&right_branch, &root],
+        )
+        .unwrap();
+    assert!(!db.save_folds(&left, &run, 2, &json!([])).unwrap());
+    let right = turn(&db, &sid, "Right");
+    let run = db.turn_states(&right).unwrap()[0].state_id.clone();
+    assert_eq!(db.session_folds(&sid).unwrap().intents, json!(["base"]));
+    assert!(db.save_folds(&right, &run, 1, &json!(["right"])).unwrap());
+    assert_eq!(db.session_folds(&sid).unwrap().intents, json!(["right"]));
+    drop(external);
+    drop(db);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn turn_and_fact_commits_only_change_the_owning_revision() {
+    let db = SqliteStore::memory().unwrap();
+    let a = session(&db);
+    let b = session(&db);
+    let revision = |sid: &str| db.context_revision(sid).unwrap().unwrap();
+    let warm = revision(&a);
+    let mut previous = revision(&b);
+    let mut check = || {
+        assert_eq!(revision(&a), warm);
+        let current = revision(&b);
+        assert_ne!(current, previous);
+        previous = current;
+    };
+    let id = turn(&db, &b, "Measure");
+    check();
+    let state = db.turn_states(&id).unwrap()[0].state_id.clone();
+    assert!(db.save_pressure(&id, &state, &json!({"tokens":1})).unwrap());
+    check();
+    assert!(db.save_folds(&id, &state, 0, &json!([])).unwrap());
+    check();
+    assert!(db.save_reinspection(&id, &state, "image", 1).unwrap());
+    check();
+    assert!(!db.save_folds(&id, &state, 0, &json!([])).unwrap());
+    assert_eq!(revision(&b), previous);
+    assert_eq!(revision(&a), warm);
+}
+
+#[test]
+fn turn_creation_accounts_for_queue_ownership_and_rollback() {
+    let db = SqliteStore::memory().unwrap();
+    let a = session(&db);
+    let b = session(&db);
+    let queue = QueueUpdate {
+        turns: vec![PendingTurnInput {
+            turn_id: "queued".into(),
+            payload: json!({}),
+        }],
+        ..Default::default()
+    };
+    db.replace_session_queue(&a, &queue).unwrap();
+    let revision = |sid: &str| db.context_revision(sid).unwrap().unwrap();
+    let warm = revision(&a);
+    let before = revision(&b);
+    let mut input = NewTurn {
+        id: Some("queued".into()),
+        session_id: b.clone(),
+        attachments: vec![NewAttachment {
+            storage_uri: Some("file:///image".into()),
+            size: Some(-1),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    // The attachment fails after both the turn insert and the queue delete.
+    assert!(db.turn_create(&input).is_err());
+    assert_eq!(revision(&a), warm);
+    assert_eq!(revision(&b), before);
+    assert_eq!(db.list_pending_turns().unwrap().turns.len(), 1);
+    // A rollback must not absorb an earlier unclassified queue write.
+    db.replace_session_queue(&a, &queue).unwrap();
+    assert!(db.turn_create(&input).is_err());
+    assert_ne!(revision(&a), warm);
+    let warm = revision(&a);
+    let before = revision(&b);
+    input.attachments.clear();
+    db.turn_create(&input).unwrap();
+    assert_ne!(revision(&a), warm);
+    assert_ne!(revision(&b), before);
+
+    input.id = Some("local".into());
+    let warm = revision(&a);
+    let before = revision(&b);
+    db.turn_create(&input).unwrap();
+    assert_eq!(revision(&a), warm);
+    assert_ne!(revision(&b), before);
+}
+
+#[test]
+fn context_revision_isolates_metadata_and_invalidates_unknown_writes() {
+    let db = SqliteStore::memory().unwrap();
+    let a = session(&db);
+    let b = session(&db);
+    let revision = |sid: &str| db.context_revision(sid).unwrap().unwrap();
+    let warm = revision(&a);
+    let initial = revision(&b);
+    db.session_change_root(&b, "/other").unwrap();
+    let moved = revision(&b);
+    assert_ne!(moved, initial);
+    db.session_change_root(&b, "/other").unwrap();
+    assert_eq!(revision(&b), moved);
+    db.session_change_root(&b, "/work").unwrap();
+    let restored = revision(&b);
+    assert_ne!(restored, initial);
+    assert_ne!(restored, moved);
+    assert!(db.session_update_title(&b, Some("Edited")).unwrap());
+    assert_ne!(revision(&b), restored);
+    db.session_set_model_pref(&b, Some("provider"), Some("model"))
+        .unwrap();
+    db.session_set_favorite(&b, true).unwrap();
+    db.session_set_archived(&b, true).unwrap();
+    assert_eq!(revision(&a), warm);
+
+    db.session_fork(
+        &b,
+        &ForkSession {
+            root: "/new".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    // A scoped commit must not mask the preceding fork.
+    db.session_change_root(&b, "/after-fork").unwrap();
+    assert_ne!(revision(&a), warm);
+}
+
+#[test]
+fn context_revision_never_reuses_an_evicted_token() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db);
+    let before = db.context_revision(&sid).unwrap().unwrap();
+    for index in 0..1024 {
+        db.context_revision(&format!("other-{index}")).unwrap();
+    }
+    let fresh = db.context_revision(&sid).unwrap().unwrap();
+    assert_ne!(fresh, before);
+    assert_eq!(db.context_revision(&sid).unwrap().unwrap(), fresh);
+}
+
+#[test]
+fn context_revision_tracks_local_and_external_commits_and_skips_no_ops() {
+    let dir = std::env::temp_dir().join(format!("vis-facts-{}", std::process::id()));
+    let db = SqliteStore::open(&dir).unwrap();
+    let sid = session(&db);
+    let id = turn(&db, &sid, "Measure");
+    let state = db.turn_states(&id).unwrap()[0].state_id.clone();
+    let other = session(&db);
+    let revision = || db.context_revision(&sid).unwrap().unwrap();
+    let before = revision();
+    let save = || {
+        assert!(
+            db.save_pressure(&id, &state, &json!({"tokens":100}))
+                .unwrap()
+        );
+        assert!(db.save_reinspection(&id, &state, "image", 3).unwrap());
+    };
+    save();
+    let local = revision();
+    assert!(local.0 > before.0);
+    save();
+    assert_eq!(revision(), local);
+    let external = rusqlite::Connection::open(db.path().unwrap()).unwrap();
+    let unrelated = db.context_revision(&other).unwrap().unwrap();
+    external
+        .execute(
+            "UPDATE session_turn_state SET pressure_stale=1 WHERE id=?1",
+            [&state],
+        )
+        .unwrap();
+    db.session_change_root(&sid, "/changed").unwrap();
+    assert_ne!(revision().1, local.1);
+    assert_ne!(db.context_revision(&other).unwrap().unwrap().1, unrelated.1);
+    assert!(db.session_pressure(&sid).unwrap().stale);
+    drop(external);
+    drop(db);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

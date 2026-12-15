@@ -1,7 +1,13 @@
-//! Save fold intents in the active turn context. Project only model input.
+//! Save fold intents on the active branch. Project only model input.
 
 use super::*;
-use std::{ops::Range, sync::Arc};
+use std::{
+    cell::{Cell, RefCell},
+    ops::Range,
+    rc::Rc,
+    sync::Arc,
+};
+use tokio::sync::{Mutex, OwnedMutexGuard};
 use vis_engine::{
     fold::{self, FoldError, Intent, Scope, Visibility},
     request_health::HistoryEstimate,
@@ -135,17 +141,8 @@ fn validate_intent(intent: &Intent) -> Result<(), FoldError> {
     Ok(())
 }
 
-fn ledger(ctx: &Value) -> Result<Vec<Intent>, FoldError> {
-    if !ctx.is_object() {
-        return Err(refusal(
-            "vis/fold-invalid-context",
-            "Cannot read folds from the saved context.",
-        ));
-    }
-    let Some(raw) = ctx.get("session_summaries") else {
-        return Ok(vec![]);
-    };
-    let intents: Vec<Intent> = serde_json::from_value(raw.clone()).map_err(|_| {
+fn ledger(raw: Value) -> Result<Vec<Intent>, FoldError> {
+    let intents: Vec<Intent> = serde_json::from_value(raw).map_err(|_| {
         refusal(
             "vis/fold-legacy-ledger",
             "The saved fold selections use a format this gateway cannot project.",
@@ -155,17 +152,73 @@ fn ledger(ctx: &Value) -> Result<Vec<Intent>, FoldError> {
     Ok(intents)
 }
 
+// A runtime can replace its callback bindings while the same ledger is live.
+// Keep one gate per local ledger, only while a publisher holds or awaits it.
+type Gates = BTreeMap<*const fold::Ledger, std::sync::Weak<Mutex<()>>>;
+
+thread_local! {
+    static GATES: RefCell<Gates> = const { RefCell::new(BTreeMap::new()) };
+}
+
+pub(crate) struct Publication {
+    ledger: Rc<fold::Ledger>,
+    _guard: OwnedMutexGuard<()>,
+}
+
+pub(crate) async fn publication(ledger: &Rc<fold::Ledger>) -> Publication {
+    let gate = GATES.with_borrow_mut(|gates| {
+        gates.retain(|_, gate| gate.strong_count() != 0);
+        let entry = gates.entry(Rc::as_ptr(ledger)).or_default();
+        entry.upgrade().unwrap_or_else(|| {
+            let gate = Arc::new(Mutex::new(()));
+            *entry = Arc::downgrade(&gate);
+            gate
+        })
+    });
+    Publication {
+        ledger: ledger.clone(),
+        _guard: gate.lock_owned().await,
+    }
+}
+
+impl Publication {
+    fn apply(&self, intents: Vec<Intent>, count: Option<&Cell<u64>>) {
+        // Every committed fold appends an intent. An empty update is a no-op.
+        if intents.is_empty() {
+            return;
+        }
+        self.ledger.replace(intents);
+        if let Some(count) = count {
+            count.set(count.get().saturating_add(1));
+        }
+    }
+
+    // Cancellation drops only the reply. Block settlement and both writers
+    // wait for the ledger and the issuing block's count to advance together.
+    pub(crate) fn publish<E: 'static>(
+        self,
+        count: Option<Rc<Cell<u64>>>,
+        save: impl Future<Output = Result<(String, Vec<Intent>), E>> + 'static,
+    ) -> oneshot::Receiver<Result<String, E>> {
+        let (send, receive) = oneshot::channel();
+        crate::server::spawn_local(Box::pin(async move {
+            let result = save.await.map(|(reply, intents)| {
+                self.apply(intents, count.as_deref());
+                reply
+            });
+            drop(self);
+            drop(send.send(result));
+        }));
+        receive
+    }
+}
+
 impl NativeStore {
     pub(crate) fn saved_folds(
         &self,
         sid: String,
     ) -> StoreFuture<'_, Result<Vec<Intent>, FoldError>> {
-        self.call(move |w| {
-            Ok(w.db
-                .session_latest_ctx(&sid)?
-                .as_ref()
-                .map_or_else(|| Ok(Vec::new()), ledger))
-        })
+        self.call(move |w| Ok(ledger(w.db.session_folds(&sid)?.intents)))
     }
 
     pub(crate) fn fold_session(
@@ -195,10 +248,8 @@ fn fold_session(
     if !db.turn_run_is_active(&run.turn_id, &run.run_id)? {
         return Ok(Err(stale()));
     }
-    let mut ctx = db
-        .session_latest_ctx(&run.session_id)?
-        .unwrap_or_else(|| json!({}));
-    let mut intents = match ledger(&ctx) {
+    let saved = db.session_folds(&run.session_id)?;
+    let mut intents = match ledger(saved.intents) {
         Ok(intents) => intents,
         Err(error) => return Ok(Err(error)),
     };
@@ -252,7 +303,7 @@ fn fold_session(
     }
     let mut selection = match fold::select(&universe, &key, gist.as_ref()) {
         Ok(Some(selection)) => selection,
-        Ok(None) => return Ok(Ok(("fold_session: nothing to fold".into(), intents))),
+        Ok(None) => return Ok(Ok(("fold_session: nothing to fold".into(), Vec::new()))),
         Err(error) => return Ok(Err(error)),
     };
     selection.intent.issued_iteration = Some(iteration);
@@ -269,28 +320,13 @@ fn fold_session(
             && prior.turns.is_subset(&selection.intent.turns))
     });
     intents.push(selection.intent);
-    let Some(revision) = ctx["session_summaries_revision"]
-        .as_i64()
-        .unwrap_or_default()
-        .checked_add(1)
-    else {
-        return Ok(Err(stale()));
-    };
-    let Some(fields) = ctx.as_object_mut() else {
-        return Ok(Err(stale()));
-    };
-    // The measurement still stands, but its suggested key predates this fold.
-    if let Some(util) = fields
-        .get_mut("session_utilization")
-        .and_then(Value::as_object_mut)
-    {
-        util.shift_remove("hint");
-    }
-    fields.shift_remove("projected_input_tokens");
-    fields.insert("pressure_stale".into(), Value::Bool(true));
-    fields.insert("session_summaries_revision".into(), json!(revision));
-    fields.insert("session_summaries".into(), serde_json::to_value(&intents)?);
-    if !db.turn_checkpoint_ctx(&run.turn_id, &run.run_id, &ctx)? {
+    // The fold CAS marks pressure stale in the same write. Projections belong to the old revision.
+    if !db.save_folds(
+        &run.turn_id,
+        &run.run_id,
+        saved.revision,
+        &serde_json::to_value(&intents)?,
+    )? {
         return Ok(Err(stale()));
     }
     Ok(Ok((message, intents)))
@@ -306,10 +342,10 @@ mod tests {
 
     #[test]
     fn saved_fold_scope_must_name_a_canonical_completed_step() {
-        assert!(ledger(&json!({})).unwrap().is_empty());
+        assert!(ledger(json!([])).unwrap().is_empty());
         for scope in ["oops", "t0/i1", "t1/i0", "t01/i1", "t2/i3", "t3/i1"] {
-            let ctx = json!({"session_summaries":[{"issued_turn":2,"issued_iteration":3,"scopes":[scope]}]});
-            assert!(ledger(&ctx).is_err(), "{scope}");
+            let intents = json!([{"issued_turn":2,"issued_iteration":3,"scopes":[scope]}]);
+            assert!(ledger(intents).is_err(), "{scope}");
         }
     }
 
@@ -369,14 +405,14 @@ mod tests {
             &run.run_id,
             &db::FinishTurn {
                 status: Some(db::TurnStatus::Done),
-                ctx: Some(json!({})),
                 ..Default::default()
             },
         )
         .unwrap();
-        let saved = db.session_latest_ctx(&sid).unwrap().unwrap();
-        assert!(saved["session_summaries"][1].get("turns").is_none());
-        assert_eq!(ledger(&saved).unwrap(), selected);
+        let saved = db.session_folds(&sid).unwrap();
+        assert_eq!(saved.revision, 2);
+        assert!(saved.intents[1].get("turns").is_none());
+        assert_eq!(ledger(saved.intents).unwrap(), selected);
         let third = db
             .turn_create(&db::NewTurn {
                 session_id: sid.clone(),
@@ -436,48 +472,52 @@ mod tests {
             .unwrap()
             .unwrap_err();
         assert_eq!(active.code, "vis/fold-session-active-turn");
-        assert!(db.session_latest_ctx(&sid).unwrap().is_none());
+        assert_eq!(db.session_folds(&sid).unwrap(), db::FoldFacts::default());
+        let measurement = json!({"latest_measured_input_tokens":195000});
         assert!(
-            db.turn_merge_ctx(
-                &second,
-                &run.run_id,
-                serde_json::Map::from_iter([(
-                    "session_utilization".into(),
-                    json!({"latest_measured_input_tokens":195000,"hint":"FOLD NOW"})
-                )])
-            )
-            .unwrap()
+            db.save_pressure(&second, &run.run_id, &measurement)
+                .unwrap()
         );
         let (reply, selected) =
             fold_session(&*db, &run, 1, json!("t1"), Some(json!("Settled summary")))
                 .unwrap()
                 .unwrap();
         assert_eq!(reply, "folded t1 → Settled summary");
-        let saved = db.session_latest_ctx(&sid).unwrap().unwrap();
-        assert_eq!(
-            saved["session_utilization"],
-            json!({"latest_measured_input_tokens":195000})
+        let saved = db.session_folds(&sid).unwrap();
+        let pressure = db.session_pressure(&sid).unwrap();
+        assert_eq!(pressure.measurement.as_ref(), Some(&measurement));
+        assert!(pressure.stale);
+        assert_eq!(saved.revision, 1);
+        assert_eq!(saved.intents[0]["issued_iteration"], 1);
+        // A no-op or a lost revision race must leave fresh pressure usable.
+        assert!(
+            db.save_pressure(&second, &run.run_id, &measurement)
+                .unwrap()
         );
-        assert_eq!(saved["pressure_stale"], true);
-        assert_eq!(saved["session_summaries"][0]["issued_iteration"], 1);
+        let fresh = db.session_pressure(&sid).unwrap();
+        assert!(!fresh.stale);
+        assert_eq!(fresh.measurement, Some(measurement));
+        let (reply, updates) = fold_session(&*db, &run, 1, json!([]), None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(reply, "fold_session: nothing to fold");
+        assert!(updates.is_empty());
+        assert_eq!(db.session_pressure(&sid).unwrap(), fresh);
+        assert_eq!(db.session_folds(&sid).unwrap(), saved);
+        assert!(!db.save_folds(&second, &run.run_id, 0, &json!([])).unwrap());
+        assert_eq!(db.session_pressure(&sid).unwrap(), fresh);
+        assert_eq!(db.session_folds(&sid).unwrap(), saved);
         assert_eq!(selected[0].turns, BTreeSet::from([1]));
         assert_eq!(
             db.session_turn(&sid, &first).unwrap().unwrap().content,
             original
         );
         assert!(
-            db.turn_finish_run(
-                &second,
-                &run.run_id,
-                &db::FinishTurn {
-                    ctx: Some(json!({})),
-                    ..Default::default()
-                }
-            )
-            .unwrap()
+            db.turn_finish_run(&second, &run.run_id, &db::FinishTurn::default())
+                .unwrap()
         );
-        let saved = db.session_latest_ctx(&sid).unwrap().unwrap();
-        assert_eq!(ledger(&saved).unwrap(), selected);
+        assert_eq!(db.session_folds(&sid).unwrap(), saved);
+        assert_eq!(ledger(saved.intents.clone()).unwrap(), selected);
         assert_eq!(
             fold_session(&*db, &run, 1, json!("t1"), None)
                 .unwrap()
@@ -485,7 +525,8 @@ mod tests {
                 .code,
             "vis/fold-checkpoint-rejected"
         );
-        assert_eq!(db.session_latest_ctx(&sid).unwrap(), Some(saved));
+        assert_eq!(db.session_pressure(&sid).unwrap(), fresh);
+        assert_eq!(db.session_folds(&sid).unwrap(), saved);
     }
 
     #[test]

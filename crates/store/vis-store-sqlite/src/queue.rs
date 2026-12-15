@@ -157,10 +157,25 @@ fn interrupt_runs(db: &Connection, runs: &[(String, String, String)]) -> Result<
     Ok(changed)
 }
 
+// A fork or a later turn can leave the old attempt running. Only the last
+// turn of the current branch can resume or put the session queue on hold.
+fn is_current_turn(db: &Connection, sid: &str, tid: &str) -> Result<bool> {
+    let sql = format!(
+        "SELECT id FROM session_turn_soul WHERE session_state_id=({})
+         ORDER BY position DESC LIMIT 1",
+        crate::sessions::LATEST_STATE
+    );
+    Ok(one(db, &sql, [sid], |r| r.get::<_, String>(0))?.as_deref() == Some(tid))
+}
+
 fn interrupt_run(db: &Connection, sid: &str, tid: &str, state: &str) -> Result<bool> {
     let changed = db.execute("UPDATE session_turn_state SET status='interrupted',prior_outcome=NULL WHERE status='running' AND id=(SELECT id FROM session_turn_state WHERE session_turn_soul_id=?1 ORDER BY version DESC LIMIT 1) AND id=?2 AND NOT EXISTS(SELECT 1 FROM gateway_pending_turn WHERE turn_id=?1 AND kind='parked')",[tid,state])?;
     if changed == 0 {
         return Ok(false);
+    }
+    // Settle even an obsolete run so it no longer blocks require_idle.
+    if !is_current_turn(db, sid, tid)? {
+        return Ok(true);
     }
     if one(
         db,
@@ -180,6 +195,25 @@ fn interrupt_run(db: &Connection, sid: &str, tid: &str, state: &str) -> Result<b
 
 fn parked_on(db: &Connection, id: &str) -> Result<Option<PendingTurn>> {
     Ok(one(db, "SELECT turn_id,session_id,kind,position,payload,owner_pid,owner_started_at FROM gateway_pending_turn WHERE turn_id=?1 AND kind='parked'", [id], pending)?.map(decode))
+}
+
+fn abandon_on(db: &Connection, row: &PendingTurn, state: Option<&str>) -> Result<bool> {
+    // BEGIN IMMEDIATE keeps takeover and retry out until the queue is held.
+    if parked_on(db, &row.turn_id)?.as_ref() != Some(row)
+        || crate::turns::latest_turn(db, &row.turn_id)?.as_deref() != state
+    {
+        return Ok(false);
+    }
+    db.execute(
+        "DELETE FROM gateway_pending_turn WHERE turn_id=?1",
+        [&row.turn_id],
+    )?;
+    if let Some(state) = state {
+        let (sql, args) = aggregates::delete_sql(&parked_step_filter(&row.session_id, state))?;
+        db.execute(&sql, rusqlite::params_from_iter(args))?;
+        interrupt_run(db, &row.session_id, &row.turn_id, state)?;
+    }
+    Ok(true)
 }
 
 impl QueueStore for SqliteStore {
@@ -224,11 +258,21 @@ impl QueueStore for SqliteStore {
         owner: PendingOwner,
         payload: &Value,
     ) -> vis_store::Result<bool> {
-        self.write(|db| Ok(db.execute("UPDATE gateway_pending_turn SET payload=?5,owner_pid=?6,owner_started_at=?7,updated_at=?8
+        self.write(|db| {
+            let current = is_current_turn(db, &row.session_id, &row.turn_id)?;
+            // Only a failed takeover needs cleanup. Leave live owners alone.
+            if !current && owner != row.owner {
+                abandon_on(db, row, Some(state))?;
+            }
+            if !current {
+                return Ok(false);
+            }
+            Ok(db.execute("UPDATE gateway_pending_turn SET payload=?5,owner_pid=?6,owner_started_at=?7,updated_at=?8
             WHERE turn_id=?1 AND session_id=?2 AND kind='parked' AND owner_pid IS ?3 AND owner_started_at IS ?4
             AND EXISTS(SELECT 1 FROM session_turn_state WHERE session_turn_soul_id=?1 AND status='running' AND id=?9
                 AND version=(SELECT max(version) FROM session_turn_state WHERE session_turn_soul_id=?1))",
-            params![row.turn_id,row.session_id,row.owner.owner_pid,row.owner.owner_started_at,payload::pack(payload)?,owner.owner_pid,owner.owner_started_at,now_ms(),state])? == 1))
+            params![row.turn_id,row.session_id,row.owner.owner_pid,row.owner.owner_started_at,payload::pack(payload)?,owner.owner_pid,owner.owner_started_at,now_ms(),state])? == 1)
+        })
     }
 
     fn abandon_parked_run(
@@ -236,25 +280,7 @@ impl QueueStore for SqliteStore {
         row: &PendingTurn,
         state: Option<&str>,
     ) -> vis_store::Result<bool> {
-        self.write(|db| {
-            // BEGIN IMMEDIATE keeps takeover and retry out until the queue is held.
-            if parked_on(db, &row.turn_id)?.as_ref() != Some(row)
-                || crate::turns::latest_turn(db, &row.turn_id)?.as_deref() != state
-            {
-                return Ok(false);
-            }
-            db.execute(
-                "DELETE FROM gateway_pending_turn WHERE turn_id=?1",
-                [&row.turn_id],
-            )?;
-            if let Some(state) = state {
-                let (sql, args) =
-                    aggregates::delete_sql(&parked_step_filter(&row.session_id, state))?;
-                db.execute(&sql, rusqlite::params_from_iter(args))?;
-                interrupt_run(db, &row.session_id, &row.turn_id, state)?;
-            }
-            Ok(true)
-        })
+        self.write(|db| abandon_on(db, row, state))
     }
 
     /// Interrupt the latest run left by a dead gateway and hold its queue.

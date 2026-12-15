@@ -1,6 +1,6 @@
 # SQLite Store coverage
 
-SQLite generation 30 uses `session_root`. Routing logs live at `logs/<date>/routing/<session>.jsonl` (`vis_store::logs`). The table maps 165 store operations. Verify HTTP behavior at the route.
+SQLite uses `session_root` for session roots. Routing logs live at `logs/<date>/routing/<session>.jsonl` (`vis_store::logs`). Verify HTTP behavior at the route.
 
 ## Join points
 
@@ -9,6 +9,20 @@ SQLite generation 30 uses `session_root`. Routing logs live at `logs/<date>/rout
 - The host resolves external attachment URIs. SQLite saves goals and compares revisions in one write. Callers handle transitions and events.
 - The host scheduler and delivery worker alone use private automation fields. They run work, send callbacks and manage credentials. Serialize public fields for clients. For agent follow-up, the host checks authorization, leader activation and process ownership. The store enforces budget and durable status.
 - Devices and APNs credentials use `devices.json`. Pairing, Web Push keys and MCP JSON, tokens and secrets use separate host files. The gateway owns routing and leases. Extension API records use generic aggregates.
+
+## Session context
+
+The gateway builds `ctx` in memory. `NativeStore::set_session_public` and
+`Worker::set_omitted_images` update only the gateway cache. A restart clears
+these fields. `FinishTurn` carries no context snapshot.
+
+`TurnStore` reads fold intents, pressure measurements and attachment
+reinspections from the session's latest branch. Each save checks the turn
+and state IDs. A stale run gets `Ok(false)` and changes nothing.
+
+When migrating a backend, keep these facts with their source turn states.
+Discard the old `session_turn_state.ctx` projection after extracting the facts.
+Leave turn history and logs intact.
 
 ## Add a backend
 
@@ -109,8 +123,12 @@ SQLite generation 30 uses `session_root`. Routing logs live at `logs/<date>/rout
 | append iteration attachment | `append_iteration_attachment` |
 | search | `search` |
 | turn history | `turn_history` |
-| checkpoint session turn ctx | `turn_checkpoint_ctx` |
-| load latest ctx | `session_latest_ctx` |
+| read folds | `session_folds(sid)` returns `FoldFacts`. The initial `revision` is 0 and `intents` is an empty JSON array. |
+| save folds | `save_folds(turn, state, prior_revision, intents)` returns `Ok(false)` on a revision mismatch. On success it replaces the intents, increments the revision and marks the pressure measurement stale in one write. |
+| read pressure | `session_pressure(sid)` returns `PressureFacts` with an optional `measurement` and a `stale` flag. |
+| save pressure | `save_pressure(turn, state, measurement)` records the measurement and clears `stale`. |
+| read attachment reinspections | `session_reinspections(sid)` maps attachment IDs to iteration numbers. |
+| record an attachment reinspection | `save_reinspection(turn, state, attachment, iteration)` |
 | create extension aggregate | `extension_aggregate_create` |
 | put extension aggregate | `extension_aggregate_put` |
 | get extension aggregate | `extension_aggregate_get` |

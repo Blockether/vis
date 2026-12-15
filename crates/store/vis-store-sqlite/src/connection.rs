@@ -1,6 +1,7 @@
 use crate::{Error, Result, StoreVersion, now_ms, one, rows};
 use rusqlite::{Connection, TransactionBehavior, config::DbConfig};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,11 +11,12 @@ use std::time::Duration;
 
 use crate::schema::schema;
 use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
-/// The native store generation. Generation 41 drops the routing lock table;
+/// Generation 42 replaces turn snapshots with sparse facts.
+/// Generation 41 drops the routing lock table;
 /// generation 40 adds a key and an expiry to each sealed secret; generation 39
 /// drops the subagent model columns; generation 38 adds the sealed `secret`
 /// table; generation 37 lets sessions select a runtime by name.
-pub const GENERATION: i64 = 41;
+pub const GENERATION: i64 = 42;
 // The vendored `schema.sql` must be the generation that this store writes.
 const _: () = assert!(crate::sql::GENERATION == GENERATION);
 const WRITE_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -89,6 +91,49 @@ impl Identity {
     }
 }
 
+/// Access only while holding the writer lock. Any unaccounted change, including
+/// maintenance or a writer snapshot, invalidates all outstanding tokens.
+#[derive(Debug, Default)]
+struct Revisions {
+    accounted: u64,
+    next: u64,
+    sessions: BTreeMap<String, u64>,
+}
+
+impl Revisions {
+    fn token(&mut self, sid: &str, changes: u64) -> Result<u64> {
+        if self.accounted != changes {
+            self.sessions.clear();
+            self.accounted = changes;
+        }
+        if let Some(token) = self.sessions.get(sid) {
+            return Ok(*token);
+        }
+        // Never restart the sequence on eviction or global invalidation.
+        self.next = self
+            .next
+            .checked_add(1)
+            .ok_or(Error::Invalid("Session revision counter exhausted."))?;
+        if self.sessions.len() >= 256
+            && let Some(oldest) = self.sessions.values().min().copied()
+        {
+            self.sessions.retain(|_, token| *token != oldest);
+        }
+        self.sessions.insert(sid.to_owned(), self.next);
+        Ok(self.next)
+    }
+
+    fn account(&mut self, sid: Option<&str>, before: u64, after: u64) {
+        // A scoped write must never hide an earlier unclassified write.
+        if self.accounted == before {
+            if let Some(sid) = sid {
+                self.sessions.remove(sid);
+            }
+            self.accounted = after;
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Pool {
     id: u64,
@@ -97,6 +142,7 @@ struct Pool {
     /// Opens the values of the `secret` table of this store directory.
     cipher: crate::cipher::Cipher,
     writer: Mutex<Connection>,
+    revisions: Mutex<Revisions>,
     compaction: Mutex<crate::attachments::Compaction>,
     readers: Vec<Mutex<Connection>>,
 }
@@ -138,6 +184,7 @@ impl SqliteStore {
             path: Some(file.clone()),
             cipher,
             writer: Mutex::new(writer),
+            revisions: Mutex::default(),
             compaction: Mutex::default(),
             readers,
         });
@@ -155,6 +202,7 @@ impl SqliteStore {
             path: None,
             cipher: crate::cipher::Cipher::ephemeral(now_ms())?,
             writer: Mutex::new(writer),
+            revisions: Mutex::default(),
             compaction: Mutex::default(),
             readers: Vec::new(),
         }))))
@@ -247,18 +295,51 @@ impl SqliteStore {
         Ok(value)
     }
 
-    /// Run `f` in one write transaction. A busy database runs it again.
-    pub(crate) fn write<T>(&self, f: impl FnMut(&Connection) -> Result<T>) -> vis_store::Result<T> {
-        Ok(self.write_local(f)?)
+    pub(crate) fn session_revision(&self, sid: &str) -> Result<(u64, u64)> {
+        let pool = self.pool()?;
+        let conn = pool
+            .writer
+            .lock()
+            .map_err(|_| Error::Invalid("Cannot lock the store writer."))?;
+        let version = conn
+            .prepare_cached("PRAGMA data_version")?
+            .query_row([], |r| r.get(0))?;
+        let mut revisions = pool
+            .revisions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        Ok((revisions.token(sid, conn.total_changes())?, version))
     }
 
-    fn write_local<T>(&self, mut f: impl FnMut(&Connection) -> Result<T>) -> Result<T> {
+    /// Run `f` in one write transaction. A busy database runs it again.
+    pub(crate) fn write<T>(
+        &self,
+        mut f: impl FnMut(&Connection) -> Result<T>,
+    ) -> vis_store::Result<T> {
+        self.write_scoped(|conn| Ok((f(conn)?, None)))
+    }
+
+    /// Only for metadata owned by this session alone.
+    pub(crate) fn write_session_metadata<T>(
+        &self,
+        sid: &str,
+        mut f: impl FnMut(&Connection) -> Result<T>,
+    ) -> vis_store::Result<T> {
+        self.write_scoped(|conn| Ok((f(conn)?, Some(Cow::Borrowed(sid)))))
+    }
+
+    /// Return the sole owner resolved in this attempt, or None for a global write.
+    pub(crate) fn write_scoped<'a, T>(
+        &self,
+        mut f: impl FnMut(&Connection) -> Result<(T, Option<Cow<'a, str>>)>,
+    ) -> vis_store::Result<T> {
         let mut value = None;
         self.write_transaction(&mut |conn| {
-            value = Some(f(conn)?);
-            Ok(())
+            let (output, owner) = f(conn)?;
+            value = Some(output);
+            Ok(owner)
         })?;
-        value.ok_or(Error::Invalid("The store write returned no value."))
+        value.ok_or_else(|| Error::Invalid("The store write returned no value.").into())
     }
 
     /// Idle work yields to a busy writer instead of waiting or retrying.
@@ -270,14 +351,14 @@ impl SqliteStore {
     }
 
     #[inline(never)]
-    fn write_transaction(&self, f: &mut dyn FnMut(&Connection) -> Result<()>) -> Result<()> {
+    fn write_transaction<'a>(
+        &self,
+        f: &mut dyn FnMut(&Connection) -> Result<Option<Cow<'a, str>>>,
+    ) -> Result<()> {
         let pool = self.pool()?;
         let mut gaps = [5, 10, 20, 40, 80, 160].into_iter();
         loop {
-            let result = {
-                let mut conn = pool.writer.lock().unwrap_or_else(PoisonError::into_inner);
-                transaction(&mut conn, &mut *f)
-            };
+            let result = pool.write_attempt(f);
             match result {
                 Err(ref error) if is_busy(error) => {
                     let Some(gap) = gaps.next() else {
@@ -288,6 +369,41 @@ impl SqliteStore {
                 _ => return result,
             }
         }
+    }
+}
+
+impl Pool {
+    fn write_attempt<'a>(
+        &self,
+        f: &mut dyn FnMut(&Connection) -> Result<Option<Cow<'a, str>>>,
+    ) -> Result<()> {
+        // Keep the writer locked through accounting, including on a busy retry.
+        let mut conn = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = conn.total_changes();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (owner, result) = match f(&tx) {
+            Ok(owner) => {
+                tx.commit()?;
+                let Some(sid) = owner else {
+                    return Ok(());
+                };
+                (Some(sid), Ok(()))
+            }
+            Err(error) if tx.is_autocommit() => return Err(error),
+            Err(error) => {
+                // SQLite counts rolled-back rows. Only discount a confirmed rollback.
+                tx.rollback()?;
+                (None, Err(error))
+            }
+        };
+        let after = conn.total_changes();
+        if after != before {
+            self.revisions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .account(owner.as_deref(), before, after);
+        }
+        result
     }
 }
 
@@ -400,7 +516,7 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
         crate::sql::DISPLAY_REQUEST_FROM => {
             db.execute_batch(crate::sql::DISPLAY_REQUEST_UPGRADE)?
         }
-        32..=40 => (),
+        32..=41 => (),
         _ => return Err(SchemaError::mismatch(Some(stored))),
     }
     let schema = schema()?;
@@ -426,10 +542,224 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
             .ok_or(Error::Invalid("Missing schema upgrade."))?;
         db.execute_batch(secrets)?;
     }
+    migrate_turn_facts(db)?;
+    migrate_measurements(db, &schema)?;
+    let indexes = schema
+        .split_once("-- BEGIN TURN FACT INDEXES")
+        .and_then(|(_, tail)| tail.split_once("-- END TURN FACT INDEXES"))
+        .ok_or(Error::Invalid("Missing turn fact indexes."))?;
+    db.execute_batch(indexes.0)?;
     // Leave retired iteration columns in the old layout. SQLite would rewrite every row.
     db.execute(
         "UPDATE vis_schema SET generation=?1,updated_at=?2 WHERE id=1",
         (GENERATION, now_ms()),
+    )?;
+    Ok(())
+}
+
+fn migrate_measurements(db: &Connection, schema: &str) -> Result<()> {
+    if db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('session_turn_contribution')
+         WHERE name='measured_branch')",
+        [],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Ok(());
+    }
+    let (ddl, _) = schema
+        .split_once("-- BEGIN MEASUREMENT INDEXES")
+        .and_then(|(_, tail)| tail.split_once("-- END MEASUREMENT INDEXES"))
+        .ok_or(Error::Invalid("Missing measurement indexes."))?;
+    db.execute_batch(
+        "ALTER TABLE session_turn_contribution ADD COLUMN measured_branch TEXT;
+         DROP VIEW session_turn_contribution_source;
+         DROP TRIGGER trg_session_turn_contribution_au;
+         DROP TRIGGER trg_session_turn_stats_turn_iteration_ai;
+         DROP TRIGGER trg_session_turn_stats_turn_iteration_ad;
+         DROP TRIGGER trg_session_turn_stats_turn_iteration_au;",
+    )?;
+    db.execute_batch(ddl)?;
+    // The partial index already grouped positive iterations by attempt. Touch only
+    // contributions whose newest attempt has a measurement, including running ones.
+    db.execute_batch(
+        "UPDATE session_turn_contribution AS c SET measured_branch=q.session_state_id
+         FROM (SELECT DISTINCT session_turn_state_id FROM session_turn_iteration
+               INDEXED BY idx_iteration_measured WHERE input_tokens>0) i
+         CROSS JOIN session_turn_state s ON s.id=i.session_turn_state_id
+         CROSS JOIN session_turn_soul q ON q.id=s.session_turn_soul_id
+         WHERE c.turn_id=q.id AND NOT EXISTS (
+             SELECT 1 FROM session_turn_state newer
+             WHERE newer.session_turn_soul_id=q.id AND newer.version>s.version
+         );",
+    )?;
+    Ok(())
+}
+
+fn migrate_turn_facts(db: &Connection) -> Result<()> {
+    let columns = rows(
+        db,
+        "SELECT name FROM pragma_table_info('session_turn_state')",
+        [],
+        |r| r.get::<_, String>(0),
+    )?;
+    let has = |name: &str| columns.iter().any(|column| column == name);
+    for (name, definition) in [
+        ("fold_intents", "TEXT"),
+        ("fold_revision", "INTEGER CHECK (fold_revision >= 0)"),
+        ("pressure_measurement", "TEXT"),
+        ("pressure_stale", "INTEGER CHECK (pressure_stale IN (0, 1))"),
+        ("image_reinspections", "TEXT"),
+        ("fact_branch", "TEXT"),
+        ("fact_position", "INTEGER"),
+    ] {
+        if !has(name) {
+            db.execute_batch(&format!(
+                "ALTER TABLE session_turn_state ADD COLUMN {name} {definition};"
+            ))?;
+        }
+    }
+    if !has("ctx") {
+        return Ok(());
+    }
+    // Finish each read before updating its row. Keep only one decoded snapshot in memory.
+    let mut start = Some(i64::MIN);
+    while let Some(first) = start {
+        let Some((id, snapshot)) = one(
+            db,
+            "SELECT rowid,ctx FROM session_turn_state
+             WHERE rowid>=?1 AND ctx IS NOT NULL ORDER BY rowid LIMIT 1",
+            [first],
+            |r| Ok((r.get::<_, i64>(0)?, crate::packed_json::json(r, "ctx")?)),
+        )?
+        else {
+            break;
+        };
+        if let Some(value) = snapshot.filter(|v| !v.is_null()) {
+            write_turn_facts(db, id, &value)?;
+        }
+        start = id.checked_add(1);
+    }
+    db.execute_batch("ALTER TABLE session_turn_state DROP COLUMN ctx;")?;
+    Ok(())
+}
+
+fn migrate_reinspections(
+    db: &Connection,
+    id: i64,
+    images: &serde_json::Value,
+) -> Result<Option<serde_json::Value>> {
+    let scopes = images
+        .as_object()
+        .ok_or(Error::Invalid("Invalid turn facts."))?;
+    if scopes.is_empty() {
+        return Ok(None);
+    }
+    let (state, turn, version): (String, String, i64) = db.query_row(
+        "SELECT id,session_turn_soul_id,version FROM session_turn_state WHERE rowid=?1",
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let mut committed = db.prepare_cached(
+        "SELECT 1 FROM session_turn_iteration
+         WHERE session_turn_state_id=?1 AND position=?2 AND status='done'",
+    )?;
+    let mut delta = serde_json::Map::new();
+    for (attachment, scope) in scopes {
+        if scope["turn_id"] != turn {
+            continue;
+        }
+        // A retry can inherit a scope and reuse its iteration number.
+        match scope.get("state_id") {
+            Some(owner) if owner.as_str() != Some(state.as_str()) => continue,
+            None if version != 0 => continue,
+            _ => {}
+        }
+        let Some(position) = scope["iteration"].as_i64() else {
+            continue;
+        };
+        if committed.exists(rusqlite::params![state, position])? {
+            delta.insert(
+                attachment.clone(),
+                serde_json::json!({"turn_id":turn,"state_id":state,"iteration":position}),
+            );
+        }
+    }
+    Ok((!delta.is_empty()).then_some(serde_json::Value::Object(delta)))
+}
+
+fn migrate_pressure(utilization: Option<&serde_json::Value>) -> Result<Option<serde_json::Value>> {
+    use serde_json::Value;
+
+    // Keep only the reading and its limits. Fold hints depend on the current replay.
+    let mut measurement = serde_json::Map::new();
+    if let Some(utilization) = utilization {
+        let utilization = utilization
+            .as_object()
+            .ok_or(Error::Invalid("Invalid session utilization."))?;
+        for key in [
+            "latest_measured_input_tokens",
+            "model_input_limit",
+            "auto_compress_above",
+        ] {
+            let Some(number) = utilization.get(key).filter(|v| !v.is_null()) else {
+                continue;
+            };
+            let number = number
+                .as_u64()
+                .ok_or(Error::Invalid("Invalid pressure measurement."))?;
+            measurement.insert(key.into(), Value::from(number));
+        }
+    }
+    Ok(measurement
+        .contains_key("latest_measured_input_tokens")
+        .then_some(Value::Object(measurement)))
+}
+
+fn write_turn_facts(db: &Connection, id: i64, value: &serde_json::Value) -> Result<()> {
+    use serde_json::Value;
+
+    let fields = value
+        .as_object()
+        .ok_or(Error::Invalid("Invalid turn snapshot."))?;
+    let fact = |key: &str| fields.get(key).filter(|v| !v.is_null());
+    let intents = fact("session_summaries");
+    let images = match fact("image_reinspections") {
+        Some(images) => migrate_reinspections(db, id, images)?,
+        None => None,
+    };
+    if intents.is_some_and(|v| !v.is_array()) {
+        return Err(Error::Invalid("Invalid turn facts."));
+    }
+    let revision = fact("session_summaries_revision")
+        .map(|v| v.as_i64().ok_or(Error::Invalid("Invalid fold revision.")))
+        .transpose()?;
+    let stale = fact("pressure_stale")
+        .map(|v| v.as_bool().ok_or(Error::Invalid("Invalid pressure flag.")))
+        .transpose()?;
+    let measurement = migrate_pressure(fact("session_utilization"))?;
+    if intents.is_none()
+        && revision.is_none()
+        && measurement.is_none()
+        && stale.is_none()
+        && images.is_none()
+    {
+        return Ok(());
+    }
+    let pack = |v: Option<&Value>| v.map(crate::payload::pack).transpose();
+    crate::execute_cached(
+        db,
+        "UPDATE session_turn_state SET ctx=NULL,fold_intents=?2,fold_revision=?3,
+         pressure_measurement=?4,pressure_stale=?5,image_reinspections=?6,
+         (fact_branch,fact_position)=(SELECT session_state_id,position FROM session_turn_soul
+             WHERE id=session_turn_state.session_turn_soul_id) WHERE rowid=?1",
+        rusqlite::params![
+            id,
+            pack(intents)?,
+            revision,
+            pack(measurement.as_ref())?,
+            stale,
+            pack(images.as_ref())?
+        ],
     )?;
     Ok(())
 }
@@ -478,6 +808,28 @@ fn remove_runtime_pins(db: &Connection, schema: &str) -> Result<()> {
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod pressure_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn migration_rejects_bad_limits_even_without_a_reading() {
+        let db = Connection::open_in_memory().unwrap();
+        for utilization in [
+            json!({"model_input_limit": -1}),
+            json!({"auto_compress_above": "100"}),
+            json!({"latest_measured_input_tokens": 1.5}),
+        ] {
+            let snapshot = json!({"session_utilization": utilization});
+            assert!(matches!(
+                write_turn_facts(&db, 1, &snapshot),
+                Err(Error::Invalid("Invalid pressure measurement."))
+            ));
+        }
+    }
 }
 
 #[cfg(test)]

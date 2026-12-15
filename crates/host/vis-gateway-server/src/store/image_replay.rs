@@ -1,4 +1,4 @@
-//! Select stored pictures for this request. Omitted rows have one session snapshot.
+//! Select stored pictures for this request and report omissions in memory.
 use super::*;
 use std::collections::BTreeSet;
 use vis_engine::{
@@ -129,16 +129,23 @@ fn replay(
     folds: &FoldSnapshot,
 ) -> db::Result<ImageReplay> {
     let rows = db.replay_image_meta(&run.session_id, &run.turn_id)?;
-    let saved = db.session_latest_ctx(&run.session_id)?.unwrap_or_default();
-    let previous = saved.get("session_omitted_images");
-    let shown = saved.get("image_reinspections").and_then(Value::as_object);
-    if rows.is_empty() && shown.is_none() && previous.is_none() {
+    if rows.is_empty() {
         return Ok(ImageReplay::default());
     }
+    let shown = db.session_reinspections(&run.session_id)?;
     let visible = folds.visibility();
+    // A retry can leave the old tool attachment in the gallery. Its iteration
+    // no longer belongs to the current transcript.
+    let discarded: BTreeSet<_> = rows
+        .iter()
+        .filter(|row| {
+            row.scope.is_none() && row.attachment.info.source == db::AttachmentSource::Tool
+        })
+        .map(|row| row.attachment.info.id.as_str())
+        .collect();
     let requests: Vec<_> = shown
-        .into_iter()
-        .flatten()
+        .iter()
+        .filter(|(id, _)| !discarded.contains(id.as_str()))
         .filter_map(|(id, at)| {
             let turn = at["turn_id"].as_str()?;
             let index = at["iteration"].as_u64()?;
@@ -184,23 +191,13 @@ fn replay(
         }
     }
     // Keep the original tie order at the replay budget boundary.
-    if let Some(shown) = shown {
-        result.extend(shown.keys().filter_map(|id| restored.remove(id)));
-    }
+    result.extend(shown.keys().filter_map(|id| restored.remove(id)));
     result.sort_by(|a, b| {
         b.scope
             .cmp(&a.scope)
             .then(a.attachment.info.position.cmp(&b.attachment.info.position))
     });
-    let replay = select(db, result)?;
-    if previous.is_some() || !replay.images.is_empty() || !replay.omitted.is_empty() {
-        let snapshot = replay.snapshot();
-        if previous != Some(&snapshot) {
-            let fields = serde_json::Map::from_iter([("session_omitted_images".into(), snapshot)]);
-            db.turn_merge_ctx(&run.turn_id, &run.run_id, fields)?;
-        }
-    }
-    Ok(replay)
+    select(db, result)
 }
 
 fn scope_label(scope: Scope) -> String {
@@ -280,14 +277,22 @@ impl NativeStore {
         iteration: u64,
         folds: FoldSnapshot,
     ) -> StoreFuture<'_, ImageReplay> {
-        self.call(move |w| replay(&*w.db, &run, iteration, &folds))
+        self.call(move |w| {
+            let replay = replay(&*w.db, &run, iteration, &folds)?;
+            if w.db
+                .turn_run_is_session_tip(&run.session_id, &run.turn_id, &run.run_id)?
+            {
+                w.set_omitted_images(&run.session_id, replay.snapshot());
+            }
+            Ok(replay)
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use db::{AttachmentStore, SessionStore, TurnStore};
+    use db::{AttachmentStore, IterationStore, TurnStore};
     use vis_engine::fold::{Intent, Ledger};
     const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9kiZsAAAAASUVORK5CYII=";
 
@@ -303,6 +308,10 @@ mod tests {
     }
     fn setup() -> (vis_store_sqlite::SqliteStore, Run) {
         let db = vis_store_sqlite::SqliteStore::memory().unwrap();
+        let run = create_run(&db);
+        (db, run)
+    }
+    fn create_run(db: &dyn db::Store) -> Run {
         let sid = db
             .session_create(&db::NewSession {
                 root: "/pictures".into(),
@@ -315,12 +324,11 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-        let run = Run {
+        Run {
             session_id: sid,
             run_id: db.turn_states(&turn).unwrap()[0].state_id.clone(),
             turn_id: turn,
-        };
-        (db, run)
+        }
     }
     fn append(db: &dyn db::Store, run: &Run, images: Vec<db::NewAttachment>) {
         db.iteration_append(&db::NewIteration {
@@ -336,30 +344,126 @@ mod tests {
         replay(db, run, iteration, &folds.snapshot()).unwrap()
     }
 
-    #[test]
-    fn text_only_replay_skips_new_context_but_clears_saved_omissions() {
-        let (db, run) = setup();
-        let folds = FoldSnapshot::default();
-        let saved = || db.session_latest_ctx(&run.session_id).unwrap();
-        let before = saved();
-        replay(&db, &run, 1, &folds).unwrap();
-        assert_eq!(saved(), before);
+    #[tokio::test]
+    async fn running_turn_cannot_clear_omissions_after_a_new_turn_or_fork() {
+        let home = crate::store::tests::Shadow::new();
+        let path = home.0.join("replay.db").to_string_lossy().into_owned();
+        let (store, opened, worker) = NativeStore::start(path, home.0.clone()).unwrap();
+        opened.await.unwrap().unwrap();
+        for fork in [false, true] {
+            let run = store
+                .call(move |w| {
+                    let run = create_run(&*w.db);
+                    if fork {
+                        let branch = db::ForkSession {
+                            root: "/new".into(),
+                            ..Default::default()
+                        };
+                        assert!(w.db.session_fork(&run.session_id, &branch)?.is_some());
+                    } else {
+                        w.db.turn_create(&db::NewTurn {
+                            session_id: run.session_id.clone(),
+                            ..Default::default()
+                        })?;
+                    }
+                    assert!(w.db.turn_run_is_active(&run.turn_id, &run.run_id)?);
+                    w.set_omitted_images(&run.session_id, json!({"items":[{"id":"current"}]}));
+                    Ok(run)
+                })
+                .await
+                .unwrap();
+            store
+                .replay_images(run.clone(), 1, Default::default())
+                .await
+                .unwrap();
+            let view = store
+                .session_context(run.session_id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(view["session_omitted_images"]["items"][0]["id"], "current");
+        }
+        drop(store);
+        worker.join().unwrap();
+    }
 
-        let fields = serde_json::Map::from_iter([
-            (
-                "session_omitted_images".into(),
-                json!({"items":[{"id":"old"}]}),
-            ),
-            ("other".into(), json!(42)),
-        ]);
+    #[tokio::test]
+    async fn only_active_replay_can_clear_and_replace_omissions() {
+        let home = crate::store::tests::Shadow::new();
+        let path = home.0.join("replay.db").to_string_lossy().into_owned();
+        let (store, opened, worker) = NativeStore::start(path.clone(), home.0.clone()).unwrap();
+        opened.await.unwrap().unwrap();
+        let run = store
+            .call(|w| {
+                let run = create_run(&*w.db);
+                w.set_omitted_images(&run.session_id, json!({"items":[{"id":"old"}]}));
+                Ok(run)
+            })
+            .await
+            .unwrap();
+        let view = || store.session_context(run.session_id.clone());
+        let stale = Run {
+            run_id: "stale".into(),
+            ..run.clone()
+        };
+        store
+            .replay_images(stale, 1, Default::default())
+            .await
+            .unwrap();
+        let before = view().await.unwrap().unwrap();
+        assert_eq!(before["session_omitted_images"]["items"][0]["id"], "old");
+        store
+            .replay_images(run.clone(), 1, Default::default())
+            .await
+            .unwrap();
+        let after = view().await.unwrap().unwrap();
+        assert_eq!(after["session_omitted_images"]["items"], json!([]));
+
+        let current = run.clone();
+        store
+            .call(move |w| {
+                let invalid = db::NewAttachment {
+                    media_type: "image/jpeg".into(),
+                    ..image("mislabeled")
+                };
+                append(&*w.db, &current, vec![invalid]);
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let replay = store
+            .replay_images(run.clone(), 2, Default::default())
+            .await
+            .unwrap();
+        assert_eq!(replay.omitted.len(), 1);
+        let updated = view().await.unwrap().unwrap();
+        assert_eq!(updated["session_omitted_images"], replay.snapshot());
+        let measurement = json!({"latest_measured_input_tokens":42});
         assert!(
-            db.turn_merge_ctx(&run.turn_id, &run.run_id, fields)
+            store
+                .save_pressure(run.clone(), measurement.clone())
+                .await
                 .unwrap()
         );
-        replay(&db, &run, 2, &folds).unwrap();
-        let ctx = saved().unwrap();
-        assert_eq!(ctx["session_omitted_images"]["items"], json!([]));
-        assert_eq!(ctx["other"], 42);
+        let saved = view().await.unwrap().unwrap();
+        assert_eq!(saved["session_omitted_images"], replay.snapshot());
+        drop(store);
+        worker.join().unwrap();
+
+        let (store, opened, worker) = NativeStore::start(path, home.0.clone()).unwrap();
+        opened.await.unwrap().unwrap();
+        let view = || store.session_context(run.session_id.clone());
+        let cold = view().await.unwrap().unwrap();
+        assert_eq!(cold["session_utilization"], measurement);
+        assert!(cold.get("session_omitted_images").is_none());
+        store
+            .replay_images(run.clone(), 2, Default::default())
+            .await
+            .unwrap();
+        let rebuilt = view().await.unwrap().unwrap();
+        assert_eq!(rebuilt["session_omitted_images"], replay.snapshot());
+        drop(store);
+        worker.join().unwrap();
     }
 
     #[test]
@@ -711,6 +815,88 @@ mod tests {
     }
 
     #[test]
+    fn interrupted_and_failed_reinspections_keep_the_last_success_across_restart() {
+        let home = crate::store::tests::Shadow::new();
+        let open = || vis_store_sqlite::SqliteStore::open(&home.0).unwrap();
+        let db = open();
+        let run = create_run(&db);
+        append(
+            &db,
+            &run,
+            vec![db::NewAttachment {
+                audience: Some("user".into()),
+                ..image("hidden")
+            }],
+        );
+        let id = db.session_attachments_meta(&run.session_id).unwrap()[0]
+            .attachment
+            .info
+            .id
+            .clone();
+        let show = |db: &vis_store_sqlite::SqliteStore, step| {
+            assert!(
+                db.save_reinspection(&run.turn_id, &run.run_id, &id, step)
+                    .unwrap()
+            );
+        };
+        show(&db, 2);
+        append(&db, &run, vec![]);
+        show(&db, 3);
+        drop(db);
+
+        let db = open();
+        let check = |db: &vis_store_sqlite::SqliteStore, step, expected: &str| {
+            let replay = plan(db, &run, step, &[]);
+            assert_eq!(labels(&replay).len(), 1);
+            assert!(labels(&replay)[0].ends_with(expected));
+        };
+        check(&db, 3, "t1/i2");
+        db.iteration_append(&db::NewIteration {
+            turn_id: run.turn_id.clone(),
+            error: Some(json!({"message":"interrupted"})),
+            ..Default::default()
+        })
+        .unwrap();
+        drop(db);
+
+        let db = open();
+        check(&db, 4, "t1/i2");
+        show(&db, 4);
+        check(&db, 5, "t1/i2");
+        append(&db, &run, vec![]);
+        check(&db, 5, "t1/i4");
+        let fold = Intent {
+            issued_turn: 1,
+            issued_iteration: None,
+            turns: Default::default(),
+            scopes: ["t1/i4".into()].into_iter().collect(),
+            gist: Some("folded".into()),
+        };
+        assert!(plan(&db, &run, 5, &[fold]).images.is_empty());
+        let retry = Run {
+            run_id: db
+                .turn_retry(&run.turn_id, None, None, None)
+                .unwrap()
+                .unwrap(),
+            ..run.clone()
+        };
+        for _ in 0..4 {
+            append(&db, &retry, vec![]);
+        }
+        assert!(
+            db.session_reinspections(&retry.session_id)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            db.save_reinspection(&retry.turn_id, &retry.run_id, &id, 5)
+                .unwrap()
+        );
+        append(&db, &retry, vec![]);
+        assert!(plan(&db, &retry, 6, &[]).images.is_empty());
+    }
+
+    #[test]
     fn reinspection_restores_a_human_only_or_folded_image_once() {
         let (db, run) = setup();
         append(
@@ -727,16 +913,22 @@ mod tests {
             .id
             .clone();
         assert!(plan(&db, &run, 2, &[]).images.is_empty());
-        append(&db, &run, vec![]);
-        let shown = json!({id.clone(): {"turn_id":run.turn_id,"iteration":2}});
+        assert!(!db.save_reinspection(&run.turn_id, "stale", &id, 2).unwrap());
         assert!(
-            db.turn_merge_ctx(
-                &run.turn_id,
-                &run.run_id,
-                serde_json::Map::from_iter([("image_reinspections".into(), shown)])
-            )
-            .unwrap()
+            db.session_reinspections(&run.session_id)
+                .unwrap()
+                .is_empty()
         );
+        for _ in 0..2 {
+            assert!(
+                db.save_reinspection(&run.turn_id, &run.run_id, &id, 2)
+                    .unwrap()
+            );
+        }
+        assert_eq!(db.session_reinspections(&run.session_id).unwrap().len(), 1);
+        assert!(plan(&db, &run, 3, &[]).images.is_empty());
+        append(&db, &run, vec![]);
+        assert!(plan(&db, &run, 2, &[]).images.is_empty());
         let fold = Intent {
             issued_turn: 1,
             issued_iteration: None,

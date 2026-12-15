@@ -446,15 +446,20 @@ CREATE TABLE session_turn_state (
                                CHECK (prior_outcome IS NULL OR
                                       prior_outcome IN ('complete', 'cancelled', 'error')),
 
-  -- JSON-encoded CTX snapshot as of the END of this turn version. NULL while
-  -- running; written by the (done ...) handler in the status-flip transaction.
-  ctx                          TEXT,
-
   -- JSON-encoded STRUCTURED terminal error for a status='error' turn. NULL for
   -- a successful turn.
   error                        TEXT,
 
   created_at                   INTEGER NOT NULL,
+
+  -- Each NULL fact inherits from the active branch.
+  fold_intents                 TEXT,
+  fold_revision                INTEGER CHECK (fold_revision >= 0),
+  pressure_measurement         TEXT,
+  pressure_stale               INTEGER CHECK (pressure_stale IN (0, 1)),
+  image_reinspections          TEXT,
+  fact_branch                  TEXT,
+  fact_position                INTEGER,
 
   UNIQUE (session_turn_soul_id, version)
 );
@@ -469,6 +474,47 @@ CREATE INDEX idx_session_turn_state_summary
 CREATE INDEX idx_session_turn_state_running
   ON session_turn_state(session_turn_soul_id, version)
   WHERE status = 'running';
+
+-- BEGIN TURN FACT INDEXES
+-- A fork copies the run, including its old index keys. Take them from the new turn.
+CREATE TRIGGER IF NOT EXISTS trg_turn_fact_ai
+AFTER INSERT ON session_turn_state
+WHEN NEW.fold_intents IS NOT NULL OR NEW.fold_revision IS NOT NULL
+  OR NEW.pressure_measurement IS NOT NULL OR NEW.pressure_stale IS NOT NULL
+  OR NEW.image_reinspections IS NOT NULL
+BEGIN
+  UPDATE session_turn_state SET (fact_branch, fact_position) = (
+    SELECT session_state_id, position FROM session_turn_soul WHERE id = NEW.session_turn_soul_id
+  ) WHERE rowid = NEW.rowid;
+END;
+
+-- The turn's branch and position are immutable. Fill the keys once on the first fact.
+CREATE TRIGGER IF NOT EXISTS trg_turn_fact_au
+AFTER UPDATE OF session_turn_soul_id, fold_intents, fold_revision,
+                pressure_measurement, pressure_stale, image_reinspections ON session_turn_state
+WHEN NEW.fact_branch IS NULL OR NEW.session_turn_soul_id <> OLD.session_turn_soul_id
+BEGIN
+  UPDATE session_turn_state SET (fact_branch, fact_position) = (
+    SELECT session_state_id, position FROM session_turn_soul WHERE id = NEW.session_turn_soul_id
+  ) WHERE rowid = NEW.rowid;
+END;
+
+CREATE INDEX IF NOT EXISTS idx_turn_fact_fold_intents
+  ON session_turn_state(fact_branch, fact_position, version)
+  WHERE fact_branch IS NOT NULL AND fold_intents IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_turn_fact_fold_revision
+  ON session_turn_state(fact_branch, fact_position, version)
+  WHERE fact_branch IS NOT NULL AND fold_revision IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_turn_fact_pressure_measurement
+  ON session_turn_state(fact_branch, fact_position, version)
+  WHERE fact_branch IS NOT NULL AND pressure_measurement IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_turn_fact_pressure_stale
+  ON session_turn_state(fact_branch, fact_position, version)
+  WHERE fact_branch IS NOT NULL AND pressure_stale IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_turn_fact_image_reinspections
+  ON session_turn_state(fact_branch, fact_position, version)
+  WHERE fact_branch IS NOT NULL AND image_reinspections IS NOT NULL;
+-- END TURN FACT INDEXES
 
 -- =============================================================================
 -- session_turn_iteration — one LLM round-trip within a session_turn_state.
@@ -674,7 +720,7 @@ CREATE TABLE session_turn_stats (
   latest_turn_at INTEGER
 );
 
--- Keep one row per turn. The two indexes let us find a new head after a
+-- Keep one row per turn. The indexes let us find a new head after a
 -- deletion without reading the other turns.
 CREATE TABLE session_turn_contribution (
   turn_id TEXT PRIMARY KEY NOT NULL REFERENCES session_turn_soul(id) ON DELETE CASCADE ON UPDATE CASCADE,
@@ -683,7 +729,8 @@ CREATE TABLE session_turn_contribution (
   position INTEGER NOT NULL,
   answer INTEGER NOT NULL,
   user_status TEXT,
-  latest_turn_at INTEGER
+  latest_turn_at INTEGER,
+  measured_branch TEXT
 ) WITHOUT ROWID;
 
 CREATE INDEX idx_session_turn_contribution_status
@@ -694,7 +741,14 @@ CREATE INDEX idx_session_turn_contribution_time
   ON session_turn_contribution(session_soul_id, latest_turn_at DESC)
   WHERE latest_turn_at IS NOT NULL;
 
--- Only the newest attempt contributes. The view also supplies the upgrade.
+-- BEGIN MEASUREMENT INDEXES
+-- Skip unmeasured tails both between turns and within a single attempt.
+CREATE INDEX idx_iteration_measured
+  ON session_turn_iteration(session_turn_state_id, position) WHERE input_tokens > 0;
+CREATE INDEX idx_turn_measured
+  ON session_turn_contribution(measured_branch, position) WHERE measured_branch IS NOT NULL;
+
+-- Only the newest attempt contributes. Running attempts can already have measurements.
 CREATE VIEW session_turn_contribution_source AS
 SELECT ts.id AS turn_id, ss.session_soul_id, ts.created_at, ts.position,
        CASE WHEN ts.request_kind = 'user'
@@ -702,7 +756,11 @@ SELECT ts.id AS turn_id, ss.session_soul_id, ts.created_at, ts.position,
        CASE WHEN ts.request_kind = 'user' THEN f.status END AS user_status,
        CASE WHEN f.status <> 'running' THEN (
          SELECT MAX(i.created_at) FROM session_turn_iteration i WHERE i.session_turn_state_id = f.id
-       ) END AS latest_turn_at
+       ) END AS latest_turn_at,
+       CASE WHEN EXISTS (
+         SELECT 1 FROM session_turn_iteration i INDEXED BY idx_iteration_measured
+         WHERE i.session_turn_state_id = f.id AND i.input_tokens > 0
+       ) THEN ts.session_state_id END AS measured_branch
 FROM session_turn_soul ts
 JOIN session_state ss ON ss.id = ts.session_state_id
 LEFT JOIN session_turn_state f ON f.id = (
@@ -715,16 +773,56 @@ CREATE TRIGGER trg_session_turn_contribution_refresh
 INSTEAD OF INSERT ON session_turn_contribution_source
 BEGIN
   INSERT INTO session_turn_contribution
-    (turn_id, session_soul_id, created_at, position, answer, user_status, latest_turn_at)
-  SELECT turn_id, session_soul_id, created_at, position, answer, user_status, latest_turn_at
+    (turn_id, session_soul_id, created_at, position, answer, user_status, latest_turn_at, measured_branch)
+  SELECT turn_id, session_soul_id, created_at, position, answer, user_status, latest_turn_at, measured_branch
   FROM session_turn_contribution_source WHERE turn_id = NEW.turn_id
   ON CONFLICT(turn_id) DO UPDATE SET
     created_at = excluded.created_at, position = excluded.position, answer = excluded.answer,
-    user_status = excluded.user_status, latest_turn_at = excluded.latest_turn_at
+    user_status = excluded.user_status, latest_turn_at = excluded.latest_turn_at,
+    measured_branch = excluded.measured_branch
   WHERE created_at IS NOT excluded.created_at OR position IS NOT excluded.position
      OR answer IS NOT excluded.answer OR user_status IS NOT excluded.user_status
-     OR latest_turn_at IS NOT excluded.latest_turn_at;
+     OR latest_turn_at IS NOT excluded.latest_turn_at OR measured_branch IS NOT excluded.measured_branch;
 END;
+
+CREATE TRIGGER trg_session_turn_stats_turn_iteration_ai
+AFTER INSERT ON session_turn_iteration
+BEGIN
+  INSERT INTO session_turn_contribution_source (turn_id)
+  SELECT session_turn_soul_id FROM session_turn_state
+  WHERE id = NEW.session_turn_state_id AND (status <> 'running' OR NEW.input_tokens > 0);
+END;
+
+CREATE TRIGGER trg_session_turn_stats_turn_iteration_ad
+AFTER DELETE ON session_turn_iteration
+BEGIN
+  INSERT INTO session_turn_contribution_source (turn_id)
+  SELECT session_turn_soul_id FROM session_turn_state
+  WHERE id = OLD.session_turn_state_id AND (status <> 'running' OR OLD.input_tokens > 0);
+END;
+
+CREATE TRIGGER trg_session_turn_stats_turn_iteration_au
+AFTER UPDATE OF created_at, input_tokens ON session_turn_iteration
+WHEN OLD.created_at IS NOT NEW.created_at
+  OR (coalesce(OLD.input_tokens, 0) > 0) <> (coalesce(NEW.input_tokens, 0) > 0)
+BEGIN
+  INSERT INTO session_turn_contribution_source (turn_id)
+  SELECT session_turn_soul_id FROM session_turn_state
+  WHERE id = NEW.session_turn_state_id AND (status <> 'running' OR OLD.input_tokens > 0 OR NEW.input_tokens > 0);
+END;
+
+CREATE TRIGGER trg_session_turn_contribution_au
+AFTER UPDATE ON session_turn_contribution
+WHEN OLD.session_soul_id = NEW.session_soul_id
+  AND (OLD.created_at IS NOT NEW.created_at OR OLD.position IS NOT NEW.position
+       OR OLD.answer IS NOT NEW.answer OR OLD.user_status IS NOT NEW.user_status
+       OR OLD.latest_turn_at IS NOT NEW.latest_turn_at)
+BEGIN
+  UPDATE session_turn_stats SET answer_count = answer_count + NEW.answer - OLD.answer
+  WHERE session_soul_id = NEW.session_soul_id;
+END;
+
+-- END MEASUREMENT INDEXES
 
 -- Each change to the counts also refreshes the two heads. Count assignments
 -- can leave the values unchanged: an iteration can change only the reply time.
@@ -761,14 +859,6 @@ AFTER DELETE ON session_turn_contribution
 BEGIN
   UPDATE session_turn_stats SET turn_count = turn_count - 1, answer_count = answer_count - OLD.answer
   WHERE session_soul_id = OLD.session_soul_id;
-END;
-
-CREATE TRIGGER trg_session_turn_contribution_au
-AFTER UPDATE ON session_turn_contribution
-WHEN OLD.session_soul_id = NEW.session_soul_id
-BEGIN
-  UPDATE session_turn_stats SET answer_count = answer_count + NEW.answer - OLD.answer
-  WHERE session_soul_id = NEW.session_soul_id;
 END;
 
 CREATE TRIGGER trg_session_turn_contribution_move
@@ -815,28 +905,6 @@ BEGIN
   INSERT INTO session_turn_contribution_source (turn_id) VALUES (NEW.session_turn_soul_id);
   INSERT INTO session_turn_contribution_source (turn_id)
   SELECT OLD.session_turn_soul_id WHERE OLD.session_turn_soul_id <> NEW.session_turn_soul_id;
-END;
-
-CREATE TRIGGER trg_session_turn_stats_turn_iteration_ai
-AFTER INSERT ON session_turn_iteration
-BEGIN
-  INSERT INTO session_turn_contribution_source (turn_id)
-  SELECT session_turn_soul_id FROM session_turn_state WHERE id = NEW.session_turn_state_id AND status <> 'running';
-END;
-
-CREATE TRIGGER trg_session_turn_stats_turn_iteration_ad
-AFTER DELETE ON session_turn_iteration
-BEGIN
-  INSERT INTO session_turn_contribution_source (turn_id)
-  SELECT session_turn_soul_id FROM session_turn_state WHERE id = OLD.session_turn_state_id AND status <> 'running';
-END;
-
-CREATE TRIGGER trg_session_turn_stats_turn_iteration_au
-AFTER UPDATE OF created_at ON session_turn_iteration
-WHEN OLD.created_at IS NOT NEW.created_at
-BEGIN
-  INSERT INTO session_turn_contribution_source (turn_id)
-  SELECT session_turn_soul_id FROM session_turn_state WHERE id = NEW.session_turn_state_id AND status <> 'running';
 END;
 
 -- A state move touches its own turns, not any other turns in either session.

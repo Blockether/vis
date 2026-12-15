@@ -1,3 +1,4 @@
+use crate::sql::{CHAIN, TURN_JOIN};
 use crate::types::*;
 use crate::{Result, SqliteStore, json_col, one, rows, turns::LATEST_TURN};
 use rusqlite::{Connection, Row, params};
@@ -14,20 +15,32 @@ const CALLS: &str =
 const DESCENDANTS:&str="WITH RECURSIVE tree(id) AS (VALUES(?1) UNION
     SELECT s.id FROM tree t CROSS JOIN session_state st ON st.session_soul_id=t.id CROSS JOIN session_soul s ON s.parent_state_id=st.id UNION
     SELECT a.session_id FROM tree t CROSS JOIN session_agent a ON a.parent_id=t.id)";
-// Only paid terminal calls without an iteration need a separate price. The
-// context may be inherited; a charge belongs to its original run only.
-const COST: &str = "coalesce(sum(i.cost_usd),0) + (SELECT coalesce(sum(json_extract(s.ctx,'$.summary_charge.usd')),0)
+// A cancelled summary may have no iteration. The terminal total includes
+// recorded calls and cache warms, which are accounted for separately.
+const COST: &str = "coalesce(sum(i.cost_usd),0) + (
+    SELECT coalesce(sum(max(0,s.total_cost_usd
+        - (SELECT coalesce(sum(step.cost_usd),0) FROM session_turn_iteration step
+           WHERE step.session_turn_state_id=s.id)
+        - (SELECT coalesce(sum(json_extract(w.value,'$.cost-usd')),0)
+           FROM session_turn_iteration step CROSS JOIN json_each(step.request_health,'$.cache-warms') w
+           WHERE step.session_turn_state_id=s.id))),0)
     FROM eligible e JOIN session_turn_state s ON s.id=e.id
-    WHERE s.status IN ('interrupted','error') AND s.total_cost_usd>0 AND json_extract(s.ctx,'$.summary_charge.run')=s.id)";
+    WHERE s.status IN ('interrupted','error') AND s.total_cost_usd>0)";
 const CHILD_TURNS:&str="SELECT s.id FROM children c CROSS JOIN session_state st ON st.session_soul_id=c.id CROSS JOIN session_turn_soul q ON q.session_state_id=st.id
     CROSS JOIN session_turn_state s ON s.id=(SELECT id FROM session_turn_state WHERE session_turn_soul_id=q.id ORDER BY version DESC LIMIT 1)";
 
+// Seek the newest measured turn on each branch, then its last positive iteration.
 const LAST_MEASUREMENT: &str = "WITH RECURSIVE walk(next_state_id,hit) AS (
             SELECT (SELECT id FROM session_state WHERE session_soul_id=?1 ORDER BY version DESC LIMIT 1),NULL
-            UNION ALL SELECT st.parent_state_id,(SELECT i.rowid FROM session_turn_soul q CROSS JOIN session_turn_iteration i ON i.rowid=(
-                SELECT j.rowid FROM session_turn_iteration j WHERE j.session_turn_state_id=(SELECT s.id FROM session_turn_state s
-                WHERE s.session_turn_soul_id=q.id ORDER BY s.version DESC LIMIT 1) AND j.input_tokens>0 ORDER BY j.position DESC LIMIT 1)
-                WHERE q.session_state_id=st.id AND (?2 IS NULL OR q.id<>?2) ORDER BY q.position DESC LIMIT 1)
+            UNION ALL SELECT st.parent_state_id,(
+                SELECT i.rowid FROM session_turn_iteration i INDEXED BY idx_iteration_measured
+                WHERE i.input_tokens>0 AND i.session_turn_state_id=(
+                    SELECT s.id FROM session_turn_state s WHERE s.session_turn_soul_id=(
+                        SELECT c.turn_id FROM session_turn_contribution c INDEXED BY idx_turn_measured
+                        WHERE c.measured_branch=st.id AND (?2 IS NULL OR c.turn_id<>?2)
+                        ORDER BY c.position DESC LIMIT 1)
+                    ORDER BY s.version DESC LIMIT 1)
+                ORDER BY i.position DESC LIMIT 1)
             FROM walk w CROSS JOIN session_state st ON st.id=w.next_state_id WHERE w.hit IS NULL)";
 const MEASURED_CALL: &str = "FROM walk w CROSS JOIN session_turn_iteration i ON i.rowid=w.hit
             CROSS JOIN session_turn_state s ON s.id=i.session_turn_state_id CROSS JOIN session_turn_soul q ON q.id=s.session_turn_soul_id WHERE w.hit IS NOT NULL";
@@ -41,31 +54,6 @@ fn stats(r: &Row<'_>) -> rusqlite::Result<TurnStats> {
         is_latest_turn_failed: status.as_deref() == Some("error"),
         latest_turn_at: r.get(4)?,
     })
-}
-
-fn fold_projection(
-    db: &Connection,
-    sid: &str,
-    details: &mut BTreeMap<String, Value>,
-) -> Result<bool> {
-    // A fold can change the view while the measured iteration is still the latest.
-    let context = one(
-        db,
-        &format!("{}, {}", crate::turns::CHAIN, crate::turns::LATEST_CONTEXT),
-        [sid],
-        |row| json_col(row, "ctx"),
-    )?
-    .flatten();
-    let folded = context
-        .as_ref()
-        .is_some_and(|ctx| ctx["pressure_stale"] == true);
-    if let Some(projected) = context
-        .filter(|_| folded)
-        .and_then(|ctx| ctx.get("projected_input_tokens")?.as_u64())
-    {
-        details.insert("projected_input_tokens".into(), projected.into());
-    }
-    Ok(folded)
 }
 
 fn warm_fields(warms: Vec<Value>) -> Vec<Value> {
@@ -84,28 +72,10 @@ fn warm_fields(warms: Vec<Value>) -> Vec<Value> {
         .collect()
 }
 
-fn health(db: &Connection, sid: &str) -> Result<Option<RequestHealth>> {
-    let measured=one(db,&format!("{SCOPE} SELECT i.input_tokens,i.request_health,e.position,i.position,i.created_at {CALLS}
-        WHERE i.input_tokens>0 ORDER BY e.position DESC,i.position DESC LIMIT 1"),[sid],|r|Ok((r.get(0)?,json_col(r,"request_health")?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?,r.get(4)?)))?;
-    let Some((tokens, details, turn, iteration, measured_at)) = measured else {
-        return Ok(None);
-    };
-    let (call, calls, latest) = db.query_row(
-        &format!(
-            "{SCOPE} SELECT coalesce(sum(e.position<?2 OR (e.position=?2 AND i.position<=?3)),0),
-        count(*),(SELECT max(position) FROM eligible) {CALLS}"
-        ),
-        params![sid, turn, iteration],
-        |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, i64>(2)?,
-            ))
-        },
-    )?;
+fn health_details(db: &Connection, details: Option<&Value>) -> Result<BTreeMap<String, Value>> {
     let mut details: BTreeMap<String, Value> = details
-        .and_then(|v| v.as_object().cloned())
+        .and_then(Value::as_object)
+        .cloned()
         .unwrap_or_default()
         .into_iter()
         .collect();
@@ -124,21 +94,65 @@ fn health(db: &Connection, sid: &str) -> Result<Option<RequestHealth>> {
         .unwrap_or(Value::Array(Vec::new()));
         details.insert("roots".into(), roots);
     }
-    let folded = fold_projection(db, sid, &mut details)?;
+    Ok(details)
+}
+
+fn health(db: &Connection, sid: &str) -> Result<Option<RequestHealth>> {
+    let measured = one(
+        db,
+        &format!(
+            "{LAST_MEASUREMENT} SELECT i.input_tokens,i.request_health,q.position,i.position,
+             i.created_at,q.session_state_id {MEASURED_CALL}
+             AND EXISTS (SELECT 1 FROM session_state st WHERE st.id=q.session_state_id
+                 AND (st.parent_state_id IS NOT NULL OR q.created_at>=st.created_at))"
+        ),
+        params![sid, Option::<String>::None],
+        |r| {
+            Ok((
+                r.get(0)?,
+                json_col(r, "request_health")?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get(4)?,
+                r.get::<_, String>(5)?,
+            ))
+        },
+    )?;
+    let Some((tokens, details, turn, iteration, measured_at, branch)) = measured else {
+        return Ok(None);
+    };
+    // Positions start over on each branch. Empty later turns also age the reading.
+    let (call, later) = db.query_row(
+        &format!(
+            "{CHAIN} SELECT count(i.id) FILTER (WHERE (-c.depth,q.position,i.position)
+                       <= (-m.depth,?3,?4)),
+               max((-c.depth,q.position,coalesce(i.position,0)) > (-m.depth,?3,?4))
+             FROM chain m CROSS JOIN chain c
+             JOIN session_state st ON st.id=c.id
+             JOIN session_turn_soul q ON q.session_state_id=c.id
+             {TURN_JOIN}
+             LEFT JOIN session_turn_iteration i ON i.session_turn_state_id=ts.id
+             WHERE m.id=?2 AND (st.parent_state_id IS NOT NULL OR q.created_at>=st.created_at)"
+        ),
+        params![sid, branch, turn, iteration],
+        |r| Ok((r.get(0)?, r.get::<_, bool>(1)?)),
+    )?;
+    let details = health_details(db, details.as_ref())?;
+    let folded = crate::turns::pressure_stale(db, sid)?;
     Ok(Some(RequestHealth {
         last_request_tokens: tokens,
         call,
         turn,
         iteration,
         measured_at,
-        stale: folded || latest > turn || calls > call,
+        stale: folded || later,
         details,
     }))
 }
 
 impl SqliteStore {
     pub fn turn_latest_request_usage(&self, id: &str) -> vis_store::Result<Option<RequestUsage>> {
-        self.read(|db| one(db,&format!("SELECT position,input_tokens FROM session_turn_iteration WHERE session_turn_state_id=({LATEST_TURN})
+        self.read(|db| one(db,&format!("SELECT position,input_tokens FROM session_turn_iteration INDEXED BY idx_iteration_measured WHERE session_turn_state_id=({LATEST_TURN})
             AND input_tokens>0 ORDER BY position DESC LIMIT 1"),[id],|r|Ok(RequestUsage{position:r.get(0)?,input_tokens:r.get(1)?})))
     }
 
@@ -239,5 +253,185 @@ impl UsageStore for SqliteStore {
                     session_count:r.get(0)?,iteration_count:r.get(1)?,input_tokens:r.get(2)?,output_tokens:r.get(3)?,cost_usd:r.get(4)?}))?;
             Ok((usage.session_count>0).then_some(usage))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::StatementStatus::VmStep;
+
+    #[test]
+    fn failed_turn_keeps_request_details_and_excludes_warms_from_cost() {
+        let store = SqliteStore::memory().unwrap();
+        let sid = store
+            .session_create(&NewSession {
+                root: "/work".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let turn = store
+            .turn_create(&NewTurn {
+                session_id: sid.clone(),
+                status: Some(TurnStatus::Running),
+                ..Default::default()
+            })
+            .unwrap();
+        store
+            .iteration_append(&NewIteration {
+                turn_id: turn.clone(),
+                tokens: Some(Tokens {
+                    input: Some(12),
+                    ..Default::default()
+                }),
+                cost_usd: Some(0.25),
+                request_health: Some(serde_json::json!({
+                    "roots": ["root"],
+                    "cache-warms": [{"cost-usd": 0.125, "created-at": 42}]
+                })),
+                ..Default::default()
+            })
+            .unwrap();
+        let finish = FinishTurn {
+            status: Some(TurnStatus::Error),
+            cost: Some(TurnCost {
+                total_cost: Some(0.875),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(store.turn_finish(&turn, &finish).unwrap());
+        let usage = store.session_usage(&sid, false).unwrap().unwrap();
+        assert!((usage.cost_usd - 0.75).abs() < f64::EPSILON);
+        let details = usage.health.unwrap().details;
+        assert_eq!(details["roots"], serde_json::json!(["root"]));
+        assert_eq!(
+            details["cache_warms"],
+            serde_json::json!([{"cost_usd": 0.125, "created_at": 42}])
+        );
+    }
+
+    #[test]
+    fn measurement_work_is_bounded_across_zero_token_turns_and_iterations() {
+        let store = SqliteStore::memory().unwrap();
+        let sid = store
+            .session_create(&NewSession {
+                root: "/work".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let create = || {
+            store
+                .turn_create(&NewTurn {
+                    session_id: sid.clone(),
+                    status: Some(TurnStatus::Done),
+                    ..Default::default()
+                })
+                .unwrap()
+        };
+        let append = |turn: &str, input| {
+            store
+                .iteration_append(&NewIteration {
+                    turn_id: turn.into(),
+                    tokens: Some(Tokens {
+                        input: Some(input),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                })
+                .unwrap()
+        };
+        let steps = |expected: Option<i64>| {
+            store
+                .read(|db| {
+                    let mut stmt = db.prepare(&format!(
+                        "{LAST_MEASUREMENT} SELECT i.input_tokens,i.request_health {MEASURED_CALL}"
+                    ))?;
+                    let tokens = stmt
+                        .query_map(params![sid, Option::<String>::None], |r| r.get::<_, i64>(0))?
+                        .next()
+                        .transpose()?;
+                    assert_eq!(tokens, expected);
+                    Ok(stmt.get_status(VmStep))
+                })
+                .unwrap()
+        };
+        let first = create();
+        append(&first, 0);
+        let empty = steps(None);
+        let measured = append(&first, 17);
+        let hit = steps(Some(17));
+        for _ in 0..256 {
+            append(&first, 0);
+            append(&create(), 0);
+        }
+        assert_eq!(steps(Some(17)), hit);
+        store
+            .write(|db| {
+                db.execute(
+                    "DELETE FROM session_turn_iteration WHERE id=?1",
+                    [&measured],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(steps(None), empty);
+    }
+
+    #[test]
+    fn last_measurement_skips_empty_history_and_sees_running_attempts() {
+        let store = SqliteStore::memory().unwrap();
+        let sid = store
+            .session_create(&NewSession {
+                root: "/work".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let create = |status| {
+            store
+                .turn_create(&NewTurn {
+                    session_id: sid.clone(),
+                    status: Some(status),
+                    ..Default::default()
+                })
+                .unwrap()
+        };
+        let steps = || {
+            store
+                .read(|db| {
+                    let mut stmt = db.prepare(&format!(
+                        "{LAST_MEASUREMENT} SELECT i.input_tokens,i.request_health {MEASURED_CALL}"
+                    ))?;
+                    assert!(!stmt.exists(params![sid, Option::<String>::None])?);
+                    Ok(stmt.get_status(VmStep))
+                })
+                .unwrap()
+        };
+        create(TurnStatus::Done);
+        let before = steps();
+        for _ in 0..500 {
+            create(TurnStatus::Done);
+        }
+        assert_eq!(before, steps());
+
+        let turn = create(TurnStatus::Running);
+        let health = serde_json::json!({"model_input_limit":100});
+        store
+            .iteration_append(&NewIteration {
+                turn_id: turn.clone(),
+                tokens: Some(Tokens {
+                    input: Some(12),
+                    ..Default::default()
+                }),
+                request_health: Some(health.clone()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(
+            store.session_last_measurement(&sid).unwrap(),
+            Some((12, health))
+        );
+        store.turn_retry(&turn, None, None, None).unwrap();
+        assert_eq!(store.session_last_measurement(&sid).unwrap(), None);
     }
 }

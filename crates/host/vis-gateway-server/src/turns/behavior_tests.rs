@@ -660,6 +660,8 @@ fn a_page_note_reaches_the_provider_once_and_clears_after_deletion() {
 
 #[test]
 fn the_next_model_request_sees_measured_fold_pressure_until_it_clears() {
+    use vis_store::TurnStore;
+
     run(async {
         let home = Home::new();
         let script = Rc::new(Script::default());
@@ -674,6 +676,7 @@ fn the_next_model_request_sees_measured_fold_pressure_until_it_clears() {
         )
         .await;
         let sid = h.session(Some("pressure")).await;
+        let db = vis_store_sqlite::SqliteStore::open(home.0.join("vis.db")).unwrap();
         for (used, expected) in [
             (675, None),
             (675, Some("FOLD SOON")),
@@ -688,6 +691,23 @@ fn the_next_model_request_sees_measured_fold_pressure_until_it_clears() {
             let tid = turn["turn_id"].as_str().unwrap();
             h.until(async || status(&h, &sid, tid).await == "completed")
                 .await;
+            let finished = script.calls.borrow().last().unwrap().run.clone();
+            assert!(
+                !h.store
+                    .save_pressure(finished, json!({"latest_measured_input_tokens":1}))
+                    .await
+                    .unwrap()
+            );
+            let facts = db.session_pressure(&sid).unwrap();
+            assert!(!facts.stale);
+            assert_eq!(
+                facts.measurement.unwrap(),
+                json!({
+                    "latest_measured_input_tokens":used,
+                    "model_input_limit":1000,
+                    "auto_compress_above":900
+                })
+            );
             let calls = script.calls.borrow();
             let request = &calls.last().unwrap().request;
             if calls.len() == 1 {
@@ -1141,20 +1161,14 @@ fn a_broken_fold_ledger_stops_before_the_provider() {
             .await
             .unwrap();
         let run_id = h.store.lost_run(turn_id.clone()).await.unwrap().unwrap();
-        let run = driver::Run {
-            session_id: sid.clone(),
-            turn_id: turn_id.clone(),
-            run_id,
-        };
-        assert!(
-            h.store
-                .merge_turn_context(
-                    run,
-                    serde_json::Map::from_iter([("session_summaries".into(), json!("bad"))])
-                )
-                .await
-                .unwrap()
-        );
+        {
+            use vis_store::TurnStore;
+            let db = vis_store_sqlite::SqliteStore::open(home.0.join("vis.db")).unwrap();
+            assert!(
+                db.save_folds(&turn_id, &run_id, 0, &json!(["bad"]))
+                    .unwrap()
+            );
+        }
         let path = format!("/v1/sessions/{sid}/turns/{turn_id}/cancel");
         assert_eq!(h.call("POST", &path, Value::Null).await.0, 200);
         assert!(h.store.saved_folds(sid.clone()).await.unwrap().is_err());
@@ -1671,12 +1685,20 @@ fn image_rescue(compact: Option<&'static str>) {
                 ..Default::default()
             })
             .unwrap();
+            let state = db.turn_states(&turn).unwrap().pop().unwrap();
+            assert!(
+                db.save_pressure(
+                    &turn,
+                    &state.state_id,
+                    &json!({"latest_measured_input_tokens":810}),
+                )
+                .unwrap()
+            );
             db.turn_finish(
                 &turn,
                 &vis_store::FinishTurn {
                     status: Some(vis_store::TurnStatus::Done),
                     iteration_count: Some(1),
-                    ctx: Some(json!({"session_utilization":{"latest_measured_input_tokens":810}})),
                     ..Default::default()
                 },
             )

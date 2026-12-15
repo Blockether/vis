@@ -21,6 +21,8 @@ mod automation;
 pub(crate) mod backend;
 mod config_env;
 mod context;
+#[cfg(test)]
+mod context_bench;
 mod council;
 pub(crate) mod devices;
 pub(crate) mod folds;
@@ -110,6 +112,10 @@ fn finish_fork(w: &Worker, id: &str, through: &str, root: &str) -> db::Result<St
 }
 
 struct Worker {
+    contexts: context::Contexts,
+    identities: BTreeMap<String, context::Identity>,
+    omitted: context::Images,
+    public: context::Public,
     shells: context::ShellSamples,
     db: Box<dyn db::Store>,
     creates: BTreeMap<String, (Instant, SessionFacts)>,
@@ -128,6 +134,12 @@ struct Worker {
 }
 
 impl Worker {
+    fn session_facts(&mut self, id: &str) -> db::Result<Option<SessionFacts>> {
+        self.session_page(id)?
+            .map(|page| facts(&*self.db, page, true))
+            .transpose()
+    }
+
     fn replay(&mut self, key: &str) -> Option<SessionFacts> {
         const TTL: Duration = Duration::from_secs(600);
         self.creates.retain(|_, (at, _)| at.elapsed() < TTL);
@@ -138,7 +150,7 @@ impl Worker {
         let deleted = self.db.session_delete_tree(id)?.deleted_session_ids;
         // The store writer also publishes checkpoints and copies fork state.
         for id in &deleted {
-            self.shells.remove(id);
+            self.forget_context(id);
             self.views.invalidate(id);
             if let Err(error) = remove_checkpoints(&self.home, id) {
                 glog!(session = id; "Cannot remove a deleted session checkpoint: {error}");
@@ -157,6 +169,7 @@ type Job = (Work, oneshot::Sender<Reply>);
 
 #[derive(Clone)]
 pub(crate) struct NativeStore {
+    public: context::Public,
     shells: context::ShellSamples,
     jobs: mpsc::Sender<Job>,
     #[cfg(test)]
@@ -190,6 +203,7 @@ impl NativeStore {
         let (jobs, mut inbox) = mpsc::channel::<Job>(64);
         let (opened, ready) = oneshot::channel();
         let store = Self::handle(jobs, home.clone());
+        let public = store.public.clone();
         let shells = store.shells.clone();
         let worker = thread::Builder::new()
             .name("vis-store".into())
@@ -208,6 +222,10 @@ impl NativeStore {
                     }
                 };
                 let mut worker = Worker {
+                    contexts: Default::default(),
+                    identities: BTreeMap::new(),
+                    omitted: Default::default(),
+                    public,
                     shells,
                     db,
                     creates: BTreeMap::new(),
@@ -245,6 +263,7 @@ impl NativeStore {
     fn handle(jobs: mpsc::Sender<Job>, home: PathBuf) -> Self {
         Self {
             jobs,
+            public: Default::default(),
             shells: Default::default(),
             home,
             #[cfg(test)]
@@ -845,12 +864,11 @@ impl Store for NativeStore {
         }))
     }
     fn session_get(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
-        self.call(move |w| session(&*w.db, &id))
+        self.call(move |w| w.session_facts(&id))
     }
     fn session_scope(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
         self.call(move |w| {
-            w.db.session_page_facts(std::slice::from_ref(&id))?
-                .remove(&id)
+            w.session_page(&id)?
                 .map(|page| scope(page, true))
                 .transpose()
         })
@@ -1006,12 +1024,14 @@ impl Store for NativeStore {
             if !turns.iter().any(|t| t.id == through) {
                 return Ok(ForkOutcome::UnknownTurn);
             }
-            let source =
-                session(&*w.db, &id)?.ok_or(db::Error::Invalid("Missing source session."))?;
+            let source = w
+                .session_facts(&id)?
+                .ok_or(db::Error::Invalid("Missing source session."))?;
             let root = source.root.unwrap_or_else(current_dir);
             let created = finish_fork(w, &id, &through, &root)?;
-            let facts =
-                session(&*w.db, &created)?.ok_or(db::Error::Invalid("Missing forked session."))?;
+            let facts = w
+                .session_facts(&created)?
+                .ok_or(db::Error::Invalid("Missing forked session."))?;
             Ok(ForkOutcome::Created(Box::new(facts)))
         })
     }
@@ -1083,7 +1103,9 @@ impl Store for NativeStore {
                 };
                 w.db.session_set_project(&id, Some(&project.id))?;
             }
-            let reply = session(&*w.db, &id)?.ok_or(db::Error::Invalid("Missing new session."))?;
+            let reply = w
+                .session_facts(&id)?
+                .ok_or(db::Error::Invalid("Missing new session."))?;
             if let Some(key) = key {
                 w.creates.insert(key, (Instant::now(), reply.clone()));
             }
@@ -1119,7 +1141,7 @@ impl Store for NativeStore {
                     w.db.session_set_group(&id, group.as_deref())?;
                 }
             }
-            session(&*w.db, &id)
+            w.session_facts(&id)
         })
     }
     fn session_change_root(
@@ -1129,7 +1151,7 @@ impl Store for NativeStore {
     ) -> StoreFuture<'_, Option<SessionFacts>> {
         self.call(move |w| {
             w.db.session_change_root(&id, &root)?;
-            session(&*w.db, &id)
+            w.session_facts(&id)
         })
     }
     fn session_delete_scope(&self, roots: Vec<String>) -> StoreFuture<'_, Vec<String>> {
@@ -1140,20 +1162,8 @@ impl Store for NativeStore {
     }
     fn session_context(&self, id: String) -> StoreFuture<'_, Option<Value>> {
         let sid = id.clone();
-        let facts = self.call(move |w| {
-            let mut facts = context::read(&*w.db, &id)?;
-            if let Some(snapshot) = &mut facts {
-                snapshot.apps = w.views.app_notes(&id)?.1;
-            }
-            Ok(facts)
-        });
-        Box::pin(async move {
-            Ok(facts.await?.map(|facts| {
-                let mut view = facts.project(&sid);
-                view["session_shells"] = Value::Object(self.shells.current(&sid));
-                view
-            }))
-        })
+        let context = self.call(move |w| w.session_context(&id));
+        Box::pin(async move { Ok(context.await?.map(|view| Self::overlay_context(&sid, view))) })
     }
     fn session_mark_read(
         &self,

@@ -9,6 +9,8 @@ use vis_gateway_core::{
 };
 use vis_testkit::assert_schema;
 
+mod context_reopen;
+
 #[derive(Default)]
 struct CreationEvents {
     calls: Cell<usize>,
@@ -3684,14 +3686,10 @@ async fn show_attachment_reinspection_survives_store_restart() {
             .count(),
         1
     );
-    let session_id = run.session_id;
     let ctx = store
-        .call(move |w| {
-            Ok(super::context::read(&*w.db, &session_id)?
-                .unwrap()
-                .project(&session_id))
-        })
+        .session_context(run.session_id)
         .await
+        .unwrap()
         .unwrap();
     assert_eq!(ctx["session_omitted_images"]["items"], json!([]));
     drop(store);

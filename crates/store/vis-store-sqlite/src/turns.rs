@@ -9,7 +9,8 @@ use rusqlite::{Connection, Row, params};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-mod context_cache;
+mod facts;
+pub(crate) use facts::pressure_stale;
 
 pub(crate) const LATEST_TURN: &str =
     "SELECT id FROM session_turn_state WHERE session_turn_soul_id=?1 ORDER BY version DESC LIMIT 1";
@@ -117,6 +118,14 @@ pub(crate) fn require_idle(db: &Connection, session: &str) -> Result<()> {
 }
 
 pub(crate) fn create_on(db: &Connection, input: &NewTurn, now: i64) -> Result<String> {
+    create_with_owner(db, input, now).map(|(id, _)| id)
+}
+
+fn create_with_owner<'a>(
+    db: &Connection,
+    input: &'a NewTurn,
+    now: i64,
+) -> Result<(String, Option<&'a str>)> {
     let user_request = input.user_request.clone().unwrap_or_default();
     let display_request = input
         .display_request
@@ -145,18 +154,39 @@ pub(crate) fn create_on(db: &Connection, input: &NewTurn, now: i64) -> Result<St
             now
         ],
     )?;
-    if input.id.is_some() {
-        crate::execute_cached(
+    // A caller-supplied ID can consume a queue row from another session.
+    let owner = if input.id.is_some()
+        && let Some(queued) = one(
             db,
-            "DELETE FROM gateway_pending_turn WHERE turn_id=?1 AND kind='queued'",
+            "DELETE FROM gateway_pending_turn WHERE turn_id=?1 AND kind='queued' RETURNING session_id",
             [&id],
-        )?;
-    }
+            |r| r.get::<_, String>(0),
+        )?
+        && queued != input.session_id
+    {
+        None
+    } else {
+        Some(input.session_id.as_str())
+    };
     crate::attachments::insert_batch(db, &id, None, &input.attachments, now)?;
-    Ok(id)
+    Ok((id, owner))
 }
 
 impl SqliteStore {
+    fn write_fact(
+        &self,
+        turn: &str,
+        state: &str,
+        mut save: impl FnMut(&Connection, &str) -> Result<bool>,
+    ) -> vis_store::Result<bool> {
+        self.write_scoped(|db| {
+            let Some(sid) = facts::active_session(db, turn, state)? else {
+                return Ok((false, None));
+            };
+            Ok((save(db, &sid)?, Some(sid.into())))
+        })
+    }
+
     pub fn turn_retry(
         &self,
         id: &str,
@@ -197,18 +227,13 @@ impl SqliteStore {
         self.write(|db| {
             let Some(state)=latest_turn(db,id)? else{return Ok(false)};
             if expected.is_some_and(|expected| expected != state) {return Ok(false);}
-            let ctx=finish.ctx.as_ref().map(|value| {
-                let current=one(db,"SELECT ctx FROM session_turn_state WHERE id=?1",[&state],|r|json_col(r,"ctx"))?.flatten();
-                let merged=preserve_fold(current.as_ref(),value);
-                payload::pack(&merged)
-            }).transpose()?;
             let updated=crate::execute_cached(db, "UPDATE session_turn_state SET status=?2,iteration_count=coalesce(?3,iteration_count),duration_ms=coalesce(?4,duration_ms),
                 input_tokens=CASE WHEN ?5 THEN ?6 ELSE input_tokens END,input_regular_tokens=CASE WHEN ?5 THEN ?7 ELSE input_regular_tokens END,
                 input_cache_write_tokens=CASE WHEN ?5 THEN ?8 ELSE input_cache_write_tokens END,input_cache_read_tokens=CASE WHEN ?5 THEN ?9 ELSE input_cache_read_tokens END,
                 output_tokens=CASE WHEN ?5 THEN ?10 ELSE output_tokens END,output_reasoning_tokens=CASE WHEN ?5 THEN ?11 ELSE output_reasoning_tokens END,
                 total_cost_usd=coalesce(?12,total_cost_usd),llm_root_provider=coalesce(?13,llm_root_provider),llm_root_model=coalesce(?14,llm_root_model),
-                content_json=coalesce(?15,content_json),error=coalesce(?16,error),ctx=coalesce(?17,ctx),prior_outcome=coalesce(?18,prior_outcome)
-                WHERE id=?1 AND status='running'",params![state,finish.status.unwrap_or_default().as_str(),finish.iteration_count,finish.duration_ms,finish.tokens.is_some(),t.input.unwrap_or_default(),t.regular(),t.cache_created.unwrap_or_default(),t.cached.unwrap_or_default(),t.output.unwrap_or_default(),t.reasoning.unwrap_or_default(),cost.map(|c|c.total_cost.unwrap_or_default()),cost.and_then(|c|c.provider.as_ref()),cost.and_then(|c|c.model.as_ref()),content,error,ctx,finish.prior_outcome])?!=0;
+                content_json=coalesce(?15,content_json),error=coalesce(?16,error),prior_outcome=coalesce(?17,prior_outcome)
+                WHERE id=?1 AND status='running'",params![state,finish.status.unwrap_or_default().as_str(),finish.iteration_count,finish.duration_ms,finish.tokens.is_some(),t.input.unwrap_or_default(),t.regular(),t.cache_created.unwrap_or_default(),t.cached.unwrap_or_default(),t.output.unwrap_or_default(),t.reasoning.unwrap_or_default(),cost.map(|c|c.total_cost.unwrap_or_default()),cost.and_then(|c|c.provider.as_ref()),cost.and_then(|c|c.model.as_ref()),content,error,finish.prior_outcome])?!=0;
             if updated {
                 after(db)?;
             }
@@ -270,34 +295,6 @@ fn read_window(row: &Row<'_>) -> rusqlite::Result<(i64, i64, Option<String>)> {
     Ok((row.get(0)?, row.get(1)?, row.get(2)?))
 }
 
-fn fold_revision(value: &Value) -> i64 {
-    value
-        .get("session_summaries_revision")
-        .and_then(Value::as_i64)
-        .unwrap_or_default()
-}
-
-fn preserve_fold(current: Option<&Value>, value: &Value) -> Value {
-    let mut next = value.clone();
-    if let Some(current) = current.filter(|old| fold_revision(old) > fold_revision(value))
-        && let Some(map) = next.as_object_mut()
-    {
-        for key in ["session_summaries", "session_summaries_revision"] {
-            if let Some(previous) = current.get(key) {
-                map.insert(key.into(), previous.clone());
-            }
-        }
-    }
-    next
-}
-
-pub(crate) const LATEST_CONTEXT: &str = "branch_context AS MATERIALIZED (
-    SELECT depth,(SELECT (SELECT s.ctx FROM session_turn_state s
-          WHERE s.session_turn_soul_id=q.id AND s.ctx IS NOT NULL ORDER BY s.version DESC LIMIT 1) AS ctx
-        FROM session_turn_soul q WHERE q.session_state_id=c.id AND ctx IS NOT NULL
-        ORDER BY q.position DESC LIMIT 1) AS ctx FROM chain c
-    ) SELECT ctx FROM branch_context WHERE ctx IS NOT NULL ORDER BY depth LIMIT 1";
-
 const CONTEXT_TAIL: &str = "tails AS (
     SELECT depth,(SELECT q.id FROM session_turn_soul q WHERE q.session_state_id=c.id
       AND EXISTS(SELECT 1 FROM session_turn_state WHERE session_turn_soul_id=q.id)
@@ -339,8 +336,20 @@ impl TurnStore for SqliteStore {
         })
     }
 
+    fn turn_run_is_session_tip(
+        &self,
+        sid: &str,
+        turn: &str,
+        state: &str,
+    ) -> vis_store::Result<bool> {
+        self.read(|db| Ok(facts::active_session(db, turn, state)?.as_deref() == Some(sid)))
+    }
+
     fn turn_create(&self, input: &NewTurn) -> vis_store::Result<String> {
-        self.write(|db| create_on(db, input, now_ms()))
+        self.write_scoped(|db| {
+            let (id, owner) = create_with_owner(db, input, now_ms())?;
+            Ok((id, owner.map(Into::into)))
+        })
     }
 
     fn turn_finish(&self, id: &str, finish: &FinishTurn) -> vis_store::Result<bool> {
@@ -467,71 +476,110 @@ impl TurnStore for SqliteStore {
         })
     }
 
-    /// Update the context of exactly this running version. Its first write keeps
-    /// prior session facts, also when the previous turn saved a fold checkpoint.
-    /// A null value removes that fact.
-    fn turn_merge_ctx(
+    fn context_revision(&self, sid: &str) -> vis_store::Result<Option<(u64, u64)>> {
+        Ok(Some(self.session_revision(sid)?))
+    }
+
+    fn session_folds(&self, sid: &str) -> vis_store::Result<FoldFacts> {
+        self.read(|db| facts::folds(db, sid))
+    }
+
+    fn save_folds(
         &self,
         turn: &str,
         state: &str,
-        fields: serde_json::Map<String, Value>,
+        prior_revision: u64,
+        intents: &Value,
     ) -> vis_store::Result<bool> {
-        self.write(|db| {
-            let saved = one(
-                db,
-                &format!(
-                    "SELECT st.session_soul_id, ts.ctx FROM session_turn_state ts
-                JOIN session_turn_soul q ON q.id=ts.session_turn_soul_id
-                JOIN session_state st ON st.id=q.session_state_id
-                WHERE ts.id=({LATEST_TURN}) AND ts.id=?2 AND ts.status='running'"
-                ),
-                params![turn, state],
-                |r| Ok((r.get::<_, String>(0)?, json_col(r, "ctx")?)),
-            )?;
-            let Some((sid, saved)) = saved else {
+        self.write_fact(turn, state, |db, sid| {
+            if facts::revision(db, sid)? != prior_revision {
                 return Ok(false);
-            };
-            // The first write pins inherited facts to this run for checkpoints.
-            let mut changed = !matches!(saved, Some(Value::Object(_)));
-            let saved = match saved {
-                Some(value) => value,
-                None => context_cache::latest(db, &sid)?.unwrap_or(Value::Null),
-            };
-            let mut merged = match saved {
-                Value::Object(map) => map,
-                _ => serde_json::Map::new(),
-            };
-            for (key, value) in &fields {
-                if value.is_null() {
-                    changed |= merged.shift_remove(key).is_some();
-                } else if merged.get(key) != Some(value) {
-                    merged.insert(key.clone(), value.clone());
-                    changed = true;
-                }
             }
-            if !changed {
+            if !intents.is_array() {
+                return Err(Error::Invalid("Fold intents must be an array."));
+            }
+            let revision = prior_revision
+                .checked_add(1)
+                .ok_or(Error::Invalid("Fold revision overflow."))?;
+            crate::execute_cached(
+                db,
+                "UPDATE session_turn_state SET fold_intents=?2,fold_revision=?3,pressure_stale=1
+                 WHERE id=?1",
+                params![state, payload::pack(intents)?, revision],
+            )?;
+            Ok(true)
+        })
+    }
+
+    fn session_pressure(&self, sid: &str) -> vis_store::Result<PressureFacts> {
+        self.read(|db| facts::pressure(db, sid))
+    }
+
+    fn save_pressure(
+        &self,
+        turn: &str,
+        state: &str,
+        measurement: &Value,
+    ) -> vis_store::Result<bool> {
+        self.write_fact(turn, state, |db, sid| {
+            if measurement.get("projected_input_tokens").is_some() {
+                return Err(Error::Invalid("A projection is not a measurement."));
+            }
+            let current = facts::pressure(db, sid)?;
+            if !current.stale && current.measurement.as_ref() == Some(measurement) {
                 return Ok(true);
             }
-            let blob = payload::pack(&Value::Object(merged))?;
-            Ok(crate::execute_cached(
+            crate::execute_cached(
                 db,
-                "UPDATE session_turn_state SET ctx=?2 WHERE id=?1",
-                params![state, blob],
-            )? != 0)
+                "UPDATE session_turn_state SET pressure_measurement=?2,pressure_stale=0 WHERE id=?1",
+                params![state, payload::pack(measurement)?],
+            )?;
+            Ok(true)
         })
     }
 
-    fn turn_checkpoint_ctx(&self, turn: &str, state: &str, ctx: &Value) -> vis_store::Result<bool> {
-        self.write(|db| {
-            let saved=one(db,&format!("SELECT ctx FROM session_turn_state WHERE id=({LATEST_TURN}) AND id=?2 AND status='running'"),params![turn,state],|r|json_col(r,"ctx"))?;
-            if !matches!(saved,Some(ref old) if fold_revision(ctx)>old.as_ref().map_or(0,fold_revision)) {return Ok(false);}
-            let blob=payload::pack(ctx)?;
-            Ok(db.execute("UPDATE session_turn_state SET ctx=?2 WHERE id=?1",params![state,blob])?!=0)
-        })
+    fn session_reinspections(
+        &self,
+        sid: &str,
+    ) -> vis_store::Result<serde_json::Map<String, Value>> {
+        self.read(|db| facts::reinspections(db, sid))
     }
 
-    fn session_latest_ctx(&self, id: &str) -> vis_store::Result<Option<Value>> {
-        self.writer_snapshot(|db| context_cache::latest(db, id))
+    fn save_reinspection(
+        &self,
+        turn: &str,
+        state: &str,
+        attachment: &str,
+        iteration: u64,
+    ) -> vis_store::Result<bool> {
+        self.write_fact(turn, state, |db, _| {
+            let mut shown = facts::local_reinspections(db, state)?;
+            let old = shown.get(attachment);
+            if old.and_then(|scope| facts::owned_iteration(scope, turn, state)) == Some(iteration) {
+                return Ok(true);
+            }
+            let mut scope = serde_json::Map::new();
+            scope.insert("turn_id".into(), turn.into());
+            scope.insert("state_id".into(), state.into());
+            scope.insert("iteration".into(), iteration.into());
+            if let Some(old) = old
+                && let facts::Show::Done(previous) = facts::resolve_show(db, old, turn, state)?
+            {
+                scope.insert(
+                    "previous".into(),
+                    serde_json::json!({
+                        "turn_id":turn,"state_id":state,"iteration":previous
+                    }),
+                );
+            }
+            shown.insert(attachment.into(), Value::Object(scope));
+            crate::execute_cached(
+                db,
+                "UPDATE session_turn_state SET image_reinspections=?2 WHERE id=?1",
+                params![state, payload::pack(&Value::Object(shown))?],
+            )?;
+            Ok(true)
+        })
     }
 }
 
@@ -541,37 +589,37 @@ mod prompt_queries {
     use rusqlite::StatementStatus::VmStep;
 
     #[test]
-    fn unchanged_context_accepts_the_run_without_writing() {
+    fn consuming_another_sessions_queue_row_clears_the_single_owner() {
         let store = SqliteStore::memory().unwrap();
-        let sid = store
-            .session_create(&crate::NewSession {
-                root: "/work".into(),
-                ..Default::default()
-            })
-            .unwrap();
-        let turn = store
-            .turn_create(&NewTurn {
-                session_id: sid,
-                ..Default::default()
-            })
-            .unwrap();
-        let state = store.turn_states(&turn).unwrap()[0].state_id.clone();
-        let merge = |tokens| {
-            let fields = serde_json::json!({
-                "session_utilization":{"latest_measured_input_tokens":tokens},
-                "session_council":null
-            });
+        let session = || {
             store
-                .turn_merge_ctx(&turn, &state, fields.as_object().unwrap().clone())
+                .session_create(&NewSession {
+                    root: "/work".into(),
+                    ..Default::default()
+                })
                 .unwrap()
         };
-        let changes = || store.writer_snapshot(|db| Ok(db.total_changes())).unwrap();
-        assert!(merge(100));
-        let before = changes();
-        assert!(merge(100));
-        assert_eq!(changes(), before);
-        assert!(merge(101));
-        assert!(changes() > before);
+        let sid = session();
+        let other = session();
+        store.write(|db| {
+            for (id, queued, expected) in [
+                ("local", &sid, Some(sid.as_str())),
+                ("foreign", &other, None),
+            ] {
+                db.execute(
+                    "INSERT INTO gateway_pending_turn(turn_id,session_id,kind,position,payload,updated_at)
+                     VALUES(?1,?2,'queued',0,'{}',0)",
+                    params![id, queued],
+                )?;
+                let input = NewTurn {
+                    id: Some(id.into()),
+                    session_id: sid.clone(),
+                    ..Default::default()
+                };
+                assert_eq!(create_with_owner(db, &input, 0)?.1, expected);
+            }
+            Ok(())
+        }).unwrap();
     }
 
     #[test]
@@ -589,7 +637,7 @@ mod prompt_queries {
                     let mut counts = Vec::new();
                     for sql in [
                         format!("{CHAIN}, {CONTEXT_TAIL} {TURN_JOIN}"),
-                        format!("{CHAIN}, {LATEST_CONTEXT}"),
+                        facts::latest_sql("pressure_measurement"),
                     ] {
                         let mut stmt = db.prepare(&sql)?;
                         stmt.query_row([&sid], |_| Ok(()))?;
@@ -607,12 +655,17 @@ mod prompt_queries {
                     ..Default::default()
                 })
                 .unwrap();
+            let state = store.turn_states(&tid).unwrap()[0].state_id.clone();
+            assert!(
+                store
+                    .save_pressure(&tid, &state, &serde_json::json!({"value":n}))
+                    .unwrap()
+            );
             store
                 .turn_finish(
                     &tid,
                     &FinishTurn {
                         status: Some(TurnStatus::Done),
-                        ctx: Some(serde_json::json!({"value":n})),
                         ..Default::default()
                     },
                 )
@@ -626,7 +679,7 @@ mod prompt_queries {
             500
         );
         assert_eq!(
-            store.session_latest_ctx(&sid).unwrap().unwrap()["value"],
+            store.session_pressure(&sid).unwrap().measurement.unwrap()["value"],
             500
         );
         assert_eq!(early, measure());

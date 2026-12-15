@@ -503,13 +503,29 @@ struct Dispatch {
     sid: String,
     activation: String,
     bindings: Bindings,
-    // Publish each fold ledger before another fold can replace it.
+    // Serialize admission and scope checks for fold calls.
     fold: Mutex<()>,
 }
 
 struct Control<'a> {
     cancel: &'a CallbackCancel,
     waiting: &'a dyn Fn(bool),
+}
+
+fn fold_failed() -> ApiError {
+    ApiError::new(
+        500,
+        "vis/fold-checkpoint-rejected",
+        "Cannot save the fold checkpoint.",
+    )
+}
+
+fn fold_refusal(error: vis_engine::fold::FoldError) -> ApiError {
+    let mut reply = ApiError::new(409, error.code, error.message);
+    if let Some(key) = error.suggested_key {
+        reply = reply.extra("suggested_key", key);
+    }
+    reply
 }
 
 async fn dispatch(
@@ -527,11 +543,14 @@ async fn dispatch(
     if name == PACKAGE_FOLD
         && let Some(binding) = &bindings.fold
     {
-        let (run, iteration) = binding
-            .active
-            .invocation(sid)
-            .filter(|(run, _)| {
-                run.turn_id == activation && gw.services().turns.active_activation(sid, activation)
+        let invocation = binding.active.form(sid);
+        let guard = crate::store::folds::publication(&binding.ledger).await;
+        let (run, iteration, _) = invocation
+            .filter(|owner| binding.active.form(sid).as_ref() == Some(owner))
+            .filter(|(run, _, _)| {
+                !control.cancel.is_cancelled()
+                    && run.turn_id == activation
+                    && gw.services().turns.active_activation(sid, activation)
             })
             .ok_or_else(|| {
                 ApiError::new(
@@ -562,27 +581,19 @@ async fn dispatch(
             }
         }
         let key = fields.remove("key").ok_or_else(invalid)?;
-        let (reply, ledger) = binding
-            .store
-            .fold_session(run, iteration, key, fields.remove("gist"))
+        let store = binding.store.clone();
+        let gist = fields.remove("gist");
+        return guard
+            .publish(Some(binding.count.clone()), async move {
+                store
+                    .fold_session(run, iteration, key, gist)
+                    .await
+                    .map_err(|_| fold_failed())?
+                    .map_err(fold_refusal)
+            })
             .await
-            .map_err(|_| {
-                ApiError::new(
-                    500,
-                    "vis/fold-checkpoint-rejected",
-                    "Cannot save the fold checkpoint.",
-                )
-            })?
-            .map_err(|error| {
-                let mut reply = ApiError::new(409, error.code, error.message);
-                if let Some(key) = error.suggested_key {
-                    reply = reply.extra("suggested_key", key);
-                }
-                reply
-            })?;
-        binding.ledger.replace(ledger);
-        binding.count.set(binding.count.get() + 1);
-        return Ok(reply.into());
+            .map_err(|_| fold_failed())?
+            .map(Value::String);
     }
     if name == GOAL && bindings.goal {
         let kwargs = args.kwargs.unwrap_or_default();
@@ -732,6 +743,127 @@ fn owned(gw: &Gateway, bindings: &Bindings, row: Value) -> Result<Value, ApiErro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fold_conflict_includes_only_an_available_suggestion() {
+        for suggested_key in [None, Some("t1/i2".to_owned())] {
+            let reply = fold_refusal(vis_engine::fold::FoldError {
+                code: "vis/fold-invalid-scope",
+                message: "Invalid step".into(),
+                suggested_key: suggested_key.clone(),
+            });
+            assert_eq!(reply.status, 409);
+            let error = &reply.envelope()["error"];
+            assert_eq!(error["type"], "vis/fold-invalid-scope");
+            assert_eq!(error["message"], "Invalid step");
+            assert_eq!(
+                error.get("suggested_key"),
+                suggested_key.map(Value::String).as_ref()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelled_fold_waiter_still_publishes_before_the_next_revision() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                use crate::store::folds::publication;
+                let ledger = Rc::new(vis_engine::fold::Ledger::default());
+                let count = Rc::new(std::cell::Cell::new(0));
+                let intent = |gist: &str| vis_engine::fold::Intent {
+                    issued_turn: 2,
+                    issued_iteration: Some(1),
+                    turns: [1].into(),
+                    scopes: Default::default(),
+                    gist: Some(gist.into()),
+                };
+                let (queued, started) = tokio::sync::oneshot::channel();
+                let (commit, saved) = tokio::sync::oneshot::channel();
+                let waiter = publication(&ledger)
+                    .await
+                    .publish(Some(count.clone()), async move {
+                        queued.send(()).unwrap();
+                        saved.await.unwrap()
+                    });
+                // Cancel before the detached save even runs. Settlement must wait.
+                drop(waiter);
+                started.await.unwrap();
+                let mut settle = Box::pin(publication(&ledger));
+                tokio::select! {
+                    biased;
+                    _ = &mut settle => panic!("settled before the callback committed"),
+                    () = std::future::ready(()) => {}
+                }
+                commit
+                    .send(Ok::<_, ApiError>(("first".into(), vec![intent("one")])))
+                    .unwrap();
+                let guard = settle.await;
+                assert_eq!(ledger.revision(), 1);
+                assert_eq!(*ledger.borrow(), vec![intent("one")]);
+                assert_eq!(count.replace(0), 1);
+
+                // A cancelled rescue must publish before the next callback too.
+                let (commit, saved) = tokio::sync::oneshot::channel();
+                let (queued, started) = tokio::sync::oneshot::channel();
+                let rescue = guard.publish(None, async move {
+                    queued.send(()).unwrap();
+                    saved.await.unwrap()
+                });
+                started.await.unwrap();
+                commit
+                    .send(Ok::<_, ApiError>(("rescue".into(), vec![intent("two")])))
+                    .unwrap();
+                drop(rescue);
+                let guard = publication(&ledger).await;
+                assert_eq!(ledger.revision(), 2);
+                assert_eq!(*ledger.borrow(), vec![intent("two")]);
+                assert_eq!(count.get(), 0);
+
+                guard
+                    .publish(Some(count.clone()), async move {
+                        Ok::<_, ApiError>(("second".into(), vec![intent("three")]))
+                    })
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(ledger.revision(), 3);
+                assert_eq!(*ledger.borrow(), vec![intent("three")]);
+                assert_eq!(count.get(), 1);
+
+                let reply = publication(&ledger)
+                    .await
+                    .publish(Some(count.clone()), async {
+                        Ok::<_, ApiError>(("nothing to fold".into(), Vec::new()))
+                    })
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(reply, "nothing to fold");
+                assert_eq!(ledger.revision(), 3);
+                assert_eq!(*ledger.borrow(), vec![intent("three")]);
+                assert_eq!(count.get(), 1);
+
+                let guard = publication(&ledger).await;
+                let failed = guard.publish(Some(count.clone()), async { Err(fold_failed()) });
+                assert!(failed.await.unwrap().is_err());
+                assert_eq!(ledger.revision(), 3);
+                assert_eq!(count.get(), 1);
+
+                count.set(u64::MAX);
+                publication(&ledger)
+                    .await
+                    .publish(Some(count.clone()), async move {
+                        Ok::<_, ApiError>(("last".into(), vec![intent("four")]))
+                    })
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(ledger.revision(), 4);
+                assert_eq!(*ledger.borrow(), vec![intent("four")]);
+                assert_eq!(count.get(), u64::MAX);
+            })
+            .await;
+    }
 
     fn message(error: ApiError) -> String {
         let envelope = error.envelope();

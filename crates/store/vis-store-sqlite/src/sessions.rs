@@ -106,7 +106,7 @@ impl SqliteStore {
     }
 
     pub fn session_claim(&self, id: &str) -> vis_store::Result<bool> {
-        self.write(|db| {
+        self.write_session_metadata(id, |db| {
             Ok(db.execute(
                 "UPDATE session_soul SET claimed_at=?2 WHERE id=?1 AND claimed_at IS NULL",
                 params![id, now_ms()],
@@ -318,7 +318,9 @@ impl SessionStore for SqliteStore {
     }
 
     fn session_update_title(&self, id: &str, title: Option<&str>) -> vis_store::Result<bool> {
-        self.write(|db| Ok(db.execute(&sql::session_title(), params![id, title])? > 0))
+        self.write_session_metadata(id, |db| {
+            Ok(db.execute(&sql::session_title(), params![id, title])? > 0)
+        })
     }
 
     fn session_delete_scope(&self, roots: &[String]) -> vis_store::Result<Vec<String>> {
@@ -379,7 +381,7 @@ impl SessionStore for SqliteStore {
         goal: Option<&Value>,
     ) -> vis_store::Result<bool> {
         let goal = goal.map(serde_json::to_string).transpose()?;
-        self.write(|db| Ok(db.execute("UPDATE session_soul SET goal=?3 WHERE id=?1 AND coalesce(json_extract(goal,'$.revision'),0)=?2", params![id,revision,goal])? > 0))
+        self.write_session_metadata(id, |db| Ok(db.execute("UPDATE session_soul SET goal=?3 WHERE id=?1 AND coalesce(json_extract(goal,'$.revision'),0)=?2", params![id,revision,goal])? > 0))
     }
 
     fn session_claim_checkpoint(
@@ -410,7 +412,7 @@ impl SessionStore for SqliteStore {
     ) -> vis_store::Result<()> {
         let model = model.map(str::trim).filter(|m| !m.is_empty());
         let provider = model.and(provider).map(str::trim).filter(|p| !p.is_empty());
-        self.write(|db| {
+        self.write_session_metadata(id, |db| {
             db.execute(
                 "UPDATE session_soul SET llm_pref_provider=?2,llm_pref_model=?3 WHERE id=?1",
                 params![id, provider, model],
@@ -420,7 +422,7 @@ impl SessionStore for SqliteStore {
     }
 
     fn session_set_favorite(&self, id: &str, enabled: bool) -> vis_store::Result<Option<i64>> {
-        self.write(|db| {
+        self.write_session_metadata(id, |db| {
             Ok(one(
                 db,
                 "UPDATE session_soul SET favorite_rank=CASE WHEN ?2 THEN
@@ -434,7 +436,7 @@ impl SessionStore for SqliteStore {
     }
 
     fn session_set_archived(&self, id: &str, enabled: bool) -> vis_store::Result<Option<i64>> {
-        self.write(|db| {
+        self.write_session_metadata(id, |db| {
             Ok(one(
                 db,
                 "UPDATE session_soul SET archived_at=CASE WHEN ?2 THEN coalesce(archived_at,?3) END

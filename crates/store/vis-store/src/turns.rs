@@ -101,8 +101,28 @@ pub struct FinishTurn {
     pub cost: Option<TurnCost>,
     pub content: Option<Value>,
     pub error: Option<Value>,
-    pub ctx: Option<Value>,
     pub prior_outcome: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FoldFacts {
+    pub revision: u64,
+    pub intents: Value,
+}
+
+impl Default for FoldFacts {
+    fn default() -> Self {
+        Self {
+            revision: 0,
+            intents: Value::Array(Vec::new()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PressureFacts {
+    pub measurement: Option<Value>,
+    pub stale: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

@@ -1,4 +1,4 @@
-//! Public session context from trusted host and saved session facts.
+//! Public session context from host and session facts.
 
 use serde_json::{Value, json};
 
@@ -12,7 +12,6 @@ pub struct Snapshot<'a> {
     pub parent: Option<Parent<'a>>,
     pub scope: (i64, i64),
     pub goal: Option<&'a Value>,
-    pub saved: Option<&'a Value>,
 }
 
 #[derive(Debug)]
@@ -21,16 +20,6 @@ pub struct Parent<'a> {
     pub id: &'a str,
     pub team: &'a str,
 }
-
-const SAVED_FIELDS: &[&str] = &[
-    "session_access",
-    "session_env",
-    "session_symbols",
-    "session_council",
-    "session_shells",
-    "session_utilization",
-    "session_omitted_images",
-];
 
 pub fn snapshot(input: Snapshot<'_>) -> Value {
     let Snapshot {
@@ -41,16 +30,8 @@ pub fn snapshot(input: Snapshot<'_>) -> Value {
         parent,
         scope: (turn, iter),
         goal,
-        saved,
     } = input;
     let mut fields = serde_json::Map::new();
-    if let Some(saved) = saved.and_then(Value::as_object) {
-        for &key in SAVED_FIELDS {
-            if let Some(value) = saved.get(key) {
-                fields.insert(key.into(), value.clone());
-            }
-        }
-    }
     let turn = turn.max(1);
     fields.insert("session_id".into(), json!(sid));
     fields.insert("session_turn".into(), json!(turn));
@@ -64,31 +45,36 @@ pub fn snapshot(input: Snapshot<'_>) -> Value {
     if let Some(kind) = vcs_kind {
         fields.insert("session_vc".into(), json!({"kind":kind}));
     }
-    let mut agent = json!({"session_id":sid,"leader_id":sid,"role":"leader",
-        "interactive":channel != "cli"});
+    let mut agent = serde_json::Map::new();
+    agent.insert("session_id".into(), json!(sid));
+    agent.insert("leader_id".into(), json!(sid));
+    agent.insert("role".into(), json!("leader"));
+    agent.insert("interactive".into(), json!(channel != "cli"));
     if let Some(parent) = parent {
-        agent["leader_id"] = json!(parent.leader);
-        agent["parent_id"] = json!(parent.id);
-        agent["team_id"] = json!(parent.team);
-        agent["role"] = json!("subagent");
+        agent.insert("leader_id".into(), json!(parent.leader));
+        agent.insert("parent_id".into(), json!(parent.id));
+        agent.insert("team_id".into(), json!(parent.team));
+        agent.insert("role".into(), json!("subagent"));
     }
-    fields.insert("session_agent".into(), agent);
+    fields.insert("session_agent".into(), Value::Object(agent));
+    let status = goal.and_then(|g| g.get("status"));
     fields.insert(
         "session_goal_status".into(),
-        goal.and_then(|g| g.get("status"))
-            .cloned()
-            .unwrap_or(Value::Null),
+        status.cloned().unwrap_or(Value::Null),
     );
     if let Some(goal) = goal
         && matches!(
-            goal["status"].as_str(),
+            status.and_then(Value::as_str),
             Some("active" | "blocked" | "paused" | "budget_limited")
         )
     {
-        fields.insert("session_goal_objective".into(), goal["objective"].clone());
+        fields.insert(
+            "session_goal_objective".into(),
+            goal.get("objective").cloned().unwrap_or(Value::Null),
+        );
     }
     for key in ["session_symbols", "session_extension_context"] {
-        fields.entry(key).or_insert_with(|| json!({}));
+        fields.insert(key.into(), json!({}));
     }
     Value::Object(fields)
 }
@@ -98,8 +84,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn context_only_exposes_public_saved_fields() {
-        let saved = json!({"internal_access_token":"private", "session_turn":55, "session_routing":{"temperature":0.5}});
+    fn child_snapshot_keeps_a_null_objective_when_active_goal_lacks_one() {
+        let value = snapshot(Snapshot {
+            sid: "child",
+            channel: "web",
+            root: None,
+            vcs_kind: None,
+            parent: Some(Parent {
+                leader: "leader",
+                id: "parent",
+                team: "team",
+            }),
+            scope: (1, 1),
+            goal: Some(&json!({"status":"active"})),
+        });
+        assert_eq!(value.get("session_goal_objective"), Some(&Value::Null));
+        assert_eq!(
+            value.get("session_agent"),
+            Some(&json!({
+                "session_id":"child", "interactive":true, "role":"subagent",
+                "leader_id":"leader", "parent_id":"parent", "team_id":"team"
+            }))
+        );
+    }
+
+    #[test]
+    fn snapshot_contains_only_core_fields_and_empty_context_maps() {
         let value = snapshot(Snapshot {
             sid: "session",
             channel: "cli",
@@ -108,17 +118,25 @@ mod tests {
             parent: None,
             scope: (0, 3),
             goal: None,
-            saved: Some(&saved),
         });
-        assert!(value.get("internal_access_token").is_none());
-        assert_eq!(value["session_root"], "/demo");
-        assert_eq!(value["session_vc"], json!({"kind":"git"}));
         assert_eq!(
-            value["session_scope"],
-            json!({"turn":1,"iter":3,"next_form":1})
+            value,
+            json!({
+                "session_id": "session",
+                "session_turn": 1,
+                "session_scope": {"turn": 1, "iter": 3, "next_form": 1},
+                "session_root": "/demo",
+                "session_vc": {"kind": "git"},
+                "session_agent": {
+                    "session_id": "session",
+                    "leader_id": "session",
+                    "role": "leader",
+                    "interactive": false
+                },
+                "session_goal_status": null,
+                "session_symbols": {},
+                "session_extension_context": {}
+            })
         );
-        assert_eq!(value["session_agent"]["interactive"], false);
-        assert!(value["session_agent"].get("routing_locked").is_none());
-        assert!(value.get("session_routing").is_none());
     }
 }

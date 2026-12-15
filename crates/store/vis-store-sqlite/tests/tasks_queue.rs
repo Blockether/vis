@@ -201,6 +201,112 @@ fn a_run_claim_and_checkpoint_fail_together_and_owner_transfer_is_fenced() {
 }
 
 #[test]
+fn recovery_rechecks_the_branch_and_last_turn_before_taking_a_checkpoint() {
+    for fork in [false, true] {
+        let db = SqliteStore::memory().unwrap();
+        let sid = session(&db);
+        let turn = NewTurn {
+            id: Some("old".into()),
+            session_id: sid.clone(),
+            ..Default::default()
+        };
+        let checkpoint = PendingTurnInput {
+            turn_id: "old".into(),
+            payload: json!("saved"),
+        };
+        let run = db
+            .claim_recoverable_turn(&turn, &QueueUpdate::default(), None, Some(&checkpoint))
+            .unwrap();
+        let row = db.parked_run("old").unwrap().unwrap();
+        if fork {
+            db.session_fork(
+                &sid,
+                &ForkSession {
+                    root: "/fork".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .unwrap();
+        } else {
+            db.turn_create(&NewTurn {
+                session_id: sid.clone(),
+                ..Default::default()
+            })
+            .unwrap();
+        }
+        let owner = PendingOwner {
+            owner_pid: Some(42),
+            owner_started_at: Some(7),
+        };
+        let queued = PendingTurnInput {
+            turn_id: "next".into(),
+            payload: json!("queued"),
+        };
+        db.replace_session_queue(
+            &sid,
+            &QueueUpdate {
+                turns: vec![queued],
+                owner,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            !db.swap_parked_run(&row, "wrong-attempt", owner, &json!("resumed"))
+                .unwrap()
+        );
+        assert!(
+            !db.swap_parked_run(&row, &run.state_id, row.owner, &json!("saved again"))
+                .unwrap()
+        );
+        assert_eq!(db.parked_run("old").unwrap().as_ref(), Some(&row));
+        assert_eq!(
+            db.turn_states("old").unwrap()[0].status,
+            TurnStatus::Running
+        );
+        assert!(
+            !db.swap_parked_run(&row, &run.state_id, owner, &json!("resumed"))
+                .unwrap()
+        );
+        let pending = db.list_pending_turns().unwrap();
+        assert!(pending.holds.is_empty());
+        assert_eq!(pending.turns.len(), 1);
+        assert_eq!(pending.turns[0].turn_id, "next");
+        assert_eq!(pending.turns[0].owner, owner);
+        assert_eq!(
+            db.turn_states("old").unwrap()[0].status,
+            TurnStatus::Interrupted
+        );
+    }
+}
+
+#[test]
+fn interrupting_the_current_run_still_holds_queued_work() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db);
+    let turn = NewTurn {
+        id: Some("current".into()),
+        session_id: sid.clone(),
+        ..Default::default()
+    };
+    let queue = QueueUpdate {
+        turns: vec![PendingTurnInput {
+            turn_id: "next".into(),
+            payload: json!("queued"),
+        }],
+        ..Default::default()
+    };
+    let run = db.claim_session_turn(&turn, &queue, None).unwrap();
+    assert!(
+        db.interrupt_abandoned_run(&sid, "current", &run.state_id)
+            .unwrap()
+    );
+    let pending = db.list_pending_turns().unwrap();
+    assert_eq!(pending.holds[&sid]["reason"], "turn_interrupted");
+}
+
+#[test]
 fn a_finished_run_clears_its_checkpoint_and_replay_rows() {
     let db = SqliteStore::memory().unwrap();
     let sid = session(&db);

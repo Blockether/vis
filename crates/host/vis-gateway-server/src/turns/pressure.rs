@@ -58,17 +58,14 @@ impl TurnPolicy {
             &request.request,
             request.history.as_ref().map(|h| &h.estimate),
         );
-        let fields = [("projected_input_tokens".into(), json!(tokens))]
-            .into_iter()
-            .collect();
         if let Err(error) = self
             .host
             .0
             .store
-            .merge_turn_context(request.run.clone(), fields)
+            .project_input(request.run.clone(), tokens)
             .await
         {
-            store_warning("save projected input", error);
+            store_warning("cache projected input", error);
         }
     }
 
@@ -117,27 +114,29 @@ impl TurnPolicy {
         if measured == 0 {
             return;
         }
-        self.measured.set(Measurement {
-            tokens: Some(measured),
-            revision: self.revision(),
-            stale: false,
+        let revision = self.revision();
+        let measurement = json!({
+            "latest_measured_input_tokens": measured,
+            "model_input_limit": budget.model_input_limit,
+            "auto_compress_above": budget.auto_compress_above,
         });
-        let snapshot = self.pressure(budget, measured, request.iteration);
-        let fields = [
-            ("session_utilization".into(), json!(snapshot)),
-            ("pressure_stale".into(), Value::Bool(false)),
-            ("projected_input_tokens".into(), Value::Null),
-        ]
-        .into_iter()
-        .collect();
-        if let Err(error) = self
+        match self
             .host
             .0
             .store
-            .merge_turn_context(request.run.clone(), fields)
+            .save_pressure(request.run.clone(), measurement)
             .await
         {
-            store_warning("save session utilization", error);
+            Ok(true) => self.measured.set(Measurement {
+                tokens: Some(measured),
+                revision,
+                stale: false,
+            }),
+            Ok(false) => self.measured.set(Measurement::default()),
+            Err(error) => {
+                self.measured.set(Measurement::default());
+                store_warning("save session utilization", error);
+            }
         }
     }
 

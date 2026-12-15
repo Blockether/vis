@@ -5,10 +5,33 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     sync::{Arc, Weak},
+    time::{Duration, Instant},
 };
 use vis_codec::id::is_uuid;
 use vis_gateway_core::views::ViewRecord;
 use vis_store as db;
+
+/// Local writes and evictions invalidate the turn's notes immediately.
+/// For external changes, recheck the directory on the first input at least
+/// 30 seconds after the last lookup started. Cache hits never reset the timer.
+pub(crate) struct NotesRevision {
+    revision: Weak<()>,
+    checked_at: Instant,
+}
+
+impl NotesRevision {
+    pub(crate) fn new(revision: Weak<()>, checked_at: Instant) -> Self {
+        Self {
+            revision,
+            checked_at,
+        }
+    }
+
+    pub(crate) fn is_current(&self, now: Instant) -> bool {
+        self.revision.strong_count() > 0
+            && now.duration_since(self.checked_at) < Duration::from_secs(30)
+    }
+}
 
 struct CachedNotes {
     sid: String,
@@ -269,8 +292,14 @@ fn cached_notes_follow_external_writes_and_deletion() {
     let mut reader = ViewStore::new(&home);
     let mut writer = ViewStore::new(&home);
     let sid = "aaaaaaaa-0000-4000-8000-000000000001";
+    let start = Instant::now();
     let (empty, _) = reader.app_notes(sid).unwrap();
+    let turn = NotesRevision::new(empty.clone(), start);
     writer.note(sid, "page", None, Some("old".into())).unwrap();
+    // An external writer cannot drop the reader's strong reference.
+    assert!(turn.is_current(start + Duration::from_secs(29)));
+    let due = start + Duration::from_secs(30);
+    assert!(!turn.is_current(due));
     let (old, rows) = reader.app_notes(sid).unwrap();
     assert!(empty.upgrade().is_none());
     assert_eq!(rows[0]["agent_note"], "old");
@@ -279,10 +308,13 @@ fn cached_notes_follow_external_writes_and_deletion() {
     assert!(old.upgrade().is_none());
     assert_eq!(rows[0]["agent_note"], "new");
     assert!(new.ptr_eq(&reader.app_notes(sid).unwrap().0));
+    let turn = NotesRevision::new(new.clone(), due);
+    assert!(turn.is_current(due));
     let dir = writer.scope(Some(sid)).unwrap();
     fs::remove_file(dir.join("page-notes.json")).unwrap();
     assert!(reader.app_notes(sid).unwrap().1.is_empty());
     assert!(new.upgrade().is_none());
+    assert!(!turn.is_current(due));
 
     let id = "bbbbbbbb-0000-4000-8000-000000000002";
     let mut row = ViewRecord {

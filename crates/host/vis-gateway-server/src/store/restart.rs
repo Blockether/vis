@@ -248,11 +248,6 @@ impl NativeStore {
             {
                 return Ok(None);
             }
-            w.db.turn_merge_ctx(
-                tid,
-                &initial.state_id,
-                [("session_shells".into(), json!({}))].into_iter().collect(),
-            )?;
             Ok(Some(Recovered {
                 checkpoint,
                 steps,
@@ -270,6 +265,43 @@ mod tests {
         transcript::text_message,
     };
     use vis_providers::canonical::{Message, Role};
+
+    #[tokio::test]
+    async fn resume_keeps_pressure_and_drops_live_session_fields() {
+        let home = super::super::tests::Shadow::new();
+        let path = home.0.join("db").to_string_lossy().into_owned();
+        let (store, opened, worker) = NativeStore::start(path.clone(), home.0.clone()).unwrap();
+        opened.await.unwrap().unwrap();
+        let run = parked(&store, 0, false).await;
+        let sid = run.session_id.clone();
+        let measurement = json!({"latest_measured_input_tokens":42000});
+        assert!(store.save_pressure(run, measurement.clone()).await.unwrap());
+        let env = json!({"host":{"os":"previous"}});
+        let fields = serde_json::Map::from_iter([("session_env".into(), env.clone())]);
+        store.set_session_public(&sid, fields);
+        let shells = serde_json::Map::from_iter([("old".into(), json!({}))]);
+        store.set_session_shells(&sid, &shells);
+        let live = store.session_context(sid.clone()).await.unwrap().unwrap();
+        assert_eq!(live["session_env"], env);
+        assert!(live["session_shells"]["old"].is_object());
+        drop(store);
+        worker.join().unwrap();
+
+        let (store, opened, worker) = NativeStore::start(path, home.0.clone()).unwrap();
+        opened.await.unwrap().unwrap();
+        let row = store.pending_turns().await.unwrap().turns.remove(0);
+        let owner = db::PendingOwner {
+            owner_pid: Some(i64::from(std::process::id())),
+            owner_started_at: None,
+        };
+        assert!(store.resume_turn(row, owner, None).await.unwrap().is_some());
+        let resumed = store.session_context(sid).await.unwrap().unwrap();
+        assert!(resumed["session_env"].is_null());
+        assert_eq!(resumed["session_shells"], json!({}));
+        assert_eq!(resumed["session_utilization"], measurement);
+        drop(store);
+        worker.join().unwrap();
+    }
 
     #[tokio::test]
     async fn recovers_exact_provider_steps_from_a_reopened_store() {

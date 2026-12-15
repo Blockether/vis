@@ -171,6 +171,36 @@ fn replace(
 }
 
 impl TurnPolicy {
+    async fn save_rescue(
+        &self,
+        ledger: &Rc<vis_engine::fold::Ledger>,
+        request: &CallRequest,
+        intent: Intent,
+    ) -> Result<(), RunError> {
+        // Explicit points, never a range: gaps can contain earlier semantic folds.
+        let store = self.host.0.store.clone();
+        let run = request.run.clone();
+        let iteration = request.iteration;
+        let failed = || RunError::Store("Cannot save the emergency fold.".into());
+        crate::store::folds::publication(ledger)
+            .await
+            .publish(None, async move {
+                store
+                    .fold_session(
+                        run,
+                        iteration,
+                        json!(intent.scopes),
+                        intent.gist.map(Value::String),
+                    )
+                    .await
+                    .map_err(|_| failed())?
+                    .map_err(|error| RunError::Store(error.message))
+            })
+            .await
+            .map_err(|_| failed())??;
+        Ok(())
+    }
+
     pub(super) async fn rescue(
         &self,
         provider: &dyn Provider,
@@ -205,22 +235,7 @@ impl TurnPolicy {
             if let Some(message) = fold_message(&intent)
                 && replace(self, request, retry, message)
             {
-                // Explicit points, never a range: gaps can contain earlier semantic folds.
-                let saved = self
-                    .host
-                    .0
-                    .store
-                    .fold_session(
-                        request.run.clone(),
-                        request.iteration,
-                        json!(intent.scopes),
-                        intent.gist.map(Value::String),
-                    )
-                    .await
-                    .map_err(|_| RunError::Store("Cannot save the emergency fold.".into()))?
-                    .map_err(|error| RunError::Store(error.message))?;
-                ledger.replace(saved.1);
-                return Ok(());
+                return self.save_rescue(ledger, request, intent).await;
             }
         }
         let text = format!(

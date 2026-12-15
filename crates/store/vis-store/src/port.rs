@@ -130,6 +130,8 @@ pub trait TurnStore {
         old: Option<&HistoryCursor>,
     ) -> Result<HistorySlice>;
     fn turn_run_is_active(&self, turn: &str, state: &str) -> Result<bool>;
+    /// Only the running attempt of the newest turn on the current branch owns the session tip.
+    fn turn_run_is_session_tip(&self, sid: &str, turn: &str, state: &str) -> Result<bool>;
     fn turn_create(&self, input: &NewTurn) -> Result<String>;
     fn turn_finish(&self, id: &str, finish: &FinishTurn) -> Result<bool>;
     fn turn_finish_run(&self, id: &str, state: &str, finish: &FinishTurn) -> Result<bool>;
@@ -151,17 +153,29 @@ pub trait TurnStore {
     fn session_turn_window(&self, id: &str, limit: i64, offset: Option<i64>) -> Result<TurnWindow>;
     fn turn_history(&self, id: &str) -> Result<Vec<TurnHistory>>;
     fn session_context_tail(&self, sid: &str) -> Result<Option<ContextTail>>;
-    /// Update the context of exactly this running version. Its first write keeps
-    /// prior session facts, also when the previous turn saved a fold checkpoint.
-    /// A null value removes that fact.
-    fn turn_merge_ctx(
+    /// Session token and external change counter for the lifetime of this store.
+    fn context_revision(&self, _sid: &str) -> Result<Option<(u64, u64)>> {
+        Ok(None)
+    }
+    fn session_folds(&self, sid: &str) -> Result<FoldFacts>;
+    /// Advance the branch revision and mark the last measurement stale atomically.
+    fn save_folds(
         &self,
         turn: &str,
         state: &str,
-        fields: serde_json::Map<String, Value>,
+        prior_revision: u64,
+        intents: &Value,
     ) -> Result<bool>;
-    fn turn_checkpoint_ctx(&self, turn: &str, state: &str, ctx: &Value) -> Result<bool>;
-    fn session_latest_ctx(&self, id: &str) -> Result<Option<Value>>;
+    fn session_pressure(&self, sid: &str) -> Result<PressureFacts>;
+    fn save_pressure(&self, turn: &str, state: &str, measurement: &Value) -> Result<bool>;
+    fn session_reinspections(&self, sid: &str) -> Result<serde_json::Map<String, Value>>;
+    fn save_reinspection(
+        &self,
+        turn: &str,
+        state: &str,
+        attachment: &str,
+        iteration: u64,
+    ) -> Result<bool>;
 }
 
 /// Iterations of a turn and their trace.

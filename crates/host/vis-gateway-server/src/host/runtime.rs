@@ -966,6 +966,9 @@ impl Tools for LazyWorker {
             // Keep the invocation and activation alive for the peer's unwind fence.
             // Keep a finished block's result even when its checkpoint is cancelled.
             if cancel.parking() || !interrupt.send() {
+                // Close the invocation before waiting for its detached saves.
+                drop(run);
+                drop(crate::store::folds::publication(&self.folds).await);
                 return None;
             }
             let settled = interrupt.settled.get();
@@ -973,6 +976,47 @@ impl Tools for LazyWorker {
             settled.then_some(result)
         })
     }
+}
+
+async fn take_fold_count(ledger: &Rc<vis_engine::fold::Ledger>, count: &Cell<u64>) -> u64 {
+    let _guard = crate::store::folds::publication(ledger).await;
+    count.replace(0)
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn settlement_counts_only_committed_folds_after_callback_cancellation() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let ledger = Rc::new(vis_engine::fold::Ledger::default());
+            let count = Rc::new(Cell::new(0));
+            for commit in [true, false] {
+                let (release, wait) = tokio::sync::oneshot::channel();
+                let guard = crate::store::folds::publication(&ledger).await;
+                let reply = guard.publish(Some(count.clone()), async move {
+                    wait.await.unwrap();
+                    let intent = vis_engine::fold::Intent {
+                        issued_turn: 2,
+                        issued_iteration: Some(1),
+                        turns: [1].into(),
+                        scopes: Default::default(),
+                        gist: None,
+                    };
+                    commit.then(|| (String::new(), vec![intent])).ok_or(())
+                });
+                drop(reply);
+                let mut settlement = Box::pin(take_fold_count(&ledger, &count));
+                tokio::select! {
+                    biased;
+                    _ = &mut settlement => panic!("settled with a save in flight"),
+                    () = std::future::ready(()) => {}
+                }
+                release.send(()).unwrap();
+                assert_eq!(settlement.await, u64::from(commit));
+                assert_eq!(take_fold_count(&ledger, &count).await, 0);
+            }
+        })
+        .await;
 }
 
 #[derive(Default)]
@@ -1109,8 +1153,9 @@ impl LazyWorker {
             if let Err(error) = self.restore_secrets(&mut call).await {
                 return failed(error);
             }
+            // A dropped evaluation may have left a save in flight.
+            take_fold_count(&self.folds, &self.fold_count).await;
             let owner = self.attachment_owner.begin(&call);
-            self.fold_count.set(0);
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             if let Some(peer) = worker.peer.as_mut()
                 && let Err(error) = peer.before_eval()
@@ -1135,13 +1180,13 @@ impl LazyWorker {
             let retire_peer = self.settle_peer(worker, &mut result, capture_cancel).await;
             #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
             let retire_peer = false;
+            result.fold_count = take_fold_count(&self.folds, &self.fold_count).await;
             if interrupt.is_some_and(EvalInterrupt::unbind) {
                 hook = None;
             }
             if let Some(payload) = &mut hook {
                 hook_result(payload, &result);
             }
-            result.fold_count = self.fold_count.replace(0);
             self.extensions.clear_activity();
             drop(owner);
             if retire_peer || !result.fatal && worker.is_stopped() {
@@ -1446,6 +1491,21 @@ fn removed_program_folder(exe: &Path) -> Option<&Path> {
     (!folder.as_os_str().is_empty() && matches!(folder.try_exists(), Ok(false))).then_some(folder)
 }
 
+async fn configure_public(
+    lease: &retained::Lease,
+    events: &vis_events::Hub,
+    sid: &str,
+    configure: impl Future<Output = io::Result<()>>,
+    publish: impl FnOnce(),
+) -> io::Result<()> {
+    configure.await?;
+    // Deletion clears the cache before the host releases the lease.
+    if lease.current() && !events.attach_fenced(sid) {
+        publish();
+    }
+    Ok(())
+}
+
 impl LazyWorker {
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     async fn settle_peer(
@@ -1549,17 +1609,15 @@ impl LazyWorker {
             session_facts::environment(root, ToolClock(Instant::now()).wall_ms()).await,
             extension_scope::context_digest(self.catalog.as_deref()),
         )?;
-        let public = data.public_update();
-        worker.configure_context(data.runtime()).await?;
-        if self.live_turn
-            && let Err(error) = self
-                .store
-                .merge_turn_context(call.run.clone(), public)
-                .await
-        {
-            glog!(session = call.run.session_id; "Cannot save the session context: {error:?}");
+        if !self.live_turn {
+            return worker.configure_context(data.runtime()).await;
         }
-        Ok(())
+        let fields = data.public_update();
+        let configure = worker.configure_context(data.runtime());
+        configure_public(&self.lease, gw.events(), sid, configure, || {
+            self.store.set_session_public(sid, fields);
+        })
+        .await
     }
 
     async fn files(&self) -> Result<Value, ApiError> {
@@ -2576,6 +2634,61 @@ mod file_gate_tests {
                 .gate(Access::Write, path)
                 .is_ok()
         );
+    }
+}
+
+#[cfg(test)]
+mod public_context_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn failed_configure_keeps_previous_public_facts() {
+        let cache = retained::Cache::default();
+        let hub = vis_events::Hub::default();
+        let (lease, _) = cache.checkout("s");
+        let configure = async { Err(io::Error::other("configure failed")) };
+        let result = configure_public(&lease, &hub, "s", configure, || panic!("published")).await;
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn late_configure_cannot_replace_the_next_turns_public_facts() {
+        let cache = retained::Cache::default();
+        let hub = vis_events::Hub::default();
+        let (old, _) = cache.checkout("s");
+        let public = Cell::new("");
+        let configure = async {
+            let (new, _) = cache.checkout("s");
+            configure_public(&new, &hub, "s", async { Ok(()) }, || public.set("new")).await
+        };
+        configure_public(&old, &hub, "s", configure, || public.set("old"))
+            .await
+            .unwrap();
+        assert_eq!(public.get(), "new");
+    }
+
+    #[tokio::test]
+    async fn deletion_blocks_public_facts_before_and_after_runtime_release() {
+        let cache = retained::Cache::default();
+        let hub = vis_events::Hub::default();
+        let (lease, _) = cache.checkout("s");
+        let mut fence = None;
+        let configure = async {
+            fence = Some(hub.attach_delete_fence(&["s".into()]));
+            Ok(())
+        };
+        let published = Cell::new(false);
+        let publish = || published.set(true);
+        configure_public(&lease, &hub, "s", configure, publish)
+            .await
+            .unwrap();
+        assert!(!published.get());
+        cache.release("s");
+        drop(fence);
+        configure_public(&lease, &hub, "s", async { Ok(()) }, publish)
+            .await
+            .unwrap();
+        assert!(!published.get());
     }
 }
 

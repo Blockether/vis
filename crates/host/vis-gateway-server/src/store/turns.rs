@@ -202,24 +202,6 @@ fn log_routing(home: &Path, run: &Run, iteration: &str, events: Vec<Value>) {
     }
 }
 
-// A cancelled retry can end without an iteration. Save its summary charge
-// atomically with the terminal status, separate from cache warm costs.
-fn summary_charge(db: &dyn db::Store, run: &Run, cost: Option<f64>) -> db::Result<Option<Value>> {
-    let Some(usd) = cost.filter(|usd| *usd > 0.0) else {
-        return Ok(None);
-    };
-    let mut ctx = db
-        .session_latest_ctx(&run.session_id)?
-        .unwrap_or_else(|| json!({}));
-    if let Some(map) = ctx.as_object_mut() {
-        map.insert(
-            "summary_charge".into(),
-            json!({"run":run.run_id, "usd":usd}),
-        );
-    }
-    Ok(Some(ctx))
-}
-
 fn accounting(steps: &[db::IterationUsage]) -> (Option<db::Tokens>, Option<db::TurnCost>) {
     if steps.is_empty() {
         return (None, None);
@@ -956,9 +938,7 @@ impl NativeStore {
                         .saturating_sub(t.meta.created_at)
                         .max(0)
                 });
-                let ctx = summary_charge(&*w.db, &run, cost_usd)?;
                 let finish = db::FinishTurn {
-                    ctx,
                     status: Some(status),
                     duration_ms,
                     tokens,

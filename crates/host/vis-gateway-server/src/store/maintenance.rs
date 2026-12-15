@@ -107,19 +107,20 @@ pub(super) fn run(
 ) {
     let mut maintenance = Maintenance::new();
     let mut delay = ACTIVE;
+    let mut last_expiry = Instant::now();
     loop {
-        let next = if persistent {
-            next_job(clock, inbox, delay)
-        } else {
-            Ok(inbox.blocking_recv())
-        };
-        match next {
+        // Busy queues may never reach the database maintenance timeout.
+        if last_expiry.elapsed() >= IDLE {
+            worker.expire_contexts();
+            last_expiry = Instant::now();
+        }
+        match next_job(clock, inbox, if persistent { delay } else { IDLE }) {
             Ok(Some((work, reply))) => {
                 let _ = reply.send(work(worker));
                 delay = ACTIVE;
             }
             Ok(None) => return,
-            Err(_) if !inbox.is_empty() => {}
+            Err(_) if !persistent || !inbox.is_empty() => {}
             Err(_) => delay = maintenance.tick(worker.db.as_ref()),
         }
     }
