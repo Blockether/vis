@@ -1404,6 +1404,19 @@ describe('the attachment rail', () => {
       Reflect.deleteProperty(navigator, 'share');
     }
   });
+  it('plays MP4 files saved as generic binary attachments in the transcript', async () => {
+    const view = render(
+      <AttachmentRail
+        client={client}
+        sid="s1"
+        attachments={['Mag-po-godzinach.mp4', 'clip.MP4', 'notes.bin'].map((filename, index) => ({
+          filename, index, kind: 'file', iteration_id: 'i1', media_type: 'application/octet-stream',
+        }))}
+      />,
+    );
+    await waitFor(() => expect(view.container.querySelectorAll('video[controls]')).toHaveLength(2));
+    view.unmount();
+  });
   it('plays WAV files saved as generic binary attachments in the transcript', async () => {
     const view = render(
       <AttachmentRail

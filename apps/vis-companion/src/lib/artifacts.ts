@@ -18,6 +18,7 @@
  */
 
 import schema from '../../../../contract/schema/diff.json';
+import { candidateMediaType, isVideoMediaType } from './attachments';
 import { APP_ATTACHMENT_MEDIA } from './live-view';
 import { MCP_APP_MEDIA } from './mcp-app';
 import type {
@@ -181,7 +182,9 @@ export function attachmentIsImage(attachment: IterationAttachment): boolean {
 }
 
 export function attachmentIsVideo(attachment: IterationAttachment): boolean {
-  return (attachment.media_type ?? '').startsWith('video/');
+  // `attach` can store a clip as generic bytes. Use the same fallback as the picker.
+  const name = attachment.filename?.trim() ?? '';
+  return isVideoMediaType(candidateMediaType(extensionOf(name) ? name : '', attachment.media_type));
 }
 
 // A RECORDING is what the human asked to HEAR — a voice memo, a dictation, a clip

@@ -299,7 +299,7 @@ const CANONICAL_MEDIA_TYPES: Record<string, string> = {
 export function candidateMediaType(name: string, declared: string | null | undefined): string {
   const claim = (declared ?? '').split(';')[0].trim().toLowerCase();
   const extension = (name.split('.').pop() ?? '').toLowerCase();
-  const inferred = EXTENSION_MEDIA_TYPES[extension];
+  const inferred = Object.hasOwn(EXTENSION_MEDIA_TYPES, extension) ? EXTENSION_MEDIA_TYPES[extension] : undefined;
   if (
     inferred &&
     TEXT_EXTENSION_MEDIA_TYPES.includes(inferred) &&

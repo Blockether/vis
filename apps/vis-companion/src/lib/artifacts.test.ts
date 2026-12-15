@@ -118,6 +118,13 @@ describe('attachment classification', () => {
     expect(attachmentIsDoc({ index: 0, kind: 'doc' })).toBe(true);
   });
 
+  it('infers clips only when the media type is missing or generic', () => {
+    expect(attachmentIsVideo({ index: 0, filename: 'clip.mov' })).toBe(true);
+    expect(attachmentIsVideo({ index: 0, filename: 'clip.m4v', media_type: 'binary/octet-stream' })).toBe(true);
+    expect(attachmentIsVideo({ index: 0, filename: 'memo.mp4', media_type: 'audio/mp4' })).toBe(false);
+    expect(attachmentIsVideo({ index: 0, filename: 'mp4' })).toBe(false);
+  });
+
   it('puts a still, a clip and a recording on the same rail and nothing else', () => {
     expect(attachmentIsPlayable({ index: 0, media_type: 'image/png' })).toBe(true);
     expect(attachmentIsPlayable({ index: 0, media_type: 'video/mp4' })).toBe(true);
