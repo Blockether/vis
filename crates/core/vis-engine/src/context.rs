@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::fmt::Write;
 mod render;
-pub use render::{SHELL_UPDATE_HEADER, inline, session_snapshot, shell_update};
+mod shell;
+pub use render::{SHELL_UPDATE_HEADER, inline, session_snapshot};
+pub use shell::ShellSync;
 
 pub type Fields = Map<String, Value>;
 

@@ -240,8 +240,8 @@ pub trait Policy {
     }
     /// Save the exact model input for delegation, including a retry projection.
     fn before_send(&self, _request: &CallRequest) {}
-    /// Acknowledge boundary input in the request handed to the provider.
-    fn sent(&self, _request: &CallRequest) {}
+    /// Only a reply confirms the exact prepared attempt, not a dispatch or retry.
+    fn confirmed(&self, _iteration: u64, _attempt: usize, _wire: &CanonicalRequest) {}
     /// Refresh facts after every saved step, even when there is no next request.
     async fn iteration_settled(&self, _run: &Run) {}
     /// Update goal accounting and exact utilization after an accepted reply, before tool work.
@@ -826,16 +826,17 @@ impl<P: Policy> Driver<'_, P> {
                 .cancel
                 .race(async {
                     let wire = self.ports.policy.provider_request(request.clone()).await?;
-                    self.ports.policy.sent(&wire);
-                    Ok(self.ports.provider.request(wire).await)
+                    let receipt = (wire.iteration, wire.attempt, Arc::clone(&wire.request));
+                    Ok((receipt, self.ports.provider.request(wire).await))
                 })
                 .await
             else {
                 return Ok(Asked::Cancelled);
             };
+            let ((iteration, attempt, wire), response) = attempt?;
             let mut routing_retry = None;
             let failure =
-                match attempt? {
+                match response {
                     Err(error) => Failure::from_stream(error, self.ports.clock.wall_ms()),
                     Ok(mut stream) => loop {
                         let Some(frame) = self
@@ -850,6 +851,7 @@ impl<P: Policy> Driver<'_, P> {
                                 self.prepared_cache = Some(checkpoint);
                             }
                             Some(ProviderFrame::Reply(reply)) => {
+                                self.ports.policy.confirmed(iteration, attempt, &wire);
                                 let elapsed = self.ports.clock.wall_ms().saturating_sub(started_at);
                                 return Ok(Asked::Reply(reply, elapsed));
                             }
@@ -991,7 +993,7 @@ impl<P: Policy> Driver<'_, P> {
         } else {
             Vec::new()
         };
-        let step = Step {
+        let mut step = Step {
             position: request.iteration,
             turn_position: self.plan.turn.position,
             result_delta: None,
@@ -1012,6 +1014,8 @@ impl<P: Policy> Driver<'_, P> {
             presentation: None,
             error: Some(error.clone()),
         };
+        // Failed input is not a receipt. Rebuild the boundary on the next attempt.
+        step.clear_shell_input();
         self.persist_step(&step).await?;
         if recover {
             self.output_recovery = Some(failure.recovery.next_output_budget);

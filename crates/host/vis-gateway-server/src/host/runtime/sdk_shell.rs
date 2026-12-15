@@ -50,7 +50,7 @@ impl ShellHost for Installed {
         self.shell_context.update(session)
     }
 
-    fn shell_sent(&self, session: &str, update: vis_gateway_core::services::ShellUpdate) {
+    fn shell_sent(&self, session: &str, update: &vis_gateway_core::services::ShellUpdate) {
         self.shell_context.sent(session, update);
     }
 

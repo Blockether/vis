@@ -912,7 +912,7 @@ pub(super) struct LazyWorker {
     session_context: RefCell<SessionContext>,
     shell_context: vis_tools::native::ShellContext,
     live: Rc<crate::turns::LiveCapabilities>,
-    folds: Rc<RefCell<Vec<vis_engine::fold::Intent>>>,
+    folds: Rc<vis_engine::fold::Ledger>,
     fold_count: Rc<Cell<u64>>,
     /// The model of the turn, for an MCP sampling request.
     sampling: Option<Rc<super::mcp::SamplingModel>>,

@@ -8,6 +8,27 @@ use std::{
     fmt,
 };
 
+/// Replacing even a same-length selection may change which steps survive.
+#[derive(Debug, Default)]
+pub struct Ledger {
+    intents: std::cell::RefCell<Vec<Intent>>,
+    revision: std::cell::Cell<u64>,
+}
+
+impl Ledger {
+    pub fn replace(&self, intents: Vec<Intent>) {
+        self.intents.replace(intents);
+        self.revision.set(self.revision.get().wrapping_add(1));
+    }
+
+    pub fn borrow(&self) -> std::cell::Ref<'_, Vec<Intent>> {
+        self.intents.borrow()
+    }
+    pub fn revision(&self) -> u64 {
+        self.revision.get()
+    }
+}
+
 pub const REBASE_TOKENS: u64 = 200_000;
 const GRAMMAR: &str = r#"the key is a string — "t2/i5" one step · "t2" a whole turn · "t2-t5" whole turns · "t2/i1-i56" a range · "-t2/i56" everything through it · "t2/i5-" everything since it · ".." works like "-" · comma-separate several"#;
 

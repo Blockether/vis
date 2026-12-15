@@ -243,7 +243,7 @@ pub(super) use tasks::Handles as TaskHandles;
 pub(super) struct FoldBinding {
     pub store: crate::store::NativeStore,
     pub active: crate::store::guest_files::Active,
-    pub ledger: Rc<RefCell<Vec<vis_engine::fold::Intent>>>,
+    pub ledger: Rc<vis_engine::fold::Ledger>,
     /// Folds that blocks completed since the session tool last read this count.
     pub count: Rc<std::cell::Cell<u64>>,
 }

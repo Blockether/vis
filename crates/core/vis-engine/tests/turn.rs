@@ -878,6 +878,18 @@ fn a_compact_next_iteration_is_the_only_output_budget_recovery() {
 
 #[test]
 fn routing_wait_uses_the_port_clock_and_keeps_the_iteration() {
+    struct Receipts(RefCell<Vec<usize>>);
+    impl Policy for Receipts {
+        fn confirmed(
+            &self,
+            _: u64,
+            attempt: usize,
+            _: &vis_providers::canonical::CanonicalRequest,
+        ) {
+            self.0.borrow_mut().push(attempt);
+        }
+    }
+    let policy = Receipts(RefCell::default());
     let mut error = failure(vis_providers::error::FailureKind::Connect);
     error.classification.retry_after_ms = Some(600);
     let host = Scripted::new(vec![
@@ -891,7 +903,8 @@ fn routing_wait_uses_the_port_clock_and_keeps_the_iteration() {
         reply("done"),
     ]);
     let result =
-        terminal(run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap());
+        terminal(run_ready(run_turn(host.ports(&policy), plan(), &Cancel::default())).unwrap());
+    assert_eq!(&*policy.0.borrow(), &[1]);
     assert_eq!(result.iteration_count, 1);
     assert_eq!(&*host.sleeps.borrow(), &[600]);
     assert_eq!(host.requests.borrow()[1].attempt, 1);
@@ -1804,7 +1817,7 @@ fn a_prompt_that_fails_preparation_does_not_acknowledge_boundary_input() {
         async fn provider_request(&self, _: CallRequest) -> Result<CallRequest, RunError> {
             Err(RunError::Store("cannot hydrate this prompt".into()))
         }
-        fn sent(&self, _: &CallRequest) {
+        fn confirmed(&self, _: u64, _: usize, _: &vis_providers::canonical::CanonicalRequest) {
             self.0.set(true);
         }
     }

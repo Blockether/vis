@@ -1,7 +1,6 @@
 //! Last mile only. Never recover state from a rendered line.
 use super::Fields;
 use serde_json::Value;
-use vis_gateway_core::services::ShellUpdate;
 
 pub const SHELL_UPDATE_HEADER: &str = "Shell · ";
 
@@ -119,83 +118,4 @@ pub fn session_snapshot(fields: &Fields, intro: Option<&str>) -> Option<String> 
         lines.push(line);
     }
     (!lines.is_empty()).then(|| lines.join("\n"))
-}
-
-fn idle(row: &Value) -> u64 {
-    let seconds = row
-        .get("idle_s")
-        .and_then(Value::as_u64)
-        .unwrap_or_default();
-    [1800, 600, 300, 120, 60, 30]
-        .into_iter()
-        .find(|&n| seconds >= n)
-        .unwrap_or_default()
-}
-
-fn running(id: &str, row: &Value, old: Option<&Value>) -> Option<String> {
-    if id == "_more" {
-        let count = row.get("count")?;
-        return (old.and_then(|v| v.get("count")) != Some(count))
-            .then(|| format!("{count} more running"));
-    }
-    let mut parts = Vec::new();
-    if let Some(cmd) = row.get("command").and_then(Value::as_str)
-        && old.and_then(|v| v.get("command")).and_then(Value::as_str) != Some(cmd)
-    {
-        parts.push(inline(cmd));
-    }
-    let seconds = idle(row);
-    if seconds != old.map_or(0, idle) {
-        parts.push(if seconds == 0 {
-            "active".into()
-        } else {
-            format!("idle {seconds}s")
-        });
-    }
-    if old.is_none() && parts.is_empty() {
-        parts.push("running".into());
-    }
-    (!parts.is_empty()).then(|| format!("{id}: {}", parts.join(" · ")))
-}
-
-/// The host keeps the structured sent rows. A reset supersedes older rows.
-pub fn shell_update(update: &ShellUpdate, rebase: bool, reset: bool) -> Option<String> {
-    let mut lines = Vec::new();
-    // When the display window moves, a hidden task is not a removed task.
-    let window_changed = (update.previous.contains_key("_more")
-        || update.shells.contains_key("_more"))
-        && update.previous.keys().ne(update.shells.keys());
-    let replace = reset || window_changed || (rebase && !update.shells.is_empty());
-    for (id, row) in &update.shells {
-        let old = if replace {
-            None
-        } else {
-            update.previous.get(id)
-        };
-        if let Some(line) = running(id, row, old) {
-            lines.push(line);
-        }
-    }
-    if replace {
-        let state = if lines.is_empty() {
-            "none running".into()
-        } else {
-            format!("running: {}", lines.join("; "))
-        };
-        lines = vec![state];
-    } else {
-        for id in update.previous.keys() {
-            if !update.shells.contains_key(id) && !update.finished.contains_key(id) {
-                lines.push(format!("{id}: removed"));
-            }
-        }
-    }
-    for (id, row) in &update.finished {
-        let mut line = format!("{id}: finished");
-        if let Some(exit) = row.get("exit").and_then(Value::as_i64) {
-            line.push_str(&format!(" · exit {exit}"));
-        }
-        lines.push(line);
-    }
-    (!lines.is_empty()).then(|| format!("{SHELL_UPDATE_HEADER}{}", lines.join("; ")))
 }

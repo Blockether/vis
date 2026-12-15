@@ -49,7 +49,7 @@ use vis_gateway_core::{
     council,
     ports::{Clock as WallClock, Random},
     secrets::Origin,
-    services::{ApiFuture, Events as _, ShellUpdate},
+    services::{ApiFuture, Events as _},
     store::{ModelPin, SessionFacts, SettingOwner, Store as _},
     turns::{Call, Drain, Operation, Turns},
 };
@@ -95,7 +95,7 @@ pub(crate) struct RuntimePrompt {
     pub(crate) runtime: vis_engine::prompt::Runtime,
     pub(crate) input: vis_engine::prompt::PromptInput,
     pub(crate) live: Rc<LiveCapabilities>,
-    pub(crate) folds: Rc<RefCell<Vec<vis_engine::fold::Intent>>>,
+    pub(crate) folds: Rc<vis_engine::fold::Ledger>,
 }
 
 /// The facts of one turn. A `/skill:` turn of a skill of a nested project runs
@@ -777,9 +777,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 cursor: Cell::new(turn.council_entry_id.unwrap_or_default().saturating_sub(1)),
                 trusted_task,
                 unacked: RefCell::default(),
-                shell_draft: RefCell::default(),
-                shell_steps: RefCell::default(),
-                shell_reset: Cell::new(replay.is_some()),
+                shell_sync: RefCell::new(vis_engine::context::ShellSync::new(replay.is_some())),
                 due: RefCell::default(),
                 resumed: replay.is_some(),
                 sections,
@@ -2261,9 +2259,7 @@ struct TurnPolicy {
     cursor: Cell<i64>,
     trusted_task: Option<i64>,
     unacked: RefCell<Vec<i64>>,
-    shell_draft: RefCell<Option<(String, ShellUpdate)>>,
-    shell_steps: RefCell<Vec<u64>>,
-    shell_reset: Cell<bool>,
+    shell_sync: RefCell<vis_engine::context::ShellSync>,
     due: RefCell<Vec<i64>>,
     resumed: bool,
     sections: Vec<prompt::Section>,
@@ -2273,7 +2269,7 @@ struct TurnPolicy {
     cache_state: Option<String>,
     cache: Option<vis_engine::cache::Pending>,
     goal: Rc<RefCell<goals::Active>>,
-    folds: Option<Rc<RefCell<Vec<vis_engine::fold::Intent>>>>,
+    folds: Option<Rc<vis_engine::fold::Ledger>>,
     /// Stop before the provider if any required context could not be read.
     context_failed: Option<&'static str>,
     prior: Option<crate::store::folds::Prior>,
@@ -2303,15 +2299,6 @@ impl TurnPolicy {
     }
 }
 
-// Only sent steps can be the basis for a later shell delta.
-fn folded_shell_step(ledger: &[vis_engine::fold::Intent], turn: u64, sent: &[u64]) -> bool {
-    use vis_engine::fold::{Scope, fold_owner};
-    !ledger.is_empty()
-        && sent
-            .iter()
-            .any(|&iteration| fold_owner(ledger, turn, Some(Scope { turn, iteration })).is_some())
-}
-
 const BUDGET_NOTICE: &str = "\n\nBudget: ";
 
 fn budget_notice(messages: &mut [Message], notice: &str) {
@@ -2328,7 +2315,7 @@ fn budget_notice(messages: &mut [Message], notice: &str) {
 }
 
 fn includes_shell_note(messages: &[Message], note: &str) -> bool {
-    messages.iter().flat_map(|msg| msg.parts.iter()).any(|p| {
+    messages.iter().rev().take_while(|m| m.role == Role::User).flat_map(|msg| msg.parts.iter()).any(|p| {
         matches!(&p.content, canonical::Content::Text { text }
             if text.strip_prefix(note).is_some_and(|tail| tail.is_empty() || tail.starts_with(BUDGET_NOTICE)))
     })
@@ -2727,45 +2714,32 @@ impl driver::Policy for TurnPolicy {
         self.sample_shells(run).await;
     }
 
-    fn sent(&self, request: &driver::CallRequest) {
-        let mut draft = self.shell_draft.borrow_mut();
-        if let Some((text, _)) = draft.as_ref()
-            && includes_shell_note(&request.request.messages, text)
-            && let Some((_, update)) = draft.take()
-            && let Some(gw) = self.host.gateway()
+    fn confirmed(&self, iteration: u64, _: usize, wire: &canonical::CanonicalRequest) {
+        if let Some(gw) = self.host.gateway()
+            && let Some(update) = self
+                .shell_sync
+                .borrow_mut()
+                .confirm(iteration, |note| includes_shell_note(&wire.messages, note))
         {
-            gw.services().shell.shell_sent(&self.sid, update);
-            let mut steps = self.shell_steps.borrow_mut();
-            if self.shell_reset.replace(false) {
-                steps.clear();
-            }
-            steps.push(request.iteration);
+            gw.services().shell.shell_sent(&self.sid, &update);
         }
     }
 
     async fn input(&self, run: &Run, index: u64) -> Vec<Message> {
         let mut input = Vec::new();
-        if self.folds.as_ref().is_some_and(|folds| {
-            folded_shell_step(
-                &folds.borrow(),
-                self.turn_position,
-                &self.shell_steps.borrow(),
-            )
-        }) {
-            self.shell_reset.set(true);
-        }
-        let reset = self.shell_reset.get();
-        let rebase = index == 1;
-        if rebase || reset {
+        if index == 1 || self.shell_sync.borrow().needs_sample(self.folds.as_deref()) {
             self.sample_shells(run).await;
         }
         if let Some(gw) = self.host.gateway() {
             let update = gw.services().shell.shell_update(&self.sid);
-            let draft = vis_engine::context::shell_update(&update, rebase, reset).map(|note| {
-                input.push(text_message(Role::User, note.clone()));
-                (note, update)
-            });
-            self.shell_draft.replace(draft);
+            if let Some(note) = self.shell_sync.borrow_mut().prepare(
+                self.turn_position,
+                index,
+                self.folds.as_deref(),
+                update,
+            ) {
+                input.push(text_message(Role::User, note));
+            }
         }
         if let Some(group) = &self.group
             && let Ok(rows) = self
@@ -3224,21 +3198,6 @@ mod tests {
                 if id == "call-1" && text.starts_with("Fixture checked.")
                     && text.ends_with("Budget: 4 of 8 iterations left.")
         ));
-    }
-
-    #[test]
-    fn shell_repair_only_follows_a_fold_of_a_sent_update() {
-        let ledger = [vis_engine::fold::Intent {
-            issued_turn: 4,
-            issued_iteration: Some(15),
-            gist: None,
-            scopes: ["t4/i12".to_owned()].into_iter().collect(),
-            turns: Default::default(),
-        }];
-        assert!(super::folded_shell_step(&ledger, 4, &[12, 14]));
-        assert!(!super::folded_shell_step(&ledger, 4, &[14]));
-        assert!(!super::folded_shell_step(&ledger, 5, &[12]));
-        assert!(!super::folded_shell_step(&ledger, 4, &[16]));
     }
 
     #[test]

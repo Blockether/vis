@@ -531,7 +531,7 @@ pub struct ExtensionShell {
 /// A shell boundary that has not yet been sent to the model.
 #[derive(Clone, Debug, Default)]
 pub struct ShellUpdate {
-    pub previous: serde_json::Map<String, Value>,
+    pub had_running: bool,
     pub shells: serde_json::Map<String, Value>,
     pub finished: std::collections::BTreeMap<String, Value>,
 }
@@ -545,7 +545,7 @@ pub trait ShellHost {
         ShellUpdate::default()
     }
 
-    fn shell_sent(&self, _session: &str, _update: ShellUpdate) {}
+    fn shell_sent(&self, _session: &str, _update: &ShellUpdate) {}
 
     /// Run a Shell call for an installed extension under the session jail and its grants.
     fn extension_shell<'a>(

@@ -24,7 +24,7 @@ struct Owner(mpsc::Sender<Command>, Vec<Live>);
 #[derive(Debug, Default)]
 struct Session {
     owners: BTreeMap<u64, Owner>,
-    sent: Map<String, Value>,
+    had_running: bool,
     finished: BTreeMap<String, Value>,
 }
 
@@ -86,16 +86,16 @@ impl ShellContext {
         self.sessions()
             .get(session)
             .map(|state| ShellUpdate {
-                previous: state.sent.clone(),
+                had_running: state.had_running,
                 shells: state.live(),
                 finished: state.finished.clone(),
             })
             .unwrap_or_default()
     }
 
-    pub fn sent(&self, session: &str, update: ShellUpdate) {
+    pub fn sent(&self, session: &str, update: &ShellUpdate) {
         self.change(session, |state| {
-            state.sent = update.shells;
+            state.had_running = !update.shells.is_empty();
             for owner in state.owners.values_mut() {
                 owner.1.retain(|row| !update.finished.contains_key(&row.id));
             }
@@ -118,7 +118,7 @@ impl ShellContext {
         let mut sessions = self.sessions();
         if let Some(state) = sessions.get_mut(id) {
             f(state);
-            if state.owners.is_empty() && state.sent.is_empty() && state.finished.is_empty() {
+            if state.owners.is_empty() && !state.had_running && state.finished.is_empty() {
                 sessions.remove(id);
             }
         }
@@ -207,7 +207,7 @@ mod tests {
             running: vec![live(1)],
             ..Samples::default()
         });
-        registry.sent("s", registry.update("s"));
+        registry.sent("s", &registry.update("s"));
         let finish = |id| Samples {
             finished: [(format!("t{id}"), json!({"exit": 7}))].into(),
             ..Samples::default()
@@ -216,16 +216,16 @@ mod tests {
         drop(closing);
         let draft = registry.update("s");
         assert!(draft.shells.is_empty());
-        assert!(draft.previous.contains_key("t1"));
+        assert!(draft.had_running);
         assert!(draft.finished.contains_key("t1"));
         assert_eq!(registry.update("s").finished, draft.finished);
         assert!(registry.update("other").finished.is_empty());
         running.record(|| finish(2));
-        registry.sent("s", draft);
+        registry.sent("s", &draft);
         let next = registry.update("s");
         assert!(!next.finished.contains_key("t1"));
         assert!(next.finished.contains_key("t2"));
-        registry.sent("s", next);
+        registry.sent("s", &next);
         assert!(registry.update("s").finished.is_empty());
         assert!(registry.update("s").shells.is_empty());
     }

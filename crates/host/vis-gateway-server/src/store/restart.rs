@@ -255,7 +255,7 @@ impl NativeStore {
 mod tests {
     use super::*;
     use vis_engine::{
-        context::{SHELL_UPDATE_HEADER, shell_update},
+        context::{SHELL_UPDATE_HEADER, ShellSync},
         transcript::text_message,
     };
     use vis_providers::canonical::{Message, Role};
@@ -615,7 +615,9 @@ mod tests {
         assert_eq!(step.replay(None, None).first(), Some(&normal));
         assert_eq!(step.input, vec![normal]);
         assert_eq!(
-            shell_update(&Default::default(), false, true).as_deref(),
+            ShellSync::new(true)
+                .prepare(1, 1, None, Default::default())
+                .as_deref(),
             Some("Shell · none running")
         );
     }

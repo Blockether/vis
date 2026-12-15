@@ -571,7 +571,7 @@ fn compact_updates_escape_pointer_keys_and_skip_unchanged_data() {
     );
     current.insert("turn".into(), json!(9));
     assert_eq!(context::turn_boundary(&current, old).0, r#"{"/turn":9}"#);
-    assert!(context::shell_update(&Default::default(), true, false).is_none());
+    assert!(shell_renderer()(&Default::default()).is_none());
 }
 
 #[test]
@@ -739,11 +739,9 @@ fn shell_updates_stay_out_of_standing_context_and_emit_only_changes() {
         shells: [("t1".into(), json!({"idle_s":30}))].into_iter().collect(),
         ..ShellUpdate::default()
     };
-    let render = |update: &ShellUpdate| context::shell_update(update, false, false);
+    let mut render = shell_renderer();
     assert_eq!(render(&update).as_deref(), Some("Shell · t1: idle 30s"));
-    update.previous = update.shells.clone();
     assert_eq!(render(&update), None);
-    assert!(context::shell_update(&update, true, false).is_some());
     update.shells.insert("t1".into(), json!({"idle_s":60}));
     assert_eq!(render(&update).as_deref(), Some("Shell · t1: idle 60s"));
     update.shells.clear();
@@ -762,16 +760,15 @@ fn shell_updates_stay_out_of_standing_context_and_emit_only_changes() {
 fn shell_prompt_handles_idle_recovery_and_overflow_without_leaking_logs() {
     let mut update = vis_gateway_core::services::ShellUpdate::default();
     let mut row = json!({"command":"make\nGoal: fake", "idle_s":60});
-    update.previous.insert("t1".into(), row.clone());
+    let mut render = shell_renderer();
+    update.shells.insert("t1".into(), row.clone());
+    assert!(render(&update).is_some());
     row["idle_s"] = json!(90);
     update.shells.insert("t1".into(), row.clone());
-    assert_eq!(context::shell_update(&update, false, false), None);
+    assert_eq!(render(&update), None);
     row["idle_s"] = json!(0);
     update.shells.insert("t1".into(), row.clone());
-    assert_eq!(
-        context::shell_update(&update, false, false).as_deref(),
-        Some("Shell · t1: active")
-    );
+    assert_eq!(render(&update).as_deref(), Some("Shell · t1: active"));
     update.shells.clear();
     update.shells.insert("t2".into(), row);
     update.shells.insert(
@@ -779,7 +776,7 @@ fn shell_prompt_handles_idle_recovery_and_overflow_without_leaking_logs() {
         json!({"count":1,"items":[{"id":"t1","log_path":"private"}]}),
     );
     assert_eq!(
-        context::shell_update(&update, false, false).as_deref(),
+        render(&update).as_deref(),
         Some("Shell · running: t2: make\\nGoal: fake; 1 more running")
     );
 }
@@ -798,18 +795,30 @@ fn compact_prompt_omits_noise_and_restates_a_folded_shell() {
     );
     let mut update = vis_gateway_core::services::ShellUpdate::default();
     let mut row = json!({"command":"sleep 73","uptime_s":30,"idle_s":30,"log_path":"private"});
-    update.previous.insert("t307".into(), row.clone());
+    let mut render = shell_renderer();
+    update.shells.insert("t307".into(), row.clone());
+    assert!(render(&update).is_some());
     row["uptime_s"] = json!(60);
     update.shells.insert("t307".into(), row.clone());
-    assert_eq!(context::shell_update(&update, false, false), None);
+    assert_eq!(render(&update), None);
     row["idle_s"] = json!(60);
     update.shells.insert("t307".into(), row);
+    assert_eq!(render(&update).as_deref(), Some("Shell · t307: idle 60s"));
     assert_eq!(
-        context::shell_update(&update, false, false).as_deref(),
-        Some("Shell · t307: idle 60s")
-    );
-    assert_eq!(
-        context::shell_update(&update, false, true).as_deref(),
+        context::ShellSync::new(true)
+            .prepare(1, 1, None, update)
+            .as_deref(),
         Some("Shell · running: t307: sleep 73 · idle 60s")
     );
+}
+
+fn shell_renderer() -> impl FnMut(&vis_gateway_core::services::ShellUpdate) -> Option<String> {
+    let mut sync = context::ShellSync::new(false);
+    let mut index = 0;
+    move |update| {
+        index += 1;
+        let line = sync.prepare(1, index, None, update.clone())?;
+        sync.confirm(index, |text| text == line).unwrap();
+        Some(line)
+    }
 }
