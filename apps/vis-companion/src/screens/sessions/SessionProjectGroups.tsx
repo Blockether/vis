@@ -1615,7 +1615,9 @@ export const ProjectGroup = memo(function ProjectGroup({
         }
         continue;
       }
-      if (gid !== '' && !groupById.has(gid)) unread.add(gid);
+      // Only the live wall can miss a group: a group is made live. On the archived wall a
+      // row filed under a live group is expected, and asking again finds no band for it.
+      if (gid !== '' && !groupById.has(gid) && groupArchived === 'exclude') unread.add(gid);
       // A FILED ROW WAITS FOR ITS BAND rather than standing under a name nobody gave it.
       // A run parked on the reader is never held back: it is said among the loose ones.
       if (gid === '' || sessionNeedsInput(session)) loose.push(session);

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import type { SessionRowCommands } from '../../components/SessionList';
@@ -235,6 +235,13 @@ async function band(name: string): Promise<HTMLElement> {
   const disclosure = await screen.findByRole('button', { name: (label) => names.includes(label) });
   if (disclosure.getAttribute('aria-label') === names[0]) fireEvent.click(disclosure);
   return disclosure.closest('div')!.parentElement as HTMLElement;
+}
+
+/** Let the reads a paint asks for start and answer, so a read too many is counted. */
+async function settle(): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
 }
 
 /** Every session painted here, in the order the project paints them. */
@@ -541,6 +548,7 @@ describe('a project shows the sessions it archived', () => {
 
     expect(painted(await band('Receipts'))).toEqual([AWAY_FILED.id]);
     expect(painted()).toEqual([AWAY_FILED.id, AWAY_LOOSE.id]);
+    await settle();
     // Nothing was asked of the live list on the way back, and no page of it was painted
     // from what this device still holds.
     expect(again.client.listProjectPage).toHaveBeenCalledTimes(1);
