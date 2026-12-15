@@ -104,25 +104,7 @@ fn recover_step(body: Value) -> db::Result<Step> {
     Ok(step)
 }
 
-pub(super) fn replay_filter(sid: &str, state: &str) -> db::AggregateFilter {
-    db::AggregateFilter {
-        extension_id: Some(OWNER.into()),
-        kind: Some(json!(ITERATION)),
-        scope: db::AggregateScope {
-            session_soul_id: Some(sid.into()),
-            session_turn_state_id: Some(state.into()),
-            ..Default::default()
-        },
-        limit: Some(-1),
-        ..Default::default()
-    }
-}
-
-pub(super) fn forget(db: &dyn db::Store, sid: &str, id: &str, state: &str) -> db::Result<()> {
-    db.delete_pending_turn(id)?;
-    db.extension_aggregate_delete(&replay_filter(sid, state))?;
-    Ok(())
-}
+pub(super) use db::parked_step_filter as replay_filter;
 
 /// The saved steps of a run, or `None` when the stored data cannot be replayed.
 ///
@@ -135,34 +117,31 @@ fn replay_steps(
     expected: i64,
 ) -> db::Result<Option<Vec<Step>>> {
     let mut steps = Vec::new();
-    for item in db.extension_aggregate_list(&replay_filter(sid, state))? {
+    let saved = match db.extension_aggregate_list(&replay_filter(sid, state)) {
+        Ok(saved) => saved,
+        Err(db::Error::Codec(_)) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    for item in saved {
         let Some(body) = item.content else {
             return Ok(None);
         };
+        let key = item
+            .aggregate_key
+            .as_str()
+            .and_then(|s| s.parse::<u64>().ok());
         match recover_step(body) {
-            Ok(step) => steps.push(step),
-            Err(_) => return Ok(None),
+            Ok(step) if key == Some(step.position) => steps.push(step),
+            _ => return Ok(None),
         }
     }
     steps.sort_unstable_by_key(|step| step.position);
-    Ok((steps.len() as i64 == expected).then_some(steps))
-}
-
-/// Settle a turn whose saved data cannot be replayed: drop its checkpoint and saved steps,
-/// then interrupt the run Vis read. A parked row left behind keeps the turn running and
-/// makes every later start trip on the same data. Only the row and the run Vis saw are
-/// touched, so a newer owner or a newer attempt keeps its work.
-fn abandon(db: &dyn db::Store, row: &db::PendingTurn, state: Option<&str>) -> db::Result<()> {
-    let current = db.parked_run(&row.turn_id)?;
-    if current.map(|now| now.owner) != Some(row.owner) {
-        return Ok(());
-    }
-    db.delete_pending_turn(&row.turn_id)?;
-    if let Some(state) = state {
-        db.extension_aggregate_delete(&replay_filter(&row.session_id, state))?;
-        db.interrupt_abandoned_run(&row.session_id, &row.turn_id, state)?;
-    }
-    Ok(())
+    let complete = steps.len() as i64 == expected
+        && steps
+            .iter()
+            .zip(1_u64..)
+            .all(|(step, position)| step.position == position);
+    Ok(complete.then_some(steps))
 }
 
 pub(super) fn park(db: &dyn db::Store, run: &Run, clean: bool) -> db::Result<bool> {
@@ -214,18 +193,18 @@ impl NativeStore {
                 // damaged row does not block this turn or the rest of the start.
                 glog!(session = sid; "Cannot read the turn checkpoint: {tid}");
                 let newest = w.db.turn_states(tid)?.pop().map(|state| state.state_id);
-                abandon(&*w.db, &row, newest.as_deref())?;
+                w.db.abandon_parked_run(&row, newest.as_deref())?;
                 return Ok(None);
             };
             let mut versions = w.db.turn_states(tid)?.into_iter();
             let initial = versions.next();
             let stored = w.db.session_turn(sid, tid)?;
             let Some((initial, stored)) = initial.zip(stored) else {
-                w.db.delete_pending_turn(tid)?;
+                w.db.abandon_parked_run(&row, None)?;
                 return Ok(None);
             };
             if versions.next().is_some() || stored.meta.status != db::TurnStatus::Running {
-                forget(&*w.db, sid, tid, &initial.state_id)?;
+                w.db.abandon_parked_run(&row, Some(&initial.state_id))?;
                 return Ok(None);
             }
             let newer =
@@ -236,8 +215,7 @@ impl NativeStore {
                 .zip(checkpoint.turn.started_at)
                 .is_some_and(|(cutoff, start)| start <= cutoff);
             if newer || expired || checkpoint.crashes >= 3 {
-                forget(&*w.db, sid, tid, &initial.state_id)?;
-                w.db.interrupt_abandoned_run(sid, tid, &initial.state_id)?;
+                w.db.abandon_parked_run(&row, Some(&initial.state_id))?;
                 return Ok(None);
             }
             let replay = replay_steps(&*w.db, sid, &initial.state_id, initial.iteration_count)?;
@@ -245,7 +223,7 @@ impl NativeStore {
                 // The saved steps are damaged, so this turn cannot resume with its own
                 // history. Interrupt it instead of stopping every later turn.
                 glog!(session = sid; "Cannot replay the turn steps: {tid}");
-                abandon(&*w.db, &row, Some(&initial.state_id))?;
+                w.db.abandon_parked_run(&row, Some(&initial.state_id))?;
                 return Ok(None);
             };
             checkpoint.turn.position = u64::try_from(stored.meta.position).ok();
@@ -534,12 +512,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rejects_duplicate_and_missing_step_positions() {
+        let home = super::super::tests::Shadow::new();
+        let (store, opened, worker) =
+            NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+        opened.await.unwrap().unwrap();
+        let run = parked(&store, 3, false).await;
+        store
+            .call(move |w| {
+                let filter = replay_filter(&run.session_id, &run.run_id);
+                let mut rows = w.db.extension_aggregate_list(&filter)?;
+                let second = rows.iter_mut().find(|r| r.aggregate_key == "2").unwrap();
+                second.content.as_mut().unwrap()["position"] = json!(3);
+                w.db.extension_aggregate_put(&db::NewAggregate {
+                    extension_id: OWNER.into(),
+                    aggregate_key: json!("2"),
+                    kind: json!(ITERATION),
+                    index_data: None,
+                    content: second.content.take(),
+                    scope: second.scope.clone(),
+                })?;
+                assert!(replay_steps(&*w.db, &run.session_id, &run.run_id, 3)?.is_none());
+                Ok(())
+            })
+            .await
+            .unwrap();
+        drop(store);
+        worker.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_expired_row_that_another_owner_took_is_left_alone() {
+        check_takeover(false, Some(2)).await;
+    }
+
+    #[tokio::test]
     async fn a_damaged_row_that_another_owner_took_is_left_alone() {
+        check_takeover(true, None).await;
+    }
+
+    async fn check_takeover(damaged: bool, cutoff: Option<u64>) {
         let home = super::super::tests::Shadow::new();
         let path = home.0.join("db").to_string_lossy().into_owned();
         let (store, opened, worker) = NativeStore::start(path, home.0.clone()).unwrap();
         opened.await.unwrap().unwrap();
-        let run = parked(&store, 1, true).await;
+        let run = parked(&store, 1, damaged).await;
         let stale = store.pending_turns().await.unwrap().turns.remove(0);
         let state = store
             .call({
@@ -570,7 +587,7 @@ mod tests {
                     owner_pid: Some(i64::from(std::process::id())),
                     owner_started_at: None,
                 },
-                None,
+                cutoff,
             )
             .await
             .unwrap();

@@ -209,11 +209,71 @@ impl AggregateStore for SqliteStore {
         let (w, mut p) = selection(f)?;
         p.push(f.limit.map_or(100, |n| if n > 0 { n } else { -1 }).into());
         p.push(f.offset.max(0).into());
-        self.read(|db|rows(db,&format!("SELECT * FROM extension_aggregate{w} ORDER BY updated_at DESC,created_at DESC LIMIT ? OFFSET ?"),params_from_iter(p),row))
+        self.read(|db| {
+            let sql = format!("SELECT * FROM extension_aggregate{w} ORDER BY updated_at DESC,created_at DESC LIMIT ? OFFSET ?");
+            match rows(db, &sql, params_from_iter(p), row) {
+                Err(Error::Sqlite(rusqlite::Error::FromSqlConversionFailure(_, _, error)))
+                    if f.extension_id.as_deref() == Some(PARKED_STEP_OWNER)
+                        && f.kind.as_ref().and_then(Value::as_str) == Some(PARKED_STEP_KIND) => {
+                    Err(Error::Port(vis_store::Error::Codec(error)))
+                }
+                result => result,
+            }
+        })
     }
 
     fn extension_aggregate_delete(&self, f: &AggregateFilter) -> vis_store::Result<usize> {
         let (sql, p) = delete_sql(f)?;
         self.write(|db| Ok(db.execute(&sql, params_from_iter(&p))?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn damaged_step_bytes_are_codec_errors_not_database_failures() {
+        let store = SqliteStore::memory().unwrap();
+        let filter = AggregateFilter {
+            extension_id: Some(PARKED_STEP_OWNER.into()),
+            kind: Some(Value::from(PARKED_STEP_KIND)),
+            ..Default::default()
+        };
+        let step = store
+            .extension_aggregate_put(&NewAggregate {
+                extension_id: PARKED_STEP_OWNER.into(),
+                aggregate_key: Value::from("1"),
+                kind: Value::from(PARKED_STEP_KIND),
+                index_data: None,
+                content: None,
+                scope: Default::default(),
+            })
+            .unwrap();
+        for bad in [Sql::Text("}".into()), Sql::Blob(vec![1, 2, 3])] {
+            store
+                .write(|db| {
+                    db.execute(
+                        "UPDATE extension_aggregate SET content=?1 WHERE id=?2",
+                        (&bad, &step.id),
+                    )?;
+                    Ok(())
+                })
+                .unwrap();
+            assert!(matches!(
+                store.extension_aggregate_list(&filter),
+                Err(vis_store::Error::Codec(_))
+            ));
+        }
+        store
+            .write(|db| {
+                db.execute_batch("DROP TABLE extension_aggregate")?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(matches!(
+            store.extension_aggregate_list(&filter),
+            Err(vis_store::Error::Backend(_))
+        ));
     }
 }

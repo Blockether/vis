@@ -178,6 +178,10 @@ fn interrupt_run(db: &Connection, sid: &str, tid: &str, state: &str) -> Result<b
     Ok(true)
 }
 
+fn parked_on(db: &Connection, id: &str) -> Result<Option<PendingTurn>> {
+    Ok(one(db, "SELECT turn_id,session_id,kind,position,payload,owner_pid,owner_started_at FROM gateway_pending_turn WHERE turn_id=?1 AND kind='parked'", [id], pending)?.map(decode))
+}
+
 impl QueueStore for SqliteStore {
     /// Replace queued rows, the queue hold, and sent receipts in one write.
     fn replace_session_queue(&self, sid: &str, queue: &QueueUpdate) -> vis_store::Result<()> {
@@ -227,6 +231,32 @@ impl QueueStore for SqliteStore {
             params![row.turn_id,row.session_id,row.owner.owner_pid,row.owner.owner_started_at,payload::pack(payload)?,owner.owner_pid,owner.owner_started_at,now_ms(),state])? == 1))
     }
 
+    fn abandon_parked_run(
+        &self,
+        row: &PendingTurn,
+        state: Option<&str>,
+    ) -> vis_store::Result<bool> {
+        self.write(|db| {
+            // BEGIN IMMEDIATE keeps takeover and retry out until the queue is held.
+            if parked_on(db, &row.turn_id)?.as_ref() != Some(row)
+                || crate::turns::latest_turn(db, &row.turn_id)?.as_deref() != state
+            {
+                return Ok(false);
+            }
+            db.execute(
+                "DELETE FROM gateway_pending_turn WHERE turn_id=?1",
+                [&row.turn_id],
+            )?;
+            if let Some(state) = state {
+                let (sql, args) =
+                    aggregates::delete_sql(&parked_step_filter(&row.session_id, state))?;
+                db.execute(&sql, rusqlite::params_from_iter(args))?;
+                interrupt_run(db, &row.session_id, &row.turn_id, state)?;
+            }
+            Ok(true)
+        })
+    }
+
     /// Interrupt the latest run left by a dead gateway and hold its queue.
     fn interrupt_abandoned_run(
         &self,
@@ -255,7 +285,7 @@ impl QueueStore for SqliteStore {
     }
 
     fn parked_run(&self, id: &str) -> vis_store::Result<Option<PendingTurn>> {
-        self.read(|db| Ok(one(db, "SELECT turn_id,session_id,kind,position,payload,owner_pid,owner_started_at FROM gateway_pending_turn WHERE turn_id=?1 AND kind='parked'", [id], pending)?.map(decode)))
+        self.read(|db| parked_on(db, id))
     }
 
     /// Every queued and parked row. One damaged payload never fails the listing: a
@@ -296,6 +326,52 @@ mod tests {
                 )
             })
             .unwrap();
+    }
+
+    #[test]
+    fn interruption_failure_rolls_back_checkpoint_and_replay_deletion() {
+        let store = SqliteStore::memory().unwrap();
+        let sid = store
+            .session_create(&NewSession {
+                root: "/work".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let turn = NewTurn {
+            id: Some("turn".into()),
+            session_id: sid.clone(),
+            status: Some(TurnStatus::Running),
+            ..Default::default()
+        };
+        let claim = store
+            .claim_recoverable_turn(&turn, &QueueUpdate::default(), None, None)
+            .unwrap();
+        parked(&store, &sid, "turn", 0);
+        let row = store.parked_run("turn").unwrap().unwrap();
+        let filter = parked_step_filter(&sid, &claim.state_id);
+        store
+            .extension_aggregate_put(&NewAggregate {
+                extension_id: PARKED_STEP_OWNER.into(),
+                aggregate_key: Value::from("1"),
+                kind: Value::from(PARKED_STEP_KIND),
+                index_data: None,
+                content: None,
+                scope: filter.scope.clone(),
+            })
+            .unwrap();
+        store.write(|db| {
+            db.execute_batch("CREATE TEMP TRIGGER refuse_interrupt BEFORE UPDATE OF status ON session_turn_state
+                BEGIN SELECT RAISE(ABORT, 'cannot interrupt'); END;")?;
+            Ok(())
+        }).unwrap();
+        assert!(!store.abandon_parked_run(&row, Some("stale")).unwrap());
+        assert!(
+            store
+                .abandon_parked_run(&row, Some(&claim.state_id))
+                .is_err()
+        );
+        assert_eq!(store.parked_run("turn").unwrap(), Some(row));
+        assert_eq!(store.extension_aggregate_list(&filter).unwrap().len(), 1);
     }
 
     /// A payload that is not JSON and a hold that is not JSON stay in the store.

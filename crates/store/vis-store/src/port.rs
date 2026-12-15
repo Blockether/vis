@@ -422,6 +422,9 @@ pub trait QueueStore {
         owner: PendingOwner,
         payload: &Value,
     ) -> Result<bool>;
+    /// Drop the checkpoint and replay, interrupt the run and hold its queue atomically.
+    /// Return false if the checkpoint or newest attempt changed.
+    fn abandon_parked_run(&self, row: &PendingTurn, state: Option<&str>) -> Result<bool>;
     /// Interrupt the latest run left by a dead gateway and hold its queue.
     fn interrupt_abandoned_run(&self, sid: &str, tid: &str, state: &str) -> Result<bool>;
     /// Interrupt each abandoned run in one write transaction. Return how many changed.
