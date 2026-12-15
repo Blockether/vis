@@ -1,4 +1,4 @@
-# vis-companion-relay
+# Companion push relay
 
 The Rust relay sends Companion push notifications with publisher-owned APNs
 and FCM credentials. Gateways send delivery grants. The APNs key must match
@@ -12,7 +12,7 @@ gateway -> POST /v1/push    Bearer <grant>   => relay authenticates and sends
 
 ## Grant storage
 
-`crates/core/vis-relay-core/src/grant.rs` seals the device token, platform, environment and expiry with
+`crates/relay/vis-relay-core/src/grant.rs` seals the device token, platform, environment and expiry with
 AES-256-GCM and a Worker secret. Gateways get only the grant.
 
 ```
@@ -95,7 +95,8 @@ an upstream rate limit.
 `vis-relay-core` owns the routes, grants, payloads, signing and delivery.
 `vis-relay-worker` exposes that code to `src/index.ts`, which supplies Worker
 streams, rate limits, timers and fetch. Use Clang with a Wasm backend
-(Homebrew LLVM on macOS). From this directory in a build worktree:
+(Homebrew LLVM on macOS). Run the Worker commands below from
+[`vis-relay-worker/cloudflare/`](vis-relay-worker/cloudflare/) in a build worktree:
 
 ```bash
 rustup target add wasm32-unknown-unknown

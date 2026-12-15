@@ -3,7 +3,7 @@
 These pages describe the gateway.
 
 - [Gateway architecture](gateway.md)
-- [Companion push relay](../../apps/vis-companion-relay/README.md)
+- [Companion push relay](../../crates/relay/README.md)
 - [Providers](providers.md)
 - [Turn engine](engine.md)
 - [Guest and jail](guest.md)

@@ -1,6 +1,6 @@
 //! In-process rate limits.
 //!
-//! The windows are the ones `apps/vis-companion-relay/wrangler.jsonc` sets for
+//! The windows are the ones `crates/relay/vis-relay-worker/cloudflare/wrangler.jsonc` sets for
 //! the Worker, so one address and one phone get the same budget on either relay.
 //! Cloudflare keeps its counters per location; this keeps them per process, in a
 //! table with a fixed ceiling, so a flood of distinct keys costs a fixed amount

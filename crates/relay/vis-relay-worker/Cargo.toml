@@ -10,7 +10,7 @@ publish.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
-vis-relay-core = { path = "../../core/vis-relay-core" }
+vis-relay-core = { path = "../vis-relay-core" }
 serde_json.workspace = true
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "=0.4.80"

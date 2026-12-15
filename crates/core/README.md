@@ -11,4 +11,3 @@
 | [`vis-policy`](vis-policy/) | Access rules and path grants |
 | [`vis-schema`](vis-schema/) | Schema checks |
 | [`vis-secrets-masking`](vis-secrets-masking/) | Find secrets in text and mask them before a model sees them |
-| [`vis-relay-core`](vis-relay-core/) | Companion push grants, notifications and provider delivery |

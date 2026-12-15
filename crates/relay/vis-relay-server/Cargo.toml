@@ -7,7 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-vis-relay-core = { path = "../../core/vis-relay-core" }
+vis-relay-core = { path = "../vis-relay-core" }
 tokio = { version = "=1.54.1", features = ["rt", "net", "time", "macros"] }
 hyper = { version = "=1.13.0", features = ["http1", "server"] }
 hyper-util = { version = "=0.1.21", features = ["tokio"] }

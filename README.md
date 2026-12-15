@@ -74,7 +74,7 @@ Vis supports hosted models, local decision models, speech recognition and speech
 | `crates/` | The gateway: one Cargo workspace. `crates/README.md` files tell the groups. |
 | `apps/vis-tui/` | The terminal client (Rust crates in the same workspace, snapshot grids, end-to-end checks). |
 | `apps/vis-companion/` | The Companion app for desktop, browser, iOS and Android. |
-| `apps/vis-companion-relay/` | The relay that connects a phone to a gateway. |
+| `crates/relay/` | The Companion push relay: shared logic, native server and Cloudflare Worker. |
 | `apps/vis-docs/` | The public documentation site and the Extension Center. |
 | `contract/` | Wire schemas, fixtures and engine resources. Every client reads them. |
 | `resources/vis-docs/` | The user manual (Markdown). |

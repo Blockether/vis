@@ -8,6 +8,7 @@ members = [
     "crates/guest/*",
     "crates/store/*",
     "crates/host/*",
+    "crates/relay/*",
     "crates/test/*",
     "crates/sdk/*",
     "crates/xtask",

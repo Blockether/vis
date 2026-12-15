@@ -95,7 +95,7 @@ contact@blockether.com.
 ## Open source
 
 The app and relay source are public at <https://github.com/Blockether/vis>,
-under `apps/vis-companion/` and `apps/vis-companion-relay/`.
+under `apps/vis-companion/` and `crates/relay/`.
 
 ## Changes
 

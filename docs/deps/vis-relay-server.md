@@ -20,7 +20,7 @@ The core is not `Send`, so a request is served on the thread that accepted it, i
 
 ## Limits
 
-The counters copy `apps/vis-companion-relay/wrangler.jsonc`: 5 mints a minute per address, 60
+The counters copy `crates/relay/vis-relay-worker/cloudflare/wrangler.jsonc`: 5 mints a minute per address, 60
 push attempts a minute per address, 20 pushes a minute per device. The table holds 4096 live
 counters and refuses new keys past that instead of forgetting an old one, so a flood of forged
 grants cannot hand itself a fresh budget.

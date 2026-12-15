@@ -5,10 +5,8 @@ on:
   push:
     branches: [main]
     paths:
-      - "apps/vis-companion-relay/**"
-      - "crates/core/vis-relay-core/**"
+      - "crates/relay/**"
       - "crates/core/vis-contract/**"
-      - "crates/host/vis-relay-*/**"
       - "Cargo.lock"
       - "Cargo.toml"
       - "rust-toolchain.toml"
@@ -16,10 +14,8 @@ on:
       - ".github/workflows/relay.yml"
   pull_request:
     paths:
-      - "apps/vis-companion-relay/**"
-      - "crates/core/vis-relay-core/**"
+      - "crates/relay/**"
       - "crates/core/vis-contract/**"
-      - "crates/host/vis-relay-*/**"
       - "Cargo.lock"
       - "Cargo.toml"
       - "rust-toolchain.toml"
@@ -38,7 +34,7 @@ concurrency:
 
 defaults:
   run:
-    working-directory: apps/vis-companion-relay
+    working-directory: crates/relay/vis-relay-worker/cloudflare
 
 jobs:
   verify:
@@ -54,7 +50,7 @@ jobs:
         with:
           node-version: "22.24.0"
           cache: npm
-          cache-dependency-path: apps/vis-companion-relay/package-lock.json
+          cache-dependency-path: crates/relay/vis-relay-worker/cloudflare/package-lock.json
       - run: npm ci
       - run: rustup target add wasm32-unknown-unknown
       - run: cargo install --locked -j2 wasm-bindgen-cli --version 0.2.130
@@ -65,13 +61,13 @@ jobs:
       - run: npm run lint
       # Provider calls and rate limits stay local.
       - run: npm test
-      - run: node --test ../../scripts/cloudflare-https.test.mjs
+      - run: node --test ../../../../scripts/cloudflare-https.test.mjs
       - run: npx wrangler deploy --dry-run
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'workflow_dispatch'
         with:
           name: relay-wasm
-          path: apps/vis-companion-relay/wasm/
+          path: crates/relay/vis-relay-worker/cloudflare/wasm/
           if-no-files-found: error
 
   deploy:
@@ -88,13 +84,13 @@ jobs:
         with:
           node-version: "22.24.0"
           cache: npm
-          cache-dependency-path: apps/vis-companion-relay/package-lock.json
+          cache-dependency-path: crates/relay/vis-relay-worker/cloudflare/package-lock.json
       - run: npm ci
 
       - uses: actions/download-artifact@v8
         with:
           name: relay-wasm
-          path: apps/vis-companion-relay/wasm
+          path: crates/relay/vis-relay-worker/cloudflare/wasm
 
       # A fork, or an account nobody has wired up yet, stands down instead of
       # failing: a permanent red X teaches everyone to ignore this workflow.
@@ -136,7 +132,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           HTTPS_URL: ${{ vars.RELAY_HEALTHCHECK_URL }}
           WORKER_NAME: vis-companion-relay
-        run: node ../../scripts/cloudflare-https.mjs configure
+        run: node ../../../../scripts/cloudflare-https.mjs configure
 
       # Upload exiting 0 is not delivery. Ask the deployed Worker whether it can
       # sign for a provider at all; `is_accepting_grants` false means the seal
@@ -147,7 +143,7 @@ jobs:
           HTTPS_URL: ${{ vars.RELAY_HEALTHCHECK_URL }}
         run: |
           for attempt in 1 2 3 4 5; do
-            if node ../../scripts/cloudflare-https.mjs verify &&
+            if node ../../../../scripts/cloudflare-https.mjs verify &&
               curl -sS --fail --max-time 10 "$HTTPS_URL" -o /tmp/healthz.json &&
               node -e '
                 try {

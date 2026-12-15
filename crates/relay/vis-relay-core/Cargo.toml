@@ -10,7 +10,7 @@ publish.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 base64 = "=0.22.1"
-vis-contract = { path = "../vis-contract" }
+vis-contract = { path = "../../core/vis-contract" }
 ring = { version = "=0.17.14", features = ["wasm32_unknown_unknown_js"] }
 
 [lints]
