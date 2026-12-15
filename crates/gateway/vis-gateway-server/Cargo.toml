@@ -40,7 +40,7 @@ qrcode = { version = "=0.15.0", default-features = false }
 notify = { version = "=8.2.2", default-features = false, features = ["macos_fsevent"] }
 
 [dev-dependencies]
-vis-testkit = { path = "../../test/vis-testkit" }
+vis-testkit = { path = "../../testkit" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "=0.2.191"

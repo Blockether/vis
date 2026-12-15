@@ -34,7 +34,7 @@ windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Secu
 
 [dev-dependencies]
 tempfile.workspace = true
-vis-testkit = { path = "../../test/vis-testkit" }
+vis-testkit = { path = "../../testkit" }
 
 [[test]]
 name = "file_doors"

@@ -23,5 +23,5 @@ These pages describe the gateway.
 - [tools](../../crates/tools/README.md)
 - [guest](../../crates/guest/README.md)
 - [store](../../crates/store/README.md)
-- [test](../../crates/test/README.md)
+- [testkit](../../crates/testkit/README.md) — Shared test helpers.
 - [sdk](../../crates/sdk/README.md) — Rust extension workers and their test host.

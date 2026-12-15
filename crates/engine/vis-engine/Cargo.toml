@@ -15,7 +15,7 @@ vis-gateway-core = { path = "../../gateway/vis-gateway-core" }
 vis-providers = { path = "../../llm/vis-providers" }
 
 [dev-dependencies]
-vis-testkit = { path = "../../test/vis-testkit" }
+vis-testkit = { path = "../../testkit" }
 
 [lints]
 workspace = true

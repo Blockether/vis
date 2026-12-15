@@ -18,6 +18,6 @@ files:
 ignores:
   - crates/wire/vis-codec/src/id.rs
   - crates/wire/vis-schema/src/formats.rs
-  - crates/test/vis-testkit/src/lib.rs
+  - crates/testkit/src/lib.rs
   - crates/security/vis-secrets-masking/src/model.rs
   - crates/inference/vis-inference/src/decision_training.rs

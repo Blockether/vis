@@ -14,7 +14,7 @@ serde_json = { version = "=1.0.157", features = ["preserve_order"] }
 yaml-rust2 = { version = "=0.13.2", default-features = false }
 
 [dev-dependencies]
-vis-testkit = { path = "../../test/vis-testkit" }
+vis-testkit = { path = "../../testkit" }
 
 [lints]
 workspace = true

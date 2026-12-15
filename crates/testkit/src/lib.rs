@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::{error::Error, fs, path::Path};
 
-#[path = "../../../../tools/testenv/workspace.rs"]
+#[path = "../../../tools/testenv/workspace.rs"]
 mod workspace;
 
 const SCHEMA_BASE: &str = "https://vis.blockether.com/schema/";
