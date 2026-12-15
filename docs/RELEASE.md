@@ -140,15 +140,25 @@ An update copies the new engine to the command path. Windows first moves the run
 
 ### Release workflow
 
+Run `gh workflow run release.yml --ref main` on the release commit before tagging.
+For seven days, a tag with the same commit and version can use the verified assets
+and notes. Another manual run checks the candidate without touching the draft.
+Use `-f rebuild=true` to skip both candidate and terminal client reuse.
+
+On a different commit, the workflow can still reuse all five terminal clients from
+one successful manual run on `main` for seven days. The version, TUI sources,
+local dependencies, contracts, embedded page, Cargo files, toolchain and build
+recipe must match. The agent and Companion embed the commit, so they build again.
+
 | Job | Behavior |
 | --- | --- |
 | Build | Manual dispatch or `v*` tag. Uses the same standard library selector as `bin/release` and uploads artifacts for five targets. Bundles `apps/vis-tui` via `--tui` or `VIS_RELEASE_TUI`. |
-| Version | `vX.Y.Z` supplies `X.Y.Z`. Other Actions builds need the `version` input (`VIS_RELEASE_VERSION`) to avoid the `Cargo.toml` placeholder. |
+| Version | `vX.Y.Z` supplies `X.Y.Z`. A manual run defaults to the workspace version. Set `version` (`VIS_RELEASE_VERSION`) to override it for a dry run. |
 | Install | Stages a local release folder and runs `install.sh` or `install.ps1` on each OS, including both Windows targets. Linux install does not ask for elevated privileges or change host security settings. Test Linux with and without unprivileged namespaces. When neither namespaces nor Landlock are available, `vis-agent doctor` reports the refusal. |
-| Publish | On a `v*` tag, `publish` waits for `ready`, which needs the preceding jobs. It attaches archives, both install scripts and one `SHA256SUMS` to the tag's existing draft. Published releases are immutable. Manual runs are dry runs. |
-| Runners | macOS arm64 uses the local `vis-macos-arm64` runner, with a home per job and no cache from the shared user home. CI runs the full check, Linux jail tests and Windows smoke nightly and on manual dispatch. Push and pull request run the small check. |
+| Publish | On a `v*` tag, `promote` verifies the candidate or waits for `ready` to assemble a new one. It attaches archives, both install scripts and one `SHA256SUMS` to the tag's existing draft. Published releases are immutable. Manual runs are dry runs. |
+| Runners | The local `vis-macos-arm64` runner builds the agent, packs and signs the Mac release and tests installation. A hosted Mac builds the TUI and runs routine CI. CI runs the full check, jail tests and Windows smoke nightly, on manual dispatch and on `v*` tags. Branch pushes and pull requests run the small check. |
 
-Create the tag and draft before publishing. The `publish` job replaces the draft's notes with the
+Create the tag and draft before publishing. The `promote` job replaces the draft's notes with the
 tag's `CHANGELOG.md` section from `xtask changelog notes <tag>`. The section comes from the
 `Changelog:` and `Breaking:` commit trailers; see `.agents/skills/vis-release/SKILL.md`.
 
