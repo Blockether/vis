@@ -61,6 +61,36 @@ use vis_providers::{
 
 pub(crate) type LiveCapabilities = RefCell<Option<String>>;
 
+/// A child that cannot read the context it inherited stops before the model.
+const CHECKPOINT_ERROR: &str = "Cannot read the context inherited from the parent session. No request was sent to the model. Try again.";
+
+/// The stored parent context of a child. No checkpoint and an unreadable one differ:
+/// only the first one lets the child start from its own history.
+async fn parent_context(
+    store: &NativeStore,
+    sid: &str,
+    child: Option<&Value>,
+) -> Result<Option<DelegationCheckpoint>, &'static str> {
+    if !child.is_some_and(|row| row["resumed_at"].is_null()) {
+        return Ok(None);
+    }
+    let value = match store.agent_checkpoint(sid.to_owned()).await {
+        Ok(Some(value)) => value,
+        Ok(None) => return Ok(None),
+        Err(error) => {
+            glog!(session = sid; "Cannot read the parent checkpoint: {error:?}");
+            return Err(CHECKPOINT_ERROR);
+        }
+    };
+    match serde_json::from_value::<StoredCheckpoint>(value) {
+        Ok(history) => Ok(Some(history.project())),
+        Err(error) => {
+            glog!(session = sid; "Cannot read the parent checkpoint: {error}");
+            Err(CHECKPOINT_ERROR)
+        }
+    }
+}
+
 pub(crate) struct RuntimePrompt {
     pub(crate) runtime: vis_engine::prompt::Runtime,
     pub(crate) input: vis_engine::prompt::PromptInput,
@@ -566,7 +596,10 @@ impl NativeTurns {
                 slot.goal = Some(goal.clone());
                 slot.observations.entry(id.clone()).or_default().selected = execution.route.clone();
             }
-            let child = this.0.store.agent_get(sid.clone()).await.ok().flatten();
+            // A failed read must not turn a child into a leader with its own history.
+            let child = this.child_row(&sid).await;
+            let mut context_failed = child.as_ref().err().copied();
+            let child = child.ok().flatten();
             let group = match this.gateway() {
                 Some(gw) => council_group(&gw, &facts).await,
                 None => None,
@@ -586,7 +619,6 @@ impl NativeTurns {
                 }
             }
             let mut prior = None;
-            let mut history_failed = false;
             let prompt = execution.runtime_prompt;
             let mut sections = Vec::new();
             if let Some(prompt) = &prompt {
@@ -603,17 +635,14 @@ impl NativeTurns {
                 sections = prompt.render(audience, interactive);
                 base.messages.extend(prompt::messages(&sections));
             }
-            if let Some(row) = &child
-                && row["resumed_at"].is_null()
-                && let Ok(Some(value)) = this.0.store.agent_checkpoint(sid.clone()).await
-                && let Ok(history) = serde_json::from_value::<StoredCheckpoint>(value)
-            {
-                // Inherit stable rules and a short tail, not the parent's scoped prompt.
-                base.messages = delegation_history(history.project(), std::mem::take(&mut base.messages), standing.as_deref());
-            } else if execution.route.is_some() {
+            let parent = parent_context(&this.0.store, &sid, child.as_ref()).await;
+            context_failed = context_failed.or(parent.as_ref().err().copied());
+            if let Ok(Some(checkpoint)) = parent {
+                base.messages = delegation_history(checkpoint, std::mem::take(&mut base.messages), standing.as_deref());
+            } else if context_failed.is_none() && execution.route.is_some() {
                 let tool = runtime.as_ref().map(|runtime| runtime.tool_name.clone());
                 let loaded = this.0.store.model_history(sid.clone(), id.clone(), tool, execution.source_key.clone()).await;
-                history_failed = loaded.is_err();
+                context_failed = loaded.as_ref().err().map(|_| "Cannot read conversation history. No request was sent to the model. Try again.");
                 match loaded {
                     Ok(history) => {
                         base.messages.extend(history.messages.iter().cloned());
@@ -760,7 +789,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 cache,
                 goal,
                 folds,
-                history_failed,
+                context_failed,
                 prior,
             };
             let mut running = json!({
@@ -784,8 +813,12 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 && execution.route.is_some()
                 && !queue::command_request(&turn.input.request);
             let request = turn.input.request.clone();
-            this.title_at_start(&sid, &request, model_turn && !history_failed && replay.is_none())
-                .await;
+            this.title_at_start(
+                &sid,
+                &request,
+                model_turn && context_failed.is_none() && replay.is_none(),
+            )
+            .await;
             let slots = &this.0.events.turn_slots;
             let permit = if cancel.stopped() {
                 None
@@ -2122,6 +2155,17 @@ impl driver::Clock for NativeTurns {
     }
 }
 impl NativeTurns {
+    /// The subagent row of a turn. A failed read is an error, never a leader turn.
+    async fn child_row(&self, sid: &str) -> Result<Option<Value>, &'static str> {
+        match self.0.store.agent_get(sid.to_owned()).await {
+            Ok(child) => Ok(child),
+            Err(error) => {
+                glog!(session = sid; "Cannot read the subagent row: {error:?}");
+                Err("Cannot read the subagent state. No request was sent to the model. Try again.")
+            }
+        }
+    }
+
     /// End a turn that no run task holds: save its end and tell the clients.
     /// False when the store refuses the end.
     async fn settle_lost_turn(&self, run: Run, status: Status) -> bool {
@@ -2228,7 +2272,8 @@ struct TurnPolicy {
     cache: Option<vis_engine::cache::Pending>,
     goal: Rc<RefCell<goals::Active>>,
     folds: Option<Rc<RefCell<Vec<vis_engine::fold::Intent>>>>,
-    history_failed: bool,
+    /// Stop before the provider if any required context could not be read.
+    context_failed: Option<&'static str>,
     prior: Option<crate::store::folds::Prior>,
 }
 impl TurnPolicy {
@@ -2348,11 +2393,11 @@ impl driver::Policy for TurnPolicy {
         if let Some(local) = host_commands::run(&self.host, run, turn).await? {
             return Ok(Some(local));
         }
-        if self.history_failed {
+        if let Some(error) = self.context_failed {
             return Ok(Some(vis_engine::reducer::Outcome {
                 status: Status::Failed,
                 content: vec![],
-                error: Some("Cannot read conversation history. No request was sent to the model. Try again.".into()),
+                error: Some(error.into()),
                 iteration_count: 0,
             }));
         }

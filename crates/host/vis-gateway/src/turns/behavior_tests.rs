@@ -414,6 +414,36 @@ fn unpinned_turns_get_the_saved_order_at_launch() {
     });
 }
 
+/// A child of `parent` that stores `checkpoint` as its parent context.
+pub(super) async fn child_of(h: &Harness, parent: &str, checkpoint: Value) -> String {
+    let child = NativeRandom.uuid().unwrap();
+    h.store
+        .agent_create(vis_core::agents::NewAgent {
+            id: child.clone(),
+            state_id: "child-state".into(),
+            parent: parent.into(),
+            turn: "team".into(),
+            task: "Try once.".into(),
+            session_title: "Child".into(),
+            title: None,
+            role: "research".into(),
+            status: "failed".into(),
+            model: "test-model".into(),
+            provider: "test".into(),
+            budget: 4,
+            inherited_turns: 0,
+            files: None,
+            key: "checkpoint-test".into(),
+            fingerprint: "fixture".into(),
+            checkpoint,
+            created_at: 1,
+            after: None,
+        })
+        .await
+        .unwrap();
+    child
+}
+
 #[test]
 fn a_direct_child_retry_has_spawn_context_but_a_follow_up_has_child_history() {
     run(async {
@@ -430,36 +460,12 @@ fn a_direct_child_retry_has_spawn_context_but_a_follow_up_has_child_history() {
         )
         .await;
         let parent = h.session(Some("Parent")).await;
-        let child = NativeRandom.uuid().unwrap();
         let checkpoint = serde_json::to_value(DelegationCheckpoint::from(vec![
             text_message(Role::System, "Inherited checkpoint rule."),
             text_message(Role::User, "Inherited checkpoint dialogue."),
         ]))
         .unwrap();
-        h.store
-            .agent_create(vis_core::agents::NewAgent {
-                id: child.clone(),
-                state_id: "child-state".into(),
-                parent,
-                turn: "team".into(),
-                task: "Try once.".into(),
-                session_title: "Child".into(),
-                title: None,
-                role: "research".into(),
-                status: "failed".into(),
-                model: "test-model".into(),
-                provider: "test".into(),
-                budget: 4,
-                inherited_turns: 0,
-                files: None,
-                key: "checkpoint-test".into(),
-                fingerprint: "fixture".into(),
-                checkpoint,
-                created_at: 1,
-                after: None,
-            })
-            .await
-            .unwrap();
+        let child = child_of(&h, &parent, checkpoint).await;
 
         script.reply("Child's previous answer.");
         let retry = h
@@ -493,6 +499,65 @@ fn a_direct_child_retry_has_spawn_context_but_a_follow_up_has_child_history() {
         assert!(!sent.contains("Inherited checkpoint"));
         h.stop().await;
     });
+}
+
+#[test]
+fn a_child_with_a_malformed_parent_checkpoint_fails_before_the_provider() {
+    run(check_parent_error(
+        json!({"rules":"broken","dialogue":null}),
+        false,
+    ));
+}
+
+#[test]
+fn a_child_checkpoint_read_error_stops_before_the_provider() {
+    let checkpoint = serde_json::to_value(DelegationCheckpoint::from(vec![text_message(
+        Role::System,
+        "Inherited checkpoint rule.",
+    )]))
+    .unwrap();
+    run(check_parent_error(checkpoint, true));
+}
+
+async fn check_parent_error(checkpoint: Value, fail_read: bool) {
+    let home = Home::new();
+    let script = Rc::new(Script::default());
+    script.reply("Should not run.");
+    let h = Harness::start(
+        &home,
+        "malformed",
+        Scripted {
+            script: script.clone(),
+            titles: false,
+        },
+        "",
+    )
+    .await;
+    let parent = h.session(Some("Parent")).await;
+    let child = child_of(&h, &parent, checkpoint).await;
+    h.store
+        .fail_checkpoint_read
+        .store(fail_read, std::sync::atomic::Ordering::Relaxed);
+    let receipt = h.submit(&child, json!({"request":"Start the task."})).await;
+    let tid = receipt["turn_id"].as_str().unwrap();
+    h.until(async || status(&h, &child, tid).await == "failed")
+        .await;
+    assert!(script.calls.borrow().is_empty());
+    let (_, row) = h
+        .call(
+            "GET",
+            &format!("/v1/sessions/{child}/turns/{tid}"),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(row["status"], "failed");
+    assert!(
+        row["error"]
+            .to_string()
+            .contains("inherited from the parent session"),
+        "{row}"
+    );
+    h.stop().await;
 }
 
 #[test]

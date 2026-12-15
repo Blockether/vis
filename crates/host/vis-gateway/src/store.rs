@@ -156,6 +156,8 @@ pub(crate) struct NativeStore {
     jobs: mpsc::Sender<Job>,
     #[cfg(test)]
     pub(crate) fail_history_read: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    #[cfg(test)]
+    pub(crate) fail_checkpoint_read: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// The `VIS_HOME` that the configuration tier of the store reads.
     home: PathBuf,
 }
@@ -224,16 +226,18 @@ impl NativeStore {
                 maintenance::run(&clock, &mut inbox, &mut worker, persistent);
                 worker.db.close();
             })?;
-        Ok((
-            Self {
-                jobs,
-                home: store_home,
-                #[cfg(test)]
-                fail_history_read: Default::default(),
-            },
-            ready,
-            worker,
-        ))
+        Ok((Self::handle(jobs, store_home), ready, worker))
+    }
+
+    fn handle(jobs: mpsc::Sender<Job>, home: PathBuf) -> Self {
+        Self {
+            jobs,
+            home,
+            #[cfg(test)]
+            fail_history_read: Default::default(),
+            #[cfg(test)]
+            fail_checkpoint_read: Default::default(),
+        }
     }
 
     #[cfg(any(unix, windows))]
@@ -619,6 +623,13 @@ impl Store for NativeStore {
         self.call(move |w| w.db.agent_answer_content(&id, after))
     }
     fn agent_checkpoint(&self, id: String) -> StoreFuture<'_, Option<Value>> {
+        #[cfg(test)]
+        if self
+            .fail_checkpoint_read
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
+        {
+            return self.call(|_| Err(db::Error::Closed));
+        }
         self.call(move |w| w.db.agent_checkpoint(&id))
     }
 
