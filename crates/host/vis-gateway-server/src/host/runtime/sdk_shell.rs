@@ -690,7 +690,14 @@ mod native {
             .await
             .unwrap();
         assert_eq!(end["exit"], 0);
-        std::fs::remove_file(live["log_path"].as_str().unwrap()).unwrap();
+        assert!(live.get("log_path").is_none());
+        let log = std::fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "log"))
+            .unwrap();
+        std::fs::remove_file(log).unwrap();
         drop(entry);
         shells.sweep_idle(future, ttl).await;
         assert!(!shells.0.borrow().contains_key(&key));
@@ -704,7 +711,7 @@ mod native {
     }
 }
 
-pub(crate) use native::{Shells, log_files, safe_name};
+pub(crate) use native::{Shells, log_files};
 
 #[cfg(test)]
 mod tests {

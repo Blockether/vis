@@ -145,8 +145,8 @@ lines 1, 3, and 5; the peer sends the rest.
 {"id":3,"value":{"status":"ok","reusable":true,"last_seq":1,"truncated":false}}
 ```
 
-- `context.session` holds session facts. For each name in `context.session.access.filesystem`,
-  resolve the path in `context.filesystem.roots` and use the granted mode. A path alone grants nothing.
+- `context.session` holds the session ID, runtime and optional project root ID. For each ID in `context.access.filesystem`,
+  resolve the path in `context.filesystem` and use the granted mode. A path alone grants nothing.
   Reject unknown modes and missing references. See `contract/schema/runtime-session.json`.
 - Replace bindings and context atomically while idle. Use the same `revision` in `eval` and
   its tool calls. The gateway checks tool names, arguments, results, and access.

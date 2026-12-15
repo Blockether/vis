@@ -1,0 +1,234 @@
+//! One pending boundary per iteration. Only confirmed, visible facts count.
+use super::{ShellSync, inline};
+use crate::fold::{Ledger, Scope, Visibility};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use vis_gateway_core::services::ShellUpdate;
+
+#[derive(Debug, Clone, Ord, PartialOrd, Eq, PartialEq)]
+enum Key {
+    Goal,
+    App(String),
+}
+
+type Facts = BTreeMap<Key, String>;
+type Patch = Vec<(Key, Option<String>)>;
+
+fn apply(facts: &mut Facts, patch: &Patch) {
+    for (key, value) in patch {
+        if let Some(value) = value {
+            facts.insert(key.clone(), value.clone());
+        } else {
+            facts.remove(key);
+        }
+    }
+}
+
+fn changes(old: &Facts, new: &Facts) -> Patch {
+    let mut patch = Vec::new();
+    for (key, value) in new {
+        if old.get(key) != Some(value) {
+            patch.push((key.clone(), Some(value.clone())));
+        }
+    }
+    for key in old.keys().filter(|key| !new.contains_key(*key)) {
+        patch.push((key.clone(), None));
+    }
+    patch
+}
+
+#[derive(Debug)]
+struct Draft {
+    iteration: u64,
+    patch: Patch,
+    text: String,
+}
+
+#[derive(Debug)]
+pub struct ContextSync {
+    shells: ShellSync,
+    revision: u64,
+    current: Facts,
+    visible: Facts,
+    frames: Vec<(u64, Patch)>,
+    draft: Option<Draft>,
+}
+
+impl ContextSync {
+    pub fn new(restarted: bool) -> Self {
+        Self {
+            shells: ShellSync::new(restarted),
+            revision: 0,
+            current: Facts::new(),
+            visible: Facts::new(),
+            frames: Vec::new(),
+            draft: None,
+        }
+    }
+    pub fn needs_sample(&self, ledger: Option<&Ledger>) -> bool {
+        self.shells.needs_sample(ledger)
+    }
+
+    pub fn replace_apps(&mut self, rows: Vec<Value>) {
+        self.current.retain(|key, _| *key == Key::Goal);
+        for row in rows {
+            let Some(id) = row.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(note) = row.get("agent_note").and_then(Value::as_str) else {
+                continue;
+            };
+            let title = row.get("title").and_then(Value::as_str).unwrap_or_default();
+            let text = if title.is_empty() {
+                format!("{note:?}")
+            } else {
+                format!("{title:?} · {note:?}")
+            };
+            self.current.insert(Key::App(id.to_owned()), text);
+        }
+    }
+
+    fn restore(&mut self, turn: u64, ledger: &Ledger) {
+        if self.revision == ledger.revision() {
+            return;
+        }
+        self.revision = ledger.revision();
+        if self.frames.is_empty() {
+            return;
+        }
+        let intents = ledger.borrow();
+        let index = Visibility::new(&intents);
+        self.visible.clear();
+        for (iteration, patch) in &self.frames {
+            if !index.hidden(
+                turn,
+                Some(Scope {
+                    turn,
+                    iteration: *iteration,
+                }),
+            ) {
+                apply(&mut self.visible, patch);
+            }
+        }
+    }
+
+    pub fn prepare(
+        &mut self,
+        turn: u64,
+        iteration: u64,
+        ledger: Option<&Ledger>,
+        goal: Option<String>,
+        update: ShellUpdate,
+    ) -> Option<String> {
+        self.draft = None;
+        if let Some(ledger) = ledger {
+            self.restore(turn, ledger);
+        }
+        if let Some(text) = goal {
+            self.current.insert(Key::Goal, text);
+        } else {
+            self.current.remove(&Key::Goal);
+        }
+        let patch = changes(&self.visible, &self.current);
+        let mut lines = Vec::new();
+        if let Some(shell) = self.shells.prepare(turn, iteration, ledger, update) {
+            lines.push(shell);
+        }
+        for (key, value) in &patch {
+            lines.push(match key {
+                Key::Goal => value.clone().unwrap_or_else(|| "Goal cleared".into()),
+                Key::App(id) => format!(
+                    "App · {}: {}",
+                    inline(id),
+                    value.as_deref().unwrap_or("removed")
+                ),
+            });
+        }
+        if lines.is_empty() {
+            return None;
+        }
+        let text = lines.join("\n");
+        self.draft = Some(Draft {
+            iteration,
+            patch,
+            text: text.clone(),
+        });
+        Some(text)
+    }
+
+    pub fn confirm(
+        &mut self,
+        iteration: u64,
+        included: impl FnOnce(&str) -> bool,
+    ) -> Option<ShellUpdate> {
+        let draft = self.draft.as_ref()?;
+        if draft.iteration != iteration || !included(&draft.text) {
+            return None;
+        }
+        let draft = self.draft.take()?;
+        if !draft.patch.is_empty() {
+            apply(&mut self.visible, &draft.patch);
+            self.frames.push((iteration, draft.patch));
+        }
+        self.shells.confirm(iteration, |_| true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fold::Intent;
+    use serde_json::json;
+
+    #[test]
+    fn folds_repair_only_lost_facts_and_never_repeat_an_exit() {
+        let mut sync = ContextSync::new(false);
+        let ledger = Ledger::default();
+        let goal = || Some("Goal: active · build".into());
+        sync.replace_apps(vec![json!({"id":"a","agent_note":"review"})]);
+        let mut update = ShellUpdate::default();
+        update.finished.insert("t1".into(), json!({"exit":0}));
+        let original = sync
+            .prepare(4, 1, Some(&ledger), goal(), update.clone())
+            .unwrap();
+        assert_eq!(
+            original,
+            "Shell · t1: finished · exit 0\nGoal: active · build\nApp · a: \"review\""
+        );
+        assert!(sync.confirm(1, |_| false).is_none());
+        assert_eq!(
+            sync.prepare(4, 1, Some(&ledger), goal(), update),
+            Some(original)
+        );
+        assert!(sync.confirm(1, |_| true).is_some());
+        assert!(
+            sync.prepare(4, 2, Some(&ledger), goal(), ShellUpdate::default())
+                .is_none()
+        );
+        sync.replace_apps(vec![]);
+        let clear = "Goal cleared\nApp · a: removed";
+        assert_eq!(
+            sync.prepare(4, 3, Some(&ledger), None, ShellUpdate::default())
+                .as_deref(),
+            Some(clear)
+        );
+        sync.confirm(3, |_| true);
+        ledger.replace(vec![Intent {
+            issued_turn: 4,
+            issued_iteration: Some(4),
+            gist: None,
+            turns: Default::default(),
+            scopes: ["t4/i3".into()].into(),
+        }]);
+        assert_eq!(
+            sync.prepare(4, 5, Some(&ledger), None, ShellUpdate::default())
+                .as_deref(),
+            Some(clear)
+        );
+        sync.confirm(5, |_| true);
+        assert!(
+            sync.prepare(4, 6, Some(&ledger), None, ShellUpdate::default())
+                .is_none()
+        );
+    }
+}

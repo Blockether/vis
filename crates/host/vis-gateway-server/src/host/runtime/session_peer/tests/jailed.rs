@@ -133,7 +133,7 @@ fn launch(
     .unwrap();
     peer.configure(
         1,
-        json!({"session":{"id":"example","access":{"filesystem":{}}},"filesystem":{"roots":{}}}),
+        vis_testkit::load_fixture("session-context"),
         json!([{
             "id":"test.echo", "path":["test_echo"],
             "params":[{"name":"name","required":true,"kind":"positional_or_keyword"}]
@@ -189,6 +189,31 @@ fn real_session_peer_parks_interrupts_and_round_trips_state() {
     let output: String = report.output.into_iter().map(|event| event.text).collect();
     assert_eq!(output.trim(), "42");
     fresh.shutdown(deadline()).unwrap();
+}
+
+#[test]
+#[ignore = "needs a staged interpreter package and pinned jail"]
+fn real_session_context_replaces_roots_and_grants_together() {
+    let (peer, _, _guard) = launch(Arc::new(Calls::default()), 104);
+    let deadline = || Instant::now() + Duration::from_secs(8);
+    // CI runs the default package. Other packages supply their own expression.
+    let probe = std::env::var("VIS_TEST_CONTEXT_PROBE").unwrap_or_else(|_| "print(ctx['session']['id'],ctx['filesystem'].get('lib',{}).get('path','absent'),ctx['access']['filesystem'].get('lib','absent'))".into());
+    let check = |expected: &str| {
+        let result = peer.eval(&probe, None, Duration::from_secs(4)).unwrap();
+        assert!(result.reusable && result.cancelled.is_none(), "{result:?}");
+        let output: String = result.output.into_iter().map(|event| event.text).collect();
+        assert_eq!(output.trim(), expected);
+    };
+    check("example /lib read-only");
+    let mut next = vis_testkit::load_fixture("session-context");
+    next["filesystem"].as_object_mut().unwrap().remove("lib");
+    next["access"]["filesystem"]
+        .as_object_mut()
+        .unwrap()
+        .remove("lib");
+    peer.configure(2, next, json!([]), deadline()).unwrap();
+    check("example absent absent");
+    peer.shutdown(deadline()).unwrap();
 }
 
 /// A timed-out block may keep its names only after it has stopped.

@@ -101,15 +101,15 @@ fn candidates(
     iteration: u64,
     ledger: &[Intent],
 ) -> db::Result<Vec<Candidate>> {
+    let visible = fold::Visibility::new(ledger);
     let rows = db.turn_history(&run.session_id)?;
     let Some(current) = rows.iter().find(|r| r.session_turn_id == run.turn_id) else {
         return Ok(vec![]);
     };
-    let current_position = current.turn_pos;
     let turns: Vec<_> = rows
         .iter()
         .filter(|r| {
-            r.turn_pos <= current_position
+            r.turn_pos <= current.turn_pos
                 && (r.session_turn_id == run.turn_id || r.status != db::TurnStatus::Running)
                 && !r.user_request.as_ref().is_some_and(|s| s.starts_with('/'))
         })
@@ -136,7 +136,7 @@ fn candidates(
         };
         let Some(scope) = scope else { continue };
         let step = (scope.iteration != 0).then_some(scope);
-        if fold::fold_owner(ledger, scope.turn, step).is_none()
+        if !visible.hidden(scope.turn, step)
             && row.attachment.info.audience != "user"
             && row.attachment.info.media_type.starts_with("image/")
         {
@@ -150,7 +150,7 @@ fn candidates(
         db,
         run,
         iteration,
-        ledger,
+        &visible,
         &committed,
         &turn_positions,
         &mut result,
@@ -195,7 +195,7 @@ fn reinspections(
     db: &dyn db::Store,
     run: &Run,
     iteration: u64,
-    ledger: &[Intent],
+    visible: &fold::Visibility<'_>,
     committed: &BTreeSet<Scope>,
     turn_positions: &BTreeMap<&str, u64>,
     result: &mut Vec<Candidate>,
@@ -222,7 +222,7 @@ fn reinspections(
             };
             if !committed.contains(&scope)
                 || (at["turn_id"] == run.turn_id && index >= iteration)
-                || fold::fold_owner(ledger, turn, Some(scope)).is_some()
+                || visible.hidden(turn, Some(scope))
             {
                 continue;
             }

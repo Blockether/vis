@@ -27,6 +27,9 @@ struct Fake<'a> {
     stop: Cell<bool>,
     timeout_ms: Cell<Option<u64>>,
     retires: Cell<usize>,
+    removal: Cell<Removal>,
+    removed: RefCell<Vec<String>>,
+    gone: Cell<bool>,
     input: RefCell<Vec<u8>>,
     has_bridge: bool,
     request: RefCell<Option<ShellRequest>>,
@@ -38,12 +41,14 @@ impl Processes for Fake<'_> {
         Ok(Started {
             process: "job".into(),
             pid: 9,
-            log_path: None,
             started_at: 0,
             has_bridge: self.has_bridge,
         })
     }
     fn snapshot(&self, _: &str) -> Result<ProcessSnapshot, Error> {
+        if self.gone.get() {
+            return Err(Error::tool("The host no longer holds this process."));
+        }
         let at = self.clock.wall_ms();
         let timed_out = self.timeout_ms.get().is_some_and(|ms| at >= ms);
         let state = if timed_out || self.stop.get() {
@@ -86,6 +91,10 @@ impl Processes for Fake<'_> {
     fn retire(&self, _: &str) {
         self.retires.set(self.retires.get() + 1);
     }
+    fn remove(&self, process: &str) -> Result<Removal, Error> {
+        self.removed.borrow_mut().push(process.into());
+        Ok(self.removal.get())
+    }
 }
 
 fn rig(clock: &Time, log: Vec<u8>) -> Fake<'_> {
@@ -97,6 +106,9 @@ fn rig(clock: &Time, log: Vec<u8>) -> Fake<'_> {
         stop: Cell::new(false),
         timeout_ms: Cell::new(None),
         retires: Cell::new(0),
+        removal: Cell::new(Removal::Gone),
+        removed: RefCell::new(Vec::new()),
+        gone: Cell::new(false),
         input: RefCell::new(Vec::new()),
         has_bridge: false,
         request: RefCell::new(None),
@@ -608,7 +620,7 @@ fn shell_context_tracks_a_long_task_without_exposing_inputs() {
         running[0].row,
         json!({
             "command":"x".repeat(120), "shell":if cfg!(windows) { "pwsh" } else { "bash" }, "started_at":0,
-            "uptime_s":30, "idle_s":0, "log_path":null, "next_offset":6, "new_bytes":6, "is_tty":true,
+            "uptime_s":30, "idle_s":0, "next_offset":6, "new_bytes":6, "is_tty":true,
         })
     );
     assert_eq!(view(&tools, "other").running.len(), 0);
@@ -632,9 +644,11 @@ fn shell_context_tracks_a_long_task_without_exposing_inputs() {
     tools.managed_work("owner", WorkCall::OwnerEnded).unwrap();
     let closed = view(&tools, "owner");
     assert!(closed.running.is_empty());
-    assert_eq!(
-        closed.finished["t1"],
-        json!({"id":"t1","exit":143,"log_path":null,"tail":"onetwo"})
+    assert_eq!(closed.finished["t1"], json!({"id":"t1","exit":143}));
+    let notice = closed.finished["t1"].to_string();
+    assert!(
+        !notice.contains("log_path") && !notice.contains("tail"),
+        "{notice}"
     );
     assert!(view(&tools, "owner").finished.is_empty());
 }
@@ -663,17 +677,226 @@ fn shell_context_reports_a_long_exit_even_if_never_listed() {
         let answer = collect(&tools, "owner");
         assert!(answer.running.is_empty());
         if expect_notice {
-            let notice = &answer.finished["t1"];
-            assert_eq!(notice["exit"], 7);
-            let text = notice["tail"].as_str().unwrap();
-            assert!(text.starts_with("line 10\n"), "{text}");
-            assert_eq!(text.lines().count(), 20);
+            // One finish notice: the ID and its exit, never a log excerpt.
+            assert_eq!(answer.finished["t1"], json!({"id":"t1","exit":7}));
         } else {
             assert!(answer.finished.is_empty());
         }
         assert!(collect(&tools, "owner").finished.is_empty());
     }
-    let text = super::shell::context::tail(&vec![0xff; 3000]);
-    assert!(!text.is_empty());
-    assert!(text.len() <= 2048);
+}
+
+fn by_id(
+    tools: &mut Tools<'_>,
+    who: &Caller,
+    operation: &str,
+    options: Value,
+) -> Option<HostResult> {
+    tools.call(
+        who,
+        "session.shell_operation",
+        args(json!([]), json!({"operation":operation,"options":options})),
+    )
+}
+
+fn answered(tools: &mut Tools<'_>, who: &Caller, operation: &str, options: Value) -> Value {
+    match by_id(tools, who, operation, options) {
+        Some(HostResult::Value { value }) => value,
+        other => panic!("{operation} did not answer: {other:?}"),
+    }
+}
+
+fn refused(tools: &mut Tools<'_>, who: &Caller, operation: &str, options: Value) -> bool {
+    matches!(
+        by_id(tools, who, operation, options),
+        Some(HostResult::Error { .. })
+    )
+}
+
+/// A caller in the same session but another namespace, as an extension actor has.
+fn extension(owner: &str) -> Caller {
+    Caller {
+        session: owner.into(),
+        namespace: Namespace("extension".into()),
+        call: Some(CallId("block".into())),
+    }
+}
+
+#[test]
+fn shell_service_lists_and_gets_by_exact_id() {
+    use super::tests::{TestFile, call};
+    let owner = caller("owner");
+    let clock = Time(Cell::new(0));
+    let processes = rig(&clock, b"one\n".to_vec());
+    let file = TestFile(RefCell::new(Vec::new()), None);
+    let ids = Ids::default();
+    let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
+    let first = call(&mut tools, &owner, "bash", json!(["test"]), json!({}));
+    call(&mut tools, &owner, "bash", json!(["other"]), json!({}));
+    assert_eq!(first["id"], "t1");
+    assert_eq!(
+        answered(&mut tools, &owner, "list", json!({})),
+        json!(["t1", "t2"])
+    );
+    // `get` answers with the handle `session.shell` gave, and never waits.
+    let got = answered(&mut tools, &owner, "get", json!({"id":"t1"}));
+    for key in ["id", "name", "token"] {
+        assert_eq!(got[key], first[key], "{key}");
+    }
+    assert_eq!(got["snapshot"]["status"], "running");
+    assert!(got["snapshot"].get("log_path").is_none());
+    assert_eq!(clock.0.get(), 0);
+    let text = got.to_string();
+    assert!(!text.contains("tail"), "{text}");
+    // Exact IDs only. A foreign session, another namespace and an unknown id all refuse.
+    assert_eq!(
+        answered(&mut tools, &caller("other"), "list", json!({})),
+        json!([])
+    );
+    assert!(refused(
+        &mut tools,
+        &caller("other"),
+        "get",
+        json!({"id":"t1"})
+    ));
+    let other_namespace = extension("owner");
+    assert_eq!(
+        answered(&mut tools, &other_namespace, "list", json!({})),
+        json!([])
+    );
+    assert!(refused(
+        &mut tools,
+        &other_namespace,
+        "get",
+        json!({"id":"t1"})
+    ));
+    assert!(refused(&mut tools, &owner, "get", json!({"id":"t9"})));
+    assert!(refused(&mut tools, &owner, "get", json!({"id":"1"})));
+    assert!(refused(&mut tools, &owner, "get", json!({"id":"test"})));
+    assert!(refused(
+        &mut tools,
+        &owner,
+        "get",
+        json!({"id":"t1","alias":"test"})
+    ));
+    assert!(refused(&mut tools, &owner, "get", json!({})));
+    assert!(refused(&mut tools, &owner, "list", json!({"id":"t1"})));
+    // A call that names a handle still uses the handle, as before.
+    let page = call(
+        &mut tools,
+        &owner,
+        "session.shell_operation",
+        json!([]),
+        json!({"handle":first,"operation":"logs","options":{"offset":0,"limit":4}}),
+    );
+    assert_eq!(page["__vis_page__"]["data"]["out"], "one\n");
+}
+
+#[test]
+fn removing_a_shell_is_explicit_and_reports_retention() {
+    use super::tests::{TestFile, call};
+    let owner = caller("owner");
+    let clock = Time(Cell::new(0));
+    let mut processes = rig(&clock, Vec::new());
+    // Every task is already finished, so only a live refusal is simulated.
+    processes.exits_at = 0;
+    let file = TestFile(RefCell::new(Vec::new()), None);
+    let ids = Ids::default();
+    let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
+    let first = call(&mut tools, &owner, "bash", json!(["test"]), json!({}));
+    let handle = json!({"id":first["id"],"token":first["token"]});
+    // A live or stopping task is refused and its record stays.
+    processes.removal.set(Removal::Live);
+    assert!(refused(&mut tools, &owner, "remove", json!({"id":"t1"})));
+    assert_eq!(
+        answered(&mut tools, &owner, "list", json!({})),
+        json!(["t1"])
+    );
+    // The host decides liveness, so it was asked before the refusal.
+    assert_eq!(processes.removed.borrow().as_slice(), ["job".to_owned()]);
+    // A finished task removes its record and log, and the id stays dead.
+    processes.removal.set(Removal::Gone);
+    assert_eq!(
+        answered(&mut tools, &owner, "remove", json!({"id":"t1"})),
+        json!(true)
+    );
+    assert_eq!(answered(&mut tools, &owner, "list", json!({})), json!([]));
+    assert!(refused(&mut tools, &owner, "get", json!({"id":"t1"})));
+    assert!(refused(&mut tools, &owner, "remove", json!({"id":"t1"})));
+    // An old handle dies with the record.
+    assert!(matches!(
+        tools.call(
+            &owner,
+            "session.shell_operation",
+            args(
+                json!([]),
+                json!({"handle":handle,"operation":"logs","options":{}})
+            ),
+        ),
+        Some(HostResult::Error { .. })
+    ));
+    // Retention keeps the log: the answer is false and the record is gone.
+    call(&mut tools, &owner, "bash", json!(["second"]), json!({}));
+    processes.removal.set(Removal::Retained);
+    assert_eq!(
+        answered(&mut tools, &owner, "remove", json!({"id":"t2"})),
+        json!(false)
+    );
+    assert_eq!(answered(&mut tools, &owner, "list", json!({})), json!([]));
+    // A partial delete keeps the record, so the same id can be retried safely.
+    call(&mut tools, &owner, "bash", json!(["third"]), json!({}));
+    processes.removal.set(Removal::Partial);
+    assert!(refused(&mut tools, &owner, "remove", json!({"id":"t3"})));
+    assert_eq!(
+        answered(&mut tools, &owner, "list", json!({})),
+        json!(["t3"])
+    );
+    processes.removal.set(Removal::Gone);
+    assert_eq!(
+        answered(&mut tools, &owner, "remove", json!({"id":"t3"})),
+        json!(true)
+    );
+    assert_eq!(answered(&mut tools, &owner, "list", json!({})), json!([]));
+}
+
+#[test]
+fn a_shell_the_host_dropped_is_unavailable_and_still_removable() {
+    use super::tests::{TestFile, call};
+    let owner = caller("owner");
+    let clock = Time(Cell::new(0));
+    let mut processes = rig(&clock, b"one\n".to_vec());
+    processes.exits_at = 0;
+    let file = TestFile(RefCell::new(Vec::new()), None);
+    let ids = Ids::default();
+    let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
+    let first = call(&mut tools, &owner, "bash", json!(["test"]), json!({}));
+    let handle = json!({"id":first["id"],"token":first["token"]});
+    // A restart keeps the record and the log, but no process to look at.
+    processes.gone.set(true);
+    let got = answered(&mut tools, &owner, "get", json!({"id":"t1"}));
+    assert_eq!(got["snapshot"]["status"], "unavailable");
+    assert_eq!(got["snapshot"]["is_eof"], true);
+    assert_eq!(got["snapshot"]["id"], "test");
+    assert_eq!(got["id"], "t1");
+    let text = got.to_string();
+    assert!(!text.contains("tail"), "{text}");
+    // The stale record never becomes a handle to a new process.
+    assert!(matches!(
+        tools.call(
+            &owner,
+            "session.shell_operation",
+            args(
+                json!([]),
+                json!({"handle":handle,"operation":"wait","options":{}})
+            ),
+        ),
+        Some(HostResult::Error { .. })
+    ));
+    // A retained log is reported, and the record goes anyway.
+    processes.removal.set(Removal::Retained);
+    assert_eq!(
+        answered(&mut tools, &owner, "remove", json!({"id":"t1"})),
+        json!(false)
+    );
+    assert_eq!(answered(&mut tools, &owner, "list", json!({})), json!([]));
 }

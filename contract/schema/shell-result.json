@@ -19,7 +19,6 @@
         "idle_s",
         "is_eof",
         "keys",
-        "log_path",
         "next_offset",
         "note",
         "offset",
@@ -111,12 +110,6 @@
           "type": "boolean"
         },
         "keys": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "log_path": {
           "type": [
             "string",
             "null"

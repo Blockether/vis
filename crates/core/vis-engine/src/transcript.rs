@@ -2,7 +2,7 @@
 
 use crate::stdout::{preview, without_tables};
 use crate::{
-    fold::{Intent, Scope, fold_owner},
+    fold::{Intent, Scope, Visibility},
     queue::{Status, Turn, blank, whitespace},
 };
 use serde::{Deserialize, Serialize};
@@ -303,12 +303,10 @@ impl Step {
         trim_nonblank(&text).map(str::to_owned)
     }
 
-    /// The new host has no shell handles from the old process.
-    pub fn clear_shell_input(&mut self) {
-        self.input.retain(|msg| {
-            !matches!(msg.parts.first().map(|p| &p.content),
-            Some(Content::Text { text }) if text.starts_with(crate::context::SHELL_UPDATE_HEADER))
-        });
+    /// Recompute live facts on retry rather than replaying an unconfirmed draft.
+    pub fn clear_context_input(&mut self) {
+        self.input
+            .retain(|msg| msg.parts.context_iteration().is_none());
     }
 
     /// Across turns, use stable call IDs and do not replay opaque thinking.
@@ -450,6 +448,7 @@ pub fn project_history(
 ) -> Vec<Message> {
     let mut messages = Vec::new();
     let mut shown = Vec::new();
+    let visible = Visibility::new(ledger);
     for (turn, steps) in history {
         let Some(pos) = turn.position.filter(|p| *p < current_position) else {
             continue;
@@ -461,12 +460,11 @@ pub fn project_history(
         {
             continue;
         }
-        if let Some(owner) = fold_owner(ledger, pos, None) {
+        if let Some(owner) = visible.owner(pos, None) {
             push_gist(&mut messages, &mut shown, owner);
             // A newer step-level fold can retain its own new gist.
             for step in *steps {
-                if let Some(owner) = fold_owner(
-                    ledger,
+                if let Some(owner) = visible.owner(
                     pos,
                     Some(Scope {
                         turn: pos,
@@ -480,8 +478,7 @@ pub fn project_history(
         }
         messages.push(text_message(Role::User, &turn.presentation.request));
         for step in *steps {
-            if let Some(owner) = fold_owner(
-                ledger,
+            if let Some(owner) = visible.owner(
                 pos,
                 Some(Scope {
                     turn: pos,
@@ -514,9 +511,9 @@ pub(crate) fn push_current<'a>(
     target: Option<&Route>,
     ledger: &'a [Intent],
 ) {
+    let visible = Visibility::new(ledger);
     for step in steps {
-        if let Some(owner) = fold_owner(
-            ledger,
+        if let Some(owner) = visible.owner(
             position,
             Some(Scope {
                 turn: position,

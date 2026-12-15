@@ -169,7 +169,8 @@ impl Session {
             if index < MAX_ENTRIES {
                 shells.insert(row.id.clone(), row.row.clone());
             } else {
-                more.push(json!({"id":row.id,"log_path":row.log_path}));
+                // A summary names the task only; the log stays with the host.
+                more.push(json!({"id":row.id}));
             }
         }
         if !more.is_empty() {
@@ -192,7 +193,6 @@ mod tests {
         Live {
             id: format!("t{id}"),
             started_at: 42,
-            log_path: Some("log".into()),
             row: json!({"command":"test"}),
         }
     }
@@ -295,8 +295,9 @@ mod tests {
         assert!(!view.contains_key("t2"));
         assert_eq!(
             view["_more"],
-            json!({"count":2,"items":[{"id":"t2","log_path":"log"},{"id":"t1","log_path":"log"}]})
+            json!({"count":2,"items":[{"id":"t2"},{"id":"t1"}]})
         );
+        assert!(!view["_more"].to_string().contains("log_path"));
         owner.record(|| Samples {
             running: (1..=17).map(live).collect(),
             ..Samples::default()

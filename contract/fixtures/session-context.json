@@ -1,23 +1,29 @@
 {
   "session": {
     "id": "example",
-    "access": {
-      "filesystem": {
-        "project_root_path": "read-write",
-        "lib": "read-only"
-      },
-      "changes_require": "reload"
-    }
+    "root": "project",
+    "runtime": "example"
   },
   "filesystem": {
-    "roots": {
-      "project_root_path": {
-        "path": "/project"
-      },
-      "lib": {
-        "path": "/lib",
-        "description": "Library"
-      }
+    "project": {
+      "path": "/project",
+      "source": "project"
+    },
+    "lib": {
+      "path": "/lib",
+      "description": "Library",
+      "source": "declared"
     }
-  }
+  },
+  "access": {
+    "jailed": false,
+    "filesystem": {
+      "project": "read-write",
+      "lib": "read-only"
+    },
+    "changes_require": "reload"
+  },
+  "shells": {},
+  "apps": {},
+  "extensions": {}
 }

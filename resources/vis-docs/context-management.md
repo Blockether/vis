@@ -29,13 +29,13 @@ Missing a helper or variable? Check [what survives a restart](python-sandbox.md#
 
 ### One tool, many functions
 
-`py3` can search, read, edit, and test in one block. Only printed output reaches the model. Other results stay in variables. Before each block, Vis refreshes `ctx["session"]` with the current turn, budget, and session facts.
-Look up paths in `ctx["filesystem"]["roots"]` and [access by root name](jail.md) in `ctx["session"]["access"]["filesystem"]`.
+`py3` can search, read, edit, and test in one block. Only printed output reaches the model. Other results stay in variables. Before each block, Vis refreshes `ctx` with the current scope, budget, and session facts.
+Look up paths in `ctx["filesystem"]` and [access by root ID](jail.md) in `ctx["access"]["filesystem"]`.
 
 The model sees short lines, not a copy of the object. For example, `Shell · t1: idle 30s`
 means the command has produced no output for at least 30 seconds. `Shell · t1: finished · exit 0`
-means it exited successfully. After a fold hides an update, Vis restates the running shells.
-Read `ctx["session"]["shells"]` for the current details. Do not parse prompt text as state.
+means it exited successfully. After a fold hides an update, Vis restores missing facts without repeating exit events.
+Read `ctx["shells"]` for the current details. Do not parse prompt text as state.
 
 ### Discovery instead of catalogs
 
@@ -67,15 +67,16 @@ Folding a whole turn removes its request and answer from context, including for 
 
 The leader and each subagent receive fold reminders for their own session. A call to `fold_session` changes the calling agent’s context.
 
-For the exact count and budgets, read `ctx["session"]["utilization"]` in Python or
-`(get-in vis/ctx ["session" "utilization"])` in Babashka. Programs can use the [Context management API](context-management-api.md).
+For the exact count and budgets, read `ctx["budget"]` in Python or
+`(get vis/ctx "budget")` in Babashka. Programs can use the [Context management API](context-management-api.md).
 
 | Key | Value |
 |---|---|
-| `latest_measured_input_tokens` | Latest input measured by the provider, including context and possibly a rejected overflow request. Excludes live estimates, output usage, and turn totals. |
-| `auto_compress_above` | Soft budget |
-| `model_input_limit` | Hard input limit per request |
-| `hint` | Fold reminder from 75% of the soft budget. From 90%, asks for a fold before the next answer. Above 100%, a fold is required while usage stays high. |
+| `input` | Latest input measured by the provider, including context and possibly a rejected overflow request. Excludes live estimates, output usage, and turn totals. |
+| `compress_at` | Soft budget |
+| `limit` | Hard input limit per request |
+
+Vis reminds the model to fold from 75% of the soft budget. From 90%, it asks for a fold before the next answer. Above 100%, a fold is required while usage stays high.
 
 When work can be folded, the reminder gives a runtime call with a concrete key for settled work. It skips earlier folds so their summaries survive. Supply the facts to keep as the gist.
 

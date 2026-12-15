@@ -192,16 +192,13 @@ pub(super) fn project(policy: &TurnPolicy, request: &mut driver::CallRequest) {
     policy.turn_prompt.replace(rules.and_then(|rules| {
         prompt::project_turn_rules(&mut request.request_mut().messages, &policy.sections, rules)
     }));
-    if let Some(current) = &live.current {
-        let mut fields = context::Fields::new();
-        context_fields(&mut fields, &json!(current));
-        if let Some(snapshot) = context::session_snapshot(&fields, None) {
-            request
-                .request_mut()
-                .messages
-                .push(text_message(Role::User, snapshot));
-        }
-    }
+}
+
+pub(super) fn snapshot(policy: &TurnPolicy) -> Option<String> {
+    let live = policy.goal.borrow();
+    let mut fields = context::Fields::new();
+    context_fields(&mut fields, &json!(live.current.as_ref()?));
+    context::session_snapshot(&fields, None)
 }
 
 pub(crate) fn context_fields(fields: &mut context::Fields, goal: &Value) {

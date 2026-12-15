@@ -88,7 +88,12 @@ fn make_session(
     )
     .unwrap();
     session
-        .configure(1, json!({}), json!([]), deadline())
+        .configure(
+            1,
+            vis_testkit::load_fixture("session-context"),
+            json!([]),
+            deadline(),
+        )
         .unwrap();
     (session, fake)
 }

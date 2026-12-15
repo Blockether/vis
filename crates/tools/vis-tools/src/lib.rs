@@ -27,8 +27,8 @@ pub use glob::Pattern as PathGlob;
 pub use listing::{Entry, Listing, Search, WalkOptions};
 pub use search::{Candidate, Candidates, GrepSpec};
 pub use shell::{
-    ContextSnapshot, ProcessSnapshot, ProcessState, Processes, ShellDoor, ShellMode, ShellRequest,
-    Started, powershell,
+    ContextSnapshot, ProcessSnapshot, ProcessState, Processes, Removal, ShellDoor, ShellMode,
+    ShellRequest, Started, powershell,
 };
 pub use vis_gateway_core::ports::{Clock, Random};
 pub use vis_guest::{CallId, HostArguments, HostResult, Namespace};
@@ -344,7 +344,7 @@ impl<'a> Tools<'a> {
             .map(|(name, fields, summary)| {
                 let parameters = fields
                     .iter()
-                    .map(|name| json!({"name":name,"required":true}))
+                    .map(|name| json!({"name":name,"required":*name != "handle"}))
                     .collect();
                 vis_guest::runtime::ToolBinding {
                     tool: (*name).into(),

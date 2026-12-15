@@ -154,6 +154,7 @@ type Job = (Work, oneshot::Sender<Reply>);
 
 #[derive(Clone)]
 pub(crate) struct NativeStore {
+    view_revision: std::sync::Arc<std::sync::atomic::AtomicU64>,
     jobs: mpsc::Sender<Job>,
     #[cfg(test)]
     pub(crate) fail_history_read: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -164,6 +165,13 @@ pub(crate) struct NativeStore {
 }
 
 impl NativeStore {
+    pub(crate) fn view_revision(&self) -> u64 {
+        self.view_revision
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+    pub(crate) fn app_notes(&self, id: String) -> StoreFuture<'_, Vec<Value>> {
+        self.call(move |w| w.views.app_notes(&id))
+    }
     /// Open a SQLite store at `path`, or in memory for `:memory:`.
     pub(crate) fn start(
         path: String,
@@ -234,6 +242,7 @@ impl NativeStore {
         Self {
             jobs,
             home,
+            view_revision: Default::default(),
             #[cfg(test)]
             fail_history_read: Default::default(),
             #[cfg(test)]
@@ -676,7 +685,12 @@ impl Store for NativeStore {
         self.call(move |w| w.views.list(sid.as_deref()))
     }
     fn view_put(&self, row: ViewRecord) -> StoreFuture<'_, ()> {
-        self.call(move |w| w.views.put(&row))
+        let revision = self.view_revision.clone();
+        self.call(move |w| {
+            w.views.put(&row)?;
+            revision.fetch_add(1, std::sync::atomic::Ordering::Release);
+            Ok(())
+        })
     }
 
     fn project_get(&self, id: String) -> StoreFuture<'_, Option<Project>> {
@@ -1192,7 +1206,12 @@ impl Store for NativeStore {
         title: Option<String>,
         note: Option<String>,
     ) -> StoreFuture<'_, ()> {
-        self.call(move |w| w.views.note(&sid, &id, title, note))
+        let revision = self.view_revision.clone();
+        self.call(move |w| {
+            w.views.note(&sid, &id, title, note)?;
+            revision.fetch_add(1, std::sync::atomic::Ordering::Release);
+            Ok(())
+        })
     }
     fn artifact_meta(
         &self,

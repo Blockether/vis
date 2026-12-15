@@ -1,9 +1,9 @@
 //! Save fold intents in the active turn context. Project only model input.
 
 use super::*;
-use std::{collections::BTreeSet, ops::Range, sync::Arc};
+use std::{ops::Range, sync::Arc};
 use vis_engine::{
-    fold::{self, FoldError, Intent, Scope},
+    fold::{self, FoldError, Intent, Scope, Visibility},
     request_health::HistoryEstimate,
     transcript::fold_message,
 };
@@ -26,25 +26,17 @@ pub(crate) struct Prior {
 }
 
 impl Prior {
-    fn walk<'a>(
-        &self,
-        ledger: &'a [Intent],
-        mut part: impl FnMut(Range<usize>, Option<&'a Intent>),
-    ) {
+    /// One lookup per span, never a ledger scan per span.
+    fn walk(&self, visible: &Visibility<'_>, mut part: impl FnMut(Range<usize>, Option<usize>)) {
         for (position, span) in &self.history.turns {
-            let whole = fold::fold_owner(ledger, *position, None);
+            let whole = visible.owner_index(*position, None);
             let mut cursor = span.start;
             if let Some(owner) = whole {
                 part(cursor..cursor, Some(owner));
             }
             // Scope folds can replace replayed pairs, not just append a gist.
-            let scopes: BTreeSet<_> = ledger
-                .iter()
-                .flat_map(|intent| &intent.scopes)
-                .filter_map(|scope| Scope::parse(scope).filter(|scope| scope.turn == *position))
-                .collect();
-            for scope in scopes {
-                let Some(owner) = fold::fold_owner(ledger, *position, Some(scope)) else {
+            for scope in visible.steps(*position) {
+                let Some(owner) = visible.owner_index(*position, Some(scope)) else {
                     continue;
                 };
                 if let Some(step) = self.history.steps.get(&scope) {
@@ -76,14 +68,15 @@ impl Prior {
         let Some(history) = messages.get(self.start..self.start + self.count) else {
             return;
         };
+        let visible = Visibility::new(ledger);
         let mut output = Vec::new();
-        let mut shown: Vec<&Intent> = Vec::new();
-        self.walk(ledger, |span, owner| {
-            if let Some(owner) = owner {
-                if !shown.iter().any(|seen| std::ptr::eq(*seen, owner))
-                    && let Some(message) = fold_message(owner)
+        let mut shown = Vec::new();
+        self.walk(&visible, |span, owner| {
+            if let Some(index) = owner {
+                if !shown.contains(&index)
+                    && let Some(message) = ledger.get(index).and_then(fold_message)
                 {
-                    shown.push(owner);
+                    shown.push(index);
                     output.push(message);
                 }
             } else {
@@ -95,11 +88,8 @@ impl Prior {
 
     pub fn current_folds(&self, ledger: &[Intent]) -> Vec<Intent> {
         let mut current = ledger.to_vec();
-        self.walk(ledger, |_, owner| {
-            if let Some(index) =
-                owner.and_then(|owner| ledger.iter().position(|intent| std::ptr::eq(intent, owner)))
-                && let Some(intent) = current.get_mut(index)
-            {
+        self.walk(&Visibility::new(ledger), |_, owner| {
+            if let Some(intent) = owner.and_then(|index| current.get_mut(index)) {
                 intent.gist = None;
             }
         });
@@ -322,6 +312,7 @@ fn fold_session(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
     use vis_engine::{driver::Run, transcript::text_message};
     use vis_providers::canonical::Role;
     use vis_store::{IterationStore, SessionStore, TurnStore};
@@ -596,5 +587,75 @@ mod tests {
         let current = prior.current_folds(&ledger);
         assert_eq!(current[0].gist, None);
         assert_eq!(current[0].scopes, ledger[0].scopes);
+    }
+
+    /// Ten thousand steps cost one ledger pass, not one pass per step.
+    #[test]
+    fn projection_cost_follows_steps_not_folds() {
+        use std::time::Instant;
+        const TURNS: u64 = 1100;
+        const STEPS: u64 = 10_000;
+        const HIDDEN: usize = 1000;
+        let mut rows = Vec::new();
+        let mut spans = BTreeMap::new();
+        let mut count = 0;
+        for turn in 1..=TURNS {
+            let start = count;
+            while count - start < STEPS / TURNS {
+                count += 1;
+                spans.insert(
+                    Scope {
+                        turn,
+                        iteration: count - start,
+                    },
+                    count as usize - 1..count as usize,
+                );
+            }
+            rows.push((turn, start as usize..count as usize));
+        }
+        let order: Vec<Scope> = spans.keys().copied().collect();
+        let messages: Vec<Message> = (0..count)
+            .map(|step| text_message(Role::User, format!("step {step}")))
+            .collect();
+        let prior = Prior {
+            start: 0,
+            count: messages.len(),
+            history: Arc::new(History {
+                turns: rows,
+                steps: spans,
+                ..History::default()
+            }),
+        };
+        let mut measured = Vec::new();
+        for folds in [1usize, 100, 1000] {
+            let ledger: Vec<Intent> = (0..folds)
+                .map(|index| Intent {
+                    issued_turn: TURNS + 1,
+                    issued_iteration: None,
+                    gist: Some("summary".into()),
+                    turns: BTreeSet::new(),
+                    scopes: order
+                        .iter()
+                        .enumerate()
+                        .filter(|(step, _)| step % folds == index)
+                        .take(HIDDEN / folds)
+                        .map(|(_, scope)| scope.to_string())
+                        .collect(),
+                })
+                .collect();
+            let mut projected = messages.clone();
+            let start = Instant::now();
+            prior.project(&mut projected, &ledger);
+            let elapsed = start.elapsed();
+            assert_eq!(projected.last(), messages.last());
+            measured.push((folds, elapsed));
+        }
+        println!("{count} steps over {TURNS} turns: {measured:?}");
+        let rewound = measured[0].1.max(std::time::Duration::from_millis(2));
+        assert!(
+            measured[2].1 < rewound * 4,
+            "1000 folds cost {:?} against {rewound:?} for one",
+            measured[2].1
+        );
     }
 }

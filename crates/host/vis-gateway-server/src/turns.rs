@@ -774,7 +774,8 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 cursor: Cell::new(turn.council_entry_id.unwrap_or_default().saturating_sub(1)),
                 trusted_task,
                 unacked: RefCell::default(),
-                shell_sync: RefCell::new(vis_engine::context::ShellSync::new(replay.is_some())),
+                context_sync: RefCell::new(vis_engine::context::ContextSync::new(replay.is_some())),
+                view_revision:Cell::new(None),
                 due: RefCell::default(),
                 resumed: replay.is_some(),
                 sections,
@@ -2278,7 +2279,8 @@ struct TurnPolicy {
     cursor: Cell<i64>,
     trusted_task: Option<i64>,
     unacked: RefCell<Vec<i64>>,
-    shell_sync: RefCell<vis_engine::context::ShellSync>,
+    context_sync: RefCell<vis_engine::context::ContextSync>,
+    view_revision: Cell<Option<u64>>,
     due: RefCell<Vec<i64>>,
     resumed: bool,
     sections: Vec<prompt::Section>,
@@ -2334,8 +2336,8 @@ fn budget_notice(messages: &mut [Message], notice: &str) {
     }
 }
 
-fn includes_shell_note(messages: &[Message], note: &str) -> bool {
-    messages.iter().rev().take_while(|m| m.role == Role::User).flat_map(|msg| msg.parts.iter()).any(|p| {
+fn includes_context(messages: &[Message], iteration: u64, note: &str) -> bool {
+    messages.iter().rev().take_while(|m| m.role == Role::User).filter(|m|m.parts.context_iteration()==Some(iteration)).flat_map(|msg| msg.parts.iter()).any(|p| {
         matches!(&p.content, canonical::Content::Text { text }
             if text.strip_prefix(note).is_some_and(|tail| tail.is_empty() || tail.starts_with(BUDGET_NOTICE)))
     })
@@ -2591,6 +2593,9 @@ impl driver::Policy for TurnPolicy {
         &self,
         mut request: driver::CallRequest,
     ) -> Result<driver::CallRequest, RunError> {
+        if self.view_revision.get().is_none() {
+            return Err(RunError::Store("Cannot read app notes.".into()));
+        }
         // Freeze the selection before the first send. A retry must not refill
         // space freed by overflow with images outside the original budget.
         if request.attempt == 0 {
@@ -2742,31 +2747,49 @@ impl driver::Policy for TurnPolicy {
 
     fn confirmed(&self, iteration: u64, _: usize, wire: &canonical::CanonicalRequest) {
         self.images.take();
-        if let Some(gw) = self.host.gateway()
-            && let Some(update) = self
-                .shell_sync
-                .borrow_mut()
-                .confirm(iteration, |note| includes_shell_note(&wire.messages, note))
-        {
+        let sent = self.context_sync.borrow_mut().confirm(iteration, |note| {
+            includes_context(&wire.messages, iteration, note)
+        });
+        if let (Some(gw), Some(update)) = (self.host.gateway(), sent) {
             gw.services().shell.shell_sent(&self.sid, &update);
         }
     }
 
     async fn input(&self, run: &Run, index: u64) -> Vec<Message> {
         let mut input = Vec::new();
-        if index == 1 || self.shell_sync.borrow().needs_sample(self.folds.as_deref()) {
+        let store = &self.host.0.store;
+        let revision = store.view_revision();
+        if self.view_revision.get() != Some(revision) {
+            let Ok(rows) = store.app_notes(self.sid.clone()).await else {
+                self.view_revision.set(None);
+                return input;
+            };
+            self.context_sync.borrow_mut().replace_apps(rows);
+            self.view_revision.set(Some(revision));
+        }
+        if index == 1
+            || self
+                .context_sync
+                .borrow()
+                .needs_sample(self.folds.as_deref())
+        {
             self.sample_shells(run).await;
         }
-        if let Some(gw) = self.host.gateway() {
-            let update = gw.services().shell.shell_update(&self.sid);
-            if let Some(note) = self.shell_sync.borrow_mut().prepare(
-                self.turn_position,
-                index,
-                self.folds.as_deref(),
-                update,
-            ) {
-                input.push(text_message(Role::User, note));
-            }
+        let update = self
+            .host
+            .gateway()
+            .map(|gw| gw.services().shell.shell_update(&self.sid))
+            .unwrap_or_default();
+        if let Some(note) = self.context_sync.borrow_mut().prepare(
+            self.turn_position,
+            index,
+            self.folds.as_deref(),
+            goals::snapshot(self),
+            update,
+        ) {
+            let mut message = text_message(Role::User, note);
+            message.parts.mark_context(index);
+            input.push(message);
         }
         if let Some(group) = &self.group
             && let Ok(rows) = self
@@ -3232,8 +3255,10 @@ mod tests {
         let note = "Shell · t1: finished";
         let mut messages = [text_message(Role::User, note)];
         budget_notice(&mut messages, "4 of 8 iterations left.");
-        assert!(super::includes_shell_note(&messages, note));
-        assert!(!super::includes_shell_note(&messages, "Shell · t1"));
+        assert!(!super::includes_context(&messages, 1, note));
+        messages[0].parts.mark_context(1);
+        assert!(super::includes_context(&messages, 1, note));
+        assert!(!super::includes_context(&messages, 1, "Shell · t1"));
     }
 
     #[test]

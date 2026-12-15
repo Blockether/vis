@@ -91,6 +91,7 @@ pub struct Parts(
     Arc<Vec<Part>>,
     #[serde(skip)] bool,
     #[serde(skip)] Option<(u64, u64)>,
+    #[serde(skip)] Option<u64>,
 );
 
 impl Parts {
@@ -100,6 +101,14 @@ impl Parts {
     }
     pub fn result_scope(&self) -> Option<(u64, u64)> {
         self.2
+    }
+
+    /// Local provenance. Neither providers nor user text can mark a boundary.
+    pub fn mark_context(&mut self, iteration: u64) {
+        self.3 = Some(iteration);
+    }
+    pub fn context_iteration(&self) -> Option<u64> {
+        self.3
     }
 
     /// A failed or unpaired tool is replayed as plain text, not user input.
@@ -115,7 +124,7 @@ impl Parts {
 
 impl From<Vec<Part>> for Parts {
     fn from(parts: Vec<Part>) -> Self {
-        Self(Arc::new(parts), false, None)
+        Self(Arc::new(parts), false, None, None)
     }
 }
 

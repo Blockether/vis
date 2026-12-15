@@ -45,7 +45,6 @@ pub struct ShellRequest {
 pub struct Started {
     pub process: String,
     pub pid: u32,
-    pub log_path: Option<String>,
     pub started_at: u64,
     pub has_bridge: bool,
 }
@@ -90,7 +89,20 @@ pub struct ContextSnapshot {
     pub state: ProcessState,
     pub bytes: u64,
     pub last_output_at: Option<u64>,
-    pub tail: String,
+}
+
+/// What the host did with the record and the log of one shell task.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Removal {
+    /// The record and every owned file are gone.
+    Gone,
+    /// The task runs, or it is still stopping. Nothing changed.
+    Live,
+    /// The host keeps the files: it no longer holds the process, or its
+    /// retention rules refuse the delete.
+    Retained,
+    /// Some owned files remain. Retry the same id.
+    Partial,
 }
 
 /// Only a native launcher with the right jail and environment may admit a
@@ -101,22 +113,21 @@ pub trait Processes {
     fn snapshot(&self, process: &str) -> Result<ProcessSnapshot, Error>;
     fn context_snapshot(&self, process: &str) -> Result<ContextSnapshot, Error> {
         let snap = self.snapshot(process)?;
-        let tail = if matches!(snap.state, ProcessState::Running) {
-            String::new()
-        } else {
-            context::tail(&snap.log)
-        };
         Ok(ContextSnapshot {
             state: snap.state,
             bytes: u64::try_from(snap.log.len()).unwrap_or(u64::MAX),
             last_output_at: snap.last_output_at,
-            tail,
         })
     }
     fn cancel(&self, process: &str) -> Result<bool, Error>;
     fn send(&self, process: &str, data: &[u8], last: bool) -> Result<(), Error>;
     fn pause(&self, millis: u64);
     fn retire(&self, process: &str);
+    /// Drop the host's record and the files it owns for a finished process.
+    /// The port owns the log location, so only the port deletes a file.
+    fn remove(&self, _process: &str) -> Result<Removal, Error> {
+        Ok(Removal::Retained)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,6 +176,30 @@ impl Tasks {
             .get(&(caller.session.clone(), number))
             .filter(|task| task.id == id && task.namespace == caller.namespace)
             .cloned()
+    }
+
+    /// Every ID this session may still address, oldest first. No aliases.
+    fn ids(&self, caller: &Caller) -> Vec<String> {
+        let mut ids: Vec<(u64, String)> = self
+            .0
+            .borrow()
+            .values()
+            .filter(|task| task.owner == caller.session && task.namespace == caller.namespace)
+            .map(|task| (task.key.1, task.id.clone()))
+            .collect();
+        ids.sort();
+        ids.into_iter().map(|(_, id)| id).collect()
+    }
+
+    /// Drop one record for good, so its ID and token stay dead.
+    fn forget(&self, task: &Task) {
+        let mut rows = self.0.borrow_mut();
+        if rows
+            .get(&task.key)
+            .is_some_and(|entry| entry.token == task.token)
+        {
+            rows.remove(&task.key);
+        }
     }
 
     fn next_number(&self, session: &str) -> Option<u64> {
@@ -333,7 +368,7 @@ fn stage(
     let mut row = json!({
         "stage":operation,"shell":powershell::INTERPRETER,"id":task.alias,"cwd":task.request.cwd.path,"command":task.request.command,
         "status":state,"pid":task.started.pid,"exit":exit,"duration_ms":duration,"uptime_ms":uptime,
-        "started_at":task.started.started_at,"finished_at":finished,"log_path":task.started.log_path,
+        "started_at":task.started.started_at,"finished_at":finished,
         "cpu_ms":snapshot.cpu_ms,"cpu_percent":snapshot.cpu_percent,"rss_bytes":snapshot.rss_bytes,
         "waiting_for_input":snapshot.waiting_for_input,"idle_s":idle / 1000,"out":out,"out_omitted_chars":omitted,
         "offset":0,"next_offset":if live { 0 } else { snapshot.log.len() },"is_eof":!live,
@@ -1121,7 +1156,7 @@ pub(crate) const SESSION_SERVICES: &[(&str, &[&str], &str)] = &[
     (
         "session.shell_operation",
         &["handle", "operation", "options"],
-        "Operate on the shell process named by a handle.",
+        "List, get, remove, read, cancel or send to a shell task. Only a started task takes a handle.",
     ),
     (
         "session.shell_wait",
@@ -1225,6 +1260,101 @@ fn omitted_logs_point_only_to_the_handle() {
     assert!(text.contains("handle") && !text.contains("log_path"));
 }
 
+/// The answer `session.shell` gives for a task, reused by `get`.
+fn described(tools: &crate::Tools<'_>, task: &Task, snapshot: Value) -> Value {
+    let mut answer = display_snapshot(snapshot, tools.display_home);
+    let handle = descriptor(task, Value::Null);
+    if let Some(answer) = answer.as_object_mut() {
+        for key in ["id", "name", "token"] {
+            answer.insert(key.into(), handle.get(key).cloned().unwrap_or_default());
+        }
+    }
+    answer
+}
+
+/// One shell task by its exact ID: no alias, no list position, no other session.
+fn named(
+    tools: &crate::Tools<'_>,
+    caller: &Caller,
+    options: &Map<String, Value>,
+) -> Result<Task, Error> {
+    if let Some(name) = options.keys().find(|key| key.as_str() != "id") {
+        return Err(Error::tool(format!(
+            "Unknown shell option {}.",
+            json!(name)
+        )));
+    }
+    let id = options
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| Error::tool("Name one shell id, for example {\"id\":\"t307\"}."))?;
+    tools
+        .tasks
+        .get(caller, id)
+        .ok_or_else(|| Error::tool(format!("No shell '{id}' in this session.")))
+}
+
+/// A finished task whose process the host no longer holds, usually after a restart.
+fn unavailable(task: &Task) -> Value {
+    json!({
+        "stage":"get","shell":powershell::INTERPRETER,"id":task.alias,"cwd":task.request.cwd.path,
+        "command":task.request.command,"status":"unavailable","pid":0,"exit":null,
+        "duration_ms":null,"uptime_ms":0,"started_at":task.started.started_at,"finished_at":null,
+        "already_running":false,"is_eof":true,"offset":0,"next_offset":0,
+        "note":"This host no longer holds the process. Its log stays. Nothing can be read, sent, waited for or cancelled."
+    })
+}
+
+/// `list`, `get` and `remove` take an exact ID and no handle.
+fn by_id_operation(
+    tools: &crate::Tools<'_>,
+    caller: &Caller,
+    operation: Option<&str>,
+    options: &Map<String, Value>,
+) -> Result<Value, Error> {
+    match operation {
+        Some("list") => {
+            if let Some(name) = options.keys().next() {
+                return Err(Error::tool(format!(
+                    "Listing shells takes no options, not {}.",
+                    json!(name)
+                )));
+            }
+            Ok(json!(tools.tasks.ids(caller)))
+        }
+        Some("get") => {
+            let task = named(tools, caller, options)?;
+            let (clock, adapter) = wall_and_processes(tools)?;
+            let snapshot = adapter.snapshot(&task.started.process).map_or_else(
+                |_| unavailable(&task),
+                |snap| stage(&task, &snap, clock, "run"),
+            );
+            Ok(described(tools, &task, snapshot))
+        }
+        Some("remove") => {
+            let task = named(tools, caller, options)?;
+            let (_, adapter) = wall_and_processes(tools)?;
+            let removal = adapter.remove(&task.started.process)?;
+            if removal == Removal::Live {
+                return Err(Error::tool(format!(
+                    "Shell '{}' is still running. Cancel it, wait for it to finish, then remove it.",
+                    task.id
+                )));
+            }
+            if removal == Removal::Partial {
+                return Err(Error::tool(format!(
+                    "Shell '{}' was only partly removed. Retry the same id when the host can delete its files.",
+                    task.id
+                )));
+            }
+            tools.tasks.forget(&task);
+            Ok(json!(removal == Removal::Gone))
+        }
+        _ => Err(Error::tool("Name a shell operation: list, get or remove.")),
+    }
+}
+
 fn session_service_call(
     tools: &crate::Tools<'_>,
     caller: &Caller,
@@ -1241,18 +1371,15 @@ fn session_service_call(
                 })?;
             let call = Replay::new(&request.tool, vec![], options.clone());
             let (task, snapshot) = start(tools, caller, &call)?;
-            let mut answer = display_snapshot(snapshot, tools.display_home);
-            let handle = descriptor(&task, Value::Null);
-            if let Some(answer) = answer.as_object_mut() {
-                for key in ["id", "name", "token"] {
-                    answer.insert(key.into(), handle.get(key).cloned().unwrap_or_default());
-                }
-            }
-            answer
+            described(tools, &task, snapshot)
         }
         "session.shell_operation" => {
-            let task = tools.tasks.admit(caller, get("handle"))?;
             let options = get("options").as_object().cloned().unwrap_or_default();
+            if get("handle").is_null() {
+                return by_id_operation(tools, caller, get("operation").as_str(), &options)
+                    .map(Window::Value);
+            }
+            let task = tools.tasks.admit(caller, get("handle"))?;
             match get("operation").as_str() {
                 Some("logs") => return logs(tools, caller, &task, options),
                 Some("snapshot") => display_snapshot(

@@ -18,7 +18,7 @@ Each generated method returns JSON from one request.
 
 ## Read the context of a session
 
-After the provider reports input usage, the gateway returns `session_utilization`. Inside a running sandbox block, read `ctx["session"]["utilization"]`.
+After the provider reports input usage, the gateway returns `session_utilization`. Inside a running sandbox block, read `ctx["budget"]`.
 
 ```python
 context = client.routes.get_session_context(session.id)

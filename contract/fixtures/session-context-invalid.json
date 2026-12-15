@@ -1,0 +1,155 @@
+{
+  "mode": {
+    "session": {
+      "id": "s"
+    },
+    "access": {
+      "filesystem": {
+        "lib": "read-only"
+      }
+    },
+    "filesystem": {
+      "lib": {
+        "path": "/tmp",
+        "mode": "read-write"
+      }
+    }
+  },
+  "name": {
+    "session": {
+      "id": "s"
+    },
+    "access": {
+      "filesystem": {
+        "lib": "read-only"
+      }
+    },
+    "filesystem": {
+      "lib": {
+        "path": "/tmp",
+        "name": "lib"
+      }
+    }
+  },
+  "empty": {
+    "session": {
+      "id": "s"
+    },
+    "access": {
+      "filesystem": {
+        "lib": "read-only"
+      }
+    },
+    "filesystem": {
+      "lib": {
+        "path": ""
+      }
+    }
+  },
+  "blank": {
+    "session": {
+      "id": "s"
+    },
+    "access": {
+      "filesystem": {
+        "lib": "read-only"
+      }
+    },
+    "filesystem": {
+      "lib": {
+        "path": " "
+      }
+    }
+  },
+  "extra": {
+    "session": {
+      "id": "s"
+    },
+    "access": {
+      "filesystem": {
+        "lib": "read-only"
+      }
+    },
+    "filesystem": {
+      "lib": {
+        "path": "/tmp",
+        "meta": 2
+      }
+    }
+  },
+  "dangling": {
+    "session": {
+      "id": "s"
+    },
+    "access": {
+      "filesystem": {
+        "lib": "read-only"
+      }
+    },
+    "filesystem": {}
+  },
+  "wrong": {
+    "session": {
+      "id": "s"
+    },
+    "access": {
+      "filesystem": {
+        "lib": "wrong"
+      }
+    },
+    "filesystem": {
+      "lib": {
+        "path": "/tmp"
+      }
+    }
+  },
+  "array": {
+    "session": {
+      "id": "s"
+    },
+    "access": {
+      "filesystem": []
+    },
+    "filesystem": {
+      "lib": {
+        "path": "/tmp"
+      }
+    }
+  },
+  "relative": {
+    "filesystem": {
+      "lib": {
+        "path": "rel"
+      }
+    }
+  },
+  "duplicate": {
+    "filesystem": {
+      "lib": {
+        "path": "/lib"
+      },
+      "other": {
+        "path": "/lib"
+      }
+    }
+  },
+  "blank-id": {
+    "filesystem": {
+      " ": {
+        "path": "/lib"
+      }
+    }
+  },
+  "null-map": {
+    "filesystem": null
+  },
+  "legacy": {
+    "session": {
+      "id": "s",
+      "access": {}
+    }
+  },
+  "extra-domain": {
+    "unexpected": {}
+  }
+}

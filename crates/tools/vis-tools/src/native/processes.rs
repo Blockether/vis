@@ -2,9 +2,9 @@ use super::{
     bridge::Bridge,
     process_usage::{self, Sample},
 };
-use crate::shell::context::{TAIL_BYTES, tail as render_tail};
 use crate::{
-    Caller, ContextSnapshot, Error, ProcessSnapshot, ProcessState, Processes, ShellRequest, Started,
+    Caller, ContextSnapshot, Error, ProcessSnapshot, ProcessState, Processes, Removal,
+    ShellRequest, Started,
 };
 #[cfg(unix)]
 use rustix::process::{Pid, Signal, getpgid, kill_process_group};
@@ -12,7 +12,7 @@ use std::{
     collections::BTreeMap,
     fmt,
     fs::File,
-    io::{self, Read, Seek, SeekFrom, Write},
+    io::{self, Read, Write},
     path::PathBuf,
     process::{Child, ExitStatus},
     sync::{
@@ -700,7 +700,6 @@ impl Processes for NativeProcesses<'_> {
                 )));
             }
         };
-        let log_path = path.to_str().map(str::to_owned);
         active.insert(
             id.clone(),
             Active {
@@ -717,7 +716,6 @@ impl Processes for NativeProcesses<'_> {
         Ok(Started {
             process: id,
             pid,
-            log_path,
             started_at,
             has_bridge,
         })
@@ -802,22 +800,10 @@ impl Processes for NativeProcesses<'_> {
             .filter(|_| bytes != 0)
             .and_then(|meta| meta.modified().ok())
             .map(epoch_ms);
-        let tail = file
-            .filter(|_| !matches!(state, ProcessState::Running))
-            .and_then(|mut file| {
-                let limit = u64::from(TAIL_BYTES);
-                file.seek(SeekFrom::Start(bytes.saturating_sub(limit)))
-                    .ok()?;
-                let mut raw = Vec::new();
-                file.take(limit).read_to_end(&mut raw).ok()?;
-                Some(render_tail(&raw))
-            })
-            .unwrap_or_default();
         Ok(ContextSnapshot {
             state,
             bytes,
             last_output_at,
-            tail,
         })
     }
 
@@ -858,6 +844,54 @@ impl Processes for NativeProcesses<'_> {
         if let Some(entry) = entry {
             retire(entry);
         }
+    }
+
+    fn remove(&self, process: &str) -> Result<Removal, Error> {
+        let entry = {
+            let mut active = self.active.lock().map_err(|_| unavailable())?;
+            match active.get(process) {
+                // A process this port does not hold keeps its files. Never
+                // signal a stranger through a stale record.
+                None => return Ok(Removal::Retained),
+                Some(found) => match &*found.state.lock().map_err(|_| unavailable())? {
+                    Life::Running | Life::StopRequested => return Ok(Removal::Live),
+                    Life::Settled(_) => (),
+                },
+            }
+            active.remove(process)
+        };
+        let Some(entry) = entry else {
+            return Ok(Removal::Retained);
+        };
+        let files = [
+            entry.log.clone(),
+            entry.streams[0].clone(),
+            entry.streams[1].clone(),
+        ];
+        retire(entry);
+        Ok(delete_files(&files))
+    }
+}
+
+/// Delete the files the port opened for one process. A missing file is gone.
+fn delete_files(files: &[PathBuf; 3]) -> Removal {
+    let mut remaining = false;
+    let mut refused = false;
+    for file in files {
+        match std::fs::remove_file(file) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            // The host keeps this file: retention, or another owner's rule.
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => refused = true,
+            Err(_) => remaining = true,
+        }
+    }
+    if remaining {
+        Removal::Partial
+    } else if refused {
+        Removal::Retained
+    } else {
+        Removal::Gone
     }
 }
 

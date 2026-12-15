@@ -83,6 +83,19 @@ pub(super) fn replay_step(run: &Run, step: &Step) -> db::Result<db::NewAggregate
     let mut row = serde_json::to_value(step)?;
     if let Some(fields) = row.as_object_mut() {
         fields.remove("routing_trace");
+        // Never restore transient facts from another process. Keep user text verbatim.
+        if step
+            .input
+            .iter()
+            .any(|m| m.parts.context_iteration().is_some())
+        {
+            let input: Vec<_> = step
+                .input
+                .iter()
+                .filter(|m| m.parts.context_iteration().is_none())
+                .collect();
+            fields.insert("input".into(), serde_json::to_value(input)?);
+        }
     }
     Ok(db::NewAggregate {
         extension_id: OWNER.into(),
@@ -99,9 +112,7 @@ pub(super) fn replay_step(run: &Run, step: &Step) -> db::Result<db::NewAggregate
 }
 
 fn recover_step(body: Value) -> db::Result<Step> {
-    let mut step = serde_json::from_value::<Step>(body)?;
-    step.clear_shell_input();
-    Ok(step)
+    Ok(serde_json::from_value::<Step>(body)?)
 }
 
 pub(super) use db::parked_step_filter as replay_filter;
@@ -601,17 +612,24 @@ mod tests {
 
     #[test]
     fn recovery_drops_old_shell_updates_and_starts_with_an_empty_baseline() {
-        let notice = format!(
-            "{SHELL_UPDATE_HEADER}[\"session\",\"shells\",\"t1\"] = {{}}\nShell finished (output data): old exit"
+        let normal = text_message(
+            Role::User,
+            format!("{SHELL_UPDATE_HEADER}literal user text"),
         );
-        let normal = text_message(Role::User, "Queued request");
-        let step = recover_step(json!({
+        let mut step: Step = serde_json::from_value(json!({
             "position": 1,
             "assistant": Message::new(Role::Assistant, Vec::new()),
             "forms": [], "follow_up": [],
-            "input": [text_message(Role::User, notice), normal.clone()],
+            "input": [text_message(Role::User,"Shell · t1: running"),normal.clone()],
         }))
         .unwrap();
+        step.input[0].parts.mark_context(1);
+        let run = Run {
+            session_id: "s".into(),
+            turn_id: "t".into(),
+            run_id: "r".into(),
+        };
+        let step = recover_step(replay_step(&run, &step).unwrap().content.unwrap()).unwrap();
         assert_eq!(step.replay(None, None).first(), Some(&normal));
         assert_eq!(step.input, vec![normal]);
         assert_eq!(

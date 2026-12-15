@@ -1,6 +1,6 @@
 //! Sparse receipts for the current turn. Fold visibility is the transcript's, not the gist's.
-use super::render::{SHELL_UPDATE_HEADER, inline};
-use crate::fold::{Ledger, Scope, fold_owner};
+use super::render::SHELL_UPDATE_HEADER;
+use crate::fold::{Ledger, Scope, Visibility};
 use std::collections::BTreeMap;
 use vis_gateway_core::services::ShellUpdate;
 
@@ -118,10 +118,54 @@ enum Frame {
     Patch(Vec<(String, Change)>),
 }
 
+/// A command that reads as a status word would pass for one.
+fn reads_as_status(text: &str) -> bool {
+    matches!(
+        text,
+        "active" | "removed" | "finished" | "running" | "none running"
+    ) || text
+        .strip_prefix("idle ")
+        .and_then(|rest| rest.strip_suffix('s'))
+        .is_some_and(|seconds| !seconds.is_empty() && seconds.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// One cell of a shell line. A reader splits on "; " and " · ", and an id on
+/// ": " too, so a cell that carries one of its splits is quoted instead. A
+/// status word is quoted as well, and so is any literal backslash.
+fn cell(text: &str, id: bool) -> String {
+    let quote = text.is_empty()
+        || text.chars().next().is_some_and(char::is_whitespace)
+        || text.chars().next_back().is_some_and(char::is_whitespace)
+        || (id && text.contains(": "))
+        || ["; ", " · "]
+            .iter()
+            .any(|delimiter| text.contains(delimiter))
+        || text.contains(['"', '\\'])
+        || reads_as_status(text);
+    let mut out = String::with_capacity(text.len() + 2);
+    if quote {
+        out.push('"');
+    }
+    for c in text.chars() {
+        if c == '\\' || c == '"' {
+            out.push('\\');
+            out.push(c);
+        } else if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
+            out.extend(c.escape_default());
+        } else {
+            out.push(c);
+        }
+    }
+    if quote {
+        out.push('"');
+    }
+    out
+}
+
 fn describe(id: &str, row: &Row) -> String {
     let mut parts = Vec::new();
     if let Some(cmd) = &row.command {
-        parts.push(inline(cmd));
+        parts.push(cell(cmd, false));
     }
     if row.idle != 0 {
         parts.push(format!("idle {}s", row.idle));
@@ -129,17 +173,17 @@ fn describe(id: &str, row: &Row) -> String {
     if parts.is_empty() {
         parts.push("running".to_owned());
     }
-    format!("{id}: {}", parts.join(" · "))
+    format!("{}: {}", cell(id, true), parts.join(" · "))
 }
 
 impl Change {
     fn line(&self, id: &str, update: &ShellUpdate) -> Option<String> {
         Some(match self {
             Self::Remove if update.finished.contains_key(id) => return None,
-            Self::Remove => format!("{id}: removed"),
-            Self::Idle(0) => format!("{id}: active"),
-            Self::Idle(n) => format!("{id}: idle {n}s"),
-            Self::Command(cmd) => format!("{id}: {}", inline(cmd)),
+            Self::Remove => format!("{}: removed", cell(id, true)),
+            Self::Idle(0) => format!("{}: active", cell(id, true)),
+            Self::Idle(n) => format!("{}: idle {n}s", cell(id, true)),
+            Self::Command(cmd) => format!("{}: {}", cell(id, true), cell(cmd, false)),
             Self::Set(row) if row.idle == 0 => format!("{} · active", describe(id, row)),
             Self::Set(row) => describe(id, row),
         })
@@ -198,7 +242,7 @@ impl Frame {
             }
         }
         for (id, row) in &update.finished {
-            let mut line = format!("{id}: finished");
+            let mut line = format!("{}: finished", cell(id, true));
             if let Some(exit) = row.get("exit").and_then(|v| v.as_i64()) {
                 line.push_str(&format!(" · exit {exit}"));
             }
@@ -250,6 +294,7 @@ impl ShellSync {
         }
         self.revision = ledger.revision();
         let intents = ledger.borrow();
+        let visible = Visibility::new(&intents);
         let mut surviving = Vec::new();
         self.known = !self.unknown_base;
         for (iteration, frame) in self.frames.iter().rev() {
@@ -257,7 +302,7 @@ impl ShellSync {
                 turn,
                 iteration: *iteration,
             };
-            if fold_owner(&intents, turn, Some(scope)).is_some() {
+            if visible.hidden(turn, Some(scope)) {
                 continue;
             }
             surviving.push(frame);

@@ -569,8 +569,7 @@ impl Installed {
         }
         let live = Rc::new(RefCell::new(None));
         let folds = Rc::default();
-        let extension_facts =
-            SessionContext::extension_facts(extensions.context_facts(facts).await);
+        let extension_facts = extensions.context_facts(facts).await;
         let lazy = LazyWorker {
             extension_facts,
             store: self.store.clone(),
@@ -602,7 +601,12 @@ impl Installed {
         let (base, mut input, mut standing) = self
             .prompt_parts(facts, &lazy.extensions.guidance_roots)
             .await?;
-        standing.extend(lazy.extension_facts.clone());
+        if !lazy.extension_facts.is_empty() {
+            standing.insert(
+                "extensions".into(),
+                Value::Object(lazy.extension_facts.clone()),
+            );
+        }
         input.standing_baseline = Some(standing.clone());
         let child = standing
             .get("agent")
@@ -1523,7 +1527,10 @@ impl LazyWorker {
             .with_worker(&self.session_context.borrow());
         let root = data.project_root().map(PathBuf::from);
         let fields = &mut data.session;
-        fields.extend(self.extension_facts.clone());
+        fields.insert(
+            "extensions".into(),
+            Value::Object(self.extension_facts.clone()),
+        );
         fields.shift_remove("council");
         self.shell_context.sample(sid).await;
         fields.insert("shells".into(), self.shell_context.current(sid));
@@ -1532,7 +1539,7 @@ impl LazyWorker {
             fields.insert(
                 "scope".into(),
                 json!({
-                    "turn":position,"iter":call.iteration,"next_form":call.index.saturating_add(1),
+                    "turn":position,"iter":call.iteration,"form":call.index.saturating_add(1),
                 }),
             );
         }
@@ -1591,7 +1598,8 @@ impl LazyWorker {
         fields.insert("env".into(), environment);
         if let Some(is_jailed) = fields
             .get("access")
-            .and_then(|access| access["is_jailed"].as_bool())
+            .and_then(|access| access.get("jailed"))
+            .and_then(Value::as_bool)
         {
             public.insert(
                 "session_access".into(),
@@ -1886,18 +1894,10 @@ impl LazyWorker {
         .await
         .map_err(|fault| start_fault("Start worker", fault))?;
         let filesystem_roots = if can_read {
-            let mut rows = vec![
-                json!({"name":"project_root_path","path":root_dir,"mode":if can_write { "read-write" } else { "read-only" }}),
-            ];
+            let mut rows = vec![json!({"name":"project","source":"project","path":root_dir,
+                "mode":if can_write { "read-write" } else { "read-only" }})];
             rows.extend(named_roots.0);
-            for (i, path) in worker_reads(&self.home, &self.facts.session.id, &policy)
-                .into_iter()
-                .enumerate()
-            {
-                rows.push(
-                    json!({"name":format!("session_read_{i}"),"path":path,"mode":"read-only"}),
-                );
-            }
+            add_worker_roots(&mut rows, worker_reads(&self.home, &policy), named_roots.1);
             rows
         } else {
             vec![]
@@ -1906,13 +1906,12 @@ impl LazyWorker {
         let id = &self.facts.session.runtime_id;
         let worker_fields = Object::from_iter([
             ("id".into(), json!(sid)),
-            ("runtime_id".into(), json!(id)),
-            ("root".into(), json!(root_dir)),
+            ("runtime".into(), json!(id)),
             (
                 "vc".into(),
                 json!({"kind":root_dir.to_str().map_or("none", crate::host::vc::vcs_kind)}),
             ),
-            ("access".into(), worker_access(&policy, &named_roots.1)),
+            ("access".into(), worker_access(&policy)),
         ]);
         self.session_context.replace(
             SessionContext::worker(worker_fields, filesystem_roots).map_err(io::Error::other)?,
@@ -1978,21 +1977,12 @@ fn turn_scratch() -> io::Result<(Namespace, PathBuf)> {
     Ok((Namespace(id), scratch))
 }
 
-/// Read grants for the runtime, not project search roots. Never grant a shared log parent.
-fn worker_reads(state: &Path, session: &str, policy: &Policy) -> Vec<PathBuf> {
-    let root = state.join(crate::log_retention::OUTPUT_DIR);
-    let today = crate::client::utc_date(crate::server::wall_ms());
-    let session = sdk_shell::safe_name(session);
-    let mut paths = vec![root.join(&today).join("shell").join(&session)];
-    for date in crate::session_logs::dates(&root) {
-        let path = root.join(&date).join("shell").join(&session);
-        if date != today && path.is_dir() {
-            paths.push(path);
-        }
-    }
+/// Shell output is served by task ID, never by a log directory grant.
+fn worker_reads(_state: &Path, policy: &Policy) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = Vec::new();
     #[cfg(unix)]
     if let Ok(tmp) = canonicalize("/tmp")
-        && !state.starts_with(&tmp)
+        && !_state.starts_with(&tmp)
     {
         paths.push(tmp);
     }
@@ -2012,11 +2002,31 @@ fn worker_reads(state: &Path, session: &str, policy: &Policy) -> Vec<PathBuf> {
     paths
 }
 
-fn worker_access(policy: &Policy, builtin: &[Value]) -> Value {
-    let mut access = Object::from_iter([
-        ("is_jailed".into(), json!(policy.enabled)),
-        ("builtin_roots".into(), json!(builtin)),
-    ]);
+fn add_worker_roots(rows: &mut Vec<Value>, reads: Vec<PathBuf>, caches: Vec<Value>) {
+    for path in reads {
+        if !rows.iter().any(|row| row.get("path") == Some(&json!(path))) {
+            rows.push(
+                json!({"name":"session_tmp","source":"session","path":path,"mode":"read-only"}),
+            );
+        }
+    }
+    // Cache inventory is descriptive. Never turn it into a file-tool grant.
+    for cache in caches {
+        let Some(path) = cache.get("path").and_then(Value::as_str) else {
+            continue;
+        };
+        if !rows
+            .iter()
+            .any(|row| row.get("path").and_then(Value::as_str) == Some(path))
+        {
+            let hash = vis_codec::etag::sha256_hex(path.as_bytes());
+            rows.push(json!({"name":format!("cache_{hash:.16}"),"source":"built-in","path":path}));
+        }
+    }
+}
+
+fn worker_access(policy: &Policy) -> Value {
+    let mut access = Object::from_iter([("jailed".into(), json!(policy.enabled))]);
     let mut deny = Object::new();
     for (key, rules) in [
         ("read", &policy.deny_read),
@@ -2060,7 +2070,7 @@ fn named_roots(
     policy: &Policy,
     runtime: &str,
 ) -> io::Result<Vec<Value>> {
-    let mut names = vec!["project_root_path".to_owned()];
+    let mut names = vec!["project".to_owned()];
     let mut rows = Vec::new();
     // With the jail off, each declared root applies, not only the allowed roots.
     for declared in policy_settings::declared_roots(raw, &scope.root, &scope.home, policy.enabled)?
@@ -2072,15 +2082,17 @@ fn named_roots(
         } else {
             continue;
         };
-        let Some(name) = policy_settings::root_name(&declared, runtime) else {
+        if policy_settings::root_name(&declared, runtime).is_none() {
             continue;
-        };
+        }
+        let name = declared.id;
         if names.contains(&name) {
-            continue;
+            return Err(io::Error::other("Duplicate or reserved filesystem ID"));
         }
         names.push(name.clone());
         let mut row = Object::from_iter([
             ("name".into(), name.into()),
+            ("source".into(), "declared".into()),
             ("path".into(), json!(declared.path)),
             ("mode".into(), mode.into()),
         ]);
@@ -2540,20 +2552,20 @@ mod file_gate_tests {
 
     #[cfg(unix)]
     #[test]
-    fn worker_reads_system_temp_and_its_own_shell_logs_only() {
+    fn worker_reads_system_temp_but_never_shell_logs() {
         let tmp = canonicalize("/tmp").unwrap();
         let state = Path::new("/home/test/.vis");
         let mut policy = Policy::default();
-        let roots = worker_reads(state, "one", &policy);
+        let roots = worker_reads(state, &policy);
         assert!(roots.contains(&tmp));
-        assert!(roots.iter().any(|path| path.ends_with("shell/one")));
+        assert_eq!(roots.len(), 1);
         assert!(
             !roots
                 .iter()
                 .any(|path| path.ends_with("shell") || path.ends_with("shell/two"))
         );
         policy.deny_read.push(Rule::literal(tmp.clone()).unwrap());
-        assert!(!worker_reads(state, "one", &policy).contains(&tmp));
+        assert!(!worker_reads(state, &policy).contains(&tmp));
     }
 
     #[test]
@@ -2830,9 +2842,9 @@ mod named_roots_tests {
         assert_eq!(
             rows,
             [
-                json!({"name":"library_path","path":home.join("library"),"mode":"read-write","description":"Shared code."}),
-                json!({"name":"reference_path","path":home.join("reference"),"mode":"read-only"}),
-                json!({"name":"hidden_path","path":home.join("hidden"),"mode":"read-write"}),
+                json!({"name":"lib","source":"declared","path":home.join("library"),"mode":"read-write","description":"Shared code."}),
+                json!({"name":"ref","source":"declared","path":home.join("reference"),"mode":"read-only"}),
+                json!({"name":"hidden","source":"declared","path":home.join("hidden"),"mode":"read-write"}),
             ]
         );
         let narrowed = Policy {
@@ -2855,7 +2867,7 @@ mod named_roots_tests {
             .into_iter()
             .map(|row| row["name"].as_str().unwrap().to_owned())
             .collect();
-        assert_eq!(names, ["library_path", "reference_path", "hidden_path"]);
+        assert_eq!(names, ["lib", "ref", "hidden", "unlisted"]);
         fs::remove_dir_all(dir).unwrap();
     }
 }

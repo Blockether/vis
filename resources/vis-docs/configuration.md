@@ -574,9 +574,8 @@ Vis file tools always honor them. Enable the jail to cover child processes.
 | `search` | Whether search indexes the directory |
 | `when`, `optional` | Mount only on some hosts or when the path exists |
 
-The embedded runtime gives each allowed, searchable root a `Path` named for its directory.
-Use `runtime_settings.python.root_alias` to rename it, for example to `reference_path`.
-`project_root_path` points to the current project.
+Look up a root by its configured ID in `ctx["filesystem"]`. The project ID is `project`.
+`ctx["access"]["filesystem"]` lists grants by the same IDs. A runtime alias does not change the ID.
 
 ```yaml
 # vis.yml

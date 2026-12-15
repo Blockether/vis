@@ -2039,8 +2039,8 @@ impl Extensions {
             else {
                 continue;
             };
-            for (key, value) in values {
-                fields.entry(key).or_insert(value);
+            if let Some(owner) = self.workers.get(worker) {
+                fields.insert(owner.owner.clone(), Value::Object(values));
             }
         }
         fields

@@ -572,6 +572,60 @@ async fn check_parent_error(checkpoint: Value, fail_read: bool) {
 }
 
 #[test]
+fn a_page_note_reaches_the_provider_once_and_clears_after_deletion() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script {
+            tool_output: Some("ok".into()),
+            ..Script::default()
+        });
+        let h = Harness::start(
+            &home,
+            "vis.db",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            "{}",
+        )
+        .await;
+        let sid = h.session(Some("app context")).await;
+        h.store
+            .attachment_note_put(
+                sid.clone(),
+                "page42".into(),
+                Some("Draft".into()),
+                Some("preview-ready".into()),
+            )
+            .await
+            .unwrap();
+        script.steps.borrow_mut().push_back(Step {
+            text: "tool".into(),
+            hold: true,
+            fail: false,
+        });
+        script.reply("done");
+        let turn = h.submit(&sid, json!({"request":"check the preview"})).await;
+        let tid = turn["turn_id"].as_str().unwrap();
+        h.until(async || !script.calls.borrow().is_empty()).await;
+        h.store
+            .attachment_note_put(sid.clone(), "page42".into(), None, None)
+            .await
+            .unwrap();
+        script.release.notify_one();
+        h.until(async || status(&h, &sid, tid).await == "completed")
+            .await;
+        let calls = script.calls.borrow();
+        assert_eq!(calls.len(), 2);
+        let first = serde_json::to_string(&calls[0].request.messages).unwrap();
+        let next = serde_json::to_string(&calls[1].request.messages).unwrap();
+        assert_eq!(first.matches("preview-ready").count(), 1);
+        assert_eq!(next.matches("preview-ready").count(), 1);
+        assert!(next.contains("App · page42: removed"), "{next}");
+    });
+}
+
+#[test]
 fn the_next_model_request_sees_measured_fold_pressure_until_it_clears() {
     run(async {
         let home = Home::new();

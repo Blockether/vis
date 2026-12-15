@@ -435,6 +435,74 @@ pub fn fold_owner(ledger: &[Intent], turn: u64, scope: Option<Scope>) -> Option<
     })
 }
 
+/// The same answers as `fold_owner`, read from one pass over the ledger.
+/// A projection asks once per frame; the scan asks once per frame too.
+#[derive(Debug, Default)]
+pub struct Visibility<'a> {
+    ledger: &'a [Intent],
+    turns: BTreeMap<u64, usize>,
+    steps: BTreeMap<Scope, usize>,
+}
+
+impl<'a> Visibility<'a> {
+    pub fn new(ledger: &'a [Intent]) -> Self {
+        let mut visible = Self {
+            ledger,
+            ..Self::default()
+        };
+        for (index, intent) in ledger.iter().enumerate() {
+            for turn in intent.turns.iter().filter(|t| **t != intent.issued_turn) {
+                visible.turns.insert(*turn, index);
+            }
+            for scope in intent
+                .scopes
+                .iter()
+                .filter_map(|raw| Scope::parse(raw).filter(|scope| scope.to_string() == *raw))
+            {
+                visible.steps.insert(scope, index);
+            }
+        }
+        visible
+    }
+
+    /// The newest intent that hides the turn, or this step of it.
+    pub fn owner(&self, turn: u64, scope: Option<Scope>) -> Option<&'a Intent> {
+        self.ledger.get(self.owner_index(turn, scope)?)
+    }
+
+    pub fn owner_index(&self, turn: u64, scope: Option<Scope>) -> Option<usize> {
+        let whole = self.turns.get(&turn).copied();
+        let step = scope.and_then(|scope| self.steps.get(&scope).copied());
+        match (whole, step) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (whole, step) => whole.or(step),
+        }
+    }
+
+    pub fn hidden(&self, turn: u64, scope: Option<Scope>) -> bool {
+        self.owner_index(turn, scope).is_some()
+    }
+
+    /// The folded steps of one turn, in order.
+    pub fn steps(&self, turn: u64) -> impl Iterator<Item = Scope> + '_ {
+        self.steps
+            .range(
+                Scope { turn, iteration: 0 }..=Scope {
+                    turn,
+                    iteration: u64::MAX,
+                },
+            )
+            .map(|(scope, _)| *scope)
+    }
+
+    /// Position of an intent in the ledger, for callers that edit their copy.
+    pub fn index(&self, intent: &Intent) -> Option<usize> {
+        self.ledger
+            .iter()
+            .position(|candidate| std::ptr::eq(candidate, intent))
+    }
+}
+
 pub fn folded_turn_prefix(ledger: &[Intent]) -> u64 {
     let turns: BTreeSet<_> = ledger
         .iter()
@@ -478,4 +546,93 @@ pub fn transport_gist(
     format!(
         "{kind} transport fold omitted {turns}{scopes} settled iteration(s){activity} {why}; canonical session history remains intact."
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ledger(seed: u64) -> Vec<Intent> {
+        let mut rnd = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let mut next = move || {
+            rnd = rnd.wrapping_mul(6364136223846793005).wrapping_add(1);
+            rnd >> 33
+        };
+        let mut intents = Vec::new();
+        for _ in 0..=(next() % 6) {
+            let mut scopes = BTreeSet::new();
+            for turn in 1..=6 {
+                for iteration in 1..=4 {
+                    if next() % 5 == 0 {
+                        scopes.insert(format!("t{turn}/i{iteration}"));
+                    }
+                }
+            }
+            intents.push(Intent {
+                issued_turn: 1 + next() % 6,
+                issued_iteration: None,
+                gist: Some("summary".into()),
+                turns: (1..=6).filter(|_| next() % 3 == 0).collect(),
+                scopes,
+            });
+        }
+        intents
+    }
+
+    /// The index must answer exactly what the reference scan answers.
+    #[test]
+    fn visibility_agrees_with_the_reference_scan() {
+        for seed in 0..200 {
+            let ledger = ledger(seed);
+            let visible = Visibility::new(&ledger);
+            for turn in 1..=8 {
+                let reference = fold_owner(&ledger, turn, None).map(std::ptr::from_ref);
+                let indexed = visible.owner(turn, None).map(std::ptr::from_ref);
+                assert_eq!(indexed, reference, "seed {seed}, turn {turn}");
+                for iteration in 1..=5 {
+                    let scope = Scope { turn, iteration };
+                    assert_eq!(
+                        visible.owner(turn, Some(scope)).map(std::ptr::from_ref),
+                        fold_owner(&ledger, turn, Some(scope)).map(std::ptr::from_ref),
+                        "seed {seed}, {scope}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_turn_issued_its_own_fold_keeps_its_steps_visible() {
+        let ledger = [Intent {
+            issued_turn: 2,
+            issued_iteration: Some(1),
+            gist: Some("summary".into()),
+            turns: BTreeSet::from([2, 3]),
+            scopes: BTreeSet::from(["t2/i1".into()]),
+        }];
+        let visible = Visibility::new(&ledger);
+        assert!(visible.owner(2, None).is_none());
+        assert!(visible.owner(3, None).is_some());
+        assert!(visible.hidden(
+            2,
+            Some(Scope {
+                turn: 2,
+                iteration: 1
+            })
+        ));
+        assert!(!visible.hidden(
+            2,
+            Some(Scope {
+                turn: 2,
+                iteration: 2
+            })
+        ));
+        assert_eq!(
+            visible.steps(2).collect::<Vec<_>>(),
+            [Scope {
+                turn: 2,
+                iteration: 1
+            }]
+        );
+    }
 }

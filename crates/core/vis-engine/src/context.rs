@@ -4,16 +4,19 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::fmt::Write;
 mod render;
+mod runtime;
 mod shell;
+mod sync;
 pub use render::{SHELL_UPDATE_HEADER, inline, session_snapshot};
 pub use shell::ShellSync;
+pub use sync::ContextSync;
 
 pub type Fields = Map<String, Value>;
 
 const STATIC: &[&str] = &["root", "vc", "access", "env", "symbols", "council", "agent"];
 const RESERVED: &[&str] = &[
     "id",
-    "runtime_id",
+    "runtime",
     "turn",
     "scope",
     "root",
@@ -54,11 +57,6 @@ impl SessionContext {
         Fields::from_iter([("session".into(), json!({"id":id}))])
     }
 
-    pub fn extension_facts(mut facts: Fields) -> Fields {
-        facts.retain(|key, _| !RESERVED.contains(&key.as_str()));
-        facts
-    }
-
     pub fn standing(&self) -> Fields {
         standing_context(&self.session)
     }
@@ -67,45 +65,6 @@ impl SessionContext {
         self.session.extend(worker.session.clone());
         self.roots.clone_from(&worker.roots);
         self
-    }
-
-    pub fn worker(mut session: Fields, rows: Vec<Value>) -> Result<Self, &'static str> {
-        let mut roots = Fields::new();
-        let mut grants = Fields::new();
-        for mut row in rows {
-            let fields = row.as_object_mut().ok_or("Invalid root")?;
-            let Some(Value::String(name)) = fields.shift_remove("name") else {
-                return Err("Missing root name");
-            };
-            let mode = fields.shift_remove("mode").ok_or("Missing root mode")?;
-            if name.is_empty()
-                || roots.contains_key(&name)
-                || !matches!(mode.as_str(), Some("read-only" | "read-write"))
-                || row
-                    .get("path")
-                    .and_then(Value::as_str)
-                    .is_none_or(str::is_empty)
-            {
-                return Err("Invalid or duplicate root");
-            }
-            grants.insert(name.clone(), mode);
-            roots.insert(name, row);
-        }
-        let access = session
-            .get_mut("access")
-            .and_then(Value::as_object_mut)
-            .ok_or("Missing access")?;
-        access.insert("filesystem".into(), Value::Object(grants));
-        access.insert("changes_require".into(), json!("reload"));
-        Ok(Self { session, roots })
-    }
-
-    pub fn project_root(&self) -> Option<&str> {
-        self.roots.get("project_root_path")?.get("path")?.as_str()
-    }
-
-    pub fn runtime(self) -> Value {
-        json!({"session":self.session,"filesystem":{"roots":self.roots}})
     }
 }
 
@@ -117,16 +76,6 @@ pub fn session_view(view: &Fields) -> Fields {
         if let Some(value) = rename(key).filter(|v| !v.is_null()) {
             result.insert(key.into(), value.clone());
         }
-    }
-    if let Some(ext) = view
-        .get("session_extension_context")
-        .and_then(Value::as_object)
-    {
-        result.extend(
-            ext.iter()
-                .filter(|(k, _)| !RESERVED.contains(&k.as_str()))
-                .map(|(k, v)| (k.clone(), v.clone())),
-        );
     }
     for key in [
         "utilization",
@@ -198,117 +147,6 @@ pub fn standing_context(session: &Fields) -> Fields {
 /// The runtime selects syntax. The host writes the scope as a JSON string literal.
 pub fn format_fold_call(template: &str, scope: &str) -> String {
     template.replacen("{scope}", &json!(scope).to_string(), 1)
-}
-
-pub fn delta_context(session: &Fields) -> Fields {
-    let mut context = standing_context(session);
-    for key in ["goal_status", "goal_objective", "apps", "utilization"] {
-        if let Some(mut value) = session.get(key).cloned() {
-            if key == "utilization" {
-                coarse_utilization(&mut value);
-            }
-            context.insert(key.into(), value);
-        }
-    }
-    context
-}
-
-fn coarse_utilization(value: &mut Value) {
-    if let Some(n) = value
-        .get("latest_measured_input_tokens")
-        .and_then(Value::as_u64)
-    {
-        let size = (value["auto_compress_above"].as_u64().unwrap_or(0) / 20).max(1000);
-        let coarse = ((n as u128 + (size / 2) as u128) / size as u128 * size as u128)
-            .min(u64::MAX as u128) as u64;
-        value["latest_measured_input_tokens"] = json!(coarse);
-    }
-}
-
-/// Keys are JSON Pointers relative to the named scope. Null remains a value.
-#[derive(Default)]
-struct Delta {
-    values: Fields,
-    removed: Vec<String>,
-}
-
-impl Delta {
-    fn diff(&mut self, old: &Fields, new: &Fields, path: &mut String) {
-        for k in old
-            .keys()
-            .chain(new.keys().filter(|k| !old.contains_key(*k)))
-        {
-            let (prev, next) = (old.get(k), new.get(k));
-            if prev == next {
-                continue;
-            }
-            let len = path.len();
-            path.push('/');
-            path.push_str(&k.replace('~', "~0").replace('/', "~1"));
-            match (prev, next) {
-                (_, None) => self.removed.push(path.clone()),
-                (Some(Value::Object(a)), Some(Value::Object(b))) => self.diff(a, b, path),
-                (_, Some(value)) => {
-                    self.values.insert(path.clone(), value.clone());
-                }
-            }
-            path.truncate(len);
-        }
-    }
-
-    fn render(mut self) -> String {
-        if !self.removed.is_empty() {
-            self.values.insert("remove".into(), json!(self.removed));
-        }
-        Value::Object(self.values).to_string()
-    }
-}
-
-pub fn structural_delta(old: &Fields, new: &Fields) -> Option<String> {
-    if old == new {
-        return None;
-    }
-    let mut delta = Delta::default();
-    delta.diff(old, new, &mut String::new());
-    Some(delta.render())
-}
-
-pub fn rebased_boundary(turn: &Value, previous: &Fields, current: &Fields) -> String {
-    let mut delta = Delta::default();
-    delta.diff(previous, current, &mut String::new());
-    delta.removed.retain(|p| p != "/turn");
-    delta.values.insert("/turn".into(), turn.clone());
-    delta.render()
-}
-
-/// Avoid repeating unchanged notes, goals and budget counts.
-pub fn turn_boundary(session: &Fields, old: &Fields) -> (String, Fields) {
-    let mut baseline = old.clone();
-    for key in ["utilization", "goal_status", "goal_objective", "apps"] {
-        if let Some(mut value) = session.get(key).cloned() {
-            if key == "utilization" {
-                coarse_utilization(&mut value);
-            }
-            baseline.insert(key.into(), value);
-        } else {
-            baseline.shift_remove(key);
-        }
-    }
-    let task = session.get("agent").and_then(|a| a.get("task_entry_id"));
-    if let Some(value) = task {
-        if !baseline.get("agent").is_some_and(Value::is_object) {
-            baseline.insert("agent".into(), json!({}));
-        }
-        if let Some(agent) = baseline.get_mut("agent").and_then(Value::as_object_mut) {
-            agent.insert("task_entry_id".into(), value.clone());
-        }
-    } else if let Some(agent) = baseline.get_mut("agent").and_then(Value::as_object_mut) {
-        agent.shift_remove("task_entry_id");
-    }
-    (
-        rebased_boundary(session.get("turn").unwrap_or(&Value::Null), old, &baseline),
-        baseline,
-    )
 }
 
 const ADVISORY: u64 = 200_000;
@@ -516,35 +354,4 @@ pub fn smallest_projection<T>(
         lower = next;
         next = next.saturating_mul(2).min(count);
     }
-}
-
-/// Root facts are already ordered, deduplicated and authorized by the host.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Root<'a> {
-    pub path: &'a str,
-    pub name: Option<&'a str>,
-    pub read_only: bool,
-    pub no_search: bool,
-    pub description: Option<&'a str>,
-}
-
-pub fn filesystem_roots(roots: &[Root<'_>]) -> Vec<String> {
-    roots
-        .iter()
-        .filter(|root| !root.no_search || root.name.is_some())
-        .map(|root| {
-            let mut row = String::new();
-            if let Some(name) = root.name {
-                let _ = write!(row, "{name} = ");
-            }
-            row.push_str(root.path);
-            if root.read_only {
-                row.push_str(" (read)");
-            }
-            if let Some(description) = root.description {
-                let _ = write!(row, " — {description}");
-            }
-            row
-        })
-        .collect()
 }

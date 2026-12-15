@@ -69,7 +69,7 @@ in its own process. For another interpreter, use the [Python SDK](python-sdk.md)
 Python gets the full result. The next model request sees only what you print, so save large results
 and print the fields you need.
 
-Read session data by key with `ctx["session"]`. Tool result maps support keys and attributes at any depth. For example, `r["status"]` and
+Read the session ID with `ctx["session"]["id"]` and the current block with `ctx["scope"]`. Tool result maps support keys and attributes at any depth. For example, `r["status"]` and
 `r.status` read the same field. `apropos(pattern)` returns `(type, name, body)` records with
 attribute access, indexing, and `doc(row)`. Printing shows one row per symbol.
 
@@ -181,17 +181,19 @@ With `stdin_open=True`, `await sh.send(text)` writes exactly the text you give i
 Include `\n` for a newline. Use `await sh.send("", eof=True)` to close the pipe.
 Another send fails once the pipe is closed.
 
-`ctx["session"]["shells"]` lists shells still running after 30 seconds. Vis updates it before each model
+`ctx["shells"]` lists shells still running after 30 seconds. Vis updates it before each model
 iteration. `uptime_s` and `idle_s` are rounded down to 30-second steps; `new_bytes` counts output
 past the last read offset. A shell snapshot reports `idle_s` in whole seconds. The view keeps the
-16 newest shells and shows older IDs and log paths under `_more`. When a long shell exits, Vis
+16 newest shells and shows older IDs under `_more`. When a long shell exits, Vis
 removes it and reports the ID and exit code when known. Use `await sh.logs()` for output.
+Use `await bash.list()` to find IDs and `sh = await bash.get("t307")` to recover a task in this session.
+Read a page with `await sh.logs(offset=1024)`. `await bash.remove("t307")` deletes a finished task and its log. It refuses live tasks.
 The prompt reports idle time at 30, 60, 120, 300, 600 and 1800 seconds, not on every tick.
 
 ## What the sandbox may do
 
 The [jail](jail.md) defaults to off. Then code has your account's file and network access, and
-`ctx["session"]["access"]["is_jailed"]` is `false`. Host functions always check permissions. Jail rules
+`ctx["access"]["jailed"]` is `false`. Host functions always check permissions. Jail rules
 also cover imports.
 
 | Capability | Policy |

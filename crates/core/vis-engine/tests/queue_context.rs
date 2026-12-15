@@ -535,42 +535,11 @@ fn window_priority_and_pressure_do_not_mutate_exact_utilization() {
         229999
     );
     assert_eq!(
-        context::delta_context(&session)["utilization"]["latest_measured_input_tokens"],
-        230000
-    );
-    assert_eq!(
         context::standing_context(&session),
         *json!({"root":"~/b","env":{"host":{"os":"macos"}},"agent":{"interactive":false}})
             .as_object()
             .unwrap()
     );
-    let delta = context::structural_delta(
-        json!({"env":{"old":1,"os":"macos"}}).as_object().unwrap(),
-        json!({"env":{"os":"linux"},"next":null})
-            .as_object()
-            .unwrap(),
-    )
-    .unwrap();
-    let value: serde_json::Value = serde_json::from_str(&delta).unwrap();
-    assert_schema("runtime-session", "context_delta", &value);
-    assert_eq!(
-        value,
-        json!({"remove":["/env/old"],"/env/os":"linux","/next":null})
-    );
-}
-
-#[test]
-fn compact_updates_escape_pointer_keys_and_skip_unchanged_data() {
-    let previous = json!({"apps":[{"agent_note":"no change"}],"a/b":{"~":1}});
-    let old = previous.as_object().unwrap();
-    let mut current = old.clone();
-    current["a/b"]["~"] = json!(2);
-    assert_eq!(
-        context::structural_delta(old, &current).as_deref(),
-        Some(r#"{"/a~1b/~0":2}"#)
-    );
-    current.insert("turn".into(), json!(9));
-    assert_eq!(context::turn_boundary(&current, old).0, r#"{"/turn":9}"#);
     assert!(shell_renderer()(&Default::default()).is_none());
 }
 
@@ -578,10 +547,10 @@ fn compact_updates_escape_pointer_keys_and_skip_unchanged_data() {
 fn one_context_projects_identity_without_leaking_worker_grants() {
     use context::SessionContext;
     let rows = vec![
-        json!({"name":"project_root_path","path":"/project","mode":"read-write"}),
-        json!({"name":"lib","path":"/lib","description":"Library","mode":"read-only"}),
+        json!({"name":"project","source":"project","path":"/project","mode":"read-write"}),
+        json!({"name":"lib","source":"declared","path":"/lib","description":"Library","mode":"read-only"}),
     ];
-    let session = json!({"id":"example","access":{}})
+    let session = json!({"id":"example","runtime":"example","access":{"jailed":false}})
         .as_object()
         .unwrap()
         .clone();
@@ -596,8 +565,9 @@ fn one_context_projects_identity_without_leaking_worker_grants() {
     let snapshot = SessionContext::from_snapshot(raw.as_object().unwrap());
     let standing = snapshot.standing();
     let runtime = snapshot.with_worker(&worker).runtime();
-    assert_eq!(standing["report"], runtime["session"]["report"]);
-    assert_eq!(runtime["session"]["access"], wire["session"]["access"]);
+    assert!(!standing.contains_key("report"));
+    assert_eq!(runtime["extensions"], json!({}));
+    assert_eq!(runtime["access"], wire["access"]);
     assert!(runtime["session"].get("runtime_id").is_none());
     let ext = SessionContext::extension(runtime["session"]["id"].as_str().unwrap());
     assert_eq!(json!(ext), json!({"session":{"id":"example"}}));
@@ -607,6 +577,8 @@ fn one_context_projects_identity_without_leaking_worker_grants() {
             .clone();
     call["context"] = json!(ext);
     assert_schema("runtime-protocol", "call_request", &call);
+    call["context"]["filesystem"] = json!({});
+    assert!(vis_testkit::validate_schema("runtime-protocol", "call_request", &call).is_err());
 }
 
 // Open ranges freeze and active scopes refuse.
@@ -653,42 +625,15 @@ fn fold_open_range_excludes_future_steps_and_keep_live_boundaries() {
 }
 
 #[test]
-fn standing_session_root_uses_compact_root_rows_and_omits_unbound_caches() {
-    let roots = (0..16)
-        .map(|n| format!("/projects/repository-{n}"))
-        .collect::<Vec<_>>();
-    let mut facts = roots
-        .iter()
-        .map(|path| context::Root {
-            path,
-            name: None,
-            read_only: false,
-            no_search: false,
-            description: Some("A sibling repository with its own release and pin."),
-        })
-        .collect::<Vec<_>>();
-    facts.push(context::Root {
-        path: "/caches/cache-0",
-        name: None,
-        read_only: true,
-        no_search: true,
-        description: None,
-    });
-    facts.push(context::Root {
-        path: "~/reference",
-        name: Some("reference"),
-        read_only: true,
-        no_search: true,
-        description: Some("Read this."),
-    });
-    let rows = context::filesystem_roots(&facts);
-    assert_eq!(rows.len(), 17);
-    assert_eq!(rows[16], "reference = ~/reference (read) — Read this.");
-    let view=context::session_view(json!({"session_root":"/projects/main","session_access":{"generation":"digest","network":{"mode":"off"},"filesystem_roots":rows}}).as_object().unwrap());
-    let standing = context::session_snapshot(&context::standing_context(&view), None).unwrap();
-    assert!(!standing.contains("/caches/"));
-    assert!(!standing.contains("digest"));
-    assert_eq!(standing.matches("/projects/repository-").count(), 16);
+fn built_in_caches_are_not_worker_grants_or_prompt_facts() {
+    let session = json!({"id":"s","access":{}}).as_object().unwrap().clone();
+    let cache = json!({"name":"cache","source":"built-in","path":"/cache"});
+    let context = context::SessionContext::worker(session, vec![cache]).unwrap();
+    assert!(!context.standing().contains_key("filesystem"));
+    let wire = context.runtime();
+    assert_eq!(wire["filesystem"]["cache"]["path"], "/cache");
+    assert_eq!(wire["access"]["filesystem"], json!({}));
+    assert!(wire["session"].get("root").is_none());
 }
 
 #[test]
@@ -724,7 +669,6 @@ fn omitted_images_are_session_state_not_repeated_standing_or_delta_notes() {
     let session = context::session_view(raw.as_object().unwrap());
     assert_eq!(session["omitted_images"], raw["session_omitted_images"]);
     assert!(!context::standing_context(&session).contains_key("omitted_images"));
-    assert!(!context::delta_context(&session).contains_key("omitted_images"));
 }
 
 #[test]
@@ -734,7 +678,7 @@ fn shell_updates_stay_out_of_standing_context_and_emit_only_changes() {
     assert_eq!(session["shells"]["t1"]["idle_s"], 30);
     assert!(!context::standing_context(&session).contains_key("shells"));
     use vis_gateway_core::services::ShellUpdate;
-    assert!(!context::delta_context(&session).contains_key("shells"));
+
     let mut update = ShellUpdate {
         shells: [("t1".into(), json!({"idle_s":30}))].into_iter().collect(),
         ..ShellUpdate::default()

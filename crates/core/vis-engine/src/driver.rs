@@ -1015,7 +1015,7 @@ impl<P: Policy> Driver<'_, P> {
             error: Some(error.clone()),
         };
         // Failed input is not a receipt. Rebuild the boundary on the next attempt.
-        step.clear_shell_input();
+        step.clear_context_input();
         self.persist_step(&step).await?;
         if recover {
             self.output_recovery = Some(failure.recovery.next_output_budget);

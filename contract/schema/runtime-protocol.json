@@ -278,7 +278,7 @@
             "session": {"$ref": "runtime-session.json#/$defs/session_identity", "maxProperties": 1},
             "has_attachment_store": {"type": "boolean"}
           },
-          "not": {"required": ["session_id"]}
+          "additionalProperties": false
         }
       },
       "required": ["id", "op", "call", "target", "kind", "arguments", "context"]

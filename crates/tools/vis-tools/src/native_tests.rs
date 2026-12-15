@@ -869,3 +869,195 @@ fn process_argv_is_literal_and_identical_starts_are_independent() {
         );
     }
 }
+
+fn bash_files(root: &std::path::Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = fs::read_dir(root)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("bash-"))
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+#[test]
+fn removal_deletes_only_the_files_of_that_shell() {
+    let root = Scratch::new();
+    let ids = Ids::default();
+    let clock = Time(Instant::now());
+    let launcher = TestLauncher(&root.0);
+    let processes = NativeProcesses::new(&launcher, root.0.clone());
+    let files = NativeFiles::new(&root, &ids);
+    let mut tools = Tools::new(&files, &root, &ids).with_processes(&processes, &clock);
+    let owner = caller("owner");
+    let mut finished = Vec::new();
+    for _ in 0..2 {
+        let started = call(
+            &mut tools,
+            &owner,
+            "session.shell",
+            json!([]),
+            json!({"options":{"command":"printf 'first\\n'; exit 3"}}),
+        );
+        let handle = json!({"id":started["id"],"token":started["token"]});
+        let waited = call(
+            &mut tools,
+            &owner,
+            "session.shell_wait",
+            json!([]),
+            json!({"handles":[handle],"timeout":5}),
+        );
+        assert_eq!(waited["done"], json!([0]));
+        assert_eq!(waited["finished"][0]["snapshot"]["exit"], 3);
+        finished.push(started["id"].as_str().unwrap().to_owned());
+    }
+    assert_eq!(bash_files(&root.0).len(), 6);
+    let unrelated = root.0.join("notes.txt");
+    fs::write(&unrelated, b"keep me").unwrap();
+    let before = bash_files(&root.0);
+    // Removing one generation deletes its own log and the two stream copies.
+    assert_eq!(
+        call(
+            &mut tools,
+            &owner,
+            "session.shell_operation",
+            json!([]),
+            json!({"operation":"remove","options":{"id":finished[0]}}),
+        ),
+        json!(true)
+    );
+    let after = bash_files(&root.0);
+    let deleted: Vec<_> = before.iter().filter(|f| !after.contains(f)).collect();
+    assert_eq!(deleted.len(), 3, "{deleted:?}");
+    let stem = deleted[0].file_name().unwrap().to_str().unwrap().to_owned();
+    let stem = stem.split(".log").next().unwrap().to_owned();
+    for file in &deleted {
+        assert!(
+            file.file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with(&stem),
+            "{file:?}"
+        );
+    }
+    // The other live generation and the unrelated file are untouched.
+    assert_eq!(after.len(), 3);
+    assert_eq!(fs::read(&unrelated).unwrap(), b"keep me");
+    // A repeated remove cannot reach another task.
+    assert!(matches!(
+        tools.call(
+            &owner,
+            "session.shell_operation",
+            args(
+                json!([]),
+                json!({"operation":"remove","options":{"id":finished[0]}})
+            ),
+        ),
+        Some(HostResult::Error { .. })
+    ));
+    assert_eq!(bash_files(&root.0), after);
+    assert_eq!(
+        call(
+            &mut tools,
+            &owner,
+            "session.shell_operation",
+            json!([]),
+            json!({"operation":"remove","options":{"id":finished[1]}}),
+        ),
+        json!(true)
+    );
+    assert!(bash_files(&root.0).is_empty());
+    assert_eq!(fs::read(&unrelated).unwrap(), b"keep me");
+    // A live shell is refused and keeps its log. Only a terminal one is removed.
+    let long = call(
+        &mut tools,
+        &owner,
+        "session.shell",
+        json!([]),
+        json!({"options":{"command":"while :; do /bin/sleep 1; done"}}),
+    );
+    let long_handle = json!({"id":long["id"],"token":long["token"]});
+    assert!(matches!(
+        tools.call(
+            &owner,
+            "session.shell_operation",
+            args(
+                json!([]),
+                json!({"operation":"remove","options":{"id":long["id"]}})
+            ),
+        ),
+        Some(HostResult::Error { .. })
+    ));
+    assert_eq!(bash_files(&root.0).len(), 3);
+    call(
+        &mut tools,
+        &owner,
+        "session.shell_operation",
+        json!([]),
+        json!({"handle":long_handle,"operation":"cancel","options":{}}),
+    );
+    call(
+        &mut tools,
+        &owner,
+        "session.shell_wait",
+        json!([]),
+        json!({"handles":[long_handle],"timeout":5}),
+    );
+    assert_eq!(
+        call(
+            &mut tools,
+            &owner,
+            "session.shell_operation",
+            json!([]),
+            json!({"operation":"remove","options":{"id":long["id"]}}),
+        ),
+        json!(true)
+    );
+    assert!(bash_files(&root.0).is_empty());
+    // A log the host already dropped is gone, not an error.
+    let short = call(
+        &mut tools,
+        &owner,
+        "session.shell",
+        json!([]),
+        json!({"options":{"command":"printf 'first\\n'; exit 3"}}),
+    );
+    let short_handle = json!({"id":short["id"],"token":short["token"]});
+    call(
+        &mut tools,
+        &owner,
+        "session.shell_wait",
+        json!([]),
+        json!({"handles":[short_handle],"timeout":5}),
+    );
+    for file in bash_files(&root.0) {
+        fs::remove_file(file).unwrap();
+    }
+    assert_eq!(
+        call(
+            &mut tools,
+            &owner,
+            "session.shell_operation",
+            json!([]),
+            json!({"operation":"remove","options":{"id":short["id"]}}),
+        ),
+        json!(true)
+    );
+    assert_eq!(
+        call(
+            &mut tools,
+            &owner,
+            "session.shell_operation",
+            json!([]),
+            json!({"operation":"list","options":{}}),
+        ),
+        json!([])
+    );
+    assert_eq!(fs::read(&unrelated).unwrap(), b"keep me");
+}

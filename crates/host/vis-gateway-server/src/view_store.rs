@@ -72,7 +72,7 @@ impl ViewStore {
             return Ok(Vec::new());
         };
         let pages: Vec<Value> = match fs::read(dir.join("page-notes.json")) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
+            Ok(bytes) => serde_json::from_slice(&bytes)?,
             Err(err) if err.kind() == io::ErrorKind::NotFound => Vec::new(),
             Err(err) => return Err(err.into()),
         };

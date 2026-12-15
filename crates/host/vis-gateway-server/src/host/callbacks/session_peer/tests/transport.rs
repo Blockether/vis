@@ -160,7 +160,12 @@ fn connect(bridge: Bridge, tools: Value) -> Session {
     )
     .unwrap();
     session
-        .configure(1, json!({}), tools, Instant::now() + IO_LIMIT)
+        .configure(
+            1,
+            vis_testkit::load_fixture("session-context"),
+            tools,
+            Instant::now() + IO_LIMIT,
+        )
         .unwrap();
     session
 }

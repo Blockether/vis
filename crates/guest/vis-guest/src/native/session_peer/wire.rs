@@ -317,34 +317,75 @@ pub(crate) fn validate(def: &str, value: &Value) -> io::Result<()> {
     }
 }
 
+fn extra_fields(schema: &Value, rule: &Value, value: &Value) -> bool {
+    let Some(entries) = value.as_object() else {
+        return true;
+    };
+    let patterns = rule.get("patternProperties").and_then(Value::as_object);
+    let extra = rule.get("additionalProperties");
+    if patterns.is_none() && extra.is_none() {
+        return true;
+    }
+    entries.iter().all(|(name, item)| {
+        let declared = rule
+            .get("properties")
+            .and_then(|map| map.get(name))
+            .is_some();
+        let matched = patterns
+            .and_then(|rules| rules.get("^t[0-9]+$"))
+            .filter(|_| {
+                name.strip_prefix('t')
+                    .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            });
+        if let Some(sub) = matched {
+            return matches_rule(schema, sub, item);
+        }
+        declared || extra.is_none_or(|sub| matches_rule(schema, sub, item))
+    })
+}
+
 fn matches_rule(schema: &Value, rule: &Value, value: &Value) -> bool {
     if rule == true {
         return true;
     }
     rule.as_object().is_some_and(|fields| {
-        let keys_ok = fields.get("additionalProperties") != Some(&Value::Bool(false))
-            || value
-                .as_object()
-                .is_some_and(|keys| keys.keys().all(|key| rule["properties"].get(key).is_some()));
-        keys_ok
+        extra_fields(schema, rule, value)
             && fields
                 .iter()
                 .all(|(key, rule)| constraint(schema, key, rule, value))
     })
 }
 
+fn string_bound(key: &str, rule: &Value, v: &Value) -> bool {
+    let Some((text, bound)) = v
+        .as_str()
+        .zip(rule.as_u64().and_then(|n| usize::try_from(n).ok()))
+    else {
+        return false;
+    };
+    match key {
+        "minLength" => text.chars().count() >= bound,
+        "maxLength" => text.chars().count() <= bound,
+        _ => text.len() <= bound,
+    }
+}
+
+fn matches_type(rule: &Value, v: &Value) -> bool {
+    match rule.as_str() {
+        Some("string") => v.is_string(),
+        Some("integer") => v.is_u64(),
+        Some("object") => v.is_object(),
+        Some("array") => v.is_array(),
+        Some("boolean") => v.is_boolean(),
+        _ => false,
+    }
+}
+
 fn constraint(schema: &Value, key: &str, rule: &Value, v: &Value) -> bool {
     match key {
         "$ref" => reference(schema, rule, v),
         "description" => true,
-        "type" => match rule.as_str() {
-            Some("string") => v.is_string(),
-            Some("integer") => v.is_u64(),
-            Some("object") => v.is_object(),
-            Some("array") => v.is_array(),
-            Some("boolean") => v.is_boolean(),
-            _ => false,
-        },
+        "type" => matches_type(rule, v),
         "const" => v == rule,
         "enum" => rule.as_array().is_some_and(|xs| xs.contains(v)),
         "oneOf" => rule
@@ -373,22 +414,23 @@ fn constraint(schema: &Value, key: &str, rule: &Value, v: &Value) -> bool {
             .as_array()
             .zip(rule.as_u64())
             .is_some_and(|(v, n)| usize::try_from(n).is_ok_and(|n| v.len() <= n)),
-        "minLength" => v
-            .as_str()
-            .zip(rule.as_u64())
-            .is_some_and(|(v, n)| usize::try_from(n).is_ok_and(|n| v.chars().count() >= n)),
-        "maxLength" => v
-            .as_str()
-            .zip(rule.as_u64())
-            .is_some_and(|(v, n)| usize::try_from(n).is_ok_and(|n| v.chars().count() <= n)),
-        "x-vis-max-bytes" => v
-            .as_str()
-            .zip(rule.as_u64())
-            .is_some_and(|(v, n)| usize::try_from(n).is_ok_and(|n| v.len() <= n)),
+        "minLength" | "maxLength" | "x-vis-max-bytes" => string_bound(key, rule, v),
         "pattern" => pattern(rule, v),
         "not" => !matches_rule(schema, rule, v),
         // Checked next to `properties`, with the complete rule in scope.
-        "additionalProperties" => rule == false,
+        "additionalProperties" => rule.is_boolean() || rule.is_object(),
+        "patternProperties" => rule
+            .as_object()
+            .is_some_and(|rules| rules.keys().all(|k| k == "^t[0-9]+$")),
+        "propertyNames" => v.as_object().is_some_and(|fields| {
+            fields.keys().all(|key| {
+                rule.get("pattern").and_then(Value::as_str) == Some(r"\S") && !key.trim().is_empty()
+            })
+        }),
+        "maxProperties" => v
+            .as_object()
+            .zip(rule.as_u64())
+            .is_some_and(|(m, n)| usize::try_from(n).is_ok_and(|n| m.len() <= n)),
         _ => false,
     }
 }
@@ -421,6 +463,11 @@ fn pattern(rule: &Value, v: &Value) -> bool {
         return false;
     };
     match rule.as_str() {
+        Some(r"^(?:/|[A-Za-z]:[\\/]|\\\\)") => {
+            v.starts_with('/')
+                || v.starts_with(r"\\")
+                || matches!(v.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic())
+        }
         Some(r"^[0-9a-f]{64}$(?![\s\S])") => sha256(v),
         Some("^[a-z][a-z0-9-]{0,39}$") => {
             v.as_bytes().first().is_some_and(u8::is_ascii_lowercase)

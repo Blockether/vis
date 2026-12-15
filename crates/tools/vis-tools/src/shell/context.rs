@@ -1,23 +1,14 @@
 use super::{ProcessState, powershell};
-use crate::{Tools, shell_log::Reader};
+use crate::Tools;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 const STEP_MS: u64 = 30_000;
-pub(crate) const TAIL_BYTES: u16 = 2048;
-
-pub(crate) fn tail(log: &[u8]) -> String {
-    let limit = usize::from(TAIL_BYTES);
-    let mut text = Reader::default().chunk(log, None, -20, Some(limit)).text;
-    text.drain(..text.ceil_char_boundary(text.len().saturating_sub(limit)));
-    text
-}
 
 #[derive(Debug)]
 pub(crate) struct Live {
     pub id: String,
     pub started_at: u64,
-    pub log_path: Option<String>,
     pub row: Value,
 }
 
@@ -28,6 +19,7 @@ pub(crate) struct Samples {
 }
 
 /// Snapshot the Tasks map without advancing the model's read cursor.
+/// A row names the task and its state only: the log stays with the host.
 pub(crate) fn collect(tools: &Tools<'_>, session: &str) -> Samples {
     let mut samples = Samples::default();
     let (Some(processes), Some(clock)) = (tools.processes, tools.clock) else {
@@ -48,7 +40,6 @@ pub(crate) fn collect(tools: &Tools<'_>, session: &str) -> Samples {
             continue;
         };
         let id = &task.id;
-        let path = &task.started.log_path;
         let (end, exit) = match snap.state {
             ProcessState::Running => (None, None),
             ProcessState::Exited { exit, finished_at } => (Some(finished_at), Some(exit)),
@@ -60,19 +51,18 @@ pub(crate) fn collect(tools: &Tools<'_>, session: &str) -> Samples {
         if let Some(end) = end {
             task.context_done = true;
             if end.saturating_sub(start) >= STEP_MS {
-                samples.finished.insert(
-                    id.clone(),
-                    json!({"id":id,"exit":exit,"log_path":path,"tail":snap.tail}),
-                );
+                samples
+                    .finished
+                    .insert(id.clone(), json!({"id":id,"exit":exit}));
             }
             continue;
         }
         let coarse = |from| (elapsed(from) / STEP_MS).saturating_mul(30);
         let command: String = task.request.command.chars().take(120).collect();
-        samples.running.push(Live { id: id.clone(), started_at:start, log_path:path.clone(), row:json!({
+        samples.running.push(Live { id: id.clone(), started_at:start, row:json!({
             "command":command, "shell":powershell::INTERPRETER, "started_at":start,
             "uptime_s":coarse(start), "idle_s":coarse(snap.last_output_at.unwrap_or(start).max(start)),
-            "log_path":path, "next_offset":snap.bytes,
+            "next_offset":snap.bytes,
             "new_bytes":snap.bytes.saturating_sub(task.read_offset), "is_tty":task.request.tty,
         }) });
     }
