@@ -58,6 +58,8 @@ export interface WavRecordingOptions {
   onInterrupted?: (reason: string) => void;
   /** Resolve only after the words are in the draft. Stop returns the remaining audio. */
   onSegment?: (wav: Blob, signal: AbortSignal) => Promise<void>;
+  /** A replaceable hypothesis. Never acknowledge or persist these samples. */
+  onPreview?: (wav: Blob, signal: AbortSignal) => Promise<void>;
   onPending?: (wav: Blob) => Promise<void>;
 }
 
@@ -111,92 +113,127 @@ function encodePcmWav(chunks: Int16Array[], sampleRate: number): Blob {
   return new Blob([buffer], { type: 'audio/wav' });
 }
 
-// Only one request at a time. Until it succeeds its samples still belong to
-// the recorder, so stopping offline can hand the outbox the whole unsent suffix.
+// Match vis-infer's batch split: centre the cut on the quietest 300 ms
+// in the last 40% of a 20 s window. A brief hesitation is not an endpoint.
+function dictationCut(frames: Int16Array[], rate: number): number {
+  const step = Math.round(rate / 50);
+  const energy = new Float64Array(1000);
+  let sample = 0;
+  for (const frame of frames) {
+    for (const value of frame) {
+      energy[Math.floor(sample / step)] += value * value;
+      if (++sample === step * energy.length) break;
+    }
+    if (sample === step * energy.length) break;
+  }
+  let best = Infinity;
+  let cut = 0;
+  let sum = 0;
+  for (let i = 0; i < energy.length; i++) {
+    sum += energy[i] - (energy[i - 15] ?? 0);
+    if (i >= 600 && sum <= best) {
+      best = sum;
+      cut = (i - 7) * step;
+    }
+  }
+  return cut;
+}
+
+// Skip a prefix without copying PCM. The cut may bisect a microphone frame.
+function afterSamples(frames: Int16Array[], count: number): Int16Array[] {
+  if (count <= 0) return frames;
+  let index = 0;
+  while (index < frames.length && count >= frames[index].length) {
+    count -= frames[index++].length;
+  }
+  const tail = frames.slice(index);
+  if (tail.length) tail[0] = tail[0].subarray(count);
+  return tail;
+}
+
+// Only a final result consumes samples. Previews never enter the draft or
+// outbox and can be dropped when a slow connection falls behind.
 class DictationBuffer {
   private readonly controller = new AbortController();
-  private readonly rate: number;
-  private readonly send: NonNullable<WavRecordingOptions['onSegment']>;
-  private readonly frames: Int16Array[] = [];
-  private readonly ready: Int16Array[][] = [];
+  private frames: Int16Array[] = [];
   private pending?: Promise<void>;
+  private preview?: AbortController;
   private paused = false;
   private samples = 0;
-  private quiet = 0;
-  private bestEnergy = Infinity;
-  private boundary = 0;
+  private nextPreview = 3;
+  private readonly rate: number;
+  private readonly send: NonNullable<WavRecordingOptions['onSegment']>;
+  private readonly show?: WavRecordingOptions['onPreview'];
 
-  constructor(rate: number, send: NonNullable<WavRecordingOptions['onSegment']>) {
+  constructor(rate: number, send: typeof this.send, show?: typeof this.show) {
     this.rate = rate;
     this.send = send;
+    this.show = show;
   }
 
   push(frame: Int16Array) {
-    if (this.paused) {
-      this.frames.push(frame);
-      return;
-    }
-    // Look for a pause in 20 ms windows. In continuous speech cut at the
-    // quietest point in the last second rather than in the middle of a vowel.
-    const step = Math.max(1, Math.round(this.rate / 50));
-    for (let i = 0; i < frame.length; i += step) {
-      const part = frame.subarray(i, i + step);
-      this.frames.push(part);
-      this.samples += part.length;
-      let energy = 0;
-      for (const sample of part) energy += sample * sample;
-      energy /= part.length;
-      this.quiet = energy < 200 ** 2 ? this.quiet + part.length : 0;
-      if (this.samples >= 2 * this.rate && energy <= this.bestEnergy) {
-        this.bestEnergy = energy;
-        this.boundary = this.frames.length;
-      }
-      if (this.samples < this.rate) continue;
-      const pause = this.quiet >= this.rate * 0.18;
-      if (!pause && this.samples < 3 * this.rate) continue;
-      const phrase = this.frames.splice(0, pause ? this.frames.length : this.boundary);
-      this.samples = this.frames.reduce((n, frame) => n + frame.length, 0);
-      this.quiet = 0;
-      this.bestEnergy = Infinity;
-      if (hasAudio(phrase)) {
-        this.ready.push(phrase);
-        this.drain();
-      }
-    }
+    this.frames.push(frame);
+    this.samples += frame.length;
+    this.drain();
   }
 
   private drain() {
-    if (this.pending || this.paused || !this.ready.length) return;
-    const wav = encodePcmWav(this.ready[0], this.rate);
-    this.pending = this.send(wav, this.controller.signal)
-      .then(() => { this.ready.shift(); })
-      .catch(() => { this.paused = true; })
-      .finally(() => {
-        this.pending = undefined;
-        this.drain();
-      });
+    if (this.paused || this.pending) return;
+    while (this.samples > 20 * this.rate) {
+      this.preview?.abort();
+      this.nextPreview = 3;
+      const count = dictationCut(this.frames, this.rate);
+      let left = count;
+      const phrase: Int16Array[] = [];
+      for (const frame of this.frames) {
+        phrase.push(frame.subarray(0, left));
+        left -= frame.length;
+        if (left <= 0) break;
+      }
+      if (hasAudio(phrase)) {
+        this.pending = this.send(encodePcmWav(phrase, this.rate), this.controller.signal)
+          .then(() => { this.consume(count); })
+          .catch(() => { this.paused = true; })
+          .finally(() => {
+            this.pending = undefined;
+            this.drain();
+          });
+        return;
+      }
+      this.consume(count);
+    }
+    if (!this.show || this.preview || this.samples < this.nextPreview * this.rate) return;
+    this.nextPreview = this.samples / this.rate + 4;
+    // Only the recent words are visible. Overlap previews by two seconds.
+    const recent = afterSamples(this.frames, this.samples - 6 * this.rate);
+    if (!hasAudio(recent)) return;
+    this.preview = new AbortController();
+    void this.show(encodePcmWav(recent, this.rate), this.preview.signal)
+      .catch(() => { /* The final decode still owns all the audio. */ })
+      .finally(() => { this.preview = undefined; });
+  }
+
+  private consume(count: number) {
+    this.samples -= count;
+    this.frames = afterSamples(this.frames, count);
   }
 
   cancel() {
     this.paused = true;
+    this.preview?.abort();
     this.controller.abort();
-  }
-
-  private remaining() {
-    return this.ready.flat().concat(this.frames);
   }
 
   async finish(save?: (wav: Blob) => Promise<void>): Promise<Blob> {
     this.paused = true;
+    this.preview?.abort();
     if (this.pending) {
-      await Promise.all([this.pending, save?.(encodePcmWav(this.remaining(), this.rate))]);
+      await Promise.all([this.pending, save?.(encodePcmWav(this.frames, this.rate))]);
     }
-    const tail = this.remaining();
-    if (!hasAudio(tail)) return new Blob();
+    if (!hasAudio(this.frames)) return new Blob();
     // The local recogniser needs a full second, even for the last syllable.
-    const count = tail.reduce((n, frame) => n + frame.length, 0);
-    if (count < this.rate) tail.push(new Int16Array(Math.ceil(this.rate - count)));
-    return encodePcmWav(tail, this.rate);
+    if (this.samples < this.rate) this.frames.push(new Int16Array(Math.ceil(this.rate - this.samples)));
+    return encodePcmWav(this.frames, this.rate);
   }
 }
 
@@ -330,7 +367,7 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
   const ratio = Math.max(1, context.sampleRate / TARGET_SAMPLE_RATE);
   const outputRate = context.sampleRate / ratio;
   const limitSamples = MAX_RECORDING_SECONDS * outputRate;
-  const dictation = options.onSegment && new DictationBuffer(outputRate, options.onSegment);
+  const dictation = options.onSegment && new DictationBuffer(outputRate, options.onSegment, options.onPreview);
   // Box-filter resampler state, carried ACROSS frames on purpose: a fractional
   // ratio (44100/16000 = 2.756…) never lines up with a 4096-sample frame, so
   // restarting the accumulator per frame would click every 85 ms.

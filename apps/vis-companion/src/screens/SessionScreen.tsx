@@ -3022,6 +3022,7 @@ export function SessionScreen({
   // notice (Android) then say "Transcribed" until the next transcription starts.
   const [voiceTranscribed, setVoiceTranscribed] = useState(false);
 
+  const [voicePreview, setVoicePreview] = useState('');
   const dictatedRef = useRef(false);
   const appendDictation = useCallback((words: string) => {
     const text = words.trim();
@@ -4535,23 +4536,26 @@ export function SessionScreen({
     const visit = voiceVisitRef.current;
     dictatedRef.current = false;
     setVoiceTranscribed(false);
+    setVoicePreview('');
     voiceAcquisitionRef.current = operation;
     setVoiceStarting(true);
     let recording: WavRecording | null = null;
+    const decode = async (wav: Blob, signal: AbortSignal, preview: boolean) => {
+      // Frames can arrive while the voice model is still being checked.
+      await acquisition;
+      const stale = () => signal.aborted || operation.cancelled || visit !== voiceVisitRef.current;
+      if (stale()) throw new DOMException('Dictation ended', 'AbortError');
+      const engine = await chosenAsrEngine(capabilities);
+      const transcript = await client.transcribeVoice(sid, wav, { signal, engine });
+      if (stale()) throw new DOMException('Dictation ended', 'AbortError');
+      setVoicePreview(preview ? transcript.text.trim() : '');
+      if (!preview) appendDictation(transcript.text);
+    };
     const acquire = async () => {
       recording = await startWavRecording({
         onPending: (wav) => savePendingVoice(voiceMailboxId, wav),
-        onSegment: async (wav, signal) => {
-          // Frames can arrive while the voice model is still being checked.
-          await acquisition;
-          if (signal.aborted || operation.cancelled || visit !== voiceVisitRef.current) return;
-          const engine = await chosenAsrEngine(capabilities);
-          const transcript = await client.transcribeVoice(sid, wav, { signal, engine });
-          if (signal.aborted || operation.cancelled || visit !== voiceVisitRef.current) {
-            throw new DOMException('Dictation ended', 'AbortError');
-          }
-          appendDictation(transcript.text);
-        },
+        onPreview: (wav, signal) => decode(wav, signal, true),
+        onSegment: (wav, signal) => decode(wav, signal, false),
         // The mic can die without ending the turn: suspension, a call, another
         // app. Close the sentence on the spot instead of leaving a recorder
         // nobody will ever stop.
@@ -7202,6 +7206,11 @@ export function SessionScreen({
                       }
                     }}
                   />
+                  {voicePhase === 'recording' && voicePreview && (
+                    <div className="flex max-h-20 flex-col justify-end overflow-hidden break-words px-1 text-ui leading-4 text-dialog-hint">
+                      <span>{voicePreview}</span>
+                    </div>
+                  )}
                   </div>
 
                   {/* The action rail keeps a CONSTANT footprint. Send and stop used to

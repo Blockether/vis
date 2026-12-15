@@ -64,6 +64,19 @@ describe('a press on the microphone during dictation', () => {
     voice.cancel.mockReset().mockResolvedValue(undefined);
   });
 
+  it('replaces provisional words without persisting or appending them to the final draft', async () => {
+    const { transcribeVoice, mic } = await startDictation();
+    const options = vi.mocked(startWavRecording).mock.calls.at(-1)?.[0];
+    transcribeVoice.mockResolvedValueOnce({ text: 'Добра' });
+    await act(async () => options!.onPreview!(new Blob(['partial']), new AbortController().signal));
+    expect(screen.getByText('Добра')).toBeInTheDocument();
+    expect(editor().value).toBe('');
+    transcribeVoice.mockResolvedValueOnce({ text: 'Dobrze, i później' });
+    fireEvent.click(mic);
+    await waitFor(() => expect(editor().value).toBe('Dobrze, i później'));
+    expect(screen.queryByText('Добра')).not.toBeInTheDocument();
+  });
+
   it('puts each recognised phrase into the draft before the finish tap', async () => {
     const { transcribeVoice, mic } = await startDictation();
     const options = vi.mocked(startWavRecording).mock.calls.at(-1)?.[0];
