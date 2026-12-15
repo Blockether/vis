@@ -33,6 +33,7 @@ pub(crate) mod folds;
 ))]
 pub(crate) mod guest_files;
 mod image_replay;
+pub(crate) use image_replay::ImageReplay;
 mod maintenance;
 pub(crate) mod restart;
 mod secrets;

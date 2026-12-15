@@ -372,7 +372,11 @@ impl Step {
             out.push(assistant);
         }
         if !results.is_empty() {
-            out.push(Message::new(Role::User, results));
+            let mut message = Message::new(Role::User, results);
+            if let Some(turn) = old_turn.or(self.turn_position) {
+                message.parts.mark_result_scope(turn, self.position);
+            }
+            out.push(message);
         } else if !self.forms.is_empty() {
             let text = self
                 .forms

@@ -1,5 +1,6 @@
 //! Select stored pictures for this request. Omitted rows have one session snapshot.
 use super::*;
+use std::collections::BTreeSet;
 use vis_engine::{
     driver::Run,
     fold::{self, Intent, Scope},
@@ -12,44 +13,71 @@ const MAX_IMAGE_BYTES: i64 = 5 * 1024 * 1024;
 
 #[derive(Default)]
 pub(crate) struct ImageReplay {
-    pub parts: Vec<Part>,
-    pub omitted: Vec<Value>,
+    images: Vec<(Scope, [Part; 2])>,
+    pub(super) omitted: Vec<(Scope, Value)>,
+    paired: Option<BTreeSet<Scope>>,
 }
 
 impl ImageReplay {
     pub(crate) fn snapshot(&self) -> Value {
-        json!({"items": self.omitted,
+        json!({"items": self.omitted.iter().map(|(_, row)| row).collect::<Vec<_>>(),
             "meaning": "Stored images absent from this request. Do not infer their pixels.",
             "recover": "Use show_attachment with an id to show an image again, or read_attachment to read its bytes."})
     }
 
-    pub(crate) fn project(self, request: &mut vis_engine::driver::CallRequest) {
-        if self.parts.is_empty() && self.omitted.is_empty() {
+    #[cfg(test)]
+    pub(super) fn parts(&self) -> impl Iterator<Item = &Part> {
+        self.images.iter().flat_map(|(_, parts)| parts)
+    }
+
+    pub(crate) fn project(&mut self, request: &mut vis_engine::driver::CallRequest) {
+        if self.images.is_empty() && self.omitted.is_empty() {
             return;
         }
+        // Only a result that actually disappeared can hide a picture. Uploads and
+        // steps replayed as plain text have no pair in the original projection.
+        let present: BTreeSet<_> = request
+            .request
+            .messages
+            .iter()
+            .filter_map(|m| {
+                let (turn, iteration) = m.parts.result_scope()?;
+                Some(Scope { turn, iteration })
+            })
+            .collect();
+        let paired = self.paired.get_or_insert_with(|| present.clone());
+        let visible = |s: &Scope| !paired.contains(s) || present.contains(s);
         let mut parts = Vec::new();
-        if !self.omitted.is_empty() {
-            let rows = self
-                .omitted
-                .iter()
-                .map(|row| {
-                    let field = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or("?");
-                    format!(
-                        "{} ({}, {}, {})",
-                        field("id"),
-                        vis_engine::context::inline(field("filename")),
-                        field("scope"),
-                        field("reason")
-                    )
-                })
-                .collect::<Vec<_>>();
+        let rows = self
+            .omitted
+            .iter()
+            .filter(|(s, _)| visible(s))
+            .map(|(_, row)| {
+                let field = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or("?");
+                format!(
+                    "{} ({}, {}, {})",
+                    field("id"),
+                    vis_engine::context::inline(field("filename")),
+                    field("scope"),
+                    field("reason")
+                )
+            })
+            .collect::<Vec<_>>();
+        if !rows.is_empty() {
             let text = format!(
                 "Images omitted: {}. Do not infer pixels. Use show_attachment or read_attachment by ID.",
                 rows.join("; ")
             );
             parts.push(Content::Text { text }.into());
         }
-        parts.extend(self.parts);
+        for (scope, pair) in &self.images {
+            if visible(scope) {
+                parts.extend_from_slice(pair);
+            }
+        }
+        if parts.is_empty() {
+            return;
+        }
         request
             .request_mut()
             .messages
@@ -97,7 +125,7 @@ fn candidates(
         .collect();
     let scopes = step_scopes(db, run, iteration, &turns)?;
     let mut result = Vec::new();
-    let committed: std::collections::BTreeSet<_> = scopes.values().copied().collect();
+    let committed: BTreeSet<_> = scopes.values().copied().collect();
     for row in db.session_attachments_meta(&run.session_id)? {
         let scope = match row.iteration_id {
             Some(id) => scopes.get(&id).copied(),
@@ -168,7 +196,7 @@ fn reinspections(
     run: &Run,
     iteration: u64,
     ledger: &[Intent],
-    committed: &std::collections::BTreeSet<Scope>,
+    committed: &BTreeSet<Scope>,
     turn_positions: &BTreeMap<&str, u64>,
     result: &mut Vec<Candidate>,
 ) -> db::Result<()> {
@@ -244,26 +272,27 @@ fn select(db: &dyn db::Store, candidates: Vec<Candidate>) -> db::Result<ImageRep
                 let base64 = vis_codec::base64::base64_encode(&bytes);
                 used = used.saturating_add(base64.len());
                 count = count.saturating_add(1);
-                replay.parts.push(
-                    Content::Text {
-                        text: format!(
-                            "Image {} ({}) from {}",
-                            info.id,
-                            vis_engine::context::inline(
-                                info.filename.as_deref().unwrap_or("image")
+                replay.images.push((
+                    scope,
+                    [
+                        Content::Text {
+                            text: format!(
+                                "Image {} ({}) from {}",
+                                info.id,
+                                vis_engine::context::inline(
+                                    info.filename.as_deref().unwrap_or("image")
+                                ),
+                                scope_label(scope)
                             ),
-                            scope_label(scope)
-                        ),
-                    }
-                    .into(),
-                );
-                replay.parts.push(
-                    Content::Image {
-                        url: format!("data:{};base64,{base64}", info.media_type),
-                        detail: None,
-                    }
-                    .into(),
-                );
+                        }
+                        .into(),
+                        Content::Image {
+                            url: format!("data:{};base64,{base64}", info.media_type),
+                            detail: None,
+                        }
+                        .into(),
+                    ],
+                ));
                 None
             } else {
                 Some("invalid image bytes")
@@ -272,7 +301,7 @@ fn select(db: &dyn db::Store, candidates: Vec<Candidate>) -> db::Result<ImageRep
             Some("bytes unavailable")
         };
         if let Some(reason) = reason {
-            replay.omitted.push(json!({"id":info.id,"filename":info.filename,"scope":scope_label(scope),"reason":reason}));
+            replay.omitted.push((scope,json!({"id":info.id,"filename":info.filename,"scope":scope_label(scope),"reason":reason})));
         }
     }
     Ok(replay)
@@ -345,8 +374,7 @@ mod tests {
     }
     fn labels(replay: &ImageReplay) -> Vec<String> {
         replay
-            .parts
-            .iter()
+            .parts()
             .filter_map(|p| {
                 if let Content::Text { text } = &p.content {
                     Some(text.clone())
@@ -397,9 +425,78 @@ mod tests {
                 gist: Some("pictures reviewed".into()),
             };
             let replay = plan(&db, &run, 1, &[fold]);
-            assert!(replay.parts.is_empty());
+            assert!(replay.images.is_empty());
             assert!(replay.omitted.is_empty());
         }
+    }
+
+    #[test]
+    fn overflow_hides_only_the_removed_steps_images_until_the_next_request() {
+        use vis_engine::driver::{CallRequest, Policy};
+        use vis_providers::canonical::ToolCall;
+        struct Ordinary;
+        impl Policy for Ordinary {}
+        let (db, run) = setup();
+        append(&db, &run, vec![image("old")]);
+        append(&db, &run, vec![image("new")]);
+        let mut request = CallRequest {
+            run: run.clone(),
+            iteration: 3,
+            route: None,
+            attempt: 0,
+            request: Default::default(),
+            reasoning_default: Value::Null,
+            standing_context: None,
+            extra_body: None,
+            turn_features: None,
+            cache: None,
+            history: None,
+        };
+        // Identical call IDs, output and pixels cannot identify the step.
+        for iteration in 1..=2 {
+            let call = ToolCall {
+                id: "same".into(),
+                name: "view".into(),
+                input: json!({}),
+            };
+            let mut result = Message::new(
+                Role::User,
+                vec![
+                    Content::ToolResult {
+                        id: call.id.clone(),
+                        text: "ok".into(),
+                        is_error: false,
+                    }
+                    .into(),
+                ],
+            );
+            result.parts.mark_result_scope(1, iteration);
+            request.request_mut().messages.extend([
+                Message::new(Role::Assistant, vec![Content::ToolCall(call).into()]),
+                result,
+            ]);
+        }
+        let count = |wire: &CallRequest| {
+            wire.request
+                .messages
+                .iter()
+                .flat_map(|m| &m.parts)
+                .filter(|p| matches!(p.content, Content::Image { .. }))
+                .count()
+        };
+        let mut first = request.clone();
+        let mut replay = plan(&db, &run, 3, &[]);
+        replay.project(&mut first);
+        assert_eq!(count(&first), 2);
+        for remaining in [1, 0] {
+            let (_, messages) = Ordinary.overflow_projection(&request, 1).unwrap();
+            request.request_mut().messages = messages;
+            request.attempt += 1;
+            let mut retry = request.clone();
+            replay.project(&mut retry);
+            assert_eq!(count(&retry), remaining);
+        }
+        assert_eq!(labels(&plan(&db, &run, 4, &[])).len(), 2);
     }
 
     #[test]
@@ -415,7 +512,7 @@ mod tests {
             &run,
             (0..10).map(|i| image(&format!("new-{i}"))).collect(),
         );
-        let replay = plan(&db, &run, 3, &[]);
+        let mut replay = plan(&db, &run, 3, &[]);
         let names = labels(&replay);
         assert_eq!(names.len(), 16);
         assert!(names[..10].iter().all(|n| n.contains("new-")));
@@ -479,8 +576,8 @@ mod tests {
         let replay = plan(&db, &run, 3, &[]);
         assert_eq!(labels(&replay).len(), 1);
         assert!(labels(&replay)[0].contains("new"));
-        assert_eq!(replay.omitted[0]["filename"], "old");
-        assert_eq!(replay.omitted[0]["reason"], "image replay budget");
+        assert_eq!(replay.omitted[0].1["filename"], "old");
+        assert_eq!(replay.omitted[0].1["reason"], "image replay budget");
     }
 
     #[test]
@@ -505,7 +602,7 @@ mod tests {
             turn_id: upload,
             ..run
         };
-        assert!(plan(&db, &run, 1, &[]).parts.is_empty());
+        assert!(plan(&db, &run, 1, &[]).images.is_empty());
         db.turn_finish(
             &run.turn_id,
             &db::FinishTurn {
@@ -545,7 +642,7 @@ mod tests {
             .info
             .id
             .clone();
-        assert!(plan(&db, &run, 2, &[]).parts.is_empty());
+        assert!(plan(&db, &run, 2, &[]).images.is_empty());
         append(&db, &run, vec![]);
         let shown = json!({id.clone(): {"turn_id":run.turn_id,"iteration":2}});
         assert!(
@@ -571,6 +668,6 @@ mod tests {
             scopes: ["t1/i1".into(), "t1/i2".into()].into_iter().collect(),
             ..fold
         };
-        assert!(plan(&db, &run, 3, &[fold_both]).parts.is_empty());
+        assert!(plan(&db, &run, 3, &[fold_both]).images.is_empty());
     }
 }

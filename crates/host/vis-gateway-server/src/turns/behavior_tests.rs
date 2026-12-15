@@ -44,6 +44,7 @@ pub(super) struct Step {
 
 #[derive(Default)]
 pub(super) struct Script {
+    pub(super) overflow_first: bool,
     pub(super) measured: Cell<Option<u64>>,
     pub(super) tool_output: Option<String>,
     pub(super) steps: RefCell<VecDeque<Step>>,
@@ -90,6 +91,16 @@ impl Provider for Model {
         call: CallRequest,
     ) -> LocalFuture<'_, Result<Pin<Box<dyn ProviderStream>>, StreamFailure>> {
         self.0.calls.borrow_mut().push(call);
+        if self.0.overflow_first && self.0.calls.borrow().len() == 1 {
+            return Box::pin(async {
+                Err(StreamFailure {
+                    code: Some("context_length_exceeded".into()),
+                    message: "Input exceeds the context window.".into(),
+                    status: None,
+                    reached_output: false,
+                })
+            });
+        }
         let step = self.0.steps.borrow_mut().pop_front();
         Box::pin(async move {
             let step = match step {
@@ -1015,6 +1026,65 @@ fn a_created_session_can_be_filed_and_opened_in_one_call() {
 }
 
 #[test]
+fn a_broken_fold_ledger_stops_before_the_provider() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        script.measured.set(Some(500));
+        script.reply("Should not run");
+        let h = Harness::start(
+            &home,
+            "vis.db",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            "",
+        )
+        .await;
+        let sid = h.session(Some("Broken folds")).await;
+        let turn_id = h
+            .store
+            .running_turn(sid.clone(), i64::from(std::process::id()))
+            .await
+            .unwrap();
+        let run_id = h.store.lost_run(turn_id.clone()).await.unwrap().unwrap();
+        let run = driver::Run {
+            session_id: sid.clone(),
+            turn_id: turn_id.clone(),
+            run_id,
+        };
+        assert!(
+            h.store
+                .merge_turn_context(
+                    run,
+                    serde_json::Map::from_iter([("session_summaries".into(), json!("bad"))])
+                )
+                .await
+                .unwrap()
+        );
+        let path = format!("/v1/sessions/{sid}/turns/{turn_id}/cancel");
+        assert_eq!(h.call("POST", &path, Value::Null).await.0, 200);
+        assert!(h.store.saved_folds(sid.clone()).await.unwrap().is_err());
+        let receipt = h.submit(&sid, json!({"request":"continue"})).await;
+        let tid = receipt["turn_id"].as_str().unwrap();
+        h.until(async || matches!(status(&h, &sid, tid).await.as_str(), "failed" | "completed"))
+            .await;
+        assert!(script.calls.borrow().is_empty());
+        let (_, row) = h
+            .call(
+                "GET",
+                &format!("/v1/sessions/{sid}/turns/{tid}"),
+                Value::Null,
+            )
+            .await;
+        assert_eq!(row["status"], "failed");
+        assert!(row["error"].to_string().contains("saved folds"), "{row}");
+        h.stop().await;
+    });
+}
+
+#[test]
 fn a_history_read_error_stops_before_the_provider() {
     run(async {
         let home = Home::new();
@@ -1442,6 +1512,112 @@ fn idle_reaping_preserves_a_watched_session_then_repairs_from_the_store() {
     });
 }
 
+fn replay_png(name: &str) -> vis_store::NewAttachment {
+    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9kiZsAAAAASUVORK5CYII=";
+    vis_store::NewAttachment {
+        filename: Some(name.into()),
+        media_type: "image/png".into(),
+        audience: Some("both".into()),
+        base64: Some(PNG.into()),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn overflow_keeps_the_upload_and_hides_only_the_tool_copy_for_one_request() {
+    use vis_store::{IterationStore, TurnStore};
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script {
+            overflow_first: true,
+            ..Default::default()
+        });
+        script.measured.set(Some(500));
+        let h = Harness::start(
+            &home,
+            "images.db",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            "",
+        )
+        .await;
+        let sid = h.session(Some("Image retry")).await;
+        {
+            let db =
+                vis_store_sqlite::SqliteStore::open(home.0.join("images.db").to_str().unwrap())
+                    .unwrap();
+            let turn = db
+                .turn_create(&vis_store::NewTurn {
+                    session_id: sid.clone(),
+                    user_request: Some("Original upload".into()),
+                    attachments: vec![replay_png("upload.png")],
+                    ..Default::default()
+                })
+                .unwrap();
+            db.iteration_append(&vis_store::NewIteration {
+                turn_id: turn.clone(),
+                forms: vec![json!({
+                    "src":"read()", "stdout":"x".repeat(8000),
+                    "tool_name": Runtime::default().tool_name, "tool_call_id":"pictures"
+                })],
+                attachments: vec![vis_store::NewAttachment {
+                    tool_call_id: Some("pictures".into()),
+                    ..replay_png("result.png")
+                }],
+                ..Default::default()
+            })
+            .unwrap();
+            db.turn_finish(
+                &turn,
+                &vis_store::FinishTurn {
+                    status: Some(vis_store::TurnStatus::Done),
+                    iteration_count: Some(1),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        }
+        for _ in 0..2 {
+            script.reply("Done.");
+            let receipt = h
+                .submit(&sid, json!({"request":"Review the pictures"}))
+                .await;
+            let tid = receipt["turn_id"].as_str().unwrap();
+            h.until(async || {
+                matches!(status(&h, &sid, tid).await.as_str(), "failed" | "completed")
+            })
+            .await;
+            assert_eq!(status(&h, &sid, tid).await, "completed");
+        }
+        {
+            let calls = script.calls.borrow();
+            assert_eq!(calls.len(), 3);
+            for (call, expected) in calls.iter().zip([2, 1, 2]) {
+                let parts = call.request.messages.iter().flat_map(|m| &m.parts);
+                assert_eq!(
+                    parts
+                        .clone()
+                        .filter(|p| matches!(p.content, Content::Image { .. }))
+                        .count(),
+                    expected
+                );
+                assert!(parts.clone().any(
+                    |p| matches!(&p.content,Content::Text{text} if text.contains("upload.png"))
+                ));
+                assert_eq!(
+                    parts.clone().any(
+                        |p| matches!(&p.content,Content::Text{text} if text.contains("result.png"))
+                    ),
+                    expected == 2
+                );
+            }
+        }
+        h.stop().await;
+    });
+}
+
 #[test]
 fn produced_images_reach_later_turns_without_the_four_image_cutoff() {
     run(async {
@@ -1472,17 +1648,16 @@ fn produced_images_reach_later_turns_without_the_four_image_cutoff() {
                     })
                     .unwrap();
                 db.iteration_append(&vis_store::NewIteration {
-                turn_id: turn.clone(),
-                attachments: (0..count).map(|i| vis_store::NewAttachment {
-                    filename: Some(format!("case-{i}.png")),
-                    media_type: "image/png".into(),
-                    audience: Some("both".into()),
-                    base64: Some("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9kiZsAAAAASUVORK5CYII=".into()),
-                    tool_call_id: Some("pictures".into()),
+                    turn_id: turn.clone(),
+                    attachments: (0..count)
+                        .map(|i| vis_store::NewAttachment {
+                            tool_call_id: Some("pictures".into()),
+                            ..replay_png(&format!("case-{i}.png"))
+                        })
+                        .collect(),
                     ..Default::default()
-                }).collect(),
-                ..Default::default()
-            }).unwrap();
+                })
+                .unwrap();
                 db.turn_finish(
                     &turn,
                     &vis_store::FinishTurn {

@@ -948,6 +948,8 @@ fn ordinary_overflow_folds_only_settled_tool_pairs() {
             vis_engine::fold::transport_gist(vis_engine::fold::TransportReason::Overflow, 0, 1, 1)
         )
     );
+    assert_eq!(refused[2].parts.result_scope(), Some((1, 1)));
+    assert_eq!(retry[3].parts.result_scope(), Some((1, 2)));
     assert_eq!(retry[2..], refused[3..]);
     assert_eq!(host.invocations.borrow().len(), 2);
 }

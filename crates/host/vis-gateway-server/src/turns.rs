@@ -610,13 +610,10 @@ impl NativeTurns {
             let mut roots = Vec::new();
             let interactive = facts.session.channel != "cli";
             let runtime = execution.runtime_prompt.as_ref().map(|prompt| prompt.runtime.clone());
-            let folds = execution.runtime_prompt.as_ref().map(|prompt| Rc::clone(&prompt.folds));
+            let folds = execution.runtime_prompt.as_ref().map(|prompt| Rc::clone(&prompt.folds))
+                .or_else(|| execution.route.as_ref().map(|_| Rc::default()));
             if let Some(folds) = &folds {
-                match this.0.store.saved_folds(sid.clone()).await {
-                    Ok(Ok(saved)) => { folds.replace(saved); }
-                    Ok(Err(error)) => glog!(session = sid; "Cannot load the saved folds: {}", error.message),
-                    Err(error) => glog!(session = sid; "Cannot read the saved folds: {error:?}"),
-                }
+                context_failed = context_failed.or(this.load_folds(&sid, folds).await.err());
             }
             let mut prior = None;
             let prompt = execution.runtime_prompt;
@@ -788,6 +785,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 cache,
                 goal,
                 folds,
+                images: RefCell::default(),
                 context_failed,
                 prior,
             };
@@ -2154,6 +2152,27 @@ impl driver::Clock for NativeTurns {
     }
 }
 impl NativeTurns {
+    async fn load_folds(
+        &self,
+        sid: &str,
+        folds: &vis_engine::fold::Ledger,
+    ) -> Result<(), &'static str> {
+        match self.0.store.saved_folds(sid.to_owned()).await {
+            Ok(Ok(saved)) => {
+                folds.replace(saved);
+                Ok(())
+            }
+            Ok(Err(error)) => {
+                glog!(session = sid; "Cannot load the saved folds: {}", error.message);
+                Err("The saved folds are invalid. No request was sent to the model.")
+            }
+            Err(error) => {
+                glog!(session = sid; "Cannot read the saved folds: {error:?}");
+                Err("Cannot read the saved folds. No request was sent to the model. Try again.")
+            }
+        }
+    }
+
     /// The subagent row of a turn. A failed read is an error, never a leader turn.
     async fn child_row(&self, sid: &str) -> Result<Option<Value>, &'static str> {
         match self.0.store.agent_get(sid.to_owned()).await {
@@ -2270,6 +2289,7 @@ struct TurnPolicy {
     cache: Option<vis_engine::cache::Pending>,
     goal: Rc<RefCell<goals::Active>>,
     folds: Option<Rc<vis_engine::fold::Ledger>>,
+    images: RefCell<crate::store::ImageReplay>,
     /// Stop before the provider if any required context could not be read.
     context_failed: Option<&'static str>,
     prior: Option<crate::store::folds::Prior>,
@@ -2571,18 +2591,24 @@ impl driver::Policy for TurnPolicy {
         &self,
         mut request: driver::CallRequest,
     ) -> Result<driver::CallRequest, RunError> {
-        let ledger = self
-            .folds
-            .as_ref()
-            .map(|f| f.borrow().clone())
-            .unwrap_or_default();
-        self.host
-            .0
-            .store
-            .replay_images(request.run.clone(), request.iteration, ledger)
-            .await
-            .map_err(|_| RunError::Store("Cannot read replay images.".into()))?
-            .project(&mut request);
+        // Freeze the selection before the first send. A retry must not refill
+        // space freed by overflow with images outside the original budget.
+        if request.attempt == 0 {
+            let ledger = self
+                .folds
+                .as_ref()
+                .map(|f| f.borrow().clone())
+                .unwrap_or_default();
+            let replay = self
+                .host
+                .0
+                .store
+                .replay_images(request.run.clone(), request.iteration, ledger)
+                .await
+                .map_err(|_| RunError::Store("Cannot read replay images.".into()))?;
+            self.images.replace(replay);
+        }
+        self.images.borrow_mut().project(&mut request);
         if !request
             .request
             .messages
@@ -2715,6 +2741,7 @@ impl driver::Policy for TurnPolicy {
     }
 
     fn confirmed(&self, iteration: u64, _: usize, wire: &canonical::CanonicalRequest) {
+        self.images.take();
         if let Some(gw) = self.host.gateway()
             && let Some(update) = self
                 .shell_sync

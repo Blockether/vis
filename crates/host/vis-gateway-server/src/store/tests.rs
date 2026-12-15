@@ -344,9 +344,9 @@ async fn replayed_images_filter_audience_and_report_unreadable_payloads() {
         .unwrap();
     let replay = store.replay_images(run.clone(), 2, vec![]).await.unwrap();
     let images: Vec<_> = replay
-        .parts
-        .into_iter()
+        .parts()
         .filter(|p| matches!(p.content, vis_providers::canonical::Content::Image { .. }))
+        .cloned()
         .collect();
     assert_eq!(replay.omitted.len(), 2);
     let expected = vis_providers::canonical::Part::from(vis_providers::canonical::Content::Image {
@@ -359,8 +359,9 @@ async fn replayed_images_filter_audience_and_report_unreadable_payloads() {
             .replay_images(run, 1, vec![])
             .await
             .unwrap()
-            .parts
-            .is_empty()
+            .parts()
+            .next()
+            .is_none()
     );
     drop(store);
     worker.join().unwrap();
@@ -3638,8 +3639,9 @@ async fn show_attachment_reinspection_survives_store_restart() {
             .replay_images(run.clone(), 2, vec![])
             .await
             .unwrap()
-            .parts
-            .is_empty()
+            .parts()
+            .next()
+            .is_none()
     );
     tokio::task::spawn_blocking(move || {
         let _activation = active.begin(&call);
@@ -3671,8 +3673,7 @@ async fn show_attachment_reinspection_survives_store_restart() {
     let replay = store.replay_images(run.clone(), 3, vec![]).await.unwrap();
     assert_eq!(
         replay
-            .parts
-            .iter()
+            .parts()
             .filter(|p| matches!(p.content, Content::Image { .. }))
             .count(),
         1

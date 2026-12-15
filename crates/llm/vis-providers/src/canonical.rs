@@ -87,9 +87,21 @@ impl From<Content> for Part {
 /// Clones share the parts. A provider can change its own copy of a message.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct Parts(Arc<Vec<Part>>, #[serde(skip)] bool);
+pub struct Parts(
+    Arc<Vec<Part>>,
+    #[serde(skip)] bool,
+    #[serde(skip)] Option<(u64, u64)>,
+);
 
 impl Parts {
+    /// Local provenance for replayed tool results. Never read from provider input.
+    pub fn mark_result_scope(&mut self, turn: u64, iteration: u64) {
+        self.2 = Some((turn, iteration));
+    }
+    pub fn result_scope(&self) -> Option<(u64, u64)> {
+        self.2
+    }
+
     /// A failed or unpaired tool is replayed as plain text, not user input.
     pub fn mark_tool_replay(&mut self) {
         self.1 = true;
@@ -103,7 +115,7 @@ impl Parts {
 
 impl From<Vec<Part>> for Parts {
     fn from(parts: Vec<Part>) -> Self {
-        Self(Arc::new(parts), false)
+        Self(Arc::new(parts), false, None)
     }
 }
 

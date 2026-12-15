@@ -115,16 +115,52 @@ fn refusal(code: &'static str, message: &str) -> FoldError {
     }
 }
 
+fn validate_intent(intent: &Intent) -> Result<(), FoldError> {
+    let issued = intent.issued_turn;
+    if issued == 0
+        || i64::try_from(issued).is_err()
+        || intent
+            .issued_iteration
+            .is_some_and(|i| i == 0 || i64::try_from(i).is_err())
+        || (intent.turns.is_empty() && intent.scopes.is_empty())
+        || intent.turns.iter().any(|&t| t == 0 || t >= issued)
+        || !intent.scopes.iter().all(|key| {
+            Scope::parse(key).is_some_and(|s| {
+                s.turn > 0
+                    && s.iteration > 0
+                    && s.to_string() == *key
+                    && (s.turn < issued
+                        || (s.turn == issued
+                            && intent.issued_iteration.is_none_or(|i| s.iteration < i)))
+            })
+        })
+    {
+        return Err(refusal(
+            "vis/fold-invalid-scope",
+            "The fold selection contains an invalid turn or step.",
+        ));
+    }
+    Ok(())
+}
+
 fn ledger(ctx: &Value) -> Result<Vec<Intent>, FoldError> {
+    if !ctx.is_object() {
+        return Err(refusal(
+            "vis/fold-invalid-context",
+            "Cannot read folds from the saved context.",
+        ));
+    }
     let Some(raw) = ctx.get("session_summaries") else {
         return Ok(vec![]);
     };
-    serde_json::from_value(raw.clone()).map_err(|_| {
+    let intents: Vec<Intent> = serde_json::from_value(raw.clone()).map_err(|_| {
         refusal(
             "vis/fold-legacy-ledger",
             "The saved fold selections use a format this gateway cannot project.",
         )
-    })
+    })?;
+    intents.iter().try_for_each(validate_intent)?;
+    Ok(intents)
 }
 
 impl NativeStore {
@@ -132,7 +168,12 @@ impl NativeStore {
         &self,
         sid: String,
     ) -> StoreFuture<'_, Result<Vec<Intent>, FoldError>> {
-        self.call(move |w| Ok(ledger(&w.db.session_latest_ctx(&sid)?.unwrap_or_default())))
+        self.call(move |w| {
+            Ok(w.db
+                .session_latest_ctx(&sid)?
+                .as_ref()
+                .map_or_else(|| Ok(Vec::new()), ledger))
+        })
     }
 
     #[cfg(any(
@@ -240,6 +281,9 @@ fn fold_session(
         Err(error) => return Ok(Err(error)),
     };
     selection.intent.issued_iteration = Some(iteration);
+    if let Err(error) = validate_intent(&selection.intent) {
+        return Ok(Err(error));
+    }
     let mut message = format!("folded {}", selection.label);
     if let Some(gist) = &selection.intent.gist {
         message.push_str(" → ");
@@ -281,6 +325,15 @@ mod tests {
     use vis_engine::{driver::Run, transcript::text_message};
     use vis_providers::canonical::Role;
     use vis_store::{IterationStore, SessionStore, TurnStore};
+
+    #[test]
+    fn saved_fold_scope_must_name_a_canonical_completed_step() {
+        assert!(ledger(&json!({})).unwrap().is_empty());
+        for scope in ["oops", "t0/i1", "t1/i0", "t01/i1", "t2/i3", "t3/i1"] {
+            let ctx = json!({"session_summaries":[{"issued_turn":2,"issued_iteration":3,"scopes":[scope]}]});
+            assert!(ledger(&ctx).is_err(), "{scope}");
+        }
+    }
 
     #[test]
     fn iteration_fold_survives_turn_end_and_accepts_another_fold() {
