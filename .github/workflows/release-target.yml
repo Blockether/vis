@@ -18,13 +18,12 @@ env:
   VIS_BUILD_JOBS: 2
   VIS_RELEASE_VERSION: ${{ inputs.version }}
 jobs:
-  # Keep the agent on the faster local Mac. Only a TUI miss needs a second Mac.
   compile:
     strategy:
       fail-fast: false
       matrix:
         binary: ${{ fromJSON(inputs.tui_run && '["vis-agent"]' || '["vis-agent","vis-tui"]') }}
-    runs-on: ${{ matrix.binary == 'vis-tui' && inputs.runner == 'vis-macos-arm64' && 'macos-15' || inputs.runner }}
+    runs-on: ${{ inputs.runner }}
     container: ${{ inputs.image || null }}
     timeout-minutes: 60
     steps:
