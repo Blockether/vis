@@ -7,7 +7,7 @@ use tokio::sync::{OwnedMutexGuard, RwLock, RwLockReadGuard};
 use vis_gateway_core::{
     services::ApiFuture,
     store::SettingOwner,
-    views::{ViewHost, ViewReload},
+    views::{AppLauncher, ViewHost, ViewReload},
 };
 
 #[derive(Default)]
@@ -435,7 +435,69 @@ impl Installed {
     }
 }
 
+fn app_launcher(
+    app: &Value,
+    extension: &str,
+    role: &str,
+    workers: &Workers,
+) -> Option<AppLauncher> {
+    let key = app.get("key")?.as_str()?;
+    if app.get("placement").and_then(Value::as_str) != Some("session")
+        || app.pointer("/surfaces/session").and_then(Value::as_str) == Some("off")
+        || app
+            .get("roles")
+            .and_then(Value::as_array)
+            .is_some_and(|roles| !roles.iter().any(|one| one == role))
+        || !workers.has_app(extension, key)
+    {
+        return None;
+    }
+    Some(AppLauncher {
+        extension: extension.into(),
+        key: key.into(),
+        title: app.get("title")?.as_str()?.into(),
+        icon: app.get("icon").and_then(Value::as_str).map(str::to_owned),
+    })
+}
+
 impl ViewHost for Installed {
+    fn launchers<'a>(
+        &'a self,
+        facts: &'a SessionFacts,
+        role: &'a str,
+    ) -> ApiFuture<'a, Vec<AppLauncher>> {
+        Box::pin(async move {
+            let runtime = &facts.session.runtime_id;
+            let Some(package) = self.package(runtime) else {
+                return Ok(Vec::new());
+            };
+            let sources = self.prompt_sources(facts).await?;
+            let catalog = self
+                .extension_scope(
+                    &facts.session.id,
+                    facts.root.as_ref().map(PathBuf::from),
+                    sources,
+                    package,
+                )
+                .await
+                .map_err(|_| runtime_unavailable(runtime))?;
+            Ok(catalog
+                .declarations
+                .iter()
+                .flat_map(|declaration| {
+                    let workers = &catalog.workers;
+                    let extension = declaration.get("name").and_then(Value::as_str);
+                    declaration
+                        .get("apps")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(move |app| app_launcher(app, extension?, role, workers))
+                })
+                .collect())
+        })
+    }
+
     fn reconnect(&self, call: ViewReload) -> ApiFuture<'_, bool> {
         Box::pin(self.reconnect_extension(call))
     }

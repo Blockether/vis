@@ -8,7 +8,7 @@ use vis_gateway_core::{
     store::{Session, SessionFacts, Store, StoreFuture},
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
 };
-use vis_testkit::assert_schema;
+use vis_testkit::{assert_schema, load_fixture};
 
 const SID: &str = "00000000-0000-4000-8000-000000000033";
 const CALL: &str = "00000000-0000-4000-8000-000000000034";
@@ -152,6 +152,129 @@ fn call(g: &Gateway, method: &str, path: &str, lease: &str, body: Value, status:
         assert_schema("gateway", "error_response", &payload);
     }
     payload
+}
+
+#[derive(Default)]
+struct AppHost {
+    gateway: std::cell::RefCell<std::rc::Weak<Gateway>>,
+    title_changed: std::cell::Cell<bool>,
+    launches: std::cell::Cell<usize>,
+}
+
+#[derive(Debug)]
+struct AppBinding;
+
+impl vis_gateway_core::views::ExtensionViewBinding for AppBinding {
+    fn is_active(&self) -> bool {
+        true
+    }
+    fn has_callback(&self, target: &str) -> bool {
+        target == "apps/studio"
+    }
+    fn event(&self, _: &str, _: Value) {}
+}
+
+impl vis_gateway_core::views::ViewHost for AppHost {
+    fn launchers<'a>(
+        &'a self,
+        facts: &'a SessionFacts,
+        role: &'a str,
+    ) -> ApiFuture<'a, Vec<vis_gateway_core::views::AppLauncher>> {
+        assert_eq!(facts.session.id, SID);
+        assert_eq!(role, "leader");
+        let title = if self.title_changed.get() {
+            "Updated Studio"
+        } else {
+            "Studio"
+        };
+        Box::pin(async move {
+            Ok(vec![vis_gateway_core::views::AppLauncher {
+                extension: "fixture".into(),
+                key: "studio".into(),
+                title: title.into(),
+                icon: None,
+            }])
+        })
+    }
+
+    fn reconnect(&self, call: vis_gateway_core::views::ViewReload) -> ApiFuture<'_, bool> {
+        Box::pin(async move {
+            assert_eq!(call.session.as_deref(), Some(SID));
+            assert_eq!(call.extension, "fixture");
+            assert_eq!(call.hook, "apps/studio");
+            assert!(call.view_id.is_empty());
+            self.launches.set(self.launches.get() + 1);
+            let gateway = self.gateway.borrow().upgrade().unwrap();
+            gateway
+                .views()
+                .extension_live(
+                    &gateway,
+                    Some(SID),
+                    &call.extension,
+                    Rc::new(AppBinding),
+                    json!({"op":"open", "view":{"title":"Studio", "key":call.key,
+                    "placement":"attachment", "nodes":load_fixture("view")["live"]["nodes"]}}),
+                )
+                .await?;
+            Ok(true)
+        })
+    }
+}
+
+#[test]
+fn a_declared_session_app_lists_before_opening_and_reuses_its_view() {
+    let host = Rc::new(AppHost::default());
+    let gateway = Rc::new(Gateway::with_services(
+        Config {
+            token: "test-token".into(),
+            ..Config::default()
+        },
+        Ports {
+            clock: Rc::new(ManualClock::new(10_000)),
+            random: Rc::new(CountedIds::default()),
+            spawner: Rc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: Rc::new(Sessions),
+            views: host.clone(),
+            ..Services::default()
+        },
+    ));
+    *host.gateway.borrow_mut() = Rc::downgrade(&gateway);
+    let route = format!("/v1/sessions/{SID}/app-launchers");
+    let list = || call(&gateway, "GET", &route, "", Value::Null, 200);
+    let first = list();
+    assert_schema("gateway", "session_app_launchers", &first);
+    assert_eq!(first["apps"][0]["title"], "Studio");
+    assert!(first["apps"][0]["view_id"].is_null());
+    assert_eq!(host.launches.get(), 0);
+    call(
+        &gateway,
+        "POST",
+        &route,
+        "",
+        json!({"extension":"other", "key":"studio"}),
+        404,
+    );
+    let open = || {
+        call(
+            &gateway,
+            "POST",
+            &route,
+            "",
+            json!({"extension":"fixture", "key":"studio"}),
+            200,
+        )
+    };
+    let opened = open();
+    assert_schema("gateway", "session_app_launched", &opened);
+    assert_eq!(open(), opened);
+    assert_eq!(host.launches.get(), 1);
+    host.title_changed.set(true);
+    let refreshed = list();
+    assert_eq!(refreshed["apps"][0]["title"], "Updated Studio");
+    assert_eq!(refreshed["apps"][0]["view_id"], opened["view_id"]);
 }
 
 #[test]

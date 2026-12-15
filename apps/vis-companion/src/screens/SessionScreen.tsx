@@ -5500,6 +5500,28 @@ export function SessionScreen({
   // setting moves an opened app or takes it out.
   const listedApps = useMemo(() => sessionApps(sessionAppViews), [sessionAppViews]);
   const [appsAsked, setAppsAsked] = useState(0);
+  const [launchers, setLaunchers] = useState<Awaited<ReturnType<GatewayClient['sessionAppLaunchers']>>>([]);
+  const refreshAppLaunchers = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const apps = await client.sessionAppLaunchers(sid, signal);
+      if (!signal?.aborted) setLaunchers(apps);
+    } catch {
+      // Discovery is optional; the menu still lists open Views.
+    }
+  }, [client, sid]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void refreshAppLaunchers(controller.signal);
+    return () => controller.abort();
+  }, [refreshAppLaunchers]);
+  const launcherItems = launchers.map((app) => ({
+    ...app, id: app.view_id ?? JSON.stringify([app.extension, app.key]), icon: app.icon ?? undefined,
+  }));
+  const menuApps = [
+    ...listedApps.filter((view) => !launcherItems.some((app) => app.id === view.id)),
+    ...launcherItems.filter((app) => !app.view_id || listedApps.some((view) => view.id === app.view_id)
+      || !sessionAppViews.some((view) => view.id === app.view_id)),
+  ];
   const [pickedAppId, setPickedAppId] = useVisitState<string | null>(JSON.stringify([client.base, sid, 'picked-app']), null);
   // A disconnected app does not open again when the session comes back. The first
   // list read decides, because the held list can be old.
@@ -5537,10 +5559,19 @@ export function SessionScreen({
   // A press opens only an app that can open. An open app stays open when it disconnects.
   const openApp = useCallback(
     (id: string) => {
+      const app = launcherItems.find((one) => one.id === id);
+      if (app) {
+        void client.launchSessionApp(sid, app.extension, app.key).then(({ view_id }) => {
+          setLaunchers((rows) => rows.map((row) => row.key === app.key && row.extension === app.extension
+            ? { ...row, view_id } : row));
+          setPickedAppId(view_id);
+        }).catch((cause: Error) => setComposerNotice(cause.message));
+        return;
+      }
       const view = sessionAppViews.find((one) => one.id === id);
       if (view && canOpenApp(view)) setPickedAppId(id);
     },
-    [sessionAppViews, setPickedAppId],
+    [client, sid, launcherItems, sessionAppViews, setPickedAppId],
   );
   // A toggle closes the open app, or opens an app that can open.
   const toggleApp = useCallback(
@@ -6588,7 +6619,7 @@ export function SessionScreen({
     openParent: (parentId) => onOpenSession(parentId),
     returnTo: onReturn,
     exportSession: canExport ? askExport : undefined,
-    onMenuOpen: refreshSlashCommands,
+    onMenuOpen: () => { refreshSlashCommands(); void refreshAppLaunchers(); },
     promptAudit: slashCommands.some((command) => command.name === '/prompt-audit')
       ? () => setPromptAuditSid(sid)
       : undefined,
@@ -6605,8 +6636,11 @@ export function SessionScreen({
   const closeApp = () => setPickedAppId(null);
   // The command toggles the only app. With more apps it asks the menu.
   const askApps = () => {
-    const only = listedApps.length === 1 ? listedApps[0] : undefined;
-    if (only) toggleApp(only.id);
+    const only = menuApps.length === 1 ? menuApps[0] : undefined;
+    if (only) {
+      if (only.id === pickedApp?.view.id) closeApp();
+      else openApp(only.id);
+    }
     else setAppsAsked((count) => count + 1);
   };
   // The C-x keys and the command palette run the same actions as the controls above.
@@ -6614,7 +6648,7 @@ export function SessionScreen({
   useCommands({
     recenter: () => scrollToEnd('smooth'),
     'live-panel': panelViews.length > 0 && (() => togglePanel()),
-    'session-apps': listedApps.length > 0 && askApps,
+    'session-apps': menuApps.length > 0 && askApps,
     providers: onManageProviders && (() => onManageProviders()),
     'toggle-voice-recording': voiceSupported && (() => void toggleVoice()),
     'toggle-voice-conversation': voiceSupported && (() => void switchVoiceMode()),
@@ -6666,8 +6700,8 @@ export function SessionScreen({
                   : undefined
               }
               apps={
-                listedApps.length > 0
-                  ? { items: listedApps, openId: pickedApp?.view.id ?? null, onPick: openApp, onClose: closeApp, reviewId: reviewAppId, asked: appsAsked }
+                menuApps.length > 0
+                  ? { items: menuApps, openId: pickedApp?.view.id ?? null, onPick: openApp, onClose: closeApp, reviewId: reviewAppId, asked: appsAsked }
                   : undefined
               }
             />

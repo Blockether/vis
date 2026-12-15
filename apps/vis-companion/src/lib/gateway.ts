@@ -2062,6 +2062,14 @@ async function playableSource(blob: Blob): Promise<AttachmentSource> {
   return { blob, url: URL.createObjectURL(blob) };
 }
 
+export type SessionAppLauncher = {
+  extension: string;
+  key: string;
+  title: string;
+  icon: LiveView['icon'] | null;
+  view_id: string | null;
+};
+
 export class GatewayClient {
   readonly base: string;
   private readonly token?: string;
@@ -7015,6 +7023,17 @@ export class GatewayClient {
       `/v1/sessions/${encodeURIComponent(sid)}/views/${encodeURIComponent(viewId)}/actions`,
       action,
     );
+  }
+
+  async sessionAppLaunchers(sid: string, signal?: AbortSignal): Promise<SessionAppLauncher[]> {
+    const response = await this.request<{ apps: SessionAppLauncher[] }>(
+      'GET', `/v1/sessions/${encodeURIComponent(sid)}/app-launchers`, undefined, signal,
+    );
+    return Array.isArray(response.apps) ? response.apps : [];
+  }
+
+  launchSessionApp(sid: string, extension: string, key: string): Promise<{ view_id: string }> {
+    return this.request('POST', `/v1/sessions/${encodeURIComponent(sid)}/app-launchers`, { extension, key });
   }
 
   async liveViews(sid: string, signal?: AbortSignal): Promise<LiveView[]> {

@@ -6115,6 +6115,33 @@
     },
     {
       "audience": "sdk",
+      "path": "/v1/sessions/:sid/app-launchers",
+      "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "response_schema": "session_app_launchers",
+          "tag": "observation",
+          "summary": "List session app launchers",
+          "description": "List eligible extension apps, including ones that have never been opened.",
+          "section": "Views",
+          "statuses": {"200": {"description": "The session app launchers."}}
+        },
+        "post": {
+          "request": "json",
+          "response": "json",
+          "request_schema": "session_app_launch",
+          "response_schema": "session_app_launched",
+          "tag": "mutation",
+          "summary": "Open a declared session app",
+          "description": "Open an eligible session app or return its existing open view ID.",
+          "section": "Views",
+          "statuses": {"200": {"description": "The opened view ID."}}
+        }
+      }
+    },
+    {
+      "audience": "sdk",
       "operations": {
         "get": {
           "request": "none",
@@ -9045,6 +9072,37 @@
     "unknown_header": "x-vis-client-lease-unknown"
   },
   "$defs": {
+    "session_app_launchers": {
+      "type": "object",
+      "required": ["apps"],
+      "properties": {
+        "apps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["extension", "key", "title", "icon", "view_id"],
+            "properties": {
+              "extension": {"type": "string"},
+              "key": {"type": "string"},
+              "title": {"type": "string"},
+              "icon": {"type": ["string", "null"]},
+              "view_id": {"type": ["string", "null"]}
+            }
+          }
+        }
+      }
+    },
+    "session_app_launch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["extension", "key"],
+      "properties": {"extension": {"type": "string"}, "key": {"type": "string"}}
+    },
+    "session_app_launched": {
+      "type": "object",
+      "required": ["view_id"],
+      "properties": {"view_id": {"type": "string"}}
+    },
     "sdk_input_request": {
       "type": "object",
       "properties": {

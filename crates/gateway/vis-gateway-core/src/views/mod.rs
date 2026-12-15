@@ -97,8 +97,24 @@ pub struct ViewGuestAction {
     pub action: Value,
 }
 
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct AppLauncher {
+    pub extension: String,
+    pub key: String,
+    pub title: String,
+    pub icon: Option<String>,
+}
+
 /// Tools join supplies this port. `None` means no guest action is bound.
 pub trait ViewHost {
+    fn launchers<'a>(
+        &'a self,
+        _session: &'a crate::store::SessionFacts,
+        _role: &'a str,
+    ) -> ApiFuture<'a, Vec<AppLauncher>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     fn reconnect(&self, _call: ViewReload) -> ApiFuture<'_, bool> {
         Box::pin(async { Ok(false) })
     }
@@ -509,6 +525,45 @@ impl ViewRegistry {
             .view_get(sid.map(str::to_owned), id.to_owned())
             .await?;
         Ok(row.and_then(|row| self.restore(row)))
+    }
+
+    pub(crate) async fn restore_session_apps(
+        &self,
+        gw: &Gateway,
+        sid: &str,
+    ) -> Result<(), ApiError> {
+        for row in gw.services().store.view_list(Some(sid.to_owned())).await? {
+            self.restore(row);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn launched_app(&self, sid: &str, app: &AppLauncher) -> Option<(String, bool)> {
+        let owner = Owner::Extension(app.extension.clone());
+        self.entries
+            .borrow()
+            .values()
+            .filter(|entry| {
+                let row = entry.record.borrow();
+                !entry.is_input
+                    && row.owner == owner
+                    && row.view.get("session_id").and_then(Value::as_str) == Some(sid)
+                    && row.view.get("key").and_then(Value::as_str) == Some(app.key.as_str())
+                    && row.view.get("placement").and_then(Value::as_str) == Some("attachment")
+                    && row.view.get("is_archived").and_then(Value::as_bool) != Some(true)
+            })
+            .max_by_key(|entry| {
+                (
+                    entry.is_open(),
+                    entry
+                        .record
+                        .borrow()
+                        .view
+                        .get("created_at")
+                        .and_then(Value::as_u64),
+                )
+            })
+            .map(|entry| (entry.id(), entry.is_open() && !entry.is_stale()))
     }
 
     pub(crate) async fn list(

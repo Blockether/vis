@@ -124,6 +124,17 @@ impl Extensions {
         self.workers.iter().any(|worker| worker.peer.is_busy())
     }
 
+    pub(in crate::host) fn has_app(&self, extension: &str, key: &str) -> bool {
+        let target = format!("apps/{key}");
+        self.workers.iter().any(|worker| {
+            worker.owner == extension
+                && worker
+                    .views
+                    .as_ref()
+                    .is_some_and(|view| view.is_active() && view.has_callback(&target))
+        })
+    }
+
     pub(in crate::host) async fn reopen_app(
         &self,
         call: vis_gateway_core::views::ViewReload,
@@ -142,7 +153,10 @@ impl Extensions {
         let cwd = root.map(Path::to_owned).or_else(|| env::current_dir().ok());
         let arguments = Object::from_iter([
             ("key".into(), json!(call.key)),
-            ("view_id".into(), json!(call.view_id)),
+            (
+                "view_id".into(),
+                json!((!call.view_id.is_empty()).then_some(call.view_id)),
+            ),
             ("cwd".into(), json!(cwd)),
             (
                 "session_root".into(),

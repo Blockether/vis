@@ -15,6 +15,12 @@ use serde_json::{Value, json};
 
 pub(super) const ROUTES: Area = &[
     (Method::Post, "/v1/extensions/reload", reload),
+    (
+        Method::Get,
+        "/v1/sessions/:sid/app-launchers",
+        app_launchers,
+    ),
+    (Method::Post, "/v1/sessions/:sid/app-launchers", launch_app),
     (Method::Get, "/v1/sessions/:sid/client-calls", client_api),
     (
         Method::Post,
@@ -52,6 +58,81 @@ async fn session(g: &Gateway, p: Params<'_>) -> Result<SessionFacts, ApiError> {
     sessions::lookup(g, &raw)
         .await?
         .ok_or_else(|| not_found("session", &raw))
+}
+
+async fn launchers(
+    g: &Gateway,
+    facts: &SessionFacts,
+) -> Result<Vec<crate::views::AppLauncher>, ApiError> {
+    let role = if g
+        .services()
+        .store
+        .agent_get(facts.session.id.clone())
+        .await?
+        .is_some()
+    {
+        "subagent"
+    } else {
+        "leader"
+    };
+    g.services().views.launchers(facts, role).await
+}
+
+fn app_launchers<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let facts = session(g, p).await?;
+        let sid = &facts.session.id;
+        let apps = launchers(g, &facts).await?;
+        if !apps.is_empty() {
+            g.views().restore_session_apps(g, sid).await?;
+        }
+        let mut rows = Vec::new();
+        for app in apps {
+            let view = g.views().launched_app(sid, &app);
+            rows.push(
+                json!({"extension": app.extension, "key": app.key, "title": app.title,
+                "icon": app.icon, "view_id": view.map(|(id, _)| id)}),
+            );
+        }
+        Ok(ok(json!({"apps": rows})))
+    })
+}
+
+fn launch_app<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let facts = session(g, p).await?;
+        let sid = &facts.session.id;
+        let body = r.body_json().await?;
+        let extension = body.get("extension").and_then(Value::as_str);
+        let key = body.get("key").and_then(Value::as_str);
+        let app = launchers(g, &facts)
+            .await?
+            .into_iter()
+            .find(|app| Some(app.extension.as_str()) == extension && Some(app.key.as_str()) == key)
+            .ok_or_else(|| not_found("app", key.unwrap_or_default()))?;
+        g.views().restore_session_apps(g, sid).await?;
+        let old = g.views().launched_app(sid, &app);
+        if let Some((id, true)) = &old {
+            return Ok(ok(json!({"view_id": id})));
+        }
+        let call = crate::views::ViewReload {
+            session: Some(sid.clone()),
+            extension: app.extension.clone(),
+            hook: format!("apps/{}", app.key),
+            key: app.key.clone(),
+            view_id: old.map_or_else(String::new, |(id, _)| id),
+        };
+        if g.services().views.reconnect(call).await?
+            && let Some((id, true)) = g.views().launched_app(sid, &app)
+        {
+            return Ok(ok(json!({"view_id": id})));
+        }
+        Err(ApiError::new(
+            409,
+            "app-unavailable",
+            "The extension did not open the app.",
+        ))
+    })
 }
 
 fn lease<'a>(g: &Gateway, r: &'a Request) -> Result<&'a str, ApiError> {
