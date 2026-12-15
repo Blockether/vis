@@ -2,6 +2,30 @@
 
 What each TestFlight build changed. Edit before uploading; the release script never rewrites an existing entry.
 
+## 1.7.1 (12511) — 2026-12-15
+<!-- commit: 1cdaa6e896f36d57d26447a618ebb1189a3b4b28 -->
+
+- Patch Vite and pin direct dependencies exactly
+- V1.7.1
+- V1.7.0
+- Use the right chevron to resume queued messages
+- Link Council senders and show live status inline
+- Remove the pause banner above the composer
+- Edit queued messages in place
+- Share model presets and custom orders across clients
+- Reserve the outline gutter from the first turn
+- Show model priority only in Custom
+- Add queue edit dictation and attachment controls
+- Keep live status clear of the message queue
+- Open pasted text from the queue
+- Play Felt cues in live speech
+- Add a shared model priority editor and preset resolver
+- Open pasted images and edit at the end of the draft
+- Show attached WAV waveforms before playback
+- Keep the leader note on the timeline and in history
+- Transcribe dictation into the draft while recording
+- Play WAV attachments inline in Companion
+
 ## 1.5.0 (12359) — 2026-12-12
 <!-- commit: a15b0a68632e14fd6fb120e077ea76f18f194c24 -->
 
