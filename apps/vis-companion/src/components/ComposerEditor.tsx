@@ -57,7 +57,7 @@ export function ComposerEditor({
   placeholder: string;
   className: string;
   /** The person changed the text. */
-  onEdit: (editor: ComposerEditorElement) => void;
+  onEdit: (editor: ComposerEditorElement, deletedToken?: string) => void;
   /** The caret or the selection moved. */
   onCaret: (editor: ComposerEditorElement) => void;
   onKeyDown: (event: ReactKeyboardEvent<ComposerEditorElement>) => void;
@@ -168,7 +168,7 @@ type ChipHost = { key: string; token: string; host: HTMLElement };
 
 type Latest = RefObject<{
   marks: ComposerMark[];
-  onEdit: (editor: ComposerEditorElement) => void;
+  onEdit: (editor: ComposerEditorElement, deletedToken?: string) => void;
   onCaret: (editor: ComposerEditorElement) => void;
   setChips: (chips: ChipHost[]) => void;
 }>;
@@ -221,9 +221,9 @@ class Box {
       root.addEventListener(type, run);
       this.undo.push(() => root.removeEventListener(type, run));
     };
-    listen('keydown', (event) => this.stepOverChip(event));
+    listen('keydown', (event) => this.chipKey(event));
     listen('beforeinput', (event) => this.beforeInput(event));
-    listen('input', () => this.edited());
+    listen('input', (event) => this.edited(event.inputType));
     // A test or an autofill sets `value` and fires change, as it would on a textarea.
     listen('change', () => this.edited());
     listen('compositionstart', () => {
@@ -274,17 +274,24 @@ class Box {
   /** Puts `text` in place of the selection, as typing would. */
   insert(text: string) {
     const document = this.root.ownerDocument;
-    // Native insertText can turn consecutive newlines into extra blocks. Keep the
-    // plain-text caret for Enter; keep native undo for paste and cut.
+    const range = this.selection();
+    // Native insertText can leave extra breaks on Enter or when replacing a chip.
     if (
-      text !== '\n' && this.focused() && typeof document.execCommand === 'function' &&
+      text !== '\n' && !this.includesChip(range) && this.focused() && typeof document.execCommand === 'function' &&
       document.execCommand('insertText', false, text)
     ) return;
-    const { start, end } = this.selection();
+    this.replace(range, text);
+  }
+
+  private includesChip({ start, end }: Span) {
+    return start !== end && this.pattern()?.test(this.read().slice(start, end));
+  }
+
+  private replace({ start, end }: Span, text: string, deletedToken?: string) {
     const value = this.read();
     this.build(value.slice(0, start) + text + value.slice(end));
     this.select(start + text.length, start + text.length);
-    this.latest.current.onEdit(this.root as ComposerEditorElement);
+    this.latest.current.onEdit(this.root as ComposerEditorElement, deletedToken);
   }
 
   /** Copies the selected text, markers as markers. True when it did. */
@@ -323,29 +330,62 @@ class Box {
     if (live && this.focused()) this.place(live);
   }
 
-  // WebKit can leave the caret stuck beside a non-editable chip.
-  private stepOverChip(event: KeyboardEvent) {
+  private chipKey(event: KeyboardEvent) {
+    if (!this.hosts.size || event.target !== this.root || event.defaultPrevented || this.root.getAttribute('aria-disabled') === 'true') return;
+    if (event.altKey || event.ctrlKey || event.metaKey || this.composing || event.isComposing) return;
+    if (event.key === 'Backspace' || event.key === 'Delete') {
+      this.deleteChip(event, event.key === 'Backspace');
+      return;
+    }
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-    if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || this.composing || event.isComposing) return;
-    if (event.defaultPrevented || !this.hosts.size || event.target !== this.root) return;
-    const caret = this.live();
-    if (!caret || caret.start !== caret.end) return;
+    const selection = this.root.ownerDocument.getSelection();
+    if (!selection?.focusNode || !this.live() || (!selection.isCollapsed && !event.shiftKey)) return;
+    const at = offsetAt(this.root, selection.focusNode, selection.focusOffset);
     const left = event.key === 'ArrowLeft';
+    const chip = this.adjacentChip(at, left);
+    if (!chip) return;
+    event.preventDefault();
+    const next = left ? chip.start : chip.end;
+    if (event.shiftKey) selection.extend(...pointAt(this.root, next));
+    else this.select(next, next);
+  }
+
+  private adjacentChip(at: number, left: boolean) {
     let start = 0;
     for (const [index, node] of this.root.childNodes.entries()) {
       const end = start + pieceOf(node, index, this.root).length;
-      if (node instanceof HTMLElement && node.dataset.mark && caret.start === (left ? end : start)) {
-        event.preventDefault();
-        const next = left ? start : end;
-        this.select(next, next);
-        return;
+      if (node instanceof HTMLElement && node.dataset.mark && at === (left ? end : start)) {
+        return { start, end, token: node.dataset.mark };
       }
       start = end;
     }
   }
 
+  // Phone keyboards may send beforeinput without a keydown.
+  private deleteChip(event: Event, backward: boolean) {
+    const { start, end } = this.selection();
+    if (start !== end) return;
+    const chip = this.adjacentChip(start, backward);
+    if (!chip) return;
+    event.preventDefault();
+    this.replace(chip, '', chip.token);
+  }
+
   private beforeInput(event: InputEvent) {
+    if (event.defaultPrevented || !event.cancelable || event.isComposing || this.composing || this.root.getAttribute('aria-disabled') === 'true') return;
     const type = event.inputType;
+    const deleting = type === 'deleteContentBackward' || type === 'deleteContentForward';
+    if (this.hosts.size && (deleting || (type === 'insertText' && event.data !== null))) {
+      const range = this.live();
+      if (!range) return;
+      if (deleting && range.start === range.end) {
+        this.deleteChip(event, type === 'deleteContentBackward');
+      } else if (this.includesChip(range)) {
+        // WebKit can leave a line break when replacing a non-editable selection.
+        event.preventDefault();
+        this.replace(range, deleting ? '' : event.data ?? '');
+      }
+    }
     if (type === 'insertParagraph' || type === 'insertLineBreak') {
       event.preventDefault();
       this.insert('\n');
@@ -354,9 +394,23 @@ class Box {
     }
   }
 
-  private edited() {
+  private edited(inputType?: string) {
     if (this.composing) return;
+    // WebKit and Chromium leave a filler <br> when the last character before
+    // a chip is deleted. Authored newlines live in text nodes, not this break.
+    let deletedAt: number | undefined;
+    if (inputType?.startsWith('delete')) {
+      for (const host of this.hosts.values()) {
+        const before = host.previousSibling;
+        const filler = isCaretStop(before) ? before.previousSibling : before;
+        if (filler instanceof HTMLBRElement && filler.parentNode === this.root) {
+          deletedAt = offsetAt(this.root, this.root, indexOf(filler));
+          filler.remove();
+        }
+      }
+    }
     this.normalize();
+    if (deletedAt !== undefined) this.select(deletedAt, deletedAt);
     const live = this.live();
     if (live) this.saved = live;
     this.latest.current.onEdit(this.root as ComposerEditorElement);
@@ -569,8 +623,8 @@ function piecesOfText(text: string, pattern: RegExp | null): Piece[] {
   for (const match of text.matchAll(pattern)) {
     const at = match.index ?? 0;
     if (at > offset) pieces.push({ text: text.slice(offset, at) });
-    // Browsers can skip a chip at the start of a line without an editable stop.
-    if (at === 0 || text[at - 1] === '\n') pieces.push({ text: '', stop: true });
+    // Browsers can skip a chip at a line start or beside another chip without an editable stop.
+    if (at === offset || text[at - 1] === '\n') pieces.push({ text: '', stop: true });
     pieces.push({ text: match[0], mark: match[0] });
     offset = at + match[0].length;
   }

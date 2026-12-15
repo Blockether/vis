@@ -138,6 +138,17 @@ it("restarts after removing every image from the shelf, including a reopened dra
   expect(editor().value).toBe("Compare  [IMAGE #1]");
 });
 
+it("removes the image payload on a mobile backspace without a keydown", async () => {
+  renderSessionScreen();
+  await pasteImage();
+  const field = editor();
+  field.focus();
+  field.setSelectionRange(field.value.length, field.value.length);
+  fireEvent(field, new InputEvent("beforeinput", { cancelable: true, inputType: "deleteContentBackward" }));
+  expect(field.value).toBe("");
+  expect(screen.queryByRole("button", { name: "Remove photo-1.png" })).not.toBeInTheDocument();
+});
+
 it.each(["Backspace", "Delete"])(
   "restarts after removing the final image with %s",
   async (key) => {

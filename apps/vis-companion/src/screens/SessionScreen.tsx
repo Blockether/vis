@@ -4297,11 +4297,21 @@ export function SessionScreen({
     addBrowserFiles,
     pickNative: pickNativeAttachments,
   };
+  function replaceComposerToken(token: string, replacement: string) {
+    const editor = composerRef.current;
+    const text = editor?.value ?? '';
+    const mapOffset = (at: number) => text.slice(0, at).split(token).join(replacement).length;
+    const start = mapOffset(editor?.selectionStart ?? 0);
+    const end = mapOffset(editor?.selectionEnd ?? 0);
+    setPrompt((current) => current.split(token).join(replacement));
+    editor?.setSelectionRange(start, end);
+  }
+
   function removeAttachment(id: string) {
     const attachment = attachmentsRef.current.find((item) => item.id === id);
     if (attachment?.reference) {
       const reference = attachment.reference;
-      setPrompt((current) => current.split(reference).join(''));
+      replaceComposerToken(reference, '');
     }
     setAttachments((current) => current.filter((item) => item.id !== id));
     setComposerNotice(null);
@@ -4310,7 +4320,7 @@ export function SessionScreen({
   function removePaste(id: number) {
     const paste = pastes.get(id);
     if (!paste) return;
-    setPrompt((current) => current.replace(paste.token, '').replace(/ {2,}/g, ' '));
+    replaceComposerToken(paste.token, '');
     setPastes((current) => {
       const next = new Map(current);
       next.delete(id);
@@ -4355,7 +4365,7 @@ export function SessionScreen({
     if (!shouldCollapsePaste(content)) {
       // Edited down to something that reads fine inline: drop the chip and let the
       // text live in the composer, exactly as if it had been typed.
-      setPrompt((current) => current.split(previous.token).join(content));
+      replaceComposerToken(previous.token, content);
       setPastes((current) => {
         const next = new Map(current);
         next.delete(editing.id);
@@ -4365,7 +4375,7 @@ export function SessionScreen({
       return;
     }
     const updated = createComposerPaste(editing.id, content);
-    setPrompt((current) => current.split(previous.token).join(updated.token));
+    replaceComposerToken(previous.token, updated.token);
     setPastes((current) => new Map(current).set(updated.id, updated));
     closePasteEditor();
   }
@@ -4474,10 +4484,8 @@ export function SessionScreen({
     const nextPrompt = `${text.slice(0, start)}${paste.token}${text.slice(end)}`;
     setPastes((current) => new Map(current).set(id, paste));
     setPrompt(nextPrompt);
-    window.requestAnimationFrame(() => {
-      const caret = start + paste.token.length;
-      composerRef.current?.setSelectionRange(caret, caret);
-    });
+    const caret = start + paste.token.length;
+    input.setSelectionRange(caret, caret);
   }
 
   // The composer shows a long paste as its token. Copy and cut carry the pasted text.
@@ -4492,7 +4500,7 @@ export function SessionScreen({
     event.clipboardData.setData('text/plain', copied);
     if (event.type !== 'cut') return;
     setPrompt(`${input.value.slice(0, start)}${input.value.slice(end)}`);
-    window.requestAnimationFrame(() => composerRef.current?.setSelectionRange(start, start));
+    input.setSelectionRange(start, start);
   }
 
   async function toggleVoice() {
@@ -7026,9 +7034,15 @@ export function SessionScreen({
                       const position = editor.selectionStart;
                       startTransition(() => setCaret(position));
                     }}
-                    onEdit={(editor) => {
+                    onEdit={(editor, deletedToken) => {
                       const text = editor.value;
                       const position = editor.selectionStart;
+                      // Only an explicit chip deletion drops the last copy's payload.
+                      if (deletedToken && !text.includes(deletedToken) &&
+                          attachmentsRef.current.some((item) => item.reference === deletedToken)) {
+                        setAttachments((current) => current.filter((item) => item.reference !== deletedToken));
+                        if (!attachmentsRef.current.some((item) => item.reference)) imageCounterRef.current = 0;
+                      }
                       const detached = detachLostReferences(text, attachmentsRef.current);
                       if (detached !== attachmentsRef.current) {
                         setAttachments(detached);
@@ -7046,55 +7060,6 @@ export function SessionScreen({
                       });
                     }}
                     onKeyDown={(event) => {
-                      if (
-                        !event.nativeEvent.isComposing &&
-                        !event.altKey &&
-                        !event.ctrlKey &&
-                        !event.metaKey &&
-                        (event.key === 'Backspace' || event.key === 'Delete')
-                      ) {
-                        const editor = event.currentTarget;
-                        const caret = editor.selectionStart;
-                        if (caret === editor.selectionEnd) {
-                          for (const attachment of attachmentsRef.current) {
-                            const token = attachment.reference;
-                            if (!token) continue;
-                            const start = event.key === 'Backspace' ? caret - token.length : caret;
-                            if (
-                              start >= 0 &&
-                              editor.value.slice(start, start + token.length) === token
-                            ) {
-                              event.preventDefault();
-                              const text =
-                                editor.value.slice(0, start) +
-                                editor.value.slice(start + token.length);
-                              setPrompt(text);
-                              // Deleting the marker keystroke by keystroke IS the
-                              // gesture: drop the payload, unless a duplicate token
-                              // elsewhere still backs it.
-                              if (!text.includes(token))
-                                setAttachments((current) =>
-                                  current.filter((item) => item.id !== attachment.id),
-                                );
-                              editor.setSelectionRange(start, start);
-                              recordComposerDraft(text);
-                              return;
-                            }
-                          }
-                          for (const paste of pastes.values()) {
-                            const token = paste.token;
-                            const start = event.key === 'Backspace' ? caret - token.length : caret;
-                            if (start >= 0 && editor.value.slice(start, start + token.length) === token) {
-                              event.preventDefault();
-                              const text = editor.value.slice(0, start) + editor.value.slice(start + token.length);
-                              setPrompt(text);
-                              editor.setSelectionRange(start, start);
-                              recordComposerDraft(text);
-                              return;
-                            }
-                          }
-                        }
-                      }
                       // Asked per keystroke, so a keyboard folded onto a tablet
                       // mid-session changes the answer without a remount.
                       const enterSends = isEnterSendKeyboard();

@@ -111,12 +111,90 @@ describe('ComposerEditor', () => {
     expect(editor.value).toBe(image.token);
   });
 
+  it.each(['', '[IMAGE #1]', 'line\n'])('ignores a browser filler break after deleting text before a chip (%s)', (prefix) => {
+    const { editor } = mount(`${prefix}x[Pasted #1]`, { marks: chips });
+    editor.focus();
+    const chip = editor.querySelector('[data-mark="[Pasted #1]"]')!;
+    const text = chip.previousSibling as Text;
+    text.deleteData(text.length - 1, 1);
+    const filler = document.createElement('br');
+    editor.insertBefore(filler, chip);
+    document.getSelection()!.collapse(editor, Array.from(editor.childNodes).indexOf(filler));
+    fireEvent.input(editor, { inputType: 'deleteContentBackward' });
+    expect(editor.value).toBe(`${prefix}[Pasted #1]`);
+    expect(editor.selectionStart).toBe(prefix.length);
+  });
+
+  it('restores the caret before the chip when deletion leaves a filler after a newline', () => {
+    const { editor } = mount('line\nx[IMAGE #1]');
+    editor.focus();
+    const text = editor.firstChild as Text;
+    text.deleteData(text.length - 1, 1);
+    const filler = document.createElement('br');
+    editor.insertBefore(filler, text.nextSibling);
+    // Chromium can move the native selection past the chip.
+    document.getSelection()!.collapse(editor, 3);
+    fireEvent.input(editor, { inputType: 'deleteContentBackward' });
+    expect(editor.value).toBe('line\n[IMAGE #1]');
+    expect(editor.selectionStart).toBe(5);
+  });
+
+  it('pastes over a selected chip without a native filler line break', () => {
+    const { editor } = mount('[IMAGE #1][Pasted #1]', { marks: chips });
+    editor.focus();
+    editor.setSelectionRange(0, image.token.length);
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: () => true });
+    try {
+      fireEvent.paste(editor, { clipboardData: { files: [], getData: () => 'abc' } });
+      expect(editor.value).toBe('abc[Pasted #1]');
+      expect(editor.selectionStart).toBe(3);
+    } finally {
+      Reflect.deleteProperty(document, 'execCommand');
+    }
+  });
+
+  it('keeps an editable gap between adjacent chips through typing and movement', () => {
+    const { editor } = mount('[IMAGE #1][Pasted #1]', { marks: chips });
+    editor.focus();
+    fireEvent.keyDown(editor, { key: 'ArrowLeft' });
+    const stop = document.getSelection()!.anchorNode!;
+    expect(stop).toBe(editor.querySelector('[data-mark]')!.nextSibling);
+    stop.appendChild(document.createTextNode('  ą'));
+    document.getSelection()!.collapse(stop, 1);
+    fireEvent.input(editor);
+    expect(editor.value).toBe('[IMAGE #1]  ą[Pasted #1]');
+    expect(editor.selectionStart).toBe(image.token.length + 3);
+    fireEvent.keyDown(editor, { key: 'ArrowRight' });
+    expect(editor.selectionStart).toBe(editor.textLength);
+  });
+
+  it.each(['deleteContentBackward', 'deleteContentForward'])('deletes only the adjacent chip on %s', (inputType) => {
+    const { editor } = mount('[IMAGE #1][Pasted #1]', { marks: chips });
+    editor.focus();
+    editor.setSelectionRange(image.token.length, image.token.length);
+    fireEvent(editor, new InputEvent('beforeinput', { cancelable: true, inputType }));
+    const backward = inputType === 'deleteContentBackward';
+    expect(editor.value).toBe(backward ? '[Pasted #1]' : image.token);
+    expect(editor.selectionStart).toBe(backward ? 0 : image.token.length);
+  });
+
+  it('extends and retracts a selection across adjacent chips and replaces just the selection', () => {
+    const { editor } = mount('[IMAGE #1][Pasted #1]', { marks: chips });
+    editor.focus();
+    for (const key of ['ArrowLeft', 'ArrowLeft', 'ArrowRight']) fireEvent.keyDown(editor, { key, shiftKey: true });
+    expect(editor.selectionStart).toBe(image.token.length);
+    expect(editor.selectionEnd).toBe(editor.textLength);
+    fireEvent(editor, new InputEvent('beforeinput', { cancelable: true, inputType: 'insertText', data: 'x' }));
+    expect(editor.value).toBe('[IMAGE #1]x');
+    expect(editor.selectionStart).toBe(editor.textLength);
+  });
+
   it('leaves text, selections and modified arrows to the browser', () => {
     const { editor } = mount('a[IMAGE #1]b');
     editor.focus();
     editor.setSelectionRange(1, 1);
     expect(fireEvent.keyDown(editor, { key: 'ArrowLeft' })).toBe(true);
-    expect(fireEvent.keyDown(editor, { key: 'ArrowRight', shiftKey: true })).toBe(true);
+    expect(fireEvent.keyDown(editor, { key: 'ArrowRight', altKey: true })).toBe(true);
     editor.setSelectionRange(1, 2 + image.token.length);
     expect(fireEvent.keyDown(editor, { key: 'ArrowRight' })).toBe(true);
   });

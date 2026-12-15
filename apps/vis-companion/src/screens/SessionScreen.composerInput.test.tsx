@@ -220,6 +220,24 @@ describe('native composer input', () => {
     expect(composer.value).toMatch(/^Before \[Pasted #1[^\]]*\] after$/);
   });
 
+  it('keeps consecutive pastes together before the suffix and preserves authored spaces on removal', () => {
+    renderSessionScreen();
+    const composer = screen.getByLabelText('Message Vis') as ComposerEditorElement;
+    composer.focus();
+    fireEvent.input(composer, { target: { value: 'a  b' } });
+    composer.setSelectionRange(2, 2);
+    for (const body of ['one', 'two']) {
+      fireEvent.paste(composer, { clipboardData: { files: [], getData: () => `${body}\n`.repeat(50) } });
+      expect(composer.value.slice(composer.selectionStart)).toBe(' b');
+    }
+    expect(composer.querySelectorAll('[data-mark]')).toHaveLength(2);
+    fireEvent.click(screen.getAllByRole('button', { name: /Remove pasted block/ })[0]);
+    expect(composer.value.slice(composer.selectionStart)).toBe(' b');
+    fireEvent.click(screen.getByRole('button', { name: /Remove pasted block/ }));
+    expect(composer.value).toBe('a  b');
+    expect(composer.selectionStart).toBe(2);
+  });
+
   it('edits and removes a collapsed paste from its chip in the composer', async () => {
     await act(async () => {
       renderSessionScreen();
