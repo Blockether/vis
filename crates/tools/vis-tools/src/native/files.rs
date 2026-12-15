@@ -196,13 +196,10 @@ impl FileGrant {
             return Err(invalid());
         }
         let path = Path::new(requested);
-        let absolute = if sdk {
-            self.scope.root.join(path)
-        } else if let Ok(tail) = path.strip_prefix("~") {
-            self.scope.home.join(tail)
-        } else {
-            self.scope.root.join(path)
-        };
+        let absolute = path.strip_prefix("~").map_or_else(
+            |_| self.scope.root.join(path),
+            |tail| self.scope.home.join(tail),
+        );
         let normalized = lexical(&absolute);
         if sdk
             && (!normalized.starts_with(&self.scope.root)
@@ -936,6 +933,27 @@ mod preview_tests {
         fn gate(&self, _: Access, _: &Path) -> Result<(), String> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn sdk_expands_home_before_checking_the_project_boundary() {
+        let root = PathBuf::from("/home/user/repo");
+        let grant = FileGrant {
+            scope: Scope {
+                session: "s".into(),
+                namespace: vis_guest::Namespace("s".into()),
+                root: root.clone(),
+                scratch: None,
+                home: PathBuf::from("/home/user"),
+            },
+            live: Arc::new(Open),
+        };
+        let resolve = |path| grant.path(path, Access::Read, true);
+        assert_eq!(resolve("~/repo/file").unwrap(), root.join("file"));
+        assert_eq!(resolve("~name").unwrap(), root.join("~name"));
+        assert!(resolve("~").is_err());
+        assert!(resolve("~/repo/../other").is_err());
+        assert!(grant.path("~/repo", Access::Write, true).is_err());
     }
 
     fn numbered(count: u64) -> String {
