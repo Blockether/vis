@@ -66,18 +66,17 @@ impl Model {
         report: &mut impl FnMut(u32),
     ) -> Result<Value, String> {
         self.0.set_language(None).map_err(failed)?;
-        let chunks = decode(&self.0, pcm, windows, report)?;
-        Ok(crate::transcript::render_timed(&chunks))
+        decode(pcm, windows, |part| self.0.transcribe(part, None), report)
     }
 }
 
 /// Decodes whole windows split at pauses, reporting percent done.
 fn decode(
-    model: &vis_infer::Model,
     pcm: &[f32],
     windows: &[std::ops::Range<usize>],
+    mut transcribe: impl FnMut(&[f32]) -> Result<String, vis_infer::Error>,
     report: &mut impl FnMut(u32),
-) -> Result<Vec<(f64, f64, String)>, String> {
+) -> Result<Value, String> {
     let mut spans = Vec::new();
     for window in windows {
         for part in vis_infer::split(
@@ -93,7 +92,7 @@ fn decode(
     }
     let mut chunks = Vec::with_capacity(spans.len());
     for (index, span) in spans.iter().enumerate() {
-        let text = model.transcribe(&pcm[span.clone()], None).map_err(failed)?;
+        let text = transcribe(&pcm[span.clone()]).map_err(failed)?;
         chunks.push((seconds(span.start, RATE), seconds(span.end, RATE), text));
         let done = index
             .saturating_add(1)
@@ -105,7 +104,8 @@ fn decode(
                 .min(99),
         );
     }
-    Ok(chunks)
+    // Clean each window separately. Joining first removes words repeated across pauses.
+    Ok(crate::transcript::render_timed(&chunks))
 }
 
 impl Stream {
@@ -133,20 +133,12 @@ impl Stream {
     /// word errors in 640 ms chunks, 5.1% with full context.
     pub(crate) fn finish(mut self) -> Result<Value, String> {
         self.pcm.extend(self.resampler.flush());
-        let chunks = decode(
-            &self.model,
+        decode(
             &self.pcm,
             std::slice::from_ref(&(0..self.pcm.len())),
+            |part| self.model.transcribe(part, None),
             &mut |_| {},
-        )?;
-        let text = chunks
-            .iter()
-            .map(|(_, _, text)| text.trim())
-            .filter(|text| !text.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ");
-        let end = seconds(self.received, LIVE_RATE);
-        Ok(crate::transcript::render_timed(&[(0.0, end, text)]))
+        )
     }
 }
 
@@ -253,6 +245,49 @@ pub(crate) fn resample_to(pcm: Vec<f32>, rate: u32, target: u32) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn final_decode_keeps_repeated_words_across_windows() {
+        let mut replies = ["Tak.", "Tak, dalej."].into_iter();
+        let pcm = vec![0.0; 24 * 16_000];
+        let row = decode(
+            &pcm,
+            std::slice::from_ref(&(0..pcm.len())),
+            |_| Ok(replies.next().unwrap().to_owned()),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(row["text"], "Tak. Tak, dalej.");
+    }
+
+    /// Set VIS_INFER_GIGAAM to the model directory and VIS_INFER_WAV to a speech clip.
+    #[test]
+    fn live_final_matches_file_on_the_same_audio() {
+        let (Some(dir), Some(wav)) = (
+            std::env::var_os("VIS_INFER_GIGAAM"),
+            std::env::var_os("VIS_INFER_WAV"),
+        ) else {
+            return;
+        };
+        let mut model = Model::open(Path::new(&dir)).unwrap();
+        let (rate, source) = crate::speech::mono(&std::fs::read(wav).unwrap()).unwrap();
+        // Give both paths the same 16-bit microphone samples at the live wire rate.
+        let wire = resample_to(source, rate, LIVE_RATE);
+        let wav = crate::speech::wav(LIVE_RATE, &wire).unwrap().bytes;
+        let (_, wire) = crate::speech::mono(&wav).unwrap();
+        let pcm = resample(wire.clone(), LIVE_RATE);
+        let mut stream = model.start(None).unwrap();
+        let mut offset = 0;
+        for frame in wire.chunks(480) {
+            stream.feed(frame, offset).unwrap();
+            offset += frame.len();
+        }
+        let live = stream.finish().unwrap();
+        let file = model
+            .batch(&pcm, std::slice::from_ref(&(0..pcm.len())), &mut |_| {})
+            .unwrap();
+        assert_eq!(live, file);
+    }
 
     #[test]
     fn pieces_resample_like_one_call() {
