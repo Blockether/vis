@@ -37,6 +37,7 @@ def check(work):
     tag = release["TARGET_TAGS"][target].replace("darwin-", "macos-")
     release["stage_jail"](target, work)
     packages, _ = release["bundle_runtimes"](target, work)
+    failed = []
     for pin in packages:
         package = work / "runtimes" / pin["id"] / pin["version"]
         descriptor = json.loads((package / "vis-runtime.json").read_bytes())
@@ -54,7 +55,14 @@ def check(work):
         env = dict(os.environ, VIS_HOME=str(home), VIS_GATEWAY_RESOURCES=str(work),
                    VIS_TEST_SESSION_PACKAGE=str(package), VIS_TEST_HOME_PROBE=probe)
         env["PATH"] = os.pathsep.join([str(work), str(Path(sys.executable).parent), env["PATH"]])
-        sp.run("cargo test --locked -j2 -p vis-gateway-server --lib session_home_matches_native_expansion -- --ignored --nocapture".split(), env=env, check=True)
+        command = (
+            "cargo test --locked -j2 -p vis-gateway-server --lib "
+            "session_home_matches_native_expansion -- --ignored --nocapture"
+        )
+        if sp.run(command.split(), env=env).returncode:
+            failed.append(pin["id"])
+    if failed:
+        raise SystemExit(f"Failed home probes: {failed}")
 
 
 if __name__ == "__main__":

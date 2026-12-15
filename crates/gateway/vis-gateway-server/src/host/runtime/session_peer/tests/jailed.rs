@@ -14,6 +14,7 @@ use vis_guest::native::session_peer::{
     },
     wire::{Codec, Limits},
 };
+use vis_guest::native::{LaunchPurpose, LaunchStdio, Launcher, WorkerProcess};
 
 #[derive(Default)]
 struct Calls {
@@ -55,6 +56,26 @@ const FOREGROUND: Duration = Duration::from_millis(250);
 
 fn path(name: &str) -> PathBuf {
     std::env::var_os(name).map(PathBuf::from).unwrap()
+}
+
+struct TestLauncher<L>(L);
+
+impl<L: Launcher> Launcher for TestLauncher<L> {
+    fn spawn(
+        &self,
+        command: std::process::Command,
+        purpose: LaunchPurpose,
+        mut stdio: LaunchStdio,
+    ) -> std::io::Result<Box<dyn WorkerProcess>> {
+        // Keep interpreter startup errors visible when the peer closes before hello.
+        #[cfg(windows)]
+        let handle =
+            std::os::windows::io::AsHandle::as_handle(&std::io::stderr()).try_clone_to_owned()?;
+        #[cfg(unix)]
+        let handle = std::os::fd::AsFd::as_fd(&std::io::stderr()).try_clone_to_owned()?;
+        stdio.stderr = Some(handle.into());
+        self.0.spawn(command, purpose, stdio)
+    }
 }
 
 fn launch(
@@ -100,7 +121,7 @@ fn launch_session(
     let peer = Session::launch(
         Launch {
             generation,
-            launcher: Arc::new(launcher),
+            launcher: Arc::new(TestLauncher(launcher)),
             run_dir: &scratch,
             offer: Offer {
                 codec: codec.clone(),
@@ -114,9 +135,14 @@ fn launch_session(
         || super::super::live::session_command(&package, &scope.root, &scope.home, &scratch),
     )
     .unwrap();
+    let mut context = vis_testkit::load_fixture("session-context");
+    if probe_home {
+        context["filesystem"]["project"]["path"] = json!(scope.root);
+        context["filesystem"]["lib"]["path"] = json!(scope.home);
+    }
     peer.configure(
         1,
-        vis_testkit::load_fixture("session-context"),
+        context,
         json!([{
             "id":"test.echo", "path":["test_echo"],
             "params":[{"name":"name","required":true,"kind":"positional_or_keyword"}]
