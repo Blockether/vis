@@ -172,14 +172,15 @@ jobs:
         if: runner.environment != 'self-hosted' && !inputs.manual_run
         with:
           key: pack-${{ inputs.target }}
+      # Cargo restores target/ from older builds. Keep release inputs outside it.
       - uses: actions/download-artifact@v8
         with:
           name: agent-${{ inputs.target }}
-          path: target/staged
+          path: release-inputs/bin
       - uses: actions/download-artifact@v8
         with:
           name: tui-${{ inputs.tui_key }}-${{ inputs.target }}
-          path: target/staged
+          path: release-inputs/bin
           github-token: ${{ github.token }}
           run-id: ${{ inputs.tui_run || github.run_id }}
       - uses: actions/download-artifact@v8
@@ -188,7 +189,7 @@ jobs:
           name: manual-${{ inputs.manual_key }}-${{ inputs.target }}
           github-token: ${{ github.token }}
           run-id: ${{ inputs.manual_run }}
-          path: target/manual
+          path: release-inputs/manual
       - name: Build and verify release archives
         env:
           MANUAL_RUN: ${{ inputs.manual_run }}
@@ -196,12 +197,12 @@ jobs:
         run: |
           git config --global --add safe.directory "$PWD"
           case "$RUNNER_OS" in Windows) exe=.exe ;; *) exe= ;; esac
-          chmod +x "target/staged/vis-agent$exe" "target/staged/vis-tui$exe"
-          staged=(--agent "target/staged/vis-agent$exe" --tui "target/staged/vis-tui$exe")
+          chmod +x "release-inputs/bin/vis-agent$exe" "release-inputs/bin/vis-tui$exe"
+          staged=(--agent "release-inputs/bin/vis-agent$exe" --tui "release-inputs/bin/vis-tui$exe")
           if [ -n "$MANUAL_RUN" ]; then
-            staged+=(--manual-dir target/manual)
+            staged+=(--manual-dir release-inputs/manual)
           else
-            staged+=(--save-manual target/manual)
+            staged+=(--save-manual release-inputs/manual)
           fi
           run_script=()
           if [ "$RUNNER_OS" = Windows ]; then run_script=(python); fi
@@ -215,7 +216,7 @@ jobs:
         if: inputs.manual_run == ''
         with:
           name: manual-${{ inputs.manual_key }}-${{ inputs.target }}
-          path: target/manual/
+          path: release-inputs/manual/
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
