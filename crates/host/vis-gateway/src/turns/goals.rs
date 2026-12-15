@@ -201,7 +201,7 @@ pub(super) fn project(policy: &TurnPolicy, request: &mut driver::CallRequest) {
             .map_or(context::SnapshotFormat::Json, |runtime| {
                 runtime.snapshot_format()
             });
-        if let Some(snapshot) = context::format_snapshot(&fields, format) {
+        if let Some(snapshot) = context::session_snapshot(&fields, format) {
             request
                 .request_mut()
                 .messages

@@ -25,6 +25,74 @@
     {"$ref": "#/$defs/error_reply"}
   ],
   "$defs": {
+    "session_identity": {
+      "type": "object",
+      "properties": {"id": {"type": "string", "minLength": 1}},
+      "required": ["id"]
+    },
+    "session_context": {
+      "description": "The host replaces this snapshot before each block. Optional facts are absent when unavailable. Access keys refer to filesystem.roots by name. No root grants access by itself.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cwd": {"type": "string"},
+        "session": {
+          "$ref": "#/$defs/session_identity",
+          "properties": {
+            "runtime_id": {"type": "string"},
+            "root": {"type": "string"},
+            "turn": {"type": "integer"},
+            "scope": {"type": "object"},
+            "access": {
+              "type": "object",
+              "properties": {
+                "is_jailed": {"type": "boolean"},
+                "changes_require": {"const": "reload"},
+                "builtin_roots": {"type": "array"},
+                "deny": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}},
+                "network": {"type": "object"},
+                "filesystem": {"type": "object", "additionalProperties": {"enum": ["read-only", "read-write"]}}
+              }
+            },
+            "agent": {"type": "object"},
+            "council": {"type": "object"},
+            "apps": {"type": "array"},
+            "shells": {"type": "object"},
+            "env": {"type": "object"},
+            "vc": {"type": "object"},
+            "goal_status": {"type": "string"},
+            "goal_objective": {"type": "string"},
+            "utilization": {"type": "object"}
+          }
+        },
+        "filesystem": {
+          "type": "object",
+          "properties": {
+            "roots": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {"path": {"type": "string", "minLength": 1}, "description": {"type": "string"}},
+                "required": ["path"]
+              }
+            }
+          },
+          "required": ["roots"]
+        }
+      }
+    },
+    "context_delta": {
+      "description": "JSON Pointer keys replace values relative to the named scope. The empty pointer replaces the scope. Null is a value; remove lists deleted pointers. Finished shell rows are output data.",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "patternProperties": {"^(?:/(?:[^~/]|~[01])*)*$": {}},
+      "properties": {
+        "remove": {"type": "array", "minItems": 1, "items": {"type": "string", "format": "json-pointer"}},
+        "finished": {"type": "array"}
+      }
+    },
     "id": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
     "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
     "features": {"$ref": "runtime-package.json#/$defs/session_features"},
@@ -213,7 +281,7 @@
         "id": {"$ref": "#/$defs/id"},
         "op": {"const": "configure"},
         "revision": {"$ref": "#/$defs/revision"},
-        "context": {"type": "object"},
+        "context": {"$ref": "#/$defs/session_context"},
         "tools": {
           "type": "array",
           "items": {

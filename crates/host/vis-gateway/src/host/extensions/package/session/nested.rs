@@ -68,12 +68,11 @@ pub(super) async fn invoke(
     ancestors.push((export.worker, call.clone()));
     scope.chains.borrow_mut().insert(call.clone(), ancestors);
     let _guard = ChainGuard(scope.chains, call.clone());
-    let context = scope.session.map_or_else(Object::new, |sid| {
-        Object::from_iter([
-            ("session_id".into(), json!(sid)),
-            ("has_attachment_store".into(), json!(true)),
-        ])
-    });
+    let mut context =
+        vis_engine::context::SessionContext::extension(scope.session.unwrap_or_default());
+    if scope.session.is_some() {
+        context.insert("has_attachment_store".into(), json!(true));
+    }
     let request = Call {
         package: None,
         call: call.clone(),

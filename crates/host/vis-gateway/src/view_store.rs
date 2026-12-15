@@ -65,6 +65,45 @@ impl ViewStore {
         Ok(rows)
     }
 
+    /// Only notes from this session enter the model context, never the view tree.
+    pub(crate) fn app_notes(&self, sid: &str) -> db::Result<Vec<serde_json::Value>> {
+        use serde_json::{Value, json};
+        let Some(dir) = self.scope(Some(sid)) else {
+            return Ok(Vec::new());
+        };
+        let pages: Vec<Value> = match fs::read(dir.join("page-notes.json")) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(err) => return Err(err.into()),
+        };
+        let apps = self.list(Some(sid))?.into_iter().filter(|row| {
+            row.result.is_none()
+                && row.view.get("placement").and_then(Value::as_str) == Some("attachment")
+                && row.view.get("is_archived").and_then(Value::as_bool) != Some(true)
+        });
+        let mut notes = Vec::new();
+        for (kind, row) in pages
+            .into_iter()
+            .map(|row| ("page", row))
+            .chain(apps.map(|r| ("app", r.view)))
+        {
+            if let (Some(id), Some(note)) = (
+                row.get("id").and_then(Value::as_str),
+                row.get("agent_note").and_then(Value::as_str),
+            ) {
+                notes.push(
+                    json!({"kind":kind,"id":id,"title":row.get("title").and_then(Value::as_str),"agent_note":note}),
+                );
+            }
+        }
+        notes.sort_by(|a, b| {
+            a.get("id")
+                .and_then(Value::as_str)
+                .cmp(&b.get("id").and_then(Value::as_str))
+        });
+        Ok(notes)
+    }
+
     pub(crate) fn note(
         &self,
         sid: &str,

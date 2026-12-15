@@ -45,6 +45,7 @@ pub(super) struct Facts {
     scope: (i64, i64),
     saved: Option<Value>,
     measured: Option<Value>,
+    pub(super) apps: Vec<Value>,
 }
 
 pub(super) fn read(db: &dyn db::Store, sid: &str) -> db::Result<Option<Facts>> {
@@ -62,6 +63,7 @@ pub(super) fn read(db: &dyn db::Store, sid: &str) -> db::Result<Option<Facts>> {
         scope: (turn, iter),
         saved,
         measured,
+        apps: Vec::new(),
     }))
 }
 
@@ -72,6 +74,7 @@ impl Facts {
             scope,
             saved,
             measured,
+            apps,
         } = self;
         let vcs_kind = page.root.as_deref().map(crate::host::vc::vcs_kind);
         let home = std::env::var_os("HOME").map(PathBuf::from);
@@ -93,6 +96,7 @@ impl Facts {
             goal: page.session.goal.as_ref(),
             saved: saved.as_ref(),
         });
+        view["session_apps"] = Value::Array(apps);
         if let (Some(measured), Some(fields)) = (measured, view.as_object_mut()) {
             fields.insert("session_utilization".into(), measured);
         }

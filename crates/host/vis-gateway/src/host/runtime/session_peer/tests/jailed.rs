@@ -133,7 +133,7 @@ fn launch(
     .unwrap();
     peer.configure(
         1,
-        json!({"filesystem_roots": []}),
+        json!({"session":{"id":"example","access":{"filesystem":{}}},"filesystem":{"roots":{}}}),
         json!([{
             "id":"test.echo", "path":["test_echo"],
             "params":[{"name":"name","required":true,"kind":"positional_or_keyword"}]

@@ -1115,7 +1115,13 @@ impl Store for NativeStore {
     }
     fn session_context(&self, id: String) -> StoreFuture<'_, Option<Value>> {
         let sid = id.clone();
-        let facts = self.call(move |w| context::read(&*w.db, &id));
+        let facts = self.call(move |w| {
+            let mut facts = context::read(&*w.db, &id)?;
+            if let Some(snapshot) = &mut facts {
+                snapshot.apps = w.views.app_notes(&id)?;
+            }
+            Ok(facts)
+        });
         Box::pin(async move { Ok(facts.await?.map(|facts| facts.project(&sid))) })
     }
     fn session_mark_read(

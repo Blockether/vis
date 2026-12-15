@@ -93,10 +93,7 @@ pub(super) fn callback(target: String, session: &str, arguments: Object) -> Opti
         target,
         kind: CallKind::Callback,
         arguments,
-        context: (!session.is_empty())
-            .then(|| ("session_id".into(), json!(session)))
-            .into_iter()
-            .collect(),
+        context: vis_engine::context::SessionContext::extension(session),
     })
 }
 

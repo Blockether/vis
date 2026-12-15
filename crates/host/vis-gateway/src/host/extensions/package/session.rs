@@ -118,6 +118,7 @@ pub(in crate::host) struct Extensions {
     activity: Option<Rc<services::activity::Activity>>,
     providers: BTreeMap<String, providers::Provider>,
     prompts: Vec<Prompt>,
+    context_workers: Vec<usize>,
     hooks: Vec<OpHook>,
     pub(in crate::host) guidance_roots: Vec<PathBuf>,
     pub(in crate::host) project_names: BTreeSet<String>,
@@ -1887,6 +1888,9 @@ impl Extensions {
             });
         }
         self.hooks.extend(declared_hooks(decl, &bound, index));
+        if decl["context"].is_object() && bound.bound.iter().any(|id| id == "context") {
+            self.context_workers.push(index);
+        }
         let callback = decl["prompt"].is_object() && bound.bound.iter().any(|id| id == "prompt");
         if let Some(text) = extension_prompt(decl, bound.prompt, callback) {
             self.prompts.push(Prompt {
@@ -2010,7 +2014,10 @@ impl Extensions {
                     result.push(text);
                     continue;
                 };
-                let supplied = self.prompt_callback(worker, facts).await;
+                let supplied = self
+                    .facts_callback(worker, facts, "prompt")
+                    .await
+                    .and_then(|v| v.as_str().filter(|s| !s.is_empty()).map(str::to_owned));
                 *slot = supplied.or_else(|| slot.take().filter(|old| !old.is_empty()));
                 if slot.is_none() {
                     continue;
@@ -2021,11 +2028,30 @@ impl Extensions {
         result
     }
 
-    async fn prompt_callback(
+    /// Sample once per turn so the prompt and all blocks see the same facts.
+    pub(in crate::host) async fn context_facts(
+        &self,
+        facts: &vis_core::store::SessionFacts,
+    ) -> Object {
+        let mut fields = Object::new();
+        for &worker in &self.context_workers {
+            let Some(Value::Object(values)) = self.facts_callback(worker, facts, "context").await
+            else {
+                continue;
+            };
+            for (key, value) in values {
+                fields.entry(key).or_insert(value);
+            }
+        }
+        fields
+    }
+
+    async fn facts_callback(
         &self,
         worker: usize,
         facts: &vis_core::store::SessionFacts,
-    ) -> Option<String> {
+        target: &str,
+    ) -> Option<Value> {
         let root = facts
             .root
             .as_ref()
@@ -2045,16 +2071,15 @@ impl Extensions {
         let callback = live.peer.request(Frame::Call(Call {
             package: None,
             call: CallId(id),
-            target: "prompt".into(),
+            target: target.into(),
             kind: CallKind::Callback,
             arguments,
-            context: Object::from_iter([("session_id".into(), json!(session))]),
+            context: vis_engine::context::SessionContext::extension(session),
         }));
-        let value = tokio::time::timeout(Duration::from_secs(10), callback)
+        tokio::time::timeout(Duration::from_secs(10), callback)
             .await
             .ok()?
-            .ok()?;
-        value.as_str().filter(|s| !s.is_empty()).map(str::to_owned)
+            .ok()
     }
 
     fn export(&self, name: &str) -> Option<&Export> {

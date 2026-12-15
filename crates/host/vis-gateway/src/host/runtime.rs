@@ -53,6 +53,7 @@ use vis_core::{
     store::{ModelPin, NewSession, SessionFacts, Store},
 };
 use vis_engine::{
+    context::SessionContext,
     driver::{Cancel, Invocation, Run, Tools},
     prompt,
     transcript::ToolResult,
@@ -568,7 +569,10 @@ impl Installed {
         }
         let live = Rc::new(RefCell::new(None));
         let folds = Rc::default();
+        let extension_facts =
+            SessionContext::extension_facts(extensions.context_facts(facts).await);
         let lazy = LazyWorker {
+            extension_facts,
             store: self.store.clone(),
             attachment_owner,
             home: self.home.clone(),
@@ -595,9 +599,11 @@ impl Installed {
             sampling,
             skills: self.skill_gate(&facts.session.id),
         };
-        let (base, mut input, standing) = self
+        let (base, mut input, mut standing) = self
             .prompt_parts(facts, &lazy.extensions.guidance_roots)
             .await?;
+        standing.extend(lazy.extension_facts.clone());
+        input.standing_baseline = Some(standing.clone());
         let child = standing
             .get("agent")
             .is_some_and(|agent| agent.get("role").and_then(Value::as_str) == Some("subagent"));
@@ -902,7 +908,8 @@ pub(super) struct LazyWorker {
     turn_id: Option<String>,
     live_turn: bool,
     position: Option<u64>,
-    session_context: RefCell<Value>,
+    extension_facts: Object,
+    session_context: RefCell<SessionContext>,
     shell_context: vis_tools::native::ShellContext,
     live: Rc<crate::turns::LiveCapabilities>,
     folds: Rc<RefCell<Vec<vis_engine::fold::Intent>>>,
@@ -1503,18 +1510,21 @@ impl LazyWorker {
             return Ok(());
         };
         let sid = &self.facts.session.id;
-        let mut data = self.session_context.borrow().clone();
-        let Some(fields) = data["session"].as_object_mut() else {
-            return Ok(());
-        };
-        if let Some(measured) = self
+        let snapshot = self
             .store
-            .session_utilization(sid.clone())
+            .session_context(sid.clone())
             .await
-            .map_err(|error| io::Error::other(format!("{error:?}")))?
-        {
-            fields.insert("utilization".into(), measured);
-        }
+            .map_err(|error| io::Error::other(format!("{error:?}")))?;
+        let mut data = snapshot
+            .as_ref()
+            .and_then(Value::as_object)
+            .map(SessionContext::from_snapshot)
+            .unwrap_or_default()
+            .with_worker(&self.session_context.borrow());
+        let root = data.project_root().map(PathBuf::from);
+        let fields = &mut data.session;
+        fields.extend(self.extension_facts.clone());
+        fields.shift_remove("council");
         self.shell_context.sample(sid).await;
         fields.insert("shells".into(), self.shell_context.current(sid));
         if let Some(position) = self.position {
@@ -1526,21 +1536,10 @@ impl LazyWorker {
                 }),
             );
         }
-        if let Some(facts) = gw
-            .services()
-            .store
-            .session_scope(sid.clone())
-            .await
-            .map_err(|error| io::Error::other(format!("{error:?}")))?
-            && let Some(goal) = facts.session.goal
-        {
-            crate::turns::goals::context_fields(fields, &goal);
-        }
         let child = self.store.agent_get(sid.clone()).await.ok().flatten();
-        let mut agent = json!({
-            "role": if child.is_some() { "subagent" } else { "leader" },
-            "session_id":sid, "leader_id":sid, "interactive":self.facts.session.channel != "cli",
-        });
+        let mut agent = fields.shift_remove("agent").unwrap_or_else(
+            || json!({"role":"leader","interactive":self.facts.session.channel != "cli"}),
+        );
         if let Some(child) = child {
             for key in [
                 "parent_id",
@@ -1580,12 +1579,6 @@ impl LazyWorker {
                 json!({"default_group_id":group,"pending_replies":pending}),
             );
         }
-        // The worker's admitted session root, not a path it cannot read.
-        let root = fields
-            .get("access")
-            .and_then(|access| access.pointer("/filesystem_roots/0/path"))
-            .and_then(Value::as_str)
-            .map(PathBuf::from);
         let mut environment =
             session_facts::environment(root, ToolClock(Instant::now()).wall_ms()).await;
         if let Some(facts) = environment.as_object_mut() {
@@ -1609,7 +1602,7 @@ impl LazyWorker {
             "session_council".into(),
             fields.get("council").cloned().unwrap_or(Value::Null),
         );
-        worker.configure_context(data).await?;
+        worker.configure_context(data.runtime()).await?;
         if self.live_turn
             && let Err(error) = self
                 .store
@@ -1812,7 +1805,7 @@ impl LazyWorker {
                 shell_on,
             },
             handles: bindings.handles.clone(),
-            context: Value::Null,
+            context: SessionContext::default(),
             capabilities: None,
         });
         #[cfg(unix)]
@@ -1907,18 +1900,25 @@ impl LazyWorker {
         };
         let sid = &self.facts.session.id;
         let id = &self.facts.session.runtime_id;
-        self.session_context
-            .replace(json!({"session":{"id":sid,"runtime_id":id,"root":root_dir,
-                    "vc":{"kind":root_dir.to_str().map_or("none", crate::host::vc::vcs_kind)},
-                    "access":{"is_jailed":authority_enabled,"builtin_roots":named_roots.1,
-                        "filesystem_roots":filesystem_roots}},
-                    "filesystem_roots":filesystem_roots}));
+        let worker_fields = Object::from_iter([
+            ("id".into(), json!(sid)),
+            ("runtime_id".into(), json!(id)),
+            ("root".into(), json!(root_dir)),
+            (
+                "vc".into(),
+                json!({"kind":root_dir.to_str().map_or("none", crate::host::vc::vcs_kind)}),
+            ),
+            ("access".into(), worker_access(&policy, &named_roots.1)),
+        ]);
+        self.session_context.replace(
+            SessionContext::worker(worker_fields, filesystem_roots).map_err(io::Error::other)?,
+        );
         let peer = started
             .take()
             .ok_or_else(|| io::Error::other("Session peer did not start."))?;
         peer.bind(self, bindings, has_shell)?;
         let context = self.session_context.borrow().clone();
-        peer.configure(context).await?;
+        peer.configure(context.runtime()).await?;
         let live = session_peer::live::Live::start(peer, self).await?;
         if let Some(saved) = &mut continuity {
             saved.context.clone_from(&self.session_context.borrow());
@@ -2006,6 +2006,46 @@ fn worker_reads(state: &Path, session: &str, policy: &Policy) -> Vec<PathBuf> {
             .is_none()
     });
     paths
+}
+
+fn worker_access(policy: &Policy, builtin: &[Value]) -> Value {
+    let mut access = Object::from_iter([
+        ("is_jailed".into(), json!(policy.enabled)),
+        ("builtin_roots".into(), json!(builtin)),
+    ]);
+    let mut deny = Object::new();
+    for (key, rules) in [
+        ("read", &policy.deny_read),
+        ("write", &policy.deny_write),
+        ("exec", &policy.deny_exec),
+    ] {
+        if !rules.is_empty() {
+            deny.insert(
+                key.into(),
+                json!(rules.iter().map(|rule| rule.as_str()).collect::<Vec<_>>()),
+            );
+        }
+    }
+    if !deny.is_empty() {
+        access.insert("deny".into(), Value::Object(deny));
+    }
+    let net = &policy.network;
+    if *net != Default::default() {
+        let rules: Vec<_> = net
+            .rules
+            .iter()
+            .map(|rule| {
+                let allow: Vec<_> = rule
+                    .allow
+                    .iter()
+                    .map(|item| json!({"method":item.method,"path":item.path}))
+                    .collect();
+                json!({"host":rule.host,"methods":rule.methods,"ports":rule.ports,"allow":allow})
+            })
+            .collect();
+        access.insert("network".into(), json!({"allowed_domains":net.allowed_domains,"denied_domains":net.denied_domains,"exclude_domains":net.exclude_domains,"allow_private":net.allow_private,"inbound_ports":net.inbound,"rules":rules}));
+    }
+    Value::Object(access)
 }
 
 /// The `Path` bindings of the declared roots that the worker policy grants.

@@ -191,7 +191,8 @@ async fn preserves_remote_faults_and_keeps_prompt_separate_from_tools() {
     let extension = Extension::new()
         .tool(relay)
         .prompt("Static prompt")
-        .prompt_callback(|_, facts| {
+        .prompt_callback(|ctx, facts| {
+            assert_eq!(ctx.session_id(), Some(facts.session_id.as_str()));
             Box::pin(async move { Ok(format!("Session: {}", facts.session_id)) })
         });
     with_worker(extension, TIMEOUT, async |mut host| {
@@ -206,7 +207,7 @@ async fn preserves_remote_faults_and_keeps_prompt_separate_from_tools() {
             .request(
                 json!({"op":"call","call":"prompt","target":"prompt","kind":"callback","arguments":{
             "session_id":"test","cwd":"/t","session_root":"/t","project_root":"/t","channel":"tui"
-        },"context":{}}),
+        },"context":{"session":{"id":"test"}}}),
             )
             .await
             .expect("prompt request");

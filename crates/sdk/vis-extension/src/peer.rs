@@ -58,6 +58,11 @@ impl CallContext {
         &self.context
     }
 
+    /// The host omits the session for calls outside one.
+    pub fn session_id(&self) -> Option<&str> {
+        self.context.get("session")?.get("id")?.as_str()
+    }
+
     pub fn limits(&self) -> &Object {
         &self.limits
     }

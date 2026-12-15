@@ -29,7 +29,12 @@ Missing a helper or variable? Check [what survives a restart](python-sandbox.md#
 
 ### One tool, many functions
 
-`py3` can search, read, edit, and test in one block. Only printed output reaches the model. Other results stay in variables. Before each block, Vis refreshes `ctx["session"]` with the current turn, filesystem roots, budget, and extension context.
+`py3` can search, read, edit, and test in one block. Only printed output reaches the model. Other results stay in variables. Before each block, Vis refreshes `ctx["session"]` with the current turn, budget, and session facts.
+Look up paths in `ctx["filesystem"]["roots"]` and [access by root name](jail.md) in `ctx["session"]["access"]["filesystem"]`.
+
+The prompt shows a subset of the same facts. Updates use JSON Pointer paths relative to the named scope.
+For example, the shell update `{"/t1/idle_s":30,"remove":["/t2"]}` sets the idle time for `t1` and
+removes `t2`. A `null` value keeps the key. An empty path replaces the whole scope.
 
 ### Discovery instead of catalogs
 

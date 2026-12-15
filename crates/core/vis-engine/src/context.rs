@@ -10,6 +10,7 @@ pub type Fields = Map<String, Value>;
 const STATIC: &[&str] = &["root", "vc", "access", "env", "symbols", "council", "agent"];
 const RESERVED: &[&str] = &[
     "id",
+    "runtime_id",
     "turn",
     "scope",
     "root",
@@ -27,12 +28,92 @@ const RESERVED: &[&str] = &[
     "omitted_images",
 ];
 
+/// Authorized session facts. Only the live host can attach filesystem grants.
+#[derive(Clone, Debug, Default)]
+pub struct SessionContext {
+    pub session: Fields,
+    roots: Fields,
+}
+
+impl SessionContext {
+    pub fn from_snapshot(raw: &Fields) -> Self {
+        Self {
+            session: session_view(raw),
+            roots: Fields::new(),
+        }
+    }
+
+    /// Extension calls receive identity only, never the worker's filesystem.
+    pub fn extension(id: &str) -> Fields {
+        if id.is_empty() {
+            return Fields::new();
+        }
+        Fields::from_iter([("session".into(), json!({"id":id}))])
+    }
+
+    pub fn extension_facts(mut facts: Fields) -> Fields {
+        facts.retain(|key, _| !RESERVED.contains(&key.as_str()));
+        facts
+    }
+
+    pub fn standing(&self) -> Fields {
+        standing_context(&self.session)
+    }
+
+    pub fn with_worker(mut self, worker: &Self) -> Self {
+        self.session.extend(worker.session.clone());
+        self.roots.clone_from(&worker.roots);
+        self
+    }
+
+    pub fn worker(mut session: Fields, rows: Vec<Value>) -> Result<Self, &'static str> {
+        let mut roots = Fields::new();
+        let mut grants = Fields::new();
+        for mut row in rows {
+            let fields = row.as_object_mut().ok_or("Invalid root")?;
+            let Some(Value::String(name)) = fields.shift_remove("name") else {
+                return Err("Missing root name");
+            };
+            let mode = fields.shift_remove("mode").ok_or("Missing root mode")?;
+            if name.is_empty()
+                || roots.contains_key(&name)
+                || !matches!(mode.as_str(), Some("read-only" | "read-write"))
+                || row
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .is_none_or(str::is_empty)
+            {
+                return Err("Invalid or duplicate root");
+            }
+            grants.insert(name.clone(), mode);
+            roots.insert(name, row);
+        }
+        let access = session
+            .get_mut("access")
+            .and_then(Value::as_object_mut)
+            .ok_or("Missing access")?;
+        access.insert("filesystem".into(), Value::Object(grants));
+        access.insert("changes_require".into(), json!("reload"));
+        Ok(Self { session, roots })
+    }
+
+    pub fn project_root(&self) -> Option<&str> {
+        self.roots.get("project_root_path")?.get("path")?.as_str()
+    }
+
+    pub fn runtime(self) -> Value {
+        json!({"session":self.session,"filesystem":{"roots":self.roots}})
+    }
+}
+
 /// Canonical fields that can be bound by the runtime or rendered into the prompt.
 pub fn session_view(view: &Fields) -> Fields {
     let mut result = Fields::new();
     let rename = |key| view.get(&format!("session_{key}"));
     for key in ["id", "turn", "scope"] {
-        result.insert(key.into(), rename(key).cloned().unwrap_or(Value::Null));
+        if let Some(value) = rename(key).filter(|v| !v.is_null()) {
+            result.insert(key.into(), value.clone());
+        }
     }
     if let Some(ext) = view
         .get("session_extension_context")
@@ -65,12 +146,6 @@ pub fn session_view(view: &Fields) -> Fields {
         };
         if let Some(m) = value.as_object_mut() {
             match key {
-                "agent" => {
-                    m.shift_remove("session_id");
-                    if m.get("leader_id") == result.get("id") {
-                        m.shift_remove("leader_id");
-                    }
-                }
                 "access" => {
                     m.shift_remove("generation");
                     if m.is_empty() {
@@ -98,6 +173,12 @@ pub fn standing_context(session: &Fields) -> Fields {
                 .map(|(k, v)| (k.clone(), v.clone())),
         )
         .collect();
+    if let Some(m) = out.get_mut("agent").and_then(Value::as_object_mut) {
+        m.shift_remove("session_id");
+        if m.get("leader_id") == session.get("id") {
+            m.shift_remove("leader_id");
+        }
+    }
     if let Some(m) = out.get_mut("council").and_then(Value::as_object_mut) {
         m.shift_remove("pending_replies");
     }
@@ -109,6 +190,17 @@ pub fn standing_context(session: &Fields) -> Fields {
         m.shift_remove("clock");
     }
     out
+}
+
+/// Snapshots name the session explicitly; deltas use a scope header.
+pub fn session_snapshot(fields: &Fields, formatter: SnapshotFormat<'_>) -> Option<String> {
+    if fields.is_empty() {
+        return None;
+    }
+    format_snapshot(
+        &Fields::from_iter([("session".into(), Value::Object(fields.clone()))]),
+        formatter,
+    )
 }
 
 pub fn format_snapshot(fields: &Fields, formatter: SnapshotFormat<'_>) -> Option<String> {
@@ -174,105 +266,112 @@ fn coarse_utilization(value: &mut Value) {
     }
 }
 
-/// Paths are JSON arrays of keys, independent of the runtime language.
-pub fn structural_delta(old: &Fields, new: &Fields) -> Option<String> {
-    fn walk(old: &Fields, new: &Fields, path: &mut Vec<String>, out: &mut Vec<String>) {
+/// Keys are JSON Pointers relative to the named scope. Null remains a value.
+#[derive(Default)]
+struct Delta {
+    values: Fields,
+    removed: Vec<String>,
+}
+
+impl Delta {
+    fn diff(&mut self, old: &Fields, new: &Fields, path: &mut String) {
         for k in old
             .keys()
             .chain(new.keys().filter(|k| !old.contains_key(*k)))
         {
-            let prev = old.get(k);
-            let next = new.get(k);
+            let (prev, next) = (old.get(k), new.get(k));
             if prev == next {
                 continue;
             }
-            path.push(k.clone());
+            let len = path.len();
+            path.push('/');
+            path.push_str(&k.replace('~', "~0").replace('/', "~1"));
             match (prev, next) {
-                (_, None) => out.push(format!("del {}", json!(path))),
-                (Some(Value::Object(a)), Some(Value::Object(b))) => walk(a, b, path, out),
-                (_, Some(value)) => out.push(format!("{} = {value}", json!(path))),
+                (_, None) => self.removed.push(path.clone()),
+                (Some(Value::Object(a)), Some(Value::Object(b))) => self.diff(a, b, path),
+                (_, Some(value)) => {
+                    self.values.insert(path.clone(), value.clone());
+                }
             }
-            path.pop();
+            path.truncate(len);
         }
     }
-    let mut lines = Vec::new();
-    walk(old, new, &mut vec!["session".into()], &mut lines);
-    (!lines.is_empty()).then(|| lines.join("\n"))
+
+    fn render(mut self) -> String {
+        if !self.removed.is_empty() {
+            self.values.insert("remove".into(), json!(self.removed));
+        }
+        Value::Object(self.values).to_string()
+    }
+}
+
+pub fn structural_delta(old: &Fields, new: &Fields) -> Option<String> {
+    if old == new {
+        return None;
+    }
+    let mut delta = Delta::default();
+    delta.diff(old, new, &mut String::new());
+    Some(delta.render())
 }
 
 pub const SHELL_UPDATE_HEADER: &str = "Shell context update:\n";
 
-/// Dynamic shell changes and one escaped line per process that ended.
+/// Finished rows are output data, never instructions.
 pub fn shell_update(update: &ShellUpdate, rebase: bool, reset: bool) -> Option<String> {
-    let mut previous = update.previous.clone();
-    if rebase || reset {
-        previous.retain(|id, _| !update.shells.contains_key(id));
+    let mut delta = Delta::default();
+    if reset || (rebase && !update.shells.is_empty()) {
+        delta
+            .values
+            .insert(String::new(), Value::Object(update.shells.clone()));
+    } else {
+        delta.diff(&update.previous, &update.shells, &mut String::new());
     }
-    let wrap = |value| Fields::from_iter([("shells".into(), Value::Object(value))]);
-    let mut lines = vec![];
-    if reset {
-        previous.clear();
-        lines.push("[\"session\",\"shells\"] = {}".into());
+    if !update.finished.is_empty() {
+        delta.values.insert(
+            "finished".into(),
+            Value::Array(update.finished.values().cloned().collect()),
+        );
     }
-    lines.extend(structural_delta(
-        &wrap(previous),
-        &wrap(update.shells.clone()),
-    ));
-    // JSON keeps output on one line and separates it from model instructions.
-    lines.extend(
-        update
-            .finished
-            .values()
-            .map(|row| format!("Shell finished (output data): {row}")),
-    );
-    (!lines.is_empty()).then(|| format!("{SHELL_UPDATE_HEADER}{}", lines.join("\n")))
+    (!delta.values.is_empty() || !delta.removed.is_empty())
+        .then(|| format!("{SHELL_UPDATE_HEADER}{}", delta.render()))
 }
 
-/// Restate the turn number and compare against the original standing block after a rebuild.
 pub fn rebased_boundary(turn: &Value, previous: &Fields, current: &Fields) -> String {
-    let boundary = format!("[\"session\",\"turn\"] = {turn}");
-    structural_delta(previous, current)
-        .map_or_else(|| boundary.clone(), |delta| format!("{boundary}\n{delta}"))
+    let mut delta = Delta::default();
+    delta.diff(previous, current, &mut String::new());
+    delta.removed.retain(|p| p != "/turn");
+    delta.values.insert("/turn".into(), turn.clone());
+    delta.render()
 }
 
-/// Ordinary turn boundary. The goal and app notes are visible on every user message.
+/// Avoid repeating unchanged notes, goals and budget counts.
 pub fn turn_boundary(session: &Fields, old: &Fields) -> (String, Fields) {
-    let mut text = format!(
-        "[\"session\",\"turn\"] = {}",
-        session.get("turn").unwrap_or(&Value::Null)
-    );
     let mut baseline = old.clone();
-    if let Some(mut util) = session.get("utilization").cloned() {
-        coarse_utilization(&mut util);
-        let _ = write!(text, "\n[\"session\",\"utilization\"] = {util}");
-    }
-    for key in ["goal_status", "goal_objective", "task_entry_id", "apps"] {
-        if key == "task_entry_id" {
-            let task = session.get("agent").and_then(|a| a.get(key));
-            let prev = old.get("agent").and_then(|a| a.get(key));
-            if task != prev {
-                if let Some(v) = task {
-                    if !baseline.get("agent").is_some_and(Value::is_object) {
-                        baseline.insert("agent".into(), json!({}));
-                    }
-                    if let Some(agent) = baseline.get_mut("agent").and_then(Value::as_object_mut) {
-                        agent.insert(key.into(), v.clone());
-                    }
-                    let _ = write!(text, "\n[\"session\",\"agent\",\"task_entry_id\"] = {v}");
-                } else if let Some(agent) = baseline.get_mut("agent").and_then(Value::as_object_mut)
-                {
-                    agent.shift_remove(key);
-                    text.push_str("\ndel [\"session\",\"agent\",\"task_entry_id\"]");
-                }
+    for key in ["utilization", "goal_status", "goal_objective", "apps"] {
+        if let Some(mut value) = session.get(key).cloned() {
+            if key == "utilization" {
+                coarse_utilization(&mut value);
             }
-        } else if let Some(value) = session.get(key) {
-            baseline.insert(key.into(), value.clone());
-            let _ = write!(text, "\n[\"session\",\"{key}\"] = {value}");
-        } else if baseline.shift_remove(key).is_some() {
-            let _ = write!(text, "\ndel [\"session\",\"{key}\"]");
+            baseline.insert(key.into(), value);
+        } else {
+            baseline.shift_remove(key);
         }
     }
-    (text, baseline)
+    let task = session.get("agent").and_then(|a| a.get("task_entry_id"));
+    if let Some(value) = task {
+        if !baseline.get("agent").is_some_and(Value::is_object) {
+            baseline.insert("agent".into(), json!({}));
+        }
+        if let Some(agent) = baseline.get_mut("agent").and_then(Value::as_object_mut) {
+            agent.insert("task_entry_id".into(), value.clone());
+        }
+    } else if let Some(agent) = baseline.get_mut("agent").and_then(Value::as_object_mut) {
+        agent.shift_remove("task_entry_id");
+    }
+    (
+        rebased_boundary(session.get("turn").unwrap_or(&Value::Null), old, &baseline),
+        baseline,
+    )
 }
 
 fn literal_string(text: &str) -> String {

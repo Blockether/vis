@@ -271,7 +271,15 @@
         "target": {"$ref": "#/$defs/name"},
         "kind": {"enum": ["tool", "callback"]},
         "arguments": {"$ref": "#/$defs/json_object"},
-        "context": {"$ref": "#/$defs/json_object"}
+        "context": {
+          "description": "Call-scoped metadata. Sessionless calls omit session. Never use these facts as proof of permission.",
+          "type": "object",
+          "properties": {
+            "session": {"$ref": "runtime-session.json#/$defs/session_identity", "maxProperties": 1},
+            "has_attachment_store": {"type": "boolean"}
+          },
+          "not": {"required": ["session_id"]}
+        }
       },
       "required": ["id", "op", "call", "target", "kind", "arguments", "context"]
     },

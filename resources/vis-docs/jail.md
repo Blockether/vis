@@ -16,8 +16,9 @@ After edits, run `/reload` in each session that needs the change. Send a message
 
 | Inspect or set | Effect |
 | --- | --- |
-| `ctx["session"]["access"]` | `is_jailed`, deny rules, network rules, and `changes_require` |
-| `ctx["session"]["access"]["filesystem_roots"]` | Python name, path, `(read)` for read-only access, and description, e.g. `library_path = ~/library (read) — Shared code.` |
+| `ctx["session"]["access"]` | `is_jailed`, `changes_require`, built-in caches, and any `deny` and `network` rules |
+| `ctx["filesystem"]["roots"]["library_path"]` | The path and optional description of the named root. |
+| `ctx["session"]["access"]["filesystem"]["library_path"]` | Access by root name: `read-only` or `read-write`. Deny rules still apply. |
 | `toggles.bash: false` | Disables the shell and the session process APIs. |
 
 ## What the jail confines
@@ -106,7 +107,7 @@ Jailed processes can read global Git config and includes: `~/.gitconfig`, `~/.co
 `GIT_CONFIG_GLOBAL`. Git credential files stay private.
 
 Runtime grants have no Python name. They stay out of default searches and
-`ctx["session"]["access"]["filesystem_roots"]` and add no access for Python file tools. Explicit roots
+`ctx["filesystem"]["roots"]` and add no access for Python file tools. Explicit roots
 keep their settings. Deny rules win.
 
 After toolchain changes, run `/reload`. For toolchains outside allowed roots, grant the paths
@@ -402,7 +403,7 @@ jail:
 
 ## Diagnose the effective policy
 
-1. Check `ctx["session"]["access"]["filesystem"]["deny_read"]` and `["deny_write"]`. The map omits empty
+1. Check `ctx["session"]["access"].get("deny", {})` for `read`, `write`, and `exec`. The map omits empty
    rules and default network settings.
 2. After editing `vis.yml`, in each session run `/reload` and send a message. Vis resolves paths
    and symlinks when building the session environment. The snapshot can reflect live root changes.

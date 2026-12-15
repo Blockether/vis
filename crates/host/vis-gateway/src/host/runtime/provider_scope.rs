@@ -210,7 +210,7 @@ impl Lease {
         if !self.live() {
             return Err(revoked());
         }
-        let context = Object::from_iter([("session_id".into(), Value::from(self.session.clone()))]);
+        let context = SessionContext::extension(&self.session);
         let args = Object::from_iter([("args".into(), Value::Array(args))]);
         let limit = if slot == "auth_fn" {
             120_000

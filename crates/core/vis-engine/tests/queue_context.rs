@@ -550,20 +550,69 @@ fn window_priority_and_pressure_do_not_mutate_exact_utilization() {
             .as_object()
             .unwrap()
     );
+    let delta = context::structural_delta(
+        json!({"env":{"old":1,"os":"macos"}}).as_object().unwrap(),
+        json!({"env":{"os":"linux"},"next":null})
+            .as_object()
+            .unwrap(),
+    )
+    .unwrap();
+    let value: serde_json::Value = serde_json::from_str(&delta).unwrap();
+    assert_schema("runtime-session", "context_delta", &value);
     assert_eq!(
-        context::structural_delta(
-            json!({"env":{"host":{"old":1,"os":"macos"}}})
-                .as_object()
-                .unwrap(),
-            json!({"env":{"host":{"os":"linux"}},"next":true})
-                .as_object()
-                .unwrap()
-        )
-        .as_deref(),
-        Some(
-            "del [\"session\",\"env\",\"host\",\"old\"]\n[\"session\",\"env\",\"host\",\"os\"] = \"linux\"\n[\"session\",\"next\"] = true"
-        )
+        value,
+        json!({"remove":["/env/old"],"/env/os":"linux","/next":null})
     );
+}
+
+#[test]
+fn compact_updates_escape_pointer_keys_and_skip_unchanged_data() {
+    let previous = json!({"apps":[{"agent_note":"no change"}],"a/b":{"~":1}});
+    let old = previous.as_object().unwrap();
+    let mut current = old.clone();
+    current["a/b"]["~"] = json!(2);
+    assert_eq!(
+        context::structural_delta(old, &current).as_deref(),
+        Some(r#"{"/a~1b/~0":2}"#)
+    );
+    current.insert("turn".into(), json!(9));
+    assert_eq!(context::turn_boundary(&current, old).0, r#"{"/turn":9}"#);
+    assert!(context::shell_update(&Default::default(), true, false).is_none());
+}
+
+#[test]
+fn one_context_projects_identity_without_leaking_worker_grants() {
+    use context::SessionContext;
+    let rows = vec![
+        json!({"name":"project_root_path","path":"/project","mode":"read-write"}),
+        json!({"name":"lib","path":"/lib","description":"Library","mode":"read-only"}),
+    ];
+    let session = json!({"id":"example","access":{}})
+        .as_object()
+        .unwrap()
+        .clone();
+    assert!(
+        SessionContext::worker(session.clone(), vec![rows[0].clone(), rows[0].clone()]).is_err()
+    );
+    let worker = SessionContext::worker(session, rows).unwrap();
+    let wire = worker.clone().runtime();
+    assert_eq!(wire, vis_testkit::load_fixture("session-context"));
+    assert_schema("runtime-session", "session_context", &wire);
+    let raw = json!({"session_id":"example","session_access":{"filesystem":{"forged":"read-write"}},"session_extension_context":{"id":"bad","runtime_id":"bad","report":true},"session_shells":{}});
+    let snapshot = SessionContext::from_snapshot(raw.as_object().unwrap());
+    let standing = snapshot.standing();
+    let runtime = snapshot.with_worker(&worker).runtime();
+    assert_eq!(standing["report"], runtime["session"]["report"]);
+    assert_eq!(runtime["session"]["access"], wire["session"]["access"]);
+    assert!(runtime["session"].get("runtime_id").is_none());
+    let ext = SessionContext::extension(runtime["session"]["id"].as_str().unwrap());
+    assert_eq!(json!(ext), json!({"session":{"id":"example"}}));
+    assert!(SessionContext::extension("").is_empty());
+    let mut call =
+        vis_testkit::load_fixture("runtime-protocol")["valid"]["Call a named package"]["value"]
+            .clone();
+    call["context"] = json!(ext);
+    assert_schema("runtime-protocol", "call_request", &call);
 }
 
 // Open ranges freeze and active scopes refuse.
@@ -704,25 +753,21 @@ fn shell_updates_stay_out_of_standing_context_and_emit_only_changes() {
                 .to_owned()
         })
     };
-    assert_eq!(
-        delta(&update).as_deref(),
-        Some(r#"["session","shells","t1"] = {"idle_s":30}"#)
-    );
+    assert_eq!(delta(&update).as_deref(), Some(r#"{"/t1":{"idle_s":30}}"#));
     update.previous = update.shells.clone();
     assert_eq!(delta(&update), None);
     assert!(context::shell_update(&update, true, false).is_some());
     update.shells.insert("t1".into(), json!({"idle_s":60}));
-    assert_eq!(
-        delta(&update).as_deref(),
-        Some(r#"["session","shells","t1","idle_s"] = 60"#)
-    );
+    assert_eq!(delta(&update).as_deref(), Some(r#"{"/t1/idle_s":60}"#));
     update.shells.clear();
     update.finished.insert(
         "t1".into(),
         json!({"id":"t1","exit":4,"log_path":"log","tail":"one\ntwo"}),
     );
     let message = delta(&update).unwrap();
-    assert!(message.starts_with("del [\"session\",\"shells\",\"t1\"]\n"));
-    assert_eq!(message.lines().count(), 2);
-    assert!(message.ends_with(r#""tail":"one\ntwo"}"#));
+    assert_eq!(message.lines().count(), 1);
+    let body: serde_json::Value = serde_json::from_str(&message).unwrap();
+    assert_schema("runtime-session", "context_delta", &body);
+    assert_eq!(body["remove"], json!(["/t1"]));
+    assert_eq!(body["finished"][0]["tail"], "one\ntwo");
 }

@@ -27,10 +27,7 @@ const SAVED_FIELDS: &[&str] = &[
     "session_env",
     "session_symbols",
     "session_council",
-    "session_goal_objective",
-    "session_apps",
     "session_shells",
-    "session_extension_context",
     "session_utilization",
     "session_omitted_images",
 ];
@@ -82,6 +79,14 @@ pub fn snapshot(input: Snapshot<'_>) -> Value {
             .cloned()
             .unwrap_or(Value::Null),
     );
+    if let Some(goal) = goal
+        && matches!(
+            goal["status"].as_str(),
+            Some("active" | "blocked" | "paused" | "budget_limited")
+        )
+    {
+        fields.insert("session_goal_objective".into(), goal["objective"].clone());
+    }
     for key in ["session_symbols", "session_extension_context"] {
         fields.entry(key).or_insert_with(|| json!({}));
     }

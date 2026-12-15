@@ -1,7 +1,7 @@
 //! Serialize worker View events with ordinary worker calls.
 
 use crate::store::guest_files::Active;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     cell::{Cell, RefCell},
     path::{Path, PathBuf},
@@ -320,7 +320,7 @@ async fn forward(
                     kind: CallKind::Callback,
                     target: "view_event".into(),
                     arguments: Object::from_iter([("event".into(), event)]),
-                    context: Object::from_iter([("session_id".into(), json!(sid))]),
+                    context: vis_engine::context::SessionContext::extension(&sid),
                 })
                 .await;
         }
@@ -331,6 +331,7 @@ async fn forward(
 mod tests {
     use super::super::input::{Inputs, Secrets};
     use super::*;
+    use serde_json::json;
     use std::{
         future::Future,
         task::{Context, Waker},

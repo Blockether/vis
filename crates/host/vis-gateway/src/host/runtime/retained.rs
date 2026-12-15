@@ -233,7 +233,7 @@ impl Entry {
 pub(super) struct Continuity {
     pub key: Key,
     pub handles: Rc<TaskHandles>,
-    pub context: Value,
+    pub context: vis_engine::context::SessionContext,
     pub capabilities: Option<String>,
 }
 
@@ -424,7 +424,7 @@ mod tests {
                             shell_on: true,
                         },
                         handles: Rc::default(),
-                        context: Value::Null,
+                        context: Default::default(),
                         capabilities: None,
                     }),
                     saved: false,

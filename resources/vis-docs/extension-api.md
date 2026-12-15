@@ -260,6 +260,12 @@ callback, which controls when the extension applies. `ctx` adds session context.
 prompts and model-visible context. `apropos()` searches only the public name and first docstring sentence.
 It shows that sentence as a preview.
 
+The call context contains `session.id` only for calls bound to a session. It does not grant file access.
+The SDK accessors are `CallContext::session_id()` and `(vis/session-id)`.
+Hook arguments are separate from this context.
+At the start of a turn, the host reads the context callbacks. The first extension to supply a key wins.
+Extensions cannot replace built-in session fields.
+
 ## Slash commands
 
 `@ext.slash(name, description=..., usage=..., saveable=False)` passes argument text to the callback. Return

@@ -91,7 +91,7 @@ pub(in crate::host) fn run_automation<'a>(
                     target,
                     kind: CallKind::Callback,
                     arguments: payload,
-                    context: Object::from_iter([("session_id".into(), json!(host.session))]),
+                    context: vis_engine::context::SessionContext::extension(&host.session),
                 },
                 timeout_ms,
             )

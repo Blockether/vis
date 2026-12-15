@@ -316,7 +316,7 @@ impl Installed {
             .await?
             .as_ref()
             .and_then(serde_json::Value::as_object)
-            .map(|raw| context::standing_context(&context::session_view(raw)));
+            .map(|raw| context::SessionContext::from_snapshot(raw).standing());
         let mut input = base.input.clone();
         if !projects.is_empty()
             && let Some((scope, policy)) = &base.files
