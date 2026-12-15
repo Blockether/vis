@@ -78,37 +78,46 @@ pub(super) fn fit(mut payload: Value, apple: bool) -> Option<(String, bool)> {
         "/message/notification"
     };
     for field in ["body", "title"] {
-        let pointer = format!("{path}/{field}");
-        let original = payload.pointer(&pointer)?.as_str()?.to_owned();
-        let preview = |bytes| {
-            let end = original.floor_char_boundary(bytes);
-            if end == 0 {
-                Value::String(String::new())
-            } else {
-                Value::String(format!(
-                    "{}…",
-                    original.get(..end).unwrap_or_default().trim_end()
-                ))
-            }
+        let slot = payload.pointer_mut(path)?.get_mut(field)?;
+        let Value::String(original) = std::mem::replace(slot, Value::String(String::new())) else {
+            return None;
         };
-        let mut low = 0usize;
-        let mut high = original.len();
-        while low < high {
-            let mid = low.saturating_add(high.saturating_sub(low).div_ceil(2));
-            *payload.pointer_mut(&pointer)? = preview(mid);
-            if payload.to_string().len() <= MAX_BYTES {
-                low = mid;
-            } else {
-                high = mid.saturating_sub(1);
-            }
+        let empty = payload.to_string();
+        let Some(budget) = MAX_BYTES.checked_sub(empty.len()) else {
+            continue;
+        };
+        let preview = preview(&original, budget);
+        if preview.is_empty() {
+            return Some((empty, true));
         }
-        *payload.pointer_mut(&pointer)? = preview(low);
+        *payload.pointer_mut(path)?.get_mut(field)? = Value::String(preview);
         let fitted = payload.to_string();
-        if fitted.len() <= MAX_BYTES {
-            return Some((fitted, true));
-        }
+        return (fitted.len() <= MAX_BYTES).then_some((fitted, true));
     }
     None
+}
+
+/// Count JSON string bytes once instead of serializing the entire document at each cut.
+fn preview(text: &str, budget: usize) -> String {
+    let mut left = budget.saturating_sub('…'.len_utf8());
+    let mut out = String::new();
+    for c in text.chars() {
+        let cost = match c {
+            '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
+            '\0'..='\u{1f}' => 6,
+            _ => c.len_utf8(),
+        };
+        let Some(rest) = left.checked_sub(cost) else {
+            break;
+        };
+        left = rest;
+        out.push(c);
+    }
+    if !out.is_empty() {
+        out.truncate(out.trim_end().len());
+        out.push('…');
+    }
+    out
 }
 
 #[cfg(test)]
@@ -129,5 +138,19 @@ mod tests {
             let huge = json!({"title":"test","data":{"id":"b".repeat(MAX_BYTES)}});
             assert!(fit(notification(&huge, token).unwrap(), token.is_none()).is_none());
         }
+    }
+
+    #[test]
+    fn matching_json_escapes_at_the_byte_limit() {
+        for c in (0u8..=127).map(char::from).chain(['ą', '🙂']) {
+            let width = json!(c).to_string().len() - 2;
+            let text = format!("a{c}z");
+            assert_eq!(preview(&text, 3 + width), "a…");
+            assert_eq!(
+                preview(&text, 4 + width),
+                format!("{}…", format!("a{c}").trim_end())
+            );
+        }
+        assert_eq!(preview("abcdef", 3), "");
     }
 }
