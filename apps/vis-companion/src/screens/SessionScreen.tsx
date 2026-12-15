@@ -2072,7 +2072,8 @@ export function SessionScreen({
   // wake and session/picker changes, without clearing the last successful values.
   useEffect(() => {
     let controller: AbortController | undefined;
-    const refresh = () => {
+    // The open read already names the default, so the mount refresh skips that read.
+    const refresh = (readDefault = true) => {
       controller?.abort();
       controller = new AbortController();
       const { signal } = controller;
@@ -2096,14 +2097,21 @@ export function SessionScreen({
           }
         }).catch(fail);
       void client.router(signal).then((fleet) => {
-        if (!signal.aborted) setModelFleet(fleet);
+        if (signal.aborted) return;
+        setModelFleet(fleet);
+        if (!readDefault) return;
+        // The router read refreshes limits, and the gateway routes an unpinned session
+        // past a model that ran out. Read the session's route again so the chip names it.
+        void client.defaultModel(signal, settingsTarget.target_id).then((pref) => {
+          if (!signal.aborted && pref?.model) setDefaultPref(pref);
+        }).catch(() => undefined);
       }).catch(fail);
     };
     let lastWake = -Infinity;
     reconnectControls.current = () => {
       if (controlsFailedRef.current || Date.now() - lastWake > 1_000) refresh();
     };
-    refresh();
+    refresh(false);
     const stopWake = onWake(() => {
       lastWake = Date.now();
       refresh();
@@ -3778,6 +3786,10 @@ export function SessionScreen({
       if (event.type === 'turn.started') {
         const tid = eventString(event, 'turn_id');
         if (endedTurnIdsRef.current.has(tid) || cachedTerminalTurn(client.base, sid, tid) || settledTurnRow(turnsRef.current, tid)) return;
+        // The gateway picks an unpinned session's model when the turn starts. Show that pick.
+        void client.defaultModel(undefined, sid).then((pref) => {
+          if (!disposed && pref?.model) setDefaultPref(pref);
+        }).catch(() => undefined);
       }
       // Restore a cancelled message before a reset can drop the pending batch.
       // The deleted queue row can no longer supply its text or bytes.

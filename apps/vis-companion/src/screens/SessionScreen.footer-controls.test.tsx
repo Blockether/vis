@@ -531,6 +531,45 @@ describe('composer response controls', () => {
     },
   );
 
+  // User report, session af4557e1-f87e-4f62-8328-9fd831ed807a: the chip named sol while the
+  // gateway sent the turn to claude, because sol had run out of quota.
+  it('reads the default model again after the router read and when a turn starts', async () => {
+    const hub = subscriptionHub();
+    const sol = { provider: 'openai-codex', model: 'gpt-6.2-sol' };
+    const claude = { provider: 'anthropic-coding-plan', model: 'claude-sonnet-5-5' };
+    const spare = { provider: 'openai', model: 'gpt-6.1-sol' };
+    let routed = sol;
+    let finishRouter: (rows: RouterProvider[]) => void = () => {};
+    let routerReads = 0;
+    const fleet = [routerProvider(sol.provider)];
+    renderSessionScreen({
+      client: {
+        cachedDefaultModel: () => sol,
+        defaultModel: () => Promise.resolve(routed),
+        cachedRouter: () => fleet,
+        router: () => new Promise<RouterProvider[]>((resolve) => {
+          routerReads += 1;
+          finishRouter = resolve;
+        }),
+      },
+      subscriptions: hub,
+    });
+    const chip = () => screen.getByRole('button', { name: 'Change provider and model' });
+    await waitFor(() => expect(chip()).toHaveTextContent('openai-codex/gpt-6.2-sol'));
+    await act(async () => finishRouter(fleet));
+    // A wake reads the router again, which refreshes limits: sol ran out, so the
+    // gateway now routes to claude.
+    routed = claude;
+    act(() => window.dispatchEvent(new Event('online')));
+    await waitFor(() => expect(routerReads).toBe(2));
+    await act(async () => finishRouter(fleet));
+    await waitFor(() => expect(chip()).toHaveTextContent('anthropic-coding-plan/claude-sonnet-5-5'));
+    // A started turn shows the route the gateway picked for it.
+    routed = spare;
+    act(() => hub.emit({ type: 'turn.started', turn_id: 't1', request: 'hi' } as never));
+    await waitFor(() => expect(chip()).toHaveTextContent('openai/gpt-6.1-sol'));
+  });
+
   it('uses the session model, not the global default, and follows model changes', async () => {
     const user = userEvent.setup();
     const hub = subscriptionHub();
@@ -651,8 +690,10 @@ describe('composer response controls', () => {
         },
       },
     });
+    // The base path names the failed route; match the path after it.
+    const base = new URL(`http://gateway.example.com/${recovery}${failedPath}`).pathname;
     const settingsReads = () => fetcher.mock.calls.filter(([url, init]) =>
-      (init?.method ?? 'GET') === 'GET' && /\/v1\/settings(?:\/|$)/.test(new URL(url).pathname));
+      (init?.method ?? 'GET') === 'GET' && /^\/v1\/settings(?:\/|$)/.test(new URL(url).pathname.slice(base.length)));
     await act(async () => {});
     if (failedPath !== '/v1/settings') expect(settingsReads()).toHaveLength(1);
     const settingsBeforeRecovery = settingsReads().length;
