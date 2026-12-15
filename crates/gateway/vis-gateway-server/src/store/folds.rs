@@ -13,7 +13,7 @@ use vis_engine::{
     request_health::HistoryEstimate,
     transcript::fold_message,
 };
-use vis_providers::{canonical::Message, codec::chat::History as ChatHistory};
+use vis_llm_providers::{canonical::Message, codec::chat::History as ChatHistory};
 
 #[derive(Clone, Default)]
 pub(crate) struct History {
@@ -429,7 +429,7 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
     use vis_engine::{driver::Run, transcript::text_message};
-    use vis_providers::canonical::Role;
+    use vis_llm_providers::canonical::Role;
     use vis_store::{IterationStore, SessionStore, TurnStore};
 
     fn fold_session(

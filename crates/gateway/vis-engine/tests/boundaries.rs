@@ -6,7 +6,7 @@ use vis_engine::{
     queue::{self, SessionQueue},
     transcript::text_message,
 };
-use vis_providers::canonical::{CacheTtl, Role, Route, Usage};
+use vis_llm_providers::canonical::{CacheTtl, Role, Route, Usage};
 use vis_testkit::assert_schema;
 
 #[test]
@@ -241,7 +241,7 @@ fn root_cache_key_is_shared_without_disclosing_the_path() {
 
 #[test]
 fn classified_provider_cards_have_stable_wire_kinds() {
-    use vis_providers::{canonical::StreamFailure, error::Category::*};
+    use vis_llm_providers::{canonical::StreamFailure, error::Category::*};
     for (category, kind) in [
         (Auth, "auth"),
         (QuotaExhausted, "quota-exhausted"),
@@ -280,7 +280,7 @@ fn classified_provider_cards_have_stable_wire_kinds() {
 
 #[test]
 fn a_quiet_stream_has_its_own_error_card() {
-    use vis_providers::canonical::StreamFailure;
+    use vis_llm_providers::canonical::StreamFailure;
     let failure = vis_engine::provider_failure::Failure::from_stream(
         StreamFailure {
             code: Some("stream_semantic_timeout".into()),

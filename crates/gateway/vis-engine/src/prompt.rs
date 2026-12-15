@@ -9,7 +9,7 @@ use vis_gateway_core::prompt::{
     add_turn_rules, join_parts, normalized, system_section, turn_rules, wrap,
 };
 
-use vis_providers::canonical::{CacheTtl, Message, Role, place_cache_breakpoints};
+use vis_llm_providers::canonical::{CacheTtl, Message, Role, place_cache_breakpoints};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Runtime {
@@ -181,7 +181,7 @@ pub fn project_turn_rules(
     sections: &[Section],
     rules: &str,
 ) -> Option<Section> {
-    use vis_providers::canonical::Content;
+    use vis_llm_providers::canonical::Content;
     let part = turn_rules(rules)?;
     if let Some(base) = sections.first().filter(|section| section.tag == "system-prompt")
         && let Some(message) = messages.iter_mut().filter(|m| m.role == Role::System).find(|m| {
@@ -225,7 +225,7 @@ pub fn mark_cache(messages: &mut [Message], ttl: CacheTtl, standing: Option<&str
     }
     place_cache_breakpoints(messages, ttl, |m| {
         m.parts.iter().any(|p| {
-            matches!(&p.content, vis_providers::canonical::Content::Text { text }
+            matches!(&p.content, vis_llm_providers::canonical::Content::Text { text }
                 if standing == Some(text.as_str()))
         })
     });

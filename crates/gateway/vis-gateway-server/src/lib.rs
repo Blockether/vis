@@ -263,7 +263,7 @@ fn program_name() -> String {
 /// gives an empty list on each error.
 pub fn completion_values(kind: &str) -> Vec<(String, String)> {
     match kind {
-        "providers" => vis_providers::presets::PRESETS
+        "providers" => vis_llm_providers::presets::PRESETS
             .iter()
             .map(|p| (p.id.to_owned(), p.label.to_owned()))
             .collect(),

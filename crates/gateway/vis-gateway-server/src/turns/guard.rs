@@ -9,8 +9,8 @@ use serde_json::Value;
 use vis_engine::driver::{CallRequest, Provider, ProviderStream};
 use vis_gateway_core::Gateway;
 use vis_gateway_core::secrets::{Origin, SecretRow};
-use vis_providers::canonical::{CanonicalRequest, Content, StreamFailure};
-use vis_providers::ports::LocalFuture;
+use vis_llm_providers::canonical::{CanonicalRequest, Content, StreamFailure};
+use vis_llm_providers::ports::LocalFuture;
 
 /// A provider whose requests are masked with the secrets of one session.
 pub(crate) struct Guarded {
@@ -58,97 +58,30 @@ impl Provider for Guarded {
         mut call: CallRequest,
     ) -> LocalFuture<'_, Result<std::pin::Pin<Box<dyn ProviderStream>>, StreamFailure>> {
         Box::pin(async move {
-            let gw = self.gateway.upgrade().ok_or_else(unavailable)?;
-            let original = std::sync::Arc::clone(&call.request);
-            if gw.secrets_redact() {
-                // After a restart the vault of the session is empty until it loads. A
-                // store that fails leaves the rules and what this gateway holds.
+            let gw = self
+                .gateway
+                .upgrade()
+                .ok_or_else(vis_injection_guard::unavailable)?;
+            let redact = gw.secrets_redact();
+            if redact {
                 gw.secrets_load(&self.sid).await.ok();
-                guard_call(&gw, &self.sid, &mut call);
             }
-            inspect_request(
+            call.guard(
                 gw.services().turns.as_ref(),
                 &self.sid,
-                &mut call.request,
                 self.sampling,
+                |call| guard_call(&gw, &self.sid, call, redact),
             )
             .await?;
-            // Settled history can contain pre-encoded provider bytes. A new copy
-            // of the request invalidates those bytes and the original fingerprints.
-            if !std::sync::Arc::ptr_eq(&original, &call.request) {
-                call.history = None;
-                call.cache = None;
-            }
             self.inner.request(call).await
         })
     }
 }
 
-fn unavailable() -> StreamFailure {
-    StreamFailure {
-        code: Some("injection-guard-unavailable".into()),
-        message:
-            "Cannot inspect tool output. Check the gateway injection model and its SHA-256 pin."
-                .into(),
-        status: None,
-        reached_output: false,
-    }
-}
-
-async fn inspect_request(
-    turns: &dyn vis_gateway_core::turns::Turns,
-    sid: &str,
-    request: &mut std::sync::Arc<CanonicalRequest>,
-    sampling: bool,
-) -> Result<(), StreamFailure> {
-    use vis_gateway_core::turns::Inspection;
-    let mut withheld = Vec::new();
-    for (m, message) in request.messages.iter().enumerate() {
-        for (p, part) in message.parts.iter().enumerate() {
-            let text = match &part.content {
-                Content::ToolResult { text, .. } => text,
-                Content::Text { text } if sampling || message.parts.is_tool_replay() => text,
-                Content::Image { .. }
-                | Content::Audio { .. }
-                | Content::Document { .. }
-                | Content::Thinking { .. }
-                | Content::ToolCall(_)
-                | Content::Text { .. } => continue,
-            };
-            match turns.inspect_tool(sid, text).await {
-                Ok(Inspection::Pass) => (),
-                Ok(Inspection::Withhold) => withheld.push((m, p)),
-                Ok(Inspection::Unavailable) | Err(_) => return Err(unavailable()),
-            }
-        }
-    }
-    for (m, p) in withheld {
-        let part = std::sync::Arc::make_mut(request)
-            .messages
-            .get_mut(m)
-            .and_then(|message| message.parts.get_mut(p))
-            .ok_or_else(unavailable)?;
-        let text = match &mut part.content {
-            Content::ToolResult { text, is_error, .. } => {
-                *is_error = true;
-                text
-            }
-            Content::Text { text } => text,
-            Content::Image { .. }
-            | Content::Audio { .. }
-            | Content::Document { .. }
-            | Content::Thinking { .. }
-            | Content::ToolCall(_) => return Err(unavailable()),
-        };
-        *text = "[Vis withheld untrusted content after an injection check.]".into();
-    }
-    Ok(())
-}
-
 /// Mask `call` in place. New secrets are stored after the call leaves.
-fn guard_call(gw: &Rc<Gateway>, sid: &str, call: &mut CallRequest) {
+fn guard_call(gw: &Rc<Gateway>, sid: &str, call: &mut CallRequest, redact: bool) {
     // Without the jail nothing is masked.
-    if !gw.secrets().borrow().is_jailed(sid) {
+    if !redact || !gw.secrets().borrow().is_jailed(sid) {
         return;
     }
     let now = i64::try_from(gw.ports().clock.wall_ms()).unwrap_or(i64::MAX);
@@ -250,67 +183,7 @@ fn guard_value(guard: &mut impl FnMut(&str) -> Option<String>, value: &mut Value
 mod tests {
     use super::guard_request;
     use serde_json::json;
-    use vis_providers::canonical::{CanonicalRequest, Content, Message, Role, ToolCall};
-
-    #[tokio::test]
-    async fn tool_output_is_quarantined_without_changing_user_text_or_history() {
-        use vis_gateway_core::{
-            services::ApiFuture,
-            turns::{Inspection, Turns},
-        };
-        struct Host;
-        impl Turns for Host {
-            fn inspect_tool<'a>(&'a self, _: &'a str, _: &'a str) -> ApiFuture<'a, Inspection> {
-                Box::pin(async { Ok(Inspection::Withhold) })
-            }
-        }
-        let original = std::sync::Arc::new(CanonicalRequest {
-            messages: vec![Message::new(
-                Role::User,
-                vec![
-                    Content::Text {
-                        text: "original".into(),
-                    }
-                    .into(),
-                    Content::ToolResult {
-                        id: "c".into(),
-                        text: "raw tool text".into(),
-                        is_error: false,
-                    }
-                    .into(),
-                ],
-            )],
-            ..Default::default()
-        });
-        let mut copy = original.clone();
-        super::inspect_request(&Host, "s", &mut copy, false)
-            .await
-            .unwrap();
-        let parts = &copy.messages[0].parts;
-        assert_eq!(parts[0], original.messages[0].parts[0]);
-        assert!(
-            matches!(&parts[1].content, Content::ToolResult {id,text,is_error:true} if id=="c" && !text.contains("raw tool text"))
-        );
-        assert!(matches!(
-            &original.messages[0].parts[1].content,
-            Content::ToolResult {
-                is_error: false,
-                ..
-            }
-        ));
-        let mut replay = original.clone();
-        std::sync::Arc::make_mut(&mut replay).messages[0]
-            .parts
-            .mark_tool_replay();
-        super::inspect_request(&Host, "s", &mut replay, false)
-            .await
-            .unwrap();
-        assert_ne!(replay.messages[0].parts[0], original.messages[0].parts[0]);
-        super::inspect_request(&Host, "s", &mut copy, true)
-            .await
-            .unwrap();
-        assert_ne!(copy.messages[0].parts[0], original.messages[0].parts[0]);
-    }
+    use vis_llm_providers::canonical::{CanonicalRequest, Content, Message, Role, ToolCall};
 
     #[test]
     fn masks_text_results_and_call_arguments_only_where_they_change() {

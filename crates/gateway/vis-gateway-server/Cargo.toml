@@ -14,10 +14,11 @@ name = "vis"
 path = "src/main.rs"
 
 [dependencies]
+vis-injection-guard = { path = "../vis-injection-guard", features = ["native"] }
 vis-cli = { path = "../vis-cli" }
 vis-engine = { path = "../vis-engine" }
-vis-providers = { path = "../vis-providers" }
-vis-model = { path = "../vis-model", features = ["native-websocket"] }
+vis-llm-providers = { path = "../vis-llm-providers" }
+vis-llm = { path = "../vis-llm", features = ["native-websocket"] }
 vis-mcp = { path = "../vis-mcp" }
 vis-config = { path = "../vis-config" }
 vis-store = { path = "../vis-store" }

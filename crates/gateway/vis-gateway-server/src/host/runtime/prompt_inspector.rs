@@ -135,7 +135,7 @@ impl BuiltinGuides {
 
 impl Installed {
     /// Count inspected prompts with the provider of each session.
-    pub(in crate::host) fn count_prompts_with(&self, driver: vis_model::ModelDriver) {
+    pub(in crate::host) fn count_prompts_with(&self, driver: vis_llm::ModelDriver) {
         self.prompt_counter.replace(Some(driver));
     }
 

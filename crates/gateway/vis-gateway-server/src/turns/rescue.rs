@@ -14,7 +14,7 @@ use vis_engine::{
     fold::{FoldSnapshot, Intent, Ledger, Scope},
     transcript::{answer_text, fold_message},
 };
-use vis_providers::canonical::{Route, Usage};
+use vis_llm_providers::canonical::{Route, Usage};
 
 pub(super) mod usage;
 

@@ -11,8 +11,8 @@ use vis_gateway_core::{
     devices::{Alert, Device, PushSender, Verdict, usable_relay},
     services::ApiFuture,
 };
-use vis_model::native::NativeHttp;
-use vis_providers::ports::{Headers, HttpPort, HttpRequest, Method};
+use vis_llm::native::NativeHttp;
+use vis_llm_providers::ports::{Headers, HttpPort, HttpRequest, Method};
 
 mod alerts;
 pub(crate) mod apns;
@@ -292,7 +292,7 @@ mod tests {
                     .await;
             }
         });
-        let sender = NativePush::new(Rc::new(vis_model::native::NativeHttp::default()), Some(url));
+        let sender = NativePush::new(Rc::new(vis_llm::native::NativeHttp::default()), Some(url));
         let verdict = sender
             .send(
                 Device {

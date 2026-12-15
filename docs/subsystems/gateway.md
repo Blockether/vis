@@ -9,9 +9,13 @@ flowchart LR
   subgraph pure [pure crates]
     contract[vis-contract] --> core[vis-gateway-core]
     codec[vis-codec] --> core
-    providers[vis-providers] --> core
+    providers[vis-llm-providers] --> guard[vis-injection-guard]
+    core --> guard
+    guard --> engine[vis-engine]
+    engine --> llm[vis-llm]
   end
   core --> gw[vis-gateway-server: vis]
+  llm --> gw
   port[vis-store] --> gw
   sqlite[vis-store-sqlite] --> port
   guest[vis-guest] --> gw
@@ -23,7 +27,10 @@ flowchart LR
 | `vis-contract` | Routes, wire types, bounds, errors. `xtask` generates from `contract/`. |
 | `vis-codec` | Pure JSON wire rules, canonical and ordered JSON, ETags, Zstandard and SSE frames. |
 | `vis-gateway-core` | Gateway behavior from request to response or event stream. |
-| `vis-providers` | Model wire styles, OAuth, routing and error classes through `Http`. |
+| `vis-engine` | Turn state and request preparation. It masks through the host before inspection and drops stale cache data after edits. |
+| `vis-injection-guard` | Inspect tool results before encoding. The native host supplies rules and optional classifier scoring. |
+| `vis-llm` | Drive provider calls, retries, timeouts and streaming. |
+| `vis-llm-providers` | Model wire styles, OAuth, routing and error classes through `Http`. |
 | `vis-store`, `vis-store-sqlite` | The sole durable state port, `Store`, and its native SQLite backend. |
 | `vis-guest` | Runtime frames. With `native`: installed descriptors, session peers and extension workers. |
 | `vis-inference`, `vis-inference-c` | Local speech and decisions in `vis`. |

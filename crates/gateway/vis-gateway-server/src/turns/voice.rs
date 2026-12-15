@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 use vis_engine::queue::{Deliver, QueueEdit};
-use vis_providers::canonical::{Content, FinalResponse};
+use vis_llm_providers::canonical::{Content, FinalResponse};
 
 impl super::NativeTurns {
     /// Mark only this voice input, and only while its owned turn still runs.

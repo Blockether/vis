@@ -5,7 +5,7 @@ use crate::{
     transcript::trim_nonblank,
 };
 use serde::{Deserialize, Serialize};
-use vis_providers::canonical::Usage;
+use vis_llm_providers::canonical::Usage;
 
 pub const RULES: &str = include_str!("../../../../contract/engine/prompts/goal-rules.txt");
 pub const CONTINUATION: &str =

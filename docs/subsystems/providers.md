@@ -1,14 +1,14 @@
 # Model providers
 
-The gateway owns model routes, credentials, quotas, retries and events. `vis-providers` encodes model requests and decodes replies. It uses no sockets, files, processes or clock. Model APIs have their own wire formats.
+The gateway owns model routes, credentials, quotas, retries and events. `vis-llm-providers` encodes model requests and decodes replies. It uses no sockets, files, processes or clock. Model APIs have their own wire formats.
 
 ## Decision
 
-Use `vis-providers` with host ports. Treat Codex source as protocol evidence and keep the Codex workspace out of dependencies.
+Use `vis-llm-providers` with host ports. Treat Codex source as protocol evidence and keep the Codex workspace out of dependencies.
 
-`vis_model::native` uses HTTP/1.1 on rustls with ring. Hyper is test-only. It streams bytes without automatic redirects or decompression. It retries a bodyless `GET` once if a reused socket closes before the response. `src/native/h2.rs` provides HTTP/2 for APNs only.
+`vis_llm::native` uses HTTP/1.1 on rustls with ring. Hyper is test-only. It streams bytes without automatic redirects or decompression. It retries a bodyless `GET` once if a reused socket closes before the response. `src/native/h2.rs` provides HTTP/2 for APNs only.
 
-The gateway enables `vis-model/native-websocket`, so `openai-codex` tries a WebSocket first and other providers use HTTP/SSE. `vis-model/websocket` takes a custom `ModelDriver::with_websocket` port. See [release sizes](../deps/vis-model.md).
+The gateway enables `vis-llm/native-websocket`, so `openai-codex` tries a WebSocket first and other providers use HTTP/SSE. `vis-llm/websocket` takes a custom `ModelDriver::with_websocket` port. See [release sizes](../deps/vis-llm.md).
 
 Codex HTTP sends the cache key in `session-id` and `prompt_cache_key`. A caller header wins. ChatGPT keys on `session-id`. The repeated 43,000-token prefix got 43,008 cache reads with the header and zero without it. A requested stream uses SSE unless the response declares JSON, even without `Content-Type`.
 
@@ -116,23 +116,23 @@ Tests prove the listed dialect behavior offline. `Open` marks missing proof and 
 
 | Key | Test |
 | --- | --- |
-| S | `vis-model/tests/model.rs::text_and_tool_turns_over_all_five_styles` |
-| A | `vis-providers/tests/provider_wire.rs::messages_keeps_the_hidden_thought_signature` |
-| R | `vis-providers/tests/codecs.rs::responses_separate_summary_parts_and_fill_missing_deltas_once` |
-| E | GLM cases in `vis-providers/src/reasoning.rs::reasoning_wire_cases` |
-| H | `vis-providers/tests/codecs.rs::chat_preserves_content_and_emits_verbatim_fragments` |
-| Q | `vis-providers/tests/gemini.rs::multimodal_request_and_signed_tool_replay` |
-| I | `vis-providers/tests/codecs.rs::replay_and_image_wires_use_the_same_canonical_turn` |
-| O | `vis-providers/tests/codecs.rs::provider_images_accept_only_complete_inline_raster_output` |
-| M | `vis-providers/tests/media.rs::binary_parts_use_each_providers_wire_shape` |
-| C | `vis-providers/tests/codecs.rs::cache_marks_the_shared_system_and_three_transcript_tails` |
-| F | `vis-providers/tests/codecs.rs::codex_speed_changes_wire_and_price_for_only_that_preset` |
-| G | `vis-providers/tests/fleet.rs::copilot_uses_wire_specific_paths_and_transcript_headers` |
-| K | `vis-providers/tests/fleet.rs::alibaba_token_plan_checks_key_without_claiming_quota` |
-| L | `vis-providers/tests/fleet.rs::quota_pool_lowest_and_codex_spark_are_not_guesses` |
-| OG | `vis-providers/tests/fleet.rs::quota_rows_without_display_value_are_dropped` |
-| OR | `vis-model/src/native/routes/openrouter.rs::catalog_refresh_is_public_and_auth_checks_the_key` |
-| AU | `vis-model/tests/oauth.rs` runs callback or device exchange on loopback. |
+| S | `vis-llm/tests/model.rs::text_and_tool_turns_over_all_five_styles` |
+| A | `vis-llm-providers/tests/provider_wire.rs::messages_keeps_the_hidden_thought_signature` |
+| R | `vis-llm-providers/tests/codecs.rs::responses_separate_summary_parts_and_fill_missing_deltas_once` |
+| E | GLM cases in `vis-llm-providers/src/reasoning.rs::reasoning_wire_cases` |
+| H | `vis-llm-providers/tests/codecs.rs::chat_preserves_content_and_emits_verbatim_fragments` |
+| Q | `vis-llm-providers/tests/gemini.rs::multimodal_request_and_signed_tool_replay` |
+| I | `vis-llm-providers/tests/codecs.rs::replay_and_image_wires_use_the_same_canonical_turn` |
+| O | `vis-llm-providers/tests/codecs.rs::provider_images_accept_only_complete_inline_raster_output` |
+| M | `vis-llm-providers/tests/media.rs::binary_parts_use_each_providers_wire_shape` |
+| C | `vis-llm-providers/tests/codecs.rs::cache_marks_the_shared_system_and_three_transcript_tails` |
+| F | `vis-llm-providers/tests/codecs.rs::codex_speed_changes_wire_and_price_for_only_that_preset` |
+| G | `vis-llm-providers/tests/fleet.rs::copilot_uses_wire_specific_paths_and_transcript_headers` |
+| K | `vis-llm-providers/tests/fleet.rs::alibaba_token_plan_checks_key_without_claiming_quota` |
+| L | `vis-llm-providers/tests/fleet.rs::quota_pool_lowest_and_codex_spark_are_not_guesses` |
+| OG | `vis-llm-providers/tests/fleet.rs::quota_rows_without_display_value_are_dropped` |
+| OR | `vis-llm/src/native/routes/openrouter.rs::catalog_refresh_is_public_and_auth_checks_the_key` |
+| AU | `vis-llm/tests/oauth.rs` runs callback or device exchange on loopback. |
 
 ### Shared features
 
@@ -148,7 +148,7 @@ Tests prove the listed dialect behavior offline. `Open` marks missing proof and 
 
 ## Driver and native host
 
-`vis-model::ModelDriver` supplies the engine provider port. It owns candidate order, stream and retry deadlines, request repair, rate windows, probes and cancellation.
+`vis-llm::ModelDriver` supplies the engine provider port. It owns candidate order, stream and retry deadlines, request repair, rate windows, probes and cancellation.
 
 | Feature | Behavior |
 | --- | --- |
@@ -175,7 +175,7 @@ Above the input limit, return the count and limit for emergency folding before g
 
 | Host interface | Setup |
 | --- | --- |
-| `vis_model::native::native_providers` | Pass plain provider data and explicit Vis home. Adapt `Config::providers()` to `ProviderConfig`. Get the driver, `Services.routing` and `Services.providers`. Pass trusted `OAuthClient` entries at runtime and keep secrets out of config. The `ws` feature enables the native port. The observer writes retries and fallbacks to the turn journal. |
+| `vis_llm::native::native_providers` | Pass plain provider data and explicit Vis home. Adapt `Config::providers()` to `ProviderConfig`. Get the driver, `Services.routing` and `Services.providers`. Pass trusted `OAuthClient` entries at runtime and keep secrets out of config. The `ws` feature enables the native port. The observer writes retries and fallbacks to the turn journal. |
 | `HostHooks` | Save config changes and session pins, publish model changes, read project defaults and use the owning SDK view vault. Missing persistence hooks refuse writes. |
 | Native OAuth | Atomically replace owner-only files. Unix uses the Vis POSIX lock and path plus a process-local refresh guard. Timeout leaves rotating tokens alone. Run background device polling on Tokio `LocalSet`. The poll route reads the verdict. PKCE listens on the registered IPv4 loopback port or accepts a pasted redirect when it is busy. Tests use loopback token and metadata endpoints and do not test live rotation. |
 | `NativeOptions::app_callbacks` | Enables an app URI for the selected client. Completion requires full URI and matching state. Stock clients default to loopback. `VIS_ANTHROPIC_APP_CLIENT_ID` or `VIS_ANTIGRAVITY_APP_CLIENT_ID` replaces the stock client with a registered app client. Set the matching `_CLIENT_SECRET` if required. |

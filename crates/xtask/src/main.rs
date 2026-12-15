@@ -191,8 +191,8 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
             pack(&prompts),
         ),
         (
-            root.join("crates/gateway/vis-providers/src/models.dev.gen.json.zst"),
-            asset("crates/gateway/vis-providers/src/models.dev.json")?,
+            root.join("crates/gateway/vis-llm-providers/src/models.dev.gen.json.zst"),
+            asset("crates/gateway/vis-llm-providers/src/models.dev.json")?,
         ),
     ];
     let mut stale = false;

@@ -7,5 +7,6 @@
 | vis-codec | Prompt digests. | Shared SHA-256 |
 | vis-config | Automatic titles from merged `titling:` settings | Already linked by every host |
 | vis-gateway-core | Shared system prompt parts and order | Existing gateway assembly code |
-| vis-providers | Canonical request, stream and error data. | Shared types without transport |
+| vis-injection-guard | Inspect masked requests before encoding | No native classifier or runtime in the engine alone |
+| vis-llm-providers | Canonical request, stream and error data. | Shared types without transport |
 | vis-testkit | Offline wire checks. | No release cost. |

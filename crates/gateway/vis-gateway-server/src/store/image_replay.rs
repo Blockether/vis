@@ -5,7 +5,7 @@ use vis_engine::{
     driver::Run,
     fold::{FoldSnapshot, Scope},
 };
-use vis_providers::canonical::{Content, Message, Part, Role};
+use vis_llm_providers::canonical::{Content, Message, Part, Role};
 
 const MAX_IMAGES: usize = 16;
 const MAX_BASE64_BYTES: usize = 8 * 1024 * 1024;
@@ -685,7 +685,7 @@ mod tests {
     #[test]
     fn planning_and_retries_share_image_scopes_and_references() {
         use vis_engine::driver::{CallRequest, Policy};
-        use vis_providers::canonical::ToolCall;
+        use vis_llm_providers::canonical::ToolCall;
         struct Host(ImageReplay);
         impl Policy for Host {
             fn send_extra(&self, messages: &[Message]) -> u64 {

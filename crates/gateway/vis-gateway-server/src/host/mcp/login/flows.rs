@@ -7,8 +7,8 @@ use std::{
     task::{Context, Poll},
 };
 use vis_gateway_core::testing::ManualClock;
+use vis_llm_providers::ports::{Abort, ByteStream, HttpResponse, PortError};
 use vis_mcp::HttpMcp;
-use vis_providers::ports::{Abort, ByteStream, HttpResponse, PortError};
 
 const MCP: &str = "https://mcp.example.test/mcp";
 const RESOURCE_META: &str = "https://mcp.example.test/.well-known/oauth-protected-resource/mcp";

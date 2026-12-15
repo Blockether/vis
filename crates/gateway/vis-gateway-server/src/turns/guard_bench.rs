@@ -29,7 +29,7 @@ use std::{
 };
 use vis_codec::etag::sha256_hex;
 use vis_gateway_core::turns::Turns as _;
-use vis_providers::canonical::Content;
+use vis_llm_providers::canonical::Content;
 
 /// What `turns::guard` puts in place of a withheld document.
 const WITHHELD: &str = "[Vis withheld untrusted content after an injection check.]";

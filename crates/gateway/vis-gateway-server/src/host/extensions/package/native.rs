@@ -126,7 +126,7 @@ pub fn approved_release(
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let http = vis_model::native::NativeHttp::from_env()?;
+    let http = vis_llm::native::NativeHttp::from_env()?;
     let row = rt.block_on(repository.review(&http, version))?;
     approved(&repository, &row).map(Some)
 }

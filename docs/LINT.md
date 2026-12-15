@@ -71,7 +71,7 @@ Add rules only at zero findings. Clippy already tracks `unwrap`, `expect`, `pani
 | `uuid-shape-inline` | `vis_codec::id::is_uuid` |
 | `turn-not-found-inline` | `ApiError::turn_not_found` |
 | `queue-error-wire` | `QueueError::api_error` |
-| `header-lookup-inline` | `vis_providers::ports::header` |
+| `header-lookup-inline` | `vis_llm_providers::ports::header` |
 | `gateway-wall-clock-inline` | `crate::server::wall_ms` in vis-gateway-server |
 | `shared-get-mut-panic` | Build the value, then share it (`ModelDriverBuilder`) |
 

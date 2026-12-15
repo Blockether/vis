@@ -15,4 +15,4 @@ recording is necessary.
   framing.
 - `gemini-signatures.json` holds a Gemini thought-signature case.
 These fixtures never enter the executable. Run them with
-`cargo test -j2 -p vis-providers --test provider_wire`.
+`cargo test -j2 -p vis-llm-providers --test provider_wire`.

@@ -7,7 +7,7 @@ use vis_engine::{
     queue::{Submission, Turn},
     transcript::Step,
 };
-use vis_providers::canonical::Route;
+use vis_llm_providers::canonical::Route;
 
 use db::{PARKED_STEP_KIND as ITERATION, PARKED_STEP_OWNER as OWNER};
 
@@ -264,7 +264,7 @@ mod tests {
         context::{SHELL_UPDATE_HEADER, ShellSync},
         transcript::text_message,
     };
-    use vis_providers::canonical::{Message, Role};
+    use vis_llm_providers::canonical::{Message, Role};
 
     #[tokio::test]
     async fn resume_keeps_pressure_and_drops_live_session_fields() {

@@ -20,8 +20,8 @@ use vis_gateway_core::{
     },
     store::SettingOwner,
 };
+use vis_llm_providers::ports::{Headers, HttpPort, HttpRequest, LocalFuture, Method, header};
 use vis_mcp::challenge_param;
-use vis_providers::ports::{Headers, HttpPort, HttpRequest, LocalFuture, Method, header};
 
 mod dpop;
 #[cfg(test)]
@@ -1331,8 +1331,8 @@ impl Flow {
 }
 
 async fn callback(login: Weak<Login>, id: String, redirect: String, listener: TcpListener) {
-    use vis_model::native::oauth_loopback::Outcome;
-    vis_model::native::oauth_loopback::listen(
+    use vis_llm::native::oauth_loopback::Outcome;
+    vis_llm::native::oauth_loopback::listen(
         listener,
         &redirect,
         Duration::from_millis(FLOW_MS),
@@ -1367,7 +1367,7 @@ mod tests {
             _: HttpRequest,
         ) -> LocalFuture<
             '_,
-            Result<vis_providers::ports::HttpResponse, vis_providers::ports::PortError>,
+            Result<vis_llm_providers::ports::HttpResponse, vis_llm_providers::ports::PortError>,
         > {
             Box::pin(async { panic!("no HTTP in this test") })
         }

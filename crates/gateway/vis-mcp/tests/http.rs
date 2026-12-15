@@ -12,10 +12,10 @@ use vis_gateway_core::{
     ports::{LocalBoxFuture, Spawner},
     testing::{InlineSpawner, ManualClock, ready},
 };
-use vis_mcp::HttpMcp;
-use vis_providers::ports::{
+use vis_llm_providers::ports::{
     Abort, ByteStream, Headers, HttpPort, HttpRequest, HttpResponse, LocalFuture, Method, PortError,
 };
+use vis_mcp::HttpMcp;
 
 struct Bytes(VecDeque<Vec<u8>>);
 impl ByteStream for Bytes {

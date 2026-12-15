@@ -20,7 +20,9 @@ use vis_gateway_core::{
     store::ModelPin,
     testing::{CountedIds, InlineSpawner},
 };
-use vis_providers::canonical::{CanonicalRequest, Content, FinalResponse, Route, StreamFailure};
+use vis_llm_providers::canonical::{
+    CanonicalRequest, Content, FinalResponse, Route, StreamFailure,
+};
 
 /// A wall clock that a test sets. Sleeps use real time.
 #[derive(Default)]

@@ -15,7 +15,7 @@ use vis_engine::{
     reducer::AnswerGate,
     transcript::{ToolResult, text_message, trace_wire},
 };
-use vis_providers::{
+use vis_llm_providers::{
     canonical::{
         CanonicalRequest, Content, FinalResponse, FinishReason, Part, Role, Route, StreamEvent,
         StreamFailure, ToolCall, ToolDefinition, Usage,
@@ -755,6 +755,57 @@ fn complete_calls_run_in_order_even_with_duplicates_and_end_finish() {
 }
 
 #[test]
+fn guarded_turn_inspects_masked_results_and_invalidates_encoded_history() {
+    use vis_gateway_core::{
+        services::ApiFuture,
+        turns::{Inspection, Turns},
+    };
+    struct Inspector;
+    impl Turns for Inspector {
+        fn inspect_tool<'a>(&'a self, sid: &'a str, text: &'a str) -> ApiFuture<'a, Inspection> {
+            assert_eq!((sid, text), ("s", "masked"));
+            Box::pin(async { Ok(Inspection::Withhold) })
+        }
+    }
+    let host = Scripted::new(vec![reply("done")]);
+    run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap();
+    let mut call = host.requests.borrow_mut().pop().unwrap();
+    call.request_mut().messages = vec![vis_llm_providers::canonical::Message::new(
+        Role::User,
+        vec![
+            Content::ToolResult {
+                id: "c".into(),
+                text: "raw".into(),
+                is_error: false,
+            }
+            .into(),
+        ],
+    )];
+    call.history = Some(vis_engine::driver::SettledHistory {
+        estimate: vis_engine::request_health::HistoryEstimate::default().at(0),
+        chat: None,
+        fingerprints: None,
+    });
+    let retry = call.clone();
+    run_ready(call.guard(&Inspector, "s", false, |call| {
+        if let Content::ToolResult { text, .. } =
+            &mut call.request_mut().messages[0].parts[0].content
+        {
+            *text = "masked".into();
+        }
+    }))
+    .unwrap();
+    assert!(call.history.is_none());
+    assert!(retry.history.is_some());
+    assert!(
+        matches!(&call.request.messages[0].parts[0].content, Content::ToolResult {is_error:true,text,..} if text != "masked")
+    );
+    assert!(
+        matches!(&retry.request.messages[0].parts[0].content, Content::ToolResult {is_error:false,text,..} if text == "raw")
+    );
+}
+
+#[test]
 fn wrong_tool_never_runs_and_the_error_is_available_on_the_next_request() {
     let host = Scripted::new(vec![
         Script::Frames(vec![finish(
@@ -837,8 +888,8 @@ fn empty_replies_stop_the_turn() {
     );
 }
 
-fn failure(kind: vis_providers::error::FailureKind) -> vis_engine::provider_failure::Failure {
-    use vis_providers::error::{Evidence, classify};
+fn failure(kind: vis_llm_providers::error::FailureKind) -> vis_engine::provider_failure::Failure {
+    use vis_llm_providers::error::{Evidence, classify};
     let stream = StreamFailure {
         code: None,
         message: "A provider failure".into(),
@@ -861,7 +912,7 @@ fn failure(kind: vis_providers::error::FailureKind) -> vis_engine::provider_fail
 
 #[test]
 fn a_compact_next_iteration_is_the_only_output_budget_recovery() {
-    use vis_providers::error::FailureKind::OutputBudgetExhausted;
+    use vis_llm_providers::error::FailureKind::OutputBudgetExhausted;
     let mut error = failure(OutputBudgetExhausted);
     error.recovery.next_output_budget = Some(7000);
     error.recovery.sent_output_budget = Some(6500);
@@ -909,13 +960,13 @@ fn routing_wait_uses_the_port_clock_and_keeps_the_iteration() {
             &self,
             _: u64,
             attempt: usize,
-            _: &vis_providers::canonical::CanonicalRequest,
+            _: &vis_llm_providers::canonical::CanonicalRequest,
         ) {
             self.0.borrow_mut().push(attempt);
         }
     }
     let policy = Receipts(RefCell::default());
-    let mut error = failure(vis_providers::error::FailureKind::Connect);
+    let mut error = failure(vis_llm_providers::error::FailureKind::Connect);
     error.classification.retry_after_ms = Some(600);
     let host = Scripted::new(vec![
         Script::Frames(vec![ProviderFrame::Retry {
@@ -995,7 +1046,7 @@ fn ordinary_overflow_folds_only_settled_tool_pairs() {
             FinishReason::ToolCalls,
         )])
     };
-    let mut error = failure(vis_providers::error::FailureKind::ContextOverflow);
+    let mut error = failure(vis_llm_providers::error::FailureKind::ContextOverflow);
     error.recovery.reported_input = Some(272105);
     error.recovery.reported_limit = Some(272000);
     let host = Scripted::new(vec![
@@ -1039,7 +1090,7 @@ fn unmeasured_overflow_retries_even_when_user_input_exceeds_half_the_request() {
             FinishReason::ToolCalls,
         )]),
         Script::Frames(vec![ProviderFrame::Failure(
-            vis_providers::canonical::StreamFailure {
+            vis_llm_providers::canonical::StreamFailure {
                 code: Some("context_length_exceeded".into()),
                 message: "Input exceeds the context window.".into(),
                 status: None,
@@ -1090,7 +1141,7 @@ impl Policy for Overflow {
         &self,
         _: &CallRequest,
         n: usize,
-    ) -> Option<(u64, Vec<vis_providers::canonical::Message>)> {
+    ) -> Option<(u64, Vec<vis_llm_providers::canonical::Message>)> {
         Some((
             100 - (n as u64) * 20,
             vec![text_message(Role::User, format!("Folded {n}"))],
@@ -1101,7 +1152,7 @@ impl Policy for Overflow {
 #[test]
 fn context_overflow_uses_smallest_fitting_fold_without_charging_an_iteration() {
     for (input, limit, expected) in [(None, None, "Folded 3"), (Some(155), Some(150), "Folded 1")] {
-        let mut error = failure(vis_providers::error::FailureKind::ContextOverflow);
+        let mut error = failure(vis_llm_providers::error::FailureKind::ContextOverflow);
         error.recovery.reported_input = input;
         error.recovery.reported_limit = limit;
         let host = Scripted::new(vec![
@@ -1130,7 +1181,7 @@ fn replay_guard_compares_the_original_requests_after_tool_steps() {
             request.request_mut().messages.truncate(1);
             if request.iteration.is_multiple_of(2) {
                 request.request_mut().messages[0].parts[0].cache =
-                    Some(vis_providers::canonical::CacheTtl::FiveMinutes);
+                    Some(vis_llm_providers::canonical::CacheTtl::FiveMinutes);
             }
         }
         fn overflow_size(&self, request: &CallRequest) -> Option<(u64, usize)> {
@@ -1140,7 +1191,7 @@ fn replay_guard_compares_the_original_requests_after_tool_steps() {
             &self,
             request: &CallRequest,
             n: usize,
-        ) -> Option<(u64, Vec<vis_providers::canonical::Message>)> {
+        ) -> Option<(u64, Vec<vis_llm_providers::canonical::Message>)> {
             Overflow.overflow_projection(request, n)
         }
     }
@@ -1150,7 +1201,7 @@ fn replay_guard_compares_the_original_requests_after_tool_steps() {
             FinishReason::ToolCalls,
         )])
     };
-    let error = failure(vis_providers::error::FailureKind::ContextOverflow);
+    let error = failure(vis_llm_providers::error::FailureKind::ContextOverflow);
     let host = Scripted::new(vec![
         Script::Frames(vec![ProviderFrame::Classified(Box::new(error))]),
         tool(),
@@ -1593,7 +1644,7 @@ impl Policy for Budget {
         &self,
         request: &CallRequest,
         n: usize,
-    ) -> Option<(u64, Vec<vis_providers::canonical::Message>)> {
+    ) -> Option<(u64, Vec<vis_llm_providers::canonical::Message>)> {
         Overflow.overflow_projection(request, n)
     }
 }
@@ -1653,7 +1704,7 @@ impl Policy for GoalFixture {
     fn active_goal(&self) -> bool {
         self.current.borrow().status == vis_engine::goal::Status::Active
     }
-    async fn input(&self, _: &Run, index: u64) -> Vec<vis_providers::canonical::Message> {
+    async fn input(&self, _: &Run, index: u64) -> Vec<vis_llm_providers::canonical::Message> {
         if index == 2
             && let Some(status) = self.declare
         {
@@ -1719,7 +1770,7 @@ fn goal_budget_wins_over_the_empty_limit_and_unlimited_empty_goal_pauses() {
 
 #[test]
 fn overflow_after_reasoning_does_not_replace_the_request() {
-    let error = failure(vis_providers::error::FailureKind::ContextOverflow);
+    let error = failure(vis_llm_providers::error::FailureKind::ContextOverflow);
     let host = Scripted::new(vec![Script::Frames(vec![
         ProviderFrame::Event(StreamEvent::ThinkingDelta {
             index: 0,
@@ -1935,7 +1986,7 @@ fn a_turn_has_no_limit_of_model_calls() {
 
 #[test]
 fn a_terminal_iteration_stages_input_for_the_next_turn() {
-    use vis_providers::canonical::Message;
+    use vis_llm_providers::canonical::Message;
     struct Boundary(Cell<bool>);
     impl Policy for Boundary {
         async fn iteration_settled(&self, _: &Run) {
@@ -1976,7 +2027,7 @@ fn a_prompt_that_fails_preparation_does_not_acknowledge_boundary_input() {
         async fn provider_request(&self, _: CallRequest) -> Result<CallRequest, RunError> {
             Err(RunError::Store("cannot hydrate this prompt".into()))
         }
-        fn confirmed(&self, _: u64, _: usize, _: &vis_providers::canonical::CanonicalRequest) {
+        fn confirmed(&self, _: u64, _: usize, _: &vis_llm_providers::canonical::CanonicalRequest) {
             self.0.set(true);
         }
     }

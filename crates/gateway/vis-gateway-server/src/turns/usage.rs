@@ -8,7 +8,7 @@ pub(super) use vis_engine::request_health::{CacheMeter, health, observe_cache};
 pub(crate) struct RequestHealth {
     pub fields: Value,
     pub cache: Option<(i64, &'static str)>,
-    pub tier: Option<vis_providers::presets::CodexTier>,
+    pub tier: Option<vis_llm_providers::presets::CodexTier>,
 }
 
 #[cfg(test)]
@@ -21,7 +21,7 @@ mod tests {
         driver::{CallRequest, Run},
         transcript::text_message,
     };
-    use vis_providers::canonical::{Role, Route, Usage};
+    use vis_llm_providers::canonical::{Role, Route, Usage};
 
     fn request() -> CallRequest {
         CallRequest {
@@ -54,7 +54,7 @@ mod tests {
             model_input_limit: prepared["model_input_limit"].as_u64().unwrap(),
             auto_compress_above: prepared["budget_tokens"].as_u64().unwrap(),
         };
-        let count = vis_providers::canonical::ExactInputCount {
+        let count = vis_llm_providers::canonical::ExactInputCount {
             model: "claude-sonnet-5-5".into(),
             tokens: 165_953,
         };

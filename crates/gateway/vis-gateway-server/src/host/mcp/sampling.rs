@@ -6,7 +6,7 @@
 use serde_json::{Value, json};
 use std::{future::poll_fn, rc::Rc, sync::Arc};
 use vis_engine::driver::{CallRequest, Provider, ProviderFrame, Run};
-use vis_providers::canonical::{CanonicalRequest, Content, Message, Role, Route};
+use vis_llm_providers::canonical::{CanonicalRequest, Content, Message, Role, Route};
 
 /// How much of one message the person sees.
 const SHOWN_CHARS: usize = 2000;
@@ -185,7 +185,7 @@ mod tests {
         task::{Context, Poll},
     };
     use vis_engine::driver::ProviderStream;
-    use vis_providers::canonical::{FinalResponse, StreamFailure};
+    use vis_llm_providers::canonical::{FinalResponse, StreamFailure};
 
     struct Reply(Option<ProviderFrame>);
     impl ProviderStream for Reply {
@@ -203,7 +203,7 @@ mod tests {
         fn request(
             &self,
             request: CallRequest,
-        ) -> vis_providers::ports::LocalFuture<
+        ) -> vis_llm_providers::ports::LocalFuture<
             '_,
             Result<Pin<Box<dyn ProviderStream>>, StreamFailure>,
         > {

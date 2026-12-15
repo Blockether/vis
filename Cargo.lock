@@ -4639,8 +4639,8 @@ dependencies = [
  "url",
  "vis-gateway-server",
  "vis-guest",
- "vis-model",
- "vis-providers",
+ "vis-llm",
+ "vis-llm-providers",
  "windows-sys 0.61.2",
 ]
 
@@ -4689,7 +4689,8 @@ dependencies = [
  "vis-codec",
  "vis-config",
  "vis-gateway-core",
- "vis-providers",
+ "vis-injection-guard",
+ "vis-llm-providers",
  "vis-testkit",
 ]
 
@@ -4786,10 +4787,11 @@ dependencies = [
  "vis-gateway-core",
  "vis-guest",
  "vis-inference",
+ "vis-injection-guard",
+ "vis-llm",
+ "vis-llm-providers",
  "vis-mcp",
- "vis-model",
  "vis-policy",
- "vis-providers",
  "vis-schema",
  "vis-store",
  "vis-store-sqlite",
@@ -4841,6 +4843,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "vis-injection-guard"
+version = "1.7.1"
+dependencies = [
+ "tokio",
+ "vis-codec",
+ "vis-gateway-core",
+ "vis-inference-c",
+ "vis-llm-providers",
+]
+
+[[package]]
 name = "vis-lang"
 version = "1.7.1"
 dependencies = [
@@ -4854,22 +4867,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "vis-mcp"
-version = "1.7.1"
-dependencies = [
- "http-body-util",
- "hyper",
- "hyper-util",
- "serde_json",
- "tokio",
- "vis-codec",
- "vis-gateway-core",
- "vis-model",
- "vis-providers",
-]
-
-[[package]]
-name = "vis-model"
+name = "vis-llm"
 version = "1.7.1"
 dependencies = [
  "futures-util",
@@ -4891,19 +4889,12 @@ dependencies = [
  "vis-codec",
  "vis-engine",
  "vis-gateway-core",
- "vis-providers",
+ "vis-llm-providers",
  "vis-testkit",
 ]
 
 [[package]]
-name = "vis-policy"
-version = "1.7.1"
-dependencies = [
- "regex-lite",
-]
-
-[[package]]
-name = "vis-providers"
+name = "vis-llm-providers"
 version = "1.7.1"
 dependencies = [
  "base64 0.22.1",
@@ -4912,6 +4903,28 @@ dependencies = [
  "sha2 0.10.9",
  "vis-codec",
  "vis-testkit",
+]
+
+[[package]]
+name = "vis-mcp"
+version = "1.7.1"
+dependencies = [
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "serde_json",
+ "tokio",
+ "vis-codec",
+ "vis-gateway-core",
+ "vis-llm",
+ "vis-llm-providers",
+]
+
+[[package]]
+name = "vis-policy"
+version = "1.7.1"
+dependencies = [
+ "regex-lite",
 ]
 
 [[package]]

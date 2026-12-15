@@ -11,12 +11,12 @@ use vis_gateway_core::{
     services::{ApiFuture, Configuration},
     store::{ModelPin, SessionFacts},
 };
-use vis_model::native::{
+use vis_llm::native::{
     ConfigChange, ConfiguredModel, ConfiguredProvider, HostHooks, NativeOptions, NativeProviders,
     OAuthClient, ProviderConfig, native_providers_with_http,
 };
-use vis_model::{Notice, Observer, TagsOwned};
-use vis_providers::ports::HttpPort;
+use vis_llm::{Notice, Observer, TagsOwned};
+use vis_llm_providers::ports::HttpPort;
 
 #[cfg(any(
     all(
@@ -66,7 +66,7 @@ pub(super) async fn start(
     options.copilot_enterprise_domain = nonblank_env("VIS_COPILOT_ENTERPRISE_DOMAIN");
     #[cfg(target_os = "macos")]
     if let Some(path) = std::env::var_os("VIS_COPILOT_KEYCHAIN") {
-        options.copilot_keychain = vis_model::native::macos_copilot_keychain(PathBuf::from(path));
+        options.copilot_keychain = vis_llm::native::macos_copilot_keychain(PathBuf::from(path));
     }
     // Public desktop client IDs from the pinned provider registrations.
     options.oauth_clients = [
@@ -119,7 +119,7 @@ fn owned_loopback(raw: &Value) -> Option<vis_config::ProviderConfig> {
     file.providers.retain(|entry| {
         entry.api_key.is_none()
             && entry.api_key_command.is_none()
-            && vis_providers::presets::preset(&entry.id).is_none()
+            && vis_llm_providers::presets::preset(&entry.id).is_none()
             && entry.base_url.as_deref().is_some_and(|url| {
                 url.parse::<hyper::Uri>().ok().is_some_and(|uri| {
                     matches!(uri.scheme_str(), Some("http" | "https"))
@@ -369,7 +369,7 @@ impl HostHooks for Hooks {
         &'a self,
         session: &'a str,
         probe: vis_gateway_core::services::Probe,
-    ) -> ApiFuture<'a, Vec<vis_model::native::ProjectProviderRow>> {
+    ) -> ApiFuture<'a, Vec<vis_llm::native::ProjectProviderRow>> {
         Box::pin(async move {
             let Some(lease) = self.runtime.provider_scope(session, false).await? else {
                 return Ok(Vec::new());
@@ -533,8 +533,8 @@ mod tests {
             Notice {
                 provider: "anthropic".into(),
                 next_provider: "anthropic".into(),
-                category: vis_providers::error::Category::StreamInterrupted,
-                watchdog: Some(vis_model::WatchdogNotice {
+                category: vis_llm_providers::error::Category::StreamInterrupted,
+                watchdog: Some(vis_llm::WatchdogNotice {
                     reason,
                     message: message.into(),
                     model: "model".into(),

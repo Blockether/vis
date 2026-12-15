@@ -2,7 +2,7 @@
 use super::{Message, Role, text_message};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use vis_providers::canonical::{Content, Part};
+use vis_llm_providers::canonical::{Content, Part};
 
 const SYSTEM_HEADER: &str = ";; -- SYSTEM-PROMPT --\n";
 const SCOPED_HEADER: &str = ";; -- TURN-SYSTEM-CONTEXT --\n";

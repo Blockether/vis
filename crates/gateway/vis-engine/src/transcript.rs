@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, hash_map::Entry};
 use vis_gateway_core::tool_output::inline;
-use vis_providers::canonical::{
+use vis_llm_providers::canonical::{
     Content, FinishReason, GeneratedImage, Message, ModelFallback, Part, Role, Route, ToolCall,
     Usage,
 };

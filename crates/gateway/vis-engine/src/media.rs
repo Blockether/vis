@@ -1,6 +1,6 @@
 //! Add media results to the current user message without putting raw audio in model requests.
 
-use vis_providers::canonical::{Content, Message, Role};
+use vis_llm_providers::canonical::{Content, Message, Role};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Media {

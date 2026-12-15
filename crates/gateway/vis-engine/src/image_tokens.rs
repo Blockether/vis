@@ -1,5 +1,5 @@
 //! Local vision estimate, not a billing rate. Only read bounded image headers.
-use vis_providers::canonical::{Content, Message, Part};
+use vis_llm_providers::canonical::{Content, Message, Part};
 
 const HEADER_BYTES: usize = 64 * 1024;
 pub const LOW_DETAIL_TOKENS: u64 = 85;
@@ -127,7 +127,7 @@ fn jpeg_dimensions(mut bytes: &[u8]) -> Option<(u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vis_providers::canonical::Role;
+    use vis_llm_providers::canonical::Role;
 
     fn url(bytes: &[u8]) -> String {
         format!(

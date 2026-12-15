@@ -3,7 +3,7 @@
 use super::*;
 use crate::server::Canonical;
 use std::process::{Command, Stdio};
-use vis_providers::ports::HttpPort;
+use vis_llm_providers::ports::HttpPort;
 
 const GITHUB: &str = "https://github.com/";
 const LISTING: &str = "https://vis.blockether.com/extensions/";

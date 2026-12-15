@@ -48,8 +48,8 @@ use vis_gateway_core::{
     services::{ApiFuture, Configuration},
     store::{SettingOwner, Store},
 };
+use vis_llm_providers::ports::HttpPort;
 use vis_mcp::HttpMcp;
-use vis_providers::ports::HttpPort;
 
 struct Host {
     configuration: Configuration,

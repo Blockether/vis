@@ -157,7 +157,7 @@ mod tests {
     use super::*;
     use crate::transcript::ToolResult;
     use serde_json::json;
-    use vis_providers::canonical::ToolCall;
+    use vis_llm_providers::canonical::ToolCall;
 
     fn form(input: Value, error: Option<&str>) -> Form {
         Form {

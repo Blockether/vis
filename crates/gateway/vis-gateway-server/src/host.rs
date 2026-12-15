@@ -55,8 +55,8 @@ use vis_gateway_core::{
     services::{ApiFuture, Configuration, ProviderRoutes, Services},
     store::SessionFacts,
 };
-use vis_model::native::NativeHttp;
-use vis_providers::{
+use vis_llm::native::NativeHttp;
+use vis_llm_providers::{
     canonical::{CanonicalRequest, Route},
     ports::{HttpPort, LocalFuture},
 };
@@ -286,7 +286,7 @@ pub(crate) async fn join(
 struct NativeExecution {
     configuration: Configuration,
     callbacks: Rc<crate::push::NativeCallbacks>,
-    provider: Rc<vis_model::ModelDriver>,
+    provider: Rc<vis_llm::ModelDriver>,
     routes: Rc<dyn ProviderRoutes>,
     /// Set by `attach`; masks the secrets in MCP sampling requests.
     gateway: std::cell::RefCell<std::rc::Weak<vis_gateway_core::Gateway>>,
@@ -300,7 +300,7 @@ struct NativeExecution {
     runtime: Rc<runtime::Installed>,
 }
 
-fn pricing(fleet: Vec<vis_providers::router::Provider>, route: &Route) -> serde_json::Value {
+fn pricing(fleet: Vec<vis_llm_providers::router::Provider>, route: &Route) -> serde_json::Value {
     let mut fallback = None::<(f64, serde_json::Value)>;
     for provider in fleet {
         for model in provider
@@ -408,7 +408,7 @@ impl Factories for NativeExecution {
         &'a self,
         facts: &'a SessionFacts,
         turn: &'a Turn,
-        warmer: vis_model::cache_warmer::CacheWarmer,
+        warmer: vis_llm::cache_warmer::CacheWarmer,
     ) -> ApiFuture<'a, Execution> {
         Box::pin(async move {
             #[allow(unused_mut)]
@@ -589,7 +589,7 @@ mod tests {
 
     #[test]
     fn pricing_keeps_explicit_free_rates_and_uses_paid_fallbacks() {
-        use vis_providers::{catalog::Model, router::Provider};
+        use vis_llm_providers::{catalog::Model, router::Provider};
         let route = Route {
             provider: "local".into(),
             model: "model".into(),

@@ -1,0 +1,1278 @@
+use serde_json::{Value, json};
+use std::{
+    cell::RefCell,
+    fs,
+    future::poll_fn,
+    io::{BufRead, BufReader},
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    rc::Rc,
+    time::Duration,
+};
+use vis_engine::{
+    driver::{
+        CallRequest, Cancel, Clock, Events, Invocation, Journal, Ordinary, Ports, Provider,
+        ProviderFrame, Record, Run, RunError, RunResult, Tools, TurnPlan, run_turn,
+    },
+    queue::{Admission, Event, Previews, RoutePick, SessionQueue, Status, validate_submission},
+    transcript::{ToolResult, text_message},
+};
+use vis_gateway_core::services::{ApiFuture, Probe, ProviderOp};
+use vis_llm::native::{
+    ConfigChange, ConfiguredModel, ConfiguredProvider, HostHooks, NativeOptions, ProviderConfig,
+    native_providers,
+};
+use vis_llm::{Notice, Observer, TagsOwned};
+use vis_llm_providers::{
+    canonical::{CanonicalRequest, FinalResponse, Message, Role, ToolDefinition},
+    error::Category,
+    ports::LocalFuture,
+    presets::PRESETS,
+};
+use vis_testkit::assert_schema;
+
+struct Script {
+    child: Child,
+    home: PathBuf,
+    base: String,
+}
+impl Drop for Script {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = fs::remove_dir_all(&self.home);
+    }
+}
+impl Script {
+    fn start() -> Self {
+        let mut nonce = [0u8; 16];
+        getrandom::fill(&mut nonce).unwrap();
+        let home =
+            std::env::temp_dir().join(format!("vis-llm-{:032x}", u128::from_le_bytes(nonce)));
+        fs::create_dir(&home).unwrap();
+        fs::create_dir(home.join("project")).unwrap();
+        fs::create_dir(home.join("human-home")).unwrap();
+        let child = Command::new(
+            vis_testkit::current_workspace()
+                .unwrap()
+                .join("bin/test-env"),
+        )
+        .arg("provider")
+        .arg(&home)
+        .env("HOME", home.join("human-home"))
+        .env("VIS_HOME", &home)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+        let mut script = Self {
+            child,
+            home,
+            base: String::new(),
+        };
+        BufReader::new(script.child.stdout.take().unwrap())
+            .read_line(&mut script.base)
+            .unwrap();
+        script.base = script.base.trim_end().to_owned();
+        assert!(script.base.starts_with("http://127.0.0.1:"));
+        script
+    }
+    fn hub(
+        &self,
+        style: &str,
+        failure: Option<&str>,
+        notices: Rc<Notices>,
+    ) -> vis_llm::native::NativeProviders {
+        let cfg = |id: &str, base_url: String| ConfiguredProvider {
+            id: id.into(),
+            base_url: Some(base_url),
+            api_style: Some(style.into()),
+            api_key: Some("example-key".into()),
+            models: vec![ConfiguredModel {
+                name: "script-chat".into(),
+                options: [("is_tools_supported".into(), json!(true))].into(),
+                ..ConfiguredModel::default()
+            }],
+            options: [("cloud_project".into(), json!("scripted-project"))].into(),
+            ..ConfiguredProvider::default()
+        };
+        let root = self.base.strip_suffix("/v1").unwrap();
+        let base = if style == "cloud-code" {
+            root
+        } else {
+            &self.base
+        };
+        let mut providers = vec![cfg("scripted", base.into())];
+        let tags = if let Some(mode) = failure {
+            providers.insert(0, cfg("unavailable", format!("{root}/{mode}/v1")));
+            TagsOwned {
+                default_provider: Some("unavailable".into()),
+                default_model: Some("script-chat".into()),
+                fallback_provider: Some("scripted".into()),
+                fallback_model: Some("script-chat".into()),
+            }
+        } else {
+            TagsOwned::default()
+        };
+        let mut options = NativeOptions::new(self.home.clone());
+        options.observer = notices;
+        options.retry.delays_ms = vec![10];
+        native_providers(
+            ProviderConfig {
+                providers,
+                tags,
+                suppressed: PRESETS.iter().map(|p| p.id.into()).collect(),
+            },
+            options,
+        )
+    }
+}
+
+#[derive(Default)]
+struct Notices(RefCell<Vec<Notice>>);
+impl Observer for Notices {
+    fn retry(&self, _: &Run, _: u64, notice: Notice) {
+        self.0.borrow_mut().push(notice);
+    }
+}
+
+#[derive(Default)]
+struct Turn {
+    records: RefCell<Vec<Record>>,
+    events: RefCell<Vec<Event>>,
+    calls: RefCell<Vec<Invocation>>,
+}
+impl Clock for Turn {
+    fn wall_ms(&self) -> u64 {
+        42
+    }
+    fn sleep(&self, ms: u64) -> LocalFuture<'_, ()> {
+        Box::pin(tokio::time::sleep(Duration::from_millis(ms)))
+    }
+}
+impl Events for Turn {
+    fn emit<'a>(&'a self, _: &'a Run, event: Event) -> LocalFuture<'a, Result<(), RunError>> {
+        self.events.borrow_mut().push(event);
+        Box::pin(async { Ok(()) })
+    }
+}
+impl Journal for Turn {
+    fn write<'a>(&'a self, _: &'a Run, record: Record) -> LocalFuture<'a, Result<(), RunError>> {
+        self.records.borrow_mut().push(record);
+        Box::pin(async { Ok(()) })
+    }
+}
+impl Tools for Turn {
+    fn run(&self, call: Invocation) -> LocalFuture<'_, ToolResult> {
+        self.calls.borrow_mut().push(call);
+        Box::pin(async {
+            ToolResult {
+                stdout: Some("42\n".into()),
+                ..ToolResult::default()
+            }
+        })
+    }
+}
+fn plan(prompt: &str) -> TurnPlan {
+    let mut queue = SessionQueue::new("session".into());
+    let turn = queue
+        .submit(Admission {
+            turn_id: "turn".into(),
+            now: 42,
+            pick: RoutePick::default(),
+            input: validate_submission(json!({"request":prompt}), None).unwrap(),
+            previews: Previews::default(),
+        })
+        .unwrap()
+        .turn;
+    TurnPlan {
+        turn,
+        run_id: "run".into(),
+        base: CanonicalRequest {
+            model: "script-chat".into(),
+            messages: vec![text_message(Role::User, prompt)],
+            tools: vec![ToolDefinition {
+                name: "py3".into(),
+                description: None,
+                schema: json!({"type":"object","properties":{"code":{"type":"string"}},"required":["code"]}),
+            }],
+            ..CanonicalRequest::default()
+        }.into(),
+        selected_route: None,
+        source_key: "code".into(),
+        cache_ttl: None,
+        no_output_text: None,
+        display_language: Some("python".into()),
+        attachment_descriptors: Vec::new(),
+        limits: vis_engine::limits::TurnLimits::default(),
+        resumed: false,
+        was_queued: false,
+        steps: Vec::new(),
+        standing_context: None,
+        root: None,
+        leader_id: None,
+    }
+}
+
+async fn run(
+    ports: &Turn,
+    hub: &vis_llm::native::NativeProviders,
+    text: &str,
+    cancel: &Cancel,
+) -> RunResult {
+    tokio::time::timeout(
+        Duration::from_secs(8),
+        run_turn(
+            Ports {
+                provider: &hub.driver,
+                tools: ports,
+                journal: ports,
+                events: ports,
+                clock: ports,
+                policy: &Ordinary,
+            },
+            plan(text),
+            cancel,
+        ),
+    )
+    .await
+    .expect("turn deadline")
+    .expect("engine result")
+}
+
+#[tokio::test]
+async fn text_and_tool_turns_over_all_five_styles() {
+    let script = Script::start();
+    for style in [
+        "openai-compatible-chat",
+        "openai-compatible-responses",
+        "anthropic",
+        "gemini",
+        "cloud-code",
+    ] {
+        let hub = script.hub(style, None, Rc::new(Notices::default()));
+        for (prompt, expected, tools) in [
+            ("Script text turn.", "Hello from the scripted provider.", 0),
+            ("Script tool turn.", "The result is 42.", 1),
+        ] {
+            let trace = Turn::default();
+            let result = run(&trace, &hub, prompt, &Cancel::default()).await;
+            let RunResult::Terminal(out) = result else {
+                panic!("{style} {result:?}")
+            };
+            assert_eq!(out.status, Status::Completed, "{style}: {:?}", out.error);
+            assert!(
+                json!(out.content).to_string().contains(expected),
+                "{style}: {:?}",
+                out.content
+            );
+            assert_eq!(trace.calls.borrow().len(), tools, "{style}");
+            if tools == 1 {
+                let calls = trace.calls.borrow();
+                assert_eq!(calls[0].call.name, "py3");
+                assert_eq!(calls[0].source, "print(6 * 7)");
+                assert_eq!(calls[0].call.input, json!({"code":"print(6 * 7)"}));
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn anthropic_thread_miss_replays_full_history_after_a_tool() {
+    let script = Script::start();
+    let root = script.base.strip_suffix("/v1").unwrap();
+    let hub = native_providers(
+        ProviderConfig {
+            providers: vec![ConfiguredProvider {
+                id: "anthropic".into(),
+                base_url: Some(format!("{root}/threads/v1")),
+                api_key: Some("fixture-key".into()),
+                models: vec![ConfiguredModel {
+                    name: "script-chat".into(),
+                    options: [("is_tools_supported".into(), json!(true))].into(),
+                    ..ConfiguredModel::default()
+                }],
+                ..ConfiguredProvider::default()
+            }],
+            tags: TagsOwned {
+                default_provider: Some("anthropic".into()),
+                default_model: Some("script-chat".into()),
+                ..TagsOwned::default()
+            },
+            suppressed: PRESETS
+                .iter()
+                .filter(|p| p.id != "anthropic")
+                .map(|p| p.id.into())
+                .collect(),
+        },
+        NativeOptions::new(script.home.clone()),
+    );
+    let trace = Turn::default();
+    let result = run(&trace, &hub, "Script tool turn.", &Cancel::default()).await;
+    let RunResult::Terminal(out) = result else {
+        panic!("{result:?}")
+    };
+    assert_eq!(out.status, Status::Completed, "{:?}", out.error);
+    assert!(json!(out.content).to_string().contains("The result is 42."));
+    assert_eq!(trace.calls.borrow().len(), 1);
+}
+
+async fn request_thread(
+    hub: &vis_llm::native::NativeProviders,
+    session: &str,
+    messages: Vec<Message>,
+) -> FinalResponse {
+    let mut frames = hub
+        .driver
+        .request(CallRequest {
+            run: Run {
+                session_id: session.into(),
+                turn_id: "thread-fixture".into(),
+                run_id: "fixture".into(),
+            },
+            route: None,
+            iteration: 1,
+            attempt: 0,
+            request: CanonicalRequest {
+                model: "script-chat".into(),
+                messages,
+                stream: true,
+                ..Default::default()
+            }
+            .into(),
+            reasoning_default: Value::Null,
+            standing_context: None,
+            extra_body: None,
+            turn_features: None,
+            cache: None,
+            history: None,
+        })
+        .await
+        .unwrap();
+    let read = async {
+        while let Some(frame) = poll_fn(|cx| frames.as_mut().poll_frame(cx)).await {
+            match frame {
+                ProviderFrame::Reply(reply) => return *reply,
+                ProviderFrame::Failure(error) => panic!("{error:?}"),
+                ProviderFrame::Classified(error) => panic!("{error:?}"),
+                _ => {}
+            }
+        }
+        panic!("no thread reply")
+    };
+    tokio::time::timeout(Duration::from_secs(8), read)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn restores_the_thread_suffix_in_a_new_native_host() {
+    let script = Script::start();
+    let root = script.base.strip_suffix("/v1").unwrap();
+    let hub = || {
+        native_providers(
+            ProviderConfig {
+                providers: vec![ConfiguredProvider {
+                    id: "anthropic".into(),
+                    base_url: Some(format!("{root}/thread-restart/v1")),
+                    api_key: Some("fixture-secret-not-for-storage".into()),
+                    models: vec![ConfiguredModel {
+                        name: "script-chat".into(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+                tags: TagsOwned {
+                    default_provider: Some("anthropic".into()),
+                    default_model: Some("script-chat".into()),
+                    ..Default::default()
+                },
+                suppressed: PRESETS
+                    .iter()
+                    .filter(|p| p.id != "anthropic")
+                    .map(|p| p.id.into())
+                    .collect(),
+            },
+            NativeOptions::new(script.home.clone()),
+        )
+    };
+    let session = "a32ccd18-7168-4c36-b110-32b8b2f439b2";
+    let user = text_message(Role::User, "First thread request.");
+    let first = hub();
+    let reply = request_thread(&first, session, vec![user.clone()]).await;
+    assert_eq!(
+        reply.continuation.response_id.as_deref(),
+        Some("msg_script")
+    );
+    drop(first);
+    let row = fs::read_to_string(script.home.join("provider-threads").join(session)).unwrap();
+    assert!(row.contains("msg_script"));
+    for private in [
+        "fixture-secret-not-for-storage",
+        "First thread request.",
+        "scripted provider",
+    ] {
+        assert!(!row.contains(private));
+    }
+    let assistant = Message {
+        role: Role::Assistant,
+        parts: reply.parts.into(),
+        origin: reply.route,
+        finish: reply.finish,
+    };
+    let next = hub();
+    let reply = request_thread(
+        &next,
+        session,
+        vec![
+            user,
+            assistant,
+            text_message(Role::User, "Next thread request."),
+        ],
+    )
+    .await;
+    assert_eq!(
+        reply.continuation.response_id.as_deref(),
+        Some("msg_script")
+    );
+}
+
+#[tokio::test]
+async fn session_preview_skips_rejected_credentials_until_reconnected() {
+    let script = Script::start();
+    let notices = Rc::new(Notices::default());
+    let hub = script.hub("openai-compatible-chat", Some("limited"), notices.clone());
+    let status = |id: &str, state: &str| {
+        hub.driver
+            .record_probe(id.into(), Value::Null, json!({"auth_state":state}));
+    };
+    status("unavailable", "rejected");
+    status("scripted", "degraded");
+    assert_eq!(
+        hub.routing.preview_fallback(None).unwrap().provider,
+        "scripted"
+    );
+    let result = run(
+        &Turn::default(),
+        &hub,
+        "Script text turn.",
+        &Cancel::default(),
+    )
+    .await;
+    assert!(matches!(result, RunResult::Terminal(out) if out.status == Status::Completed));
+    assert!(notices.0.borrow().is_empty());
+    status("scripted", "rejected");
+    assert!(hub.routing.preview_fallback(None).is_none());
+    status("scripted", "verified");
+    status("unavailable", "verified");
+    assert!(hub.routing.preview_fallback(None).is_none());
+}
+
+#[tokio::test]
+async fn transient_failures_retry_before_using_the_second_provider() {
+    let script = Script::start();
+    for (mode, category) in [
+        ("limited", Category::RateLimited),
+        ("drop", Category::TransportDrop),
+        ("overload", Category::GatewayUnavailable),
+    ] {
+        let trace = Turn::default();
+        let notices = Rc::new(Notices::default());
+        let hub = script.hub("openai-compatible-chat", Some(mode), notices.clone());
+        let configured = hub.routing.default_model().await.unwrap();
+        let result = run(&trace, &hub, "Script text turn.", &Cancel::default()).await;
+        let RunResult::Terminal(out) = result else {
+            panic!("{mode} {result:?}")
+        };
+        assert_eq!(out.status, Status::Completed, "{mode}: {:?}", out.error);
+        assert!(
+            json!(out.content)
+                .to_string()
+                .contains("Hello from the scripted provider.")
+        );
+        let notices = notices.0.borrow();
+        assert_eq!(notices.len(), 1, "{mode}: {notices:?}");
+        let retry = &notices[0];
+        assert_eq!(retry.provider, "unavailable");
+        assert_eq!(retry.next_provider, "unavailable");
+        assert_eq!(retry.category, category);
+        assert_eq!(retry.delay_ms, 10);
+        let records = trace.records.borrow();
+        let step = records
+            .iter()
+            .find_map(|record| match record {
+                Record::Step(step) => Some(step),
+                _ => None,
+            })
+            .unwrap();
+        assert!(step.is_llm_fallback());
+        assert_eq!(
+            step.selected_route.as_ref().unwrap().provider,
+            "unavailable"
+        );
+        assert_eq!(step.assistant.origin.as_ref().unwrap().provider, "scripted");
+        let events = step.routing_events();
+        assert_eq!(events.len(), 1);
+        let event = &events[0];
+        assert_eq!(event["event/type"], "llm.routing/provider-fallback");
+        assert_eq!(event["from-provider"], "unavailable");
+        assert_eq!(event["to-provider"], "scripted");
+        assert_eq!(
+            event["reason"],
+            if mode == "limited" {
+                "rate-limit-budget-exhausted"
+            } else {
+                "transient-error"
+            }
+        );
+        assert_eq!(
+            hub.routing.route_available("unavailable"),
+            mode != "limited"
+        );
+        assert!(hub.routing.route_available("scripted"));
+        assert_eq!(configured.provider, "unavailable");
+        for preferred in [None, Some(&configured)] {
+            let preview = hub.routing.preview_fallback(preferred);
+            assert_eq!(
+                preview.as_ref().map(|p| p.provider.as_str()),
+                (mode == "limited").then_some("scripted")
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn rejected_refresh_emits_recorded_iteration_error() {
+    use vis_llm::native::native_providers_with_http;
+    use vis_llm_providers::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
+
+    struct Offline;
+    impl HttpPort for Offline {
+        fn send(&self, _: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+            panic!("a recorded rejection must stop before a model request")
+        }
+    }
+    let home = tempfile::tempdir().unwrap();
+    fs::write(
+        home.path().join("anthropic-auth.json"),
+        br#"{"reauth_required":true}"#,
+    )
+    .unwrap();
+    let id = "anthropic-coding-plan";
+    let model = "claude-sonnet-5-5";
+    let hub = native_providers_with_http(
+        ProviderConfig {
+            providers: vec![ConfiguredProvider {
+                id: id.into(),
+                models: vec![ConfiguredModel {
+                    name: model.into(),
+                    options: [("is_tools_supported".into(), json!(true))].into(),
+                    ..ConfiguredModel::default()
+                }],
+                ..ConfiguredProvider::default()
+            }],
+            tags: TagsOwned {
+                default_provider: Some(id.into()),
+                default_model: Some(model.into()),
+                ..TagsOwned::default()
+            },
+            suppressed: PRESETS
+                .iter()
+                .filter(|p| p.id != id)
+                .map(|p| p.id.into())
+                .collect(),
+        },
+        NativeOptions::new(home.path().to_owned()),
+        Rc::new(Offline),
+    );
+    let trace = Turn::default();
+    let RunResult::Terminal(out) = run(&trace, &hub, "Script text turn.", &Cancel::default()).await
+    else {
+        panic!("expected a terminal turn")
+    };
+    assert_eq!(out.status, Status::Failed);
+    assert_eq!(out.content[0]["title"], "Sign-in required");
+    let events = trace.events.borrow();
+    let mut payload = events
+        .iter()
+        .find(|event| event.kind == "iteration.error")
+        .unwrap()
+        .payload
+        .clone();
+    assert_schema("gateway", "iteration_error_payload", &payload);
+    for key in ["turn_id", "position", "iteration", "created_at"] {
+        payload.as_object_mut().unwrap().remove(key);
+    }
+    let recorded: Value = serde_json::from_str(include_str!(
+        "../../../../tests/providers/reauthentication.json"
+    ))
+    .unwrap();
+    assert_eq!(payload, recorded["event"]);
+}
+
+#[derive(Default)]
+struct Changes(RefCell<Vec<ConfigChange>>);
+impl HostHooks for Changes {
+    fn change(&self, change: ConfigChange) -> ApiFuture<'_, ()> {
+        self.0.borrow_mut().push(change);
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test]
+async fn native_routes_validate_with_the_same_fleet_and_credential_state() {
+    let script = Script::start();
+    let changes = Rc::new(Changes::default());
+    let mut options = NativeOptions::new(script.home.clone());
+    options.hooks = changes.clone();
+    let hub = native_providers(
+        ProviderConfig {
+            providers: vec![ConfiguredProvider {
+                id: "route-test".into(),
+                base_url: Some(script.base.clone()),
+                ..ConfiguredProvider::default()
+            }],
+            suppressed: PRESETS.iter().map(|p| p.id.into()).collect(),
+            ..ProviderConfig::default()
+        },
+        options,
+    );
+    let id = "route-test";
+    let request = |op, input, schema| {
+        let routes = &hub.routes;
+        async move {
+            let response = routes
+                .provider(op, Some(id.into()), None, input)
+                .await
+                .unwrap();
+            assert_schema("gateway", schema, &response);
+            response
+        }
+    };
+    request(ProviderOp::Presets, Value::Null, "provider_presets").await;
+    request(
+        ProviderOp::Add,
+        json!({"id":"lmstudio","base_url":script.base}),
+        "router_fleet",
+    )
+    .await;
+    let start = request(ProviderOp::AuthStart, Value::Null, "provider_auth").await;
+    request(
+        ProviderOp::AuthComplete,
+        json!({"flow_id":start["flow_id"],"input":"example-key"}),
+        "provider_auth",
+    )
+    .await;
+    let status = request(ProviderOp::Status, Value::Null, "provider_status").await;
+    assert_eq!(status["status"]["auth_state"], "verified");
+    let models = request(
+        ProviderOp::Models,
+        json!({"show_all":true}),
+        "provider_models",
+    )
+    .await;
+    assert!(
+        models["models"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("script-chat"))
+    );
+    let catalog = request(ProviderOp::Catalog, Value::Null, "models_catalog").await;
+    let listed = catalog["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["provider"] == id)
+        .unwrap();
+    let limits = request(ProviderOp::Limits, Value::Null, "provider_limits").await;
+    assert_eq!(limits["report"]["status"], "unknown-provider");
+    assert_eq!(
+        limits["report"]["dynamic"]["note"],
+        "Provider is not registered."
+    );
+    assert_eq!(listed["limits"]["dynamic"], limits["report"]["dynamic"]);
+    request(
+        ProviderOp::Select,
+        json!({"role":"thinking","provider":id,"setting":"reasoning_level","value":"high"}),
+        "router_fleet",
+    )
+    .await;
+    let fleet = hub.routing.snapshot(Probe::None).await.unwrap();
+    assert_schema("gateway", "router_fleet", &fleet);
+    assert!(fleet.to_string().contains("script-chat"));
+    let configured = fleet["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == id)
+        .unwrap();
+    assert_eq!(configured["limits"]["dynamic"], limits["report"]["dynamic"]);
+    assert_eq!(
+        configured["model_details"][0]["is_reasoning_effort_configurable"],
+        false
+    );
+    assert!(!fleet.to_string().contains("example-key"));
+    request(ProviderOp::Logout, Value::Null, "provider_auth").await;
+    let status = request(ProviderOp::Status, Value::Null, "provider_status").await;
+    assert_eq!(status["status"]["is_authenticated"], false);
+    request(ProviderOp::Remove, Value::Null, "router_fleet").await;
+    assert_eq!(
+        hub.driver
+            .fleet()
+            .iter()
+            .map(|p| p.id.as_str())
+            .collect::<Vec<_>>(),
+        ["lmstudio"]
+    );
+    assert!(matches!(
+        changes.0.borrow().as_slice(),
+        [
+            ConfigChange::Add(_),
+            ConfigChange::Key(_, Some(_)),
+            ConfigChange::Reasoning(_, _, _),
+            ConfigChange::Key(_, None),
+            ConfigChange::Remove(_)
+        ]
+    ));
+}
+
+/// A fake HTTP port: `answer` gives each reply, and the requests are kept.
+mod fake {
+    use serde_json::Value;
+    use std::{
+        cell::RefCell,
+        collections::BTreeMap,
+        pin::Pin,
+        task::{Context, Poll},
+    };
+    use vis_llm_providers::ports::{
+        Abort, ByteStream, HttpPort, HttpRequest, HttpResponse, LocalFuture, PortError,
+    };
+
+    struct Bytes(Option<Vec<u8>>);
+    impl ByteStream for Bytes {
+        fn poll_chunk(
+            mut self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<Option<Result<Vec<u8>, PortError>>> {
+            Poll::Ready(self.0.take().map(Ok))
+        }
+    }
+    struct Close;
+    impl Abort for Close {
+        fn abort(&self) {}
+    }
+    pub struct Http<F> {
+        pub seen: RefCell<Vec<HttpRequest>>,
+        answer: F,
+    }
+    impl<F: Fn(&HttpRequest) -> (u16, Value)> Http<F> {
+        pub fn new(answer: F) -> Self {
+            Self {
+                seen: RefCell::default(),
+                answer,
+            }
+        }
+    }
+    impl<F: Fn(&HttpRequest) -> (u16, Value)> HttpPort for Http<F> {
+        fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+            let (status, reply) = (self.answer)(&request);
+            self.seen.borrow_mut().push(request);
+            Box::pin(async move {
+                Ok(HttpResponse {
+                    status,
+                    headers: BTreeMap::from([("content-type".into(), "application/json".into())]),
+                    chunks: Box::pin(Bytes(Some(reply.to_string().into_bytes()))),
+                    abort: Box::new(Close),
+                })
+            })
+        }
+    }
+}
+
+fn alibaba_fixture() -> Value {
+    serde_json::from_str(include_str!(
+        "../../../../contract/fixtures/alibaba-console.json"
+    ))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn alibaba_access_key_reads_the_plan_quota_from_the_console() {
+    use vis_llm::native::native_providers_with_http;
+    let fixture = alibaba_fixture();
+    let usage = fixture["usage"][0]["reply"].clone();
+    let console = move |request: &vis_llm_providers::ports::HttpRequest| {
+        if request.url.contains("/generateAccessToken") {
+            (200, json!({"cliAccessToken":"opaque-token"}))
+        } else if request.url.contains("/cli/api.json") {
+            (200, usage.clone())
+        } else {
+            (404, json!({}))
+        }
+    };
+
+    let home = tempfile::tempdir().unwrap();
+    let id = "alibaba-coding-plan";
+    let changes = Rc::new(Changes::default());
+    let http = Rc::new(fake::Http::new(console));
+    let mut options = NativeOptions::new(home.path().to_owned());
+    options.hooks = changes.clone();
+    let hub = native_providers_with_http(
+        ProviderConfig {
+            providers: vec![ConfiguredProvider {
+                id: id.into(),
+                ..ConfiguredProvider::default()
+            }],
+            suppressed: PRESETS
+                .iter()
+                .filter(|p| p.id != id)
+                .map(|p| p.id.into())
+                .collect(),
+            ..ProviderConfig::default()
+        },
+        options,
+        http.clone(),
+    );
+    let routes = &hub.routes;
+    let start = routes
+        .provider(ProviderOp::AuthStart, Some(id.into()), None, Value::Null)
+        .await
+        .unwrap();
+    assert_schema("gateway", "provider_auth", &start);
+    assert_eq!(start["kind"], "api-key");
+    assert_eq!(start["fields"][1]["id"], "access_key_secret");
+    assert_eq!(start["fields"][1]["secret"], true);
+    let half = routes
+        .provider(
+            ProviderOp::AuthComplete,
+            Some(id.into()),
+            None,
+            json!({"flow_id":start["flow_id"],"input":"sk-test","access_key_id":"LTAI-test"}),
+        )
+        .await;
+    assert!(half.is_err(), "one AccessKey half must be refused");
+    routes
+        .provider(
+            ProviderOp::AuthComplete,
+            Some(id.into()),
+            None,
+            json!({"flow_id":start["flow_id"],"input":"sk-test",
+                   "access_key_id":"LTAI-test","access_key_secret":"secret-value"}),
+        )
+        .await
+        .unwrap();
+    let limits = routes
+        .provider(ProviderOp::Limits, Some(id.into()), None, Value::Null)
+        .await
+        .unwrap();
+    assert_schema("gateway", "provider_limits", &limits);
+    assert_eq!(limits["report"]["status"], "ok");
+    // The shared presentation ranks the rows; their set is the console's.
+    let mut ids: Vec<_> = limits["report"]["dynamic"]["limits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].as_str().unwrap().to_owned())
+        .collect();
+    ids.sort();
+    assert_eq!(
+        ids,
+        [
+            "alibaba-coding-plan-5h",
+            "alibaba-coding-plan-7d",
+            "alibaba-coding-plan-month"
+        ]
+    );
+    {
+        let seen = http.seen.borrow();
+        let token = seen
+            .iter()
+            .position(|r| r.url.contains("/generateAccessToken"))
+            .unwrap();
+        let console = seen
+            .iter()
+            .position(|r| r.url.contains("/cli/api.json"))
+            .unwrap();
+        assert!(token < console);
+        assert!(
+            seen[token]
+                .url
+                .starts_with("https://modelstudio.ap-southeast-1.aliyuncs.com/")
+        );
+        assert!(
+            seen[token].headers["authorization"]
+                .starts_with("ACS3-HMAC-SHA256 Credential=LTAI-test,")
+        );
+        assert!(
+            seen[console]
+                .url
+                .starts_with("https://bailian-singapore-cs.alibabacloud.com/")
+        );
+        assert_eq!(
+            seen[console].headers["authorization"],
+            "Bearer opaque-token"
+        );
+    }
+    let fleet = hub.routing.snapshot(Probe::None).await.unwrap();
+    assert!(!fleet.to_string().contains("secret-value"));
+    routes
+        .provider(ProviderOp::Logout, Some(id.into()), None, Value::Null)
+        .await
+        .unwrap();
+    let saved: Vec<_> = changes
+        .0
+        .borrow()
+        .iter()
+        .filter_map(|change| match change {
+            ConfigChange::Key(_, key) => Some(("api_key", key.is_some())),
+            ConfigChange::Secret(_, field, value) => Some((*field, value.is_some())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        saved,
+        [
+            ("api_key", true),
+            ("access_key_id", true),
+            ("access_key_secret", true),
+            ("api_key", false),
+            ("access_key_id", false),
+            ("access_key_secret", false),
+        ]
+    );
+}
+
+/// One Alibaba plan, alone in a fleet, over the fake HTTP port `http`.
+fn alibaba_hub<H: vis_llm_providers::ports::HttpPort + 'static>(
+    home: &std::path::Path,
+    id: &str,
+    http: Rc<H>,
+) -> vis_llm::native::NativeProviders {
+    let mut options = NativeOptions::new(home.to_owned());
+    // No loopback listener: the person pastes the final browser URL.
+    options.bind_callback = Rc::new(|_| Box::pin(async { None }));
+    vis_llm::native::native_providers_with_http(
+        ProviderConfig {
+            providers: vec![ConfiguredProvider {
+                id: id.into(),
+                ..ConfiguredProvider::default()
+            }],
+            suppressed: PRESETS
+                .iter()
+                .filter(|p| p.id != id)
+                .map(|p| p.id.into())
+                .collect(),
+            ..ProviderConfig::default()
+        },
+        options,
+        http,
+    )
+}
+
+#[tokio::test]
+async fn alibaba_cloud_sign_in_reads_the_plan_quota_without_an_access_key() {
+    let fixture = alibaba_fixture();
+    let grant = fixture["oauth"]["tokens"][0]["reply"].clone();
+    let mut sts = fixture["oauth"]["exchanges"][0]["reply"].clone();
+    sts["Expiration"] = json!("2099-01-01T00:00:00Z");
+    let usage = fixture["usage"][0]["reply"].clone();
+    let http = Rc::new(fake::Http::new(move |request| {
+        let url = request.url.as_str();
+        if url == "https://oauth.alibabacloud.com/v1/token" {
+            (200, grant.clone())
+        } else if url == "https://oauth.alibabacloud.com/v1/exchange" {
+            (200, sts.clone())
+        } else if url == "https://oauth.alibabacloud.com/v1/revoke" {
+            (200, json!({}))
+        } else if url.contains("/generateAccessToken") {
+            (200, json!({"cliAccessToken":"opaque-token"}))
+        } else if url.contains("/cli/api.json") {
+            (200, usage.clone())
+        } else {
+            (404, json!({}))
+        }
+    }));
+    let home = tempfile::tempdir().unwrap();
+    let id = "alibaba-coding-plan";
+    let hub = alibaba_hub(home.path(), id, http.clone());
+    let routes = &hub.routes;
+    let call = |op, input: Value| routes.provider(op, Some(id.into()), None, input);
+
+    let status = call(ProviderOp::Status, Value::Null).await.unwrap();
+    assert_eq!(status["status"]["console"], "available");
+    assert!(
+        call(ProviderOp::AuthStart, json!({"purpose":"other"}))
+            .await
+            .is_err()
+    );
+    let start = call(ProviderOp::AuthStart, json!({"purpose":"console"}))
+        .await
+        .unwrap();
+    assert_schema("gateway", "provider_auth", &start);
+    assert_eq!(start["kind"], "pkce");
+    assert_eq!(start["purpose"], "console");
+    assert_eq!(start["callback_mode"], "manual");
+    assert_eq!(
+        start["redirect_uri"],
+        "http://127.0.0.1:12345/oauth/callback"
+    );
+    let url = start["url"].as_str().unwrap();
+    assert!(url.starts_with("https://signin.alibabacloud.com/oauth2/v1/auth?"));
+    let state = url
+        .split(['?', '&'])
+        .find_map(|pair| pair.strip_prefix("state="))
+        .unwrap();
+    let wrong = format!("http://127.0.0.1:12345/oauth/callback?code=c-1&state={state}x");
+    assert!(
+        call(
+            ProviderOp::AuthComplete,
+            json!({"flow_id":start["flow_id"],"input":wrong})
+        )
+        .await
+        .is_err()
+    );
+    let back = format!("http://127.0.0.1:12345/oauth/callback?code=c-1&state={state}");
+    call(
+        ProviderOp::AuthComplete,
+        json!({"flow_id":start["flow_id"],"input":back}),
+    )
+    .await
+    .unwrap();
+    assert!(home.path().join("alibaba-cloud-intl-auth.json").exists());
+    let status = call(ProviderOp::Status, Value::Null).await.unwrap();
+    assert_eq!(status["status"]["console"], "linked");
+
+    let limits = call(ProviderOp::Limits, Value::Null).await.unwrap();
+    assert_schema("gateway", "provider_limits", &limits);
+    assert_eq!(limits["report"]["status"], "ok");
+    assert_eq!(
+        limits["report"]["dynamic"]["limits"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    {
+        let seen = http.seen.borrow();
+        let code = &seen[0];
+        assert_eq!(code.url, "https://oauth.alibabacloud.com/v1/token");
+        let body = String::from_utf8_lossy(&code.body);
+        assert!(body.contains("grant_type=authorization_code") && body.contains("code=c-1"));
+        let exchange = seen
+            .iter()
+            .find(|r| r.url.ends_with("/v1/exchange"))
+            .unwrap();
+        assert_eq!(exchange.headers["authorization"], "Bearer at-1");
+        let token = seen
+            .iter()
+            .find(|r| r.url.contains("/generateAccessToken"))
+            .unwrap();
+        assert!(
+            token.headers["authorization"].starts_with("ACS3-HMAC-SHA256 Credential=STS.test-id,")
+        );
+        assert_eq!(token.headers["x-acs-security-token"], "sts-token-0001");
+    }
+
+    let out = call(ProviderOp::Logout, json!({"purpose":"console"}))
+        .await
+        .unwrap();
+    assert_eq!(out["status"], "logged-out");
+    assert!(!home.path().join("alibaba-cloud-intl-auth.json").exists());
+    let revoke = http.seen.borrow().iter().any(|r| {
+        r.url.ends_with("/v1/revoke") && String::from_utf8_lossy(&r.body).contains("token=rt-1")
+    });
+    assert!(revoke);
+    let status = call(ProviderOp::Status, Value::Null).await.unwrap();
+    assert_eq!(status["status"]["console"], "available");
+}
+
+#[tokio::test]
+async fn a_revoked_alibaba_cloud_sign_in_asks_to_connect_again() {
+    let refused = alibaba_fixture()["oauth"]["tokens"][3]["reply"].clone();
+    let http = Rc::new(fake::Http::new(move |request| {
+        if request.url.ends_with("/v1/token") {
+            (400, refused.clone())
+        } else {
+            (404, json!({}))
+        }
+    }));
+    let home = tempfile::tempdir().unwrap();
+    let file = home.path().join("alibaba-cloud-intl-auth.json");
+    // An access token that ended long ago: the read must refresh it first.
+    fs::write(
+        &file,
+        json!({"access_token":"at-old","refresh_token":"rt-1","expires_at_ms":1}).to_string(),
+    )
+    .unwrap();
+    let id = "alibaba-token-plan";
+    let hub = alibaba_hub(home.path(), id, http.clone());
+    let limits = hub
+        .routes
+        .provider(ProviderOp::Limits, Some(id.into()), None, Value::Null)
+        .await
+        .unwrap();
+    assert_eq!(limits["report"]["status"], "unauthenticated");
+    assert!(
+        limits["report"]["dynamic"]["note"]
+            .as_str()
+            .unwrap()
+            .starts_with("Connect the Alibaba Cloud account again")
+    );
+    assert!(!file.exists());
+    assert!(
+        !http
+            .seen
+            .borrow()
+            .iter()
+            .any(|r| r.url.ends_with("/v1/exchange"))
+    );
+}
+
+#[tokio::test]
+async fn provider_metadata_keeps_the_registry_and_picker_orders_separate() {
+    let home = tempfile::tempdir().unwrap();
+    let hub = native_providers(
+        ProviderConfig {
+            suppressed: PRESETS.iter().map(|p| p.id.into()).collect(),
+            ..ProviderConfig::default()
+        },
+        NativeOptions::new(home.path().to_path_buf()),
+    );
+    let get = |op, id| hub.routes.provider(op, id, None, Value::Null);
+    let catalog = get(ProviderOp::Catalog, None).await.unwrap();
+    assert_schema("gateway", "models_catalog", &catalog);
+    let providers = catalog["providers"].as_array().unwrap();
+    assert_eq!(providers.len(), PRESETS.len());
+    assert_eq!(providers[0], json!({"id":"openai-codex","doc":null}));
+    assert_eq!(providers[1]["id"], "opencode-go");
+    assert_eq!(providers[2]["id"], "alibaba-coding-plan");
+    assert_eq!(catalog["models"], json!([]));
+
+    let presets = get(ProviderOp::Presets, None).await.unwrap();
+    assert_schema("gateway", "provider_presets", &presets);
+    let presets = presets["presets"].as_array().unwrap();
+    assert_eq!(presets[0]["id"], "openai");
+    let coding = presets
+        .iter()
+        .find(|row| row["id"] == "alibaba-coding-plan")
+        .unwrap();
+    assert_eq!(
+        coding["models"],
+        json!([
+            "qwen3.7-max",
+            "qwen3.7-plus",
+            "qwen3.6-plus",
+            "qwen3.6-flash",
+            "glm-5"
+        ])
+    );
+
+    let missing = get(ProviderOp::ResetCredits, Some("unregistered".into()))
+        .await
+        .unwrap_err();
+    assert_eq!(missing.status, 404);
+    assert_eq!(
+        missing.envelope()["error"],
+        json!({
+            "type":"unknown-provider", "message":"Provider is not registered."
+        })
+    );
+    let missing = hub
+        .routing
+        .validate_pin(vis_gateway_core::store::ModelPin {
+            provider: "unregistered".into(),
+            model: "example".into(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(missing.status, 400);
+    assert_eq!(missing.envelope()["error"]["is_public"], true);
+
+    let limits = get(ProviderOp::Limits, Some("unregistered".into()))
+        .await
+        .unwrap();
+    assert_schema("gateway", "provider_limits", &limits);
+    assert_eq!(limits["report"]["status"], "unknown-provider");
+    assert_eq!(
+        limits["report"]["dynamic"],
+        json!({"limits":[],"note":"Provider is not registered."})
+    );
+
+    let local = get(ProviderOp::Limits, Some("ollama".into()))
+        .await
+        .unwrap();
+    assert_schema("gateway", "provider_limits", &local);
+    assert_eq!(local["report"]["status"], "unsupported");
+    assert_eq!(
+        local["report"]["dynamic"],
+        json!({"limits":[],"note":"Provider does not expose limit metadata."})
+    );
+}
+
+// Codex lists far more than it chats: crossed-out names such as codex-auto-review
+// and gpt-reserve reached the picker and the router before this filter.
+#[tokio::test]
+async fn codex_catalog_and_picker_hide_crossed_out_models() {
+    let home = tempfile::tempdir().unwrap();
+    let names = [
+        "gpt-6.3-astra",
+        "codex-auto-review",
+        "gpt-reserve",
+        "gpt-6-luna",
+    ];
+    let hub = native_providers(
+        ProviderConfig {
+            providers: vec![ConfiguredProvider {
+                id: "openai-codex".into(),
+                models: names
+                    .map(|name| ConfiguredModel {
+                        name: name.into(),
+                        ..ConfiguredModel::default()
+                    })
+                    .to_vec(),
+                ..ConfiguredProvider::default()
+            }],
+            ..ProviderConfig::default()
+        },
+        NativeOptions::new(home.path().to_path_buf()),
+    );
+    let catalog = hub
+        .routes
+        .provider(ProviderOp::Catalog, None, None, Value::Null)
+        .await
+        .unwrap();
+    assert_schema("gateway", "models_catalog", &catalog);
+    let listed: Vec<_> = catalog["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["provider"] == "openai-codex")
+        .map(|row| row["name"].clone())
+        .collect();
+    assert_eq!(listed, vec![json!("gpt-6.3-astra"), json!("gpt-6-luna")]);
+
+    let picker = hub
+        .routes
+        .provider(
+            ProviderOp::Models,
+            Some("openai-codex".into()),
+            None,
+            json!({"show_all":false}),
+        )
+        .await
+        .unwrap();
+    assert_schema("gateway", "provider_models", &picker);
+    assert_eq!(picker["models"], json!(["gpt-6.3-astra", "gpt-6-luna"]));
+    assert_eq!(picker["hidden_count"], 2);
+    let all = hub
+        .routes
+        .provider(
+            ProviderOp::Models,
+            Some("openai-codex".into()),
+            None,
+            json!({"show_all":true}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(all["hidden_count"], 0);
+}

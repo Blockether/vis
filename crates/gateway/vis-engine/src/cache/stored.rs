@@ -2,7 +2,7 @@
 
 use super::{Checkpoint, Completion, MESSAGE_LIMIT, Namespace, Standing};
 use serde_json::{Value, json};
-use vis_providers::canonical::{CacheTtl, Content, Message, Part, Role, Route, ToolCall};
+use vis_llm_providers::canonical::{CacheTtl, Content, Message, Part, Role, Route, ToolCall};
 
 impl Checkpoint {
     pub fn from_stored(value: &Value) -> Option<Self> {
@@ -208,7 +208,7 @@ fn stored_part(part: &Part) -> Option<Value> {
             value
         }
         // A checkpoint is optional. Do not write a lossy substitute for media.
-        content => vis_providers::codec::messages::plain_block(content)?,
+        content => vis_llm_providers::codec::messages::plain_block(content)?,
     };
     if let Some(ttl) = part.cache {
         value["svar/cache"] = Value::Bool(true);
@@ -224,7 +224,7 @@ mod tests {
     use super::*;
     use crate::{cache::Pending, transcript::text_message};
     use std::rc::Rc;
-    use vis_providers::canonical::CanonicalRequest;
+    use vis_llm_providers::canonical::CanonicalRequest;
 
     #[test]
     fn resumes_a_source_shaped_row_only_after_namespace_and_stable_checks() {

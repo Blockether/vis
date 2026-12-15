@@ -6,7 +6,7 @@ mod stored;
 use serde::{Deserialize, Serialize};
 use std::{rc::Rc, sync::Arc};
 use vis_codec::etag::sha256_hex;
-use vis_providers::canonical::{CanonicalRequest, Content, Message, Route};
+use vis_llm_providers::canonical::{CanonicalRequest, Content, Message, Route};
 
 pub const ROUTE_LIMIT: usize = 8;
 pub const MESSAGE_LIMIT: usize = 4096;
@@ -465,7 +465,7 @@ pub fn root_key(root: Option<&str>, leader_id: Option<&str>) -> Option<String> {
 mod fingerprint_tests {
     use super::*;
     use crate::transcript::text_message;
-    use vis_providers::canonical::{CacheTtl, Role};
+    use vis_llm_providers::canonical::{CacheTtl, Role};
 
     #[test]
     fn settled_fingerprints_are_exact_and_ignore_cache_marks() {

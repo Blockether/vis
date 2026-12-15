@@ -5,8 +5,8 @@ use vis_gateway_core::{
     extensions::{ProviderBindings, ProviderCallback},
     services::Probe,
 };
-use vis_model::{CredentialError, Credentials, Definition, Resolved};
-use vis_providers::{
+use vis_llm::{CredentialError, Credentials, Definition, Resolved};
+use vis_llm_providers::{
     catalog::Catalog,
     limits,
     ports::{Headers, LocalFuture},
@@ -172,7 +172,7 @@ async fn inspected_definition(lease: &Lease, id: &str, probe: Probe) -> Option<D
 pub(in crate::host) async fn fleet(
     lease: &Lease,
     probe: Probe,
-) -> Vec<vis_model::native::ProjectProviderRow> {
+) -> Vec<vis_llm::native::ProjectProviderRow> {
     let mut rows = Vec::new();
     let catalog = Catalog::default();
     for id in lease.ids() {
@@ -187,13 +187,13 @@ pub(in crate::host) async fn fleet(
         let mut provider = def.row(&catalog, &[]);
         provider.label = declaration["label"].as_str().unwrap_or(id).into();
         provider.managed = declaration["is_managed"] == true;
-        let status = vis_model::native::bound_status(status.as_ref());
+        let status = vis_llm::native::bound_status(status.as_ref());
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .ok()
             .and_then(|d| d.as_millis().try_into().ok())
             .unwrap_or_default();
-        rows.push(vis_model::native::ProjectProviderRow {
+        rows.push(vis_llm::native::ProjectProviderRow {
             provider,
             auth: if declaration["callbacks"].get("auth_fn").is_some() {
                 Some(AuthKind::OAuth)
@@ -202,7 +202,7 @@ pub(in crate::host) async fn fleet(
             },
             status,
             limits: if quota.is_some() {
-                vis_model::native::bound_limits(id, quota.as_ref(), now)
+                vis_llm::native::bound_limits(id, quota.as_ref(), now)
             } else {
                 limits::empty_report(id, "unsupported", 0)
             },
@@ -215,9 +215,9 @@ pub(in crate::host) async fn fleet(
 }
 
 pub(in crate::host) async fn driver(
-    base: &vis_model::ModelDriver,
+    base: &vis_llm::ModelDriver,
     lease: Rc<Lease>,
-) -> vis_model::ModelDriver {
+) -> vis_llm::ModelDriver {
     let mut definitions = Vec::new();
     for id in lease.ids() {
         if let Some(def) = inspected_definition(&lease, id, Probe::Changed).await {

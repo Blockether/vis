@@ -21,7 +21,7 @@ use std::{
     task::{Context, Poll, Waker},
 };
 use vis_codec::etag::sha256_hex;
-use vis_providers::{
+use vis_llm_providers::{
     canonical::{
         CacheTtl, CanonicalRequest, Content, FinalResponse, FinishReason, Message, Role, Route,
         StreamEvent, StreamFailure, ToolCall,
@@ -71,7 +71,7 @@ pub enum ProviderFrame {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SettledHistory {
     pub estimate: crate::request_health::EstimateSpan,
-    pub chat: Option<vis_providers::codec::chat::HistorySpan>,
+    pub chat: Option<vis_llm_providers::codec::chat::HistorySpan>,
     pub fingerprints: Option<crate::cache::FingerprintSpan>,
 }
 
@@ -91,6 +91,25 @@ pub struct CallRequest {
 }
 
 impl CallRequest {
+    /// Mask secrets before inspection. Replacing any part invalidates encoded history
+    /// and cache fingerprints, even when the original request is shared with a retry.
+    pub async fn guard(
+        &mut self,
+        turns: &dyn vis_gateway_core::turns::Turns,
+        sid: &str,
+        sampling: bool,
+        mask: impl FnOnce(&mut Self),
+    ) -> Result<(), StreamFailure> {
+        let original = Arc::clone(&self.request);
+        mask(self);
+        vis_injection_guard::inspect_request(turns, sid, &mut self.request, sampling).await?;
+        if !Arc::ptr_eq(&original, &self.request) {
+            self.history = None;
+            self.cache = None;
+        }
+        Ok(())
+    }
+
     /// Update an unsent request, keeping any previously sent snapshot intact.
     pub fn request_mut(&mut self) -> &mut CanonicalRequest {
         Arc::make_mut(&mut self.request)
@@ -1361,7 +1380,7 @@ impl<P: Policy> Driver<'_, P> {
     async fn execute(
         &mut self,
         calls: Vec<Invocation>,
-        tools: &[vis_providers::canonical::ToolDefinition],
+        tools: &[vis_llm_providers::canonical::ToolDefinition],
         step: &mut Step,
     ) -> Result<bool, RunError> {
         let admitted = |call: &Invocation| {

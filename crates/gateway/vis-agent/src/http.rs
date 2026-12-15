@@ -6,8 +6,8 @@ use std::{
     io::{self, Write},
     path::Path,
 };
-use vis_model::native::NativeHttp;
-use vis_providers::ports::{Headers, HttpPort, HttpRequest, HttpResponse, Method, header};
+use vis_llm::native::NativeHttp;
+use vis_llm_providers::ports::{Headers, HttpPort, HttpRequest, HttpResponse, Method, header};
 
 const CONNECT: Duration = Duration::from_secs(30);
 const IDLE: Duration = Duration::from_secs(60);

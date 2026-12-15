@@ -87,12 +87,12 @@ fn settings_and_routes_follow_the_titling_block() {
     assert_eq!(settings.provider.as_deref(), Some("zai-coding-plan"));
     assert_eq!(settings.model, None);
     assert_eq!(Settings::of(&json!({"titling":"x"})).mode(), "llm");
-    let model = |name: &str, input: f64| vis_providers::catalog::Model {
+    let model = |name: &str, input: f64| vis_llm_providers::catalog::Model {
         name: name.into(),
         pricing: Some(json!({"input":input,"output":0.0})),
         ..Default::default()
     };
-    let provider = |id: &str| vis_providers::router::Provider {
+    let provider = |id: &str| vis_llm_providers::router::Provider {
         id: id.into(),
         label: String::new(),
         base_url: None,
@@ -161,14 +161,14 @@ fn the_title_is_the_json_field_of_the_answer() {
 
 #[test]
 fn the_title_model_is_the_cheapest_then_the_fastest() {
-    let model = |name: &str, price: Option<f64>| vis_providers::catalog::Model {
+    let model = |name: &str, price: Option<f64>| vis_llm_providers::catalog::Model {
         name: name.into(),
         pricing: price.map(|p| json!({"input":p,"output":p})),
         ..Default::default()
     };
-    let titler = |models: Vec<vis_providers::catalog::Model>| Titler {
+    let titler = |models: Vec<vis_llm_providers::catalog::Model>| Titler {
         provider: Rc::new(tests_support::Silent),
-        fleet: vec![vis_providers::router::Provider {
+        fleet: vec![vis_llm_providers::router::Provider {
             id: "zai-coding-plan".into(),
             label: String::new(),
             base_url: None,
@@ -217,11 +217,11 @@ mod tests_support {
         fn request(
             &self,
             _: CallRequest,
-        ) -> vis_providers::ports::LocalFuture<
+        ) -> vis_llm_providers::ports::LocalFuture<
             '_,
             Result<
                 std::pin::Pin<Box<dyn crate::driver::ProviderStream>>,
-                vis_providers::canonical::StreamFailure,
+                vis_llm_providers::canonical::StreamFailure,
             >,
         > {
             unreachable!("Route choice sends nothing.")

@@ -329,7 +329,7 @@ pub(super) fn providers(config: &Value, gateway: Option<&Get<'_>>) -> Vec<Messag
     }
     let fleet = fleet(config, gateway);
     // Built-in provider registrations always have a detection function.
-    let registered: BTreeMap<String, bool> = vis_providers::presets::registered_ids()
+    let registered: BTreeMap<String, bool> = vis_llm_providers::presets::registered_ids()
         .into_iter()
         .map(|id| (id.to_owned(), true))
         .collect();

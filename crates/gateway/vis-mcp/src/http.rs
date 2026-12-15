@@ -24,7 +24,7 @@ use vis_gateway_core::{
     ports::{Clock, Spawner},
     services::ApiFuture,
 };
-use vis_providers::ports::{Headers, HttpPort, HttpRequest, HttpResponse, Method, header};
+use vis_llm_providers::ports::{Headers, HttpPort, HttpRequest, HttpResponse, Method, header};
 
 const PROBE_MS: u64 = 10_000;
 

@@ -21,7 +21,7 @@ use vis_gateway_core::{
     Gateway,
     store::{SessionPatch, SettingOwner},
 };
-use vis_providers::canonical::{CanonicalRequest, Content, Message, Role, Route};
+use vis_llm_providers::canonical::{CanonicalRequest, Content, Message, Role, Route};
 
 const MAX_CHARS: usize = 80;
 /// The model call has a hard limit, also when the transport does not stop.
@@ -89,7 +89,7 @@ impl Settings {
 )]
 pub struct Titler {
     pub provider: Rc<dyn Provider>,
-    pub fleet: Vec<vis_providers::router::Provider>,
+    pub fleet: Vec<vis_llm_providers::router::Provider>,
 }
 
 /// The titling state of one host: the sessions whose title is a local title
@@ -226,7 +226,7 @@ fn title_route(titler: &Titler, settings: &Settings) -> (Option<Route>, bool) {
         let row = titler.fleet.iter().find(|p| p.id == provider)?;
         // Cost first, then speed: the cheapest model, then the
         // fastest. A model with no price is last. Ties keep catalog order.
-        let key = |m: &vis_providers::catalog::Model| {
+        let key = |m: &vis_llm_providers::catalog::Model| {
             let cost = m.pricing.as_ref().map_or(f64::INFINITY, |p| {
                 let price = |key: &str| p.get(key).and_then(Value::as_f64).unwrap_or_default();
                 price("input") + price("output")

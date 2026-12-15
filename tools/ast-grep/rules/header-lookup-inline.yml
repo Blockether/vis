@@ -1,8 +1,8 @@
 id: header-lookup-inline
 language: rust
 severity: error
-message: Use vis_providers::ports::header. Do not write a new case-insensitive header search.
-note: Five copies of this search existed in vis-providers and vis-mcp.
+message: Use vis_llm_providers::ports::header. Do not write a new case-insensitive header search.
+note: Five copies of this search existed in vis-llm-providers and vis-mcp.
 rule:
   any:
     - pattern: $H.iter().find(|($K, _)| $K.eq_ignore_ascii_case($N))
@@ -10,4 +10,4 @@ rule:
 files:
   - crates/**/*.rs
 ignores:
-  - crates/gateway/vis-providers/src/ports.rs
+  - crates/gateway/vis-llm-providers/src/ports.rs

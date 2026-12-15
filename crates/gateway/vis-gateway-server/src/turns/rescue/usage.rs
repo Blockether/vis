@@ -5,8 +5,8 @@
 //! prompt cache or the iteration count.
 
 use serde_json::{Value, json};
-use vis_model::pricing::{self, Breakdown};
-use vis_providers::canonical::{Route, Usage};
+use vis_llm::pricing::{self, Breakdown};
+use vis_llm_providers::canonical::{Route, Usage};
 
 /// One call made beside the request, kept apart from the measured input.
 pub(crate) struct SideCall {

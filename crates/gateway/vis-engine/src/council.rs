@@ -1,7 +1,7 @@
 //! Child turn decisions over facts from the Council store.
 
 use crate::{queue::blank, transcript::text_message};
-use vis_providers::canonical::{Content, Message, Role};
+use vis_llm_providers::canonical::{Content, Message, Role};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ChildBudget {

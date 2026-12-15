@@ -15,8 +15,8 @@ use vis_engine::{
     transcript::ToolResult,
 };
 use vis_gateway_core::{ApiError, store::SessionFacts};
-use vis_model::native::NativeHttp;
-use vis_providers::{
+use vis_llm::native::NativeHttp;
+use vis_llm_providers::{
     canonical::{CanonicalRequest, Route, StreamEvent, StreamFailure, ToolDefinition},
     codec::{ProviderFacts, StreamCodec, chat},
     ports::{HttpPort, HttpResponse, LocalFuture},
@@ -91,7 +91,7 @@ impl Factories for Fixture {
         &'a self,
         _: &'a SessionFacts,
         _: &'a Turn,
-        _: vis_model::cache_warmer::CacheWarmer,
+        _: vis_llm::cache_warmer::CacheWarmer,
     ) -> vis_gateway_core::services::ApiFuture<'a, Execution> {
         Box::pin(async move {
             let route = Route {

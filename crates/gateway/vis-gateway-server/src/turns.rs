@@ -1,6 +1,6 @@
 //! One local turn owner per session. The store thread owns all SQLite calls.
 
-use vis_model::pricing as cost;
+use vis_llm::pricing as cost;
 #[cfg(test)]
 mod behavior_tests;
 #[cfg(test)]
@@ -56,8 +56,8 @@ use vis_gateway_core::{
     store::{ModelPin, SessionFacts, SettingOwner, Store as _},
     turns::{Call, Drain, Operation, Turns},
 };
-use vis_model::cache_warmer::CacheWarmer;
-use vis_providers::{
+use vis_llm::cache_warmer::CacheWarmer;
+use vis_llm_providers::{
     canonical::{self, Message, Role},
     ports::LocalFuture,
 };
@@ -2356,7 +2356,7 @@ impl TurnPolicy {
                 usage::observe_cache(&mut slot.cache, request, route, tokens, now)
             });
             let tier = route.and_then(|route| {
-                vis_providers::presets::CodexTier::requested(
+                vis_llm_providers::presets::CodexTier::requested(
                     &route.provider,
                     request.extra_body.as_ref(),
                     request.turn_features.as_ref(),
@@ -2436,7 +2436,7 @@ fn project_cache(
 const BUDGET_NOTICE: &str = "\n\nBudget: ";
 
 fn budget_notice(messages: &mut [Message], notice: &str) {
-    use vis_providers::canonical::Content;
+    use vis_llm_providers::canonical::Content;
     if let Some(message) = messages
         .last_mut()
         .filter(|message| message.role == Role::User)
@@ -3313,7 +3313,7 @@ mod tests {
 
     #[test]
     fn child_budget_notice_keeps_the_tool_result_as_the_last_message() {
-        use vis_providers::canonical::Content;
+        use vis_llm_providers::canonical::Content;
         let mut messages = vec![
             text_message(Role::User, "Check the fixture."),
             Message::new(

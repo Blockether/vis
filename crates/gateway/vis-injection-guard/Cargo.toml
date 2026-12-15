@@ -1,0 +1,23 @@
+[package]
+name = "vis-injection-guard"
+description = "Inspect tool results before they reach a model provider"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+native = ["dep:tokio", "dep:vis-codec", "dep:vis-inference-c"]
+
+[dependencies]
+vis-gateway-core = { path = "../vis-gateway-core" }
+vis-llm-providers = { path = "../vis-llm-providers" }
+vis-codec = { path = "../../wire/vis-codec", optional = true }
+vis-inference-c = { path = "../vis-inference-c", optional = true }
+tokio = { version = "=1.54.1", features = ["rt", "sync"], optional = true }
+
+[dev-dependencies]
+tokio = { version = "=1.54.1", features = ["rt", "macros"] }
+
+[lints]
+workspace = true

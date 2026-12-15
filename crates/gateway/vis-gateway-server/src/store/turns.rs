@@ -80,9 +80,9 @@ fn replay_settled_step(
     turn: u64,
     runtime_tool: Option<&str>,
     source_key: &str,
-) -> Vec<vis_providers::canonical::Message> {
+) -> Vec<vis_llm_providers::canonical::Message> {
     use vis_engine::transcript::{Form, ToolResult};
-    use vis_providers::canonical::{Content, Message, Role, ToolCall};
+    use vis_llm_providers::canonical::{Content, Message, Role, ToolCall};
     let rows = step.forms;
     if rows.is_empty() {
         return vec![];
@@ -151,7 +151,7 @@ fn replay_settled_step(
 fn integer(n: u64) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
 }
-fn model_route(route: &vis_providers::canonical::Route) -> db::ModelRoute {
+fn model_route(route: &vis_llm_providers::canonical::Route) -> db::ModelRoute {
     db::ModelRoute {
         provider: Some(route.provider.clone()),
         model: Some(route.model.clone()),
@@ -357,7 +357,7 @@ impl NativeStore {
         }
         self.call(move |w| {
             use vis_engine::transcript::text_message;
-            use vis_providers::canonical::Role;
+            use vis_llm_providers::canonical::Role;
             let saved = w.replay_history.remove(&sid).filter(|cached| {
                 cached.runtime_tool == runtime_tool && cached.source_key == source_key
             });
@@ -795,7 +795,7 @@ impl NativeStore {
         record: Record,
         cost_usd: Option<f64>,
         request_health: Option<crate::turns::usage::RequestHealth>,
-        selected: Option<vis_providers::canonical::Route>,
+        selected: Option<vis_llm_providers::canonical::Route>,
     ) -> StoreFuture<'_, (bool, Option<db::FinishTurn>, Vec<Value>)> {
         self.call(move |w| match record {
             Record::Start(_) => Ok((

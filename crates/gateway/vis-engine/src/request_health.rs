@@ -8,7 +8,7 @@ use crate::{
 };
 use serde_json::{Map, Value, json};
 use std::collections::VecDeque;
-use vis_providers::{
+use vis_llm_providers::{
     canonical::{
         CacheTtl, CanonicalRequest, Content, ExactInputCount, Message, Role, Route, Usage,
     },
@@ -299,7 +299,7 @@ pub fn estimate_input_with_history(
 }
 
 /// Text and image parts the host appends in a single replay message.
-pub fn replay_tokens(part: &vis_providers::canonical::Part) -> u64 {
+pub fn replay_tokens(part: &vis_llm_providers::canonical::Part) -> u64 {
     if let Content::Text { text } = &part.content {
         estimate(text.len())
     } else {

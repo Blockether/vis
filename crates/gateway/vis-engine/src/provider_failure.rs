@@ -2,7 +2,7 @@
 
 use crate::reducer::bounded;
 use serde_json::{Value, json};
-use vis_providers::{
+use vis_llm_providers::{
     canonical::{Route, StreamFailure, Usage},
     error::{self, Category, Classification, Evidence},
 };

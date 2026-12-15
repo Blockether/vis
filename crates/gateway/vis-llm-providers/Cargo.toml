@@ -1,0 +1,20 @@
+[package]
+name = "vis-llm-providers"
+description = "Model provider codecs and local transport ports. No I/O."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+vis-codec = { path = "../../wire/vis-codec" }
+base64 = "=0.22.1"
+sha2 = "=0.10.9"
+serde = { version = "=1.0.229", features = ["derive", "rc"] }
+serde_json = "=1.0.157"
+
+[dev-dependencies]
+vis-testkit = { path = "../../testkit" }
+
+[lints]
+workspace = true

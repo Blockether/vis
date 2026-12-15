@@ -106,7 +106,7 @@ async fn failed_turn_replays_request_and_saved_result_before_notice() {
 
 async fn assert_replay_before_notice(status: db::TurnStatus, notice: &str) {
     use vis_engine::transcript::text_message;
-    use vis_providers::canonical::Role;
+    use vis_llm_providers::canonical::Role;
     let home = Shadow::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
@@ -135,7 +135,7 @@ async fn assert_replay_before_notice(status: db::TurnStatus, notice: &str) {
     assert_eq!(messages.len(), 4);
     assert_eq!(messages[0], text_message(Role::User, "First question"));
     assert_eq!(messages[1].role, Role::Assistant);
-    assert!(messages[2].parts.iter().any(|p| matches!(&p.content, vis_providers::canonical::Content::ToolResult {text,..} if text.contains("saved result"))));
+    assert!(messages[2].parts.iter().any(|p| matches!(&p.content, vis_llm_providers::canonical::Content::ToolResult {text,..} if text.contains("saved result"))));
     assert_eq!(messages[3], text_message(Role::User, notice));
     drop(store);
     worker.join().unwrap();
@@ -144,7 +144,7 @@ async fn assert_replay_before_notice(status: db::TurnStatus, notice: &str) {
 #[tokio::test]
 async fn later_turns_replay_saved_calls_but_not_opaque_thinking() {
     use vis_engine::transcript::text_message;
-    use vis_providers::canonical::{Content, Message, Role, ToolCall};
+    use vis_llm_providers::canonical::{Content, Message, Role, ToolCall};
     let home = Shadow::new();
     let stdout = "Seen once, in a long tool result. ".repeat(128);
     let saved_stdout = stdout.clone();
@@ -350,14 +350,20 @@ async fn replayed_images_filter_audience_and_report_unreadable_payloads() {
         .unwrap();
     let images: Vec<_> = replay
         .parts()
-        .filter(|p| matches!(p.content, vis_providers::canonical::Content::Image { .. }))
+        .filter(|p| {
+            matches!(
+                p.content,
+                vis_llm_providers::canonical::Content::Image { .. }
+            )
+        })
         .cloned()
         .collect();
     assert_eq!(replay.omitted.len(), 2);
-    let expected = vis_providers::canonical::Part::from(vis_providers::canonical::Content::Image {
-        url: format!("data:image/png;base64,{PNG}"),
-        detail: None,
-    });
+    let expected =
+        vis_llm_providers::canonical::Part::from(vis_llm_providers::canonical::Content::Image {
+            url: format!("data:image/png;base64,{PNG}"),
+            detail: None,
+        });
     assert_eq!(images, [expected.clone(), expected]);
     assert!(
         store
@@ -378,7 +384,7 @@ async fn large_tool_output_stays_in_an_expiring_log_not_the_transcript() {
     use vis_codec::sse::{Decoder, Item, MAX_FRAME_BYTES};
     use vis_events::Kind;
     use vis_gateway_core::testing::ready;
-    use vis_providers::canonical::Content;
+    use vis_llm_providers::canonical::Content;
     let home = Shadow::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
@@ -387,7 +393,7 @@ async fn large_tool_output_stays_in_an_expiring_log_not_the_transcript() {
         driver::{Record, Run},
         transcript::{Form, Step, ToolResult, text_message},
     };
-    use vis_providers::canonical::{Role, ToolCall};
+    use vis_llm_providers::canonical::{Role, ToolCall};
     let (sid, old, run_id, current) = store
         .call(move |w| {
             let sid = w.db.session_create(&db::NewSession {
@@ -3064,11 +3070,11 @@ async fn cache_warm_cost_is_durable_without_an_executable_iteration() {
         reducer::Outcome,
         transcript::{Step, text_message},
     };
-    use vis_model::{
+    use vis_llm::{
         cache_warmer::{CacheWarmer, WarmCost},
         pricing,
     };
-    use vis_providers::canonical::{Role, Route, Usage};
+    use vis_llm_providers::canonical::{Role, Route, Usage};
 
     struct Rates;
     impl Factories for Rates {
@@ -3263,7 +3269,7 @@ async fn a_routing_trace_goes_to_the_log_files_and_the_trace_reads_it_back() {
         driver::{Record, Run},
         transcript::{Step, text_message},
     };
-    use vis_providers::canonical::{Role, Route};
+    use vis_llm_providers::canonical::{Role, Route};
 
     let home = Shadow::new();
     let db = home.0.join("vis.mdb");
@@ -3471,7 +3477,7 @@ async fn the_trace_and_the_transcript_carry_the_run_of_each_step() {
         driver::{Record, Run},
         transcript::{Step, text_message},
     };
-    use vis_providers::canonical::Role;
+    use vis_llm_providers::canonical::Role;
 
     let home = Shadow::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
@@ -3599,7 +3605,7 @@ async fn the_trace_and_the_transcript_carry_the_run_of_each_step() {
 #[tokio::test]
 async fn show_attachment_reinspection_survives_store_restart() {
     use vis_engine::driver::{Invocation, Run};
-    use vis_providers::canonical::{Content, ToolCall};
+    use vis_llm_providers::canonical::{Content, ToolCall};
     use vis_tools::Attachments;
     let home = Shadow::new();
     let path = home.0.join("images.db").to_string_lossy().into_owned();

@@ -12,8 +12,8 @@ use vis_gateway_core::{
     mcp::{Definition, fault},
     store::SettingOwner,
 };
+use vis_llm_providers::ports::{Headers, Method};
 use vis_mcp::{HttpMcp, challenge_param};
-use vis_providers::ports::{Headers, Method};
 
 const JWT_BEARER: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 const GRANTS: [&str; 3] = ["client_credentials", "jwt_bearer", "enterprise_managed"];

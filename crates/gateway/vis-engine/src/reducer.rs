@@ -5,7 +5,7 @@ use crate::{
     transcript::{Form, Step, answer_text, trim_nonblank},
 };
 use serde_json::{Value, json};
-use vis_providers::{
+use vis_llm_providers::{
     canonical::{FinishReason, Message, StreamEvent, StreamFailure},
     error::Category,
 };
@@ -194,7 +194,7 @@ impl Reducer {
         }
         let reason = match category {
             Category::StreamInterrupted => {
-                vis_providers::error::watchdog_reason(failure.code.as_deref())
+                vis_llm_providers::error::watchdog_reason(failure.code.as_deref())
                     .unwrap_or("stream-truncated")
             }
             Category::TransportDrop => "stream-dropped",
@@ -267,10 +267,12 @@ impl Reducer {
     ) -> Option<Vec<Value>> {
         let candidate = if let Some(content) = presentation.filter(|c| !c.is_empty()) {
             if reply.finish != Some(FinishReason::Stop)
-                || reply
-                    .parts
-                    .iter()
-                    .any(|p| matches!(p.content, vis_providers::canonical::Content::ToolCall(_)))
+                || reply.parts.iter().any(|p| {
+                    matches!(
+                        p.content,
+                        vis_llm_providers::canonical::Content::ToolCall(_)
+                    )
+                })
             {
                 return None;
             }

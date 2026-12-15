@@ -3,7 +3,7 @@
 use serde_json::Value;
 use std::collections::BTreeMap;
 use vis_codec::base64::base64_encode;
-use vis_providers::ports::Headers;
+use vis_llm_providers::ports::Headers;
 
 #[derive(Default)]
 pub(super) struct Parameters(BTreeMap<String, Annotations>);

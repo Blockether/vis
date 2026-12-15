@@ -11,8 +11,8 @@ use std::{
 };
 use vis_codec::base64::{base64_decode, base64_encode};
 use vis_gateway_core::devices::{Alert, Verdict};
-use vis_model::native::NativeHttp;
-use vis_providers::ports::{Headers, HttpRequest, Method, PortError};
+use vis_llm::native::NativeHttp;
+use vis_llm_providers::ports::{Headers, HttpRequest, Method, PortError};
 
 const SUBJECT: &str = "mailto:vis@localhost";
 const BEGIN: &str = "-----BEGIN PRIVATE KEY-----\n";

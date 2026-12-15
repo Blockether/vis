@@ -69,10 +69,10 @@ use vis_guest::{
 /// Windows loads one copy-in jail per spawn from these resources.
 #[cfg(windows)]
 type Jail = PathBuf;
+use vis_llm_providers::{canonical::ToolDefinition, ports::LocalFuture};
 #[cfg(target_os = "linux")]
 use vis_policy::Egress;
 use vis_policy::{Access, Policy, Rule};
-use vis_providers::{canonical::ToolDefinition, ports::LocalFuture};
 use vis_tools::native::{Scope, Session, ToolPorts};
 #[cfg(target_os = "linux")]
 use {vis_guest::native::LaunchPurpose, vis_policy::WorkerPaths};
@@ -114,7 +114,7 @@ pub(crate) struct Installed {
     /// Why `resources` is absent, with the path that the gateway looked for.
     resources_error: Option<String>,
     /// The provider driver that counts inspected prompts, set after providers start.
-    prompt_counter: RefCell<Option<vis_model::ModelDriver>>,
+    prompt_counter: RefCell<Option<vis_llm::ModelDriver>>,
     pub(crate) shells: sdk_shell::Shells,
     shell_context: vis_tools::native::ShellContext,
     gateway: RefCell<Weak<vis_gateway_core::Gateway>>,
@@ -486,7 +486,7 @@ impl Installed {
                     },
                     iteration: 0,
                     index: 0,
-                    call: vis_providers::canonical::ToolCall {
+                    call: vis_llm_providers::canonical::ToolCall {
                         id,
                         name: definition.name,
                         input: Value::Null,
@@ -2127,7 +2127,7 @@ pub(super) fn host_roots(state: &Path) -> io::Result<(PathBuf, PathBuf)> {
 /// Each worker start costs about one second. A built-in default provider never comes
 /// from an extension, so the session keeps the router default without them.
 fn default_needs_extensions(default_provider: Option<&str>) -> bool {
-    default_provider.is_none_or(|id| vis_providers::presets::preset(id).is_none())
+    default_provider.is_none_or(|id| vis_llm_providers::presets::preset(id).is_none())
 }
 
 pub(super) fn filesystem_policy(
@@ -2803,7 +2803,7 @@ mod repair_tests {
                 },
                 iteration: 1,
                 index: 0,
-                call: vis_providers::canonical::ToolCall {
+                call: vis_llm_providers::canonical::ToolCall {
                     id: "call".into(),
                     name: "eval".into(),
                     input: json!({}),
@@ -2983,7 +2983,7 @@ mod hook_tests {
             },
             iteration: 2,
             index: 0,
-            call: vis_providers::canonical::ToolCall {
+            call: vis_llm_providers::canonical::ToolCall {
                 id: "call".into(),
                 name: "py3".into(),
                 input: json!({}),

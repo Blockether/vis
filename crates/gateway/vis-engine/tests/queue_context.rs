@@ -10,7 +10,7 @@ use vis_engine::{
         RoutePick, SessionQueue, Status, validate_submission,
     },
 };
-use vis_providers::canonical::{CacheTtl, Role};
+use vis_llm_providers::canonical::{CacheTtl, Role};
 use vis_testkit::assert_schema;
 
 fn admission(id: &str, text: &str, key: &str) -> Admission {

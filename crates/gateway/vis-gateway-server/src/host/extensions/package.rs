@@ -197,7 +197,7 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
                 .ok_or_else(|| bad("Use a GitHub owner/repository or Extension Center listing."))?;
             let releases = cli_wait(
                 &rt,
-                remote.releases(&vis_model::native::NativeHttp::from_env()?),
+                remote.releases(&vis_llm::native::NativeHttp::from_env()?),
             )?;
             if op == "versions" {
                 return Ok(center::version_list(releases, active.as_ref()));
@@ -250,7 +250,7 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
             } else if revision.is_none() {
                 Some(cli_wait(
                     &rt,
-                    repository.review(&vis_model::native::NativeHttp::from_env()?, version),
+                    repository.review(&vis_llm::native::NativeHttp::from_env()?, version),
                 )?)
             } else {
                 None

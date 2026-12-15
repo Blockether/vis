@@ -1,5 +1,5 @@
 {
-  "description": "Alibaba Model Studio console answers, as bailian-cli 2.21.0 reads them. vis-providers/src/alibaba_console.rs parses each case.",
+  "description": "Alibaba Model Studio console answers, as bailian-cli 2.21.0 reads them. vis-llm-providers/src/alibaba_console.rs parses each case.",
   "sites": [
     {
       "base_url": "https://coding-intl.dashscope.aliyuncs.com/v1",
