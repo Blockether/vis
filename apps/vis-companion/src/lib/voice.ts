@@ -113,7 +113,7 @@ function encodePcmWav(chunks: Int16Array[], sampleRate: number): Blob {
   return new Blob([buffer], { type: 'audio/wav' });
 }
 
-// Match vis-infer's batch split: centre the cut on the quietest 300 ms
+// Match vis-inference-c's batch split: centre the cut on the quietest 300 ms
 // in the last 40% of a 20 s window. A brief hesitation is not an endpoint.
 function dictationCut(frames: Int16Array[], rate: number): number {
   const step = Math.round(rate / 50);

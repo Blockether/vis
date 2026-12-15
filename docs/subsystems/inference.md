@@ -6,7 +6,7 @@ Full Vis loads local speech and decision engines.
 
 Startup checks ONNX Runtime 1.30.0 in `inference/` next to `vis` or `VIS_INFERENCE_LIB_DIR`. Missing or invalid libraries leave `Services.inference` empty and return typed unavailable replies. Startup skips models and downloads. Live voice needs the GigaAM, FireRedVAD and Supertonic models. The gateway runs FireRedVAD on the microphone stream of a live session: it opens and ends utterances and stops playback when the user speaks over it.
 
-ASR runs GigaAM Multilingual v2 (21 languages) in the Vis C engine, `crates/inference/vis-infer`, linked into `vis`. It is based on tstt by SPE Labs (MIT). Files use the full-context mode, split at pauses into parts of up to 20 s. Live voice feeds 640 ms parts to the streaming mode for the text shown while a person speaks, then decodes the whole utterance again in full-context mode for the final text (Polish FLEURS: 7.6 % to 5.1 % WER). Companion live voice and files both detect the spoken language. Clients may name a language at live start. Unknown tags fall back to detection. Both paths clean the text of each window separately so a word repeated after a pause survives.
+ASR runs GigaAM Multilingual v2 (21 languages) in the Vis C engine, `crates/gateway/vis-inference-c`, linked into `vis`. It is based on tstt by SPE Labs (MIT). Files use the full-context mode, split at pauses into parts of up to 20 s. Live voice feeds 640 ms parts to the streaming mode for the text shown while a person speaks, then decodes the whole utterance again in full-context mode for the final text (Polish FLEURS: 7.6 % to 5.1 % WER). Companion live voice and files both detect the spoken language. Clients may name a language at live start. Unknown tags fall back to detection. Both paths clean the text of each window separately so a word repeated after a pause survives.
 
 `vis_inference::NativeInference::open` takes Vis home and the sidecar path selected by `sidecar_dir`. Batch work and installation use blocking host workers. Core stays independent of inference and files.
 
@@ -76,7 +76,7 @@ The pinned speech manifest lists exact revisions, checksums, licenses and voice 
 | --- | ---: | --- |
 | GigaAM Multilingual v2 INT8 | 822,842,509 | MIT; Vis C engine, file and live ASR |
 | Supertonic 3 | 137,037,292 | OpenRAIL-M; use restrictions pass to users. Vis C engine, batch and live TTS, 10 preset voices, 31 languages. |
-| ZONOS3-Mini | 945 MB (Q8) | Apache-2.0 weights, MIT engine (Zyphra, ggml C++ linked into `vis-infer`). 43 languages, 27 presets, voice cloning from a clip embedded once. |
+| ZONOS3-Mini | 945 MB (Q8) | Apache-2.0 weights, MIT engine (Zyphra, ggml C++ linked into `vis-inference-c`). 43 languages, 27 presets, voice cloning from a clip embedded once. |
 
 Status endpoints report readiness. Curl file sampling and tar buffering can make progress jump.
 

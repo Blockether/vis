@@ -1,0 +1,231 @@
+//! ZONOS3-Mini in the Vis engine: voices cloned from a short clip.
+
+use crate::{
+    assets::field,
+    speech::{Worker, mono, wav_with},
+};
+use serde_json::{Value, json};
+use std::{fs, path::PathBuf, time::UNIX_EPOCH};
+use vis_gateway_core::ports::{Audio, SpeechWork};
+
+pub(crate) const ENGINE: &str = "zonos3-local";
+pub(crate) const ASSET: &str = "zonos3-mini";
+pub(crate) const RATE: u32 = 44_100;
+const SAMPLE: &str =
+    "This is how I sound, reading at an ordinary pace, with the pauses left where they fall.";
+
+impl Worker {
+    pub(crate) fn required(&self, engine: &str, _id: Option<&str>) -> Result<Vec<&Value>, String> {
+        if engine == ENGINE {
+            Ok(vec![self.assets.entry(ASSET)])
+        } else {
+            self.assets.required(engine)
+        }
+    }
+
+    fn zonos_builtins(&self) -> impl Iterator<Item = &Value> {
+        self.assets.entry(ASSET)["voices"]
+            .as_array()
+            .into_iter()
+            .flatten()
+    }
+
+    fn zonos_ready(&self) -> bool {
+        self.assets.installed(self.assets.entry(ASSET))
+    }
+
+    pub(crate) fn zonos_voices(&self) -> Vec<Value> {
+        let imports = self.voices.all();
+        let model = self.assets.state(&[self.assets.entry(ASSET)], false);
+        let builtins = self
+            .zonos_builtins()
+            .filter(|voice| !imports.iter().any(|import| import["id"] == voice["id"]))
+            .cloned()
+            .collect::<Vec<_>>();
+        builtins
+            .into_iter()
+            .chain(imports)
+            .map(|mut row| {
+                let id = field(&row, "id").to_owned();
+                if self
+                    .zonos_sample_path(&id)
+                    .is_some_and(|path| path.is_file())
+                {
+                    row["is_sample_ready"] = json!(true);
+                } else if self.zonos_ready() {
+                    row["is_sample_preparable"] = json!(true);
+                }
+                row["model"] = model.clone();
+                if let Some(row) = row.as_object_mut() {
+                    row.remove("embedding");
+                }
+                row
+            })
+            .collect()
+    }
+
+    pub(crate) fn zonos_synthesize(&self, work: &SpeechWork) -> Result<(u32, Audio), String> {
+        let voice = match &work.voice {
+            Some(voice) => voice.clone(),
+            None => self.default_zonos_voice()?,
+        };
+        let samples = self.zonos_speak(&voice, &work.text, work.seed.unwrap_or(7))?;
+        Ok((RATE, wave(&samples)?))
+    }
+
+    pub(crate) fn default_zonos_voice(&self) -> Result<String, String> {
+        self.zonos_voices()
+            .first()
+            .map(|row| field(row, "id").to_owned())
+            .ok_or_else(|| "No ZONOS3 voice is available".into())
+    }
+
+    /// Key of an imported clip: changes when the clip file or its transcript changes.
+    fn clip_key(&self, id: &str) -> Option<String> {
+        let clip = self.voices.clip(id)?;
+        let meta = fs::metadata(clip).ok()?;
+        let modified = meta
+            .modified()
+            .ok()?
+            .duration_since(UNIX_EPOCH)
+            .ok()?
+            .as_millis();
+        let voice = self.voices.public(id)?;
+        let text = voice["clip_text"].as_str().unwrap_or_default();
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        let input = format!("{}:{modified}:{text}", meta.len());
+        for byte in input.bytes() {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+        }
+        Some(format!("imported-{id}-{hash:x}"))
+    }
+
+    fn zonos_sample_path(&self, id: &str) -> Option<PathBuf> {
+        let stem = if self.voices.clip(id).is_some() {
+            self.clip_key(id)?
+        } else if self.zonos_builtins().any(|voice| voice["id"] == id) {
+            id.to_owned()
+        } else {
+            return None;
+        };
+        Some(self.assets.spoken_sample("zonos3", &format!("{stem}.wav")))
+    }
+
+    /// The speaker embedding of a voice. An imported clip is embedded once and cached.
+    fn zonos_embedding(
+        &self,
+        model: &vis_inference_c::Zonos,
+        id: &str,
+    ) -> Result<Vec<f32>, String> {
+        if let Some(clip) = self.voices.clip(id) {
+            let key = self.clip_key(id).ok_or("Cannot read the voice clip")?;
+            let cache = self.assets.spoken_sample("zonos3", &format!("{key}.f32"));
+            if let Ok(bytes) = fs::read(&cache) {
+                return Ok(floats(&bytes));
+            }
+            let bytes = fs::read(clip).map_err(|_| "Cannot read the voice clip")?;
+            let (rate, pcm) = mono(&bytes).ok_or("The voice clip is not a WAV file")?;
+            let pcm = crate::asr::resample_to(pcm, rate, RATE);
+            let embedding = model.embed(&pcm).map_err(|err| err.to_string())?;
+            let raw = embedding
+                .iter()
+                .flat_map(|n| n.to_le_bytes())
+                .collect::<Vec<_>>();
+            fs::create_dir_all(cache.parent().ok_or("Cannot save the voice")?)
+                .and_then(|()| crate::voice::write_atomic(&cache, &raw))
+                .map_err(|_| "Cannot save the voice")?;
+            return Ok(embedding);
+        }
+        let voice = self
+            .zonos_builtins()
+            .find(|voice| voice["id"] == id)
+            .ok_or_else(|| format!("No ZONOS3 voice named {id:?}"))?;
+        let path = self
+            .assets
+            .dir(self.assets.entry(ASSET))
+            .join(field(voice, "embedding"));
+        fs::read(path)
+            .map(|bytes| floats(&bytes))
+            .map_err(|_| format!("Cannot read the ZONOS3 voice {id:?}"))
+    }
+
+    pub(crate) fn with_zonos<T>(
+        &self,
+        run: impl FnOnce(&vis_inference_c::Zonos) -> Result<T, String>,
+    ) -> Result<T, String> {
+        if !self.zonos_ready() {
+            return Err("The ZONOS3 model is not installed".into());
+        }
+        let mut slot = self.zonos.lock().map_err(|_| "The speech worker failed")?;
+        if slot.is_none() {
+            let dir = self.assets.dir(self.assets.entry(ASSET));
+            *slot = Some(vis_inference_c::Zonos::open(&dir).map_err(|err| err.to_string())?);
+        }
+        let model = slot.as_ref().ok_or("The speech worker failed")?;
+        run(model)
+    }
+
+    pub(crate) fn zonos_speak(&self, id: &str, text: &str, seed: u32) -> Result<Vec<f32>, String> {
+        self.with_zonos(|model| {
+            let embedding = self.zonos_embedding(model, id)?;
+            model
+                .speak(text, &embedding, seed)
+                .map_err(|err| err.to_string())
+        })
+    }
+
+    pub(crate) fn zonos_sample(&self, id: &str) -> Result<Option<Audio>, String> {
+        let Some(path) = self.zonos_sample_path(id) else {
+            return Ok(None);
+        };
+        if path.is_file() {
+            let bytes = fs::read(path).map_err(|_| "Cannot read the ZONOS3 sample")?;
+            return Ok(Some(Audio {
+                bytes,
+                media_type: Some("audio/wav".into()),
+            }));
+        }
+        if !self.zonos_ready() {
+            return Ok(None);
+        }
+        let mut samples = self.zonos_speak(id, SAMPLE, 7)?;
+        let peak = samples.iter().fold(0.0_f32, |peak, n| peak.max(n.abs()));
+        if peak >= 1.0e-6 {
+            samples.iter_mut().for_each(|n| *n *= 0.7 / peak);
+        }
+        let audio = wave(&samples)?;
+        fs::create_dir_all(path.parent().ok_or("Cannot save the ZONOS3 sample")?)
+            .and_then(|()| crate::voice::write_atomic(&path, &audio.bytes))
+            .map_err(|_| "Cannot save the ZONOS3 sample")?;
+        Ok(Some(audio))
+    }
+}
+
+fn floats(bytes: &[u8]) -> Vec<f32> {
+    bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|chunk| f32::from_le_bytes(*chunk))
+        .collect()
+}
+
+fn wave(samples: &[f32]) -> Result<Audio, String> {
+    wav_with(RATE, samples, |n| {
+        (0.5 + 32767.0 * f64::from(n.clamp(-1.0, 1.0))).floor() as i16
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::floats;
+
+    #[test]
+    fn an_embedding_file_reads_back_as_floats() {
+        let raw = [0.5_f32, -1.25]
+            .iter()
+            .flat_map(|n| n.to_le_bytes())
+            .collect::<Vec<_>>();
+        assert_eq!(floats(&raw), vec![0.5, -1.25]);
+    }
+}

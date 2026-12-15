@@ -173,14 +173,14 @@
     "crates/gateway/vis-gateway-core/tests/provider_routes.rs": {
       "11a9a1b33c0e9ede5f874230752b1472aba9ae29c895dfeec1da691aa7f8f296": 1
     },
-    "crates/guest/vis-guest/src/native.rs": {
+    "crates/gateway/vis-guest/src/native.rs": {
       "33799222047efa433038c6ad370b60ee65d07089a4f7878338e97590152f0bdc": 1,
       "9b239fb3a63290c1b546bdf61d611f63317c6ae5c8d5e90141c7317398684f57": 1
     },
-    "crates/guest/vis-guest/src/native/environment.rs": {
+    "crates/gateway/vis-guest/src/native/environment.rs": {
       "3e3c57f456cc76292ce16cac8f93ba5f5a551d07422049d357d1b2e2da31c339": 1
     },
-    "crates/guest/vis-guest/src/native/package.rs": {
+    "crates/gateway/vis-guest/src/native/package.rs": {
       "0a7c57d1727673e53557eead6ba5ed039bdd992f13577e2e9ce115ccacc8e604": 1,
       "12b71839ce10355c6a678279a83c97a271c185e8297b393d85bcdbc9e3ca2c69": 1,
       "1c2c51707be422c7e591bbe013770b90724e0abaa09219d22e809ff0cfed6431": 1,
@@ -203,13 +203,13 @@
       "fab9d67baa60527c054da6ef7389fc3a7d9aa87345625d472a2f1aec4f9e4183": 1,
       "fcd2105e7b3a921e3c31fc4d5f7b7b6e0e4526056382e22662226135885fe02b": 1
     },
-    "crates/guest/vis-guest/src/native/pump.rs": {
+    "crates/gateway/vis-guest/src/native/pump.rs": {
       "3d7ba0025e4d901ad13e5bb6f5a8d596c7746f870cf03df53364188fb9b93368": 1
     },
-    "crates/guest/vis-guest/src/runtime/package.rs": {
+    "crates/gateway/vis-guest/src/runtime/package.rs": {
       "bc4cfa7e8efd0ed8145429c8a5114853df5b53e4754794d99d0afe4732599471": 1
     },
-    "crates/guest/vis-guest/tests/installed.rs": {
+    "crates/gateway/vis-guest/tests/installed.rs": {
       "00ba6e3bef37c49030304b20cf47e36384df7c99f09a4f36db17520a3f3db3a3": 1,
       "13afd986cd7eb829d2ee6a099b640b2fff7f6563af31033473ff0a57207c0e81": 1,
       "1509326f7d3980b7601a6203487c462dcca8006f2520159553058846488f6ccd": 1,
@@ -228,18 +228,18 @@
       "c4e7cf88711c1b3cc190639138d451c7818edba600b6b80101c6ff9c15c616be": 1,
       "f38ef2f6b9f03b50259cf9d86a2588dc384e0298e27693fe75518d90a45f6cb8": 1
     },
-    "crates/tools/vis-tools/src/attachments.rs": {
+    "crates/gateway/vis-tools/src/attachments.rs": {
       "4b1a00f71cd4eb96b4a08aa37823adcac6a665c100dfb0f60a6dc873e0dcb154": 1,
       "f8bec2254da35e86e61be903c8acdadb5092ec9b7d94da4d8af511e347222ecf": 1
     },
-    "crates/tools/vis-tools/src/lib.rs": {
+    "crates/gateway/vis-tools/src/lib.rs": {
       "49371fc8125b92c5645776cfcfbe2e86927d2f201a53148b381d4162976c9fd3": 1,
       "c520f5d00a2a8506befc5fa3b6417b5ffd1a5f7fd13a67789af0ed2f080ed1f1": 1
     },
-    "crates/tools/vis-tools/src/listing.rs": {
+    "crates/gateway/vis-tools/src/listing.rs": {
       "e6ffa48df7bd3623dddf1b34d93f2edf1046f1971418bfe9ed735874faa21840": 1
     },
-    "crates/tools/vis-tools/src/native/windows.rs": {
+    "crates/gateway/vis-tools/src/native/windows.rs": {
       "045617068259fbc9f0c35e0d3ddf23d6d49c7ebf4150f223eb95cf29c8607021": 1,
       "4b185cc18e866a9cf7c896db4c7c1fa95adb44348a56de7d4ec6a86b1f5ccdfd": 1,
       "8233c8ac58078dcdde2fa37f6f731f9d1bbf9b2e9d7fce793a2b9820cf816d11": 1,
@@ -247,7 +247,7 @@
       "ccfc27fa145bbdb81677b2a169c2b4e21821cde0fa903c36c8feb6aa2d756e22": 1,
       "cff54915c13e00c88ff7bc19d3c8f06e03f99a2d25c5fc82ff46caf89ceb810c": 1
     },
-    "crates/tools/vis-tools/src/tests.rs": {
+    "crates/gateway/vis-tools/src/tests.rs": {
       "ece92913c7ba1ff6bf93936088e942c920f4520ef613f0ecae82c48d063f6911": 1
     }
   },
@@ -357,9 +357,9 @@
     "bin/test-release": 1,
     "crates/gateway/vis-config/src/builtins.json": 1,
     "crates/gateway/vis-config/tests/config.rs": 7,
-    "crates/cli/vis-cli/src/lib.rs": 1,
-    "crates/cli/vis-cli/src/specs.rs": 1,
-    "crates/cli/vis-cli/tests/cli.rs": 6,
+    "crates/gateway/vis-cli/src/lib.rs": 1,
+    "crates/gateway/vis-cli/src/specs.rs": 1,
+    "crates/gateway/vis-cli/tests/cli.rs": 6,
     "crates/gateway/vis-gateway-server/src/host/extensions/approval/programs.rs": 2,
     "crates/gateway/vis-gateway-server/src/host/extensions/loose_review.rs": 5,
     "crates/gateway/vis-gateway-server/src/host/extensions/loose_review/cli.rs": 2,
@@ -373,34 +373,34 @@
     "crates/gateway/vis-gateway-server/src/turns/fixture.rs": 1,
     "crates/gateway/vis-gateway-server/tests/extension_cli.rs": 1,
     "crates/gateway/vis-gateway-server/tests/start.rs": 2,
-    "crates/inference/vis-infer/c/Makefile.upstream": 12,
-    "crates/inference/vis-infer/c/tests/mk_tiny_model.py": 2,
-    "crates/inference/vis-infer/tools/convert.py": 1,
-    "crates/inference/vis-infer/tools/convert_gigaam.py": 1,
-    "crates/inference/vis-infer/zonos/src/exe-path.h": 6,
-    "crates/inference/vis-infer/zonos/src/unicode-data.h": 2,
-    "crates/inference/vis-infer/zonos/src/zac-encoder.cpp": 1,
-    "crates/inference/vis-infer/zonos/src/zonos3-edit.h": 3,
-    "crates/inference/vis-infer/zonos/src/zonos3-generation.h": 1,
-    "crates/inference/vis-infer/zonos/src/zonos3-laci.cpp": 2,
-    "crates/inference/vis-infer/zonos/src/zonos3-laci.h": 7,
-    "crates/inference/vis-infer/zonos/src/zonos3-languages.h": 1,
-    "crates/inference/vis-infer/zonos/src/zonos3-phonemes.cpp": 1,
-    "crates/inference/vis-infer/zonos/src/zonos3-span-follow.h": 3,
-    "crates/inference/vis-infer/zonos/src/zonos3-steer.cpp": 1,
-    "crates/inference/vis-infer/zonos/src/zonos3-steer.h": 1,
-    "crates/inference/vis-infer/zonos/src/zonos3-text.h": 2,
-    "crates/inference/vis-infer/zonos/src/zonos3-tokenizer.cpp": 3,
-    "crates/inference/vis-infer/zonos/src/zonos3-tokenizer.h": 1,
-    "crates/inference/vis-infer/zonos/vendor/json.hpp": 2,
-    "crates/inference/vis-inference/src/decision_training.rs": 1,
-    "crates/llm/vis-model/src/native/credentials/tests.rs": 1,
-    "crates/llm/vis-model/tests/model.rs": 1,
-    "crates/llm/vis-providers/src/canonical.rs": 3,
-    "crates/llm/vis-providers/tests/codecs.rs": 2,
-    "crates/llm/vis-providers/tests/fixtures/chat.sse": 1,
-    "crates/llm/vis-providers/tests/provider_wire.rs": 1,
-    "crates/store/vis-store-sqlite/src/sql.rs": 1,
+    "crates/gateway/vis-inference-c/c/Makefile.upstream": 12,
+    "crates/gateway/vis-inference-c/c/tests/mk_tiny_model.py": 2,
+    "crates/gateway/vis-inference-c/tools/convert.py": 1,
+    "crates/gateway/vis-inference-c/tools/convert_gigaam.py": 1,
+    "crates/gateway/vis-inference-c/zonos/src/exe-path.h": 6,
+    "crates/gateway/vis-inference-c/zonos/src/unicode-data.h": 2,
+    "crates/gateway/vis-inference-c/zonos/src/zac-encoder.cpp": 1,
+    "crates/gateway/vis-inference-c/zonos/src/zonos3-edit.h": 3,
+    "crates/gateway/vis-inference-c/zonos/src/zonos3-generation.h": 1,
+    "crates/gateway/vis-inference-c/zonos/src/zonos3-laci.cpp": 2,
+    "crates/gateway/vis-inference-c/zonos/src/zonos3-laci.h": 7,
+    "crates/gateway/vis-inference-c/zonos/src/zonos3-languages.h": 1,
+    "crates/gateway/vis-inference-c/zonos/src/zonos3-phonemes.cpp": 1,
+    "crates/gateway/vis-inference-c/zonos/src/zonos3-span-follow.h": 3,
+    "crates/gateway/vis-inference-c/zonos/src/zonos3-steer.cpp": 1,
+    "crates/gateway/vis-inference-c/zonos/src/zonos3-steer.h": 1,
+    "crates/gateway/vis-inference-c/zonos/src/zonos3-text.h": 2,
+    "crates/gateway/vis-inference-c/zonos/src/zonos3-tokenizer.cpp": 3,
+    "crates/gateway/vis-inference-c/zonos/src/zonos3-tokenizer.h": 1,
+    "crates/gateway/vis-inference-c/zonos/vendor/json.hpp": 2,
+    "crates/gateway/vis-inference/src/decision_training.rs": 1,
+    "crates/gateway/vis-model/src/native/credentials/tests.rs": 1,
+    "crates/gateway/vis-model/tests/model.rs": 1,
+    "crates/gateway/vis-providers/src/canonical.rs": 3,
+    "crates/gateway/vis-providers/tests/codecs.rs": 2,
+    "crates/gateway/vis-providers/tests/fixtures/chat.sse": 1,
+    "crates/gateway/vis-providers/tests/provider_wire.rs": 1,
+    "crates/gateway/vis-store-sqlite/src/sql.rs": 1,
     "crates/xtask/src/openapi.rs": 1,
     "docs/CLI.md": 3,
     "docs/TURN-JOIN.md": 1,

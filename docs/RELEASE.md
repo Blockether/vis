@@ -69,7 +69,7 @@ inference/                       # vis only; manifest, libraries and licenses
 
 ## Install with vis-agent
 
-`crates/cli/vis-agent` builds the engine, installer and updater in one binary. Archives name it `vis-agent-native`. The scripts download the verified bootstrap and run `vis-agent install` for the latest stable release.
+`crates/gateway/vis-agent` builds the engine, installer and updater in one binary. Archives name it `vis-agent-native`. The scripts download the verified bootstrap and run `vis-agent install` for the latest stable release.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh

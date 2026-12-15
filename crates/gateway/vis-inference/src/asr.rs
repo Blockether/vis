@@ -1,0 +1,320 @@
+//! Speech recognition with GigaAM Multilingual v2 in the C engine (`vis-inference-c`).
+//!
+//! One model serves both modes: files decode whole windows split at pauses; live audio decodes in 640 ms chunks
+//! for partial text, and the final text of an utterance decodes it again with full context.
+
+use std::path::Path;
+
+use serde_json::Value;
+
+pub(crate) const ENGINE: &str = "gigaam-local";
+pub(crate) const ASSET: &str = "gigaam-multilingual-v2-q8";
+pub(crate) const FILE: &str = "gigaam-multilingual-v2.q8.tstt";
+pub(crate) const RATE: u32 = vis_inference_c::SAMPLE_RATE;
+/// Live audio arrives at the voice wire rate (`contract/schema/voice.json`).
+pub(crate) const LIVE_RATE: u32 = 24_000;
+/// Live chunk: 640 ms gave the lowest error of the streaming sizes (Polish FLEURS 9.6% against 12.1% at 160 ms).
+const CHUNK_MS: u32 = 640;
+/// Longest window of one full-context decode; attention cost grows with its square.
+const WINDOW_S: f32 = 20.0;
+
+fn threads() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get().min(4))
+}
+
+pub(crate) struct Model(vis_inference_c::Model);
+
+pub(crate) struct Stream {
+    inner: vis_inference_c::Stream,
+    /// Shares the weights; decodes the whole utterance at the end.
+    model: vis_inference_c::Model,
+    /// The utterance at `RATE`, kept for that final decode.
+    pcm: Vec<f32>,
+    resampler: Resampler,
+    received: usize,
+    revision: u32,
+}
+
+fn failed(err: vis_inference_c::Error) -> String {
+    err.to_string()
+}
+
+impl Model {
+    pub(crate) fn open(dir: &Path) -> Result<Self, String> {
+        let model = vis_inference_c::Model::open(&dir.join(FILE)).map_err(failed)?;
+        model.set_threads(threads()).map_err(failed)?;
+        Ok(Self(model))
+    }
+
+    /// Opens a live stream. `language` is a code the model knows; `None` detects it.
+    pub(crate) fn start(&mut self, language: Option<&str>) -> Result<Stream, String> {
+        self.0.set_language(language).map_err(failed)?;
+        Ok(Stream {
+            inner: self.0.stream(CHUNK_MS, threads()).map_err(failed)?,
+            model: self.0.clone(),
+            pcm: Vec::new(),
+            resampler: Resampler::new(LIVE_RATE, RATE),
+            received: 0,
+            revision: 0,
+        })
+    }
+
+    pub(crate) fn batch(
+        &mut self,
+        pcm: &[f32],
+        windows: &[std::ops::Range<usize>],
+        report: &mut impl FnMut(u32),
+    ) -> Result<Value, String> {
+        self.0.set_language(None).map_err(failed)?;
+        decode(pcm, windows, |part| self.0.transcribe(part, None), report)
+    }
+}
+
+/// Decodes whole windows split at pauses, reporting percent done.
+fn decode(
+    pcm: &[f32],
+    windows: &[std::ops::Range<usize>],
+    mut transcribe: impl FnMut(&[f32]) -> Result<String, vis_inference_c::Error>,
+    report: &mut impl FnMut(u32),
+) -> Result<Value, String> {
+    let mut spans = Vec::new();
+    for window in windows {
+        for part in vis_inference_c::split(
+            pcm.get(window.clone()).ok_or("Invalid speech window")?,
+            WINDOW_S,
+        )
+        .map_err(failed)?
+        {
+            spans.push(
+                window.start.saturating_add(part.start)..window.start.saturating_add(part.end),
+            );
+        }
+    }
+    let mut chunks = Vec::with_capacity(spans.len());
+    for (index, span) in spans.iter().enumerate() {
+        let text = transcribe(&pcm[span.clone()]).map_err(failed)?;
+        chunks.push((seconds(span.start, RATE), seconds(span.end, RATE), text));
+        let done = index
+            .saturating_add(1)
+            .saturating_mul(100)
+            .checked_div(spans.len());
+        report(
+            done.and_then(|n| u32::try_from(n).ok())
+                .unwrap_or(99)
+                .min(99),
+        );
+    }
+    // Clean each window separately. Joining first removes words repeated across pauses.
+    Ok(crate::transcript::render_timed(&chunks))
+}
+
+impl Stream {
+    /// Feeds live audio at `LIVE_RATE`; returns the whole text and its revision when new text appears.
+    pub(crate) fn feed(
+        &mut self,
+        samples: &[f32],
+        offset: usize,
+    ) -> Result<Option<(String, u32)>, String> {
+        if offset != self.received || !samples.iter().all(|n| n.is_finite()) {
+            return Err("Invalid speech offset or samples".into());
+        }
+        let pcm = self.resampler.push(samples);
+        let new = self.inner.feed(&pcm).map_err(failed)?;
+        self.pcm.extend_from_slice(&pcm);
+        self.received = self.received.saturating_add(samples.len());
+        if new.is_empty() {
+            return Ok(None);
+        }
+        self.revision = self.revision.saturating_add(1);
+        Ok(Some((self.inner.text().trim().to_owned(), self.revision)))
+    }
+
+    /// Returns the final transcript: the whole utterance decoded again with full context. Polish FLEURS: 7.6%
+    /// word errors in 640 ms chunks, 5.1% with full context.
+    pub(crate) fn finish(mut self) -> Result<Value, String> {
+        self.pcm.extend(self.resampler.flush());
+        decode(
+            &self.pcm,
+            std::slice::from_ref(&(0..self.pcm.len())),
+            |part| self.model.transcribe(part, None),
+            &mut |_| {},
+        )
+    }
+}
+
+/// Sample count as seconds; a live stream stays far below `u32::MAX` samples.
+fn seconds(samples: usize, rate: u32) -> f64 {
+    f64::from(u32::try_from(samples).unwrap_or(u32::MAX)) / f64::from(rate)
+}
+
+/// Windowed-sinc resampler for audio that arrives in pieces. It keeps the input it still needs, so piece
+/// edges give the same output as one whole call.
+pub(crate) struct Resampler {
+    ratio: f64,
+    cutoff: f64,
+    width: f64,
+    /// Input samples from absolute index `base`.
+    buf: Vec<f32>,
+    base: usize,
+    /// Index of the next output sample.
+    produced: usize,
+}
+
+impl Resampler {
+    pub(crate) fn new(from: u32, to: u32) -> Self {
+        let ratio = f64::from(to) / f64::from(from);
+        let cutoff = ratio.min(1.0);
+        Self {
+            ratio,
+            cutoff,
+            width: 16.0 / cutoff,
+            buf: Vec::new(),
+            base: 0,
+            produced: 0,
+        }
+    }
+
+    fn sample(&self, t: f64) -> f32 {
+        let end = self.base + self.buf.len();
+        let lo = ((t - self.width).ceil().max(0.0) as usize).max(self.base);
+        let hi = ((t + self.width).floor() as usize + 1).min(end);
+        (lo..hi)
+            .map(|j| {
+                let d = j as f64 - t;
+                let x = std::f64::consts::PI * self.cutoff * d;
+                let sinc = if x == 0.0 { 1.0 } else { x.sin() / x };
+                let w = 0.5 + 0.5 * (std::f64::consts::PI * d / self.width).cos();
+                f64::from(self.buf[j - self.base]) * self.cutoff * sinc * w
+            })
+            .sum::<f64>() as f32
+    }
+
+    fn drain(&mut self, limit: f64) -> Vec<f32> {
+        let mut out = Vec::new();
+        loop {
+            let t = self.produced as f64 / self.ratio;
+            if t >= limit {
+                break;
+            }
+            out.push(self.sample(t));
+            self.produced += 1;
+        }
+        let keep = ((self.produced as f64 / self.ratio - self.width)
+            .floor()
+            .max(0.0) as usize)
+            .max(self.base);
+        self.buf.drain(..(keep - self.base).min(self.buf.len()));
+        self.base = keep;
+        out
+    }
+
+    /// Adds input and returns every output sample whose window is complete.
+    pub(crate) fn push(&mut self, input: &[f32]) -> Vec<f32> {
+        if self.ratio == 1.0 {
+            return input.to_vec();
+        }
+        self.buf.extend_from_slice(input);
+        let end = (self.base + self.buf.len()) as f64;
+        self.drain(end - self.width)
+    }
+
+    /// Returns the remaining output; the missing input after the end counts as silence.
+    pub(crate) fn flush(&mut self) -> Vec<f32> {
+        if self.ratio == 1.0 {
+            return Vec::new();
+        }
+        let end = (self.base + self.buf.len()) as f64;
+        self.drain(end)
+    }
+}
+
+pub(crate) fn resample(pcm: Vec<f32>, rate: u32) -> Vec<f32> {
+    resample_to(pcm, rate, RATE)
+}
+
+pub(crate) fn resample_to(pcm: Vec<f32>, rate: u32, target: u32) -> Vec<f32> {
+    if rate == target {
+        return pcm;
+    }
+    let mut resampler = Resampler::new(rate, target);
+    let mut out = resampler.push(&pcm);
+    out.extend(resampler.flush());
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn final_decode_keeps_repeated_words_across_windows() {
+        let mut replies = ["Tak.", "Tak, dalej."].into_iter();
+        let pcm = vec![0.0; 24 * 16_000];
+        let row = decode(
+            &pcm,
+            std::slice::from_ref(&(0..pcm.len())),
+            |_| Ok(replies.next().unwrap().to_owned()),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(row["text"], "Tak. Tak, dalej.");
+    }
+
+    /// Set VIS_INFER_GIGAAM to the model directory and VIS_INFER_WAV to a speech clip.
+    #[test]
+    fn live_final_matches_file_on_the_same_audio() {
+        let (Some(dir), Some(wav)) = (
+            std::env::var_os("VIS_INFER_GIGAAM"),
+            std::env::var_os("VIS_INFER_WAV"),
+        ) else {
+            return;
+        };
+        let mut model = Model::open(Path::new(&dir)).unwrap();
+        let (rate, source) = crate::speech::mono(&std::fs::read(wav).unwrap()).unwrap();
+        // Give both paths the same 16-bit microphone samples at the live wire rate.
+        let wire = resample_to(source, rate, LIVE_RATE);
+        let wav = crate::speech::wav(LIVE_RATE, &wire).unwrap().bytes;
+        let (_, wire) = crate::speech::mono(&wav).unwrap();
+        let pcm = resample(wire.clone(), LIVE_RATE);
+        let mut stream = model.start(None).unwrap();
+        let mut offset = 0;
+        for frame in wire.chunks(480) {
+            stream.feed(frame, offset).unwrap();
+            offset += frame.len();
+        }
+        let live = stream.finish().unwrap();
+        let file = model
+            .batch(&pcm, std::slice::from_ref(&(0..pcm.len())), &mut |_| {})
+            .unwrap();
+        assert_eq!(live, file);
+    }
+
+    #[test]
+    fn pieces_resample_like_one_call() {
+        let pcm: Vec<f32> = (0..24_000)
+            .map(|i| (i as f32 * 0.07).sin() * 0.5 + (i as f32 * 0.31).sin() * 0.2)
+            .collect();
+        let whole = resample_to(pcm.clone(), 24_000, 16_000);
+        assert_eq!(whole.len(), 16_000);
+        let mut resampler = Resampler::new(24_000, 16_000);
+        let mut pieces = Vec::new();
+        for frame in pcm.chunks(480) {
+            pieces.extend(resampler.push(frame));
+        }
+        pieces.extend(resampler.flush());
+        assert_eq!(pieces.len(), whole.len());
+        let worst = pieces
+            .iter()
+            .zip(&whole)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f32::max);
+        assert!(worst < 1e-5, "largest difference {worst}");
+    }
+
+    #[test]
+    fn the_same_rate_passes_through() {
+        let mut resampler = Resampler::new(16_000, 16_000);
+        assert_eq!(resampler.push(&[0.25, -0.5]), vec![0.25, -0.5]);
+        assert!(resampler.flush().is_empty());
+    }
+}

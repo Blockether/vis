@@ -14,19 +14,19 @@ name = "vis"
 path = "src/main.rs"
 
 [dependencies]
-vis-cli = { path = "../../cli/vis-cli" }
-vis-engine = { path = "../../engine/vis-engine" }
-vis-providers = { path = "../../llm/vis-providers" }
-vis-model = { path = "../../llm/vis-model", features = ["native-websocket"] }
-vis-mcp = { path = "../../guest/vis-mcp" }
+vis-cli = { path = "../vis-cli" }
+vis-engine = { path = "../vis-engine" }
+vis-providers = { path = "../vis-providers" }
+vis-model = { path = "../vis-model", features = ["native-websocket"] }
+vis-mcp = { path = "../vis-mcp" }
 vis-config = { path = "../vis-config" }
-vis-store = { path = "../../store/vis-store" }
-vis-store-sqlite = { path = "../../store/vis-store-sqlite" }
+vis-store = { path = "../vis-store" }
+vis-store-sqlite = { path = "../vis-store-sqlite" }
 vis-codec = { path = "../../wire/vis-codec" }
 vis-schema = { path = "../../wire/vis-schema" }
-vis-events = { path = "../../engine/vis-events", features = ["native"] }
+vis-events = { path = "../vis-events", features = ["native"] }
 vis-gateway-core = { path = "../vis-gateway-core" }
-vis-inference = { path = "../../inference/vis-inference" }
+vis-inference = { path = "../vis-inference" }
 tokio = { version = "=1.54.1", features = ["rt", "net", "time", "io-util", "sync", "signal", "macros", "process"] }
 hyper = { version = "=1.13.0", features = ["http1", "server", "client"] }
 http-body-util = "=0.1.5"
@@ -44,19 +44,19 @@ vis-testkit = { path = "../../testkit" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "=0.2.191"
-vis-guest = { path = "../../guest/vis-guest", features = ["native"] }
-vis-policy = { path = "../../security/vis-policy" }
+vis-guest = { path = "../vis-guest", features = ["native"] }
+vis-policy = { path = "../vis-policy" }
 
 [target.'cfg(all(any(target_os = "macos", target_os = "linux"), any(target_arch = "aarch64", target_arch = "x86_64")))'.dependencies]
-vis-tools = { path = "../../tools/vis-tools", features = ["native"] }
+vis-tools = { path = "../vis-tools", features = ["native"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", features = ["Win32_Storage_FileSystem"] }
-vis-guest = { path = "../../guest/vis-guest", features = ["native"] }
-vis-policy = { path = "../../security/vis-policy" }
+vis-guest = { path = "../vis-guest", features = ["native"] }
+vis-policy = { path = "../vis-policy" }
 
 [target.'cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
-vis-tools = { path = "../../tools/vis-tools", features = ["native"] }
+vis-tools = { path = "../vis-tools", features = ["native"] }
 
 [lints]
 workspace = true

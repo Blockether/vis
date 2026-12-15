@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | `vis-gateway-core` | Inference port and typed refusals | Core has no inference dependency |
 | `vis-codec` | Verify chunks of a model against its pin | Shared gateway SHA-256 |
-| `vis-inference-ffi` | Narrow ONNX Runtime interface | [Size](vis-inference-ffi.md) |
+| `vis-inference-c` | Built-in engines and ONNX Runtime bindings | [Size](vis-inference-c.md) |
 | `fasttext-pure-rs` | Read fastText labels for live Supertonic speech | Rust inference code and 938,013 bytes of embedded weights |
 | `serde_json` | Read model records and write route values | Already linked by the gateway |
 | `futures-util` | Readable speech job updates | Already linked |

@@ -1,0 +1,6 @@
+vis-inference-c is based on tstt by SPE Labs (https://github.com/spelabs-ai/tstt),
+commit e4b3532156410f89113f1e747192b065ac9b84c3, MIT License. See LICENSE-tstt.
+
+Changes in Vis: runtime mel bin count (80 or 128), optional CTC head for
+TDT-only checkpoints, stacked prediction LSTM layers, and a converter for
+NVIDIA Parakeet TDT 0.6B v3.

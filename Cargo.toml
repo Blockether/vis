@@ -2,15 +2,7 @@
 resolver = "3"
 members = [
     "crates/gateway/*",
-    "crates/engine/*",
     "crates/wire/*",
-    "crates/security/*",
-    "crates/cli/*",
-    "crates/llm/*",
-    "crates/inference/*",
-    "crates/tools/*",
-    "crates/guest/*",
-    "crates/store/*",
     "crates/relay/*",
     "crates/testkit",
     "crates/sdk/*",

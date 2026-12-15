@@ -10,4 +10,4 @@ rule:
 files:
   - crates/**/*.rs
 ignores:
-  - crates/llm/vis-providers/src/ports.rs
+  - crates/gateway/vis-providers/src/ports.rs

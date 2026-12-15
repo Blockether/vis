@@ -10,9 +10,9 @@ publish.workspace = true
 vis-config = { path = "../vis-config" }
 vis-codec = { path = "../../wire/vis-codec" }
 vis-contract = { path = "../../wire/vis-contract" }
-vis-events = { path = "../../engine/vis-events" }
+vis-events = { path = "../vis-events" }
 vis-expr = { path = "../../wire/vis-expr" }
-vis-secrets-masking = { path = "../../security/vis-secrets-masking" }
+vis-secrets-masking = { path = "../vis-secrets-masking" }
 serde_json = "=1.0.157"
 serde = { version = "=1.0.229", features = ["derive"] }
 miniz_oxide = { version = "=0.8.9", default-features = false, features = ["with-alloc"] }

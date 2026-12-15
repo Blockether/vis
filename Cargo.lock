@@ -4815,14 +4815,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "vis-infer"
-version = "1.7.1"
-dependencies = [
- "cc",
- "cmake",
-]
-
-[[package]]
 name = "vis-inference"
 version = "1.7.1"
 dependencies = [
@@ -4835,14 +4827,15 @@ dependencies = [
  "tokio",
  "vis-codec",
  "vis-gateway-core",
- "vis-infer",
- "vis-inference-ffi",
+ "vis-inference-c",
 ]
 
 [[package]]
-name = "vis-inference-ffi"
+name = "vis-inference-c"
 version = "1.7.1"
 dependencies = [
+ "cc",
+ "cmake",
  "libloading",
  "ort",
 ]

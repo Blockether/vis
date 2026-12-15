@@ -124,7 +124,7 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
     }
     let outputs: Vec<(PathBuf, Vec<u8>)> = vec![
         (
-            root.join("crates/engine/vis-events/src/attach_limits.rs"),
+            root.join("crates/gateway/vis-events/src/attach_limits.rs"),
             attach_limits.into_bytes(),
         ),
         (
@@ -136,7 +136,7 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
             limits(&schema).into_bytes(),
         ),
         (
-            root.join("crates/guest/vis-guest/src/runtime/session_peer_limits_gen.rs"),
+            root.join("crates/gateway/vis-guest/src/runtime/session_peer_limits_gen.rs"),
             session_peer_limits.into_bytes(),
         ),
         (
@@ -183,16 +183,16 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
             pack(&speech_catalog::generate(root)),
         ),
         (
-            root.join("crates/store/vis-store-sqlite/src/schema.gen.sql.zst"),
+            root.join("crates/gateway/vis-store-sqlite/src/schema.gen.sql.zst"),
             asset("contract/engine/resources/db/sqlite/schema.sql")?,
         ),
         (
-            root.join("crates/engine/vis-engine/src/prompts.gen.txt.zst"),
+            root.join("crates/gateway/vis-engine/src/prompts.gen.txt.zst"),
             pack(&prompts),
         ),
         (
-            root.join("crates/llm/vis-providers/src/models.dev.gen.json.zst"),
-            asset("crates/llm/vis-providers/src/models.dev.json")?,
+            root.join("crates/gateway/vis-providers/src/models.dev.gen.json.zst"),
+            asset("crates/gateway/vis-providers/src/models.dev.json")?,
         ),
     ];
     let mut stale = false;

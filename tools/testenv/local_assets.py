@@ -7,7 +7,7 @@ import runpy
 
 ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / "target/cover-assets"
-MANIFESTS = ROOT / "crates/inference/vis-inference"
+MANIFESTS = ROOT / "crates/gateway/vis-inference"
 SPEECH_PACKS = {
     "batch": ("gigaam-multilingual-v2-q8", "supertonic-3"),
     "live": ("gigaam-multilingual-v2-q8", "supertonic-3"),

@@ -38,7 +38,7 @@ const LINKS = `The fix is in [file_link.rs](file:///Users/ana/vis/apps/vis-tui/c
 const COMMENTS: FileComment[] = [
   {
     id: "c1",
-    path: "/Users/ana/vis/crates/engine/vis-engine/src/count.rs",
+    path: "/Users/ana/vis/crates/gateway/vis-engine/src/count.rs",
     start: 5,
     end: 7,
     body: "Use a fold here, it reads better.",
@@ -96,7 +96,7 @@ export function FilePanelScene({
       <FilePreview
         client={client}
         sid="s1"
-        path="/Users/ana/vis/crates/engine/vis-engine/src/count.rs"
+        path="/Users/ana/vis/crates/gateway/vis-engine/src/count.rs"
         line={6}
         onClose={() => {}}
       />
@@ -115,11 +115,11 @@ export function FilePanelScene({
         client={client}
         sid="s1"
         files={[
-          { path: "/Users/ana/vis/crates/engine/vis-engine/src/count.rs", line: 6 },
+          { path: "/Users/ana/vis/crates/gateway/vis-engine/src/count.rs", line: 6 },
           { path: "/Users/ana/vis/contract/fixtures/file-links.json" },
           { path: "/Users/ana/vis/README.md" },
         ]}
-        active="/Users/ana/vis/crates/engine/vis-engine/src/count.rs"
+        active="/Users/ana/vis/crates/gateway/vis-engine/src/count.rs"
         onSelect={() => {}}
         onCloseFile={() => {}}
         onClose={() => {}}

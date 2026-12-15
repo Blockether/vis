@@ -74,7 +74,7 @@ runtime SDKs with the same positive and negative fixtures.
 
 ## 2. Resolve a shell by ID, never by log path
 
-Reuse `Tasks` in `crates/tools/vis-tools/src/shell.rs`, its handle checks and
+Reuse `Tasks` in `crates/gateway/vis-tools/src/shell.rs`, its handle checks and
 log reader. `t307` is the task ID, not a PID, user alias or bearer token.
 Check session, namespace, origin and ownership on **every** operation. Do not
 fall back to aliases. Never reuse an ID while a record or log is addressable.

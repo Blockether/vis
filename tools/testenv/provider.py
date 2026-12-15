@@ -37,7 +37,7 @@ class Script(BaseHTTPRequestHandler):
         self.end_headers()
 
     def browser_reply(self, body):
-        fixtures = Path(__file__).resolve().parents[2] / "crates/llm/vis-providers/tests/fixtures"
+        fixtures = Path(__file__).resolve().parents[2] / "crates/gateway/vis-providers/tests/fixtures"
         styles = {
             "/v1/responses": ("input", "responses-progress.sse"),
             "/v1/messages": ("messages", "messages.sse"),

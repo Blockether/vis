@@ -11,7 +11,7 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
-SPEECH = json.loads((ROOT / "crates/inference/vis-inference/speech-manifest.json").read_text())
+SPEECH = json.loads((ROOT / "crates/gateway/vis-inference/speech-manifest.json").read_text())
 
 
 class AssetsUnavailable(Exception):
@@ -96,7 +96,7 @@ def stage(cache, packs, offline):
 
 
 def stage_laya(cache, offline):
-    manifest = json.loads((ROOT / "crates/inference/vis-inference/decisions-manifest.json").read_text())
+    manifest = json.loads((ROOT / "crates/gateway/vis-inference/decisions-manifest.json").read_text())
     model, = (row for row in manifest if row["id"] == "laya-typed-decisions")
     asset = model["artifacts"]["inference-int8"]
     base = cache / "decision-models"

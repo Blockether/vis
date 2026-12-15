@@ -24,7 +24,7 @@
       "vis-gateway-server": 128,
       "vis-guest": 44,
       "vis-inference": 68,
-      "vis-inference-ffi": 65,
+      "vis-inference-c": 65,
       "vis-mcp": 5,
       "vis-model": 42,
       "vis-policy": 5,
@@ -43,7 +43,7 @@
       "vis-gateway-server": 130,
       "vis-guest": 23,
       "vis-inference": 63,
-      "vis-inference-ffi": 28,
+      "vis-inference-c": 28,
       "vis-mcp": 1,
       "vis-model": 42,
       "vis-providers": 21,
@@ -67,7 +67,7 @@
       "vis-gateway-server": 32,
       "vis-guest": 5,
       "vis-inference": 19,
-      "vis-inference-ffi": 11,
+      "vis-inference-c": 11,
       "vis-mcp": 1,
       "vis-model": 15,
       "vis-providers": 9,
@@ -80,7 +80,7 @@
       "vis-gateway-core": 15,
       "vis-gateway-server": 12,
       "vis-inference": 5,
-      "vis-inference-ffi": 9,
+      "vis-inference-c": 9,
       "vis-model": 3,
       "vis-providers": 2,
       "vis-schema": 5,
@@ -93,7 +93,7 @@
       "vis-gateway-core": 11,
       "vis-gateway-server": 5,
       "vis-inference": 17,
-      "vis-inference-ffi": 4,
+      "vis-inference-c": 4,
       "vis-model": 1,
       "vis-providers": 2,
       "vis-tools": 6
@@ -106,7 +106,7 @@
       "vis-gateway-server": 12,
       "vis-guest": 2,
       "vis-inference": 5,
-      "vis-inference-ffi": 4,
+      "vis-inference-c": 4,
       "vis-mcp": 1,
       "vis-model": 4,
       "vis-providers": 5,
@@ -137,7 +137,7 @@
       "vis-gateway-server": 275,
       "vis-guest": 27,
       "vis-inference": 35,
-      "vis-inference-ffi": 1,
+      "vis-inference-c": 1,
       "vis-mcp": 22,
       "vis-model": 89,
       "vis-policy": 5,
@@ -155,7 +155,7 @@
       "vis-events": 1,
       "vis-guest": 2,
       "vis-inference": 45,
-      "vis-inference-ffi": 1,
+      "vis-inference-c": 1,
       "vis-policy": 1,
       "vis-schema": 3,
       "xtask": 40
@@ -170,7 +170,7 @@
       "vis-gateway-core": 36,
       "vis-guest": 6,
       "vis-inference": 88,
-      "vis-inference-ffi": 32,
+      "vis-inference-c": 32,
       "vis-policy": 2,
       "vis-schema": 32,
       "vis-testkit": 2,
@@ -198,7 +198,7 @@
       "vis-gateway-server": 9,
       "vis-guest": 1,
       "vis-inference": 2,
-      "vis-inference-ffi": 1,
+      "vis-inference-c": 1,
       "vis-model": 1,
       "vis-schema": 1
     },
@@ -215,7 +215,7 @@
       "vis-gateway-server": 207,
       "vis-guest": 20,
       "vis-inference": 29,
-      "vis-inference-ffi": 2,
+      "vis-inference-c": 2,
       "vis-mcp": 3,
       "vis-model": 15,
       "vis-providers": 5,
@@ -242,7 +242,7 @@
     },
     "clippy::multiple_unsafe_ops_per_block": {
       "vis-gateway-server": 1,
-      "vis-inference-ffi": 3
+      "vis-inference-c": 3
     },
     "clippy::needless_continue": {
       "vis-gateway-server": 2
@@ -253,7 +253,7 @@
       "vis-gateway-server": 32,
       "vis-guest": 6,
       "vis-inference": 10,
-      "vis-inference-ffi": 4,
+      "vis-inference-c": 4,
       "vis-model": 4,
       "vis-providers": 3,
       "vis-schema": 2,
@@ -269,7 +269,7 @@
       "vis-gateway-server": 22,
       "vis-guest": 2,
       "vis-inference": 1,
-      "vis-inference-ffi": 1,
+      "vis-inference-c": 1,
       "vis-model": 1,
       "vis-providers": 4,
       "vis-schema": 6,
@@ -290,7 +290,7 @@
     "clippy::print_stderr": {
       "vis-gateway-server": 29,
       "vis-guest": 2,
-      "vis-inference-ffi": 3,
+      "vis-inference-c": 3,
       "xtask": 4
     },
     "clippy::print_stdout": {
@@ -333,7 +333,7 @@
       "vis-gateway-server": 111,
       "vis-guest": 11,
       "vis-inference": 13,
-      "vis-inference-ffi": 3,
+      "vis-inference-c": 3,
       "vis-mcp": 4,
       "vis-model": 21,
       "vis-policy": 1,
@@ -349,14 +349,14 @@
     },
     "clippy::undocumented_unsafe_blocks": {
       "vis-guest": 8,
-      "vis-inference-ffi": 10
+      "vis-inference-c": 10
     },
     "clippy::unnecessary_wraps": {
       "vis-events": 1,
       "vis-gateway-server": 2
     },
     "clippy::unreachable": {
-      "vis-inference-ffi": 1
+      "vis-inference-c": 1
     },
     "clippy::unused_self": {
       "vis-gateway-core": 2,
@@ -442,7 +442,7 @@
       "vis-gateway-server": 113,
       "vis-guest": 24,
       "vis-inference": 62,
-      "vis-inference-ffi": 14,
+      "vis-inference-c": 14,
       "vis-mcp": 5,
       "vis-model": 42,
       "vis-policy": 5,
@@ -461,7 +461,7 @@
       "vis-gateway-server": 114,
       "vis-guest": 20,
       "vis-inference": 49,
-      "vis-inference-ffi": 1,
+      "vis-inference-c": 1,
       "vis-mcp": 1,
       "vis-model": 42,
       "vis-providers": 21,
@@ -497,7 +497,7 @@
       "vis-gateway-server": 12,
       "vis-guest": 4,
       "vis-inference": 5,
-      "vis-inference-ffi": 1,
+      "vis-inference-c": 1,
       "vis-model": 3,
       "vis-providers": 2,
       "vis-schema": 5,
@@ -583,7 +583,7 @@
       "vis-gateway-core": 33,
       "vis-guest": 6,
       "vis-inference": 70,
-      "vis-inference-ffi": 4,
+      "vis-inference-c": 4,
       "vis-policy": 2,
       "vis-schema": 32,
       "vis-testkit": 2,
@@ -650,7 +650,7 @@
     },
     "clippy::multiple_unsafe_ops_per_block": {
       "vis-gateway-server": 1,
-      "vis-inference-ffi": 1
+      "vis-inference-c": 1
     },
     "clippy::needless_continue": {
       "vis-gateway-server": 2
@@ -746,7 +746,7 @@
     },
     "clippy::undocumented_unsafe_blocks": {
       "vis-guest": 8,
-      "vis-inference-ffi": 3
+      "vis-inference-c": 3
     },
     "clippy::unnecessary_wraps": {
       "vis-events": 1,
@@ -838,7 +838,7 @@
       "vis-gateway-server": 129,
       "vis-guest": 40,
       "vis-inference": 68,
-      "vis-inference-ffi": 65,
+      "vis-inference-c": 65,
       "vis-mcp": 5,
       "vis-model": 42,
       "vis-policy": 5,
@@ -857,7 +857,7 @@
       "vis-gateway-server": 129,
       "vis-guest": 35,
       "vis-inference": 63,
-      "vis-inference-ffi": 28,
+      "vis-inference-c": 28,
       "vis-mcp": 1,
       "vis-model": 42,
       "vis-providers": 21,
@@ -881,7 +881,7 @@
       "vis-gateway-server": 30,
       "vis-guest": 13,
       "vis-inference": 19,
-      "vis-inference-ffi": 11,
+      "vis-inference-c": 11,
       "vis-mcp": 1,
       "vis-model": 15,
       "vis-providers": 9,
@@ -896,7 +896,7 @@
       "vis-gateway-server": 14,
       "vis-guest": 7,
       "vis-inference": 5,
-      "vis-inference-ffi": 9,
+      "vis-inference-c": 9,
       "vis-model": 3,
       "vis-providers": 2,
       "vis-schema": 5,
@@ -909,7 +909,7 @@
       "vis-gateway-core": 11,
       "vis-gateway-server": 5,
       "vis-inference": 17,
-      "vis-inference-ffi": 4,
+      "vis-inference-c": 4,
       "vis-model": 1,
       "vis-providers": 2,
       "vis-tools": 6
@@ -922,7 +922,7 @@
       "vis-gateway-server": 12,
       "vis-guest": 4,
       "vis-inference": 5,
-      "vis-inference-ffi": 4,
+      "vis-inference-c": 4,
       "vis-mcp": 1,
       "vis-model": 4,
       "vis-providers": 5,
@@ -952,7 +952,7 @@
       "vis-gateway-server": 276,
       "vis-guest": 19,
       "vis-inference": 35,
-      "vis-inference-ffi": 1,
+      "vis-inference-c": 1,
       "vis-mcp": 22,
       "vis-model": 89,
       "vis-policy": 6,
@@ -969,7 +969,7 @@
       "vis-codec": 8,
       "vis-events": 1,
       "vis-inference": 45,
-      "vis-inference-ffi": 1,
+      "vis-inference-c": 1,
       "vis-policy": 1,
       "vis-schema": 3,
       "xtask": 40
@@ -984,7 +984,7 @@
       "vis-gateway-core": 36,
       "vis-guest": 1,
       "vis-inference": 88,
-      "vis-inference-ffi": 32,
+      "vis-inference-c": 32,
       "vis-policy": 2,
       "vis-schema": 32,
       "vis-testkit": 2,
@@ -1011,7 +1011,7 @@
       "vis-gateway-core": 7,
       "vis-gateway-server": 7,
       "vis-inference": 2,
-      "vis-inference-ffi": 1,
+      "vis-inference-c": 1,
       "vis-model": 1,
       "vis-schema": 1,
       "vis-tools": 1
@@ -1029,7 +1029,7 @@
       "vis-gateway-server": 212,
       "vis-guest": 18,
       "vis-inference": 29,
-      "vis-inference-ffi": 2,
+      "vis-inference-c": 2,
       "vis-mcp": 3,
       "vis-model": 15,
       "vis-providers": 5,
@@ -1055,7 +1055,7 @@
       "vis-gateway-core": 1
     },
     "clippy::multiple_unsafe_ops_per_block": {
-      "vis-inference-ffi": 3,
+      "vis-inference-c": 3,
       "vis-tools": 3
     },
     "clippy::needless_continue": {
@@ -1067,7 +1067,7 @@
       "vis-gateway-server": 33,
       "vis-guest": 5,
       "vis-inference": 10,
-      "vis-inference-ffi": 4,
+      "vis-inference-c": 4,
       "vis-model": 4,
       "vis-policy": 1,
       "vis-providers": 3,
@@ -1084,7 +1084,7 @@
       "vis-gateway-server": 20,
       "vis-guest": 2,
       "vis-inference": 1,
-      "vis-inference-ffi": 1,
+      "vis-inference-c": 1,
       "vis-model": 1,
       "vis-providers": 4,
       "vis-schema": 6,
@@ -1105,7 +1105,7 @@
     "clippy::print_stderr": {
       "vis-gateway-server": 28,
       "vis-guest": 2,
-      "vis-inference-ffi": 3,
+      "vis-inference-c": 3,
       "xtask": 4
     },
     "clippy::print_stdout": {
@@ -1150,7 +1150,7 @@
       "vis-gateway-server": 112,
       "vis-guest": 9,
       "vis-inference": 13,
-      "vis-inference-ffi": 3,
+      "vis-inference-c": 3,
       "vis-mcp": 4,
       "vis-model": 21,
       "vis-policy": 1,
@@ -1164,7 +1164,7 @@
       "vis-engine": 2
     },
     "clippy::undocumented_unsafe_blocks": {
-      "vis-inference-ffi": 10,
+      "vis-inference-c": 10,
       "vis-tools": 1
     },
     "clippy::unnecessary_wraps": {
@@ -1172,7 +1172,7 @@
       "vis-tools": 1
     },
     "clippy::unreachable": {
-      "vis-inference-ffi": 1
+      "vis-inference-c": 1
     },
     "clippy::unused_self": {
       "vis-gateway-core": 2,

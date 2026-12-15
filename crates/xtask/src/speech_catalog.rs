@@ -3,7 +3,7 @@ use std::path::Path;
 
 /// Publish only the fields needed to list a voice without model files.
 pub(crate) fn generate(root: &Path) -> Vec<u8> {
-    let source = std::fs::read(root.join("crates/inference/vis-inference/speech-manifest.json"))
+    let source = std::fs::read(root.join("crates/gateway/vis-inference/speech-manifest.json"))
         .expect("read speech manifest");
     let manifest: Vec<Value> = serde_json::from_slice(&source).expect("valid speech manifest");
     let mut catalog = serde_json::Map::new();

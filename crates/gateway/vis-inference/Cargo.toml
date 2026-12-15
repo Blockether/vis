@@ -1,0 +1,24 @@
+[package]
+name = "vis-inference"
+description = "Local inference store and workers for the full gateway"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+vis-gateway-core = { path = "../vis-gateway-core" }
+vis-codec = { path = "../../wire/vis-codec" }
+vis-inference-c = { path = "../vis-inference-c" }
+serde_json = "=1.0.157"
+futures-util = { version = "=0.3.34", default-features = false, features = ["std"] }
+getrandom = "=0.3.4"
+tokenizers = { version = "=0.22.2", default-features = false, features = ["fancy-regex"] }
+tokio = { version = "=1.54.1", features = ["fs", "io-util", "rt", "sync"] }
+fasttext-pure-rs = "=0.1.0"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "=0.2.191"
+
+[lints]
+workspace = true
