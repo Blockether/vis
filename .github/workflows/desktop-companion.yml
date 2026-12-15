@@ -39,7 +39,38 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  frontend:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      VIS_RELEASE_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.sha }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.24.0"
+      - name: Build one desktop bundle for all installers
+        working-directory: apps/vis-companion
+        env:
+          REF: ${{ inputs.tag || github.ref_name }}
+        run: |
+          case "$REF" in v[0-9]*) export VIS_RELEASE_VERSION="${REF#v}" ;; esac
+          npm ci
+          npm run build
+          test -s dist/index.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: companion-frontend
+          path: apps/vis-companion/dist/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
   package:
+    needs: frontend
     name: Package ${{ matrix.label }}
     env:
       VIS_RELEASE_VERSION: ${{ inputs.version }}
@@ -147,8 +178,10 @@ jobs:
       - name: Test desktop packaging
         run: npm exec vitest -- run scripts/desktop-package.test.mjs scripts/version.test.mjs
 
-      - name: Build web bundle
-        run: npm run build
+      - uses: actions/download-artifact@v4
+        with:
+          name: companion-frontend
+          path: apps/vis-companion/dist/
 
       - name: Package Linux with Pake
         if: runner.os == 'Linux'
