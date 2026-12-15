@@ -341,7 +341,12 @@ export interface SessionHealthData {
   turn?: number;
   iteration?: number;
   measured_at?: number;
+  /** The projection moved after this measurement: it awaits the next measured call. */
   stale?: boolean;
+  /** Projected input after the last fold. An estimate, never a measurement. */
+  projected_input_tokens?: number;
+  /** Measured input of the call before the fold this measurement followed. */
+  before_fold_input_tokens?: number;
   counted_projection?: 'prepared-request' | 'logical-request';
   budget_state:
     | 'budget-unreported'

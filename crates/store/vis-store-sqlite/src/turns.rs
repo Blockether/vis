@@ -291,7 +291,7 @@ fn preserve_fold(current: Option<&Value>, value: &Value) -> Value {
     next
 }
 
-const LATEST_CONTEXT: &str = "branch_context AS MATERIALIZED (
+pub(crate) const LATEST_CONTEXT: &str = "branch_context AS MATERIALIZED (
     SELECT depth,(SELECT (SELECT s.ctx FROM session_turn_state s
           WHERE s.session_turn_soul_id=q.id AND s.ctx IS NOT NULL ORDER BY s.version DESC LIMIT 1) AS ctx
         FROM session_turn_soul q WHERE q.session_state_id=c.id AND ctx IS NOT NULL

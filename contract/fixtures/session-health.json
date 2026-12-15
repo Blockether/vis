@@ -670,6 +670,75 @@
       }
     },
     {
+      "name": "stale measurement after fold",
+      "health": {
+        "last_request_tokens": 162177,
+        "budget_tokens": 200000,
+        "reminder_tokens": 150000,
+        "model_input_limit": 272000,
+        "call": 34,
+        "stale": true,
+        "projected_input_tokens": 121000,
+        "budget_used_percent": 81,
+        "budget_used_ratio": 0.810885,
+        "budget_remaining_tokens": 37823,
+        "budget_state": "fold-reminder"
+      },
+      "expected": {
+        "pressure": "Fold reminder",
+        "percent": 81,
+        "reported": null,
+        "projection": null,
+        "scope": null,
+        "input_limit": 272000,
+        "projected": 121000
+      },
+      "recorded_health": {
+        "last_request_tokens": 162177,
+        "budget_tokens": 200000,
+        "reminder_tokens": 150000,
+        "model_input_limit": 272000,
+        "call": 34,
+        "stale": true,
+        "projected_input_tokens": 121000
+      }
+    },
+    {
+      "name": "first measurement after fold",
+      "health": {
+        "last_request_tokens": 138684,
+        "budget_tokens": 200000,
+        "reminder_tokens": 150000,
+        "model_input_limit": 272000,
+        "call": 35,
+        "stale": false,
+        "before_fold_input_tokens": 162177,
+        "budget_used_percent": 69,
+        "budget_used_ratio": 0.69342,
+        "budget_remaining_tokens": 61316,
+        "budget_state": "within-budget"
+      },
+      "expected": {
+        "pressure": "Within budget",
+        "percent": 69,
+        "reported": null,
+        "projection": null,
+        "scope": null,
+        "input_limit": 272000,
+        "before_fold": 162177,
+        "net_tokens": 23493
+      },
+      "recorded_health": {
+        "last_request_tokens": 138684,
+        "budget_tokens": 200000,
+        "reminder_tokens": 150000,
+        "model_input_limit": 272000,
+        "call": 35,
+        "stale": false,
+        "before_fold_input_tokens": 162177
+      }
+    },
+    {
       "name": "missing measurement with lifetime usage",
       "health": null,
       "expected": {

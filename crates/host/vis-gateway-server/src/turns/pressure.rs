@@ -2,7 +2,76 @@
 use super::*;
 use vis_engine::context::{self, Budget, Limits, Utilization};
 
+/// A count belongs to the fold revision sent, never to the next projection.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Measurement {
+    tokens: Option<u64>,
+    revision: Option<u64>,
+    stale: bool,
+}
+
+impl Measurement {
+    pub(super) fn load(view: Option<Value>, revision: Option<u64>) -> Self {
+        let Some(view) = view else {
+            return Self {
+                revision,
+                ..Default::default()
+            };
+        };
+        Self {
+            tokens: view
+                .get("latest_measured_input_tokens")
+                .and_then(Value::as_u64)
+                .filter(|n| *n > 0),
+            revision,
+            stale: view
+                .get("stale")
+                .and_then(Value::as_bool)
+                .unwrap_or_default(),
+        }
+    }
+}
+
 impl TurnPolicy {
+    fn revision(&self) -> Option<u64> {
+        self.folds.as_ref().map(|f| f.revision())
+    }
+
+    fn awaiting_measurement(&self) -> bool {
+        let last = self.measured.get();
+        last.stale || last.revision != self.revision()
+    }
+
+    pub(super) fn before_fold_input(&self) -> Option<u64> {
+        self.measured
+            .get()
+            .tokens
+            .filter(|_| self.awaiting_measurement())
+    }
+
+    /// Only the rebuilt send includes the gist, new results and surviving pictures.
+    pub(super) async fn publish_projection(&self, request: &driver::CallRequest) {
+        if !self.awaiting_measurement() {
+            return;
+        }
+        let tokens = vis_engine::request_health::estimate_input_with_history(
+            &request.request,
+            request.history.as_ref().map(|h| &h.estimate),
+        );
+        let fields = [("projected_input_tokens".into(), json!(tokens))]
+            .into_iter()
+            .collect();
+        if let Err(error) = self
+            .host
+            .0
+            .store
+            .merge_turn_context(request.run.clone(), fields)
+            .await
+        {
+            store_warning("save projected input", error);
+        }
+    }
+
     pub(super) fn context_budget(
         &self,
         request: &driver::CallRequest,
@@ -48,12 +117,16 @@ impl TurnPolicy {
         if measured == 0 {
             return;
         }
-        self.measured
-            .set(Some((measured, self.folds.as_ref().map(|f| f.revision()))));
+        self.measured.set(Measurement {
+            tokens: Some(measured),
+            revision: self.revision(),
+            stale: false,
+        });
         let snapshot = self.pressure(budget, measured, request.iteration);
         let fields = [
             ("session_utilization".into(), json!(snapshot)),
             ("pressure_stale".into(), Value::Bool(false)),
+            ("projected_input_tokens".into(), Value::Null),
         ]
         .into_iter()
         .collect();
@@ -69,10 +142,10 @@ impl TurnPolicy {
     }
 
     pub(super) fn project_pressure(&self, request: &mut driver::CallRequest) {
-        let Some((measured, revision)) = self.measured.get() else {
+        let Some(measured) = self.measured.get().tokens else {
             return;
         };
-        if revision != self.folds.as_ref().map(|f| f.revision()) {
+        if self.awaiting_measurement() || request.attempt > 0 {
             return;
         }
         let budget = self.context_budget(request, request.route.as_ref());

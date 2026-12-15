@@ -250,10 +250,11 @@ fn health(state: &MetricsState, h: &Value) -> Vec<Line> {
         .as_i64()
         .map(|n| n.to_string())
         .unwrap_or_default();
-    let stamp = if yes(h, "stale") {
-        "Earlier measurement"
+    let stale = yes(h, "stale");
+    let stamp = if stale {
+        format!("Earlier measurement · #{call} · awaiting the next measurement")
     } else {
-        "Last measured call"
+        format!("Last measured call · #{call}")
     };
     let mut rows = vec![
         Line {
@@ -261,7 +262,7 @@ fn health(state: &MetricsState, h: &Value) -> Vec<Line> {
             value_tone: ink,
             ..stat("Session health", pressure)
         },
-        hint(format!("{stamp} · #{call}")),
+        hint(stamp),
         row(""),
         stat(
             "Context / working budget",
@@ -274,6 +275,28 @@ fn health(state: &MetricsState, h: &Value) -> Vec<Line> {
             tone: ink,
             ..Line::default()
         });
+    }
+    if let Some(projected) = h["projected_input_tokens"].as_i64().filter(|n| *n > 0) {
+        rows.push(stat(
+            "Projected after fold",
+            format!("~{} tokens", integer(projected, false)),
+        ));
+    }
+    if let Some(before) = h["before_fold_input_tokens"]
+        .as_i64()
+        .filter(|n| *n > 0)
+        .filter(|_| !stale)
+    {
+        let after = h["last_request_tokens"].as_i64().unwrap_or(0);
+        rows.push(stat(
+            "Fold change",
+            format!(
+                "{} → {} · net {}",
+                integer(before, false),
+                integer(after, false),
+                integer(after.saturating_sub(before), after != before)
+            ),
+        ));
     }
     let reminder = if h["reminder_tokens"].is_null() {
         "Reminder not reported".into()
@@ -294,6 +317,7 @@ fn health(state: &MetricsState, h: &Value) -> Vec<Line> {
         },
         row(""),
         stat("Model input limit", count(&h["model_input_limit"])),
+        explain("Percentages use the working budget, not the model window"),
         row(""),
     ]);
     rows.extend(breakdown(state, h));

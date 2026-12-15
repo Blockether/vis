@@ -787,6 +787,23 @@ fn metrics_keeps_the_gateway_accounting_and_scrolls_disclosures() {
             expected["percent"].is_number(),
             "{who}"
         );
+        assert_eq!(
+            stat("Projected after fold"),
+            expected["projected"].as_i64().map(|_| "~121,000 tokens"),
+            "{who}"
+        );
+        assert_eq!(
+            stat("Fold change"),
+            expected["before_fold"]
+                .as_i64()
+                .map(|_| "162,177 → 138,684 · net -23,493"),
+            "{who}"
+        );
+        assert_eq!(
+            joined.contains("awaiting the next measurement"),
+            case["health"]["stale"] == true,
+            "{who}"
+        );
         metrics::update(&mut state, metrics::MetricsMsg::Key(key("end")), 120, 10);
         assert_eq!(state.scroll, rows.len() - 10);
         metrics::update(&mut state, metrics::MetricsMsg::Key(key("home")), 120, 10);

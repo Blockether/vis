@@ -911,6 +911,58 @@ fn routing_wait_uses_the_port_clock_and_keeps_the_iteration() {
 }
 
 #[test]
+fn accepted_reply_reads_the_prepared_request_and_never_pollutes_the_projection() {
+    fn prepared(request: &CallRequest) -> usize {
+        request
+            .request
+            .messages
+            .iter()
+            .flat_map(|message| &message.parts)
+            .filter(|part| matches!(&part.content, Content::Text { text } if text == "prepared"))
+            .count()
+    }
+    /// Preparation appends parts that belong to this send only: replay images and pressure.
+    struct Prepared(RefCell<Vec<usize>>);
+    impl Policy for Prepared {
+        async fn provider_request(
+            &self,
+            mut request: CallRequest,
+        ) -> Result<CallRequest, RunError> {
+            request
+                .request_mut()
+                .messages
+                .push(text_message(Role::User, "prepared"));
+            Ok(request)
+        }
+        async fn accepted_reply(&self, request: &CallRequest, _: &FinalResponse) {
+            self.0.borrow_mut().push(prepared(request));
+        }
+    }
+    let policy = Prepared(RefCell::default());
+    let host = Scripted::new(vec![
+        Script::Frames(vec![finish(
+            vec![call("a", "do", json!({"src":"ready"}))],
+            FinishReason::ToolCalls,
+        )]),
+        reply("done"),
+    ]);
+    host.results.borrow_mut().push_back(ToolResult {
+        stdout: Some("ok".into()),
+        ..ToolResult::default()
+    });
+    let result =
+        terminal(run_ready(run_turn(host.ports(&policy), plan(), &Cancel::default())).unwrap());
+    assert_eq!(result.iteration_count, 2);
+    // The accepted reply sees what the provider saw, once per send.
+    assert_eq!(&*policy.0.borrow(), &[1, 1]);
+    // The next send replays the logical projection, so the part is never accumulated.
+    let requests = host.requests.borrow();
+    assert_eq!(requests.len(), 2);
+    assert!(requests.iter().all(|request| prepared(request) == 1));
+    assert!(requests[0].request.messages.len() < requests[1].request.messages.len());
+}
+
+#[test]
 fn ordinary_overflow_folds_only_settled_tool_pairs() {
     let tool = |id| {
         Script::Frames(vec![finish(
@@ -1303,6 +1355,68 @@ fn a_running_worker_formats_the_display_copy_before_the_block_starts() {
             .unwrap();
         assert_eq!(form.get("display_code").and_then(Value::as_str), expected);
     }
+}
+
+#[test]
+fn a_fold_hides_same_route_thinking_and_the_entire_tool_pair_without_touching_storage() {
+    use vis_engine::transcript::project_history;
+    let host = Scripted::new(vec![
+        Script::Frames(vec![finish(
+            vec![
+                Content::Thinking {
+                    text: "private".into(),
+                    signature: Some("sig".into()),
+                    redacted: false,
+                }
+                .into(),
+                call("read", "do", json!({"src":"read()"})),
+            ],
+            FinishReason::ToolCalls,
+        )]),
+        reply("done"),
+    ]);
+    host.results.borrow_mut().push_back(ToolResult {
+        stdout: Some("payload".repeat(500)),
+        ..Default::default()
+    });
+    run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap();
+    let records = host.records.borrow();
+    let step = records
+        .iter()
+        .find_map(|r| match r {
+            Record::Step(step) => Some(step.as_ref()),
+            _ => None,
+        })
+        .unwrap();
+    let render = |ledger: &[vis_engine::fold::Intent]| {
+        project_history(
+            &[],
+            std::slice::from_ref(step),
+            1,
+            Some(&route("p")),
+            ledger,
+        )
+    };
+    let before = render(&[]);
+    assert!(matches!(
+        before[0].parts[0].content,
+        Content::Thinking { .. }
+    ));
+    assert!(matches!(before[0].parts[1].content, Content::ToolCall(_)));
+    assert!(matches!(
+        before[1].parts[0].content,
+        Content::ToolResult { .. }
+    ));
+    let ledger: Vec<vis_engine::fold::Intent> = serde_json::from_value(
+        json!([{"issued_turn":1,"issued_iteration":2,"scopes":["t1/i1"],"gist":"read completed"}]),
+    )
+    .unwrap();
+    let after = render(&ledger);
+    assert_eq!(after.len(), 1);
+    assert!(
+        matches!(&after[0].parts[0].content,Content::Text{text} if text.contains("read completed"))
+    );
+    assert_eq!(render(&[]), before);
 }
 
 #[test]

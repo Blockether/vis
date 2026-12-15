@@ -39,14 +39,6 @@ impl NativeStore {
     pub(crate) fn session_utilization(&self, sid: String) -> StoreFuture<'_, Option<Value>> {
         self.call(move |w| {
             let mut saved = w.db.session_latest_ctx(&sid)?;
-            // The UI can still show the last measurement, but it no longer
-            // describes the input after a fold, even across a restart.
-            if saved
-                .as_ref()
-                .is_some_and(|ctx| ctx["pressure_stale"] == true)
-            {
-                return Ok(None);
-            }
             utilization(&*w.db, &sid, saved.as_mut())
         })
     }
@@ -66,22 +58,33 @@ fn utilization(
     sid: &str,
     saved: Option<&mut Value>,
 ) -> db::Result<Option<Value>> {
-    if let Some(view) = saved
+    let pending = saved.as_deref().filter(|ctx| ctx["pressure_stale"] == true);
+    let stale = pending.is_some();
+    let projected = pending.and_then(|ctx| ctx["projected_input_tokens"].as_u64());
+    let mut view = if let Some(view) = saved
         .and_then(Value::as_object_mut)
         .and_then(|fields| fields.shift_remove("session_utilization"))
         .filter(|v| v.is_object())
     {
-        return Ok(Some(view));
+        Some(view)
+    } else {
+        db.session_last_measurement(sid)?
+            .and_then(|(tokens, health)| {
+                Some(json!({
+                    "latest_measured_input_tokens": tokens,
+                    "model_input_limit": health.get("model_input_limit")?.as_u64()?,
+                    "auto_compress_above": health.get("budget_tokens")?.as_u64()?,
+                }))
+            })
+    };
+    if stale {
+        let measurement = view.get_or_insert_with(|| json!({}));
+        measurement["stale"] = Value::Bool(true);
+        if let Some(tokens) = projected {
+            measurement["projected_input_tokens"] = json!(tokens);
+        }
     }
-    Ok(db
-        .session_last_measurement(sid)?
-        .and_then(|(tokens, health)| {
-            Some(json!({
-                "latest_measured_input_tokens": tokens,
-                "model_input_limit": health.get("model_input_limit")?.as_u64()?,
-                "auto_compress_above": health.get("budget_tokens")?.as_u64()?,
-            }))
-        }))
+    Ok(view)
 }
 
 pub(super) struct Facts {
@@ -217,13 +220,13 @@ mod tests {
             public["session_utilization"]["latest_measured_input_tokens"],
             42000
         );
-        assert!(
-            store
-                .session_utilization(sid.clone())
-                .await
-                .unwrap()
-                .is_none()
-        );
+        let restored = store
+            .session_utilization(sid.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(restored["stale"], true);
+        assert_eq!(public["session_utilization"], restored);
         let live = [("live".into(), json!({}))].into_iter().collect();
         let publisher = store.clone();
         thread::scope(|scope| {

@@ -45,15 +45,40 @@ impl ImageReplay {
         self.images.iter().flat_map(|(_, _, parts)| parts)
     }
 
+    /// Sizing probes visit borrowed parts instead of copying megabytes of base64.
+    pub(crate) fn extra(&mut self, messages: &[Message]) -> u64 {
+        let mut tokens = 0u64;
+        self.visit(messages, |part| {
+            tokens = tokens.saturating_add(vis_engine::request_health::replay_tokens(part));
+        });
+        if tokens == 0 {
+            0
+        } else {
+            tokens.saturating_add(4)
+        }
+    }
+
     pub(crate) fn project(&mut self, request: &mut vis_engine::driver::CallRequest) {
+        let mut parts = Vec::new();
+        self.visit(&request.request.messages, |part| parts.push(part.clone()));
+        if parts.is_empty() {
+            return;
+        }
+        request
+            .request_mut()
+            .messages
+            .push(Message::new(Role::User, parts));
+        request.cache = None;
+    }
+
+    /// The message this host appends to a projection: omitted pictures, then the visible ones.
+    fn visit(&mut self, messages: &[Message], mut add: impl FnMut(&Part)) {
         if self.images.is_empty() && self.omitted.is_empty() {
             return;
         }
         // Only a result that actually disappeared can hide a picture. Uploads and
         // steps replayed as plain text have no pair in the original projection.
-        let present: BTreeSet<_> = request
-            .request
-            .messages
+        let present: BTreeSet<_> = messages
             .iter()
             .filter_map(|m| {
                 let (turn, iteration) = m.parts.result_scope()?;
@@ -62,7 +87,6 @@ impl ImageReplay {
             .collect();
         let paired = self.paired.get_or_insert_with(|| present.clone());
         let visible = |s: &Scope| !paired.contains(s) || present.contains(s);
-        let mut parts = Vec::new();
         let rows = self
             .omitted
             .iter()
@@ -83,21 +107,13 @@ impl ImageReplay {
                 "Images omitted: {}. Do not infer pixels. Use show_attachment or read_attachment by ID.",
                 rows.join("; ")
             );
-            parts.push(Content::Text { text }.into());
+            add(&Content::Text { text }.into());
         }
         for (scope, _, pair) in &self.images {
             if visible(scope) {
-                parts.extend_from_slice(pair);
+                pair.iter().for_each(&mut add);
             }
         }
-        if parts.is_empty() {
-            return;
-        }
-        request
-            .request_mut()
-            .messages
-            .push(Message::new(Role::User, parts));
-        request.cache = None;
     }
 }
 
@@ -496,6 +512,75 @@ mod tests {
             assert_eq!(count(&retry), remaining);
         }
         assert_eq!(labels(&plan(&db, &run, 4, &[])).len(), 2);
+    }
+
+    #[test]
+    fn overflow_sizing_counts_only_the_images_the_retry_still_shows() {
+        use vis_engine::driver::{CallRequest, Policy};
+        use vis_providers::canonical::ToolCall;
+        struct Host(std::cell::RefCell<ImageReplay>);
+        impl Policy for Host {
+            fn send_extra(&self, messages: &[Message]) -> u64 {
+                self.0.borrow_mut().extra(messages)
+            }
+        }
+        let (db, run) = setup();
+        append(&db, &run, vec![image("old")]);
+        append(&db, &run, vec![image("new")]);
+        let mut request = CallRequest {
+            run: run.clone(),
+            iteration: 3,
+            route: None,
+            attempt: 0,
+            request: Default::default(),
+            reasoning_default: Value::Null,
+            standing_context: None,
+            extra_body: None,
+            turn_features: None,
+            cache: None,
+            history: None,
+        };
+        for iteration in 1..=2 {
+            let call = ToolCall {
+                id: "same".into(),
+                name: "view".into(),
+                input: json!({}),
+            };
+            let mut result = Message::new(
+                Role::User,
+                vec![
+                    Content::ToolResult {
+                        id: call.id.clone(),
+                        text: "ok".into(),
+                        is_error: false,
+                    }
+                    .into(),
+                ],
+            );
+            result.parts.mark_result_scope(1, iteration);
+            request.request_mut().messages.extend([
+                Message::new(Role::Assistant, vec![Content::ToolCall(call).into()]),
+                result,
+            ]);
+        }
+        let host = Host(std::cell::RefCell::new(plan(&db, &run, 3, &[])));
+        // What the host sends for a projection: the messages plus its own extra parts.
+        let size = |messages: &[Message]| {
+            let probe = vis_providers::canonical::CanonicalRequest {
+                messages: messages.to_vec(),
+                ..Default::default()
+            };
+            vis_engine::request_health::estimate_input(&probe) + host.0.borrow_mut().extra(messages)
+        };
+        let full = size(&request.request.messages);
+        assert!(full > vis_engine::request_health::estimate_input(&request.request));
+        assert!(host.0.borrow_mut().extra(&request.request.messages) > 0);
+        let (one, messages) = host.overflow_projection(&request, 1).unwrap();
+        assert_eq!(one, size(&messages));
+        assert!(one < full);
+        let (two, messages) = host.overflow_projection(&request, 2).unwrap();
+        assert!(two < one);
+        assert_eq!(host.0.borrow_mut().extra(&messages), 0);
     }
 
     #[test]

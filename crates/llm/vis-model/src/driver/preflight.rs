@@ -46,9 +46,17 @@ impl Measurements {
             request,
             history.map(|h| &h.estimate),
         );
+        // The text calibration learns bytes per token, not pixels per token.
+        let pixels: u64 = request
+            .messages
+            .iter()
+            .map(vis_engine::image_tokens::message)
+            .sum();
         let mut prediction = Prediction {
             units,
-            tokens: table.tokens(route, units),
+            tokens: table
+                .tokens(route, units.saturating_sub(pixels))
+                .saturating_add(pixels),
             sample: None,
         };
         let run = &call.run;

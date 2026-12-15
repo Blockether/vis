@@ -546,7 +546,7 @@
       "vis-cli": 5,
       "vis-codec": 7,
       "vis-config": 18,
-      "vis-engine": 49,
+      "vis-engine": 47,
       "vis-events": 11,
       "vis-gateway-core": 204,
       "vis-gateway-server": 241,

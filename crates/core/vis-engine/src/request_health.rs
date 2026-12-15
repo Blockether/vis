@@ -4,6 +4,7 @@ use crate::{
     cache::{Namespace, Reuse, Sample, Samples},
     context::Budget,
     driver::CallRequest,
+    image_tokens,
 };
 use serde_json::{Map, Value, json};
 use std::collections::VecDeque;
@@ -165,8 +166,8 @@ fn message_tokens(message: &Message, count: &mut dyn FnMut(&str) -> Option<u64>)
         let tokens = match &part.content {
             // Opaque reasoning signatures are replay state, not prompt text.
             Content::Text { text } | Content::Thinking { text, .. } => count(text)?,
-            // Do not count base64 as text or guess the provider's media charge.
-            Content::Image { .. } => 0,
+            // Base64 is not text: price the pixels, never the characters.
+            Content::Image { .. } => image_tokens::part(part),
             value => count(&serde_json::to_string(value).ok()?)?,
         };
         Some(sum.saturating_add(tokens))
@@ -202,19 +203,27 @@ impl HistoryEstimate {
                 .zip(tokens)
                 .map(|(total, count)| total.saturating_add(count).saturating_add(4));
             self.has_system |= message.role == Role::System;
-            if let Some(tokens) = tokens.filter(|&tokens| tokens != 0) {
-                let label = message_label(message);
-                if let Some(group) = self.groups.iter_mut().find(|group| group.0 == label) {
-                    group.1 = group.1.saturating_add(tokens);
-                } else {
-                    self.groups.push((label, tokens));
-                }
+            let total = tokens.unwrap_or_default();
+            let images = image_tokens::message(message).min(total);
+            if images != 0 {
+                self.add_group(IMAGE_LABEL, images);
+            }
+            if total > images {
+                self.add_group(message_label(message), total.saturating_sub(images));
             }
         }
         self.messages = self.messages.saturating_add(messages.len());
     }
 
-    /// The byte-based estimate for this history alone. It does not price images.
+    fn add_group(&mut self, label: &'static str, tokens: u64) {
+        if let Some(group) = self.groups.iter_mut().find(|group| group.0 == label) {
+            group.1 = group.1.saturating_add(tokens);
+        } else {
+            self.groups.push((label, tokens));
+        }
+    }
+
+    /// The local estimate for this history, including images.
     pub fn estimated_tokens(&self) -> Option<u64> {
         self.tokens
     }
@@ -287,6 +296,15 @@ pub fn estimate_input_with_history(
     history: Option<&EstimateSpan>,
 ) -> u64 {
     estimate_request(request, history, &mut |text| Some(estimate(text.len()))).unwrap_or_default()
+}
+
+/// Text and image parts the host appends in a single replay message.
+pub fn replay_tokens(part: &vis_providers::canonical::Part) -> u64 {
+    if let Content::Text { text } = &part.content {
+        estimate(text.len())
+    } else {
+        image_tokens::part(part)
+    }
 }
 
 fn estimate(bytes: usize) -> u64 {
@@ -399,6 +417,9 @@ impl<'a> Breakdown<'a> {
     }
 }
 
+/// The breakdown row of the images in a request, priced apart from its text.
+const IMAGE_LABEL: &str = "Attached images";
+
 fn message_label(message: &Message) -> &'static str {
     match message.role {
         Role::System => "System instructions",
@@ -437,6 +458,11 @@ fn named_messages<'a>(
                 tokens -= counted;
             }
         }
+        let images = image_tokens::message(message).min(tokens);
+        if images != 0 {
+            groups.add(IMAGE_LABEL, None, images);
+        }
+        tokens = tokens.saturating_sub(images);
         if tokens != 0 {
             groups.add(message_label(message), None, tokens);
         }
@@ -624,6 +650,76 @@ mod tests {
             named_estimate(&request, Some(&history.at(0)), &[], None).0,
             expected
         );
+    }
+
+    fn screenshot(url: &str) -> Message {
+        let mut message = text_message(Role::User, "see the screenshot");
+        message.parts.push(
+            Content::Image {
+                url: url.into(),
+                detail: None,
+            }
+            .into(),
+        );
+        message
+    }
+
+    #[test]
+    fn an_image_is_not_free_in_the_estimate() {
+        let mut request = CanonicalRequest {
+            messages: vec![text_message(Role::User, "see the screenshot")],
+            ..Default::default()
+        };
+        let text = estimate_input(&request);
+        request.messages = vec![screenshot("https://example.com/shot.png")];
+        let priced = estimate_input(&request);
+        assert_eq!(priced, text + image_tokens::UNKNOWN_TOKENS);
+        assert!(priced > text, "an image must cost something");
+    }
+
+    #[test]
+    fn the_breakdown_names_attached_images() {
+        let request = CanonicalRequest {
+            messages: vec![screenshot("https://example.com/shot.png")],
+            ..Default::default()
+        };
+        let (estimated, rows) = named_estimate(&request, None, &[], None);
+        assert_eq!(estimated, estimate_input(&request));
+        assert!(
+            rows.iter().any(|row| row["label"] == "Attached images"
+                && row["tokens"].as_u64().unwrap_or_default() > 0),
+            "{rows:?}"
+        );
+    }
+
+    #[test]
+    fn a_settled_image_keeps_its_price_through_a_history_span() {
+        let messages = vec![
+            text_message(Role::System, "rules"),
+            screenshot("data:image/png;base64,iVBORw0KGgo="),
+            text_message(Role::User, "and now?"),
+        ];
+        let mut history = HistoryEstimate::default();
+        history.extend(&messages[..2]);
+        let request = CanonicalRequest {
+            messages,
+            ..Default::default()
+        };
+        let expected = estimate_input(&request);
+        assert!(
+            expected
+                > estimate_input(&CanonicalRequest {
+                    messages: vec![text_message(Role::User, "and now?")],
+                    ..Default::default()
+                })
+        );
+        assert_eq!(
+            estimate_request(&request, Some(&history.at(1)), &mut |text| Some(estimate(
+                text.len()
+            ))),
+            Some(expected)
+        );
+        assert!(history.estimated_tokens().unwrap_or_default() > 0);
     }
 
     #[test]

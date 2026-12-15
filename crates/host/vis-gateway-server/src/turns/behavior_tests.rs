@@ -47,6 +47,10 @@ pub(super) struct Script {
     pub(super) overflow_first: bool,
     pub(super) compact: Option<&'static str>,
     pub(super) summaries: RefCell<Vec<CallRequest>>,
+    /// What the provider says the summary call used, when a test charges one.
+    pub(super) summary_usage: RefCell<Option<canonical::Usage>>,
+    /// Rates for every priced call, so a test can read the money back.
+    pub(super) rates: RefCell<Option<Value>>,
     pub(super) measured: Cell<Option<u64>>,
     pub(super) tool_output: Option<String>,
     pub(super) steps: RefCell<VecDeque<Step>>,
@@ -95,6 +99,7 @@ impl Provider for Model {
         if self.0.overflow_first && call.request.background {
             self.0.summaries.borrow_mut().push(call);
             let summary = self.0.compact;
+            let usage = self.0.summary_usage.borrow().clone();
             return Box::pin(async move {
                 let Some(text) = summary else {
                     return Err(StreamFailure {
@@ -106,6 +111,7 @@ impl Provider for Model {
                 };
                 let reply = FinalResponse {
                     parts: vec![Content::Text { text: text.into() }.into()],
+                    usage,
                     finish: Some(canonical::FinishReason::Stop),
                     ..Default::default()
                 };
@@ -195,6 +201,10 @@ pub(super) struct Scripted {
 impl Factories for Scripted {
     fn input_limit(&self, _: &Route, _: &CallRequest) -> Option<i64> {
         self.script.measured.get().map(|_| 1000)
+    }
+
+    fn pricing(&self, _: &Route) -> Option<Value> {
+        self.script.rates.borrow().clone()
     }
 
     fn build<'a>(
@@ -1672,17 +1682,42 @@ fn image_rescue(compact: Option<&'static str>) {
             )
             .unwrap();
         }
-        for _ in 0..2 {
-            script.reply("Done.");
+        for index in 0..2 {
+            let hold = compact.is_some() && index == 0;
+            if hold {
+                script.hold("Done.");
+            } else {
+                script.reply("Done.");
+            }
             let receipt = h
                 .submit(&sid, json!({"request":"Review the pictures"}))
                 .await;
+            if hold {
+                h.until(async || script.calls.borrow().len() == 2).await;
+                let view = h.store.session_context(sid.clone()).await.unwrap().unwrap();
+                let pending = &view["session_utilization"];
+                assert_eq!(pending["stale"], true);
+                assert_eq!(pending["latest_measured_input_tokens"], 810);
+                assert_eq!(
+                    pending["projected_input_tokens"],
+                    vis_engine::request_health::estimate_input(&script.calls.borrow()[1].request)
+                );
+                script.release.notify_one();
+            }
             let tid = receipt["turn_id"].as_str().unwrap();
             h.until(async || {
                 matches!(status(&h, &sid, tid).await.as_str(), "failed" | "completed")
             })
             .await;
             assert_eq!(status(&h, &sid, tid).await, "completed");
+            let usage = h.store.session_usage(sid.clone()).await.unwrap().unwrap();
+            let health = &usage["health"];
+            assert_eq!(health["last_request_tokens"], 500);
+            assert_eq!(
+                health["before_fold_input_tokens"].as_u64(),
+                hold.then_some(810)
+            );
+            assert_eq!(health["stale"], false);
         }
         {
             let calls = script.calls.borrow();
@@ -1726,6 +1761,11 @@ fn image_rescue(compact: Option<&'static str>) {
                 }
             }
         }
+        let view = h.store.session_context(sid.clone()).await.unwrap().unwrap();
+        let measured = &view["session_utilization"];
+        assert_eq!(measured["latest_measured_input_tokens"], 500);
+        assert!(measured.get("projected_input_tokens").is_none());
+        assert_ne!(measured["stale"], true);
         let saved = h.store.saved_folds(sid.clone()).await.unwrap().unwrap();
         assert_eq!(saved.len(), usize::from(compact.is_some()));
         if let Some(intent) = saved.first() {
@@ -2274,6 +2314,201 @@ fn a_short_stored_value_is_a_marker_for_the_model_and_the_store() {
         assert!(
             !sent.contains(value),
             "a stored value of 7 bytes reached the model: {sent}"
+        );
+    });
+}
+
+/// One settled tool pair in an earlier turn: the evidence a summary reads.
+fn seed_settled_tool_pair(home: &Home, db: &str, sid: &str) {
+    use vis_store::{IterationStore, TurnStore};
+    let store = vis_store_sqlite::SqliteStore::open(home.0.join(db).to_str().unwrap()).unwrap();
+    let turn = store
+        .turn_create(&vis_store::NewTurn {
+            session_id: sid.to_owned(),
+            user_request: Some("Earlier work".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    store
+        .iteration_append(&vis_store::NewIteration {
+            turn_id: turn.clone(),
+            forms: vec![json!({
+                "src":"read()", "stdout":"all tests pass",
+                "tool_name": Runtime::default().tool_name, "tool_call_id":"one"
+            })],
+            ..Default::default()
+        })
+        .unwrap();
+    store
+        .turn_finish(
+            &turn,
+            &vis_store::FinishTurn {
+                status: Some(vis_store::TurnStatus::Done),
+                iteration_count: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+}
+
+/// The summary call is charged to the turn. The measured request, the pressure sample and the
+/// step count stay those of the calls the user sees.
+#[test]
+fn emergency_summary_is_charged_beside_the_measured_request() {
+    use vis_store::UsageStore;
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script {
+            overflow_first: true,
+            compact: Some("Earlier work settled."),
+            ..Default::default()
+        });
+        script.measured.set(Some(500));
+        script.summary_usage.replace(Some(canonical::Usage {
+            input: 400,
+            output: 20,
+            ..Default::default()
+        }));
+        script.rates.replace(Some(json!({"input":3,"output":15})));
+        let h = Harness::start(
+            &home,
+            "summary-usage.db",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            "",
+        )
+        .await;
+        let sid = h.session(None).await;
+        seed_settled_tool_pair(&home, "summary-usage.db", &sid);
+        script.reply("Done.");
+        let receipt = h.submit(&sid, json!({"request":"Keep going"})).await;
+        let tid = receipt["turn_id"].as_str().unwrap().to_owned();
+        h.until(async || status(&h, &sid, &tid).await == "completed")
+            .await;
+        let usage = {
+            let db = vis_store_sqlite::SqliteStore::open(
+                home.0.join("summary-usage.db").to_str().unwrap(),
+            )
+            .unwrap();
+            db.session_usage(&sid, false)
+                .unwrap()
+                .expect("session usage")
+        };
+        h.stop().await;
+        assert_eq!(script.summaries.borrow().len(), 1, "the summary ran once");
+        // One step in the seeded turn, one in this turn: the summary adds none.
+        assert_eq!(usage.iteration_count, 2, "the summary is not a step");
+        assert_eq!(
+            usage.input_tokens, 500,
+            "the summary must not raise the measured input"
+        );
+        assert!(
+            (usage.cost_usd - 0.003).abs() < 1e-9,
+            "the summary price joins the turn: {}",
+            usage.cost_usd
+        );
+        let health = usage.health.expect("the measured request health");
+        assert_eq!(health.last_request_tokens, 500);
+        let summary = &health.details["emergency_summaries"][0];
+        assert_eq!(summary["tokens"]["input"], 400);
+        assert_eq!(summary["tokens"]["output"], 20);
+        assert_eq!(summary["cost-usd"], 0.0015);
+        assert_eq!(summary["model"], "test-model");
+    });
+}
+
+#[test]
+fn a_failed_retry_still_charges_the_summary_call() {
+    stopped_retry(false);
+}
+
+#[test]
+fn a_cancelled_retry_still_charges_the_summary_call() {
+    stopped_retry(true);
+}
+
+fn stopped_retry(cancel: bool) {
+    use vis_store::{TurnStore, UsageStore};
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script {
+            overflow_first: true,
+            compact: Some("Earlier work settled."),
+            ..Default::default()
+        });
+        script.measured.set(Some(500));
+        script.summary_usage.replace(Some(canonical::Usage {
+            input: 400,
+            output: 20,
+            ..Default::default()
+        }));
+        script.rates.replace(Some(json!({"input":3,"output":15})));
+        let h = Harness::start(
+            &home,
+            "summary-failed.db",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            "",
+        )
+        .await;
+        let sid = h.session(None).await;
+        seed_settled_tool_pair(&home, "summary-failed.db", &sid);
+        if cancel {
+            script.hold("Done.");
+        }
+        let receipt = h.submit(&sid, json!({"request":"Keep going"})).await;
+        let tid = receipt["turn_id"].as_str().unwrap().to_owned();
+        if cancel {
+            h.until(async || script.calls.borrow().len() == 2).await;
+            let (code, response) = h
+                .call(
+                    "POST",
+                    &format!("/v1/sessions/{sid}/turns/{tid}/cancel"),
+                    Value::Null,
+                )
+                .await;
+            assert!(matches!(code, 200 | 202), "{response}");
+        }
+        h.until(async || {
+            matches!(
+                status(&h, &sid, &tid).await.as_str(),
+                "failed" | "completed" | "interrupted" | "cancelled"
+            )
+        })
+        .await;
+        let turn = {
+            let db = vis_store_sqlite::SqliteStore::open(
+                home.0.join("summary-failed.db").to_str().unwrap(),
+            )
+            .unwrap();
+            let usage = db.session_usage(&sid, false).unwrap().unwrap();
+            assert!(usage.iteration_count <= 2);
+            assert!(
+                (usage.cost_usd - 0.0015).abs() < 1e-9,
+                "session cost: {}",
+                usage.cost_usd
+            );
+            db.session_turn(&sid, &tid).unwrap().expect("the turn")
+        };
+        h.stop().await;
+        assert_eq!(script.summaries.borrow().len(), 1, "the summary ran once");
+        assert_eq!(
+            turn.meta.status,
+            if cancel {
+                vis_store::TurnStatus::Interrupted
+            } else {
+                vis_store::TurnStatus::Error
+            },
+            "the retry stopped"
+        );
+        assert!(
+            (turn.total_cost - 0.0015).abs() < 1e-9,
+            "the summary price reached the turn: {}",
+            turn.total_cost
         );
     });
 }

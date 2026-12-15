@@ -14,9 +14,13 @@ const CALLS: &str =
 const DESCENDANTS:&str="WITH RECURSIVE tree(id) AS (VALUES(?1) UNION
     SELECT s.id FROM tree t CROSS JOIN session_state st ON st.session_soul_id=t.id CROSS JOIN session_soul s ON s.parent_state_id=st.id UNION
     SELECT a.session_id FROM tree t CROSS JOIN session_agent a ON a.parent_id=t.id)";
-const DESCENDANT_CALLS:&str="CROSS JOIN session_state st ON st.session_soul_id=c.id CROSS JOIN session_turn_soul q ON q.session_state_id=st.id
-    CROSS JOIN session_turn_state s ON s.id=(SELECT id FROM session_turn_state WHERE session_turn_soul_id=q.id ORDER BY version DESC LIMIT 1)
-    CROSS JOIN session_turn_iteration i ON i.session_turn_state_id=s.id";
+// Only paid terminal calls without an iteration need a separate price. The
+// context may be inherited; a charge belongs to its original run only.
+const COST: &str = "coalesce(sum(i.cost_usd),0) + (SELECT coalesce(sum(json_extract(s.ctx,'$.summary_charge.usd')),0)
+    FROM eligible e JOIN session_turn_state s ON s.id=e.id
+    WHERE s.status IN ('interrupted','error') AND s.total_cost_usd>0 AND json_extract(s.ctx,'$.summary_charge.run')=s.id)";
+const CHILD_TURNS:&str="SELECT s.id FROM children c CROSS JOIN session_state st ON st.session_soul_id=c.id CROSS JOIN session_turn_soul q ON q.session_state_id=st.id
+    CROSS JOIN session_turn_state s ON s.id=(SELECT id FROM session_turn_state WHERE session_turn_soul_id=q.id ORDER BY version DESC LIMIT 1)";
 
 const LAST_MEASUREMENT: &str = "WITH RECURSIVE walk(next_state_id,hit) AS (
             SELECT (SELECT id FROM session_state WHERE session_soul_id=?1 ORDER BY version DESC LIMIT 1),NULL
@@ -37,6 +41,47 @@ fn stats(r: &Row<'_>) -> rusqlite::Result<TurnStats> {
         is_latest_turn_failed: status.as_deref() == Some("error"),
         latest_turn_at: r.get(4)?,
     })
+}
+
+fn fold_projection(
+    db: &Connection,
+    sid: &str,
+    details: &mut BTreeMap<String, Value>,
+) -> Result<bool> {
+    // A fold can change the view while the measured iteration is still the latest.
+    let context = one(
+        db,
+        &format!("{}, {}", crate::turns::CHAIN, crate::turns::LATEST_CONTEXT),
+        [sid],
+        |row| json_col(row, "ctx"),
+    )?
+    .flatten();
+    let folded = context
+        .as_ref()
+        .is_some_and(|ctx| ctx["pressure_stale"] == true);
+    if let Some(projected) = context
+        .filter(|_| folded)
+        .and_then(|ctx| ctx.get("projected_input_tokens")?.as_u64())
+    {
+        details.insert("projected_input_tokens".into(), projected.into());
+    }
+    Ok(folded)
+}
+
+fn warm_fields(warms: Vec<Value>) -> Vec<Value> {
+    warms
+        .into_iter()
+        .map(|mut warm| {
+            if let Some(fields) = warm.as_object_mut() {
+                for (stored, wire) in [("created-at", "created_at"), ("cost-usd", "cost_usd")] {
+                    if let Some(value) = fields.remove(stored) {
+                        fields.insert(wire.into(), value);
+                    }
+                }
+            }
+            warm
+        })
+        .collect()
 }
 
 fn health(db: &Connection, sid: &str) -> Result<Option<RequestHealth>> {
@@ -65,19 +110,7 @@ fn health(db: &Connection, sid: &str) -> Result<Option<RequestHealth>> {
         .into_iter()
         .collect();
     if let Some(Value::Array(warms)) = details.remove("cache-warms") {
-        let warms = warms
-            .into_iter()
-            .map(|mut warm| {
-                if let Some(fields) = warm.as_object_mut() {
-                    for (stored, wire) in [("created-at", "created_at"), ("cost-usd", "cost_usd")] {
-                        if let Some(value) = fields.remove(stored) {
-                            fields.insert(wire.into(), value);
-                        }
-                    }
-                }
-                warm
-            })
-            .collect();
+        let warms = warm_fields(warms);
         details.insert("cache_warms".into(), Value::Array(warms));
     }
     if let Some(Value::String(digest)) = details.remove("roots-digest") {
@@ -91,13 +124,14 @@ fn health(db: &Connection, sid: &str) -> Result<Option<RequestHealth>> {
         .unwrap_or(Value::Array(Vec::new()));
         details.insert("roots".into(), roots);
     }
+    let folded = fold_projection(db, sid, &mut details)?;
     Ok(Some(RequestHealth {
         last_request_tokens: tokens,
         call,
         turn,
         iteration,
         measured_at,
-        stale: latest > turn || calls > call,
+        stale: folded || latest > turn || calls > call,
         details,
     }))
 }
@@ -173,7 +207,7 @@ impl UsageStore for SqliteStore {
             let latest=one(db,&format!("{SCOPE} SELECT llm_root_provider,llm_root_model FROM eligible WHERE llm_root_model IS NOT NULL ORDER BY created_at DESC LIMIT 1"),[sid],|r|Ok((r.get(0)?,r.get(1)?)))?.unwrap_or_default();
             let mut usage=db.query_row(&format!("{SCOPE} SELECT count(*),coalesce(sum(i.input_tokens),0),coalesce(sum(i.input_regular_tokens),0),
                 coalesce(sum(i.input_cache_write_tokens),0),coalesce(sum(i.input_cache_read_tokens),0),coalesce(sum(i.output_tokens),0),coalesce(sum(i.output_reasoning_tokens),0),
-                coalesce(sum(i.cost_usd),0),coalesce(sum(i.prompt_cache_reusable_tokens),0),coalesce(sum(min(i.prompt_cache_reusable_tokens,i.input_cache_read_tokens)),0),
+                {COST},coalesce(sum(i.prompt_cache_reusable_tokens),0),coalesce(sum(min(i.prompt_cache_reusable_tokens,i.input_cache_read_tokens)),0),
                 coalesce(sum(i.prompt_cache_reusable_tokens>0),0),coalesce(sum(i.prompt_cache_reusable_tokens>0 AND i.prompt_cache_continuity IN ('rewrite','cache-context-changed')),0),
                 coalesce(sum(i.prompt_cache_continuity='rewrite'),0),coalesce(sum(i.prompt_cache_continuity='expired'),0),
                 coalesce(sum(i.tool_call_count),0),coalesce(sum(i.tool_failure_count),0),coalesce(sum(i.fold_count),0) {CALLS}"),[sid],|r|Ok(SessionUsage {
@@ -188,10 +222,10 @@ impl UsageStore for SqliteStore {
     fn session_subagent_usage(&self, sid: &str) -> vis_store::Result<Option<SubagentUsage>> {
         self.read(|db| {
             let usage=db.query_row(&format!("{DESCENDANTS}, children AS (SELECT a.session_id id,a.status,a.inherited_turns FROM tree t
-                CROSS JOIN session_agent a ON a.session_id=t.id WHERE t.id<>?1)
+                CROSS JOIN session_agent a ON a.session_id=t.id WHERE t.id<>?1),
+                eligible AS ({CHILD_TURNS} WHERE st.parent_state_id IS NOT NULL OR q.position>c.inherited_turns)
                 SELECT (SELECT count(*) FROM children),(SELECT count(*) FROM children WHERE status IN ('queued','running')),
-                count(i.id),coalesce(sum(i.input_tokens),0),coalesce(sum(i.output_tokens),0),coalesce(sum(i.cost_usd),0)
-                FROM children c {DESCENDANT_CALLS} WHERE st.parent_state_id IS NOT NULL OR q.position>c.inherited_turns"),[sid],|r|Ok(SubagentUsage{
+                count(i.id),coalesce(sum(i.input_tokens),0),coalesce(sum(i.output_tokens),0),{COST} {CALLS}"),[sid],|r|Ok(SubagentUsage{
                     agent_count:r.get(0)?,active_count:r.get(1)?,iteration_count:r.get(2)?,input_tokens:r.get(3)?,output_tokens:r.get(4)?,cost_usd:r.get(5)?}))?;
             Ok((usage.agent_count>0).then_some(usage))
         })
@@ -199,9 +233,9 @@ impl UsageStore for SqliteStore {
 
     fn session_extension_usage(&self, sid: &str) -> vis_store::Result<Option<ExtensionUsage>> {
         self.read(|db| {
-            let usage=db.query_row(&format!("{DESCENDANTS}, children AS (SELECT t.id FROM tree t WHERE t.id<>?1 AND NOT EXISTS (SELECT 1 FROM session_agent WHERE session_id=t.id))
-                SELECT (SELECT count(*) FROM children),count(i.id),coalesce(sum(i.input_tokens),0),coalesce(sum(i.output_tokens),0),coalesce(sum(i.cost_usd),0)
-                FROM children c {DESCENDANT_CALLS} WHERE st.parent_state_id IS NOT NULL OR q.created_at>=st.created_at"),[sid],|r|Ok(ExtensionUsage{
+            let usage=db.query_row(&format!("{DESCENDANTS}, children AS (SELECT t.id FROM tree t WHERE t.id<>?1 AND NOT EXISTS (SELECT 1 FROM session_agent WHERE session_id=t.id)),
+                eligible AS ({CHILD_TURNS} WHERE st.parent_state_id IS NOT NULL OR q.created_at>=st.created_at)
+                SELECT (SELECT count(*) FROM children),count(i.id),coalesce(sum(i.input_tokens),0),coalesce(sum(i.output_tokens),0),{COST} {CALLS}"),[sid],|r|Ok(ExtensionUsage{
                     session_count:r.get(0)?,iteration_count:r.get(1)?,input_tokens:r.get(2)?,output_tokens:r.get(3)?,cost_usd:r.get(4)?}))?;
             Ok((usage.session_count>0).then_some(usage))
         })

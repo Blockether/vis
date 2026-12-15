@@ -202,6 +202,24 @@ fn log_routing(home: &Path, run: &Run, iteration: &str, events: Vec<Value>) {
     }
 }
 
+// A cancelled retry can end without an iteration. Save its summary charge
+// atomically with the terminal status, separate from cache warm costs.
+fn summary_charge(db: &dyn db::Store, run: &Run, cost: Option<f64>) -> db::Result<Option<Value>> {
+    let Some(usd) = cost.filter(|usd| *usd > 0.0) else {
+        return Ok(None);
+    };
+    let mut ctx = db
+        .session_latest_ctx(&run.session_id)?
+        .unwrap_or_else(|| json!({}));
+    if let Some(map) = ctx.as_object_mut() {
+        map.insert(
+            "summary_charge".into(),
+            json!({"run":run.run_id, "usd":usd}),
+        );
+    }
+    Ok(Some(ctx))
+}
+
 fn accounting(steps: &[db::IterationUsage]) -> (Option<db::Tokens>, Option<db::TurnCost>) {
     if steps.is_empty() {
         return (None, None);
@@ -915,6 +933,12 @@ impl NativeStore {
                 let iteration_count = integer(outcome.iteration_count)
                     .max(i64::try_from(saved.len()).unwrap_or(i64::MAX));
                 let (tokens, mut cost) = accounting(saved);
+                // Calls made beside the request are priced here when the turn saved no step to
+                // carry them. A saved step already holds their price.
+                if let Some(side) = cost_usd {
+                    let total = &mut cost.get_or_insert_with(Default::default).total_cost;
+                    *total = Some(total.unwrap_or_default() + side);
+                }
                 // A cancelled first call can have a route but no iteration or usage.
                 if let Some(route) = selected {
                     let cost = cost.get_or_insert_with(Default::default);
@@ -932,7 +956,9 @@ impl NativeStore {
                         .saturating_sub(t.meta.created_at)
                         .max(0)
                 });
+                let ctx = summary_charge(&*w.db, &run, cost_usd)?;
                 let finish = db::FinishTurn {
+                    ctx,
                     status: Some(status),
                     duration_ms,
                     tokens,
@@ -941,7 +967,6 @@ impl NativeStore {
                     iteration_count: Some(iteration_count),
                     content: Some(Value::Array(outcome.content)),
                     error: outcome.error.map(|m| json!({"message":m})),
-                    ..Default::default()
                 };
                 let (written, forgot) = w.db.turn_finish_run_and_forget(
                     &run.turn_id,

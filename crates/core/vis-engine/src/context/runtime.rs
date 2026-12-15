@@ -211,7 +211,7 @@ impl SessionContext {
             self.vc.as_deref(),
         );
         optional(&mut out, "goal", json!(self.goal));
-        if let Some(budget) = self.budget {
+        if let Some(budget) = self.budget.filter(|b| !b.stale) {
             optional(
                 &mut out,
                 "budget",

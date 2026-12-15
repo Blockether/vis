@@ -4,6 +4,13 @@ import type { SessionHealthData } from '../lib/types';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import { Text } from '@/components/ui/text';
 
+/** Signed change between two measured inputs: `-23.5k` shortened, `+1.2k` grown. */
+function netChange(before: number, after: number): string {
+  if (after === before) return '0';
+  const sign = after > before ? '+' : '-';
+  return `${sign}${humanizeCount(Math.abs(before - after))}`;
+}
+
 /** Context pressure, prompt provenance and filesystem access in session metrics. */
 export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
   const [partsOpen, setPartsOpen] = useState(false);
@@ -29,6 +36,9 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
     budget_overage_tokens: overage,
   } = snapshot;
   const isPrepared = snapshot.counted_projection === 'prepared-request';
+  const stale = snapshot.stale === true;
+  const projected = snapshot.projected_input_tokens;
+  const beforeFold = snapshot.before_fold_input_tokens;
   const hasBudget = percent !== undefined && budget !== undefined && ratio !== undefined;
   const atLimit = snapshot.budget_state === 'input-limit';
   const overBudget = snapshot.budget_state === 'over-budget' || atLimit;
@@ -49,9 +59,9 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
         <Text as="h3" variant="section">Session health</Text>
         <span className={`text-ui font-bold ${ink}`}>{state}</span>
       </div>
-      {snapshot.stale && (
+      {stale && (
         <Text as="p" variant="meta" className="mt-1">
-          Earlier measurement · #{snapshot.call}
+          Earlier measurement · #{snapshot.call} · awaiting the next measurement
         </Text>
       )}
       <div className="mt-4 flex flex-wrap items-end justify-between gap-2">
@@ -82,6 +92,21 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
           className={`mt-2 block h-2 w-full appearance-none bg-dialog-edge [&::-webkit-meter-bar]:h-2 [&::-webkit-meter-bar]:rounded-none [&::-webkit-meter-bar]:border-0 [&::-webkit-meter-bar]:bg-none [&::-webkit-meter-bar]:bg-dialog-edge [&::-webkit-meter-optimum-value]:bg-none [&::-webkit-meter-suboptimum-value]:bg-none [&::-webkit-meter-even-less-good-value]:bg-none ${overBudget ? '[&::-webkit-meter-optimum-value]:bg-err [&::-webkit-meter-suboptimum-value]:bg-err [&::-webkit-meter-even-less-good-value]:bg-err [&::-moz-meter-bar]:bg-err' : reminded ? '[&::-webkit-meter-optimum-value]:bg-warn [&::-webkit-meter-suboptimum-value]:bg-warn [&::-webkit-meter-even-less-good-value]:bg-warn [&::-moz-meter-bar]:bg-warn' : '[&::-webkit-meter-optimum-value]:bg-accent [&::-webkit-meter-suboptimum-value]:bg-accent [&::-webkit-meter-even-less-good-value]:bg-accent [&::-moz-meter-bar]:bg-accent'}`}
         />
       )}
+      {projected !== undefined && projected > 0 && (
+        <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-3 text-ui">
+          <span className="text-dialog-hint">Projected after fold</span>
+          <span className="tabular-nums text-white">≈{humanizeCount(projected)}</span>
+        </div>
+      )}
+      {beforeFold !== undefined && beforeFold > 0 && !stale && (
+        <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 text-ui">
+          <span className="text-dialog-hint">Fold change</span>
+          <span className="tabular-nums text-white">
+            {humanizeCount(beforeFold)} → {humanizeCount(input)}{' '}
+            <span className="text-dialog-hint">· net {netChange(beforeFold, input)}</span>
+          </span>
+        </div>
+      )}
       <div className="mt-2 flex flex-wrap justify-between gap-x-3 gap-y-1 text-ui text-dialog-hint">
         <span>
           {reminder === undefined
@@ -96,6 +121,12 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
               : 'Working budget was not recorded'}
         </span>
       </div>
+      {snapshot.model_input_limit !== undefined && (
+        <Text as="p" variant="meta" className="mt-2">
+          Input limit {humanizeCount(snapshot.model_input_limit)} · percentages use the working
+          budget
+        </Text>
+      )}
 
       <div className="mt-4 border-t border-edge-strong py-1.5">
         {breakdown?.length ? (

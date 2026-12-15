@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
 import { STORY_SESSION_HEALTH, STORY_HEALTH_USAGE, STORY_SESSION_ROW } from '../dev/story-data';
+import { humanizeCount } from '../lib/usage';
 import healthCases from '../../../../contract/fixtures/session-health.json';
 import type { SessionHealthData } from '../lib/types';
 import { SessionStatsPanel } from './SessionList';
@@ -55,7 +56,39 @@ describe('session health in metrics', () => {
     } else {
       expect(screen.queryByRole('button', { name: /Context breakdown/ })).not.toBeInTheDocument();
     }
-    if (health?.stale) expect(screen.getByText(/Earlier measurement/)).toBeInTheDocument();
+    const want = expected as Partial<
+      Record<'projected' | 'before_fold' | 'net_tokens' | 'input_limit', number>
+    >;
+    if (want.input_limit) {
+      expect(
+        screen.getByText(
+          `Input limit ${humanizeCount(want.input_limit)} · percentages use the working budget`,
+        ),
+      ).toBeInTheDocument();
+    }
+    if (want.projected) {
+      expect(screen.getByText('Projected after fold').parentElement).toHaveTextContent(
+        `≈${humanizeCount(want.projected)}`,
+      );
+    } else {
+      expect(screen.queryByText('Projected after fold')).not.toBeInTheDocument();
+    }
+    if (want.before_fold) {
+      const change = screen.getByText('Fold change').parentElement;
+      expect(change).toHaveTextContent(
+        `${humanizeCount(want.before_fold)} → ${humanizeCount(health!.last_request_tokens)}`,
+      );
+      if (want.net_tokens) expect(change).toHaveTextContent(`net -${humanizeCount(want.net_tokens)}`);
+    } else {
+      expect(screen.queryByText('Fold change')).not.toBeInTheDocument();
+    }
+    if (health?.stale) {
+      expect(screen.getByText(/Earlier measurement/)).toBeInTheDocument();
+      expect(screen.getByText(/awaiting the next measurement/)).toBeInTheDocument();
+    } else {
+      expect(screen.queryByText(/Earlier measurement/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/awaiting the next measurement/)).not.toBeInTheDocument();
+    }
   });
 
   it('renders supplied metrics rather than reconstructing them in the client', async () => {
@@ -109,6 +142,35 @@ describe('session health in metrics', () => {
     expect(screen.getByText('Sizes on disk, not context usage.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /Context breakdown/ }));
     expect(screen.queryByText('Main AGENTS.md')).not.toBeInTheDocument();
+  });
+
+  it('names a stale measurement and keeps its projection apart from the meter', () => {
+    paint({
+      ...STORY_SESSION_HEALTH,
+      call: 34,
+      stale: true,
+      projected_input_tokens: 121_000,
+    });
+    expect(
+      screen.getByText('Earlier measurement · #34 · awaiting the next measurement'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Projected after fold').parentElement).toHaveTextContent('≈121k');
+    // The meter stays the measured ratio: a projection is not a measurement.
+    expect(screen.getByRole('meter')).toHaveAttribute('value', '0.6901');
+    expect(screen.queryByText('Fold change')).not.toBeInTheDocument();
+  });
+
+  it('shows zero rather than a signed saving when input stays level', () => {
+    paint({ ...STORY_SESSION_HEALTH, before_fold_input_tokens: STORY_SESSION_HEALTH.last_request_tokens });
+    expect(screen.getByText('Fold change').parentElement).toHaveTextContent('net 0');
+  });
+
+  it('labels the working budget apart from the model input limit', () => {
+    paint();
+    expect(screen.getByText('Context / working budget')).toBeInTheDocument();
+    expect(
+      screen.getByText('Input limit 272k · percentages use the working budget'),
+    ).toBeInTheDocument();
   });
 
   it('does not turn an unrecorded guidance read into a negative claim', async () => {

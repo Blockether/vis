@@ -338,6 +338,10 @@ pub struct Utilization {
     pub model_input_limit: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub latest_measured_input_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stale: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub projected_input_tokens: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
 }
@@ -355,6 +359,8 @@ pub fn utilization(
         auto_compress_above: budget.auto_compress_above,
         model_input_limit: budget.model_input_limit,
         latest_measured_input_tokens: measured,
+        stale: false,
+        projected_input_tokens: None,
         hint,
     }
 }

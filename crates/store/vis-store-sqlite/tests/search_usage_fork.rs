@@ -516,6 +516,72 @@ fn iteration_attachment_identity_uses_shared_fixture() {
 }
 
 #[test]
+fn a_fold_invalidates_the_measured_call_even_before_the_next_iteration() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db, "fold");
+    let tid = turn(&db, &sid, "measure");
+    let state = db.turn_states(&tid).unwrap()[0].state_id.clone();
+    let measure = |input| {
+        db.iteration_append(&NewIteration {
+            turn_id: tid.clone(),
+            tokens: Some(Tokens {
+                input: Some(input),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .unwrap();
+    };
+    let health = || {
+        db.session_usage(&sid, false)
+            .unwrap()
+            .unwrap()
+            .health
+            .unwrap()
+    };
+    measure(1200);
+    assert!(!health().stale);
+    assert!(
+        db.turn_checkpoint_ctx(
+            &tid,
+            &state,
+            &json!({"session_summaries_revision":1,"pressure_stale":true})
+        )
+        .unwrap()
+    );
+    assert!(health().stale);
+    assert!(
+        db.turn_merge_ctx(
+            &tid,
+            &state,
+            [("projected_input_tokens".into(), json!(700))]
+                .into_iter()
+                .collect()
+        )
+        .unwrap()
+    );
+    measure(0);
+    let pending = health();
+    assert_eq!(pending.last_request_tokens, 1200);
+    assert_eq!(pending.details["projected_input_tokens"], 700);
+    assert!(
+        db.turn_merge_ctx(
+            &tid,
+            &state,
+            [("pressure_stale".into(), json!(false))]
+                .into_iter()
+                .collect()
+        )
+        .unwrap()
+    );
+    measure(720);
+    let actual = health();
+    assert!(!actual.stale);
+    assert_eq!(actual.last_request_tokens, 720);
+    assert!(!actual.details.contains_key("projected_input_tokens"));
+}
+
+#[test]
 fn keeps_last_measured_health_per_attempt_and_warms_per_step() {
     let db = SqliteStore::memory().unwrap();
     let sid = session(&db, "usage");

@@ -286,6 +286,7 @@ fn fold_session(
     {
         util.shift_remove("hint");
     }
+    fields.shift_remove("projected_input_tokens");
     fields.insert("pressure_stale".into(), Value::Bool(true));
     fields.insert("session_summaries_revision".into(), json!(revision));
     fields.insert("session_summaries".into(), serde_json::to_value(&intents)?);

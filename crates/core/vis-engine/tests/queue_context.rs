@@ -496,6 +496,23 @@ fn custom_prompt_precedence_preserves_source_attribution() {
 }
 
 #[test]
+fn pending_fold_shows_the_estimate_but_never_supplies_a_stale_worker_budget() {
+    let raw = json!({"session_utilization":{
+        "auto_compress_above":200000,"model_input_limit":272000,
+        "latest_measured_input_tokens":162177,"stale":true,"projected_input_tokens":121000
+    }});
+    let fields = raw.as_object().unwrap();
+    let view = context::session_view(fields);
+    assert_eq!(view["utilization"], raw["session_utilization"]);
+    assert!(
+        context::SessionContext::from_snapshot(fields)
+            .runtime()
+            .get("budget")
+            .is_none()
+    );
+}
+
+#[test]
 fn window_priority_and_pressure_do_not_mutate_exact_utilization() {
     let budget = context::context_budget(
         "azure/chatgpt-test",

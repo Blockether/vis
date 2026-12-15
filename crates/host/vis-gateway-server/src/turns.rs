@@ -196,6 +196,20 @@ struct Observation {
     selected: Option<canonical::Route>,
     cost: Option<cost::Breakdown>,
     request_health: Option<usage::RequestHealth>,
+    /// Calls made beside the request: their price joins the turn total, their tokens stay out
+    /// of the measurement.
+    side_calls: Vec<rescue::usage::SideCall>,
+}
+impl Observation {
+    fn take_usage(
+        &mut self,
+        record: &Record,
+    ) -> (Option<usage::RequestHealth>, Vec<rescue::usage::SideCall>) {
+        let health = matches!(record, Record::Step(step) if step.usage.is_some())
+            .then(|| self.request_health.take())
+            .flatten();
+        (health, core::mem::take(&mut self.side_calls))
+    }
 }
 impl Session {
     async fn lock_for(state: &Mutex<Self>, op: Operation) -> tokio::sync::MutexGuard<'_, Self> {
@@ -752,7 +766,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             };
             let previous = this.0.store.session_utilization(sid.clone()).await;
             let measured = match previous {
-                Ok(snapshot) => snapshot.and_then(|v| v.get("latest_measured_input_tokens")?.as_u64()),
+                Ok(snapshot) => snapshot,
                 Err(error) => {
                     store_warning("load session utilization", error);
                     None
@@ -760,7 +774,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             };
             let policy = TurnPolicy {
                 turn_position: turn.position.unwrap_or(1),
-                measured: Cell::new(measured.map(|n| (n, folds.as_ref().map(|f| f.revision())))),
+                measured: Cell::new(pressure::Measurement::load(measured, folds.as_ref().map(|f| f.revision()))),
                 host: this.clone(),
                 state: state.clone(),
                 sid: sid.clone(),
@@ -1938,15 +1952,15 @@ impl driver::Journal for NativeTurns {
 
     fn write<'a>(&'a self, run: &'a Run, record: Record) -> LocalFuture<'a, Result<(), RunError>> {
         Box::pin(async move {
-            let mut health = if matches!(&record, Record::Step(step) if step.usage.is_some()) {
-                self.session(&run.session_id)
-                    .lock()
-                    .await
-                    .observations
+            let (mut health, side) = if matches!(&record, Record::Step(_) | Record::End { .. }) {
+                let session = self.session(&run.session_id);
+                let mut slot = session.lock().await;
+                slot.observations
                     .get_mut(&run.turn_id)
-                    .and_then(|row| row.request_health.take())
+                    .map(|row| row.take_usage(&record))
+                    .unwrap_or_default()
             } else {
-                None
+                Default::default()
             };
             let cost = match &record {
                 Record::Step(step) => {
@@ -1965,6 +1979,10 @@ impl driver::Journal for NativeTurns {
                 }
                 _ => None,
             };
+            let mut cost = cost;
+            for price in side.iter().filter_map(rescue::usage::SideCall::cost) {
+                cost.get_or_insert_default().add(price);
+            }
             let warmer = self.0.warmers.borrow().get(&run.session_id).cloned();
             let warms = if matches!(&record, Record::Step(step) if step.usage.is_some()) {
                 warmer
@@ -1980,6 +1998,7 @@ impl driver::Journal for NativeTurns {
             if let Some(health) = &mut health {
                 health.fields["cache-warms"] =
                     Value::Array(warms.iter().map(|warm| warm.fields()).collect());
+                rescue::usage::attach(&mut health.fields, &side);
             }
             let suspended = matches!(&record, Record::End { outcome, .. }
                 if outcome.status == Status::Suspended);
@@ -2266,7 +2285,7 @@ impl RuntimePrompt {
 struct TurnPolicy {
     turn_position: u64,
     /// Token count and the fold revision the provider actually saw.
-    measured: Cell<Option<(u64, Option<u64>)>>,
+    measured: Cell<pressure::Measurement>,
     host: NativeTurns,
     state: Rc<Mutex<Session>>,
     sid: String,
@@ -2301,6 +2320,57 @@ struct TurnPolicy {
     prior: Option<crate::store::folds::Prior>,
 }
 impl TurnPolicy {
+    async fn record_measurement(
+        &self,
+        request: &driver::CallRequest,
+        reply: &canonical::FinalResponse,
+    ) {
+        if let Some(tokens) = reply.usage.as_ref() {
+            let route = reply.route.as_ref().or(request.route.as_ref());
+            let budget = self.context_budget(request, route);
+            let before_fold = self.before_fold_input();
+            self.record_pressure(request, budget, tokens.input).await;
+            let now = self.host.wall_ms();
+            let mut slot = self.state.lock().await;
+            let mut fields = usage::health(
+                request,
+                &self.sections,
+                self.turn_prompt.borrow().as_ref(),
+                budget,
+                tokens.input,
+                reply.continuation.exact_input_count.as_ref(),
+            );
+            if let Some(before) = before_fold.filter(|_| tokens.input > 0)
+                && let Some(map) = fields.as_object_mut()
+            {
+                map.insert("before_fold_input_tokens".into(), json!(before));
+            }
+            let estimate = reply.continuation.estimated_input_tokens;
+            vis_engine::request_health::add_diagnostics(&mut fields, &self.roots, estimate);
+            let cache = route.filter(|_| tokens.input > 0).map(|route| {
+                fields["prompt_cache"] =
+                    slot.cache_meter
+                        .record(route, tokens, self.sent_at.get().unwrap_or(now), now);
+                usage::observe_cache(&mut slot.cache, request, route, tokens, now)
+            });
+            let tier = route.and_then(|route| {
+                vis_providers::presets::CodexTier::requested(
+                    &route.provider,
+                    request.extra_body.as_ref(),
+                    request.turn_features.as_ref(),
+                )
+            });
+            slot.observations
+                .entry(request.run.turn_id.clone())
+                .or_default()
+                .request_health = Some(usage::RequestHealth {
+                fields,
+                cache,
+                tier,
+            });
+        }
+    }
+
     async fn shell_update(&self, sample: bool) -> vis_gateway_core::services::ShellUpdate {
         let Some(gw) = self.host.gateway() else {
             return Default::default();
@@ -2519,49 +2589,16 @@ impl driver::Policy for TurnPolicy {
         project_cache(request, self.prior.as_ref(), pending);
     }
 
+    fn send_extra(&self, messages: &[Message]) -> u64 {
+        self.images.borrow_mut().extra(messages)
+    }
+
     async fn accepted_reply(
         &self,
         request: &driver::CallRequest,
         reply: &canonical::FinalResponse,
     ) {
-        if let Some(tokens) = reply.usage.as_ref() {
-            let route = reply.route.as_ref().or(request.route.as_ref());
-            let budget = self.context_budget(request, route);
-            self.record_pressure(request, budget, tokens.input).await;
-            let now = self.host.wall_ms();
-            let mut slot = self.state.lock().await;
-            let mut fields = usage::health(
-                request,
-                &self.sections,
-                self.turn_prompt.borrow().as_ref(),
-                budget,
-                tokens.input,
-                reply.continuation.exact_input_count.as_ref(),
-            );
-            let estimate = reply.continuation.estimated_input_tokens;
-            vis_engine::request_health::add_diagnostics(&mut fields, &self.roots, estimate);
-            let cache = route.filter(|_| tokens.input > 0).map(|route| {
-                fields["prompt_cache"] =
-                    slot.cache_meter
-                        .record(route, tokens, self.sent_at.get().unwrap_or(now), now);
-                usage::observe_cache(&mut slot.cache, request, route, tokens, now)
-            });
-            let tier = route.and_then(|route| {
-                vis_providers::presets::CodexTier::requested(
-                    &route.provider,
-                    request.extra_body.as_ref(),
-                    request.turn_features.as_ref(),
-                )
-            });
-            slot.observations
-                .entry(request.run.turn_id.clone())
-                .or_default()
-                .request_health = Some(usage::RequestHealth {
-                fields,
-                cache,
-                tier,
-            });
-        }
+        self.record_measurement(request, reply).await;
         if let Err(error) = goals::account(self, |current, owner, now| {
             current.account_reply(owner, reply.usage.as_ref(), now)
         })
@@ -2644,6 +2681,7 @@ impl driver::Policy for TurnPolicy {
         // Reminders are for this send, not for delegation or replay after overflow.
         self.project_pressure(&mut request);
         self.images.borrow_mut().project(&mut request);
+        self.publish_projection(&request).await;
         if !request
             .request
             .messages
@@ -2674,7 +2712,6 @@ impl driver::Policy for TurnPolicy {
         request: &driver::CallRequest,
         retry: &mut driver::Overflow,
     ) -> Result<(), RunError> {
-        self.measured.set(None);
         self.rescue(provider, request, retry).await
     }
 

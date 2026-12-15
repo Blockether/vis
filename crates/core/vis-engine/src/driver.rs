@@ -253,6 +253,8 @@ pub trait Policy {
     /// Refresh facts after every saved step, even when there is no next request.
     async fn iteration_settled(&self, _run: &Run) {}
     /// Update goal accounting and exact utilization after an accepted reply, before tool work.
+    /// `request` is the exact prepared request the provider accepted: replay images and
+    /// pressure are on it. The logical projection stays in the driver for replay and delegation.
     async fn accepted_reply(&self, _request: &CallRequest, _reply: &FinalResponse) {}
     /// Save a confirmed provider prefix after a completed turn claims its terminal slot.
     async fn finished_cache(&self, _checkpoint: &crate::cache::Checkpoint) {}
@@ -292,12 +294,20 @@ pub trait Policy {
     ) -> Option<(u64, Vec<Message>)> {
         None
     }
+    /// Estimated tokens this host appends to a projection after the logical request.
+    /// Preparation adds replay images and pressure, so sizing must count them too, or a retry
+    /// refills the space it just freed.
+    fn send_extra(&self, _messages: &[Message]) -> u64 {
+        0
+    }
     /// Return the refused size and the number of oldest-first fold units.
     fn overflow_size(&self, request: &CallRequest) -> Option<(u64, usize)> {
         let units = settled_pairs(&request.request.messages).count();
         (units > 0).then(|| {
+            let messages = &request.request.messages;
             (
-                crate::request_health::estimate_input(&request.request),
+                crate::request_health::estimate_input(&request.request)
+                    .saturating_add(self.send_extra(messages)),
                 units,
             )
         })
@@ -321,10 +331,9 @@ pub trait Policy {
         projected
             .messages
             .insert(first, text_message(Role::User, gist));
-        Some((
-            crate::request_health::estimate_input(&projected),
-            projected.messages,
-        ))
+        let tokens = crate::request_health::estimate_input(&projected)
+            .saturating_add(self.send_extra(&projected.messages));
+        Some((tokens, projected.messages))
     }
     /// Enrich only the chosen projection, never the sizing probes.
     async fn compact_overflow(
@@ -702,7 +711,7 @@ impl<P: Policy> Driver<'_, P> {
             self.emit(event).await?;
             let mut initial = None;
             let result = self.ask(&mut request, &mut initial).await?;
-            let (reply, elapsed_ms) = match result {
+            let (reply, elapsed_ms, sent) = match result {
                 Asked::Cancelled => return Ok(RunResult::Terminal(self.state.cancel())),
                 Asked::Failed(failure) => {
                     if let Some(outcome) = self.provider_failure(request, input, *failure).await? {
@@ -710,7 +719,7 @@ impl<P: Policy> Driver<'_, P> {
                     }
                     continue;
                 }
-                Asked::Reply(reply, elapsed_ms) => (reply, elapsed_ms),
+                Asked::Reply(reply, elapsed_ms, sent) => (reply, elapsed_ms, sent),
             };
             self.output_recovery = None;
             if let Some(flush) = self.state.flush_text() {
@@ -720,7 +729,7 @@ impl<P: Policy> Driver<'_, P> {
             self.emit(event).await?;
             let Some(()) = self
                 .cancel
-                .race(self.ports.policy.accepted_reply(&request, &reply))
+                .race(self.ports.policy.accepted_reply(&sent, &reply))
                 .await
             else {
                 return Ok(RunResult::Terminal(self.state.cancel()));
@@ -882,14 +891,15 @@ impl<P: Policy> Driver<'_, P> {
                 .cancel
                 .race(async {
                     let wire = self.ports.policy.provider_request(request.clone()).await?;
-                    let receipt = (wire.iteration, wire.attempt, Arc::clone(&wire.request));
-                    Ok((receipt, self.ports.provider.request(wire).await))
+                    // Keep the exact prepared request for the receipt and the accepted reply.
+                    let sent = wire.clone();
+                    Ok((sent, self.ports.provider.request(wire).await))
                 })
                 .await
             else {
                 return Ok(Asked::Cancelled);
             };
-            let ((iteration, attempt, wire), response) = attempt?;
+            let (sent, response) = attempt?;
             let mut routing_retry = None;
             let failure =
                 match response {
@@ -907,9 +917,13 @@ impl<P: Policy> Driver<'_, P> {
                                 self.prepared_cache = Some(checkpoint);
                             }
                             Some(ProviderFrame::Reply(reply)) => {
-                                self.ports.policy.confirmed(iteration, attempt, &wire);
+                                self.ports.policy.confirmed(
+                                    sent.iteration,
+                                    sent.attempt,
+                                    &sent.request,
+                                );
                                 let elapsed = self.ports.clock.wall_ms().saturating_sub(started_at);
-                                return Ok(Asked::Reply(reply, elapsed));
+                                return Ok(Asked::Reply(reply, elapsed, Box::new(sent)));
                             }
                             Some(
                                 ProviderFrame::Failure(error)
@@ -1546,7 +1560,8 @@ impl<P: Policy> Driver<'_, P> {
 
 #[derive(Debug)]
 enum Asked {
-    Reply(Box<FinalResponse>, u64),
+    /// The reply and the exact prepared request that produced it.
+    Reply(Box<FinalResponse>, u64, Box<CallRequest>),
     Failed(Box<Failure>),
     Cancelled,
 }
