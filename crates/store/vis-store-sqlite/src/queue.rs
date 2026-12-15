@@ -28,16 +28,19 @@ fn pending(r: &Row<'_>) -> rusqlite::Result<Stored> {
         },
     })
 }
-fn decode(row: Stored) -> Result<PendingTurn> {
-    Ok(PendingTurn {
+/// A row whose payload is not readable JSON keeps its identity and reports an empty
+/// payload. The caller settles that turn instead of failing the whole listing.
+fn decode(row: Stored) -> PendingTurn {
+    PendingTurn {
         turn_id: row.turn_id,
         session_id: row.session_id,
         kind: row.kind,
         position: row.position,
-        payload: payload::json(&row.blob)?,
+        payload: payload::json(&row.blob).unwrap_or(Value::Null),
         owner: row.owner,
-    })
+    }
 }
+
 fn put(
     db: &Connection,
     sid: &str,
@@ -131,7 +134,7 @@ impl SqliteStore {
         sid: &str,
         mut keep_owner: impl FnMut(PendingOwner) -> bool,
     ) -> vis_store::Result<Vec<PendingTurn>> {
-        self.read(|db|rows(db,"SELECT turn_id,session_id,kind,position,payload,owner_pid,owner_started_at FROM gateway_pending_turn WHERE session_id=?1 AND kind='parked' ORDER BY position",[sid],pending)?.into_iter().filter(|r|keep_owner(r.owner)).map(decode).collect())
+        self.read(|db|Ok(rows(db,"SELECT turn_id,session_id,kind,position,payload,owner_pid,owner_started_at FROM gateway_pending_turn WHERE session_id=?1 AND kind='parked' ORDER BY position",[sid],pending)?.into_iter().filter(|r|keep_owner(r.owner)).map(decode).collect::<Vec<_>>()))
     }
 }
 
@@ -252,14 +255,80 @@ impl QueueStore for SqliteStore {
     }
 
     fn parked_run(&self, id: &str) -> vis_store::Result<Option<PendingTurn>> {
-        self.read(|db| one(db, "SELECT turn_id,session_id,kind,position,payload,owner_pid,owner_started_at FROM gateway_pending_turn WHERE turn_id=?1 AND kind='parked'", [id], pending)?.map(decode).transpose())
+        self.read(|db| Ok(one(db, "SELECT turn_id,session_id,kind,position,payload,owner_pid,owner_started_at FROM gateway_pending_turn WHERE turn_id=?1 AND kind='parked'", [id], pending)?.map(decode)))
     }
 
+    /// Every queued and parked row. One damaged payload never fails the listing: a
+    /// single bad row must not stop the start and hide the turns that can recover.
+    /// An unreadable hold keeps its session held, with an empty marker.
     fn list_pending_turns(&self) -> vis_store::Result<PendingTurns> {
         self.read(|db|{
-            let turns=rows(db,"SELECT turn_id,session_id,kind,position,payload,owner_pid,owner_started_at FROM gateway_pending_turn ORDER BY session_id,kind,position",[],pending)?.into_iter().map(decode).collect::<Result<_>>()?;
-            let holds=rows(db,"SELECT session_id,payload FROM gateway_queue_hold",[],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.into_iter().map(|(id,v)|Ok((id,payload::json(&v)?))).collect::<Result<_>>()?;
+            let turns=rows(db,"SELECT turn_id,session_id,kind,position,payload,owner_pid,owner_started_at FROM gateway_pending_turn ORDER BY session_id,kind,position",[],pending)?.into_iter().map(decode).collect::<Vec<_>>();
+            // A damaged hold keeps its session held: dropping it would run a paused queue.
+            let holds=rows(db,"SELECT session_id,payload FROM gateway_queue_hold",[],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.into_iter().map(|(id,v)|(id,payload::json(&v).unwrap_or(Value::Null))).collect();
             Ok(PendingTurns{turns,holds})
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vis_store::{NewSession, PendingKind, PendingOwner, PendingTurnInput, SessionStore as _};
+
+    fn parked(store: &SqliteStore, sid: &str, tid: &str, position: usize) {
+        store
+            .write(|db| {
+                put(
+                    db,
+                    sid,
+                    &PendingTurnInput {
+                        turn_id: tid.to_owned(),
+                        payload: serde_json::json!({"format": 1}),
+                    },
+                    PendingKind::Parked,
+                    position,
+                    PendingOwner {
+                        owner_pid: None,
+                        owner_started_at: None,
+                    },
+                    0,
+                )
+            })
+            .unwrap();
+    }
+
+    /// A payload that is not JSON and a hold that is not JSON stay in the store.
+    /// Neither may stop the listing: one damaged row would hide every recoverable turn.
+    /// The damaged hold still holds its session, because its queue stays paused.
+    #[test]
+    fn a_damaged_payload_keeps_the_pending_listing_readable() {
+        let store = SqliteStore::memory().unwrap();
+        let sid = store
+            .session_create(&NewSession {
+                root: "/work".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        parked(&store, &sid, "good", 0);
+        parked(&store, &sid, "damaged", 1);
+        store
+            .write(|db| {
+                db.execute(
+                    "UPDATE gateway_pending_turn SET payload='}' WHERE turn_id='damaged'",
+                    [],
+                )?;
+                db.execute(
+                    "INSERT INTO gateway_queue_hold(session_id,payload,updated_at) VALUES(?1,'}',0)",
+                    [&sid],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let listed = store.list_pending_turns().unwrap();
+        let payload = |row: &PendingTurn| row.payload.clone();
+        assert_eq!(payload(&listed.turns[0]), serde_json::json!({"format": 1}));
+        assert_eq!(payload(&listed.turns[1]), Value::Null);
+        assert_eq!(listed.holds.get(&sid), Some(&Value::Null));
     }
 }

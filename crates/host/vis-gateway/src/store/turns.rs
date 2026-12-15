@@ -36,6 +36,17 @@ fn launched(row: db::Aggregate) -> Option<(i64, (String, String, String))> {
     ))
 }
 
+/// The turn and its input of a stored queued payload.
+fn queued_turn(mut payload: Value) -> Option<Turn> {
+    let data = payload.as_object_mut()?;
+    let (turn, input) = data.remove("turn").zip(data.remove("input"))?;
+    let Ok(mut turn) = serde_json::from_value::<Turn>(turn) else {
+        return None;
+    };
+    turn.input = serde_json::from_value(input).ok()?;
+    Some(turn)
+}
+
 /// Whether the run is still the running, newest state of its turn.
 fn running(db: &dyn db::Store, (_, tid, state): &(String, String, String)) -> db::Result<bool> {
     Ok(db
@@ -724,20 +735,12 @@ impl NativeStore {
                 .into_iter()
                 .filter(|row| row.session_id == sid && row.kind == db::PendingKind::Queued)
             {
-                let mut doc = row.payload;
-                let Some(data) = doc.as_object_mut() else {
+                let tid = row.turn_id.clone();
+                let Some(turn) = queued_turn(row.payload) else {
+                    // A queued request Vis cannot read must not vanish without a trace.
+                    glog!(session = sid; "Cannot read the queued turn: {tid}");
                     continue;
                 };
-                let Some((turn, input)) = data.remove("turn").zip(data.remove("input")) else {
-                    continue;
-                };
-                let (Ok(mut turn), Ok(input)) = (
-                    serde_json::from_value::<Turn>(turn),
-                    serde_json::from_value(input),
-                ) else {
-                    continue;
-                };
-                turn.input = input;
                 turns.push(turn);
             }
             Ok((turns, paused))

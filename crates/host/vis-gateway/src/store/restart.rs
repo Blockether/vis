@@ -124,6 +124,47 @@ pub(super) fn forget(db: &dyn db::Store, sid: &str, id: &str, state: &str) -> db
     Ok(())
 }
 
+/// The saved steps of a run, or `None` when the stored data cannot be replayed.
+///
+/// A store error stays an error. A step that is missing, unreadable or short of the
+/// recorded step count only means this turn has no replayable history.
+fn replay_steps(
+    db: &dyn db::Store,
+    sid: &str,
+    state: &str,
+    expected: i64,
+) -> db::Result<Option<Vec<Step>>> {
+    let mut steps = Vec::new();
+    for item in db.extension_aggregate_list(&replay_filter(sid, state))? {
+        let Some(body) = item.content else {
+            return Ok(None);
+        };
+        match recover_step(body) {
+            Ok(step) => steps.push(step),
+            Err(_) => return Ok(None),
+        }
+    }
+    steps.sort_unstable_by_key(|step| step.position);
+    Ok((steps.len() as i64 == expected).then_some(steps))
+}
+
+/// Settle a turn whose saved data cannot be replayed: drop its checkpoint and saved steps,
+/// then interrupt the run Vis read. A parked row left behind keeps the turn running and
+/// makes every later start trip on the same data. Only the row and the run Vis saw are
+/// touched, so a newer owner or a newer attempt keeps its work.
+fn abandon(db: &dyn db::Store, row: &db::PendingTurn, state: Option<&str>) -> db::Result<()> {
+    let current = db.parked_run(&row.turn_id)?;
+    if current.map(|now| now.owner) != Some(row.owner) {
+        return Ok(());
+    }
+    db.delete_pending_turn(&row.turn_id)?;
+    if let Some(state) = state {
+        db.extension_aggregate_delete(&replay_filter(&row.session_id, state))?;
+        db.interrupt_abandoned_run(&row.session_id, &row.turn_id, state)?;
+    }
+    Ok(())
+}
+
 pub(super) fn park(db: &dyn db::Store, run: &Run, clean: bool) -> db::Result<bool> {
     let Some(row) = db.parked_run(&run.turn_id)? else {
         return Ok(false);
@@ -166,11 +207,16 @@ impl NativeStore {
             if row.owner.owner_pid.is_some_and(pid_alive) {
                 return Ok(None);
             };
-            let Some(mut checkpoint) = Checkpoint::read(&row) else {
-                return Ok(None);
-            };
             let tid = &row.turn_id;
             let sid = &row.session_id;
+            let Some(mut checkpoint) = Checkpoint::read(&row) else {
+                // A checkpoint Vis cannot read cannot resume. Settle its turn so the
+                // damaged row does not block this turn or the rest of the start.
+                glog!(session = sid; "Cannot read the turn checkpoint: {tid}");
+                let newest = w.db.turn_states(tid)?.pop().map(|state| state.state_id);
+                abandon(&*w.db, &row, newest.as_deref())?;
+                return Ok(None);
+            };
             let mut versions = w.db.turn_states(tid)?.into_iter();
             let initial = versions.next();
             let stored = w.db.session_turn(sid, tid)?;
@@ -194,19 +240,14 @@ impl NativeStore {
                 w.db.interrupt_abandoned_run(sid, tid, &initial.state_id)?;
                 return Ok(None);
             }
-            let mut steps = Vec::new();
-            for item in
-                w.db.extension_aggregate_list(&replay_filter(sid, &initial.state_id))?
-            {
-                let Some(body) = item.content else {
-                    return Err(db::Error::Invalid("Missing model replay data."));
-                };
-                steps.push(recover_step(body)?);
-            }
-            steps.sort_unstable_by_key(|step| step.position);
-            if steps.len() as i64 != initial.iteration_count {
-                return Err(db::Error::Invalid("Incomplete model replay data."));
-            }
+            let replay = replay_steps(&*w.db, sid, &initial.state_id, initial.iteration_count)?;
+            let Some(steps) = replay else {
+                // The saved steps are damaged, so this turn cannot resume with its own
+                // history. Interrupt it instead of stopping every later turn.
+                glog!(session = sid; "Cannot replay the turn steps: {tid}");
+                abandon(&*w.db, &row, Some(&initial.state_id))?;
+                return Ok(None);
+            };
             checkpoint.turn.position = u64::try_from(stored.meta.position).ok();
             checkpoint.clean = false;
             checkpoint.publisher_parked = false;
@@ -327,6 +368,217 @@ mod tests {
             );
         }
         drop(reopened);
+        worker.join().unwrap();
+    }
+
+    /// A session with one parked turn, its checkpoint and `steps` saved model steps.
+    /// `damaged` writes the checkpoint payload Vis cannot read.
+    async fn parked(store: &NativeStore, steps: usize, damaged: bool) -> Run {
+        let run = store
+            .call(move |w| {
+                let sid = w.db.session_create(&db::NewSession {
+                    root: "/work".into(),
+                    ..Default::default()
+                })?;
+                let tid = format!("turn-{sid}");
+                let mut turn: Turn = serde_json::from_value(json!({
+                    "session_id":sid,"turn_id":tid,"status":"streaming","request_kind":"user",
+                    "created_at":1,"started_at":1,"request":"Question"
+                }))?;
+                turn.input.request = "Question".into();
+                let mut pending = Checkpoint::initial(&turn, None).pending();
+                if damaged {
+                    pending.payload = Value::Null;
+                }
+                let claim = w.db.claim_recoverable_turn(
+                    &db::NewTurn {
+                        id: Some(tid.clone()),
+                        session_id: sid.clone(),
+                        user_request: Some(turn.input.request.clone()),
+                        status: Some(db::TurnStatus::Running),
+                        ..Default::default()
+                    },
+                    &Default::default(),
+                    None,
+                    Some(&pending),
+                )?;
+                Ok(Run {
+                    session_id: sid,
+                    turn_id: tid,
+                    run_id: claim.state_id,
+                })
+            })
+            .await
+            .unwrap();
+        for position in 1..=steps {
+            let step: Step = serde_json::from_value(json!({
+                "position":position,"turn_position":1,
+                "assistant":text_message(Role::Assistant,format!("step {position}")),
+                "input":[text_message(Role::User,"Context")],
+                "forms":[],"follow_up":[text_message(Role::User,"Continue")],
+            }))
+            .unwrap();
+            assert!(
+                store
+                    .turn_record(
+                        run.clone(),
+                        vis_engine::driver::Record::Step(Box::new(step)),
+                        None,
+                        None,
+                        None
+                    )
+                    .await
+                    .unwrap()
+                    .0
+            );
+        }
+        run
+    }
+
+    /// Remove the saved steps of `run` and, when `corrupt`, leave one step Vis cannot read.
+    async fn damage(store: &NativeStore, run: &Run, corrupt: bool) {
+        let run = run.clone();
+        store
+            .call(move |w| {
+                let Some(state) = w.db.turn_states(&run.turn_id)?.into_iter().next() else {
+                    return Ok(());
+                };
+                w.db.extension_aggregate_delete(&replay_filter(&run.session_id, &state.state_id))?;
+                if corrupt {
+                    w.db.extension_aggregate_put(&db::NewAggregate {
+                        extension_id: OWNER.into(),
+                        aggregate_key: json!("1"),
+                        kind: json!(ITERATION),
+                        index_data: None,
+                        content: Some(json!("not a step")),
+                        scope: db::AggregateScope {
+                            session_soul_id: Some(run.session_id.clone()),
+                            session_turn_state_id: Some(state.state_id.clone()),
+                            ..Default::default()
+                        },
+                    })?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    /// The turn status and the number of saved steps left by a damaged `run`.
+    async fn settled(store: &NativeStore, run: &Run) -> (Option<db::TurnStatus>, usize) {
+        let run = run.clone();
+        store
+            .call(move |w| {
+                let status =
+                    w.db.session_turn(&run.session_id, &run.turn_id)?
+                        .map(|turn| turn.meta.status);
+                let steps = match w.db.turn_states(&run.turn_id)?.into_iter().next() {
+                    Some(state) => w
+                        .db
+                        .extension_aggregate_list(&replay_filter(&run.session_id, &state.state_id))?
+                        .len(),
+                    None => 0,
+                };
+                Ok((status, steps))
+            })
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_damaged_turn_does_not_stop_the_turns_that_can_resume() {
+        let home = super::super::tests::Shadow::new();
+        let path = home.0.join("db").to_string_lossy().into_owned();
+        let (store, opened, worker) = NativeStore::start(path, home.0.clone()).unwrap();
+        opened.await.unwrap().unwrap();
+        let good = parked(&store, 1, false).await;
+        let missing = parked(&store, 1, false).await;
+        let corrupt = parked(&store, 1, false).await;
+        let unreadable = parked(&store, 0, true).await;
+        damage(&store, &missing, false).await;
+        damage(&store, &corrupt, true).await;
+
+        // The start scans every pending row. One damaged turn must not stop the scan.
+        let owner = db::PendingOwner {
+            owner_pid: Some(i64::from(std::process::id())),
+            owner_started_at: None,
+        };
+        let mut resumed = Vec::new();
+        for row in store.pending_turns().await.unwrap().turns {
+            let tid = row.turn_id.clone();
+            if let Some(got) = store.resume_turn(row, owner, None).await.unwrap() {
+                assert_eq!(got.steps.len(), 1);
+                resumed.push(tid);
+            }
+        }
+        assert_eq!(resumed, vec![good.turn_id.clone()]);
+        for run in [&missing, &corrupt, &unreadable] {
+            assert_eq!(
+                settled(&store, run).await,
+                (Some(db::TurnStatus::Interrupted), 0),
+                "{}",
+                run.turn_id
+            );
+        }
+        let left: Vec<String> = store
+            .pending_turns()
+            .await
+            .unwrap()
+            .turns
+            .into_iter()
+            .map(|row| row.turn_id)
+            .collect();
+        assert_eq!(left, vec![good.turn_id.clone()]);
+        drop(store);
+        worker.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_damaged_row_that_another_owner_took_is_left_alone() {
+        let home = super::super::tests::Shadow::new();
+        let path = home.0.join("db").to_string_lossy().into_owned();
+        let (store, opened, worker) = NativeStore::start(path, home.0.clone()).unwrap();
+        opened.await.unwrap().unwrap();
+        let run = parked(&store, 1, true).await;
+        let stale = store.pending_turns().await.unwrap().turns.remove(0);
+        let state = store
+            .call({
+                let run = run.clone();
+                move |w| Ok(w.db.turn_states(&run.turn_id)?.pop().unwrap().state_id)
+            })
+            .await
+            .unwrap();
+        // Another gateway takes the row over between the listing and the resume. Its
+        // process is gone again, so the stale row is the one that reaches the resume.
+        let taken = db::PendingOwner {
+            owner_pid: Some(4_000_000),
+            owner_started_at: None,
+        };
+        assert!(
+            store
+                .call({
+                    let stale = stale.clone();
+                    move |w| w.db.swap_parked_run(&stale, &state, taken, &Value::Null)
+                })
+                .await
+                .unwrap()
+        );
+        let resumed = store
+            .resume_turn(
+                stale,
+                db::PendingOwner {
+                    owner_pid: Some(i64::from(std::process::id())),
+                    owner_started_at: None,
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(resumed.is_none());
+        let mut left = store.pending_turns().await.unwrap().turns;
+        assert_eq!(left.len(), 1);
+        assert_eq!(left.remove(0).owner, taken);
+        drop(store);
         worker.join().unwrap();
     }
 
