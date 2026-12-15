@@ -6,6 +6,7 @@ These pages describe the gateway.
 - [Companion push relay](../../crates/relay/README.md)
 - [Providers](providers.md)
 - [Turn engine](engine.md)
+- [Prompt injection: proposal and delivery plan](injection.md)
 - [Guest and jail](guest.md)
 - [Inference](inference.md)
 - [Store](store.md)
