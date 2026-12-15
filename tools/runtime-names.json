@@ -152,25 +152,25 @@
     "contract/schema/toggle.json": {
       "20439200090afbc98bdb74660c7bdae69fcfabe6460bb21bdb8ca0112c0daef5": 1
     },
-    "crates/core/vis-gateway-core/src/routes/decisions.rs": {
+    "crates/gateway/vis-gateway-core/src/routes/decisions.rs": {
       "50f674f6b0bc4f50bd5bcad4974120d202552ad382113748bda2884ffb94d15f": 1,
       "620ce38e221f654a3c17c9f1d7e2bc4b03ec973a26e12e1b79e342cea39bafb6": 1,
       "89794130a18dd4cb0faf265fdd53666a0996cf909b3feec74d0ba57a6b7b7cc2": 1,
       "debf4c24957065d5335bb90ecbccbe903728072afb9ffb3c469ab5878f7e9ea2": 2
     },
-    "crates/core/vis-gateway-core/src/routes/manual.rs": {
+    "crates/gateway/vis-gateway-core/src/routes/manual.rs": {
       "dc43b40f0d7dd6b509c3e979d5f4dbcc801aeefcaebd2986e864dae1c64edd64": 1
     },
-    "crates/core/vis-gateway-core/src/routes/transcripts/export.rs": {
+    "crates/gateway/vis-gateway-core/src/routes/transcripts/export.rs": {
       "6cb6b05b86ba6c335e3ba4bbb5d31652ba3e21511dd4110e647af3b1ac6e0fb1": 1
     },
-    "crates/core/vis-gateway-core/src/routes/transcripts/export/markdown.rs": {
+    "crates/gateway/vis-gateway-core/src/routes/transcripts/export/markdown.rs": {
       "776648746476eece7b9743fa828d7ab19134611d3e6d092e1f053c0dfa808067": 1
     },
-    "crates/core/vis-gateway-core/tests/extensions.rs": {
+    "crates/gateway/vis-gateway-core/tests/extensions.rs": {
       "f3124d6581d1bb6edc3d755bb25518f9ac6c5b010d8573dffa648e91177d3c24": 1
     },
-    "crates/core/vis-gateway-core/tests/provider_routes.rs": {
+    "crates/gateway/vis-gateway-core/tests/provider_routes.rs": {
       "11a9a1b33c0e9ede5f874230752b1472aba9ae29c895dfeec1da691aa7f8f296": 1
     },
     "crates/guest/vis-guest/src/native.rs": {
@@ -355,24 +355,24 @@
     "bin/stage-linux-jail-test": 1,
     "bin/test-env": 2,
     "bin/test-release": 1,
-    "crates/core/vis-config/src/builtins.json": 1,
-    "crates/core/vis-config/tests/config.rs": 7,
-    "crates/host/vis-cli/src/lib.rs": 1,
-    "crates/host/vis-cli/src/specs.rs": 1,
-    "crates/host/vis-cli/tests/cli.rs": 6,
-    "crates/host/vis-gateway-server/src/host/extensions/approval/programs.rs": 2,
-    "crates/host/vis-gateway-server/src/host/extensions/loose_review.rs": 5,
-    "crates/host/vis-gateway-server/src/host/extensions/loose_review/cli.rs": 2,
-    "crates/host/vis-gateway-server/src/host/extensions/loose_review/tests.rs": 4,
-    "crates/host/vis-gateway-server/src/host/extensions/package/session/loose.rs": 6,
-    "crates/host/vis-gateway-server/src/host/extensions/package/session/services/host_exec/tests.rs": 2,
-    "crates/host/vis-gateway-server/src/host/runtime.rs": 5,
-    "crates/host/vis-gateway-server/src/host/runtime/doctor.rs": 5,
-    "crates/host/vis-gateway-server/src/host/runtime/interpreter.rs": 74,
-    "crates/host/vis-gateway-server/src/store/tests.rs": 2,
-    "crates/host/vis-gateway-server/src/turns/fixture.rs": 1,
-    "crates/host/vis-gateway-server/tests/extension_cli.rs": 1,
-    "crates/host/vis-gateway-server/tests/start.rs": 2,
+    "crates/gateway/vis-config/src/builtins.json": 1,
+    "crates/gateway/vis-config/tests/config.rs": 7,
+    "crates/cli/vis-cli/src/lib.rs": 1,
+    "crates/cli/vis-cli/src/specs.rs": 1,
+    "crates/cli/vis-cli/tests/cli.rs": 6,
+    "crates/gateway/vis-gateway-server/src/host/extensions/approval/programs.rs": 2,
+    "crates/gateway/vis-gateway-server/src/host/extensions/loose_review.rs": 5,
+    "crates/gateway/vis-gateway-server/src/host/extensions/loose_review/cli.rs": 2,
+    "crates/gateway/vis-gateway-server/src/host/extensions/loose_review/tests.rs": 4,
+    "crates/gateway/vis-gateway-server/src/host/extensions/package/session/loose.rs": 6,
+    "crates/gateway/vis-gateway-server/src/host/extensions/package/session/services/host_exec/tests.rs": 2,
+    "crates/gateway/vis-gateway-server/src/host/runtime.rs": 5,
+    "crates/gateway/vis-gateway-server/src/host/runtime/doctor.rs": 5,
+    "crates/gateway/vis-gateway-server/src/host/runtime/interpreter.rs": 74,
+    "crates/gateway/vis-gateway-server/src/store/tests.rs": 2,
+    "crates/gateway/vis-gateway-server/src/turns/fixture.rs": 1,
+    "crates/gateway/vis-gateway-server/tests/extension_cli.rs": 1,
+    "crates/gateway/vis-gateway-server/tests/start.rs": 2,
     "crates/inference/vis-infer/c/Makefile.upstream": 12,
     "crates/inference/vis-infer/c/tests/mk_tiny_model.py": 2,
     "crates/inference/vis-infer/tools/convert.py": 1,

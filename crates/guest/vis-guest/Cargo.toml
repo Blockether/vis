@@ -20,8 +20,8 @@ native = [
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.157"
 sha2 = { version = "=0.10.9", default-features = false, optional = true }
-vis-codec = { path = "../../core/vis-codec", optional = true }
-vis-policy = { path = "../../core/vis-policy", optional = true }
+vis-codec = { path = "../../wire/vis-codec", optional = true }
+vis-policy = { path = "../../security/vis-policy", optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { version = "=0.2.191", optional = true }

@@ -74,8 +74,8 @@ workspace
 # A second run uses the binary; dirty path dependencies invalidate it.
 unset CARGO_BUILD_TARGET CARGO_TARGET_DIR
 export VIS_XTASK_CACHE="$repo/.git/tools"
-mkdir -p crates/core/vis-codec target/debug
-echo first >crates/core/vis-codec/lib.rs
+mkdir -p crates/wire/vis-codec target/debug
+echo first >crates/wire/vis-codec/lib.rs
 cat >bin/cargo <<'EOF'
 #!/bin/sh
 echo build >>.git/builds
@@ -84,6 +84,6 @@ EOF
 bin/xtask check >/dev/null
 bin/xtask check >/dev/null
 [ "$(cat .git/builds)" = build ]
-echo second >crates/core/vis-codec/lib.rs
+echo second >crates/wire/vis-codec/lib.rs
 bin/xtask check >/dev/null
 [ "$(wc -l <.git/builds)" -eq 2 ]

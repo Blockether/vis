@@ -500,7 +500,7 @@ fn engine_help_and_version_have_the_pinned_shape() {
     assert!(result.stderr.is_empty());
     assert_eq!(
         result.stdout,
-        include_bytes!("../../vis-cli/tests/fixtures/root-help.txt")
+        include_bytes!("../../../cli/vis-cli/tests/fixtures/root-help.txt")
     );
     let result = Command::new(env!("CARGO_BIN_EXE_vis"))
         .env_clear()

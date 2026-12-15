@@ -167,7 +167,7 @@ l_anon.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.0:
         sections = [(100, 8, text), (200, 15, const), (300, 3, "__LINKEDIT,__fake")]
         atoms = {text: {(100, 6): ("some", "tokio", "tokio.o", "_some")},
                  const: {(203, 10): ("anon", TOOL["UNKNOWN"], "lto.o", "_anon")}}
-        assets = {const: [(205, 4, "crates/core/vis-gateway-core/schema.zst")]}
+        assets = {const: [(205, 4, "crates/gateway/vis-gateway-core/schema.zst")]}
         rows, totals = TOOL["ownership"](sections, atoms, assets, 30)
         self.assertEqual(totals, (8, 15, 7))
         self.assertEqual(dict((name, sizes) for name, *sizes in rows), {
@@ -236,6 +236,6 @@ ldr s0, [x0, lCPI1_0@PAGEOFF]
 
     def test_shared_contents_do_not_get_one_asset_owner(self):
         const = "__TEXT,__const"
-        assets = {const: [(203, 2, "crates/core/vis-gateway-core/a"), (203, 2, "crates/core/vis-codec/b")]}
+        assets = {const: [(203, 2, "crates/gateway/vis-gateway-core/a"), (203, 2, "crates/wire/vis-codec/b")]}
         rows, _ = TOOL["ownership"]([(203, 2, const)], {}, assets, None)
         self.assertEqual(rows, [(TOOL["SHARED_CONSTANTS"], 0, 2, 0)])

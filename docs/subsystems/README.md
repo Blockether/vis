@@ -12,12 +12,16 @@ These pages describe the gateway.
 
 ## Crate groups
 
-- [core](../../crates/core/README.md)
+- [gateway](../../crates/gateway/README.md)
+- [engine](../../crates/engine/README.md)
+- [wire](../../crates/wire/README.md)
+- [security](../../crates/security/README.md)
+- [cli](../../crates/cli/README.md)
+- [relay](../../crates/relay/README.md)
 - [llm](../../crates/llm/README.md)
 - [inference](../../crates/inference/README.md)
 - [tools](../../crates/tools/README.md)
 - [guest](../../crates/guest/README.md)
 - [store](../../crates/store/README.md)
-- [host](../../crates/host/README.md)
 - [test](../../crates/test/README.md)
 - [sdk](../../crates/sdk/README.md) — Rust extension workers and their test host.

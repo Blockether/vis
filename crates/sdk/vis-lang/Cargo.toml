@@ -11,7 +11,7 @@ default = []
 manifest = ["dep:schemars", "vis-extension/manifest", "vis-contract/manifest"]
 
 [dependencies]
-vis-contract = { path = "../../core/vis-contract" }
+vis-contract = { path = "../../wire/vis-contract" }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 vis-extension = { path = "../vis-extension", default-features = false }

@@ -69,13 +69,13 @@ export const LINT_RESULT = run('lint-result', 'rs.lint_code', 800, {
     { id: 'files', label: '41 files' },
   ] }],
   sections: [{
-    headline: 'gateway/state.rs', trail: ['crates/host'], summary: '2 errors', content: [
+    headline: 'gateway/state.rs', trail: ['crates/gateway'], summary: '2 errors', content: [
       { type: 'compare', rows: [{ label: 'error', text: 'cannot find value `sesion_id` in this scope', tone: 'error' }] },
       { type: 'code', language: 'rust', start_line: 9617, marks: [9617], text: 'if let Some(tree) = export(db, sesion_id) {' },
       { type: 'text', text: 'this function takes 2 arguments but 3 arguments were supplied' },
     ],
   }, {
-    headline: 'util.rs', trail: ['crates/host'], summary: '3 warnings', content: [
+    headline: 'util.rs', trail: ['crates/gateway'], summary: '3 warnings', content: [
       { type: 'text', text: 'unused variables: `done`, `index`, `state`' },
     ],
   }],

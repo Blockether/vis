@@ -11,7 +11,7 @@ name = "vis-agent"
 path = "src/main.rs"
 
 [dependencies]
-vis-gateway-server = { path = "../vis-gateway-server" }
+vis-gateway-server = { path = "../../gateway/vis-gateway-server" }
 vis-guest = { path = "../../guest/vis-guest", features = ["native"] }
 vis-providers = { path = "../../llm/vis-providers" }
 vis-model = { path = "../../llm/vis-model", features = ["native"] }

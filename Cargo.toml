@@ -1,13 +1,16 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/core/*",
+    "crates/gateway/*",
+    "crates/engine/*",
+    "crates/wire/*",
+    "crates/security/*",
+    "crates/cli/*",
     "crates/llm/*",
     "crates/inference/*",
     "crates/tools/*",
     "crates/guest/*",
     "crates/store/*",
-    "crates/host/*",
     "crates/relay/*",
     "crates/test/*",
     "crates/sdk/*",
@@ -58,7 +61,7 @@ symphonia = { version = "=0.6.1", default-features = false, features = ["aiff", 
 tokio-util = { version = "=0.7.20", features = ["io"] }
 zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
-vis-expr = { path = "crates/core/vis-expr" }
+vis-expr = { path = "crates/wire/vis-expr" }
 vis-tui-grid = { path = "apps/vis-tui/crates/vis-tui-grid" }
 vis-tui-theme = { path = "apps/vis-tui/crates/vis-tui-theme" }
 vis-tui-wire = { path = "apps/vis-tui/crates/vis-tui-wire" }
@@ -269,4 +272,4 @@ opt-level = 3
 
 # cargo shear: idn.rs includes idn_props.rs as data.
 [workspace.metadata.cargo-shear]
-ignored-paths = ["crates/core/vis-schema/src/idn_props.rs"]
+ignored-paths = ["crates/wire/vis-schema/src/idn_props.rs"]

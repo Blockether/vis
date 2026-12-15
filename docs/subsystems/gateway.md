@@ -91,6 +91,6 @@ Use Cargo with at most two jobs. `bin/check --strict` gates releases and is the 
 
 ## Route registration
 
-Give each contract area a module in `crates/core/vis-gateway-core/src/routes/<area>.rs`. Register its `ROUTES` in `routes/mod.rs` once. Key entries by contract method and path template. Change only the area's table when adding an operation.
+Give each contract area a module in `crates/gateway/vis-gateway-core/src/routes/<area>.rs`. Register its `ROUTES` in `routes/mod.rs` once. Key entries by contract method and path template. Change only the area's table when adding an operation.
 
 `Gateway` handles path matching, admission and middleware. Handlers use `Gateway::services()` for local async storage, routing, events and guest hooks. Native storage uses one owner thread and a bounded channel. Keep SQL types out of store records.

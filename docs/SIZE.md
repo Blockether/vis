@@ -30,7 +30,7 @@ CARGO_PROFILE_RELEASE_STRIP=none \
   --bin vis
 bin/size-link-map target/vis.map target/vis \
   --image target/aarch64-apple-darwin/release/vis \
-  --asset crates/core/vis-gateway-core/src/routes/openapi.gen.json.zst
+  --asset crates/gateway/vis-gateway-core/src/routes/openapi.gen.json.zst
 head -201 target/vis-text.tsv
 ```
 

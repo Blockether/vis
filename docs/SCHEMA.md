@@ -11,7 +11,7 @@ References resolve within the document, the bundled meta-schema or the runner's 
 
 Regex compilation and schema nesting are bounded. `pattern` and `patternProperties` lack lookaround and backreferences. The `regex` format checks syntax only. Some regex syntax and errors differ from Skjema. IDN checks use Skjema ranges with partial Unicode normalization. Exact JSON numbers drive comparisons. Only number errors use doubles.
 
-Skjema 0.3.5 supplies the meta-schema. Generate `crates/core/vis-schema/src/idn_props.rs` from Skjema derived and joining properties and Unicode character properties. See `crates/core/vis-schema/NOTICE`.
+Skjema 0.3.5 supplies the meta-schema. Generate `crates/wire/vis-schema/src/idn_props.rs` from Skjema derived and joining properties and Unicode character properties. See `crates/wire/vis-schema/NOTICE`.
 
 ## Tests
 

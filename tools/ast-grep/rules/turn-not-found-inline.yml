@@ -7,4 +7,4 @@ rule:
 files:
   - crates/**/*.rs
 ignores:
-  - crates/core/vis-gateway-core/src/http.rs
+  - crates/gateway/vis-gateway-core/src/http.rs

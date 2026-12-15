@@ -124,15 +124,15 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
     }
     let outputs: Vec<(PathBuf, Vec<u8>)> = vec![
         (
-            root.join("crates/core/vis-events/src/attach_limits.rs"),
+            root.join("crates/engine/vis-events/src/attach_limits.rs"),
             attach_limits.into_bytes(),
         ),
         (
-            root.join("crates/core/vis-contract/src/routes_gen.rs"),
+            root.join("crates/wire/vis-contract/src/routes_gen.rs"),
             routes(&schema).into_bytes(),
         ),
         (
-            root.join("crates/core/vis-contract/src/limits_gen.rs"),
+            root.join("crates/wire/vis-contract/src/limits_gen.rs"),
             limits(&schema).into_bytes(),
         ),
         (
@@ -140,19 +140,19 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
             session_peer_limits.into_bytes(),
         ),
         (
-            root.join("crates/core/vis-gateway-core/src/contract_data.rs"),
+            root.join("crates/gateway/vis-gateway-core/src/contract_data.rs"),
             contract_data(&schema, &openapi::read_schema(root, "voice")).into_bytes(),
         ),
         (
-            root.join("crates/core/vis-gateway-core/src/routes/openapi.gen.json.zst"),
+            root.join("crates/gateway/vis-gateway-core/src/routes/openapi.gen.json.zst"),
             pack(openapi.as_bytes()),
         ),
         (
-            root.join("crates/core/vis-gateway-core/src/routes/openapi-etag.gen.txt"),
+            root.join("crates/gateway/vis-gateway-core/src/routes/openapi-etag.gen.txt"),
             etag.into_bytes(),
         ),
         (
-            root.join("crates/core/vis-gateway-core/src/views/rules.gen.json.zst"),
+            root.join("crates/gateway/vis-gateway-core/src/views/rules.gen.json.zst"),
             pack(&view_rules::generate(
                 &openapi::read_schema(root, "view"),
                 &openapi::read_schema(root, "common"),
@@ -160,26 +160,26 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
         ),
         (
             root.join(
-                "crates/host/vis-gateway-server/src/host/extensions/package/session/loose/rules.gen.json.zst",
+                "crates/gateway/vis-gateway-server/src/host/extensions/package/session/loose/rules.gen.json.zst",
             ),
             pack(&extension_schema::project(root)),
         ),
         (
             root.join(
-                "crates/host/vis-gateway-server/src/host/extensions/package/session/services/contracts.gen.json.zst",
+                "crates/gateway/vis-gateway-server/src/host/extensions/package/session/services/contracts.gen.json.zst",
             ),
             pack(&contract_documents(root)),
         ),
         (
-            root.join("crates/core/vis-config/src/schema.gen.json.zst"),
+            root.join("crates/gateway/vis-config/src/schema.gen.json.zst"),
             pack(&config_schema::project(root)),
         ),
         (
-            root.join("crates/core/vis-config/src/builtins.gen.json.zst"),
-            asset("crates/core/vis-config/src/builtins.json")?,
+            root.join("crates/gateway/vis-config/src/builtins.gen.json.zst"),
+            asset("crates/gateway/vis-config/src/builtins.json")?,
         ),
         (
-            root.join("crates/core/vis-gateway-core/src/routes/speech/voices.gen.json.zst"),
+            root.join("crates/gateway/vis-gateway-core/src/routes/speech/voices.gen.json.zst"),
             pack(&speech_catalog::generate(root)),
         ),
         (
@@ -187,7 +187,7 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
             asset("contract/engine/resources/db/sqlite/schema.sql")?,
         ),
         (
-            root.join("crates/core/vis-engine/src/prompts.gen.txt.zst"),
+            root.join("crates/engine/vis-engine/src/prompts.gen.txt.zst"),
             pack(&prompts),
         ),
         (

@@ -6,6 +6,6 @@ note: Seven copies in vis-gateway-server had three different casts. Other crates
 rule:
   pattern: SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis()
 files:
-  - crates/host/vis-gateway-server/src/**/*.rs
+  - crates/gateway/vis-gateway-server/src/**/*.rs
 ignores:
-  - crates/host/vis-gateway-server/src/server.rs
+  - crates/gateway/vis-gateway-server/src/server.rs

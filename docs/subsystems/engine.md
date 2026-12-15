@@ -1,6 +1,6 @@
 # Engine behavior
 
-`vis-engine` runs turns without runtime code or I/O. Tests are in `crates/core/vis-engine/tests`.
+`vis-engine` runs turns without runtime code or I/O. Tests are in `crates/engine/vis-engine/tests`.
 
 | Behavior | Owner | Test | State |
 | --- | --- | --- | --- |

@@ -57,12 +57,12 @@ jobs:
           # The TUI embeds the version but not the commit. Include its local
           # dependencies, embedded files, build recipe and pinned toolchain.
           key=$(git ls-files -s -- Cargo.lock '**/Cargo.toml' Cargo.toml .cargo rust-toolchain.toml \
-            apps/vis-tui crates/core/vis-expr contract resources/oauth-loopback.html \
+            apps/vis-tui crates/wire/vis-expr contract resources/oauth-loopback.html \
             .github/workflows/release-target.yml | git hash-object --stdin)
           echo "tui_key=$version-$key" >> "$GITHUB_OUTPUT"
           # The rendered manual includes platform-specific runtime pages.
           manual=$(git ls-files -s -- resources/vis-docs contract/engine/runtimes.lock \
-            crates/xtask crates/core/vis-codec Cargo.toml Cargo.lock rust-toolchain.toml \
+            crates/xtask crates/wire/vis-codec Cargo.toml Cargo.lock rust-toolchain.toml \
             .cargo bin/release bin/manual-id | git hash-object --stdin)
           echo "manual_key=$manual" >> "$GITHUB_OUTPUT"
           if [ "$REBUILD" = true ] || [ "$version" != "$workspace" ]; then exit 0; fi

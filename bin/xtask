@@ -11,7 +11,7 @@ key=$({
     rustc -vV
     printf '%s\n' "${RUSTFLAGS:-}" "${CARGO_ENCODED_RUSTFLAGS:-}" "${CARGO_BUILD_RUSTFLAGS:-}"
     git ls-files -z --cached --others --exclude-standard -- Cargo.lock Cargo.toml .cargo \
-        crates/xtask crates/core/vis-codec crates/core/vis-contract | xargs -0 shasum -a 256
+        crates/xtask crates/wire/vis-codec crates/wire/vis-contract | xargs -0 shasum -a 256
 } | git hash-object --stdin) || exec cargo run --locked -q -j"$jobs" -p xtask -- "$@"
 tool=$VIS_XTASK_CACHE/$key
 if [[ ! -x $tool ]]; then

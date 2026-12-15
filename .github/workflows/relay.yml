@@ -6,7 +6,7 @@ on:
     branches: [main]
     paths:
       - "crates/relay/**"
-      - "crates/core/vis-contract/**"
+      - "crates/wire/vis-contract/**"
       - "Cargo.lock"
       - "Cargo.toml"
       - "rust-toolchain.toml"
@@ -15,7 +15,7 @@ on:
   pull_request:
     paths:
       - "crates/relay/**"
-      - "crates/core/vis-contract/**"
+      - "crates/wire/vis-contract/**"
       - "Cargo.lock"
       - "Cargo.toml"
       - "rust-toolchain.toml"

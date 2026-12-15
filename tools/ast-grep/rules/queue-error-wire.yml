@@ -11,4 +11,4 @@ rule:
 files:
   - crates/**/*.rs
 ignores:
-  - crates/core/vis-engine/src/queue.rs
+  - crates/engine/vis-engine/src/queue.rs

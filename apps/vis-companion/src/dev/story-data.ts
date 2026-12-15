@@ -224,7 +224,7 @@ export const ACTIVITY_CHRONOLOGY = projection({
         { type: 'file', id: 'src/components/ActivityPanel.tsx' },
         { type: 'file', id: 'src/components/ChatContent.tsx' },
         { type: 'file', id: 'src/index.css' },
-        { type: 'file', id: 'crates/core/vis-gateway-core/src/render.rs' },
+        { type: 'file', id: 'crates/gateway/vis-gateway-core/src/render.rs' },
         { type: 'file', id: 'src/lib/activity.ts' },
         { type: 'file', id: 'src/components/ui.tsx' },
       ],
@@ -1452,7 +1452,7 @@ export const STORY_QUEUE_CLIENT = {
 /** One bounded window of a session file, standing where a pressed path pointed. */
 export const STORY_FILE_WINDOW: FileWindow = {
   kind: 'text',
-  path: 'crates/core/vis-gateway-core/src/routes/files.rs',
+  path: 'crates/gateway/vis-gateway-core/src/routes/files.rs',
   line: 4902,
   first_line: 4897,
   lines: [

@@ -26,10 +26,10 @@ native-websocket = ["native", "websocket", "dep:futures-util", "dep:tokio-tungst
 
 [dependencies]
 serde_json = "=1.0.157"
-vis-codec = { path = "../../core/vis-codec" }
-vis-engine = { path = "../../core/vis-engine" }
+vis-codec = { path = "../../wire/vis-codec" }
+vis-engine = { path = "../../engine/vis-engine" }
 vis-providers = { path = "../vis-providers" }
-vis-gateway-core = { path = "../../core/vis-gateway-core", optional = true }
+vis-gateway-core = { path = "../../gateway/vis-gateway-core", optional = true }
 futures-util = { version = "=0.3.34", default-features = false, features = ["sink"], optional = true }
 getrandom = { version = "=0.4.3", optional = true }
 http = { version = "=1.6.0", optional = true }
