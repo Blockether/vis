@@ -5,6 +5,8 @@ check the exact operation before it takes effect, even when the detector found
 nothing. Keep secret masking and jail limits independent. A clean score, a model
 reply and a user correction cannot grant access.
 
+See the [design, prototype and comparison](injection-design.md) for the first MCP gate.
+
 ## Why not require a model?
 
 The [gateway benchmark](../../crates/gateway/vis-gateway-server/src/turns/guard_bench.rs)
