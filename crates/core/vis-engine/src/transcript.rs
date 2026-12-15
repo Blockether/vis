@@ -447,7 +447,7 @@ pub fn project_history(
     ledger: &[Intent],
 ) -> Vec<Message> {
     let mut messages = Vec::new();
-    let mut shown = Vec::new();
+    let mut shown = vec![false; ledger.len()];
     let visible = Visibility::new(ledger);
     for (turn, steps) in history {
         let Some(pos) = turn.position.filter(|p| *p < current_position) else {
@@ -460,32 +460,32 @@ pub fn project_history(
         {
             continue;
         }
-        if let Some(owner) = visible.owner(pos, None) {
-            push_gist(&mut messages, &mut shown, owner);
+        if let Some(owner) = visible.owner_index(pos, None) {
+            push_gist(&mut messages, &mut shown, &visible, owner);
             // A newer step-level fold can retain its own new gist.
             for step in *steps {
-                if let Some(owner) = visible.owner(
+                if let Some(owner) = visible.owner_index(
                     pos,
                     Some(Scope {
                         turn: pos,
                         iteration: step.position,
                     }),
                 ) {
-                    push_gist(&mut messages, &mut shown, owner);
+                    push_gist(&mut messages, &mut shown, &visible, owner);
                 }
             }
             continue;
         }
         messages.push(text_message(Role::User, &turn.presentation.request));
         for step in *steps {
-            if let Some(owner) = visible.owner(
+            if let Some(owner) = visible.owner_index(
                 pos,
                 Some(Scope {
                     turn: pos,
                     iteration: step.position,
                 }),
             ) {
-                push_gist(&mut messages, &mut shown, owner);
+                push_gist(&mut messages, &mut shown, &visible, owner);
             } else if step.answer.is_none() {
                 messages.extend(step.replay(target, Some(pos)));
             }
@@ -498,40 +498,44 @@ pub fn project_history(
         current_steps,
         current_position,
         target,
-        ledger,
+        &visible,
     );
     messages
 }
 
-pub(crate) fn push_current<'a>(
+pub(crate) fn push_current(
     messages: &mut Vec<Message>,
-    shown: &mut Vec<&'a Intent>,
+    shown: &mut [bool],
     steps: &[Step],
     position: u64,
     target: Option<&Route>,
-    ledger: &'a [Intent],
+    visible: &Visibility<'_>,
 ) {
-    let visible = Visibility::new(ledger);
     for step in steps {
-        if let Some(owner) = visible.owner(
+        if let Some(owner) = visible.owner_index(
             position,
             Some(Scope {
                 turn: position,
                 iteration: step.position,
             }),
         ) {
-            push_gist(messages, shown, owner);
+            push_gist(messages, shown, visible, owner);
         } else {
             messages.extend(step.replay(target, None));
         }
     }
 }
 
-fn push_gist<'a>(messages: &mut Vec<Message>, shown: &mut Vec<&'a Intent>, owner: &'a Intent) {
-    if !shown.iter().any(|other| std::ptr::eq(*other, owner))
-        && let Some(message) = fold_message(owner)
+fn push_gist(
+    messages: &mut Vec<Message>,
+    shown: &mut [bool],
+    visible: &Visibility<'_>,
+    owner: usize,
+) {
+    if let Some(sent) = shown.get_mut(owner)
+        && !std::mem::replace(sent, true)
+        && let Some(message) = visible.intents().get(owner).and_then(fold_message)
     {
-        shown.push(owner);
         messages.push(message);
     }
 }

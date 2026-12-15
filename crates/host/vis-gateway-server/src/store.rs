@@ -110,6 +110,7 @@ fn finish_fork(w: &Worker, id: &str, through: &str, root: &str) -> db::Result<St
 }
 
 struct Worker {
+    shells: context::ShellSamples,
     db: Box<dyn db::Store>,
     creates: BTreeMap<String, (Instant, SessionFacts)>,
     replay_history: BTreeMap<String, turns::ReplayHistory>,
@@ -133,10 +134,12 @@ impl Worker {
         self.creates.get(key).map(|(_, facts)| facts.clone())
     }
 
-    fn delete_session_tree(&self, id: &str) -> db::Result<Vec<String>> {
+    fn delete_session_tree(&mut self, id: &str) -> db::Result<Vec<String>> {
         let deleted = self.db.session_delete_tree(id)?.deleted_session_ids;
         // The store writer also publishes checkpoints and copies fork state.
         for id in &deleted {
+            self.shells.remove(id);
+            self.views.invalidate(id);
             if let Err(error) = remove_checkpoints(&self.home, id) {
                 glog!(session = id; "Cannot remove a deleted session checkpoint: {error}");
             }
@@ -154,7 +157,7 @@ type Job = (Work, oneshot::Sender<Reply>);
 
 #[derive(Clone)]
 pub(crate) struct NativeStore {
-    view_revision: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    shells: context::ShellSamples,
     jobs: mpsc::Sender<Job>,
     #[cfg(test)]
     pub(crate) fail_history_read: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -165,11 +168,10 @@ pub(crate) struct NativeStore {
 }
 
 impl NativeStore {
-    pub(crate) fn view_revision(&self) -> u64 {
-        self.view_revision
-            .load(std::sync::atomic::Ordering::Acquire)
-    }
-    pub(crate) fn app_notes(&self, id: String) -> StoreFuture<'_, Vec<Value>> {
+    pub(crate) fn app_notes(
+        &self,
+        id: String,
+    ) -> StoreFuture<'_, (std::sync::Weak<()>, Vec<Value>)> {
         self.call(move |w| w.views.app_notes(&id))
     }
     /// Open a SQLite store at `path`, or in memory for `:memory:`.
@@ -187,7 +189,8 @@ impl NativeStore {
     ) -> io::Result<(Self, Opened, thread::JoinHandle<()>)> {
         let (jobs, mut inbox) = mpsc::channel::<Job>(64);
         let (opened, ready) = oneshot::channel();
-        let store_home = home.clone();
+        let store = Self::handle(jobs, home.clone());
+        let shells = store.shells.clone();
         let worker = thread::Builder::new()
             .name("vis-store".into())
             .spawn(move || {
@@ -205,6 +208,7 @@ impl NativeStore {
                     }
                 };
                 let mut worker = Worker {
+                    shells,
                     db,
                     creates: BTreeMap::new(),
                     replay_history: BTreeMap::new(),
@@ -235,14 +239,14 @@ impl NativeStore {
                 maintenance::run(&clock, &mut inbox, &mut worker, persistent);
                 worker.db.close();
             })?;
-        Ok((Self::handle(jobs, store_home), ready, worker))
+        Ok((store, ready, worker))
     }
 
     fn handle(jobs: mpsc::Sender<Job>, home: PathBuf) -> Self {
         Self {
             jobs,
+            shells: Default::default(),
             home,
-            view_revision: Default::default(),
             #[cfg(test)]
             fail_history_read: Default::default(),
             #[cfg(test)]
@@ -685,12 +689,7 @@ impl Store for NativeStore {
         self.call(move |w| w.views.list(sid.as_deref()))
     }
     fn view_put(&self, row: ViewRecord) -> StoreFuture<'_, ()> {
-        let revision = self.view_revision.clone();
-        self.call(move |w| {
-            w.views.put(&row)?;
-            revision.fetch_add(1, std::sync::atomic::Ordering::Release);
-            Ok(())
-        })
+        self.call(move |w| w.views.put(&row))
     }
 
     fn project_get(&self, id: String) -> StoreFuture<'_, Option<Project>> {
@@ -1144,11 +1143,17 @@ impl Store for NativeStore {
         let facts = self.call(move |w| {
             let mut facts = context::read(&*w.db, &id)?;
             if let Some(snapshot) = &mut facts {
-                snapshot.apps = w.views.app_notes(&id)?;
+                snapshot.apps = w.views.app_notes(&id)?.1;
             }
             Ok(facts)
         });
-        Box::pin(async move { Ok(facts.await?.map(|facts| facts.project(&sid))) })
+        Box::pin(async move {
+            Ok(facts.await?.map(|facts| {
+                let mut view = facts.project(&sid);
+                view["session_shells"] = Value::Object(self.shells.current(&sid));
+                view
+            }))
+        })
     }
     fn session_mark_read(
         &self,
@@ -1206,12 +1211,7 @@ impl Store for NativeStore {
         title: Option<String>,
         note: Option<String>,
     ) -> StoreFuture<'_, ()> {
-        let revision = self.view_revision.clone();
-        self.call(move |w| {
-            w.views.note(&sid, &id, title, note)?;
-            revision.fetch_add(1, std::sync::atomic::Ordering::Release);
-            Ok(())
-        })
+        self.call(move |w| w.views.note(&sid, &id, title, note))
     }
     fn artifact_meta(
         &self,
@@ -1302,6 +1302,82 @@ fn changed<'a, T: 'a>(work: StoreFuture<'a, T>) -> StoreFuture<'a, T> {
         crate::host::prompt_watch::bump();
         out
     })
+}
+
+#[cfg(test)]
+#[test]
+fn app_notes_share_reads_and_expire_only_for_the_written_session() {
+    use vis_gateway_core::views::Owner;
+
+    let home = tests::Shadow::new();
+    let mut views = ViewStore::new(&home.0);
+    let sid = "aaaaaaaa-0000-4000-8000-000000000001";
+    let other = "bbbbbbbb-0000-4000-8000-000000000002";
+    let id = "cccccccc-0000-4000-8000-000000000003";
+    let (empty, rows) = views.app_notes(sid).unwrap();
+    assert!(rows.is_empty());
+    let (peer, _) = views.app_notes(other).unwrap();
+    views.note(sid, "page", None, Some("first".into())).unwrap();
+    assert!(empty.upgrade().is_none());
+    let (page, rows) = views.app_notes(sid).unwrap();
+    assert_eq!(rows[0]["agent_note"], "first");
+    assert!(page.ptr_eq(&views.app_notes(sid).unwrap().0));
+
+    let mut row = ViewRecord {
+        owner: Owner::Extension("build".into()),
+        view: json!({"id":id,"session_id":sid,"placement":"attachment","agent_note":"app"}),
+        result: None,
+        reload: None,
+        logs: BTreeMap::new(),
+    };
+    views.put(&row).unwrap();
+    assert!(page.upgrade().is_none());
+    let (live, rows) = views.app_notes(sid).unwrap();
+    assert_eq!(rows.len(), 2);
+    row.result = Some(json!({}));
+    views.put(&row).unwrap();
+    assert!(live.upgrade().is_none());
+    assert_eq!(views.app_notes(sid).unwrap().1.len(), 1);
+    assert!(peer.ptr_eq(&views.app_notes(other).unwrap().0));
+}
+
+#[cfg(test)]
+#[test]
+fn app_notes_evict_idle_sessions() {
+    let home = tests::Shadow::new();
+    let mut views = ViewStore::new(&home.0);
+    let active = "aaaaaaaa-0000-4000-8000-000000000001";
+    let (hot, _) = views.app_notes(active).unwrap();
+    let (idle, _) = views
+        .app_notes("bbbbbbbb-0000-4000-8000-000000000002")
+        .unwrap();
+    for i in 0..64 {
+        let sid = format!("cccccccc-0000-4000-8000-{i:012}");
+        views.app_notes(&sid).unwrap();
+        assert!(hot.ptr_eq(&views.app_notes(active).unwrap().0));
+    }
+    assert!(idle.upgrade().is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn failed_note_writes_expire_cached_rows_and_reads_retry() {
+    let home = tests::Shadow::new();
+    let mut views = ViewStore::new(&home.0);
+    let sid = "aaaaaaaa-0000-4000-8000-000000000001";
+    views.note(sid, "page", None, Some("old".into())).unwrap();
+    let (old, _) = views.app_notes(sid).unwrap();
+    let path = home
+        .0
+        .join("gateway/rust-views")
+        .join(sid)
+        .join("page-notes.json");
+    fs::write(&path, b"[").unwrap();
+    assert!(views.note(sid, "page", None, None).is_err());
+    assert!(old.upgrade().is_none());
+    assert!(views.app_notes(sid).is_err());
+    fs::write(path, b"[]").unwrap();
+    assert!(views.app_notes(sid).unwrap().1.is_empty());
 }
 
 #[cfg(test)]

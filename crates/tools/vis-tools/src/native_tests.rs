@@ -886,6 +886,66 @@ fn bash_files(root: &std::path::Path) -> Vec<PathBuf> {
 }
 
 #[test]
+fn partial_remove_retries_only_the_files_still_owned() {
+    let root = Scratch::new();
+    let ids = Ids::default();
+    let clock = Time(Instant::now());
+    let launcher = TestLauncher(&root.0);
+    let processes = NativeProcesses::new(&launcher, root.0.clone());
+    let files = NativeFiles::new(&root, &ids);
+    let mut tools = Tools::new(&files, &root, &ids).with_processes(&processes, &clock);
+    let owner = caller("owner");
+    let handle = call(
+        &mut tools,
+        &owner,
+        "bash",
+        json!(["printf proof"]),
+        json!({"wait":5}),
+    );
+    assert_eq!(handle["snapshot"]["exit"], 0);
+    let remove = json!({"operation":"remove","options":{"id":handle["id"]}});
+    let paths = bash_files(&root.0);
+    assert_eq!(paths.len(), 3);
+    let blocked = &paths[2];
+    fs::remove_file(blocked).unwrap();
+    fs::create_dir(blocked).unwrap();
+    assert!(matches!(
+        tools.call(
+            &owner,
+            "session.shell_operation",
+            args(json!([]), remove.clone())
+        ),
+        Some(HostResult::Error { .. })
+    ));
+    assert_eq!(bash_files(&root.0), vec![blocked.clone()]);
+    assert_eq!(
+        call(
+            &mut tools,
+            &owner,
+            "session.shell_operation",
+            json!([]),
+            json!({"operation":"list","options":{"status":"finished"}})
+        ),
+        json!([handle["id"]])
+    );
+    fs::write(&paths[0], b"new owner").unwrap();
+    fs::remove_dir(blocked).unwrap();
+    fs::write(blocked, b"retry").unwrap();
+    assert_eq!(
+        call(
+            &mut tools,
+            &owner,
+            "session.shell_operation",
+            json!([]),
+            remove
+        ),
+        json!(true)
+    );
+    assert!(!blocked.exists());
+    assert_eq!(fs::read(&paths[0]).unwrap(), b"new owner");
+}
+
+#[test]
 fn removal_deletes_only_the_files_of_that_shell() {
     let root = Scratch::new();
     let ids = Ids::default();

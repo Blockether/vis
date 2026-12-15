@@ -1,6 +1,6 @@
 //! Sparse receipts for the current turn. Fold visibility is the transcript's, not the gist's.
 use super::render::SHELL_UPDATE_HEADER;
-use crate::fold::{Ledger, Scope, Visibility};
+use crate::fold::{Ledger, Scope};
 use std::collections::BTreeMap;
 use vis_gateway_core::services::ShellUpdate;
 
@@ -292,9 +292,9 @@ impl ShellSync {
         if self.revision == ledger.revision() {
             return;
         }
-        self.revision = ledger.revision();
-        let intents = ledger.borrow();
-        let visible = Visibility::new(&intents);
+        let snapshot = ledger.snapshot();
+        self.revision = snapshot.revision();
+        let visible = snapshot.visibility();
         let mut surviving = Vec::new();
         self.known = !self.unknown_base;
         for (iteration, frame) in self.frames.iter().rev() {

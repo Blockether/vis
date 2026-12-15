@@ -491,6 +491,8 @@ impl TurnStore for SqliteStore {
             let Some((sid, saved)) = saved else {
                 return Ok(false);
             };
+            // The first write pins inherited facts to this run for checkpoints.
+            let mut changed = !matches!(saved, Some(Value::Object(_)));
             let saved = match saved {
                 Some(value) => value,
                 None => context_cache::latest(db, &sid)?.unwrap_or(Value::Null),
@@ -501,13 +503,18 @@ impl TurnStore for SqliteStore {
             };
             for (key, value) in &fields {
                 if value.is_null() {
-                    merged.shift_remove(key);
-                } else {
+                    changed |= merged.shift_remove(key).is_some();
+                } else if merged.get(key) != Some(value) {
                     merged.insert(key.clone(), value.clone());
+                    changed = true;
                 }
             }
+            if !changed {
+                return Ok(true);
+            }
             let blob = payload::pack(&Value::Object(merged))?;
-            Ok(db.execute(
+            Ok(crate::execute_cached(
+                db,
                 "UPDATE session_turn_state SET ctx=?2 WHERE id=?1",
                 params![state, blob],
             )? != 0)
@@ -532,6 +539,40 @@ impl TurnStore for SqliteStore {
 mod prompt_queries {
     use super::*;
     use rusqlite::StatementStatus::VmStep;
+
+    #[test]
+    fn unchanged_context_accepts_the_run_without_writing() {
+        let store = SqliteStore::memory().unwrap();
+        let sid = store
+            .session_create(&crate::NewSession {
+                root: "/work".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let turn = store
+            .turn_create(&NewTurn {
+                session_id: sid,
+                ..Default::default()
+            })
+            .unwrap();
+        let state = store.turn_states(&turn).unwrap()[0].state_id.clone();
+        let merge = |tokens| {
+            let fields = serde_json::json!({
+                "session_utilization":{"latest_measured_input_tokens":tokens},
+                "session_council":null
+            });
+            store
+                .turn_merge_ctx(&turn, &state, fields.as_object().unwrap().clone())
+                .unwrap()
+        };
+        let changes = || store.writer_snapshot(|db| Ok(db.total_changes())).unwrap();
+        assert!(merge(100));
+        let before = changes();
+        assert!(merge(100));
+        assert_eq!(changes(), before);
+        assert!(merge(101));
+        assert!(changes() > before);
+    }
 
     #[test]
     fn prompt_tip_reads_do_not_scan_settled_history() {

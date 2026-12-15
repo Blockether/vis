@@ -420,7 +420,151 @@ impl SqliteStore {
     }
 }
 
+// Cache image IDs and turn ordinals. Always read live audiences, attempts and step status.
+// The writer sees local changes through triggers and external commits via data_version.
+fn image_ids(db: &Connection, sid: &str) -> Result<String> {
+    let Some(branch) = crate::sessions::latest_state(db, sid)? else {
+        return Ok("[]".into());
+    };
+    let version: i64 = db.pragma_query_value(None, "data_version", |r| r.get(0))?;
+    if one(
+        db,
+        "SELECT 1 FROM temp.sqlite_schema WHERE name='vis_image_ids'",
+        [],
+        |_| Ok(()),
+    )?
+    .is_none()
+    {
+        db.execute_batch(
+        "CREATE TEMP TABLE vis_image_ids(branch TEXT PRIMARY KEY, rev INTEGER, ids TEXT);
+         CREATE TEMP TRIGGER vis_image_insert AFTER INSERT ON main.session_attachment
+         WHEN NEW.media_type GLOB 'image/*' BEGIN DELETE FROM vis_image_ids; END;
+         CREATE TEMP TRIGGER vis_image_delete AFTER DELETE ON main.session_attachment
+         WHEN OLD.media_type GLOB 'image/*' BEGIN DELETE FROM vis_image_ids; END;
+         CREATE TEMP TRIGGER vis_image_update
+         AFTER UPDATE OF id,media_type,session_turn_soul_id ON main.session_attachment
+         BEGIN DELETE FROM vis_image_ids; END;
+         CREATE TEMP TRIGGER vis_image_move
+         AFTER UPDATE OF id,session_state_id,position ON main.session_turn_soul BEGIN DELETE FROM vis_image_ids; END;
+         CREATE TEMP TRIGGER vis_image_remove AFTER DELETE ON main.session_turn_soul
+         BEGIN DELETE FROM vis_image_ids; END;
+         CREATE TEMP TRIGGER vis_image_insert_turn AFTER INSERT ON main.session_turn_soul
+         WHEN EXISTS (SELECT 1 FROM session_turn_soul WHERE session_state_id=NEW.session_state_id AND position>NEW.position)
+           OR EXISTS (SELECT 1 FROM session_state WHERE parent_state_id=NEW.session_state_id)
+         BEGIN DELETE FROM vis_image_ids; END;
+         CREATE TEMP TRIGGER vis_image_parent
+         AFTER UPDATE OF id,parent_state_id ON main.session_state BEGIN DELETE FROM vis_image_ids; END;"
+        )?;
+    }
+    if let Some(ids) = one(
+        db,
+        "SELECT ids FROM vis_image_ids WHERE branch=?1 AND rev=?2",
+        params![branch, version],
+        |r| r.get(0),
+    )? {
+        return Ok(ids);
+    }
+    let ids = db.query_row(
+        &format!(
+            "{CHAIN}, {NUMBERED}
+        SELECT CASE WHEN EXISTS (
+            SELECT 1 FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id
+            CROSS JOIN session_attachment a ON a.session_turn_soul_id=q.id
+            WHERE a.media_type GLOB 'image/*')
+        THEN (SELECT json_group_array(json_array(a.id,q.ordinal))
+            FROM numbered q CROSS JOIN session_attachment a ON a.session_turn_soul_id=q.id
+            WHERE a.media_type GLOB 'image/*') ELSE '[]' END"
+        ),
+        [sid],
+        |r| r.get::<_, String>(0),
+    )?;
+    db.execute(
+        "INSERT OR REPLACE INTO vis_image_ids VALUES(?1,?2,?3)",
+        params![branch, version, ids],
+    )?;
+    db.execute(
+        "DELETE FROM vis_image_ids WHERE rowid IN
+        (SELECT rowid FROM vis_image_ids ORDER BY rowid DESC LIMIT -1 OFFSET 16)",
+        [],
+    )?;
+    Ok(ids)
+}
+
+// Positions can have gaps and restart in a child branch.
+const NUMBERED: &str = "numbered AS (
+    SELECT q.id,row_number() OVER (ORDER BY c.depth DESC,q.position) AS ordinal
+    FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id)";
+const THROUGH_CURRENT: &str = "JOIN chain c ON c.id=q.session_state_id
+    JOIN session_turn_soul cur ON cur.id=?2 JOIN chain head ON head.id=cur.session_state_id";
+const ELIGIBLE: &str = "(c.depth>head.depth OR (c.depth=head.depth AND q.position<=cur.position))
+    AND (q.id=?2 OR ts.status!='running') AND coalesce(substr(q.user_request,1,1),'')!='/'";
+
 impl AttachmentStore for SqliteStore {
+    fn replay_image_meta(
+        &self,
+        session: &str,
+        current: &str,
+    ) -> vis_store::Result<Vec<ReplayImage>> {
+        self.writer_snapshot(|db| {
+            let ids = image_ids(db, session)?;
+            if ids == "[]" {
+                return Ok(Vec::new());
+            }
+            let join = crate::sql::TURN_JOIN;
+            rows(db, &format!("{CHAIN} SELECT {INFO},a.bytes IS NOT NULL has_bytes,
+                CASE WHEN {ELIGIBLE} AND ((a.session_turn_iteration_id IS NULL AND q.id!=?2)
+                    OR i.status!='running') THEN json_extract(ids.value,'$[1]') END AS turn_number,
+                coalesce(i.position,0) AS step_number
+                FROM json_each(?3) ids CROSS JOIN session_attachment a ON a.id=json_extract(ids.value,'$[0]')
+                CROSS JOIN session_turn_soul q ON q.id=a.session_turn_soul_id
+                {THROUGH_CURRENT} {join}
+                LEFT JOIN session_turn_iteration i ON i.id=a.session_turn_iteration_id AND i.session_turn_state_id=ts.id
+                {AUDIO} WHERE a.media_type GLOB 'image/*'
+                ORDER BY c.depth DESC,q.position,a.session_turn_iteration_id IS NOT NULL,a.position,a.rowid"),
+                params![session, current, ids], |r| {
+                    let turn: Option<u64> = r.get("turn_number")?;
+                    let step = r.get("step_number")?;
+                    Ok(ReplayImage {
+                        turn_id: r.get("session_turn_soul_id")?,
+                        attachment: meta(r)?,
+                        scope: turn.map(|t| (t, step)),
+                    })
+                })
+        })
+    }
+
+    fn replay_reinspections(
+        &self,
+        session: &str,
+        current: &str,
+        requests: &[(&str, &str, u64)],
+    ) -> vis_store::Result<Vec<ReplayImage>> {
+        if requests.is_empty() {
+            return Ok(Vec::new());
+        }
+        let join = crate::sql::TURN_JOIN;
+        self.read(|db| {
+            let requests = serde_json::to_string(requests)?;
+            rows(db, &format!("{CHAIN}, {NUMBERED}
+                SELECT {INFO},a.bytes IS NOT NULL has_bytes,q.id shown_turn,n.ordinal,i.position step
+                FROM json_each(?3) request
+                CROSS JOIN session_attachment a ON a.id=json_extract(request.value,'$[0]')
+                CROSS JOIN session_turn_soul q ON q.id=json_extract(request.value,'$[1]')
+                {THROUGH_CURRENT} {join}
+                JOIN numbered n ON n.id=q.id
+                JOIN session_turn_iteration i ON i.session_turn_state_id=ts.id
+                    AND i.position=json_extract(request.value,'$[2]')
+                {AUDIO}
+                WHERE {ELIGIBLE} AND i.status!='running'
+                    AND a.session_turn_soul_id IN (SELECT id FROM numbered)"),
+                params![session, current, requests], |r| Ok(ReplayImage {
+                    turn_id: r.get("shown_turn")?,
+                    attachment: meta(r)?,
+                    scope: Some((r.get("ordinal")?, r.get("step")?)),
+                }))
+        })
+    }
+
     fn attachment_bytes(&self, id: &str) -> vis_store::Result<Option<Vec<u8>>> {
         self.read(|db| {
             Ok(one(
@@ -458,5 +602,115 @@ impl AttachmentStore for SqliteStore {
     ) -> vis_store::Result<Vec<SessionAttachment<AttachmentMeta>>> {
         self.read(|db| rows(db,&format!("{CHAIN} SELECT {INFO},a.bytes IS NOT NULL has_bytes FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id
             JOIN session_attachment a ON a.session_turn_soul_id=q.id {AUDIO} ORDER BY c.depth DESC,q.position,a.session_turn_iteration_id IS NOT NULL,a.position"),[id],|r|session_attachment(r,meta)))
+    }
+}
+
+#[cfg(test)]
+mod replay_tests {
+    use super::*;
+
+    #[test]
+    fn reinspections_resolve_non_image_ids_in_one_batch() {
+        let store = SqliteStore::memory().unwrap();
+        let sid = store
+            .session_create(&NewSession {
+                root: "/images".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let turn = store
+            .turn_create(&NewTurn {
+                session_id: sid.clone(),
+                ..Default::default()
+            })
+            .unwrap();
+        let ids: Vec<_> = (0..100).map(|n| format!("file-{n}")).collect();
+        store
+            .iteration_append(&NewIteration {
+                turn_id: turn.clone(),
+                attachments: ids
+                    .iter()
+                    .map(|id| NewAttachment {
+                        id: Some(id.clone()),
+                        media_type: "application/octet-stream".into(),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            })
+            .unwrap();
+        let requests: Vec<_> = ids
+            .iter()
+            .map(|id| (id.as_str(), turn.as_str(), 2))
+            .collect();
+        let shown = || store.replay_reinspections(&sid, &turn, &requests).unwrap();
+        assert!(store.replay_image_meta(&sid, &turn).unwrap().is_empty());
+        assert!(shown().is_empty());
+        store
+            .iteration_append(&NewIteration {
+                turn_id: turn.clone(),
+                ..Default::default()
+            })
+            .unwrap();
+        let rows = shown();
+        assert_eq!(rows.len(), requests.len());
+        assert!(rows.iter().all(|row| row.scope == Some((1, 2))));
+    }
+
+    #[test]
+    fn empty_image_index_survives_text_growth_and_images_follow_latest_attempt() {
+        let store = SqliteStore::memory().unwrap();
+        let sid = store
+            .session_create(&NewSession {
+                root: "/images".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let turn = store
+            .turn_create(&NewTurn {
+                session_id: sid.clone(),
+                ..Default::default()
+            })
+            .unwrap();
+        let images = || store.replay_image_meta(&sid, &turn).unwrap();
+        assert!(images().is_empty());
+        let changes = || store.writer_snapshot(|db| Ok(db.total_changes())).unwrap();
+        for _ in 0..32 {
+            store
+                .iteration_append(&NewIteration {
+                    turn_id: turn.clone(),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+        let before = changes();
+        assert!(images().is_empty());
+        assert_eq!(changes(), before, "text steps must reuse the empty index");
+        store
+            .iteration_append(&NewIteration {
+                turn_id: turn.clone(),
+                attachments: vec![NewAttachment {
+                    media_type: "image/png".into(),
+                    audience: Some("both".into()),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(images()[0].scope, Some((1, 33)));
+        let id = images()[0].attachment.info.id.clone();
+        let shown = || {
+            store
+                .replay_reinspections(&sid, &turn, &[(&id, &turn, 33)])
+                .unwrap()
+        };
+        assert_eq!(shown()[0].scope, Some((1, 33)));
+        store.write(|db| {
+            db.execute("INSERT INTO session_turn_state(id,session_turn_soul_id,version,status,created_at)
+                VALUES('retry',?1,1,'running',0)", [&turn])?;
+            Ok(())
+        }).unwrap();
+        assert_eq!(images()[0].scope, None);
+        assert!(shown().is_empty());
     }
 }

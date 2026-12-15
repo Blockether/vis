@@ -1,24 +1,80 @@
 //! View snapshots for this host. Do not write to the View journals of earlier Vis versions.
 
 use std::{
+    collections::VecDeque,
     fs, io,
     path::{Path, PathBuf},
+    sync::{Arc, Weak},
 };
 use vis_codec::id::is_uuid;
 use vis_gateway_core::views::ViewRecord;
 use vis_store as db;
 
-pub(crate) struct ViewStore(PathBuf);
+struct CachedNotes {
+    sid: String,
+    fingerprint: u64,
+    revision: Arc<()>,
+    rows: Vec<serde_json::Value>,
+}
+
+fn notes_fingerprint(dir: &Path) -> io::Result<u64> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
+    let children = match fs::read_dir(dir) {
+        Ok(children) => children,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(err) => return Err(err),
+    };
+    let mut fingerprint = 0;
+    for child in children {
+        let path = child?.path();
+        let Some(stem) = path.file_stem().and_then(|part| part.to_str()) else {
+            continue;
+        };
+        if path.extension().is_none_or(|ext| ext != "json")
+            || (stem != "page-notes" && !is_uuid(stem))
+        {
+            continue;
+        }
+        let meta = match fs::metadata(&path) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(err),
+        };
+        let mut hash = DefaultHasher::new();
+        stem.hash(&mut hash);
+        meta.len().hash(&mut hash);
+        meta.modified()?.hash(&mut hash);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()).hash(&mut hash);
+        }
+        #[cfg(not(unix))]
+        meta.created().ok().hash(&mut hash);
+        // Directory iteration order can change between lookups.
+        fingerprint ^= hash.finish();
+    }
+    Ok(fingerprint)
+}
+
+pub(crate) struct ViewStore {
+    root: PathBuf,
+    notes: VecDeque<CachedNotes>,
+}
 
 impl ViewStore {
     pub(crate) fn new(home: &Path) -> Self {
-        Self(home.join("gateway").join("rust-views"))
+        Self {
+            root: home.join("gateway").join("rust-views"),
+            notes: VecDeque::new(),
+        }
     }
 
     fn scope(&self, sid: Option<&str>) -> Option<PathBuf> {
         match sid {
-            None => Some(self.0.join("machine")),
-            Some(id) if is_uuid(id) => Some(self.0.join(id.to_ascii_lowercase())),
+            None => Some(self.root.join("machine")),
+            Some(id) if is_uuid(id) => Some(self.root.join(id.to_ascii_lowercase())),
             Some(_) => None,
         }
     }
@@ -65,12 +121,43 @@ impl ViewStore {
         Ok(rows)
     }
 
-    /// Only notes from this session enter the model context, never the view tree.
-    pub(crate) fn app_notes(&self, sid: &str) -> db::Result<Vec<serde_json::Value>> {
-        use serde_json::{Value, json};
+    pub(crate) fn invalidate(&mut self, sid: &str) {
+        // UUID case aliases share a directory, but get checks the exact session ID.
+        self.notes
+            .retain(|entry| !entry.sid.eq_ignore_ascii_case(sid));
+    }
+
+    /// Only the worker owns a strong reference. A queued reply cannot keep
+    /// a revision current after a write or eviction.
+    pub(crate) fn app_notes(
+        &mut self,
+        sid: &str,
+    ) -> db::Result<(Weak<()>, Vec<serde_json::Value>)> {
+        const LIMIT: usize = 64;
         let Some(dir) = self.scope(Some(sid)) else {
-            return Ok(Vec::new());
+            return Ok((Weak::new(), Vec::new()));
         };
+        let index = self.notes.iter().position(|entry| entry.sid == sid);
+        let cached = index.and_then(|index| self.notes.remove(index));
+        let fingerprint = notes_fingerprint(&dir)?;
+        let entry = match cached {
+            Some(entry) if entry.fingerprint == fingerprint => entry,
+            _ => CachedNotes {
+                sid: sid.to_owned(),
+                fingerprint,
+                revision: Arc::new(()),
+                rows: self.read_notes(sid, &dir)?,
+            },
+        };
+        let reply = (Arc::downgrade(&entry.revision), entry.rows.clone());
+        self.notes.push_front(entry);
+        self.notes.truncate(LIMIT);
+        Ok(reply)
+    }
+
+    /// Only notes from this session enter the model context, never the view tree.
+    fn read_notes(&self, sid: &str, dir: &Path) -> db::Result<Vec<serde_json::Value>> {
+        use serde_json::{Value, json};
         let pages: Vec<Value> = match fs::read(dir.join("page-notes.json")) {
             Ok(bytes) => serde_json::from_slice(&bytes)?,
             Err(err) if err.kind() == io::ErrorKind::NotFound => Vec::new(),
@@ -105,19 +192,20 @@ impl ViewStore {
     }
 
     pub(crate) fn note(
-        &self,
+        &mut self,
         sid: &str,
         id: &str,
         title: Option<String>,
         text: Option<String>,
     ) -> db::Result<()> {
         use serde_json::{Value, json};
+        self.invalidate(sid);
         let dir = self
             .scope(Some(sid))
             .ok_or(db::Error::Invalid("Invalid View session ID."))?;
         let target = dir.join("page-notes.json");
         let mut rows: Vec<Value> = match fs::read(&target) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
+            Ok(bytes) => serde_json::from_slice(&bytes)?,
             Err(err) if err.kind() == io::ErrorKind::NotFound => Vec::new(),
             Err(err) => return Err(err.into()),
         };
@@ -141,7 +229,10 @@ impl ViewStore {
         result
     }
 
-    pub(crate) fn put(&self, row: &ViewRecord) -> db::Result<()> {
+    pub(crate) fn put(&mut self, row: &ViewRecord) -> db::Result<()> {
+        if let Some(sid) = row.view["session_id"].as_str() {
+            self.invalidate(sid);
+        }
         let id = row.view["id"]
             .as_str()
             .filter(|id| is_uuid(id))
@@ -166,4 +257,46 @@ impl ViewStore {
         }
         result
     }
+}
+
+#[cfg(test)]
+#[test]
+fn cached_notes_follow_external_writes_and_deletion() {
+    use crate::server::NativeRandom;
+    use vis_gateway_core::{ports::Random, views::Owner};
+
+    let home = std::env::temp_dir().join(format!("vis-notes-{}", NativeRandom.uuid().unwrap()));
+    let mut reader = ViewStore::new(&home);
+    let mut writer = ViewStore::new(&home);
+    let sid = "aaaaaaaa-0000-4000-8000-000000000001";
+    let (empty, _) = reader.app_notes(sid).unwrap();
+    writer.note(sid, "page", None, Some("old".into())).unwrap();
+    let (old, rows) = reader.app_notes(sid).unwrap();
+    assert!(empty.upgrade().is_none());
+    assert_eq!(rows[0]["agent_note"], "old");
+    writer.note(sid, "page", None, Some("new".into())).unwrap();
+    let (new, rows) = reader.app_notes(sid).unwrap();
+    assert!(old.upgrade().is_none());
+    assert_eq!(rows[0]["agent_note"], "new");
+    assert!(new.ptr_eq(&reader.app_notes(sid).unwrap().0));
+    let dir = writer.scope(Some(sid)).unwrap();
+    fs::remove_file(dir.join("page-notes.json")).unwrap();
+    assert!(reader.app_notes(sid).unwrap().1.is_empty());
+    assert!(new.upgrade().is_none());
+
+    let id = "bbbbbbbb-0000-4000-8000-000000000002";
+    let mut row = ViewRecord {
+        owner: Owner::Extension("build".into()),
+        view: serde_json::json!({"id":id,"session_id":sid,"placement":"attachment","agent_note":"app"}),
+        result: None,
+        reload: None,
+        logs: Default::default(),
+    };
+    writer.put(&row).unwrap();
+    assert_eq!(reader.app_notes(sid).unwrap().1[0]["agent_note"], "app");
+    row.view["agent_note"] = "web".into();
+    writer.put(&row).unwrap();
+    assert_eq!(reader.app_notes(sid).unwrap().1[0]["agent_note"], "web");
+    fs::remove_dir_all(home).unwrap();
+    assert!(reader.app_notes(sid).unwrap().1.is_empty());
 }

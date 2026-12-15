@@ -19,7 +19,11 @@ const MAX_ENTRIES: usize = 16;
 type Sessions = BTreeMap<String, Session>;
 
 #[derive(Debug)]
-struct Owner(mpsc::Sender<Command>, Vec<Live>);
+struct Owner {
+    sender: mpsc::Sender<Command>,
+    running: Vec<Live>,
+    model: bool,
+}
 
 #[derive(Debug, Default)]
 struct Session {
@@ -50,22 +54,30 @@ impl ShellContext {
             .entry(session.into())
             .or_default()
             .owners
-            .insert(id, Owner(sender.clone(), Vec::new()));
+            .insert(
+                id,
+                Owner {
+                    sender: sender.clone(),
+                    running: Vec::new(),
+                    model,
+                },
+            );
         Registration(self.clone(), session.into(), id, model)
     }
 
-    fn owners(&self, session: &str) -> Vec<mpsc::Sender<Command>> {
+    fn owners(&self, session: &str, model_only: bool) -> Vec<mpsc::Sender<Command>> {
         self.sessions()
             .get(session)
             .into_iter()
             .flat_map(|s| s.owners.values())
-            .map(|o| o.0.clone())
+            .filter(|owner| !model_only || owner.model)
+            .map(|owner| owner.sender.clone())
             .collect()
     }
 
     pub async fn owner_ended(&self, session: &str) -> Result<Value, ApiError> {
         let mut failure = None;
-        for owner in self.owners(session) {
+        for owner in self.owners(session, false) {
             // A closing actor settles its own tasks before it unregisters.
             if let Err(error) = Dispatcher::ask(&owner, ActorCall::Work(WorkCall::OwnerEnded)).await
                 && error.status != 503
@@ -77,7 +89,7 @@ impl ShellContext {
     }
 
     pub async fn sample(&self, session: &str) {
-        for owner in self.owners(session) {
+        for owner in self.owners(session, true) {
             drop(Dispatcher::ask(&owner, ActorCall::SampleShells).await);
         }
     }
@@ -87,8 +99,13 @@ impl ShellContext {
             .get(session)
             .map(|state| ShellUpdate {
                 had_running: state.had_running,
-                shells: state.live(),
-                finished: state.finished.clone(),
+                shells: state.prompt(),
+                finished: state
+                    .finished
+                    .iter()
+                    .take(MAX_ENTRIES)
+                    .map(|(id, notice)| (id.clone(), notice.clone()))
+                    .collect(),
             })
             .unwrap_or_default()
     }
@@ -97,11 +114,13 @@ impl ShellContext {
         self.change(session, |state| {
             state.had_running = !update.shells.is_empty();
             for owner in state.owners.values_mut() {
-                owner.1.retain(|row| !update.finished.contains_key(&row.id));
+                owner
+                    .running
+                    .retain(|row| !update.finished.contains_key(&row.id));
             }
-            state
-                .finished
-                .retain(|id, _| !update.finished.contains_key(id));
+            for id in update.finished.keys() {
+                state.finished.remove(id);
+            }
         });
     }
 
@@ -109,7 +128,12 @@ impl ShellContext {
         Value::Object(
             self.sessions()
                 .get(session)
-                .map(Session::live)
+                .map(|state| {
+                    state
+                        .live()
+                        .map(|row| (row.id.clone(), row.row.clone()))
+                        .collect()
+                })
                 .unwrap_or_default(),
         )
     }
@@ -135,7 +159,7 @@ impl Registration {
         self.0.change(&self.1, |state| {
             state.finished.extend(samples.finished);
             if let Some(owner) = state.owners.get_mut(&self.2) {
-                owner.1 = samples.running;
+                owner.running = samples.running;
             }
         });
     }
@@ -150,13 +174,15 @@ impl Drop for Registration {
 }
 
 impl Session {
-    fn live(&self) -> Map<String, Value> {
-        let mut rows: Vec<_> = self
-            .owners
+    fn live(&self) -> impl Iterator<Item = &Live> {
+        self.owners
             .values()
-            .flat_map(|owner| &owner.1)
+            .flat_map(|owner| &owner.running)
             .filter(|row| !self.finished.contains_key(&row.id))
-            .collect();
+    }
+
+    fn prompt(&self) -> Map<String, Value> {
+        let mut rows: Vec<_> = self.live().filter(|row| row.prompt).collect();
         rows.sort_by_key(|row| {
             std::cmp::Reverse((
                 row.started_at,
@@ -164,17 +190,18 @@ impl Session {
             ))
         });
         let mut shells = Map::new();
+        let count = rows.len().saturating_sub(MAX_ENTRIES);
         let mut more = Vec::new();
         for (index, row) in rows.into_iter().enumerate() {
             if index < MAX_ENTRIES {
                 shells.insert(row.id.clone(), row.row.clone());
-            } else {
+            } else if more.len() < MAX_ENTRIES {
                 // A summary names the task only; the log stays with the host.
                 more.push(json!({"id":row.id}));
             }
         }
         if !more.is_empty() {
-            shells.insert("_more".into(), json!({"count":more.len(),"items":more}));
+            shells.insert("_more".into(), json!({"count":count,"items":more}));
         }
         shells
     }
@@ -193,6 +220,7 @@ mod tests {
         Live {
             id: format!("t{id}"),
             started_at: 42,
+            prompt: true,
             row: json!({"command":"test"}),
         }
     }
@@ -248,7 +276,50 @@ mod tests {
             ..Samples::default()
         });
         assert!(registry.update("s").finished.is_empty());
-        assert_eq!(registry.owners("s").len(), 1);
+        assert_eq!(registry.owners("s", false).len(), 1);
+    }
+
+    #[test]
+    fn sampling_skips_private_actors() {
+        let registry = ShellContext::default();
+        let (private, skipped) = mpsc::channel();
+        let (model, sampled) = mpsc::channel();
+        let _extension = registry.register("s", &private, false);
+        let _model = registry.register("s", &model, true);
+        let mut sample = pin!(registry.sample("s"));
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(sample.as_mut().poll(&mut cx).is_pending());
+        assert!(skipped.try_recv().is_err());
+        let Command::Sdk(reply) = sampled.try_recv().unwrap() else {
+            panic!("expected a sample");
+        };
+        assert!(matches!(reply.call, ActorCall::SampleShells));
+    }
+
+    #[test]
+    fn finished_notices_drain_in_bounded_batches() {
+        let registry = ShellContext::default();
+        let (sender, _) = mpsc::channel();
+        let owner = registry.register("s", &sender, true);
+        owner.record(|| Samples {
+            finished: (0..=MAX_ENTRIES)
+                .map(|id| (format!("t{id}"), json!({"exit":0})))
+                .collect(),
+            ..Samples::default()
+        });
+        let first = registry.update("s");
+        assert_eq!(first.finished.len(), MAX_ENTRIES);
+        assert_eq!(registry.update("s").finished, first.finished);
+        registry.sent("s", &first);
+        let next = registry.update("s");
+        assert_eq!(next.finished.len(), 1);
+        assert!(
+            next.finished
+                .keys()
+                .all(|id| !first.finished.contains_key(id))
+        );
+        registry.sent("s", &next);
+        assert!(registry.update("s").finished.is_empty());
     }
 
     #[test]
@@ -281,6 +352,24 @@ mod tests {
     }
 
     #[test]
+    fn short_shells_are_live_only() {
+        let registry = ShellContext::default();
+        let (sender, _) = mpsc::channel();
+        let owner = registry.register("s", &sender, true);
+        owner.record(|| Samples {
+            running: vec![Live {
+                prompt: false,
+                ..live(1)
+            }],
+            ..Samples::default()
+        });
+        assert_eq!(registry.current("s")["t1"]["command"], "test");
+        assert!(registry.update("s").shells.is_empty());
+        owner.record(Samples::default);
+        assert_eq!(registry.current("s"), json!({}));
+    }
+
+    #[test]
     fn newest_sixteen_survive_and_overflow_is_small() {
         let registry = ShellContext::default();
         let (sender, _) = mpsc::channel();
@@ -289,6 +378,10 @@ mod tests {
             running: (1..=18).map(live).collect(),
             ..Samples::default()
         });
+        let current = registry.current("s");
+        assert_eq!(current.as_object().unwrap().len(), 18);
+        assert!(current.get("_more").is_none());
+        assert_eq!(current["t1"]["command"], "test");
         let view = registry.update("s").shells;
         assert_eq!(view.len(), MAX_ENTRIES + 1);
         assert!(view.contains_key("t18"));
@@ -303,5 +396,12 @@ mod tests {
             ..Samples::default()
         });
         assert!(registry.update("s").shells.contains_key("t2"));
+        owner.record(|| Samples {
+            running: (1..=100).map(live).collect(),
+            ..Samples::default()
+        });
+        let overflow = &registry.update("s").shells["_more"];
+        assert_eq!(overflow["count"], 84);
+        assert_eq!(overflow["items"].as_array().unwrap().len(), MAX_ENTRIES);
     }
 }

@@ -296,6 +296,38 @@ struct Active {
     thread: Option<JoinHandle<()>>,
 }
 
+struct PendingRemoval {
+    state: ProcessState,
+    files: Vec<PathBuf>,
+}
+
+fn remove_files(
+    files: &mut Vec<PathBuf>,
+    retry: bool,
+    mut delete: impl FnMut(&std::path::Path) -> io::Result<()>,
+) -> Removal {
+    // Never retry a deleted path. It may belong to another generation now.
+    let mut partial = retry;
+    files.retain(|file| match delete(file) {
+        Ok(()) => {
+            partial = true;
+            false
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(error) => {
+            partial |= error.kind() != io::ErrorKind::PermissionDenied;
+            true
+        }
+    });
+    if files.is_empty() {
+        Removal::Gone
+    } else if partial {
+        Removal::Partial
+    } else {
+        Removal::Retained
+    }
+}
+
 /// Allocate the output file for a host-owned Bash generation.
 pub type ProcessLog = dyn Fn(&Caller, &str, u64) -> io::Result<(PathBuf, File)> + Send;
 
@@ -305,6 +337,7 @@ pub struct NativeProcesses<'a> {
     log_files: Option<&'a ProcessLog>,
     bridge: Option<PathBuf>,
     active: Mutex<BTreeMap<String, Active>>,
+    pending: Mutex<BTreeMap<String, PendingRemoval>>,
 }
 
 impl fmt::Debug for NativeProcesses<'_> {
@@ -323,6 +356,7 @@ impl<'a> NativeProcesses<'a> {
             log_files: None,
             bridge: None,
             active: Mutex::new(BTreeMap::new()),
+            pending: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -782,19 +816,37 @@ impl Processes for NativeProcesses<'_> {
         })
     }
 
-    fn context_snapshot(&self, process: &str) -> Result<ContextSnapshot, Error> {
-        let (log, state) = {
-            let active = self.active.lock().map_err(|_| unavailable())?;
-            let found = active.get(process).ok_or_else(missing)?;
-            let state = match &*found.state.lock().map_err(|_| unavailable())? {
-                Life::Settled(state) => state.clone(),
-                Life::Running | Life::StopRequested => ProcessState::Running,
-            };
-            (found.log.clone(), state)
+    fn process_state(&self, process: &str) -> Result<ProcessState, Error> {
+        let active = self.active.lock().map_err(|_| unavailable())?;
+        let Some(found) = active.get(process) else {
+            drop(active);
+            return self
+                .pending
+                .lock()
+                .map_err(|_| unavailable())?
+                .get(process)
+                .map(|pending| pending.state.clone())
+                .ok_or_else(missing);
         };
-        // Missing output must not hide a process exit.
-        let file = open_log(&log).ok();
-        let meta = file.as_ref().and_then(|file| file.metadata().ok());
+        Ok(match &*found.state.lock().map_err(|_| unavailable())? {
+            Life::Settled(state) => state.clone(),
+            Life::Running | Life::StopRequested => ProcessState::Running,
+        })
+    }
+
+    fn context_snapshot(&self, process: &str) -> Result<ContextSnapshot, Error> {
+        let state = self.process_state(process)?;
+        let meta = if matches!(state, ProcessState::Running) {
+            let log = {
+                let active = self.active.lock().map_err(|_| unavailable())?;
+                active.get(process).ok_or_else(missing)?.log.clone()
+            };
+            std::fs::symlink_metadata(log)
+                .ok()
+                .filter(std::fs::Metadata::is_file)
+        } else {
+            None
+        };
         let bytes = meta.as_ref().map_or(0, std::fs::Metadata::len);
         let last_output_at = meta
             .filter(|_| bytes != 0)
@@ -836,6 +888,9 @@ impl Processes for NativeProcesses<'_> {
     }
 
     fn retire(&self, process: &str) {
+        if let Ok(mut pending) = self.pending.lock() {
+            pending.remove(process);
+        }
         let entry = self
             .active
             .lock()
@@ -847,51 +902,37 @@ impl Processes for NativeProcesses<'_> {
     }
 
     fn remove(&self, process: &str) -> Result<Removal, Error> {
-        let entry = {
+        let mut pending = self.pending.lock().map_err(|_| unavailable())?;
+        let previous = pending.remove(process);
+        let retry = previous.is_some();
+        let mut removal = if let Some(removal) = previous {
+            removal
+        } else {
             let mut active = self.active.lock().map_err(|_| unavailable())?;
-            match active.get(process) {
+            let state = match active.get(process) {
                 // A process this port does not hold keeps its files. Never
                 // signal a stranger through a stale record.
                 None => return Ok(Removal::Retained),
                 Some(found) => match &*found.state.lock().map_err(|_| unavailable())? {
                     Life::Running | Life::StopRequested => return Ok(Removal::Live),
-                    Life::Settled(_) => (),
+                    Life::Settled(state) => state.clone(),
                 },
-            }
-            active.remove(process)
+            };
+            let entry = active.remove(process).ok_or_else(missing)?;
+            drop(active);
+            let files = vec![
+                entry.log.clone(),
+                entry.streams[0].clone(),
+                entry.streams[1].clone(),
+            ];
+            retire(entry);
+            PendingRemoval { state, files }
         };
-        let Some(entry) = entry else {
-            return Ok(Removal::Retained);
-        };
-        let files = [
-            entry.log.clone(),
-            entry.streams[0].clone(),
-            entry.streams[1].clone(),
-        ];
-        retire(entry);
-        Ok(delete_files(&files))
-    }
-}
-
-/// Delete the files the port opened for one process. A missing file is gone.
-fn delete_files(files: &[PathBuf; 3]) -> Removal {
-    let mut remaining = false;
-    let mut refused = false;
-    for file in files {
-        match std::fs::remove_file(file) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            // The host keeps this file: retention, or another owner's rule.
-            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => refused = true,
-            Err(_) => remaining = true,
+        let result = remove_files(&mut removal.files, retry, |path| std::fs::remove_file(path));
+        if result == Removal::Partial {
+            pending.insert(process.to_owned(), removal);
         }
-    }
-    if remaining {
-        Removal::Partial
-    } else if refused {
-        Removal::Retained
-    } else {
-        Removal::Gone
+        Ok(result)
     }
 }
 
@@ -913,6 +954,31 @@ impl Drop for NativeProcesses<'_> {
 #[cfg(test)]
 mod wait_tests {
     use super::*;
+
+    #[test]
+    fn denied_stream_remains_retryable_after_log_deletion() {
+        let mut files = vec![PathBuf::from("log"), PathBuf::from("stdout")];
+        let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
+        let result = remove_files(&mut files, false, |path| {
+            if path.ends_with("log") {
+                Ok(())
+            } else {
+                Err(denied())
+            }
+        });
+        assert_eq!(result, Removal::Partial);
+        assert_eq!(files, [PathBuf::from("stdout")]);
+        assert_eq!(
+            remove_files(&mut files, true, |_| Err(denied())),
+            Removal::Partial
+        );
+        assert_eq!(remove_files(&mut files, true, |_| Ok(())), Removal::Gone);
+        let mut untouched = vec![PathBuf::from("log")];
+        assert_eq!(
+            remove_files(&mut untouched, false, |_| Err(denied())),
+            Removal::Retained
+        );
+    }
 
     #[test]
     fn a_quiet_process_is_checked_less_often() {

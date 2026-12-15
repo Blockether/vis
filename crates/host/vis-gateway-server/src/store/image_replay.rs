@@ -3,7 +3,7 @@ use super::*;
 use std::collections::BTreeSet;
 use vis_engine::{
     driver::Run,
-    fold::{self, Intent, Scope},
+    fold::{FoldSnapshot, Scope},
 };
 use vis_providers::canonical::{Content, Message, Part, Role};
 
@@ -106,54 +106,60 @@ struct Candidate {
     attachment: db::AttachmentMeta,
 }
 
-fn ordinal(position: impl TryInto<u64>) -> u64 {
-    position.try_into().ok().unwrap_or_default()
-}
-
-fn candidates(
+fn replay(
     db: &dyn db::Store,
     run: &Run,
     iteration: u64,
-    ledger: &[Intent],
-) -> db::Result<Vec<Candidate>> {
-    let visible = fold::Visibility::new(ledger);
-    let rows = db.turn_history(&run.session_id)?;
-    let Some(current) = rows.iter().find(|r| r.session_turn_id == run.turn_id) else {
-        return Ok(vec![]);
-    };
-    let turns: Vec<_> = rows
-        .iter()
-        .filter(|r| {
-            r.turn_pos <= current.turn_pos
-                && (r.session_turn_id == run.turn_id || r.status != db::TurnStatus::Running)
-                && !r.user_request.as_ref().is_some_and(|s| s.starts_with('/'))
+    folds: &FoldSnapshot,
+) -> db::Result<ImageReplay> {
+    let rows = db.replay_image_meta(&run.session_id, &run.turn_id)?;
+    let saved = db.session_latest_ctx(&run.session_id)?.unwrap_or_default();
+    let previous = saved.get("session_omitted_images");
+    let shown = saved.get("image_reinspections").and_then(Value::as_object);
+    if rows.is_empty() && shown.is_none() && previous.is_none() {
+        return Ok(ImageReplay::default());
+    }
+    let visible = folds.visibility();
+    let requests: Vec<_> = shown
+        .into_iter()
+        .flatten()
+        .filter_map(|(id, at)| {
+            let turn = at["turn_id"].as_str()?;
+            let index = at["iteration"].as_u64()?;
+            (turn != run.turn_id || index < iteration).then_some((id.as_str(), turn, index))
         })
         .collect();
-    let turn_positions: BTreeMap<_, _> = turns
-        .iter()
-        .map(|r| {
-            (
-                r.session_turn_id.as_str(),
-                ordinal(r.turn_pos).saturating_add(1),
-            )
-        })
-        .collect();
-    let scopes = step_scopes(db, run, iteration, &turns)?;
+    // Only committed, visible reinspections replace the original scope.
+    let mut restored = BTreeMap::new();
+    for row in db.replay_reinspections(&run.session_id, &run.turn_id, &requests)? {
+        if let Some((turn, iteration)) = row.scope {
+            let scope = Scope { turn, iteration };
+            if !visible.hidden(turn, Some(scope)) {
+                restored.insert(
+                    row.attachment.info.id.clone(),
+                    Candidate {
+                        scope,
+                        attachment: row.attachment,
+                    },
+                );
+            }
+        }
+    }
     let mut result = Vec::new();
-    let committed: BTreeSet<_> = scopes.values().copied().collect();
-    for row in db.session_attachments_meta(&run.session_id)? {
-        let scope = match row.iteration_id {
-            Some(id) => scopes.get(&id).copied(),
-            None if row.turn_soul_id != run.turn_id => turn_positions
-                .get(row.turn_soul_id.as_str())
-                .map(|&turn| Scope { turn, iteration: 0 }),
-            None => None,
-        };
-        let Some(scope) = scope else { continue };
-        let step = (scope.iteration != 0).then_some(scope);
-        if !visible.hidden(scope.turn, step)
-            && row.attachment.info.audience != "user"
-            && row.attachment.info.media_type.starts_with("image/")
+    for row in rows {
+        let info = &row.attachment.info;
+        let scope = row.scope.and_then(|(turn, index)| {
+            let scope = Scope {
+                turn,
+                iteration: index,
+            };
+            (info.audience != "user"
+                && (row.turn_id != run.turn_id || index < iteration)
+                && !visible.hidden(turn, (index != 0).then_some(scope)))
+            .then_some(scope)
+        });
+        if let Some(scope) = scope
+            && !restored.contains_key(&info.id)
         {
             result.push(Candidate {
                 scope,
@@ -161,96 +167,24 @@ fn candidates(
             });
         }
     }
-    reinspections(
-        db,
-        run,
-        iteration,
-        &visible,
-        &committed,
-        &turn_positions,
-        &mut result,
-    )?;
+    // Keep the original tie order at the replay budget boundary.
+    if let Some(shown) = shown {
+        result.extend(shown.keys().filter_map(|id| restored.remove(id)));
+    }
     result.sort_by(|a, b| {
         b.scope
             .cmp(&a.scope)
             .then(a.attachment.info.position.cmp(&b.attachment.info.position))
     });
-    Ok(result)
-}
-
-fn step_scopes(
-    db: &dyn db::Store,
-    run: &Run,
-    iteration: u64,
-    turns: &[&db::TurnHistory],
-) -> db::Result<BTreeMap<String, Scope>> {
-    let ids: Vec<_> = turns.iter().map(|r| r.session_turn_id.clone()).collect();
-    let mut steps = db.iterations_meta(&ids)?;
-    let mut scopes = BTreeMap::new();
-    for turn in turns {
-        for step in steps.remove(&turn.session_turn_id).unwrap_or_default() {
-            if step.status == db::TurnStatus::Running
-                || (turn.session_turn_id == run.turn_id && ordinal(step.position) >= iteration)
-            {
-                continue;
-            }
-            scopes.insert(
-                step.id,
-                Scope {
-                    turn: ordinal(turn.turn_pos).saturating_add(1),
-                    iteration: ordinal(step.position),
-                },
-            );
+    let replay = select(db, result)?;
+    if previous.is_some() || !replay.images.is_empty() || !replay.omitted.is_empty() {
+        let snapshot = replay.snapshot();
+        if previous != Some(&snapshot) {
+            let fields = serde_json::Map::from_iter([("session_omitted_images".into(), snapshot)]);
+            db.turn_merge_ctx(&run.turn_id, &run.run_id, fields)?;
         }
     }
-    Ok(scopes)
-}
-
-fn reinspections(
-    db: &dyn db::Store,
-    run: &Run,
-    iteration: u64,
-    visible: &fold::Visibility<'_>,
-    committed: &BTreeSet<Scope>,
-    turn_positions: &BTreeMap<&str, u64>,
-    result: &mut Vec<Candidate>,
-) -> db::Result<()> {
-    // Explicit reinspection can recover a folded or human-only image. The reinspection
-    // itself belongs to a step, so folding that step removes its request too.
-    let saved = db.session_latest_ctx(&run.session_id)?.unwrap_or_default();
-    if let Some(shown) = saved.get("image_reinspections").and_then(Value::as_object) {
-        let all = db.session_attachments_meta(&run.session_id)?;
-        for (id, at) in shown {
-            let Some(turn) = at["turn_id"]
-                .as_str()
-                .and_then(|id| turn_positions.get(id))
-                .copied()
-            else {
-                continue;
-            };
-            let Some(index) = at["iteration"].as_u64() else {
-                continue;
-            };
-            let scope = Scope {
-                turn,
-                iteration: index,
-            };
-            if !committed.contains(&scope)
-                || (at["turn_id"] == run.turn_id && index >= iteration)
-                || visible.hidden(turn, Some(scope))
-            {
-                continue;
-            }
-            if let Some(row) = all.iter().find(|r| r.attachment.info.id == *id) {
-                result.retain(|c| c.attachment.info.id != *id);
-                result.push(Candidate {
-                    scope,
-                    attachment: row.attachment.clone(),
-                });
-            }
-        }
-    }
-    Ok(())
+    Ok(replay)
 }
 
 fn scope_label(scope: Scope) -> String {
@@ -328,15 +262,9 @@ impl NativeStore {
         &self,
         run: Run,
         iteration: u64,
-        ledger: Vec<Intent>,
+        folds: FoldSnapshot,
     ) -> StoreFuture<'_, ImageReplay> {
-        self.call(move |w| {
-            let replay = select(&*w.db, candidates(&*w.db, &run, iteration, &ledger)?)?;
-            let fields =
-                serde_json::Map::from_iter([("session_omitted_images".into(), replay.snapshot())]);
-            w.db.turn_merge_ctx(&run.turn_id, &run.run_id, fields)?;
-            Ok(replay)
-        })
+        self.call(move |w| replay(&*w.db, &run, iteration, &folds))
     }
 }
 
@@ -344,6 +272,7 @@ impl NativeStore {
 mod tests {
     use super::*;
     use db::{AttachmentStore, SessionStore, TurnStore};
+    use vis_engine::fold::{Intent, Ledger};
     const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9kiZsAAAAASUVORK5CYII=";
 
     fn image(name: &str) -> db::NewAttachment {
@@ -386,8 +315,62 @@ mod tests {
         .unwrap();
     }
     fn plan(db: &dyn db::Store, run: &Run, iteration: u64, ledger: &[Intent]) -> ImageReplay {
-        select(db, candidates(db, run, iteration, ledger).unwrap()).unwrap()
+        let folds = Ledger::default();
+        folds.replace(ledger.to_vec());
+        replay(db, run, iteration, &folds.snapshot()).unwrap()
     }
+
+    #[test]
+    fn text_only_replay_skips_new_context_but_clears_saved_omissions() {
+        let (db, run) = setup();
+        let folds = FoldSnapshot::default();
+        let saved = || db.session_latest_ctx(&run.session_id).unwrap();
+        let before = saved();
+        replay(&db, &run, 1, &folds).unwrap();
+        assert_eq!(saved(), before);
+
+        let fields = serde_json::Map::from_iter([
+            (
+                "session_omitted_images".into(),
+                json!({"items":[{"id":"old"}]}),
+            ),
+            ("other".into(), json!(42)),
+        ]);
+        assert!(
+            db.turn_merge_ctx(&run.turn_id, &run.run_id, fields)
+                .unwrap()
+        );
+        replay(&db, &run, 2, &folds).unwrap();
+        let ctx = saved().unwrap();
+        assert_eq!(ctx["session_omitted_images"]["items"], json!([]));
+        assert_eq!(ctx["other"], 42);
+    }
+
+    #[test]
+    fn replay_uses_the_captured_fold_even_after_replacement() {
+        let (db, run) = setup();
+        append(&db, &run, vec![image("first")]);
+        append(&db, &run, vec![image("second")]);
+        let folds = Ledger::default();
+        let hide = |scope: &str| Intent {
+            issued_turn: 1,
+            issued_iteration: None,
+            turns: Default::default(),
+            scopes: [scope.to_owned()].into_iter().collect(),
+            gist: Some("reviewed".into()),
+        };
+        folds.replace(vec![hide("t1/i1")]);
+        let captured = folds.snapshot();
+        folds.replace(vec![hide("t1/i2")]);
+        let visible = |snapshot| labels(&replay(&db, &run, 3, &snapshot).unwrap());
+        let old = visible(captured);
+        let new = visible(folds.snapshot());
+        assert_eq!(old.len(), 1);
+        assert_eq!(new.len(), 1);
+        assert!(old[0].contains("(second)"));
+        assert!(new[0].contains("(first)"));
+    }
+
     fn labels(replay: &ImageReplay) -> Vec<String> {
         replay
             .parts()

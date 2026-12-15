@@ -6,26 +6,61 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
+    sync::Arc,
 };
+
+#[derive(Debug, Default)]
+struct Snapshot {
+    revision: u64,
+    intents: Vec<Intent>,
+    index: Arc<Index>,
+}
+
+/// A revision and its owners stay together even after the next checkpoint.
+#[derive(Clone, Debug, Default)]
+pub struct FoldSnapshot(Arc<Snapshot>);
+
+impl FoldSnapshot {
+    pub fn revision(&self) -> u64 {
+        self.0.revision
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.intents.is_empty()
+    }
+
+    pub fn visibility(&self) -> Visibility<'_> {
+        Visibility {
+            ledger: &self.0.intents,
+            index: Arc::clone(&self.0.index),
+        }
+    }
+}
 
 /// Replacing even a same-length selection may change which steps survive.
 #[derive(Debug, Default)]
-pub struct Ledger {
-    intents: std::cell::RefCell<Vec<Intent>>,
-    revision: std::cell::Cell<u64>,
-}
+pub struct Ledger(std::cell::RefCell<FoldSnapshot>);
 
 impl Ledger {
     pub fn replace(&self, intents: Vec<Intent>) {
-        self.intents.replace(intents);
-        self.revision.set(self.revision.get().wrapping_add(1));
+        let revision = self.revision().wrapping_add(1);
+        self.0.replace(FoldSnapshot(Arc::new(Snapshot {
+            revision,
+            index: Arc::new(Index::new(&intents)),
+            intents,
+        })));
+    }
+
+    pub fn snapshot(&self) -> FoldSnapshot {
+        self.0.borrow().clone()
     }
 
     pub fn borrow(&self) -> std::cell::Ref<'_, Vec<Intent>> {
-        self.intents.borrow()
+        std::cell::Ref::map(self.0.borrow(), |snapshot| &snapshot.0.intents)
     }
+
     pub fn revision(&self) -> u64 {
-        self.revision.get()
+        self.0.borrow().revision()
     }
 }
 
@@ -435,21 +470,15 @@ pub fn fold_owner(ledger: &[Intent], turn: u64, scope: Option<Scope>) -> Option<
     })
 }
 
-/// The same answers as `fold_owner`, read from one pass over the ledger.
-/// A projection asks once per frame; the scan asks once per frame too.
 #[derive(Debug, Default)]
-pub struct Visibility<'a> {
-    ledger: &'a [Intent],
+struct Index {
     turns: BTreeMap<u64, usize>,
     steps: BTreeMap<Scope, usize>,
 }
 
-impl<'a> Visibility<'a> {
-    pub fn new(ledger: &'a [Intent]) -> Self {
-        let mut visible = Self {
-            ledger,
-            ..Self::default()
-        };
+impl Index {
+    fn new(ledger: &[Intent]) -> Self {
+        let mut visible = Self::default();
         for (index, intent) in ledger.iter().enumerate() {
             for turn in intent.turns.iter().filter(|t| **t != intent.issued_turn) {
                 visible.turns.insert(*turn, index);
@@ -464,6 +493,26 @@ impl<'a> Visibility<'a> {
         }
         visible
     }
+}
+
+/// The same answers as `fold_owner`, read from one pass over the ledger.
+#[derive(Debug, Default)]
+pub struct Visibility<'a> {
+    ledger: &'a [Intent],
+    index: Arc<Index>,
+}
+
+impl<'a> Visibility<'a> {
+    pub fn new(ledger: &'a [Intent]) -> Self {
+        Self {
+            ledger,
+            index: Arc::new(Index::new(ledger)),
+        }
+    }
+
+    pub fn intents(&self) -> &'a [Intent] {
+        self.ledger
+    }
 
     /// The newest intent that hides the turn, or this step of it.
     pub fn owner(&self, turn: u64, scope: Option<Scope>) -> Option<&'a Intent> {
@@ -471,8 +520,8 @@ impl<'a> Visibility<'a> {
     }
 
     pub fn owner_index(&self, turn: u64, scope: Option<Scope>) -> Option<usize> {
-        let whole = self.turns.get(&turn).copied();
-        let step = scope.and_then(|scope| self.steps.get(&scope).copied());
+        let whole = self.index.turns.get(&turn).copied();
+        let step = scope.and_then(|scope| self.index.steps.get(&scope).copied());
         match (whole, step) {
             (Some(a), Some(b)) => Some(a.max(b)),
             (whole, step) => whole.or(step),
@@ -485,7 +534,8 @@ impl<'a> Visibility<'a> {
 
     /// The folded steps of one turn, in order.
     pub fn steps(&self, turn: u64) -> impl Iterator<Item = Scope> + '_ {
-        self.steps
+        self.index
+            .steps
             .range(
                 Scope { turn, iteration: 0 }..=Scope {
                     turn,
@@ -497,9 +547,10 @@ impl<'a> Visibility<'a> {
 
     /// Position of an intent in the ledger, for callers that edit their copy.
     pub fn index(&self, intent: &Intent) -> Option<usize> {
+        // Slice elements are ordered by address, even for equal intents.
         self.ledger
-            .iter()
-            .position(|candidate| std::ptr::eq(candidate, intent))
+            .binary_search_by_key(&std::ptr::from_ref(intent), std::ptr::from_ref)
+            .ok()
     }
 }
 
@@ -577,6 +628,37 @@ mod tests {
             });
         }
         intents
+    }
+
+    #[test]
+    fn snapshots_share_one_index_until_same_length_replacement() {
+        for count in [1, 1000] {
+            let folds = Ledger::default();
+            let intents: Vec<_> = (1..=count)
+                .map(|turn| Intent {
+                    issued_turn: count + 1,
+                    issued_iteration: None,
+                    gist: Some(format!("summary {turn}")),
+                    turns: BTreeSet::from([turn]),
+                    scopes: BTreeSet::new(),
+                })
+                .collect();
+            folds.replace(intents);
+            let first = folds.snapshot();
+            let warm = folds.snapshot();
+            assert!(Arc::ptr_eq(&first.0, &warm.0));
+            let visible = warm.visibility();
+            assert!(Arc::ptr_eq(&first.visibility().index, &visible.index));
+            let last = visible.owner(count, None).unwrap();
+            assert_eq!(visible.index(last), Some(visible.intents().len() - 1));
+            let mut next = folds.borrow().clone();
+            next[0].turns.clear();
+            folds.replace(next);
+            let latest = folds.snapshot();
+            assert_ne!(first.revision(), latest.revision());
+            assert!(first.visibility().hidden(1, None));
+            assert!(!latest.visibility().hidden(1, None));
+        }
     }
 
     /// The index must answer exactly what the reference scan answers.

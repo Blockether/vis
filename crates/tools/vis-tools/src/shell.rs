@@ -1,6 +1,9 @@
 use crate::{Access, Caller, Error, Page, PathGrant, Replay, Window, page_count, shell_log};
 use serde_json::{Map, Value, json};
-use std::{cell::RefCell, collections::BTreeMap};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+};
 
 pub(crate) mod context;
 pub mod powershell;
@@ -111,6 +114,9 @@ pub enum Removal {
 pub trait Processes {
     fn start(&self, caller: &Caller, request: &ShellRequest) -> Result<Started, Error>;
     fn snapshot(&self, process: &str) -> Result<ProcessSnapshot, Error>;
+    fn process_state(&self, process: &str) -> Result<ProcessState, Error> {
+        Ok(self.context_snapshot(process)?.state)
+    }
     fn context_snapshot(&self, process: &str) -> Result<ContextSnapshot, Error> {
         let snap = self.snapshot(process)?;
         Ok(ContextSnapshot {
@@ -148,7 +154,6 @@ struct Task {
     request: ShellRequest,
     started: Started,
     observed: bool,
-    context_done: bool,
     read_offset: u64,
     /// Who asked to cancel the process, once someone did.
     cancel: Option<Canceller>,
@@ -160,10 +165,12 @@ struct Task {
 pub(crate) struct Tasks(
     RefCell<BTreeMap<(String, u64), Task>>,
     RefCell<BTreeMap<String, u64>>,
+    RefCell<BTreeSet<(String, u64)>>,
 );
 
 impl Tasks {
     pub fn close(&self, adapter: &dyn Processes) {
+        self.2.borrow_mut().clear();
         for (_, task) in std::mem::take(&mut *self.0.borrow_mut()) {
             adapter.retire(&task.started.process);
         }
@@ -178,19 +185,6 @@ impl Tasks {
             .cloned()
     }
 
-    /// Every ID this session may still address, oldest first. No aliases.
-    fn ids(&self, caller: &Caller) -> Vec<String> {
-        let mut ids: Vec<(u64, String)> = self
-            .0
-            .borrow()
-            .values()
-            .filter(|task| task.owner == caller.session && task.namespace == caller.namespace)
-            .map(|task| (task.key.1, task.id.clone()))
-            .collect();
-        ids.sort();
-        ids.into_iter().map(|(_, id)| id).collect()
-    }
-
     /// Drop one record for good, so its ID and token stay dead.
     fn forget(&self, task: &Task) {
         let mut rows = self.0.borrow_mut();
@@ -199,6 +193,7 @@ impl Tasks {
             .is_some_and(|entry| entry.token == task.token)
         {
             rows.remove(&task.key);
+            self.2.borrow_mut().remove(&task.key);
         }
     }
 
@@ -229,7 +224,7 @@ impl Tasks {
             .collect();
         for task in tasks {
             if matches!(
-                adapter.snapshot(&task.started.process)?.state,
+                adapter.process_state(&task.started.process)?,
                 ProcessState::Running
             ) {
                 if task.request.door != door {
@@ -776,12 +771,12 @@ fn start(
                 request,
                 started,
                 observed: false,
-                context_done: false,
                 read_offset: 0,
                 cancel: None,
                 resource_stopped: false,
                 ack: false,
             };
+            tools.tasks.2.borrow_mut().insert(task.key.clone());
             tools
                 .tasks
                 .0
@@ -1306,7 +1301,99 @@ fn unavailable(task: &Task) -> Value {
     })
 }
 
-/// `list`, `get` and `remove` take an exact ID and no handle.
+struct ListOptions<'a> {
+    status: Option<&'a str>,
+    summary: bool,
+    offset: u64,
+    limit: u64,
+}
+
+fn list_options(options: &Map<String, Value>) -> Result<ListOptions<'_>, Error> {
+    let mut status = None;
+    let mut summary = false;
+    let mut offset = 0;
+    let mut limit = u64::MAX;
+    for (key, value) in options {
+        match key.as_str() {
+            "status" => match value.as_str() {
+                Some(s @ ("running" | "finished")) => status = Some(s),
+                _ => return Err(Error::tool("Shell status must be running or finished.")),
+            },
+            "summary" => {
+                summary = value
+                    .as_bool()
+                    .ok_or_else(|| Error::tool("Shell summary must be boolean."))?
+            }
+            "offset" => {
+                offset = value
+                    .as_u64()
+                    .ok_or_else(|| Error::tool("Shell offset must be a nonnegative integer."))?
+            }
+            "limit" => {
+                limit = value
+                    .as_u64()
+                    .filter(|n| *n > 0)
+                    .ok_or_else(|| Error::tool("Shell limit must be a positive integer."))?
+            }
+            _ => {
+                return Err(Error::tool(format!(
+                    "Unknown shell list option {}.",
+                    json!(key)
+                )));
+            }
+        }
+    }
+    Ok(ListOptions {
+        status,
+        summary,
+        offset,
+        limit,
+    })
+}
+
+/// Task keys sort by session and numeric id. Page after filtering.
+fn list_shells(
+    tools: &crate::Tools<'_>,
+    caller: &Caller,
+    options: &Map<String, Value>,
+) -> Result<Value, Error> {
+    let ListOptions {
+        status,
+        summary,
+        mut offset,
+        mut limit,
+    } = list_options(options)?;
+    let tasks = tools.tasks.0.borrow();
+    let mut rows = Vec::new();
+    for task in tasks
+        .values()
+        .filter(|task| task.owner == caller.session && task.namespace == caller.namespace)
+    {
+        let mut row = json!(task.id);
+        if summary || status.is_some() {
+            let (_, adapter) = wall_and_processes(tools)?;
+            let (end, exit) = context::end_and_exit(&adapter.process_state(&task.started.process)?);
+            let state = if end.is_some() { "finished" } else { "running" };
+            if status.is_some_and(|wanted| wanted != state) {
+                continue;
+            }
+            if summary {
+                row = json!({"id":task.id,"status":state,"started_at":task.started.started_at,"exit":exit});
+            }
+        }
+        if offset > 0 {
+            offset = offset.saturating_sub(1);
+            continue;
+        }
+        rows.push(row);
+        limit = limit.saturating_sub(1);
+        if limit == 0 {
+            break;
+        }
+    }
+    Ok(Value::Array(rows))
+}
+
 fn by_id_operation(
     tools: &crate::Tools<'_>,
     caller: &Caller,
@@ -1314,15 +1401,7 @@ fn by_id_operation(
     options: &Map<String, Value>,
 ) -> Result<Value, Error> {
     match operation {
-        Some("list") => {
-            if let Some(name) = options.keys().next() {
-                return Err(Error::tool(format!(
-                    "Listing shells takes no options, not {}.",
-                    json!(name)
-                )));
-            }
-            Ok(json!(tools.tasks.ids(caller)))
-        }
+        Some("list") => list_shells(tools, caller, options),
         Some("get") => {
             let task = named(tools, caller, options)?;
             let (clock, adapter) = wall_and_processes(tools)?;
@@ -1645,4 +1724,25 @@ fn sdk_error(error: Error) -> vis_gateway_core::ApiError {
         "invalid-request"
     };
     vis_gateway_core::ApiError::new(status, code, error.message)
+}
+
+#[cfg(test)]
+mod list_tests {
+    use super::{Map, json, list_options};
+
+    #[test]
+    fn default_list_returns_all_ids() -> Result<(), super::Error> {
+        let args = Map::new();
+        let opts = list_options(&args)?;
+        assert_eq!(opts.status, None);
+        assert!(!opts.summary);
+        assert_eq!((opts.offset, opts.limit), (0, u64::MAX));
+        Ok(())
+    }
+
+    #[test]
+    fn zero_is_valid_only_for_offset() {
+        assert!(list_options(&Map::from_iter([("offset".into(), json!(0))])).is_ok());
+        assert!(list_options(&Map::from_iter([("limit".into(), json!(0))])).is_err());
+    }
 }

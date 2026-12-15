@@ -30,20 +30,41 @@
       "properties": {"id": {"type": "string", "minLength": 1}},
       "required": ["id"]
     },
+    "count": {"type": "integer", "minimum": 0},
+    "strings": {"type": "array", "items": {"type": "string"}},
+    "ports": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 65535}},
+    "network": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "allowed_domains": {"$ref": "#/$defs/strings"}, "denied_domains": {"$ref": "#/$defs/strings"},
+        "exclude_domains": {"$ref": "#/$defs/strings"}, "allow_private": {"type": "boolean"},
+        "inbound_ports": {"$ref": "#/$defs/ports"},
+        "rules": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false, "required": ["host"],
+          "properties": {
+            "host": {"type": "string"}, "methods": {"$ref": "#/$defs/strings"}, "ports": {"$ref": "#/$defs/ports"},
+            "allow": {"type": "array", "items": {
+              "type": "object", "additionalProperties": false, "required": ["method"],
+              "properties": {"method": {"type": "string"}, "path": {"oneOf": [{"type": "string"}, {"const": null}]}}
+            }}
+          }
+        }}
+      }
+    },
     "session_context": {
-      "description": "Replace the whole view before each block. Root IDs and paths are unique. Grants reference existing IDs only. Built-in caches do not grant worker access. Omit unavailable facts.",
+      "description": "Replace the whole view before each block. Use cwd alone or all required domains. Root IDs and absolute paths are unique after lexical normalization. Session root and grants reference existing non-cache IDs. Overflow shell IDs are distinct from live IDs and each other, and count matches items. Omit unavailable facts.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "cwd": {"type": "string"},
+        "cwd": {"type": "string", "pattern": "\\S"},
         "session": {
           "$ref": "#/$defs/session_identity",
-          "properties": {"id": true, "runtime": {"type": "string"}, "root": {"const": "project"}},
+          "properties": {"id": {"pattern": "\\S"}, "runtime": {"type": "string", "pattern": "\\S"}, "root": {"const": "project"}},
           "additionalProperties": false
         },
         "scope": {
           "type": "object", "additionalProperties": false,
-          "properties": {"turn": {"type": "integer"}, "iter": {"type": "integer"}, "form": {"type": "integer", "minimum": 1}}
+          "properties": {"turn": {"$ref": "#/$defs/count"}, "iter": {"$ref": "#/$defs/count"}, "form": {"type": "integer", "minimum": 1}}
         },
         "filesystem": {
           "type": "object", "propertyNames": {"pattern": "\\S"},
@@ -58,16 +79,26 @@
           }
         },
         "access": {
-          "type": "object", "additionalProperties": false,
+          "required": ["filesystem"], "type": "object", "additionalProperties": false,
           "properties": {
             "jailed": {"type": "boolean"},
             "changes_require": {"const": "reload"},
-            "deny": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}},
-            "network": {"type": "object"},
+            "deny": {"type": "object", "additionalProperties": false, "properties": {
+              "read": {"$ref": "#/$defs/strings"}, "write": {"$ref": "#/$defs/strings"}, "exec": {"$ref": "#/$defs/strings"}
+            }},
+            "network": {"$ref": "#/$defs/network"},
             "filesystem": {"type": "object", "propertyNames": {"pattern": "\\S"}, "additionalProperties": {"enum": ["read-only", "read-write"]}}
           }
         },
-        "agent": {"type": "object"},
+        "agent": {"type": "object", "additionalProperties": false, "properties": {
+          "role": {"type": "string"}, "interactive": {"type": "boolean"},
+          "parent_id": {"type": "string"}, "leader_id": {"type": "string"}, "team_id": {"type": "string"},
+          "iteration_budget": {"$ref": "#/$defs/count"}, "iterations_used": {"$ref": "#/$defs/count"},
+          "status": {"type": "string"}, "budget_notice": {"type": "string"},
+          "files": {"type": "object", "additionalProperties": false, "properties": {
+            "write": {"$ref": "#/$defs/strings"}, "read_only": {"$ref": "#/$defs/strings"}, "deny": {"$ref": "#/$defs/strings"}
+          }}
+        }},
         "environment": {"type": "object", "additionalProperties": false, "properties": {
           "os": {"type": "string"}, "shell": {"type": "string"}, "clock": {"type": "string"}
         }},
@@ -78,28 +109,39 @@
           "status": {"type": "string"}, "objective": {"type": "string"}
         }},
         "budget": {"type": "object", "additionalProperties": false, "properties": {
-          "input": {"type": "integer"}, "limit": {"type": "integer"}, "compress_at": {"type": "integer"}
+          "input": {"$ref": "#/$defs/count"}, "limit": {"$ref": "#/$defs/count"}, "compress_at": {"$ref": "#/$defs/count"}
         }},
         "council": {"type": "object", "additionalProperties": false, "properties": {
-          "group": {"type": "string"}, "pending": {"type": "array"}
+          "group": {"type": "string"}, "pending": {"type": "array", "items": {
+            "type": "object", "additionalProperties": false, "properties": {
+              "entry_id": {"$ref": "#/$defs/id"}, "thread_id": {"$ref": "#/$defs/id"},
+              "author_session_id": {"type": "string"}, "due_iteration": {"$ref": "#/$defs/count"}
+            }
+          }}
         }},
         "shells": {"type": "object", "additionalProperties": false,
-          "properties": {"_more": {"type": "object", "additionalProperties": false, "properties": {
-            "count": {"type": "integer"}, "items": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"id": {"type": "string"}}}}
+          "properties": {"_more": {"type": "object", "required": ["count", "items"], "additionalProperties": false, "properties": {
+            "count": {"$ref": "#/$defs/count"}, "items": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["id"], "properties": {"id": {"type": "string", "pattern": "^t[1-9][0-9]*$"}}}}
           }}},
-          "patternProperties": {"^t[0-9]+$": {"type": "object", "additionalProperties": false, "properties": {
-            "command": {"type": "string"}, "shell": {"type": "string"}, "started_at": {"type": "integer"},
-            "uptime_s": {"type": "integer"}, "idle_s": {"type": "integer"}, "next_offset": {"type": "integer"},
-            "new_bytes": {"type": "integer"}, "is_tty": {"type": "boolean"}
+          "patternProperties": {"^t[1-9][0-9]*$": {"type": "object", "additionalProperties": false, "properties": {
+            "command": {"type": "string"}, "shell": {"type": "string"}, "started_at": {"$ref": "#/$defs/count"},
+            "uptime_s": {"$ref": "#/$defs/count"}, "idle_s": {"$ref": "#/$defs/count"}, "next_offset": {"$ref": "#/$defs/count"},
+            "new_bytes": {"$ref": "#/$defs/count"}, "is_tty": {"type": "boolean"}
           }}}
         },
-        "apps": {"type": "object", "additionalProperties": {"type": "object"}},
-        "extensions": {"type": "object", "additionalProperties": {"type": "object"}},
+        "apps": {"type": "object", "propertyNames": {"pattern": "\\S"}, "additionalProperties": {"type": "object"}},
+        "extensions": {"type": "object", "propertyNames": {"pattern": "\\S"}, "additionalProperties": {"type": "object"}},
         "symbols": {"type": "object"},
-        "omitted_images": {"type": "object"}
+        "omitted_images": {"type": "object", "additionalProperties": false, "properties": {
+          "meaning": {"type": "string"}, "recover": {"type": "string"},
+          "items": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {
+            "id": {"type": "string"}, "filename": {"oneOf": [{"type": "string"}, {"const": null}]},
+            "scope": {"type": "string"}, "reason": {"type": "string"}
+          }}}
+        }}
       },
       "oneOf": [
-        {"required": ["session", "filesystem", "access", "shells", "apps", "extensions"]},
+        {"required": ["session", "filesystem", "access", "shells", "apps", "extensions"], "not": {"required": ["cwd"]}},
         {"required": ["cwd"], "maxProperties": 1}
       ]
     },

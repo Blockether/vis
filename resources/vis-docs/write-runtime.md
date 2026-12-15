@@ -145,9 +145,11 @@ lines 1, 3, and 5; the peer sends the rest.
 {"id":3,"value":{"status":"ok","reusable":true,"last_seq":1,"truncated":false}}
 ```
 
-- `context.session` holds the session ID, runtime and optional project root ID. For each ID in `context.access.filesystem`,
-  resolve the path in `context.filesystem` and use the granted mode. A path alone grants nothing.
-  Reject unknown modes and missing references. See `contract/schema/runtime-session.json`.
+- The Rust gateway normalizes and validates `context` before sending it. It rejects unknown
+  access modes and missing root references. Expose the result as `ctx` without a second validator.
+- `context.session` holds the session ID, runtime and optional project root ID. Resolve each
+  live grant in `context.access.filesystem` by ID in `context.filesystem`. A path or cached
+  session snapshot grants no access.
 - Replace bindings and context atomically while idle. Use the same `revision` in `eval` and
   its tool calls. The gateway checks tool names, arguments, results, and access.
 - The `eval` field in an `invoke` or `output` frame is the active eval request ID. Number

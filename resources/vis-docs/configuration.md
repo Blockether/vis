@@ -571,11 +571,13 @@ Vis file tools always honor them. Enable the jail to cover child processes.
 | `description` | Optional description for the model |
 | `runtime_settings` | Optional map of settings by runtime ID |
 | `access` | `read-write` or `read-only` |
-| `search` | Whether search indexes the directory |
+| `search` | Whether default searches include the directory |
 | `when`, `optional` | Mount only on some hosts or when the path exists |
 
-Look up a root by its configured ID in `ctx["filesystem"]`. The project ID is `project`.
-`ctx["access"]["filesystem"]` lists grants by the same IDs. A runtime alias does not change the ID.
+In the example below, `ctx["filesystem"]["datasets"]["path"]` gives the normalized absolute
+path even with `search: false`. Use that path to search the root explicitly. Roots and grants
+in `ctx["access"]["filesystem"]` share stable IDs. The project ID is `project`.
+No runtime alias is required. The alias `reference_path` leaves the ID `reference` unchanged.
 
 ```yaml
 # vis.yml

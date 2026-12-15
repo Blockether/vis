@@ -921,6 +921,42 @@ async fn join_all<T>(mut futures: Vec<vis_gateway_core::ports::LocalBoxFuture<'_
     done.into_iter().flatten().collect()
 }
 
+const CALLBACK_BUDGET: Duration = Duration::from_secs(1);
+
+/// Queue time counts against the same deadline as worker time.
+async fn callback_batch<T>(
+    calls: impl Iterator<Item = (usize, impl Future<Output = Option<T>>)>,
+    budget: Duration,
+) -> Vec<Option<T>> {
+    use tokio::sync::Semaphore;
+    use tokio::time::{Instant, timeout_at};
+    use vis_gateway_core::ports::LocalBoxFuture;
+
+    let Some(deadline) = Instant::now().checked_add(budget) else {
+        return calls.map(|_| None).collect();
+    };
+    let permits = Semaphore::new(8);
+    let mut processes = BTreeMap::new();
+    let mut pending: Vec<LocalBoxFuture<'_, Option<T>>> = Vec::new();
+    for (key, call) in calls {
+        let process = processes
+            .entry(key)
+            .or_insert_with(|| Rc::new(Semaphore::new(1)))
+            .clone();
+        let permit = permits.acquire();
+        pending.push(Box::pin(async move {
+            // Queue in owner order per process before taking a global permit.
+            let _guard = timeout_at(deadline, process.acquire()).await.ok()?.ok()?;
+            let _permit = timeout_at(deadline, permit).await.ok()?.ok()?;
+            if Instant::now() >= deadline {
+                return None;
+            }
+            timeout_at(deadline, call).await.ok().flatten()
+        }));
+    }
+    join_all(pending).await
+}
+
 /// One package in declaration order.
 enum Row {
     Failed(LoadFailure),
@@ -2006,18 +2042,29 @@ impl Extensions {
         facts: &vis_gateway_core::store::SessionFacts,
         child: bool,
     ) -> Vec<vis_engine::prompt::Extension> {
+        let mut prompts = self.static_prompts();
+        let workers: Vec<_> = self
+            .prompts
+            .iter()
+            .zip(&mut prompts)
+            .filter_map(|(row, text)| {
+                callback_slot(text, child)?;
+                row.worker
+            })
+            .collect();
+        let mut replies = self
+            .facts_callbacks(&workers, facts, "prompt")
+            .await
+            .into_iter();
         let mut result = Vec::new();
-        for Prompt { worker, text } in &self.prompts {
-            let mut text = text.clone();
-            if let Some(worker) = *worker {
-                let Some(slot) = callback_slot(&mut text, child) else {
-                    result.push(text);
-                    continue;
+        for (row, mut text) in self.prompts.iter().zip(prompts) {
+            if row.worker.is_some()
+                && let Some(slot) = callback_slot(&mut text, child)
+            {
+                let supplied = match replies.next().flatten() {
+                    Some(Value::String(s)) if !s.is_empty() => Some(s),
+                    _ => None,
                 };
-                let supplied = self
-                    .facts_callback(worker, facts, "prompt")
-                    .await
-                    .and_then(|v| v.as_str().filter(|s| !s.is_empty()).map(str::to_owned));
                 *slot = supplied.or_else(|| slot.take().filter(|old| !old.is_empty()));
                 if slot.is_none() {
                     continue;
@@ -2033,10 +2080,12 @@ impl Extensions {
         &self,
         facts: &vis_gateway_core::store::SessionFacts,
     ) -> Object {
+        let replies = self
+            .facts_callbacks(&self.context_workers, facts, "context")
+            .await;
         let mut fields = Object::new();
-        for &worker in &self.context_workers {
-            let Some(Value::Object(values)) = self.facts_callback(worker, facts, "context").await
-            else {
+        for (&worker, reply) in self.context_workers.iter().zip(replies) {
+            let Some(Value::Object(values)) = reply else {
                 continue;
             };
             if let Some(owner) = self.workers.get(worker) {
@@ -2046,20 +2095,25 @@ impl Extensions {
         fields
     }
 
-    async fn facts_callback(
+    async fn facts_callbacks(
         &self,
-        worker: usize,
+        workers: &[usize],
         facts: &vis_gateway_core::store::SessionFacts,
         target: &str,
-    ) -> Option<Value> {
+    ) -> Vec<Option<Value>> {
+        if workers.is_empty() {
+            return Vec::new();
+        }
         let root = facts
             .root
             .as_ref()
             .map(PathBuf::from)
-            .or_else(|| env::current_dir().ok())?;
-        let root = root.to_str()?;
-        let session = self.session.as_ref()?;
-        let id = crate::server::NativeRandom.uuid()?;
+            .or_else(|| env::current_dir().ok());
+        let (Some(root), Some(session)) = (root.as_deref().and_then(Path::to_str), &self.session)
+        else {
+            return vec![None; workers.len()];
+        };
+        // All three path keys are required by callback_environment.
         let arguments = Object::from_iter([
             ("cwd".into(), json!(root)),
             ("session_root".into(), json!(root)),
@@ -2067,19 +2121,29 @@ impl Extensions {
             ("session_id".into(), json!(session)),
             ("channel".into(), json!(facts.session.channel)),
         ]);
-        let live = self.workers.get(worker)?;
-        let callback = live.peer.request(Frame::Call(Call {
-            package: None,
-            call: CallId(id),
-            target: target.into(),
-            kind: CallKind::Callback,
-            arguments,
-            context: vis_engine::context::SessionContext::extension(session),
-        }));
-        tokio::time::timeout(Duration::from_secs(10), callback)
-            .await
-            .ok()?
-            .ok()
+        let calls = workers
+            .iter()
+            .zip(std::iter::repeat_n(arguments, workers.len()))
+            .map(|(&worker, arguments)| {
+                let live = self.workers.get(worker);
+                let key = live.map_or(0, |worker| worker.peer.process_key());
+                (key, async move {
+                    let live = live?;
+                    let id = crate::server::NativeRandom.uuid()?;
+                    live.peer
+                        .request(Frame::Call(Call {
+                            package: None,
+                            call: CallId(id),
+                            target: target.into(),
+                            kind: CallKind::Callback,
+                            arguments,
+                            context: vis_engine::context::SessionContext::extension(session),
+                        }))
+                        .await
+                        .ok()
+                })
+            });
+        callback_batch(calls, CALLBACK_BUDGET).await
     }
 
     fn export(&self, name: &str) -> Option<&Export> {
@@ -2215,6 +2279,56 @@ fn matches_type(ty: &Value, value: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn overflowing_callback_deadline_expires_each_call() {
+        let calls = (0..2).map(|key| (key, async move { Some(key) }));
+        assert_eq!(callback_batch(calls, Duration::MAX).await, [None, None]);
+    }
+
+    #[tokio::test]
+    async fn shared_process_callbacks_wait_without_blocking_other_processes() {
+        let ready = tokio::sync::Notify::new();
+        let next = std::cell::Cell::new(0);
+        let calls = (0..10).map(|index| {
+            let (ready, next) = (&ready, &next);
+            let other = index == 8;
+            (usize::from(other), async move {
+                if other {
+                    ready.notify_one();
+                } else {
+                    if index == 0 {
+                        ready.notified().await;
+                    }
+                    assert_eq!(next.get(), index.min(8));
+                    next.set(next.get() + 1);
+                }
+                Some(index)
+            })
+        });
+        let replies = callback_batch(calls, CALLBACK_BUDGET).await;
+        assert_eq!(replies, (0..10).map(Some).collect::<Vec<_>>());
+    }
+
+    #[tokio::test]
+    async fn slow_callback_leaves_completed_results_in_owner_order() {
+        let ready = tokio::sync::Notify::new();
+        let calls = (0..12).map(|index| {
+            let ready = &ready;
+            (index, async move {
+                match index {
+                    0 => std::future::pending::<()>().await,
+                    1 => ready.notified().await,
+                    11 => ready.notify_one(),
+                    _ => {}
+                }
+                Some(index)
+            })
+        });
+        let replies = callback_batch(calls, Duration::from_millis(100)).await;
+        assert_eq!(replies[0], None);
+        assert_eq!(replies[1..], (1..12).map(Some).collect::<Vec<_>>());
+    }
 
     #[tokio::test]
     async fn worker_starts_overlap_and_keep_their_order() {

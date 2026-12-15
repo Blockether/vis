@@ -61,22 +61,22 @@ impl Prior {
         }
     }
 
-    pub fn project(&self, messages: &mut Vec<Message>, ledger: &[Intent]) {
+    pub fn project(&self, messages: &mut Vec<Message>, visible: &Visibility<'_>) {
+        let ledger = visible.intents();
         if ledger.is_empty() || self.start + self.count > messages.len() {
             return;
         }
         let Some(history) = messages.get(self.start..self.start + self.count) else {
             return;
         };
-        let visible = Visibility::new(ledger);
         let mut output = Vec::new();
-        let mut shown = Vec::new();
-        self.walk(&visible, |span, owner| {
+        let mut shown = vec![false; ledger.len()];
+        self.walk(visible, |span, owner| {
             if let Some(index) = owner {
-                if !shown.contains(&index)
+                if let Some(sent) = shown.get_mut(index)
+                    && !std::mem::replace(sent, true)
                     && let Some(message) = ledger.get(index).and_then(fold_message)
                 {
-                    shown.push(index);
                     output.push(message);
                 }
             } else {
@@ -86,14 +86,16 @@ impl Prior {
         messages.splice(self.start..self.start + self.count, output);
     }
 
-    pub fn current_folds(&self, ledger: &[Intent]) -> Vec<Intent> {
-        let mut current = ledger.to_vec();
-        self.walk(&Visibility::new(ledger), |_, owner| {
-            if let Some(intent) = owner.and_then(|index| current.get_mut(index)) {
-                intent.gist = None;
-            }
-        });
-        current
+    pub fn shown(&self, visible: &Visibility<'_>) -> Vec<bool> {
+        let mut shown = vec![false; visible.intents().len()];
+        if !shown.is_empty() {
+            self.walk(visible, |_, owner| {
+                if let Some(sent) = owner.and_then(|index| shown.get_mut(index)) {
+                    *sent = true;
+                }
+            });
+        }
+        shown
     }
 }
 
@@ -529,9 +531,10 @@ mod tests {
         ];
         let mut expected = messages.clone();
         expected.splice(3..5, [fold_message(&ledger[0]).unwrap()]);
-        prior.project(&mut messages, &ledger);
+        let visible = Visibility::new(&ledger);
+        prior.project(&mut messages, &visible);
         assert_eq!(messages, expected);
-        assert_eq!(prior.current_folds(&ledger)[0].gist, None);
+        assert_eq!(prior.shown(&visible), [true]);
     }
 
     #[test]
@@ -567,17 +570,20 @@ mod tests {
                 "# ⋯ folded t1/*,t3/i1 · Settled summary",
             )],
         );
-        prior.project(&mut messages, &ledger);
+        let visible = Visibility::new(&ledger);
+        prior.project(&mut messages, &visible);
         assert_eq!(messages, expected);
-        let current = prior.current_folds(&ledger);
-        assert_eq!(current[0].gist, None);
-        assert_eq!(current[0].scopes, ledger[0].scopes);
+        assert_eq!(prior.shown(&visible), [true]);
+        assert_eq!(
+            visible.intents()[0].gist.as_deref(),
+            Some("Settled summary")
+        );
     }
 
     /// Ten thousand steps cost one ledger pass, not one pass per step.
     #[test]
     fn projection_cost_follows_steps_not_folds() {
-        use std::time::Instant;
+        use std::time::{Duration, Instant};
         const TURNS: u64 = 1100;
         const STEPS: u64 = 10_000;
         const HIDDEN: usize = 1000;
@@ -611,9 +617,8 @@ mod tests {
                 ..History::default()
             }),
         };
-        let mut measured = Vec::new();
-        for folds in [1usize, 100, 1000] {
-            let ledger: Vec<Intent> = (0..folds)
+        let ledgers = [1usize, 100, 1000].map(|folds| {
+            (0..folds)
                 .map(|index| Intent {
                     issued_turn: TURNS + 1,
                     issued_iteration: None,
@@ -627,16 +632,28 @@ mod tests {
                         .map(|(_, scope)| scope.to_string())
                         .collect(),
                 })
-                .collect();
-            let mut projected = messages.clone();
-            let start = Instant::now();
-            prior.project(&mut projected, &ledger);
-            let elapsed = start.elapsed();
-            assert_eq!(projected.last(), messages.last());
-            measured.push((folds, elapsed));
+                .collect::<Vec<_>>()
+        });
+        let visible = ledgers.each_ref().map(|ledger| Visibility::new(ledger));
+        let mut measured = ledgers
+            .each_ref()
+            .map(|ledger| (ledger.len(), Duration::MAX));
+        // Give each case two runs in each position. Keep the least interrupted run.
+        for round in 0..6 {
+            for offset in 0..ledgers.len() {
+                let i = (round + offset) % ledgers.len();
+                let (folds, best) = measured[i];
+                let mut projected = messages.clone();
+                let start = Instant::now();
+                prior.project(&mut projected, &visible[i]);
+                let elapsed = start.elapsed();
+                measured[i].1 = best.min(elapsed);
+                assert_eq!(projected.len(), messages.len() - HIDDEN + folds);
+                assert_eq!(&projected[folds..], &messages[HIDDEN..]);
+            }
         }
         println!("{count} steps over {TURNS} turns: {measured:?}");
-        let rewound = measured[0].1.max(std::time::Duration::from_millis(2));
+        let rewound = measured[0].1.max(Duration::from_millis(2));
         assert!(
             measured[2].1 < rewound * 4,
             "1000 folds cost {:?} against {rewound:?} for one",

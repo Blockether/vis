@@ -6,6 +6,7 @@ use serde::{
 };
 use serde_json::{Map, Value};
 use std::{
+    collections::HashSet,
     fmt,
     io::{self, BufRead, Write},
     sync::LazyLock,
@@ -310,11 +311,114 @@ pub(crate) fn encode(value: &Value, limits: Limits) -> io::Result<Vec<u8>> {
 /// serde's treatment of unknown fields, owns the accepted frame shapes.
 pub(crate) fn validate(def: &str, value: &Value) -> io::Result<()> {
     let rule = &SCHEMA["$defs"][def];
-    if !rule.is_null() && matches_rule(&SCHEMA, rule, value) {
+    if !rule.is_null()
+        && matches_rule(&SCHEMA, rule, value)
+        && match def {
+            "configure" => valid_context(&value["context"]),
+            "session_context" => valid_context(value),
+            _ => true,
+        }
+    {
         Ok(())
     } else {
         Err(invalid("session frame violates the wire contract"))
     }
+}
+
+// The schema checks shape first. Resolve names only within this replacement.
+fn valid_context(context: &Value) -> bool {
+    if let Some(cwd) = context["cwd"].as_str() {
+        return !cwd.contains('\0');
+    }
+    let Some(roots) = context["filesystem"].as_object() else {
+        return false;
+    };
+    let available = |id: &str| {
+        roots
+            .get(id)
+            .is_some_and(|root| root["source"] != "built-in")
+    };
+    let mut paths = HashSet::with_capacity(roots.len());
+    roots.values().all(|root| {
+        root["path"]
+            .as_str()
+            .and_then(path_key)
+            .is_some_and(|key| paths.insert(key))
+    }) && context["session"]["root"].as_str().is_none_or(available)
+        && context["access"]["filesystem"]
+            .as_object()
+            .is_some_and(|grants| grants.keys().all(|id| available(id)))
+        && valid_overflow(&context["shells"])
+}
+
+fn valid_overflow(shells: &Value) -> bool {
+    let Some(more) = shells.get("_more") else {
+        return true;
+    };
+    let Some(items) = more["items"].as_array() else {
+        return false;
+    };
+    let mut seen = HashSet::with_capacity(items.len());
+    more["count"].as_u64() == u64::try_from(items.len()).ok()
+        && items.iter().all(|item| {
+            item["id"]
+                .as_str()
+                .is_some_and(|id| shells.get(id).is_none() && seen.insert(id))
+        })
+}
+
+// Compare paths lexically on every host, including Windows verbatim names.
+fn path_key(path: &str) -> Option<String> {
+    if path.contains('\0') {
+        return None;
+    }
+    if path.starts_with('/') && !path.starts_with("//") {
+        let parts = path.split('/').filter(|part| !matches!(*part, "" | "."));
+        let mut key = String::new();
+        for part in parts {
+            if part == ".." {
+                return None;
+            }
+            key.push('/');
+            key.push_str(part);
+        }
+        return Some(key);
+    }
+    let normalized = path.replace('\\', "/").to_lowercase();
+    let (tail, unc) = [("//?/unc/", true), ("//?/", false), ("//", true)]
+        .into_iter()
+        .find_map(|(prefix, unc)| normalized.strip_prefix(prefix).map(|tail| (tail, unc)))
+        .unwrap_or((normalized.as_str(), false));
+    let (mut key, tail) = if unc {
+        (String::from("/"), tail)
+    } else {
+        if !matches!(tail.as_bytes(), [drive, b':', b'/', ..] if drive.is_ascii_alphabetic()) {
+            return None;
+        }
+        (tail.get(..2)?.to_owned(), tail.get(3..)?)
+    };
+    let mut count = 0;
+    for part in tail.split('/') {
+        if unc && count < 2 && matches!(part, "" | ".") {
+            return None;
+        }
+        if matches!(part, "" | ".") {
+            continue;
+        }
+        if part.ends_with(['.', ' ']) || part.contains([':', '?', '*', '"', '<', '>', '|']) {
+            return None;
+        }
+        key.push('/');
+        key.push_str(part);
+        count += 1;
+    }
+    (!unc || count >= 2).then_some(key)
+}
+
+const SHELL_ID: &str = "^t[1-9][0-9]*$";
+
+fn shell_id(name: &str) -> bool {
+    matches!(name.as_bytes(), [b't', b'1'..=b'9', rest @ ..] if rest.iter().all(u8::is_ascii_digit))
 }
 
 fn extra_fields(schema: &Value, rule: &Value, value: &Value) -> bool {
@@ -332,11 +436,8 @@ fn extra_fields(schema: &Value, rule: &Value, value: &Value) -> bool {
             .and_then(|map| map.get(name))
             .is_some();
         let matched = patterns
-            .and_then(|rules| rules.get("^t[0-9]+$"))
-            .filter(|_| {
-                name.strip_prefix('t')
-                    .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-            });
+            .and_then(|rules| rules.get(SHELL_ID))
+            .filter(|_| shell_id(name));
         if let Some(sub) = matched {
             return matches_rule(schema, sub, item);
         }
@@ -421,7 +522,7 @@ fn constraint(schema: &Value, key: &str, rule: &Value, v: &Value) -> bool {
         "additionalProperties" => rule.is_boolean() || rule.is_object(),
         "patternProperties" => rule
             .as_object()
-            .is_some_and(|rules| rules.keys().all(|k| k == "^t[0-9]+$")),
+            .is_some_and(|rules| rules.keys().all(|k| k == SHELL_ID)),
         "propertyNames" => v.as_object().is_some_and(|fields| {
             fields.keys().all(|key| {
                 rule.get("pattern").and_then(Value::as_str) == Some(r"\S") && !key.trim().is_empty()
@@ -463,6 +564,8 @@ fn pattern(rule: &Value, v: &Value) -> bool {
         return false;
     };
     match rule.as_str() {
+        Some(SHELL_ID) => shell_id(v),
+        Some(r"\S") => !v.trim().is_empty(),
         Some(r"^(?:/|[A-Za-z]:[\\/]|\\\\)") => {
             v.starts_with('/')
                 || v.starts_with(r"\\")
@@ -484,4 +587,12 @@ pub(crate) fn sha256(text: &str) -> bool {
         && text
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+#[test]
+fn windows_path_keys_preserve_unicode_after_the_drive() {
+    assert_eq!(path_key(r"C:\猫").as_deref(), Some("c:/猫"));
+    assert_eq!(path_key(r"\\?\C:\猫"), path_key(r"C:\猫"));
+    assert_eq!(path_key(r"\\?\UNC\Host\Share"), path_key(r"\\Host\Share"));
+    assert_eq!(path_key(r"猫:\file"), None);
 }

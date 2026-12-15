@@ -3,6 +3,8 @@
 use vis_model::pricing as cost;
 #[cfg(test)]
 mod behavior_tests;
+#[cfg(test)]
+mod cache_tests;
 mod delegation;
 pub(crate) mod guard;
 #[cfg(test)]
@@ -776,7 +778,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 trusted_task,
                 unacked: RefCell::default(),
                 context_sync: RefCell::new(vis_engine::context::ContextSync::new(replay.is_some())),
-                view_revision:Cell::new(None),
+                view_revision: RefCell::default(),
                 due: RefCell::default(),
                 resumed: replay.is_some(),
                 sections,
@@ -2282,7 +2284,7 @@ struct TurnPolicy {
     trusted_task: Option<i64>,
     unacked: RefCell<Vec<i64>>,
     context_sync: RefCell<vis_engine::context::ContextSync>,
-    view_revision: Cell<Option<u64>>,
+    view_revision: RefCell<Option<std::sync::Weak<()>>>,
     due: RefCell<Vec<i64>>,
     resumed: bool,
     sections: Vec<prompt::Section>,
@@ -2299,28 +2301,64 @@ struct TurnPolicy {
     prior: Option<crate::store::folds::Prior>,
 }
 impl TurnPolicy {
-    async fn sample_shells(&self, run: &Run) {
+    async fn shell_update(&self, sample: bool) -> vis_gateway_core::services::ShellUpdate {
         let Some(gw) = self.host.gateway() else {
-            return;
+            return Default::default();
         };
         let host = &gw.services().shell;
-        host.sample_shells(&self.sid).await;
-        let fields = [(
-            "session_shells".into(),
-            Value::Object(host.shell_update(&self.sid).shells),
-        )]
-        .into_iter()
-        .collect();
-        if let Err(error) = self
-            .host
+        if sample {
+            host.sample_shells(&self.sid).await;
+        }
+        let update = host.shell_update(&self.sid);
+        self.host
             .0
             .store
-            .merge_turn_context(run.clone(), fields)
-            .await
-        {
-            store_warning("save session shells", error);
-        }
+            .set_session_shells(&self.sid, &update.shells);
+        update
     }
+}
+
+// Parts share storage until a write. Check identity without reading tool payloads.
+fn unchanged(messages: &[Message], original: &[Message]) -> bool {
+    messages.len() == original.len()
+        && messages.iter().zip(original).all(|(a, b)| {
+            a.role == b.role
+                && a.origin == b.origin
+                && a.finish == b.finish
+                && std::ptr::eq(a.parts.as_slice(), b.parts.as_slice())
+        })
+}
+
+fn project_cache(
+    call: &mut driver::CallRequest,
+    prior: Option<&crate::store::folds::Prior>,
+    pending: Option<&vis_engine::cache::Pending>,
+) {
+    let messages = &call.request.messages;
+    call.cache = pending.and_then(|cache| {
+        let prefix = messages.get(..cache.history_end)?;
+        let base = cache.base.messages.get(..cache.history_end)?;
+        unchanged(prefix, base).then(|| Box::new(cache.clone()))
+    });
+    call.history = prior.and_then(|prior| {
+        // Turn rules can replace a system message or insert one before replay.
+        let start = prior.start.checked_add(
+            messages
+                .get(prior.start..)?
+                .iter()
+                .take_while(|m| m.role == Role::System)
+                .count(),
+        )?;
+        let span = messages.get(start..start.checked_add(prior.count)?)?;
+        let history = &prior.history;
+        unchanged(span, &history.messages).then(|| driver::SettledHistory {
+            estimate: history.estimate.at(start),
+            chat: history.chat.at(start),
+            fingerprints: (!history.fingerprints.is_empty()).then(|| {
+                vis_engine::cache::FingerprintSpan::new(start, history.fingerprints.clone())
+            }),
+        })
+    });
 }
 
 const BUDGET_NOTICE: &str = "\n\nBudget: ";
@@ -2444,24 +2482,25 @@ impl driver::Policy for TurnPolicy {
         goals::is_active(&self.goal)
     }
 
-    fn folds(&self) -> Vec<vis_engine::fold::Intent> {
+    fn folds(&self) -> (vis_engine::fold::FoldSnapshot, Vec<bool>) {
         let Some(folds) = &self.folds else {
-            return Vec::new();
+            return Default::default();
         };
-        let ledger = folds.borrow();
-        if ledger.is_empty() {
-            Vec::new()
-        } else if let Some(prior) = &self.prior {
-            prior.current_folds(&ledger)
-        } else {
-            ledger.clone()
-        }
+        let snapshot = folds.snapshot();
+        let visible = snapshot.visibility();
+        let shown = self.prior.as_ref().map_or_else(
+            || vec![false; visible.intents().len()],
+            |prior| prior.shown(&visible),
+        );
+        (snapshot, shown)
     }
 
     fn project(&self, request: &mut driver::CallRequest) {
-        let folds = self.folds.as_ref().map(|folds| folds.borrow());
-        if let (Some(prior), Some(ledger)) = (&self.prior, &folds) {
-            prior.project(&mut request.request_mut().messages, ledger);
+        let folds = self.folds.as_ref().map(|folds| folds.snapshot());
+        if let (Some(prior), Some(ledger)) = (&self.prior, &folds)
+            && !ledger.is_empty()
+        {
+            prior.project(&mut request.request_mut().messages, &ledger.visibility());
         }
         goals::project(self, request);
         let notice = self
@@ -2471,25 +2510,13 @@ impl driver::Policy for TurnPolicy {
         if let Some(notice) = &notice {
             budget_notice(&mut request.request_mut().messages, notice);
         }
-        if !goals::is_active(&self.goal) && folds.as_ref().is_none_or(|ledger| ledger.is_empty()) {
-            request.cache = self.cache.clone().map(Box::new);
-            if self.turn_prompt.borrow().is_none()
-                && let Some(prior) = &self.prior
-                && (notice.is_none()
-                    || request.request.messages.len() > prior.start.saturating_add(prior.count))
-            {
-                request.history = Some(driver::SettledHistory {
-                    estimate: prior.history.estimate.at(prior.start),
-                    chat: prior.history.chat.at(prior.start),
-                    fingerprints: (!prior.history.fingerprints.is_empty()).then(|| {
-                        vis_engine::cache::FingerprintSpan::new(
-                            prior.start,
-                            prior.history.fingerprints.clone(),
-                        )
-                    }),
-                });
-            }
-        }
+        // Provider checkpoints record no fold summaries. A later turn could
+        // otherwise resume a gist after its fold was removed.
+        let pending = self
+            .cache
+            .as_ref()
+            .filter(|_| folds.as_ref().is_none_or(|ledger| ledger.is_empty()));
+        project_cache(request, self.prior.as_ref(), pending);
     }
 
     async fn accepted_reply(
@@ -2594,22 +2621,22 @@ impl driver::Policy for TurnPolicy {
         &self,
         mut request: driver::CallRequest,
     ) -> Result<driver::CallRequest, RunError> {
-        if self.view_revision.get().is_none() {
+        if self.view_revision.borrow().is_none() {
             return Err(RunError::Store("Cannot read app notes.".into()));
         }
         // Freeze the selection before the first send. A retry must not refill
         // space freed by overflow with images outside the original budget.
         if request.attempt == 0 {
-            let ledger = self
+            let folds = self
                 .folds
                 .as_ref()
-                .map(|f| f.borrow().clone())
+                .map(|f| f.snapshot())
                 .unwrap_or_default();
             let replay = self
                 .host
                 .0
                 .store
-                .replay_images(request.run.clone(), request.iteration, ledger)
+                .replay_images(request.run.clone(), request.iteration, folds)
                 .await
                 .map_err(|_| RunError::Store("Cannot read replay images.".into()))?;
             self.images.replace(replay);
@@ -2754,8 +2781,8 @@ impl driver::Policy for TurnPolicy {
         NativeRandom.uuid().map(|id| format!("block_{id}"))
     }
 
-    async fn iteration_settled(&self, run: &Run) {
-        self.sample_shells(run).await;
+    async fn iteration_settled(&self, _run: &Run) {
+        self.shell_update(true).await;
     }
 
     fn confirmed(&self, iteration: u64, _: usize, wire: &canonical::CanonicalRequest) {
@@ -2771,28 +2798,25 @@ impl driver::Policy for TurnPolicy {
     async fn input(&self, run: &Run, index: u64) -> Vec<Message> {
         let mut input = Vec::new();
         let store = &self.host.0.store;
-        let revision = store.view_revision();
-        if self.view_revision.get() != Some(revision) {
-            let Ok(rows) = store.app_notes(self.sid.clone()).await else {
-                self.view_revision.set(None);
+        if self
+            .view_revision
+            .borrow()
+            .as_ref()
+            .is_none_or(|revision| revision.strong_count() == 0)
+        {
+            let Ok((revision, rows)) = store.app_notes(self.sid.clone()).await else {
+                self.view_revision.take();
                 return input;
             };
             self.context_sync.borrow_mut().replace_apps(rows);
-            self.view_revision.set(Some(revision));
+            self.view_revision.replace(Some(revision));
         }
-        if index == 1
+        let sample = index == 1
             || self
                 .context_sync
                 .borrow()
-                .needs_sample(self.folds.as_deref())
-        {
-            self.sample_shells(run).await;
-        }
-        let update = self
-            .host
-            .gateway()
-            .map(|gw| gw.services().shell.shell_update(&self.sid))
-            .unwrap_or_default();
+                .needs_sample(self.folds.as_deref());
+        let update = self.shell_update(sample).await;
         if let Some(note) = self.context_sync.borrow_mut().prepare(
             self.turn_position,
             index,

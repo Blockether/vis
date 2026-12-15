@@ -1,6 +1,6 @@
 //! One pending boundary per iteration. Only confirmed, visible facts count.
 use super::{ShellSync, inline};
-use crate::fold::{Ledger, Scope, Visibility};
+use crate::fold::{Ledger, Scope};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use vis_gateway_core::services::ShellUpdate;
@@ -92,12 +92,12 @@ impl ContextSync {
         if self.revision == ledger.revision() {
             return;
         }
-        self.revision = ledger.revision();
+        let snapshot = ledger.snapshot();
+        self.revision = snapshot.revision();
         if self.frames.is_empty() {
             return;
         }
-        let intents = ledger.borrow();
-        let index = Visibility::new(&intents);
+        let index = snapshot.visibility();
         self.visible.clear();
         for (iteration, patch) in &self.frames {
             if !index.hidden(

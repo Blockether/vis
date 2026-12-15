@@ -30,6 +30,7 @@ struct Fake<'a> {
     removal: Cell<Removal>,
     removed: RefCell<Vec<String>>,
     gone: Cell<bool>,
+    unreadable_log: Cell<bool>,
     input: RefCell<Vec<u8>>,
     has_bridge: bool,
     request: RefCell<Option<ShellRequest>>,
@@ -45,7 +46,7 @@ impl Processes for Fake<'_> {
             has_bridge: self.has_bridge,
         })
     }
-    fn snapshot(&self, _: &str) -> Result<ProcessSnapshot, Error> {
+    fn process_state(&self, _: &str) -> Result<ProcessState, Error> {
         if self.gone.get() {
             return Err(Error::tool("The host no longer holds this process."));
         }
@@ -65,8 +66,14 @@ impl Processes for Fake<'_> {
         } else {
             ProcessState::Running
         };
+        Ok(state)
+    }
+    fn snapshot(&self, process: &str) -> Result<ProcessSnapshot, Error> {
+        if self.unreadable_log.get() {
+            return Err(Error::tool("Log unavailable or too large."));
+        }
         Ok(ProcessSnapshot {
-            state,
+            state: self.process_state(process)?,
             log: self.log.clone(),
             stdout: Vec::new(),
             stderr: Vec::new(),
@@ -109,6 +116,7 @@ fn rig(clock: &Time, log: Vec<u8>) -> Fake<'_> {
         removal: Cell::new(Removal::Gone),
         removed: RefCell::new(Vec::new()),
         gone: Cell::new(false),
+        unreadable_log: Cell::new(false),
         input: RefCell::new(Vec::new()),
         has_bridge: false,
         request: RefCell::new(None),
@@ -612,10 +620,13 @@ fn shell_context_tracks_a_long_task_without_exposing_inputs() {
     );
     let view = super::shell::context::collect;
     clock.0.set(29_999);
-    assert_eq!(view(&tools, "owner").running.len(), 0);
+    let early = view(&tools, "owner").running;
+    assert_eq!(early[0].id, "t1");
+    assert!(!early[0].prompt);
     clock.0.set(30_000);
     let running = view(&tools, "owner").running;
     assert_eq!(running[0].id, "t1");
+    assert!(running[0].prompt);
     assert_eq!(
         running[0].row,
         json!({
@@ -723,6 +734,45 @@ fn extension(owner: &str) -> Caller {
 }
 
 #[test]
+fn shell_list_filters_before_paging_without_consuming_exits() {
+    use super::tests::{TestFile, call};
+    let owner = caller("owner");
+    let clock = Time(Cell::new(0));
+    let mut processes = rig(&clock, b"private".to_vec());
+    processes.exits_at = 30_000;
+    let file = TestFile(RefCell::new(Vec::new()), None);
+    let ids = Ids::default();
+    let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
+    for command in ["first", "second"] {
+        call(&mut tools, &owner, "bash", json!([command]), json!({}));
+    }
+    clock.0.set(30_000);
+    assert_eq!(
+        answered(&mut tools, &owner, "list", json!({"status":"running"})),
+        json!([])
+    );
+    assert_eq!(
+        answered(
+            &mut tools,
+            &owner,
+            "list",
+            json!({"status":"finished","limit":1,"summary":true})
+        ),
+        json!([{"id":"t1","status":"finished","started_at":0,"exit":7}])
+    );
+    assert_eq!(
+        super::shell::context::collect(&tools, "owner")
+            .finished
+            .len(),
+        2
+    );
+    assert_eq!(
+        answered(&mut tools, &owner, "list", json!({"status":"finished"})),
+        json!(["t1", "t2"])
+    );
+}
+
+#[test]
 fn shell_service_lists_and_gets_by_exact_id() {
     use super::tests::{TestFile, call};
     let owner = caller("owner");
@@ -738,6 +788,25 @@ fn shell_service_lists_and_gets_by_exact_id() {
         answered(&mut tools, &owner, "list", json!({})),
         json!(["t1", "t2"])
     );
+    assert_eq!(
+        answered(
+            &mut tools,
+            &owner,
+            "list",
+            json!({
+                "status":"running","summary":true,"offset":1,"limit":1
+            })
+        ),
+        json!([{"id":"t2","status":"running","started_at":0,"exit":null}])
+    );
+    for options in [
+        json!({"status":"done"}),
+        json!({"limit":0}),
+        json!({"summary":1}),
+        json!({"offset":-1}),
+    ] {
+        assert!(refused(&mut tools, &owner, "list", options));
+    }
     // `get` answers with the handle `session.shell` gave, and never waits.
     let got = answered(&mut tools, &owner, "get", json!({"id":"t1"}));
     for key in ["id", "name", "token"] {
@@ -857,6 +926,29 @@ fn removing_a_shell_is_explicit_and_reports_retention() {
         json!(true)
     );
     assert_eq!(answered(&mut tools, &owner, "list", json!({})), json!([]));
+}
+
+#[test]
+fn alias_checks_ignore_oversized_logs_and_pending_deletions() {
+    use super::tests::{TestFile, call};
+    let owner = caller("owner");
+    let clock = Time(Cell::new(0));
+    let processes = rig(&clock, vec![]);
+    let file = TestFile(RefCell::new(Vec::new()), None);
+    let ids = Ids::default();
+    let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
+    let opts = json!({"id":"build"});
+    call(&mut tools, &owner, "bash", json!(["first"]), opts.clone());
+    processes.unreadable_log.set(true);
+    assert!(matches!(
+        tools.call(&owner, "bash", args(json!(["second"]), opts.clone())),
+        Some(HostResult::Error { error, .. }) if error.contains("already running")
+    ));
+    clock.0.set(processes.exits_at);
+    processes.removal.set(Removal::Partial);
+    assert!(refused(&mut tools, &owner, "remove", json!({"id":"t1"})));
+    let next = call(&mut tools, &owner, "bash", json!(["second"]), opts);
+    assert_eq!(next["id"], "t2");
 }
 
 #[test]

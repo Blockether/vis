@@ -2,12 +2,43 @@
 
 use super::*;
 
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use vis_gateway_core::store::context::{Parent, Snapshot, snapshot};
 
+type Shells = serde_json::Map<String, Value>;
+
+#[derive(Clone, Default)]
+pub(super) struct ShellSamples(Arc<Mutex<BTreeMap<String, Shells>>>);
+
+impl ShellSamples {
+    fn sessions(&self) -> MutexGuard<'_, BTreeMap<String, Shells>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn remove(&self, sid: &str) {
+        self.sessions().remove(sid);
+    }
+
+    pub(super) fn current(&self, sid: &str) -> Shells {
+        self.sessions().get(sid).cloned().unwrap_or_default()
+    }
+}
+
 impl NativeStore {
+    pub(crate) fn set_session_shells(&self, sid: &str, shells: &Shells) {
+        if shells.is_empty() {
+            self.shells.remove(sid);
+            return;
+        }
+        let mut samples = self.shells.sessions();
+        if samples.get(sid) != Some(shells) {
+            samples.insert(sid.into(), shells.clone());
+        }
+    }
+
     pub(crate) fn session_utilization(&self, sid: String) -> StoreFuture<'_, Option<Value>> {
         self.call(move |w| {
-            let saved = w.db.session_latest_ctx(&sid)?;
+            let mut saved = w.db.session_latest_ctx(&sid)?;
             // The UI can still show the last measurement, but it no longer
             // describes the input after a fold, even across a restart.
             if saved
@@ -16,7 +47,7 @@ impl NativeStore {
             {
                 return Ok(None);
             }
-            utilization(&*w.db, &sid, saved.as_ref())
+            utilization(&*w.db, &sid, saved.as_mut())
         })
     }
 
@@ -30,12 +61,17 @@ impl NativeStore {
 }
 
 /// A pre-upgrade turn stored the measurement only on its iteration.
-fn utilization(db: &dyn db::Store, sid: &str, saved: Option<&Value>) -> db::Result<Option<Value>> {
+fn utilization(
+    db: &dyn db::Store,
+    sid: &str,
+    saved: Option<&mut Value>,
+) -> db::Result<Option<Value>> {
     if let Some(view) = saved
-        .and_then(|ctx| ctx.get("session_utilization"))
+        .and_then(Value::as_object_mut)
+        .and_then(|fields| fields.shift_remove("session_utilization"))
         .filter(|v| v.is_object())
     {
-        return Ok(Some(view.clone()));
+        return Ok(Some(view));
     }
     Ok(db
         .session_last_measurement(sid)?
@@ -60,8 +96,11 @@ pub(super) fn read(db: &dyn db::Store, sid: &str) -> db::Result<Option<Facts>> {
     let Some(page) = db.session_page_facts(&[sid.into()])?.remove(sid) else {
         return Ok(None);
     };
-    let saved = db.session_latest_ctx(sid)?;
-    let measured = utilization(db, sid, saved.as_ref())?;
+    let mut saved = db.session_latest_ctx(sid)?;
+    if let Some(fields) = saved.as_mut().and_then(Value::as_object_mut) {
+        fields.shift_remove("session_shells");
+    }
+    let measured = utilization(db, sid, saved.as_mut())?;
     let last = db.session_context_tail(sid)?;
     let (turn, iter) = last
         .as_ref()
@@ -137,6 +176,74 @@ pub(crate) fn home_relative(path: &Path, home: Option<&Path>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn public_shells_follow_store_clones_and_ignore_saved_samples() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<NativeStore>();
+        let home = crate::store::tests::Shadow::new();
+        let (store, opened, worker) =
+            NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+        opened.await.unwrap().unwrap();
+        let sid = store
+            .call(|w| {
+                let sid = w.db.session_create(&db::NewSession {
+                    root: "/work".into(),
+                    ..Default::default()
+                })?;
+                let turn = w.db.turn_create(&db::NewTurn {
+                    session_id: sid.clone(),
+                    ..Default::default()
+                })?;
+                w.db.turn_finish(
+                    &turn,
+                    &db::FinishTurn {
+                        ctx: Some(json!({
+                            "session_shells":{"stale":{}},
+                            "pressure_stale":true,
+                            "session_utilization":{"latest_measured_input_tokens":42000}
+                        })),
+                        ..Default::default()
+                    },
+                )?;
+                Ok(sid)
+            })
+            .await
+            .unwrap();
+        let view = || store.session_context(sid.clone());
+        let public = view().await.unwrap().unwrap();
+        assert_eq!(public["session_shells"], json!({}));
+        assert_eq!(
+            public["session_utilization"]["latest_measured_input_tokens"],
+            42000
+        );
+        assert!(
+            store
+                .session_utilization(sid.clone())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let live = [("live".into(), json!({}))].into_iter().collect();
+        let publisher = store.clone();
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                publisher.set_session_shells(&sid, &live);
+            });
+        });
+        drop(publisher);
+        assert_eq!(
+            view().await.unwrap().unwrap()["session_shells"],
+            json!({"live":{}})
+        );
+        store.set_session_shells(&sid, &Default::default());
+        assert_eq!(view().await.unwrap().unwrap()["session_shells"], json!({}));
+        store.set_session_shells(&sid, &live);
+        store.session_delete(sid.clone()).await.unwrap();
+        assert!(store.shells.current(&sid).is_empty());
+        drop(store);
+        worker.join().unwrap();
+    }
 
     #[test]
     fn pre_upgrade_measurement_reaches_session_context_until_replaced() {

@@ -47,7 +47,7 @@ use std::{fs::canonicalize, os::unix::fs::DirBuilderExt};
 use tokio::sync::Mutex;
 use vis_config::{Config, ConfigSources};
 use vis_engine::{
-    context::SessionContext,
+    context::{Root, RootMode, RootSource, SessionContext, WorkerAccess},
     driver::{Cancel, Invocation, Run, Tools},
     prompt,
     transcript::ToolResult,
@@ -1526,52 +1526,14 @@ impl LazyWorker {
             .unwrap_or_default()
             .with_worker(&self.session_context.borrow());
         let root = data.project_root().map(PathBuf::from);
-        let fields = &mut data.session;
-        fields.insert(
-            "extensions".into(),
-            Value::Object(self.extension_facts.clone()),
-        );
-        fields.shift_remove("council");
+        data.extensions.clone_from(&self.extension_facts);
         self.shell_context.sample(sid).await;
-        fields.insert("shells".into(), self.shell_context.current(sid));
+        data.set_shells(self.shell_context.current(sid))?;
         if let Some(position) = self.position {
-            fields.insert("turn".into(), json!(position));
-            fields.insert(
-                "scope".into(),
-                json!({
-                    "turn":position,"iter":call.iteration,"form":call.index.saturating_add(1),
-                }),
-            );
+            data.set_scope(position, call.iteration, call.index.saturating_add(1));
         }
         let child = self.store.agent_get(sid.clone()).await.ok().flatten();
-        let mut agent = fields.shift_remove("agent").unwrap_or_else(
-            || json!({"role":"leader","interactive":self.facts.session.channel != "cli"}),
-        );
-        if let Some(child) = child {
-            for key in [
-                "parent_id",
-                "leader_id",
-                "team_id",
-                "iteration_budget",
-                "iterations_used",
-                "status",
-                "files",
-            ] {
-                if let Some(value) = child.get(key)
-                    && let Some(agent) = agent.as_object_mut()
-                {
-                    agent.insert(key.into(), value.clone());
-                }
-            }
-            if let (Some(limit), Some(used)) = (
-                child["iteration_budget"].as_i64(),
-                child["iterations_used"].as_i64(),
-            ) && let Some(notice) = vis_gateway_core::agents::budget_notice(limit, used)
-            {
-                agent["budget_notice"] = notice.into();
-            }
-        }
-        fields.insert("agent".into(), agent);
+        data.set_agent(self.facts.session.channel != "cli", child.as_ref());
         if let Ok(group) = vis_gateway_core::council::group(&gw, sid, None).await {
             let mut pending = self
                 .store
@@ -1581,35 +1543,13 @@ impl LazyWorker {
             for reply in &mut pending {
                 reply["due_iteration"] = call.iteration.saturating_add(1).into();
             }
-            fields.insert(
-                "council".into(),
-                json!({"default_group_id":group,"pending_replies":pending}),
-            );
+            data.set_council(group, pending);
         }
-        let mut environment =
-            session_facts::environment(root, ToolClock(Instant::now()).wall_ms()).await;
-        if let Some(facts) = environment.as_object_mut() {
-            facts.insert(
-                "extensions".into(),
-                extension_scope::context_digest(self.catalog.as_deref()),
-            );
-        }
-        let mut public = Object::from_iter([("session_env".into(), environment.clone())]);
-        fields.insert("env".into(), environment);
-        if let Some(is_jailed) = fields
-            .get("access")
-            .and_then(|access| access.get("jailed"))
-            .and_then(Value::as_bool)
-        {
-            public.insert(
-                "session_access".into(),
-                json!({"is_jailed":is_jailed,"changes_require":"reload"}),
-            );
-        }
-        public.insert(
-            "session_council".into(),
-            fields.get("council").cloned().unwrap_or(Value::Null),
-        );
+        data.set_environment(
+            session_facts::environment(root, ToolClock(Instant::now()).wall_ms()).await,
+            extension_scope::context_digest(self.catalog.as_deref()),
+        )?;
+        let public = data.public_update();
         worker.configure_context(data.runtime()).await?;
         if self.live_turn
             && let Err(error) = self
@@ -1748,7 +1688,6 @@ impl LazyWorker {
                 }
             }
         }
-        let runtime_id = self.facts.session.runtime_id.clone();
         let (jail, scope, authority, scratch, named_roots) =
             crate::host::spawn_blocking(move || {
                 let (jail, scope, mut authority, scratch) =
@@ -1760,7 +1699,7 @@ impl LazyWorker {
                     authority.policy = authority.policy.restrict(grants, &scope.root);
                 }
                 let named_roots = (
-                    named_roots(&raw, &scope, &authority.policy, &runtime_id)?,
+                    named_roots(&raw, &scope, &authority.policy)?,
                     policy_settings::builtin_roots(&authority.policy, &scope.home),
                 );
                 Ok::<_, io::Error>((jail, scope, authority, scratch, named_roots))
@@ -1894,8 +1833,17 @@ impl LazyWorker {
         .await
         .map_err(|fault| start_fault("Start worker", fault))?;
         let filesystem_roots = if can_read {
-            let mut rows = vec![json!({"name":"project","source":"project","path":root_dir,
-                "mode":if can_write { "read-write" } else { "read-only" }})];
+            let mut rows = vec![Root {
+                name: "project".into(),
+                path: root_dir.clone(),
+                source: RootSource::Project,
+                mode: Some(if can_write {
+                    RootMode::ReadWrite
+                } else {
+                    RootMode::ReadOnly
+                }),
+                description: None,
+            }];
             rows.extend(named_roots.0);
             add_worker_roots(&mut rows, worker_reads(&self.home, &policy), named_roots.1);
             rows
@@ -1904,17 +1852,16 @@ impl LazyWorker {
         };
         let sid = &self.facts.session.id;
         let id = &self.facts.session.runtime_id;
-        let worker_fields = Object::from_iter([
-            ("id".into(), json!(sid)),
-            ("runtime".into(), json!(id)),
-            (
-                "vc".into(),
-                json!({"kind":root_dir.to_str().map_or("none", crate::host::vc::vcs_kind)}),
-            ),
-            ("access".into(), worker_access(&policy)),
-        ]);
+        let vc = root_dir.to_str().map_or("none", crate::host::vc::vcs_kind);
         self.session_context.replace(
-            SessionContext::worker(worker_fields, filesystem_roots).map_err(io::Error::other)?,
+            SessionContext::live(
+                sid,
+                Some(id.clone()),
+                Some(vc.into()),
+                worker_access(&policy),
+                filesystem_roots,
+            )
+            .map_err(io::Error::other)?,
         );
         let peer = started
             .take()
@@ -2002,12 +1949,16 @@ fn worker_reads(_state: &Path, policy: &Policy) -> Vec<PathBuf> {
     paths
 }
 
-fn add_worker_roots(rows: &mut Vec<Value>, reads: Vec<PathBuf>, caches: Vec<Value>) {
+fn add_worker_roots(rows: &mut Vec<Root>, reads: Vec<PathBuf>, caches: Vec<Value>) {
     for path in reads {
-        if !rows.iter().any(|row| row.get("path") == Some(&json!(path))) {
-            rows.push(
-                json!({"name":"session_tmp","source":"session","path":path,"mode":"read-only"}),
-            );
+        if !rows.iter().any(|row| row.path == path) {
+            rows.push(Root {
+                name: "system_tmp".into(),
+                source: RootSource::Session,
+                path,
+                mode: Some(RootMode::ReadOnly),
+                description: None,
+            });
         }
     }
     // Cache inventory is descriptive. Never turn it into a file-tool grant.
@@ -2015,33 +1966,35 @@ fn add_worker_roots(rows: &mut Vec<Value>, reads: Vec<PathBuf>, caches: Vec<Valu
         let Some(path) = cache.get("path").and_then(Value::as_str) else {
             continue;
         };
-        if !rows
-            .iter()
-            .any(|row| row.get("path").and_then(Value::as_str) == Some(path))
-        {
+        if !rows.iter().any(|row| row.path == Path::new(path)) {
             let hash = vis_codec::etag::sha256_hex(path.as_bytes());
-            rows.push(json!({"name":format!("cache_{hash:.16}"),"source":"built-in","path":path}));
+            rows.push(Root {
+                name: format!("cache_{hash:.16}"),
+                source: RootSource::BuiltIn,
+                path: path.into(),
+                mode: None,
+                description: None,
+            });
         }
     }
 }
 
-fn worker_access(policy: &Policy) -> Value {
-    let mut access = Object::from_iter([("jailed".into(), json!(policy.enabled))]);
-    let mut deny = Object::new();
+fn worker_access(policy: &Policy) -> WorkerAccess {
+    let mut access = WorkerAccess {
+        jailed: policy.enabled,
+        ..WorkerAccess::default()
+    };
     for (key, rules) in [
         ("read", &policy.deny_read),
         ("write", &policy.deny_write),
         ("exec", &policy.deny_exec),
     ] {
         if !rules.is_empty() {
-            deny.insert(
+            access.deny.insert(
                 key.into(),
-                json!(rules.iter().map(|rule| rule.as_str()).collect::<Vec<_>>()),
+                rules.iter().map(|rule| rule.as_str().to_owned()).collect(),
             );
         }
-    }
-    if !deny.is_empty() {
-        access.insert("deny".into(), Value::Object(deny));
     }
     let net = &policy.network;
     if *net != Default::default() {
@@ -2057,49 +2010,48 @@ fn worker_access(policy: &Policy) -> Value {
                 json!({"host":rule.host,"methods":rule.methods,"ports":rule.ports,"allow":allow})
             })
             .collect();
-        access.insert("network".into(), json!({"allowed_domains":net.allowed_domains,"denied_domains":net.denied_domains,"exclude_domains":net.exclude_domains,"allow_private":net.allow_private,"inbound_ports":net.inbound,"rules":rules}));
+        access.network = Some(Object::from_iter([
+            ("allowed_domains".into(), json!(net.allowed_domains)),
+            ("denied_domains".into(), json!(net.denied_domains)),
+            ("exclude_domains".into(), json!(net.exclude_domains)),
+            ("allow_private".into(), json!(net.allow_private)),
+            ("inbound_ports".into(), json!(net.inbound)),
+            ("rules".into(), Value::Array(rules)),
+        ]));
     }
-    Value::Object(access)
+    access
 }
 
-/// The `Path` bindings of the declared roots that the worker policy grants.
-/// A root with search off has a name only from its `root_alias`.
-fn named_roots(
-    raw: &Value,
-    scope: &Scope,
-    policy: &Policy,
-    runtime: &str,
-) -> io::Result<Vec<Value>> {
-    let mut names = vec!["project".to_owned()];
+/// Search preferences do not change the worker's file grants.
+fn named_roots(raw: &Value, scope: &Scope, policy: &Policy) -> io::Result<Vec<Root>> {
+    let mut names = vec!["project".to_owned(), "system_tmp".to_owned()];
     let mut rows = Vec::new();
     // With the jail off, each declared root applies, not only the allowed roots.
     for declared in policy_settings::declared_roots(raw, &scope.root, &scope.home, policy.enabled)?
     {
         let mode = if policy.read_write.contains(&declared.path) {
-            "read-write"
+            RootMode::ReadWrite
         } else if policy.read_only.contains(&declared.path) {
-            "read-only"
+            RootMode::ReadOnly
         } else {
             continue;
         };
-        if policy_settings::root_name(&declared, runtime).is_none() {
-            continue;
-        }
         let name = declared.id;
-        if names.contains(&name) {
+        if names.contains(&name)
+            || name.strip_prefix("cache_").is_some_and(|suffix| {
+                suffix.len() == 16 && suffix.bytes().all(|b| b.is_ascii_hexdigit())
+            })
+        {
             return Err(io::Error::other("Duplicate or reserved filesystem ID"));
         }
         names.push(name.clone());
-        let mut row = Object::from_iter([
-            ("name".into(), name.into()),
-            ("source".into(), "declared".into()),
-            ("path".into(), json!(declared.path)),
-            ("mode".into(), mode.into()),
-        ]);
-        if let Some(description) = declared.description {
-            row.insert("description".into(), description.into());
-        }
-        rows.push(Value::Object(row));
+        rows.push(Root {
+            name,
+            source: RootSource::Declared,
+            path: declared.path,
+            mode: Some(mode),
+            description: declared.description,
+        });
     }
     Ok(rows)
 }
@@ -2802,7 +2754,21 @@ mod named_roots_tests {
     use super::*;
 
     #[test]
-    fn the_runtime_gets_a_named_path_for_each_granted_searchable_or_aliased_root() {
+    fn system_temp_is_a_read_only_session_grant() {
+        let mut rows = Vec::new();
+        let reads = worker_reads(Path::new("/home/test/.vis"), &Policy::default());
+        add_worker_roots(&mut rows, reads, vec![]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].path, canonicalize("/tmp").unwrap());
+        let wire = SessionContext::live("s", None, None, WorkerAccess::default(), rows)
+            .unwrap()
+            .runtime();
+        assert_eq!(wire["filesystem"]["system_tmp"]["source"], "session");
+        assert_eq!(wire["access"]["filesystem"]["system_tmp"], "read-only");
+    }
+
+    #[test]
+    fn declared_ids_survive_search_settings_and_policy_narrowing() {
         let dir = env::temp_dir()
             .canonicalize()
             .unwrap()
@@ -2838,23 +2804,37 @@ mod named_roots_tests {
             scratch: None,
             home: home.clone(),
         };
-        let rows = named_roots(&raw, &scope, &policy, "demo").unwrap();
+        let rows = named_roots(&raw, &scope, &policy).unwrap();
+        let context = SessionContext::live("s", None, None, worker_access(&policy), rows).unwrap();
+        let wire = context.runtime();
         assert_eq!(
-            rows,
-            [
-                json!({"name":"lib","source":"declared","path":home.join("library"),"mode":"read-write","description":"Shared code."}),
-                json!({"name":"ref","source":"declared","path":home.join("reference"),"mode":"read-only"}),
-                json!({"name":"hidden","source":"declared","path":home.join("hidden"),"mode":"read-write"}),
-            ]
+            wire["filesystem"],
+            json!({
+                "lib":{"source":"declared","path":home.join("library"),"description":"Shared code."},
+                "ref":{"source":"declared","path":home.join("reference")},
+                "npm":{"source":"declared","path":home.join("npm")},
+                "hidden":{"source":"declared","path":home.join("hidden")}
+            })
         );
+        assert_eq!(
+            wire["access"]["filesystem"],
+            json!({
+                "lib":"read-write","ref":"read-only","npm":"read-write","hidden":"read-write"
+            })
+        );
+        for id in ["project", "system_tmp", "cache_0123456789abcdef"] {
+            let reserved = json!({"filesystem":{"roots":[{"id":id,"path":"~/npm"}]},
+                "jail":{"filesystem":{"allow":[id]}}});
+            assert!(named_roots(&reserved, &scope, &policy).is_err());
+        }
         let narrowed = Policy {
             read_write: vec![home.join("npm")],
             ..policy
         };
-        let rows = named_roots(&raw, &scope, &narrowed, "demo").unwrap();
+        let rows = named_roots(&raw, &scope, &narrowed).unwrap();
         assert_eq!(
             rows.len(),
-            1,
+            2,
             "a root the policy does not grant has no name: {rows:?}"
         );
         // With the jail off, a root that the allow list does not name also gets a name.
@@ -2862,12 +2842,12 @@ mod named_roots_tests {
         off_raw["jail"] = json!({});
         let off =
             policy_settings::policy(&off_raw, &scope.root, &home, &dir.join("state")).unwrap();
-        let names: Vec<_> = named_roots(&off_raw, &scope, &off, "demo")
+        let names: Vec<_> = named_roots(&off_raw, &scope, &off)
             .unwrap()
             .into_iter()
-            .map(|row| row["name"].as_str().unwrap().to_owned())
+            .map(|row| row.name)
             .collect();
-        assert_eq!(names, ["lib", "ref", "hidden", "unlisted"]);
+        assert_eq!(names, ["lib", "ref", "npm", "hidden", "unlisted"]);
         fs::remove_dir_all(dir).unwrap();
     }
 }

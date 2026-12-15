@@ -198,6 +198,14 @@ pub trait IterationStore {
 
 /// Attachments of turns and iterations.
 pub trait AttachmentStore {
+    fn replay_image_meta(&self, session: &str, current: &str) -> Result<Vec<ReplayImage>>;
+    /// Resolve (attachment ID, turn ID, iteration) requests against committed steps.
+    fn replay_reinspections(
+        &self,
+        session: &str,
+        current: &str,
+        requests: &[(&str, &str, u64)],
+    ) -> Result<Vec<ReplayImage>>;
     fn attachment_bytes(&self, id: &str) -> Result<Option<Vec<u8>>>;
     fn turns_attachments(
         &self,

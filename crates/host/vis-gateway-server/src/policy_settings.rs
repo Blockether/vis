@@ -386,7 +386,6 @@ pub(crate) struct Declared {
     pub read_only: bool,
     pub search: bool,
     pub description: Option<String>,
-    pub runtime_settings: Value,
 }
 
 /// The declared roots that mount on this host. With the jail on, only the
@@ -426,68 +425,9 @@ pub(crate) fn declared_roots(
                 .map(str::trim)
                 .filter(|d| !d.is_empty())
                 .map(str::to_owned),
-            runtime_settings: field("runtime_settings").clone(),
         });
     }
     Ok(out)
-}
-
-/// The `Path` name of a declared root in a runtime: its `root_alias`, or
-/// `<directory>_path`. A root with search off has a name only from an alias.
-pub(crate) fn root_name(declared: &Declared, runtime: &str) -> Option<String> {
-    if let Some(alias) = declared
-        .runtime_settings
-        .get(runtime)
-        .and_then(|settings| settings.get("root_alias"))
-        .and_then(Value::as_str)
-    {
-        return vis_config::root_alias_valid(alias).then(|| alias.to_owned());
-    }
-    if !declared.search {
-        return None;
-    }
-    let stem = declared
-        .path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| declared.id.clone());
-    let chars: Vec<char> = stem.chars().collect();
-    let before = std::iter::once(None).chain(chars.iter().copied().map(Some));
-    let after = chars
-        .iter()
-        .copied()
-        .skip(1)
-        .map(Some)
-        .chain(std::iter::once(None));
-    let mut snake = String::new();
-    for ((c, before), after) in chars.iter().copied().zip(before).zip(after) {
-        // `fooBar` and `HTTPServer` split before the capital that starts a word.
-        if c.is_ascii_uppercase()
-            && (before.is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-                || before.is_some_and(|b| b.is_ascii_uppercase())
-                    && after.is_some_and(|a| a.is_ascii_lowercase()))
-        {
-            snake.push('_');
-        }
-        snake.push(if c.is_ascii_alphanumeric() {
-            c.to_ascii_lowercase()
-        } else {
-            '_'
-        });
-    }
-    let words: Vec<&str> = snake.split('_').filter(|w| !w.is_empty()).collect();
-    if words.is_empty() {
-        return None;
-    }
-    let joined = words.join("_");
-    let prefix = if joined.starts_with(|c: char| c.is_ascii_digit()) {
-        "project_"
-    } else {
-        ""
-    };
-    let name = format!("{prefix}{joined}_path");
-    (name != "project_root_path").then_some(name)
 }
 
 /// The built-in cache roots that `policy` grants, for the session access view.
@@ -734,7 +674,7 @@ mod tests {
     }
 
     #[test]
-    fn declared_roots_follow_when_optional_allow_and_name_rules() {
+    fn declared_roots_follow_when_optional_and_allow_rules() {
         let dir = temp_home("declared");
         let (home, work) = (dir.join("home"), dir.join("work"));
         for sub in ["MyLibrary", "reference", "npm-cache", "2024-data", "marker"] {
@@ -769,31 +709,11 @@ mod tests {
         let roots = declared_roots(&raw, &work, &home, true).unwrap();
         let ids: Vec<_> = roots.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, ["lib", "ref", "npm", "data", "here", "needed"]);
-        let names: Vec<_> = roots.iter().map(|r| root_name(r, "demo")).collect();
-        assert_eq!(
-            names,
-            [
-                Some("my_library_path".into()),
-                Some("reference_path".into()),
-                None,
-                Some("project_2024_data_path".into()),
-                Some("marker_path".into()),
-                Some("absent_too_path".into()),
-            ]
-        );
-        assert_eq!(
-            root_name(&roots[1], "other-runtime"),
-            Some("reference_path".into())
-        );
+        assert!(!roots[2].search);
         assert!(roots[1].read_only && !roots[0].read_only);
         assert_eq!(roots[0].description.as_deref(), Some("Shared code."));
         let unjailed = declared_roots(&raw, &work, &home, false).unwrap();
         assert!(unjailed.iter().any(|r| r.id == "unlisted"));
-        let mut alias_on_hidden = roots[2].clone();
-        alias_on_hidden.runtime_settings = serde_json::json!({"demo":{"root_alias":"npm_path"}});
-        assert_eq!(root_name(&alias_on_hidden, "demo"), Some("npm_path".into()));
-        alias_on_hidden.runtime_settings = serde_json::json!({"demo":{"root_alias":"Bad"}});
-        assert_eq!(root_name(&alias_on_hidden, "demo"), None);
         fs::remove_dir_all(dir).unwrap();
     }
 

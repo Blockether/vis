@@ -1,7 +1,7 @@
 //! Local async driver. The host supplies the provider, tools, clock and stores.
 
 use crate::{
-    fold::Intent,
+    fold::FoldSnapshot,
     media::Media,
     prompt::mark_cache,
     provider_failure::Failure,
@@ -264,9 +264,9 @@ pub trait Policy {
     }
     /// Refresh route, change the stable prompt, or compact the model projection before send.
     fn project(&self, _request: &mut CallRequest) {}
-    /// Current semantic folds, read from the run's committed context snapshot.
-    fn folds(&self) -> Vec<Intent> {
-        Vec::new()
+    /// Committed folds and one flag per gist already anchored in prior history.
+    fn folds(&self) -> (FoldSnapshot, Vec<bool>) {
+        Default::default()
     }
     /// Mask each secret of `session` in the text a tool produced, as `[secret:NAME]`.
     /// The transcript and the model then see only the marker.
@@ -763,14 +763,14 @@ impl<P: Policy> Driver<'_, P> {
             request.cache_key =
                 crate::cache::root_key(self.plan.root.as_deref(), self.plan.leader_id.as_deref());
         }
-        let ledger = self.ports.policy.folds();
+        let (ledger, mut shown) = self.ports.policy.folds();
         push_current(
             &mut request.messages,
-            &mut Vec::new(),
+            &mut shown,
             &self.plan.steps,
             self.plan.turn.position.unwrap_or(1),
             self.plan.selected_route.as_ref(),
-            &ledger,
+            &ledger.visibility(),
         );
         request.messages.extend_from_slice(input);
         let mut call = CallRequest {

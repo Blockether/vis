@@ -181,14 +181,21 @@ With `stdin_open=True`, `await sh.send(text)` writes exactly the text you give i
 Include `\n` for a newline. Use `await sh.send("", eof=True)` to close the pipe.
 Another send fails once the pipe is closed.
 
-`ctx["shells"]` lists shells still running after 30 seconds. Vis updates it before each model
-iteration. `uptime_s` and `idle_s` are rounded down to 30-second steps; `new_bytes` counts output
-past the last read offset. A shell snapshot reports `idle_s` in whole seconds. The view keeps the
-16 newest shells and shows older IDs under `_more`. When a long shell exits, Vis
-removes it and reports the ID and exit code when known. Use `await sh.logs()` for output.
-Use `await bash.list()` to find IDs and `sh = await bash.get("t307")` to recover a task in this session.
+`ctx["shells"]` includes every active shell by ID at the start of each block, even in its
+first 30 seconds. `uptime_s` and `idle_s` round down to 30-second steps. `new_bytes` counts
+output past the last read offset. A shell snapshot reports `idle_s` in whole seconds.
+
+The prompt shows shells after 30 seconds. It lists the 16 newest qualifying shells and
+counts the rest. `ctx["shells"]` has no `_more` key. When a long shell exits, Vis reports
+its ID and exit code when known.
+The prompt reports idle time at 30, 60, 120, 300, 600 and 1800 seconds.
+
+`await bash.list()` returns task IDs. Use `await bash.list(status="running", summary=True, limit=5)`
+for up to five records with `id`, `status`, `started_at` and `exit`. Vis filters by `status`
+(`running` or `finished`) before skipping `offset` matches (default 0). If set, `limit` must
+be a positive integer.
+Use `sh = await bash.get("t307")` to recover a task in this session and `await sh.logs()` for output.
 Read a page with `await sh.logs(offset=1024)`. `await bash.remove("t307")` deletes a finished task and its log. It refuses live tasks.
-The prompt reports idle time at 30, 60, 120, 300, 600 and 1800 seconds, not on every tick.
 
 ## What the sandbox may do
 

@@ -2,50 +2,154 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::fmt::Write;
+use std::{collections::BTreeMap, fmt::Write};
 mod render;
 mod runtime;
 mod shell;
 mod sync;
 pub use render::{SHELL_UPDATE_HEADER, inline, session_snapshot};
+pub use runtime::{Root, RootMode, RootSource};
 pub use shell::ShellSync;
 pub use sync::ContextSync;
 
 pub type Fields = Map<String, Value>;
 
-const STATIC: &[&str] = &["root", "vc", "access", "env", "symbols", "council", "agent"];
-const RESERVED: &[&str] = &[
-    "id",
-    "runtime",
-    "turn",
-    "scope",
-    "root",
-    "vc",
-    "access",
-    "env",
-    "symbols",
-    "council",
-    "agent",
-    "goal_status",
-    "goal_objective",
-    "apps",
-    "shells",
-    "utilization",
-    "omitted_images",
-];
+// Partial snapshots omit unavailable facts.
+macro_rules! facts {
+    ($name:ident { $($field:ident: $ty:ty),* $(,)? }) => {
+        #[derive(Clone, Debug, Default, Deserialize, Serialize)]
+        struct $name {
+            $(#[serde(skip_serializing_if = "Option::is_none")]
+            $field: Option<$ty>,)*
+        }
+    };
+}
+
+facts!(Host {
+    os: String,
+    shell: String
+});
+facts!(Project {
+    kind: String,
+    primary_language: String
+});
+facts!(Environment {
+    host: Host,
+    project: Project,
+    extensions: Fields
+});
+facts!(Council { default_group_id: String, pending_replies: Vec<Value> });
+facts!(Goal {
+    status: String,
+    objective: String
+});
+facts!(Agent {
+    role: String,
+    interactive: bool,
+    parent_id: String,
+    leader_id: String,
+    team_id: String,
+    iteration_budget: i64,
+    iterations_used: i64,
+    status: String,
+    files: Value,
+    budget_notice: String,
+});
+facts!(Shell {
+    command: String, shell: String, started_at: i64, uptime_s: u64,
+    idle_s: u64, next_offset: u64, new_bytes: u64, is_tty: bool,
+    count: u64, items: Vec<Fields>,
+});
+facts!(OmittedImages { items: Vec<Fields>, meaning: String, recover: String });
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct WorkerAccess {
+    #[serde(default)]
+    pub jailed: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub deny: BTreeMap<String, Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub network: Option<Fields>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct Position {
+    turn: u64,
+    iter: u64,
+    #[serde(alias = "next_form")]
+    form: usize,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct App {
+    id: String,
+    #[serde(flatten)]
+    note: Fields,
+}
 
 /// Authorized session facts. Only the live host can attach filesystem grants.
 #[derive(Clone, Debug, Default)]
 pub struct SessionContext {
-    pub session: Fields,
-    roots: Fields,
+    id: Option<String>,
+    runtime: Option<String>,
+    scope: Option<Position>,
+    shown_root: Option<String>,
+    vc: Option<String>,
+    roots: BTreeMap<String, Root>,
+    access: Option<WorkerAccess>,
+    env: Option<Environment>,
+    clock: Option<String>,
+    agent: Option<Agent>,
+    council: Option<Council>,
+    goal: Goal,
+    budget: Option<Utilization>,
+    apps: Vec<App>,
+    shells: BTreeMap<String, Shell>,
+    symbols: Fields,
+    omitted_images: Option<OmittedImages>,
+    pub extensions: Fields,
+}
+
+fn decode<T: serde::de::DeserializeOwned>(value: Option<&Value>) -> Option<T> {
+    T::deserialize(value?).ok()
 }
 
 impl SessionContext {
     pub fn from_snapshot(raw: &Fields) -> Self {
+        Self::read(|key| raw.get(&format!("session_{key}")))
+    }
+
+    fn read<'a>(field: impl Fn(&str) -> Option<&'a Value>) -> Self {
+        let id = decode(field("id"));
+        let mut agent: Option<Agent> = decode(field("agent"));
+        if let Some(agent) = &mut agent
+            && agent.leader_id == id
+        {
+            agent.leader_id = None;
+        }
         Self {
-            session: session_view(raw),
-            roots: Fields::new(),
+            id,
+            scope: decode(field("scope")),
+            shown_root: decode(field("root")),
+            vc: decode(field("vc").and_then(|v| v.get("kind"))),
+            access: decode(field("access").and_then(|v| v.get("is_jailed"))).map(|jailed| {
+                WorkerAccess {
+                    jailed,
+                    ..WorkerAccess::default()
+                }
+            }),
+            env: decode(field("env")),
+            agent,
+            council: decode(field("council")),
+            goal: Goal {
+                status: decode(field("goal_status")),
+                objective: decode(field("goal_objective")),
+            },
+            budget: decode(field("utilization")),
+            apps: decode(field("apps")).unwrap_or_default(),
+            shells: decode(field("shells")).unwrap_or_default(),
+            symbols: decode(field("symbols")).unwrap_or_default(),
+            omitted_images: decode(field("omitted_images")),
+            ..Self::default()
         }
     }
 
@@ -57,91 +161,92 @@ impl SessionContext {
         Fields::from_iter([("session".into(), json!({"id":id}))])
     }
 
+    fn public_access(&self) -> Option<Value> {
+        self.access
+            .as_ref()
+            .map(|access| json!({"is_jailed":access.jailed,"changes_require":"reload"}))
+    }
+
+    /// The fields saved after a successful configure. Null clears a stale group.
+    pub fn public_update(&self) -> Fields {
+        let mut out = Fields::from_iter([
+            ("session_env".into(), json!(self.env)),
+            ("session_council".into(), json!(self.council)),
+        ]);
+        if let Some(access) = self.public_access() {
+            out.insert("session_access".into(), access);
+        }
+        out
+    }
+
     pub fn standing(&self) -> Fields {
-        standing_context(&self.session)
+        let mut out = Fields::new();
+        if let Some(root) = &self.shown_root {
+            out.insert("root".into(), json!(root));
+        }
+        if let Some(vc) = &self.vc {
+            out.insert("vc".into(), json!({"kind":vc}));
+        }
+        if let Some(access) = self.public_access() {
+            out.insert("access".into(), access);
+        }
+        if let Some(env) = &self.env {
+            out.insert("env".into(), json!(env));
+        }
+        if !self.symbols.is_empty() {
+            out.insert("symbols".into(), json!(self.symbols));
+        }
+        if let Some(group) = self
+            .council
+            .as_ref()
+            .and_then(|c| c.default_group_id.as_ref())
+        {
+            out.insert("council".into(), json!({"default_group_id":group}));
+        }
+        if let Some(agent) = &self.agent {
+            out.insert("agent".into(), json!(agent));
+        }
+        out
     }
 
     pub fn with_worker(mut self, worker: &Self) -> Self {
-        self.session.extend(worker.session.clone());
+        self.id.clone_from(&worker.id);
+        self.runtime.clone_from(&worker.runtime);
+        self.vc.clone_from(&worker.vc);
+        self.access.clone_from(&worker.access);
         self.roots.clone_from(&worker.roots);
+        self.council = None;
         self
     }
 }
 
-/// Canonical fields that can be bound by the runtime or rendered into the prompt.
+/// Public snapshot keys without the session prefix. Keep snapshot-only identity
+/// and position metadata here, outside the worker projection.
 pub fn session_view(view: &Fields) -> Fields {
-    let mut result = Fields::new();
-    let rename = |key| view.get(&format!("session_{key}"));
-    for key in ["id", "turn", "scope"] {
-        if let Some(value) = rename(key).filter(|v| !v.is_null()) {
+    let context = SessionContext::from_snapshot(view);
+    let mut result = context.standing();
+    for key in ["id", "turn", "scope", "agent", "apps", "shells"] {
+        if let Some(value) = view.get(&format!("session_{key}")).filter(|v| !v.is_null()) {
             result.insert(key.into(), value.clone());
         }
     }
-    for key in [
-        "utilization",
-        "omitted_images",
-        "root",
-        "vc",
-        "access",
-        "goal_status",
-        "goal_objective",
-        "apps",
-        "shells",
-        "council",
-        "agent",
-        "env",
-        "symbols",
+    for (key, value) in [
+        ("utilization", json!(context.budget)),
+        ("omitted_images", json!(context.omitted_images)),
+        ("goal_status", json!(context.goal.status)),
+        ("goal_objective", json!(context.goal.objective)),
+        ("council", json!(context.council)),
     ] {
-        let value = rename(key).filter(|v| !v.is_null());
-        let Some(mut value) = value.cloned() else {
-            continue;
-        };
-        if let Some(m) = value.as_object_mut() {
-            match key {
-                "access" => {
-                    m.shift_remove("generation");
-                    if m.is_empty() {
-                        continue;
-                    }
-                }
-                "symbols" if m.is_empty() => continue,
-                _ => {}
-            }
+        if !value.is_null() {
+            result.insert(key.into(), value);
         }
-        result.insert(key.into(), value);
     }
     result
 }
 
 /// Drop values that would change the shared prefix every iteration.
 pub fn standing_context(session: &Fields) -> Fields {
-    let mut out: Fields = STATIC
-        .iter()
-        .filter_map(|&key| session.get(key).map(|v| (key.into(), v.clone())))
-        .chain(
-            session
-                .iter()
-                .filter(|(k, _)| !RESERVED.contains(&k.as_str()))
-                .map(|(k, v)| (k.clone(), v.clone())),
-        )
-        .collect();
-    if let Some(m) = out.get_mut("agent").and_then(Value::as_object_mut) {
-        m.shift_remove("session_id");
-        if m.get("leader_id") == session.get("id") {
-            m.shift_remove("leader_id");
-        }
-    }
-    if let Some(m) = out.get_mut("council").and_then(Value::as_object_mut) {
-        m.shift_remove("pending_replies");
-    }
-    if let Some(m) = out
-        .get_mut("env")
-        .and_then(|v| v.get_mut("host"))
-        .and_then(Value::as_object_mut)
-    {
-        m.shift_remove("clock");
-    }
-    out
+    SessionContext::read(|key| session.get(key)).standing()
 }
 
 /// The runtime selects syntax. The host writes the scope as a JSON string literal.

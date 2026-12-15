@@ -342,7 +342,10 @@ async fn replayed_images_filter_audience_and_report_unreadable_payloads() {
         })
         .await
         .unwrap();
-    let replay = store.replay_images(run.clone(), 2, vec![]).await.unwrap();
+    let replay = store
+        .replay_images(run.clone(), 2, Default::default())
+        .await
+        .unwrap();
     let images: Vec<_> = replay
         .parts()
         .filter(|p| matches!(p.content, vis_providers::canonical::Content::Image { .. }))
@@ -356,7 +359,7 @@ async fn replayed_images_filter_audience_and_report_unreadable_payloads() {
     assert_eq!(images, [expected.clone(), expected]);
     assert!(
         store
-            .replay_images(run, 1, vec![])
+            .replay_images(run, 1, Default::default())
             .await
             .unwrap()
             .parts()
@@ -3636,7 +3639,7 @@ async fn show_attachment_reinspection_survives_store_restart() {
     };
     assert!(
         store
-            .replay_images(run.clone(), 2, vec![])
+            .replay_images(run.clone(), 2, Default::default())
             .await
             .unwrap()
             .parts()
@@ -3670,7 +3673,10 @@ async fn show_attachment_reinspection_survives_store_restart() {
     worker.join().unwrap();
     let (store, opened, worker) = NativeStore::start(path, home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
-    let replay = store.replay_images(run.clone(), 3, vec![]).await.unwrap();
+    let replay = store
+        .replay_images(run.clone(), 3, Default::default())
+        .await
+        .unwrap();
     assert_eq!(
         replay
             .parts()

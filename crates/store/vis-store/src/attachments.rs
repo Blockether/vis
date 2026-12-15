@@ -105,3 +105,12 @@ pub struct StoredAttachment {
     pub version: i64,
     pub position: i64,
 }
+
+/// Image in the session chain. A missing scope permits explicit reinspection only.
+#[derive(Debug)]
+pub struct ReplayImage {
+    pub turn_id: String,
+    pub attachment: AttachmentMeta,
+    /// One-based turn and iteration. Uploads use iteration zero.
+    pub scope: Option<(u64, u64)>,
+}
