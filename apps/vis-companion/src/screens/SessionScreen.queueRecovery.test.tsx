@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { collapsePastePlaceholders, createComposerPaste } from '../lib/paste';
+import { GatewayError } from '../lib/gateway';
 import { attached } from '../lib/attach-test-fixture';
 import { renderSessionScreen, sessionFixture, subscriptionHub } from './session-screen-harness';
 import type { QueuedTurn, Session, SseEvent } from '../lib/types';
@@ -402,6 +403,22 @@ describe('queue order', () => {
     expect(queuedRow(2)).toHaveTextContent('Other request');
     expect(await screen.findByText('The turn is no longer queued.')).toBeVisible();
     expect(queuedRow(1)).toHaveTextContent('Other request');
+  });
+
+  it('explains a rejected edit hold beside the queue and lets the user retry', async () => {
+    const editQueuedTurn = vi.fn()
+      .mockRejectedValueOnce(new GatewayError(400, 'request, deliver or queue_position is required'))
+      .mockResolvedValue(other);
+    renderSessionScreen({ client: { cachedQueuedTurns: () => [other], editQueuedTurn } });
+    const pencil = await screen.findByRole('button', { name: 'Edit queued message 1' });
+    fireEvent.click(pencil);
+    const hint = await screen.findByText(/Update Vis on the machine running this session/);
+    expect(hint).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Transcript' })).not.toContainElement(hint);
+    expect(queuedRow(1)).toHaveTextContent(other.request);
+    fireEvent.click(pencil);
+    expect(await screen.findByLabelText('Queued message text')).toHaveFocus();
+    expect(hint).not.toBeInTheDocument();
   });
 
   it.each(['save', 'cancel'])('edits one row without touching the draft: %s', async (action) => {

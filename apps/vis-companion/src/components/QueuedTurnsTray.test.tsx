@@ -107,7 +107,7 @@ describe('queued turns tray', () => {
     fireEvent.click(pencil);
     expect(onEdit).toHaveBeenCalledWith(queued[0]);
     expect(pencil).toBeDisabled();
-    await waitFor(() => expect(onError).toHaveBeenCalledWith('queue changed first'));
+    expect(await screen.findByText('queue changed first')).toBeVisible();
     expect(pencil).toBeEnabled();
     expect(screen.getByText('Inspect the release manifest')).toBeVisible();
   });

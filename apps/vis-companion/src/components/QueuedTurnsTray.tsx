@@ -1,13 +1,14 @@
 import { useRef, useState } from 'react';
 
 import type { GatewayClient } from '../lib/gateway';
-import { isCommandRequest } from '../lib/gateway';
+import { GatewayError, isCommandRequest } from '../lib/gateway';
 import { hasPasteFence } from '../lib/paste';
 import { useCommands } from '../lib/commands';
 import type { QueuedTurn, QueuePausedInfo } from '../lib/types';
 import { MOTION_KEY, useListMotion } from '../lib/list-motion';
 import { ChevronIcon, PencilIcon, SendIcon, TrashIcon } from './icons';
 import { QueuedPreview } from './ChatContent';
+import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 
 type QueuedTurnsTrayProps = {
@@ -51,6 +52,7 @@ export function QueuedTurnsTray({
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set());
   const [resuming, setResuming] = useState(false);
   const [sendingAll, setSendingAll] = useState(false);
+  const [editError, setEditError] = useState<{ turnId: string; message: string } | null>(null);
   const canMove = queued.length > 1;
   const markable = running ? queued.filter((item) => !item.sending && canSendNow(item)) : [];
   const unmarked = markable.filter((item) => item.deliver !== 'next_iteration');
@@ -206,8 +208,15 @@ export function QueuedTurnsTray({
                         disabled={actionsDisabled}
                         onClick={() => {
                           markBusy(item.turnId, true);
+                          setEditError(null);
                           void onEdit(item)
-                            .catch(report)
+                            .catch((cause: unknown) => {
+                              const message = cause instanceof GatewayError && cause.status === 400
+                                && cause.message === 'request, deliver or queue_position is required'
+                                ? 'Update Vis on the machine running this session to edit queued messages.'
+                                : (cause as Error).message;
+                              setEditError({ turnId: item.turnId, message });
+                            })
                             .finally(() => markBusy(item.turnId, false));
                         }}
                       >
@@ -247,6 +256,9 @@ export function QueuedTurnsTray({
               })}
             </ul>
           </div>
+          {editError && queued.some((row) => row.turnId === editError.turnId) && (
+            <Alert variant="destructive">{editError.message}</Alert>
+          )}
         </div>
       )}
     </>
