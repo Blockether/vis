@@ -1030,3 +1030,162 @@ fn an_image_marker_in_the_composer_has_the_colours_of_a_sent_chip() {
     assert_eq!(cell.bg, palette.color("md-summary-bg"));
     assert_eq!(cell.fg, palette.color("md-summary-fg"));
 }
+
+fn pill_state(text: &str, caret: usize, images: &[u64]) -> ComposerState {
+    let mut state = walk(text, &[]);
+    state.editor.set_caret(caret, false);
+    state.attachments = images
+        .iter()
+        .map(|&n| attachments::Attachment {
+            image_number: Some(n),
+            ..sample_image(&format!("image-{n}"))
+        })
+        .collect();
+    state.image_counter = images.iter().copied().max().unwrap_or(0);
+    state
+}
+fn pills(text: &str) -> usize {
+    paste::tokens(text).count()
+}
+
+#[test]
+fn the_delete_key_forward_deletes_and_takes_a_whole_pill() {
+    let mut state = walk("abc", &[]);
+    state.editor.set_caret(0, false);
+    update(&mut state, key(K::Delete, M::NONE));
+    assert_eq!(state.editor.text(), "bc");
+
+    let mut state = pill_state("see [IMAGE #1] here", 4, &[1]);
+    update(&mut state, key(K::Delete, M::NONE));
+    assert_eq!(state.editor.text(), "see  here");
+    assert_eq!(state.editor.caret(), 4);
+    assert!(state.attachments.is_empty());
+}
+
+#[test]
+fn forward_delete_over_a_pill_removes_it_whole() {
+    let mut state = pill_state("see [IMAGE #1] here", 4, &[1]);
+    update(&mut state, key(K::Char('d'), M::CONTROL));
+    assert_eq!(state.editor.text(), "see  here");
+    assert_eq!(state.editor.caret(), 4);
+    assert!(state.attachments.is_empty());
+}
+
+#[test]
+fn a_word_delete_over_a_pill_removes_it_whole() {
+    let mut state = pill_state("see [IMAGE #1]", 14, &[1]);
+    update(&mut state, key(K::Char('w'), M::CONTROL));
+    assert_eq!(state.editor.text(), "see ");
+    assert!(state.attachments.is_empty());
+
+    let pasted = "one\ntwo\nthree";
+    let mut state = walk(&format!("before {}", paste::label(1, pasted)), &[]);
+    state.pastes.insert(1, pasted.to_owned());
+    state.paste_counter = 1;
+    update(&mut state, key(K::Char('w'), M::CONTROL));
+    assert_eq!(state.editor.text(), "before ");
+    assert_eq!(update(&mut state, key(K::Enter, M::NONE)).len(), 1);
+}
+
+#[test]
+fn a_kill_end_inside_a_pill_does_not_leave_half_a_marker() {
+    let mut state = pill_state("see [IMAGE #1] here", 6, &[1]);
+    update(&mut state, key(K::Char('k'), M::CONTROL));
+    assert_eq!(state.editor.text(), "see ");
+    assert!(state.attachments.is_empty());
+}
+
+#[test]
+fn a_word_motion_steps_over_a_pill_in_one_move() {
+    let mut state = pill_state("[IMAGE #1] ok", 0, &[1]);
+    update(&mut state, key(K::Char('f'), M::ALT));
+    assert_eq!(state.editor.caret(), 10);
+    update(&mut state, key(K::Char('f'), M::ALT));
+    assert_eq!(state.editor.caret(), 13);
+    update(&mut state, key(K::Char('b'), M::ALT));
+    assert_eq!(state.editor.caret(), 11);
+}
+
+#[test]
+fn a_caret_never_rests_inside_a_pill() {
+    let mut state = pill_state("[IMAGE #1] tail", 4, &[1]);
+    update(&mut state, key(K::Char('x'), M::NONE));
+    assert_eq!(state.editor.text(), "[IMAGE #1]x tail");
+    assert_eq!(pills(state.editor.text()), 1);
+    assert_eq!(state.attachments.len(), 1);
+
+    let mut state = pill_state("see [IMAGE #1] x", 14, &[1]);
+    update(&mut state, key(K::Left, M::SHIFT));
+    assert_eq!(state.editor.selection(), Some(4..14));
+    update(&mut state, key(K::Right, M::NONE));
+    assert_eq!(state.editor.selection(), None);
+    assert_eq!(state.editor.caret(), 14);
+    update(&mut state, key(K::Char('x'), M::NONE));
+    assert_eq!(state.editor.text(), "see [IMAGE #1]x x");
+    assert_eq!(pills(state.editor.text()), 1);
+}
+
+#[test]
+fn typing_between_adjacent_pills_keeps_both_whole() {
+    let mut state = pill_state("[IMAGE #1][IMAGE #2]", 10, &[1, 2]);
+    update(&mut state, key(K::Char('x'), M::NONE));
+    assert_eq!(state.editor.text(), "[IMAGE #1]x[IMAGE #2]");
+    assert_eq!(pills(state.editor.text()), 2);
+    assert_eq!(state.attachments.len(), 2);
+    update(&mut state, walk_key("backspace"));
+    assert_eq!(state.editor.text(), "[IMAGE #1][IMAGE #2]");
+    update(&mut state, key(K::Delete, M::NONE));
+    assert_eq!(state.editor.text(), "[IMAGE #1]");
+    assert_eq!(state.attachments.len(), 1);
+}
+
+#[test]
+fn a_selection_across_adjacent_pills_deletes_them_whole() {
+    let mut state = pill_state("see [IMAGE #1][IMAGE #2] end", 24, &[1, 2]);
+    update(&mut state, key(K::Left, M::SHIFT));
+    assert_eq!(state.editor.selection(), Some(14..24));
+    update(&mut state, key(K::Left, M::SHIFT));
+    assert_eq!(state.editor.selection(), Some(4..24));
+    update(&mut state, walk_key("backspace"));
+    assert_eq!(state.editor.text(), "see  end");
+    assert!(state.attachments.is_empty());
+}
+
+#[test]
+fn a_transpose_next_to_a_pill_leaves_the_marker_alone() {
+    let mut state = pill_state("a[IMAGE #1]", 1, &[1]);
+    update(&mut state, key(K::Char('t'), M::CONTROL));
+    assert_eq!(state.editor.text(), "a[IMAGE #1]");
+    assert_eq!(state.attachments.len(), 1);
+
+    let mut state = pill_state("a[IMAGE #1] b", 11, &[1]);
+    update(&mut state, key(K::Char('t'), M::CONTROL));
+    assert_eq!(state.editor.text(), "a[IMAGE #1] b");
+    assert_eq!(state.attachments.len(), 1);
+}
+
+#[test]
+fn a_transpose_at_the_line_end_does_not_reach_into_a_pill() {
+    let mut state = pill_state("[IMAGE #1]x", 11, &[1]);
+    update(&mut state, key(K::Char('t'), M::CONTROL));
+    assert_eq!(state.editor.text(), "[IMAGE #1]x");
+    assert_eq!(state.attachments.len(), 1);
+
+    let mut state = walk("abc", &[]);
+    update(&mut state, key(K::Char('t'), M::CONTROL));
+    assert_eq!(state.editor.text(), "acb");
+}
+
+#[test]
+fn word_motion_and_deletion_beside_a_pill_stop_at_its_bounds() {
+    let mut state = pill_state("x [IMAGE #1] y", 12, &[1]);
+    update(&mut state, key(K::Char('b'), M::ALT));
+    assert_eq!(state.editor.caret(), 2);
+    update(&mut state, key(K::Char('f'), M::ALT));
+    assert_eq!(state.editor.caret(), 12);
+
+    let mut state = pill_state("x [IMAGE #1] y", 12, &[1]);
+    update(&mut state, key(K::Delete, M::NONE));
+    assert_eq!(state.editor.text(), "x [IMAGE #1]y");
+    assert_eq!(state.attachments.len(), 1);
+}

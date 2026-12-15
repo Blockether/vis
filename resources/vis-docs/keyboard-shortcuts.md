@@ -318,7 +318,10 @@ Open **Projects** with **Ctrl+X b w**. Keys act on its selected row when focused
 | Ctrl+K | Delete to the end of the line |
 | Ctrl+U | Delete to the start of the line |
 | Ctrl+W | Delete the word before the cursor |
-| Ctrl+D | Delete the character after the cursor |
+| Ctrl+D or Delete | Delete the character after the cursor |
+| Backspace | Delete the character before the cursor |
+
+An image or a pasted block stays one piece. The cursor steps over it, and a delete removes it whole.
 
 Select text to copy. Paste with your terminal’s paste key.
 

@@ -196,8 +196,25 @@ impl ComposerState {
             self.attachments.push(item);
         }
         if !labels.is_empty() {
-            self.editor.insert(&labels.join(" "));
+            self.insert(&labels.join(" "));
         }
+    }
+
+    /// Typing keeps a pill whole: the caret parks on a bound and half a marker is removed.
+    fn insert(&mut self, text: &str) {
+        let caret = self.editor.caret();
+        let at = snap(self.editor.text(), caret, true);
+        if at != caret {
+            let extend = self.editor.selection().is_some();
+            self.editor.set_caret(at, extend);
+        }
+        if let Some(range) = self.editor.selection() {
+            let whole = widen(self.editor.text(), range.clone());
+            if whole != range {
+                self.editor.replace(whole, "");
+            }
+        }
+        self.editor.insert(text);
     }
 
     fn remove_attachment(&mut self, id: &str) {
@@ -325,10 +342,10 @@ pub fn update(state: &mut ComposerState, msg: ComposerMsg) -> Vec<ComposerEffect
             if paste::use_placeholder(&text) {
                 state.paste_counter = state.paste_counter.saturating_add(1);
                 let id = state.paste_counter;
-                state.editor.insert(&paste::label(id, &text));
+                state.insert(&paste::label(id, &text));
                 state.pastes.insert(id, text);
             } else {
-                state.editor.insert(&text);
+                state.insert(&text);
             }
         }
         ComposerMsg::ReplaceText(text) => {
@@ -515,11 +532,11 @@ fn key_event(state: &mut ComposerState, key: KeyEvent, effects: &mut Vec<Compose
         },
         K::Char(ch) if !ctrl && !alt && !ch.is_control() => {
             let mut buf = [0; 4];
-            state.editor.insert(ch.encode_utf8(&mut buf));
+            state.insert(ch.encode_utf8(&mut buf));
             None
         }
         K::Enter if shift || alt => {
-            state.editor.insert("\n");
+            state.insert("\n");
             None
         }
         K::Enter => {
@@ -538,6 +555,8 @@ fn key_event(state: &mut ComposerState, key: KeyEvent, effects: &mut Vec<Compose
         K::End => Some(Edit::End),
         K::Backspace if ctrl || alt => Some(Edit::WordDelete),
         K::Backspace => Some(Edit::Backspace),
+        K::Delete if ctrl || alt => Some(Edit::WordDelete),
+        K::Delete => Some(Edit::ForwardDelete),
         K::Up | K::Down if alt && shift => {
             effects.push(verb("show-sessions"));
             None
@@ -561,6 +580,7 @@ fn key_event(state: &mut ComposerState, key: KeyEvent, effects: &mut Vec<Compose
         _ => None,
     };
     if let Some(edit) = motion {
+        let extend = shift && !ctrl && !alt;
         if matches!(edit, Edit::Left | Edit::Right) && (shift || state.editor.selection().is_none())
         {
             let caret = state.editor.caret();
@@ -573,24 +593,55 @@ fn key_event(state: &mut ComposerState, key: KeyEvent, effects: &mut Vec<Compose
                 }
             });
             if let Some(target) = target {
-                state.editor.set_caret(target, shift && !ctrl && !alt);
+                state.editor.set_caret(target, extend);
                 return;
             }
         }
-        if edit == Edit::Backspace && state.editor.selection().is_none() {
-            let caret = state.editor.caret();
-            let at = &state.editor.text()[..caret];
-            let start = at.rfind('\n').map_or(0, |i| i + 1);
-            let token_start = paste::tokens(&at[start..])
-                .find(|t| t.range.end + start == caret)
-                .map(|t| t.range.start + start);
-            if let Some(token_start) = token_start {
-                state.editor.replace(token_start..caret, "");
-                return;
-            }
+        let range = state.editor.range(edit);
+        let whole = widen(state.editor.text(), range.clone());
+        let delete = matches!(
+            edit,
+            Edit::Backspace
+                | Edit::ForwardDelete
+                | Edit::WordDelete
+                | Edit::KillEnd
+                | Edit::KillStart
+        );
+        if whole != range && edit == Edit::Transpose {
+            return;
         }
-        state.editor.edit(edit, shift && !ctrl && !alt);
+        if whole != range && delete {
+            state.editor.replace(whole, "");
+            return;
+        }
+        state.editor.edit(edit, extend);
+        let forward = matches!(
+            edit,
+            Edit::Right | Edit::WordRight | Edit::End | Edit::NextLine
+        );
+        let after = state.editor.caret();
+        let snapped = snap(state.editor.text(), after, forward);
+        if snapped != after {
+            state.editor.set_caret(snapped, extend);
+        }
     }
+}
+
+/// A pill keeps its marker: the caret never rests inside one. Its bounds stay free.
+fn snap(text: &str, at: usize, forward: bool) -> usize {
+    paste::tokens(text)
+        .find(|t| t.range.start < at && at < t.range.end)
+        .map_or(at, |t| if forward { t.range.end } else { t.range.start })
+}
+
+/// An edit that touches a pill takes it whole; half a marker is corruption.
+fn widen(text: &str, range: std::ops::Range<usize>) -> std::ops::Range<usize> {
+    let (from, to) = (range.start, range.end);
+    paste::tokens(text)
+        .filter(|t| t.range.start < to && from < t.range.end)
+        .fold(range, |r, t| {
+            r.start.min(t.range.start)..r.end.max(t.range.end)
+        })
 }
 
 fn prefix_key(

@@ -159,20 +159,46 @@ impl Editor {
             return None;
         }
         if edit == Transpose {
+            let range = self.range(edit);
+            if !range.is_empty() {
+                let mid = next(&self.text, range.start);
+                let swap = format!(
+                    "{}{}",
+                    &self.text[mid..range.end],
+                    &self.text[range.start..mid]
+                );
+                self.replace(range, &swap);
+            }
+            return None;
+        }
+        let range = self.range(edit);
+        if range.is_empty() {
+            return None;
+        }
+        let deleted = self.text[range.clone()].to_owned();
+        self.replace(range, "");
+        Some(deleted)
+    }
+
+    /// The range an edit changes, so the composer can keep a pill whole.
+    pub fn range(&self, edit: Edit) -> Range<usize> {
+        use Edit::*;
+        let at = self.caret;
+        let start = self.start();
+        let end = self.end();
+        if edit == Transpose {
             let mid = if at == end {
                 previous(&self.text, at)
             } else {
                 at
             };
-            if mid > start && mid < end {
-                let left = previous(&self.text, mid);
-                let right = next(&self.text, mid);
-                let swap = format!("{}{}", &self.text[mid..right], &self.text[left..mid]);
-                self.replace(left..right, &swap);
-            }
-            return None;
+            return if mid > start && mid < end {
+                previous(&self.text, mid)..next(&self.text, mid)
+            } else {
+                at..at
+            };
         }
-        let range = self.selection().unwrap_or_else(|| match edit {
+        self.selection().unwrap_or_else(|| match edit {
             Backspace => previous(&self.text, at)..at,
             ForwardDelete => at..next(&self.text, at),
             WordDelete if at > start => word_left(&self.text[start..at], at - start) + start..at,
@@ -181,13 +207,7 @@ impl Editor {
             KillEnd => at..end,
             KillStart => start..at,
             _ => at..at,
-        });
-        if range.is_empty() {
-            return None;
-        }
-        let deleted = self.text[range.clone()].to_owned();
-        self.replace(range, "");
-        Some(deleted)
+        })
     }
 
     pub fn layout(&self, cols: usize) -> Layout<'_> {
