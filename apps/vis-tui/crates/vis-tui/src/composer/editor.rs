@@ -243,7 +243,7 @@ impl Editor {
         let row = rows
             .partition_point(|r| r.start <= self.caret)
             .saturating_sub(1);
-        let col = width(&self.text[rows[row].start..self.caret]).min(cols - 1);
+        let col = width(&self.text[rows[row].start..self.caret]).min(cols);
         Layout { rows, row, col }
     }
 }

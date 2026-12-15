@@ -1177,6 +1177,25 @@ fn a_transpose_at_the_line_end_does_not_reach_into_a_pill() {
 }
 
 #[test]
+fn a_pill_at_the_right_margin_leaves_room_for_the_caret() {
+    let mut state = pill_state("[IMAGE #1]", 10, &[1]);
+    let area = Rect::new(0, 0, 14, 4);
+    let after = composer::cursor_position(area, &state).unwrap();
+    assert_eq!((after.x, after.y), (12, 1));
+    update(&mut state, key(K::Char(' '), M::NONE));
+    let wrapped = composer::cursor_position(area, &state).unwrap();
+    assert_eq!((wrapped.x, wrapped.y), (3, 2));
+    assert_eq!(state.editor.text(), "[IMAGE #1] ");
+    assert_eq!(state.attachments.len(), 1);
+    assert_eq!(
+        composer::cursor_position(Rect::new(0, 0, 1, 4), &state)
+            .unwrap()
+            .x,
+        0
+    );
+}
+
+#[test]
 fn word_edits_between_pills_keep_the_neighbors() {
     let text = "[IMAGE #1]żółć[IMAGE #2]";
     let left = "[IMAGE #1]".len();

@@ -96,7 +96,8 @@ pub fn cursor_position(area: Rect, state: &ComposerState) -> Option<Position> {
     let layout = state.editor.layout(inner);
     let y = layout.row.min(usize::from(area.height) - 3) + 1;
     Some(Position::new(
-        area.x + (pad + layout.col) as u16,
+        // A full row can use the right padding for its caret.
+        area.x + ((pad + layout.col) as u16).min(area.width - 1),
         area.y + y as u16,
     ))
 }
