@@ -73,6 +73,7 @@ impl Row {
         {
             return None;
         }
+        let value = value.get("__vis_attrs__").unwrap_or(value);
         let mut budget = MAX_PRESENTATION;
         for row in ["failures", "diagnostics"]
             .into_iter()
@@ -315,6 +316,8 @@ mod tests {
         let result = json!({"language":"go","passed":3,"total":3,"failed":0,"skipped":0,"failures":[],"duration_ms":10,"is_passed":true});
         let (card, _) = row.result_card(&result).unwrap();
         assert_eq!(card["summary"], "3 passed");
+        let record = json!({"__vis_object__":"TestResult", "__vis_attrs__":result, "__vis_text__":"3 passed"});
+        assert_eq!(row.result_card(&record).unwrap().0, card);
         assert_eq!(card["verdict"], "passed");
         assert!(row.result_card(&json!({"language":"go"})).is_none());
         row.presentation = Some(card);
