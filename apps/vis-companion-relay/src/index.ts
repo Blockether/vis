@@ -59,7 +59,7 @@ export async function handle(
       method: 'POST',
       headers,
       body,
-      redirect: 'error',
+      redirect: 'manual',
       signal: AbortSignal.timeout(10_000),
     });
     return JSON.stringify([response.status, await response.text()]);
