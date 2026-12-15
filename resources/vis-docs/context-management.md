@@ -29,7 +29,7 @@ Missing a helper or variable? Check [what survives a restart](python-sandbox.md#
 
 ### One tool, many functions
 
-`py3` can search, read, edit, and test in one Python block. Only printed output reaches the model. Other results stay in variables. Before each block, Vis rebuilds `session` with the current turn, filesystem roots, budget, and extension context.
+`py3` can search, read, edit, and test in one block. Only printed output reaches the model. Other results stay in variables. Before each block, Vis refreshes `ctx["session"]` with the current turn, filesystem roots, budget, and extension context.
 
 ### Discovery instead of catalogs
 
@@ -37,7 +37,7 @@ Vis keeps signatures out of the prompt. `apropos(pattern)` matches public names 
 
 ### Read and edit files
 
-The agent reads and edits files in Python. It prints only needed lines, with numbers. `grep` groups numbered matches under `path`. Edits replace exact text that occurs once.
+The agent reads and edits files. It prints only needed lines, with numbers. `grep` groups numbered matches under `path`. Edits replace exact text that occurs once.
 
 ## Reference: folds and context budget
 
@@ -61,7 +61,8 @@ Folding a whole turn removes its request and answer from context, including for 
 
 The leader and each subagent receive fold reminders for their own session. A call to `fold_session` changes the calling agent’s context.
 
-Read `session["utilization"]` for the exact count and budgets. Programs can use the [Context management API](context-management-api.md).
+For the exact count and budgets, read `ctx["session"]["utilization"]` in Python or
+`(get-in vis/ctx ["session" "utilization"])` in Babashka. Programs can use the [Context management API](context-management-api.md).
 
 | Key | Value |
 |---|---|

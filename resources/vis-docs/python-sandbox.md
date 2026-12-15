@@ -69,7 +69,7 @@ in its own process. For another interpreter, use the [Python SDK](python-sdk.md)
 Python gets the full result. The next model request sees only what you print, so save large results
 and print the fields you need.
 
-Maps, including `session`, support keys and attributes at any depth. For example, `r["status"]` and
+Read session data by key with `ctx["session"]`. Tool result maps support keys and attributes at any depth. For example, `r["status"]` and
 `r.status` read the same field. `apropos(pattern)` returns `(type, name, body)` records with
 attribute access, indexing, and `doc(row)`. Printing shows one row per symbol.
 
@@ -181,7 +181,7 @@ With `stdin_open=True`, `await sh.send(text)` writes exactly the text you give i
 Include `\n` for a newline. Use `await sh.send("", eof=True)` to close the pipe.
 Another send fails once the pipe is closed.
 
-`vis_context["session"]["shells"]` lists shells still running after 30 seconds. Vis updates it before each model
+`ctx["session"]["shells"]` lists shells still running after 30 seconds. Vis updates it before each model
 iteration. `uptime_s` and `idle_s` are rounded down to 30-second steps; `new_bytes` counts output
 past the last read offset. A shell snapshot reports `idle_s` in whole seconds. The view keeps the
 16 newest shells and shows older IDs and log paths under `_more`. When a long shell exits, Vis
@@ -190,7 +190,7 @@ removes it and reports its exit code, log path, and up to 20 lines of output (2 
 ## What the sandbox may do
 
 The [jail](jail.md) defaults to off. Then code has your account's file and network access, and
-`vis_context["session"]["access"]["is_jailed"]` is `false`. Host functions always check permissions. Jail rules
+`ctx["session"]["access"]["is_jailed"]` is `false`. Host functions always check permissions. Jail rules
 also cover imports.
 
 | Capability | Policy |

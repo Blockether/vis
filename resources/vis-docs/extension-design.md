@@ -474,7 +474,7 @@ For large projects, scan fewer files or use your own analyzer.
 
 ### Use the findings
 
-`state` keeps the report per project. The context callback adds it to `session["code_quality"]` on the next
+`state` keeps the report per project. The context callback adds it to `ctx["session"]["code_quality"]` on the next
 model request. Vis ignores the after hook's return value.
 
 ```python

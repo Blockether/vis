@@ -2251,7 +2251,7 @@ impl TurnPolicy {
     }
 }
 
-const BUDGET_NOTICE: &str = "\n\nsession[\"agent\"][\"budget_notice\"] = ";
+const BUDGET_NOTICE: &str = "\n\n[\"session\",\"agent\",\"budget_notice\"] = ";
 
 fn budget_notice(messages: &mut [Message], notice: &str) {
     use vis_providers::canonical::Content;
@@ -2785,7 +2785,7 @@ mod tests {
     #[test]
     fn a_child_does_not_inherit_the_parents_shell_context() {
         let private = format!(
-            "{}session[\"shells\"][\"t1\"] = {{}}",
+            "{}[\"session\",\"shells\",\"t1\"] = {{}}",
             vis_engine::context::SHELL_UPDATE_HEADER
         );
         let history =

@@ -561,7 +561,7 @@ fn window_priority_and_pressure_do_not_mutate_exact_utilization() {
         )
         .as_deref(),
         Some(
-            "del session[\"env\"][\"host\"][\"old\"]\nsession[\"env\"][\"host\"][\"os\"] = \"linux\"\nsession[\"next\"] = True"
+            "del [\"session\",\"env\",\"host\",\"old\"]\n[\"session\",\"env\",\"host\",\"os\"] = \"linux\"\n[\"session\",\"next\"] = true"
         )
     );
 }
@@ -706,7 +706,7 @@ fn shell_updates_stay_out_of_standing_context_and_emit_only_changes() {
     };
     assert_eq!(
         delta(&update).as_deref(),
-        Some(r#"session["shells"]["t1"] = {"idle_s": 30}"#)
+        Some(r#"["session","shells","t1"] = {"idle_s":30}"#)
     );
     update.previous = update.shells.clone();
     assert_eq!(delta(&update), None);
@@ -714,7 +714,7 @@ fn shell_updates_stay_out_of_standing_context_and_emit_only_changes() {
     update.shells.insert("t1".into(), json!({"idle_s":60}));
     assert_eq!(
         delta(&update).as_deref(),
-        Some(r#"session["shells"]["t1"]["idle_s"] = 60"#)
+        Some(r#"["session","shells","t1","idle_s"] = 60"#)
     );
     update.shells.clear();
     update.finished.insert(
@@ -722,7 +722,7 @@ fn shell_updates_stay_out_of_standing_context_and_emit_only_changes() {
         json!({"id":"t1","exit":4,"log_path":"log","tail":"one\ntwo"}),
     );
     let message = delta(&update).unwrap();
-    assert!(message.starts_with("del session[\"shells\"][\"t1\"]\n"));
+    assert!(message.starts_with("del [\"session\",\"shells\",\"t1\"]\n"));
     assert_eq!(message.lines().count(), 2);
     assert!(message.ends_with(r#""tail":"one\ntwo"}"#));
 }

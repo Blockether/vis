@@ -288,7 +288,8 @@ impl Goal {
         };
         let inactive = || {
             GoalError(
-                "No goal is active. Read session['goal_status']; do not update stale work.".into(),
+                "No goal is active. Check goal_status in the session context; do not update stale work."
+                    .into(),
             )
         };
         if self.status != Status::Active {

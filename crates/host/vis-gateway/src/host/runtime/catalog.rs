@@ -53,7 +53,7 @@ impl Catalog {
                 .collect();
             if normalized
                 .first()
-                .is_some_and(|name| matches!(name.as_str(), "gather" | "vis_context"))
+                .is_some_and(|name| matches!(name.as_str(), "gather" | "ctx"))
                 || !paths.insert(normalized)
                 || tools.insert(tool.id.clone(), tool).is_some()
             {

@@ -333,7 +333,7 @@ mod tests {
     #[test]
     fn recovery_drops_old_shell_updates_and_starts_with_an_empty_baseline() {
         let notice = format!(
-            "{SHELL_UPDATE_HEADER}session[\"shells\"][\"t1\"] = {{}}\nShell finished (output data): old exit"
+            "{SHELL_UPDATE_HEADER}[\"session\",\"shells\",\"t1\"] = {{}}\nShell finished (output data): old exit"
         );
         let normal = text_message(Role::User, "Queued request");
         let step = recover_step(json!({
@@ -347,7 +347,7 @@ mod tests {
         assert_eq!(step.input, vec![normal]);
         assert_eq!(
             shell_update(&Default::default(), false, true).as_deref(),
-            Some("Shell context update:\nsession[\"shells\"] = {}")
+            Some("Shell context update:\n[\"session\",\"shells\"] = {}")
         );
     }
 }

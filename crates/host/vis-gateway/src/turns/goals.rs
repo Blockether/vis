@@ -247,7 +247,7 @@ pub(super) async fn update(
         ApiError::new(
             409,
             "inactive-goal",
-            "No goal is active. Read session['goal_status']; do not update stale work.",
+            "No goal is active. Check goal_status in the session context; do not update stale work.",
         )
     };
     let owner = live.borrow().owner.clone().ok_or_else(no_goal)?;

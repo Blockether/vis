@@ -88,4 +88,5 @@ fn catalog_refuses_ambiguous_paths_atomically() {
         assert!(Catalog::new([tool(a), tool(b)]).is_err());
     }
     assert!(Catalog::new([tool("gather")]).is_err());
+    assert!(Catalog::new([tool("ctx.name")]).is_err());
 }

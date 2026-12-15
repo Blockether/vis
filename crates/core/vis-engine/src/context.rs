@@ -124,7 +124,7 @@ pub fn format_snapshot(fields: &Fields, formatter: SnapshotFormat<'_>) -> Option
                 .join(",\n");
             format!("{prefix}{lines}{suffix}")
         }
-        SnapshotFormat::Json => json_snapshot(fields, "Read-only snapshot of `vis/session`:"),
+        SnapshotFormat::Json => json_snapshot(fields, "Read-only session snapshot:"),
         SnapshotFormat::JsonIntro(intro) => json_snapshot(fields, intro),
     })
 }
@@ -174,8 +174,9 @@ fn coarse_utilization(value: &mut Value) {
     }
 }
 
+/// Paths are JSON arrays of keys, independent of the runtime language.
 pub fn structural_delta(old: &Fields, new: &Fields) -> Option<String> {
-    fn walk(old: &Fields, new: &Fields, path: &mut String, out: &mut Vec<String>) {
+    fn walk(old: &Fields, new: &Fields, path: &mut Vec<String>, out: &mut Vec<String>) {
         for k in old
             .keys()
             .chain(new.keys().filter(|k| !old.contains_key(*k)))
@@ -185,18 +186,17 @@ pub fn structural_delta(old: &Fields, new: &Fields) -> Option<String> {
             if prev == next {
                 continue;
             }
-            let len = path.len();
-            let _ = write!(path, "[{}]", literal_string(k));
+            path.push(k.clone());
             match (prev, next) {
-                (_, None) => out.push(format!("del {path}")),
+                (_, None) => out.push(format!("del {}", json!(path))),
                 (Some(Value::Object(a)), Some(Value::Object(b))) => walk(a, b, path, out),
-                (_, Some(value)) => out.push(format!("{path} = {}", literal(value))),
+                (_, Some(value)) => out.push(format!("{} = {value}", json!(path))),
             }
-            path.truncate(len);
+            path.pop();
         }
     }
     let mut lines = Vec::new();
-    walk(old, new, &mut String::from("session"), &mut lines);
+    walk(old, new, &mut vec!["session".into()], &mut lines);
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
@@ -212,7 +212,7 @@ pub fn shell_update(update: &ShellUpdate, rebase: bool, reset: bool) -> Option<S
     let mut lines = vec![];
     if reset {
         previous.clear();
-        lines.push("session[\"shells\"] = {}".into());
+        lines.push("[\"session\",\"shells\"] = {}".into());
     }
     lines.extend(structural_delta(
         &wrap(previous),
@@ -230,7 +230,7 @@ pub fn shell_update(update: &ShellUpdate, rebase: bool, reset: bool) -> Option<S
 
 /// Restate the turn number and compare against the original standing block after a rebuild.
 pub fn rebased_boundary(turn: &Value, previous: &Fields, current: &Fields) -> String {
-    let boundary = format!("session[\"turn\"] = {}", literal(turn));
+    let boundary = format!("[\"session\",\"turn\"] = {turn}");
     structural_delta(previous, current)
         .map_or_else(|| boundary.clone(), |delta| format!("{boundary}\n{delta}"))
 }
@@ -238,13 +238,13 @@ pub fn rebased_boundary(turn: &Value, previous: &Fields, current: &Fields) -> St
 /// Ordinary turn boundary. The goal and app notes are visible on every user message.
 pub fn turn_boundary(session: &Fields, old: &Fields) -> (String, Fields) {
     let mut text = format!(
-        "session[\"turn\"] = {}",
-        literal(session.get("turn").unwrap_or(&Value::Null))
+        "[\"session\",\"turn\"] = {}",
+        session.get("turn").unwrap_or(&Value::Null)
     );
     let mut baseline = old.clone();
     if let Some(mut util) = session.get("utilization").cloned() {
         coarse_utilization(&mut util);
-        let _ = write!(text, "\nsession[\"utilization\"] = {}", literal(&util));
+        let _ = write!(text, "\n[\"session\",\"utilization\"] = {util}");
     }
     for key in ["goal_status", "goal_objective", "task_entry_id", "apps"] {
         if key == "task_entry_id" {
@@ -258,22 +258,18 @@ pub fn turn_boundary(session: &Fields, old: &Fields) -> (String, Fields) {
                     if let Some(agent) = baseline.get_mut("agent").and_then(Value::as_object_mut) {
                         agent.insert(key.into(), v.clone());
                     }
-                    let _ = write!(
-                        text,
-                        "\nsession[\"agent\"][\"task_entry_id\"] = {}",
-                        literal(v)
-                    );
+                    let _ = write!(text, "\n[\"session\",\"agent\",\"task_entry_id\"] = {v}");
                 } else if let Some(agent) = baseline.get_mut("agent").and_then(Value::as_object_mut)
                 {
                     agent.shift_remove(key);
-                    text.push_str("\ndel session[\"agent\"][\"task_entry_id\"]");
+                    text.push_str("\ndel [\"session\",\"agent\",\"task_entry_id\"]");
                 }
             }
         } else if let Some(value) = session.get(key) {
             baseline.insert(key.into(), value.clone());
-            let _ = write!(text, "\nsession[\"{key}\"] = {}", literal(value));
+            let _ = write!(text, "\n[\"session\",\"{key}\"] = {value}");
         } else if baseline.shift_remove(key).is_some() {
-            let _ = write!(text, "\ndel session[\"{key}\"]");
+            let _ = write!(text, "\ndel [\"session\",\"{key}\"]");
         }
     }
     (text, baseline)

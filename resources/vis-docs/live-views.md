@@ -1029,7 +1029,7 @@ app.set_agent_note("Card 3 of 7 is open. Cards 1 and 2 are done.")
 `app.set_agent_note(text)` replaces the note. Pass an empty string to clear it. Vis trims the
 text and caps it at 4000 characters. Closed and archived apps omit notes.
 
-The model reads `session["apps"]` entries with `id`, `kind` (`app` or `page`), `title`, and
+The model reads `ctx["session"]["apps"]` entries with `id`, `kind` (`app` or `page`), `title`, and
 `agent_note`. Vis sends updates on each user message or the next model step during a long
 turn. [Set a note from HTML](#set-the-note-from-an-html-page).
 

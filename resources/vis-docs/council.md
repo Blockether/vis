@@ -93,7 +93,7 @@ print(await council.members())
 |---|---|
 | `list_sessions` | Returns `id`, title, and snippet, including matches outside the group. Read threads or call `read_session(session_id)` for more. |
 | `council.members()` | Uses `session_id`. Running, queued, and tool-waiting sessions count as active. Held queues show `held`. Opening a session in the UI leaves its state alone. |
-| `group_id` | Only `session["council"]["default_group_id"]` is accepted. |
+| `group_id` | Only `ctx["session"]["council"]["default_group_id"]` is accepted. |
 
 ### Ask another session
 
@@ -128,7 +128,7 @@ print(reply["entry_id"])
 `reply_to` picks the thread and notifies the requester without a ping. Report findings,
 uncertainty, a refusal, or a blocker.
 
-`session["council"]["pending_replies"]` lists delivered requests still open. Reading keeps
+`ctx["session"]["council"]["pending_replies"]` lists delivered requests still open. Reading keeps
 them open and new pings wait. Do authorized work across calls as needed and reply to each request before ending the turn.
 
 | When a subagent needs your decision | What happens |
