@@ -5,7 +5,7 @@ use super::*;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use vis_gateway_core::store::context::{Parent, Snapshot, snapshot};
 
-mod cache;
+pub(super) mod cache;
 use cache::Cache;
 
 pub(super) type Contexts = Cache<(u64, u64)>;

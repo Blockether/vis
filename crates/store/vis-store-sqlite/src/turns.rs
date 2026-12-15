@@ -9,8 +9,25 @@ use rusqlite::{Connection, Row, params};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+mod events;
 mod facts;
 pub(crate) use facts::pressure_stale;
+
+fn fold_head(db: &Connection, sid: &str) -> Result<FoldHead> {
+    Ok((facts::revision(db, sid)?, events::latest(db, sid)?.0))
+}
+
+/// Keep the longest prefix of new that occurs in order in old.
+pub(crate) fn fold_diff(old: &[Value], new: &[Value]) -> (Vec<usize>, Vec<Value>) {
+    let mut removed = Vec::new();
+    let mut added = new.iter().peekable();
+    for (index, value) in old.iter().enumerate() {
+        if added.next_if_eq(&value).is_none() {
+            removed.push(index);
+        }
+    }
+    (removed, added.cloned().collect())
+}
 
 pub(crate) const LATEST_TURN: &str =
     "SELECT id FROM session_turn_state WHERE session_turn_soul_id=?1 ORDER BY version DESC LIMIT 1";
@@ -173,15 +190,15 @@ fn create_with_owner<'a>(
 }
 
 impl SqliteStore {
-    fn write_fact(
+    fn write_fact<T: Default>(
         &self,
         turn: &str,
         state: &str,
-        mut save: impl FnMut(&Connection, &str) -> Result<bool>,
-    ) -> vis_store::Result<bool> {
+        mut save: impl FnMut(&Connection, &str) -> Result<T>,
+    ) -> vis_store::Result<T> {
         self.write_scoped(|db| {
             let Some(sid) = facts::active_session(db, turn, state)? else {
-                return Ok((false, None));
+                return Ok((T::default(), None));
             };
             Ok((save(db, &sid)?, Some(sid.into())))
         })
@@ -480,8 +497,53 @@ impl TurnStore for SqliteStore {
         Ok(Some(self.session_revision(sid)?))
     }
 
-    fn session_folds(&self, sid: &str) -> vis_store::Result<FoldFacts> {
-        self.read(|db| facts::folds(db, sid))
+    fn fold_snapshot(&self, sid: &str) -> vis_store::Result<(FoldHead, FoldFacts)> {
+        self.read(|db| {
+            let head = fold_head(db, sid)?;
+            let facts = FoldFacts {
+                revision: head.0,
+                intents: Value::Array(events::replay(db, sid)?),
+            };
+            Ok((head, facts))
+        })
+    }
+
+    fn fold_head(&self, sid: &str) -> vis_store::Result<FoldHead> {
+        self.read(|db| fold_head(db, sid))
+    }
+
+    fn append_fold(
+        &self,
+        turn: &str,
+        state: &str,
+        expected: FoldHead,
+        removed: &[usize],
+        intent: &Value,
+    ) -> vis_store::Result<Option<FoldHead>> {
+        self.write_fact(turn, state, |db, sid| {
+            let (id, count) = events::latest(db, sid)?;
+            if (facts::revision(db, sid)?, id) != expected {
+                return Ok(None);
+            }
+            if !intent.is_object() {
+                return Err(Error::Invalid("Fold intent must be an object."));
+            }
+            events::record(
+                db,
+                state,
+                expected.0,
+                count,
+                removed,
+                std::slice::from_ref(intent),
+            )?;
+            let revision = expected
+                .0
+                .checked_add(1)
+                .ok_or(Error::Invalid("Fold revision overflow."))?;
+            let event = u64::try_from(db.last_insert_rowid())
+                .map_err(|_| Error::Invalid("Invalid fold event ID."))?;
+            Ok(Some((revision, event)))
+        })
     }
 
     fn save_folds(
@@ -495,19 +557,12 @@ impl TurnStore for SqliteStore {
             if facts::revision(db, sid)? != prior_revision {
                 return Ok(false);
             }
-            if !intents.is_array() {
-                return Err(Error::Invalid("Fold intents must be an array."));
-            }
-            let revision = prior_revision
-                .checked_add(1)
-                .ok_or(Error::Invalid("Fold revision overflow."))?;
-            crate::execute_cached(
-                db,
-                "UPDATE session_turn_state SET fold_intents=?2,fold_revision=?3,pressure_stale=1
-                 WHERE id=?1",
-                params![state, payload::pack(intents)?, revision],
-            )?;
-            Ok(true)
+            let new = intents
+                .as_array()
+                .ok_or(Error::Invalid("Fold intents must be an array."))?;
+            let old = events::replay(db, sid)?;
+            let (removed, added) = fold_diff(&old, new);
+            events::record(db, state, prior_revision, old.len(), &removed, &added)
         })
     }
 

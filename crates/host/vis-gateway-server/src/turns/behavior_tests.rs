@@ -1814,6 +1814,7 @@ fn image_rescue(compact: Option<&'static str>) {
         assert!(measured.get("projected_input_tokens").is_none());
         assert_ne!(measured["stale"], true);
         let saved = h.store.saved_folds(sid.clone()).await.unwrap().unwrap();
+        let saved = saved.intents();
         assert_eq!(saved.len(), usize::from(compact.is_some()));
         if let Some(intent) = saved.first() {
             assert!(intent.turns.is_empty());

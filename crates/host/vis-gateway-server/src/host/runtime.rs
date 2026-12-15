@@ -1002,7 +1002,8 @@ async fn settlement_counts_only_committed_folds_after_callback_cancellation() {
                         scopes: Default::default(),
                         gist: None,
                     };
-                    commit.then(|| (String::new(), vec![intent])).ok_or(())
+                    let snapshot = vis_engine::fold::FoldSnapshot::new(1, vec![intent]);
+                    commit.then_some((String::new(), snapshot)).ok_or(())
                 });
                 drop(reply);
                 let mut settlement = Box::pin(take_fold_count(&ledger, &count));
@@ -1013,6 +1014,8 @@ async fn settlement_counts_only_committed_folds_after_callback_cancellation() {
                 }
                 release.send(()).unwrap();
                 assert_eq!(settlement.await, u64::from(commit));
+                assert_eq!(ledger.revision(), 1);
+                assert_eq!(ledger.snapshot().intents().len(), 1);
                 assert_eq!(take_fold_count(&ledger, &count).await, 0);
             }
         })

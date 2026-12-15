@@ -1403,14 +1403,13 @@ fn empty_legacy_store(temp: &Temp) -> Connection {
     db.execute_batch(
         "DROP TRIGGER trg_turn_fact_ai;
          DROP TRIGGER trg_turn_fact_au;
-         DROP INDEX idx_turn_fact_fold_intents;
+         DROP TABLE session_fold_event;
          DROP INDEX idx_turn_fact_fold_revision;
          DROP INDEX idx_turn_fact_pressure_measurement;
          DROP INDEX idx_turn_fact_pressure_stale;
          DROP INDEX idx_turn_fact_image_reinspections;
          ALTER TABLE session_turn_state DROP COLUMN fact_branch;
          ALTER TABLE session_turn_state DROP COLUMN fact_position;
-         ALTER TABLE session_turn_state DROP COLUMN fold_intents;
          ALTER TABLE session_turn_state DROP COLUMN fold_revision;
          ALTER TABLE session_turn_state DROP COLUMN pressure_measurement;
          ALTER TABLE session_turn_state DROP COLUMN pressure_stale;
@@ -1438,7 +1437,11 @@ fn empty_turn_table_upgrades_to_the_fresh_schema() {
             .unwrap()
     };
     let fresh = columns(&SqliteStore::memory().unwrap());
-    assert!(!fresh.iter().any(|name| name == "ctx"));
+    assert!(
+        !fresh
+            .iter()
+            .any(|name| matches!(name.as_str(), "ctx" | "fold_intents"))
+    );
     drop(empty_legacy_store(&temp));
     assert_eq!(columns(&SqliteStore::open(&temp.0).unwrap()), fresh);
 }
@@ -1465,6 +1468,148 @@ fn legacy_turn_store(temp: &Temp) -> Connection {
     )
     .unwrap();
     db
+}
+
+fn fold_snapshot_store(temp: &Temp) -> Connection {
+    let db = legacy_turn_store(temp);
+    migrate_turn_facts(&db).unwrap();
+    db.execute_batch(
+        r#"UPDATE vis_schema SET generation=42;
+           CREATE INDEX idx_turn_fact_fold_intents
+             ON session_turn_state(fact_branch,fact_position,version)
+             WHERE fact_branch IS NOT NULL AND fold_intents IS NOT NULL;
+           UPDATE session_turn_state SET fold_intents='[{"gist":"a"}]',fold_revision=1
+           WHERE id='parent';
+           UPDATE session_turn_state SET fold_intents='[{"gist":"a"}]',fold_revision=2
+           WHERE id='child';
+           INSERT INTO session_turn_state(id,session_turn_soul_id,version,status,created_at,
+                                          fact_branch,fact_position,fold_revision,fold_intents)
+           VALUES('retry','c',1,'done',3,'right',1,3,'[{"gist":"a"},{"gist":"b"}]');"#,
+    )
+    .unwrap();
+    db
+}
+
+#[test]
+fn fold_events_reject_updates_and_cascade_on_state_delete() -> Result<()> {
+    let temp = Temp::new();
+    drop(fold_snapshot_store(&temp));
+    for store in [SqliteStore::memory()?, SqliteStore::open(&temp.0)?] {
+        let session_id = store.session_create(&vis_store::NewSession {
+            root: "/work".into(),
+            ..Default::default()
+        })?;
+        let turn = store.turn_create(&vis_store::NewTurn {
+            session_id,
+            ..Default::default()
+        })?;
+        let state = &store.turn_states(&turn)?[0].state_id;
+        assert!(store.save_folds(&turn, state, 0, &serde_json::json!([1]))?);
+        store.write(|db| {
+            let err = db
+                .execute(
+                    "UPDATE session_fold_event SET added='[2]' WHERE state_id=?1",
+                    [state],
+                )
+                .unwrap_err();
+            assert!(err.to_string().contains("fold events are immutable"));
+            assert_eq!(
+                db.execute("DELETE FROM session_turn_state WHERE id=?1", [state])?,
+                1
+            );
+            assert_eq!(
+                db.execute("DELETE FROM session_fold_event WHERE state_id=?1", [state])?,
+                0
+            );
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn fold_upgrade_diffs_each_retry_against_its_own_chain() {
+    let temp = Temp::new();
+    let db = fold_snapshot_store(&temp);
+    let extra = serde_json::json!({"gist":"long ".repeat(100_000)});
+    let intents = serde_json::json!([{"gist":"a"},extra]);
+    let packed = crate::packed_json::pack(&intents).unwrap();
+    assert!(matches!(packed, rusqlite::types::Value::Blob(_)));
+    db.execute(
+        "UPDATE session_turn_state SET fold_intents=?1 WHERE id='retry'",
+        [packed],
+    )
+    .unwrap();
+    drop(db);
+    let store = SqliteStore::open(&temp.0).unwrap();
+    let folds = store.session_folds("session").unwrap();
+    assert_eq!(folds.intents, intents);
+    assert_eq!(folds.revision, 3);
+    store
+        .read(|db| {
+            assert!(db.prepare("SELECT fold_intents FROM session_turn_state").is_err());
+            let events = rows(
+                db,
+                "SELECT state_id,removed,added,result_count FROM session_fold_event ORDER BY state_id",
+                [],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, usize>(3)?)),
+            )?;
+            assert_eq!(events.len(), 3);
+            assert_eq!(events[0].3, 1);
+            assert_eq!(events[0].0, "parent");
+            assert_eq!(events[1], ("retry".into(), "[]".into(), serde_json::json!([extra]).to_string(), 2));
+            assert_eq!(events[2], ("sibling".into(), "[0]".into(), "[]".into(), 0));
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn legacy_snapshot_without_revision_keeps_the_inherited_revision() {
+    let temp = Temp::new();
+    let db = fold_snapshot_store(&temp);
+    db.execute_batch("UPDATE session_turn_state SET fold_revision=NULL WHERE id='retry';")
+        .unwrap();
+    drop(db);
+    let folds = SqliteStore::open(&temp.0)
+        .unwrap()
+        .session_folds("session")
+        .unwrap();
+    assert_eq!(folds.revision, 2);
+    assert_eq!(
+        folds.intents,
+        serde_json::json!([{"gist":"a"},{"gist":"b"}])
+    );
+}
+
+#[test]
+fn invalid_fold_snapshot_rolls_back_events_and_schema() {
+    for invalid in ["'{}'", "'['", "x'00'"] {
+        let temp = Temp::new();
+        let db = fold_snapshot_store(&temp);
+        db.execute_batch(&format!(
+            "UPDATE session_turn_state SET fold_intents={invalid} WHERE id='retry';"
+        ))
+        .unwrap();
+        drop(db);
+        assert!(SqliteStore::open(&temp.0).is_err());
+        let db = Connection::open(temp.0.join("store.db")).unwrap();
+        assert_eq!(
+            db.query_row(GENERATION_READ, [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            42
+        );
+        assert!(db.prepare("SELECT id FROM session_fold_event").is_err());
+        assert!(
+            db.prepare(
+                "SELECT fold_intents FROM session_turn_state INDEXED BY
+            idx_turn_fact_fold_intents WHERE fact_branch IS NOT NULL AND fold_intents IS NOT NULL"
+            )
+            .unwrap()
+            .exists([])
+            .unwrap()
+        );
+    }
 }
 
 #[test]
@@ -1574,8 +1719,8 @@ fn upgraded_sparse_facts_follow_turn_position_and_skip_empty_runs() {
                  INSERT INTO session_turn_soul(id,session_state_id,position,created_at)
                  VALUES('f','right',4,5);
                  INSERT INTO session_turn_state(id,session_turn_soul_id,version,status,created_at,
-                                                fold_revision,fold_intents,fact_branch,fact_position)
-                 VALUES('copy','f',0,'done',5,4,'[]','left',1);",
+                                                fold_revision,fact_branch,fact_position)
+                 VALUES('copy','f',0,'done',5,4,'left',1);",
             )?;
             Ok(())
         })
@@ -1674,7 +1819,7 @@ fn upgrade_keeps_turn_facts_on_their_branches_across_reopen() {
                 assert!(
                     db.prepare(
                         "SELECT 1 FROM session_turn_state WHERE id='sibling'
-                AND fold_revision=9 AND fold_intents='[]' AND pressure_stale IS NULL"
+                AND fold_revision=9 AND pressure_stale IS NULL"
                     )?
                     .exists([])?
                 );
@@ -1682,7 +1827,7 @@ fn upgrade_keeps_turn_facts_on_their_branches_across_reopen() {
                     db.prepare(
                         "SELECT 1 FROM session_turn_state WHERE id='child'
                 AND pressure_stale=0 AND pressure_measurement IS NULL AND fold_revision IS NULL
-                AND fold_intents IS NULL AND image_reinspections IS NULL"
+                AND image_reinspections IS NULL"
                     )?
                     .exists([])?
                 );

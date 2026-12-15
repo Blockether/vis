@@ -777,6 +777,9 @@ mod tests {
                     scopes: Default::default(),
                     gist: Some(gist.into()),
                 };
+                let snapshot = move |revision, gist: &str| {
+                    vis_engine::fold::FoldSnapshot::new(revision, vec![intent(gist)])
+                };
                 let (queued, started) = tokio::sync::oneshot::channel();
                 let (commit, saved) = tokio::sync::oneshot::channel();
                 let waiter = publication(&ledger)
@@ -795,7 +798,7 @@ mod tests {
                     () = std::future::ready(()) => {}
                 }
                 commit
-                    .send(Ok::<_, ApiError>(("first".into(), vec![intent("one")])))
+                    .send(Ok::<_, ApiError>(("first".into(), snapshot(1, "one"))))
                     .unwrap();
                 let guard = settle.await;
                 assert_eq!(ledger.revision(), 1);
@@ -811,7 +814,7 @@ mod tests {
                 });
                 started.await.unwrap();
                 commit
-                    .send(Ok::<_, ApiError>(("rescue".into(), vec![intent("two")])))
+                    .send(Ok::<_, ApiError>(("rescue".into(), snapshot(2, "two"))))
                     .unwrap();
                 drop(rescue);
                 let guard = publication(&ledger).await;
@@ -821,7 +824,7 @@ mod tests {
 
                 guard
                     .publish(Some(count.clone()), async move {
-                        Ok::<_, ApiError>(("second".into(), vec![intent("three")]))
+                        Ok::<_, ApiError>(("second".into(), snapshot(3, "three")))
                     })
                     .await
                     .unwrap()
@@ -833,7 +836,7 @@ mod tests {
                 let reply = publication(&ledger)
                     .await
                     .publish(Some(count.clone()), async {
-                        Ok::<_, ApiError>(("nothing to fold".into(), Vec::new()))
+                        Ok::<_, ApiError>(("nothing to fold".into(), Default::default()))
                     })
                     .await
                     .unwrap()
@@ -853,7 +856,7 @@ mod tests {
                 publication(&ledger)
                     .await
                     .publish(Some(count.clone()), async move {
-                        Ok::<_, ApiError>(("last".into(), vec![intent("four")]))
+                        Ok::<_, ApiError>(("last".into(), snapshot(4, "four")))
                     })
                     .await
                     .unwrap()

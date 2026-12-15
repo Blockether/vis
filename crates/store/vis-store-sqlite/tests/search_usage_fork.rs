@@ -256,9 +256,23 @@ fn fork_collapses_sparse_retries_at_each_prefix() {
     let state = db.turn_states(&first).unwrap()[0].state_id.clone();
     let measurement = json!({"tokens":42});
     assert!(db.save_pressure(&first, &state, &measurement).unwrap());
+    let early = json!({"summary":"early"});
+    let kept = json!({"summary":"kept"});
+    let replacement = json!({"summary":"replacement"});
+    let head = db
+        .append_fold(&first, &state, (0, 0), &[], &early)
+        .unwrap()
+        .unwrap();
+    let head = db
+        .append_fold(&first, &state, head, &[], &kept)
+        .unwrap()
+        .unwrap();
     let retry = db.turn_retry(&first, None, None, None).unwrap().unwrap();
-    let intents = json!([{"summary":"early"}]);
-    assert!(db.save_folds(&first, &retry, 0, &intents).unwrap());
+    assert!(
+        db.append_fold(&first, &retry, head, &[0], &replacement)
+            .unwrap()
+            .is_some()
+    );
     db.turn_retry(&first, None, None, None).unwrap().unwrap();
     db.session_fork(
         &sid,
@@ -277,7 +291,7 @@ fn fork_collapses_sparse_retries_at_each_prefix() {
     );
     let later = turn(&db, &sid, "later fold");
     let state = db.turn_states(&later).unwrap()[0].state_id.clone();
-    assert!(db.save_folds(&later, &state, 1, &json!([])).unwrap());
+    assert!(db.save_folds(&later, &state, 3, &json!([])).unwrap());
 
     let fork = |source: &str, through: &str| {
         db.session_fork_with_state(source, through, "/fork", &mut |_, _| Ok(()))
@@ -285,9 +299,11 @@ fn fork_collapses_sparse_retries_at_each_prefix() {
             .unwrap()
     };
     let child = fork(&sid, &second);
+    assert!(db.fold_head(&child).unwrap().1 > db.fold_head(&sid).unwrap().1);
+    db.session_delete_tree(&sid).unwrap();
     let folds = FoldFacts {
-        revision: 1,
-        intents,
+        revision: 3,
+        intents: json!([kept, replacement]),
     };
     assert_eq!(db.session_folds(&child).unwrap(), folds);
     assert_eq!(

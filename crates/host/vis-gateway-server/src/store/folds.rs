@@ -9,7 +9,7 @@ use std::{
 };
 use tokio::sync::{Mutex, OwnedMutexGuard};
 use vis_engine::{
-    fold::{self, FoldError, Intent, Scope, Visibility},
+    fold::{self, FoldError, FoldSnapshot, Intent, Scope, Visibility},
     request_health::HistoryEstimate,
     transcript::fold_message,
 };
@@ -182,12 +182,12 @@ pub(crate) async fn publication(ledger: &Rc<fold::Ledger>) -> Publication {
 }
 
 impl Publication {
-    fn apply(&self, intents: Vec<Intent>, count: Option<&Cell<u64>>) {
+    fn apply(&self, snapshot: FoldSnapshot, count: Option<&Cell<u64>>) {
         // Every committed fold appends an intent. An empty update is a no-op.
-        if intents.is_empty() {
+        if snapshot.is_empty() {
             return;
         }
-        self.ledger.replace(intents);
+        self.ledger.install(snapshot);
         if let Some(count) = count {
             count.set(count.get().saturating_add(1));
         }
@@ -198,12 +198,12 @@ impl Publication {
     pub(crate) fn publish<E: 'static>(
         self,
         count: Option<Rc<Cell<u64>>>,
-        save: impl Future<Output = Result<(String, Vec<Intent>), E>> + 'static,
+        save: impl Future<Output = Result<(String, FoldSnapshot), E>> + 'static,
     ) -> oneshot::Receiver<Result<String, E>> {
         let (send, receive) = oneshot::channel();
         crate::server::spawn_local(Box::pin(async move {
-            let result = save.await.map(|(reply, intents)| {
-                self.apply(intents, count.as_deref());
+            let result = save.await.map(|(reply, snapshot)| {
+                self.apply(snapshot, count.as_deref());
                 reply
             });
             drop(self);
@@ -213,12 +213,44 @@ impl Publication {
     }
 }
 
+type FoldViews = context::cache::Cache<db::FoldHead, FoldSnapshot>;
+
+fn warm(views: &mut FoldViews, sid: &str, head: db::FoldHead, snapshot: &FoldSnapshot) {
+    views.put_sized(
+        sid,
+        head,
+        snapshot.clone(),
+        snapshot.encoded_len(),
+        Instant::now(),
+    );
+}
+
+fn saved_folds(
+    db: &dyn db::Store,
+    views: &mut FoldViews,
+    sid: &str,
+) -> db::Result<Result<(db::FoldHead, FoldSnapshot), FoldError>> {
+    let head = db.fold_head(sid)?;
+    if let Some(snapshot) = views.get(sid, head, Instant::now()) {
+        return Ok(Ok((head, snapshot)));
+    }
+    let (head, saved) = db.fold_snapshot(sid)?;
+    let snapshot = match ledger(saved.intents) {
+        Ok(intents) => FoldSnapshot::new(saved.revision, intents),
+        Err(error) => return Ok(Err(error)),
+    };
+    warm(views, sid, head, &snapshot);
+    Ok(Ok((head, snapshot)))
+}
+
 impl NativeStore {
     pub(crate) fn saved_folds(
         &self,
         sid: String,
-    ) -> StoreFuture<'_, Result<Vec<Intent>, FoldError>> {
-        self.call(move |w| Ok(ledger(w.db.session_folds(&sid)?.intents)))
+    ) -> StoreFuture<'_, Result<FoldSnapshot, FoldError>> {
+        self.call(move |w| {
+            Ok(saved_folds(&*w.db, &mut w.fold_views, &sid)?.map(|(_, snapshot)| snapshot))
+        })
     }
 
     pub(crate) fn fold_session(
@@ -227,18 +259,19 @@ impl NativeStore {
         iteration: u64,
         key: Value,
         gist: Option<Value>,
-    ) -> StoreFuture<'_, Result<(String, Vec<Intent>), FoldError>> {
-        self.call(move |w| fold_session(&*w.db, &run, iteration, key, gist))
+    ) -> StoreFuture<'_, Result<(String, FoldSnapshot), FoldError>> {
+        self.call(move |w| fold_session(&*w.db, &mut w.fold_views, &run, iteration, key, gist))
     }
 }
 
 fn fold_session(
     db: &dyn db::Store,
+    views: &mut FoldViews,
     run: &vis_engine::driver::Run,
     iteration: u64,
     key: Value,
     gist: Option<Value>,
-) -> db::Result<Result<(String, Vec<Intent>), FoldError>> {
+) -> db::Result<Result<(String, FoldSnapshot), FoldError>> {
     let stale = || {
         refusal(
             "vis/fold-checkpoint-rejected",
@@ -248,9 +281,9 @@ fn fold_session(
     if !db.turn_run_is_active(&run.turn_id, &run.run_id)? {
         return Ok(Err(stale()));
     }
-    let saved = db.session_folds(&run.session_id)?;
-    let mut intents = match ledger(saved.intents) {
-        Ok(intents) => intents,
+    let sid = &run.session_id;
+    let (expected, saved) = match saved_folds(db, views, sid)? {
+        Ok(snapshot) => snapshot,
         Err(error) => return Ok(Err(error)),
     };
     let rows = db.turn_history(&run.session_id)?;
@@ -303,7 +336,12 @@ fn fold_session(
     }
     let mut selection = match fold::select(&universe, &key, gist.as_ref()) {
         Ok(Some(selection)) => selection,
-        Ok(None) => return Ok(Ok(("fold_session: nothing to fold".into(), Vec::new()))),
+        Ok(None) => {
+            return Ok(Ok((
+                "fold_session: nothing to fold".into(),
+                FoldSnapshot::default(),
+            )));
+        }
         Err(error) => return Ok(Err(error)),
     };
     selection.intent.issued_iteration = Some(iteration);
@@ -315,21 +353,31 @@ fn fold_session(
         message.push_str(" → ");
         message.push_str(gist);
     }
-    intents.retain(|prior| {
-        !(prior.scopes.is_subset(&selection.intent.scopes)
-            && prior.turns.is_subset(&selection.intent.turns))
-    });
-    intents.push(selection.intent);
-    // The fold CAS marks pressure stale in the same write. Projections belong to the old revision.
-    if !db.save_folds(
+    let mut removed = Vec::new();
+    let mut intents = Vec::new();
+    for (index, prior) in saved.intents().iter().enumerate() {
+        if prior.scopes.is_subset(&selection.intent.scopes)
+            && prior.turns.is_subset(&selection.intent.turns)
+        {
+            removed.push(index);
+        } else {
+            intents.push(prior.clone());
+        }
+    }
+    let Some(head) = db.append_fold(
         &run.turn_id,
         &run.run_id,
-        saved.revision,
-        &serde_json::to_value(&intents)?,
-    )? {
+        expected,
+        &removed,
+        &serde_json::to_value(&selection.intent)?,
+    )?
+    else {
         return Ok(Err(stale()));
-    }
-    Ok(Ok((message, intents)))
+    };
+    intents.push(selection.intent);
+    let snapshot = FoldSnapshot::new(head.0, intents);
+    warm(views, sid, head, &snapshot);
+    Ok(Ok((message, snapshot)))
 }
 
 #[cfg(test)]
@@ -339,6 +387,86 @@ mod tests {
     use vis_engine::{driver::Run, transcript::text_message};
     use vis_providers::canonical::Role;
     use vis_store::{IterationStore, SessionStore, TurnStore};
+
+    fn fold_session(
+        db: &dyn db::Store,
+        run: &Run,
+        iteration: u64,
+        key: Value,
+        gist: Option<Value>,
+    ) -> db::Result<Result<(String, FoldSnapshot), FoldError>> {
+        super::fold_session(db, &mut FoldViews::default(), run, iteration, key, gist)
+    }
+
+    #[test]
+    #[ignore = "measure saved fold reads"]
+    fn fold_view_latency() {
+        for count in [100usize, 1_000, 10_000] {
+            let db = vis_store_sqlite::SqliteStore::memory().unwrap();
+            let sid = db
+                .session_create(&db::NewSession {
+                    root: "/fold-fixture".into(),
+                    ..Default::default()
+                })
+                .unwrap();
+            let turn = db
+                .turn_create(&db::NewTurn {
+                    session_id: sid.clone(),
+                    ..Default::default()
+                })
+                .unwrap();
+            let state = &db.turn_states(&turn).unwrap()[0].state_id;
+            let intents: Vec<_> = (1..=count)
+                .map(|i| {
+                    json!({"issued_turn":1,"issued_iteration":i+1,"scopes":[format!("t1/i{i}")]})
+                })
+                .collect();
+            assert!(
+                db.save_folds(&turn, state, 0, &Value::Array(intents))
+                    .unwrap()
+            );
+
+            let read = |views: &mut FoldViews| {
+                let start = Instant::now();
+                let (_, snapshot) = saved_folds(&db, views, &sid).unwrap().unwrap();
+                (start.elapsed(), snapshot)
+            };
+            let mut views = FoldViews::default();
+            let (cold, first) = read(&mut views);
+            assert_eq!(first.intents().len(), count);
+            let head = db.fold_head(&sid).unwrap();
+            let cached = views.get(&sid, head, Instant::now()).is_some();
+            assert!(cached || first.encoded_len() + sid.len() > 4 * 1024 * 1024);
+            let repeats = if cached { 1_000 } else { 20 };
+            let mut samples = Vec::with_capacity(repeats);
+            for _ in 0..repeats {
+                let (elapsed, next) = read(&mut views);
+                samples.push(elapsed);
+                assert_eq!(std::ptr::eq(first.intents(), next.intents()), cached);
+            }
+            samples.sort_unstable();
+            let mid = repeats / 2;
+            let median = (samples[mid - 1] + samples[mid]) / 2;
+            let p95 = samples[(repeats * 95).div_ceil(100) - 1];
+            views.remove(&sid);
+            let (evicted, rebuilt) = read(&mut views);
+            assert!(!std::ptr::eq(first.intents(), rebuilt.intents()));
+            assert_eq!(first.intents(), rebuilt.intents());
+            for visible in [first.visibility(), rebuilt.visibility()] {
+                for i in 1..=count {
+                    let scope = Scope {
+                        turn: 1,
+                        iteration: i as u64,
+                    };
+                    assert_eq!(visible.owner_index(1, Some(scope)), Some(i - 1));
+                }
+            }
+            let mode = if cached { "warm" } else { "uncached" };
+            println!(
+                "{count} intents cold={cold:?} {mode} n={repeats} median={median:?} p95={p95:?} evicted={evicted:?}"
+            );
+        }
+    }
 
     #[test]
     fn saved_fold_scope_must_name_a_canonical_completed_step() {
@@ -399,7 +527,7 @@ mod tests {
         let (_, selected) = fold_session(&db, &run, 2, json!("t2/i1"), Some(json!("Step gist")))
             .unwrap()
             .unwrap();
-        assert!(selected[1].turns.is_empty());
+        assert!(selected.intents()[1].turns.is_empty());
         db.turn_finish_run(
             &second,
             &run.run_id,
@@ -412,7 +540,7 @@ mod tests {
         let saved = db.session_folds(&sid).unwrap();
         assert_eq!(saved.revision, 2);
         assert!(saved.intents[1].get("turns").is_none());
-        assert_eq!(ledger(saved.intents).unwrap(), selected);
+        assert_eq!(ledger(saved.intents).unwrap(), selected.intents());
         let third = db
             .turn_create(&db::NewTurn {
                 session_id: sid.clone(),
@@ -427,8 +555,11 @@ mod tests {
         let (_, selected) = fold_session(&db, &run, 1, json!("-t2"), Some(json!("Combined gist")))
             .unwrap()
             .unwrap();
-        assert_eq!(selected.len(), 1);
-        assert_eq!(selected[0].turns, BTreeSet::from([1, 2]));
+        assert_eq!(selected.intents().len(), 1);
+        assert_eq!(selected.intents()[0].turns, BTreeSet::from([1, 2]));
+        let replayed = db.session_folds(&run.session_id).unwrap();
+        assert_eq!(replayed.revision, selected.revision());
+        assert_eq!(ledger(replayed.intents).unwrap(), selected.intents());
     }
 
     #[test]
@@ -507,7 +638,7 @@ mod tests {
         assert!(!db.save_folds(&second, &run.run_id, 0, &json!([])).unwrap());
         assert_eq!(db.session_pressure(&sid).unwrap(), fresh);
         assert_eq!(db.session_folds(&sid).unwrap(), saved);
-        assert_eq!(selected[0].turns, BTreeSet::from([1]));
+        assert_eq!(selected.intents()[0].turns, BTreeSet::from([1]));
         assert_eq!(
             db.session_turn(&sid, &first).unwrap().unwrap().content,
             original
@@ -517,7 +648,7 @@ mod tests {
                 .unwrap()
         );
         assert_eq!(db.session_folds(&sid).unwrap(), saved);
-        assert_eq!(ledger(saved.intents.clone()).unwrap(), selected);
+        assert_eq!(ledger(saved.intents.clone()).unwrap(), selected.intents());
         assert_eq!(
             fold_session(&*db, &run, 1, json!("t1"), None)
                 .unwrap()

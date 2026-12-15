@@ -1,4 +1,4 @@
-//! Bound retained JSON by session count, encoded bytes and idle time.
+//! Bound retained values by session count, encoded bytes and idle time.
 
 use super::{BTreeMap, Duration, Instant, Value};
 
@@ -18,16 +18,16 @@ impl std::io::Write for ByteCount {
     }
 }
 
-struct Entry<R> {
+struct Entry<R, V> {
     revision: R,
-    value: Value,
+    value: V,
     bytes: usize,
     touched: Instant,
     order: u64,
 }
 
-pub(in crate::store) struct Cache<R> {
-    entries: BTreeMap<String, Entry<R>>,
+pub(in crate::store) struct Cache<R, V = Value> {
+    entries: BTreeMap<String, Entry<R, V>>,
     oldest: BTreeMap<u64, String>,
     sequence: u64,
     bytes: usize,
@@ -39,13 +39,13 @@ pub(in crate::store) struct Cache<R> {
     pub(super) encodes: usize,
 }
 
-impl<R: Copy + Eq> Default for Cache<R> {
+impl<R: Copy + Eq, V: Clone> Default for Cache<R, V> {
     fn default() -> Self {
         Self::new(CONTEXT_CACHE_SESSIONS, 4 * 1024 * 1024)
     }
 }
 
-impl<R: Copy + Eq> Cache<R> {
+impl<R: Copy + Eq, V: Clone> Cache<R, V> {
     fn new(max_count: usize, max_bytes: usize) -> Self {
         Self {
             entries: BTreeMap::new(),
@@ -91,7 +91,7 @@ impl<R: Copy + Eq> Cache<R> {
         }
     }
 
-    pub(super) fn expire(&mut self, now: Instant) {
+    pub(in crate::store) fn expire(&mut self, now: Instant) {
         while let Some(oldest) = self.oldest.first_entry() {
             if self.entries.len() <= self.max_count
                 && self.bytes <= self.max_bytes
@@ -107,11 +107,11 @@ impl<R: Copy + Eq> Cache<R> {
         }
     }
 
-    pub(super) fn get(&mut self, sid: &str, revision: R, now: Instant) -> Option<Value> {
+    pub(in crate::store) fn get(&mut self, sid: &str, revision: R, now: Instant) -> Option<V> {
         self.touch(sid, revision, now).cloned()
     }
 
-    pub(super) fn touch(&mut self, sid: &str, revision: R, now: Instant) -> Option<&Value> {
+    pub(super) fn touch(&mut self, sid: &str, revision: R, now: Instant) -> Option<&V> {
         self.expire(now);
         if self.entries.get(sid)?.revision != revision {
             self.remove(sid);
@@ -127,23 +127,20 @@ impl<R: Copy + Eq> Cache<R> {
         Some(&entry.value)
     }
 
-    pub(super) fn put(&mut self, sid: &str, revision: R, value: Value, now: Instant) {
-        if self.touch(sid, revision, now) != Some(&value) {
-            self.replace(sid, revision, value, now);
-        }
-    }
-
-    pub(super) fn replace(&mut self, sid: &str, revision: R, value: Value, now: Instant) {
+    /// The caller supplies the value size. Charge the session key here.
+    pub(in crate::store) fn put_sized(
+        &mut self,
+        sid: &str,
+        revision: R,
+        value: V,
+        bytes: usize,
+        now: Instant,
+    ) {
         self.remove(sid);
-        #[cfg(test)]
-        {
-            self.encodes += 1;
-        }
-        let mut size = ByteCount(sid.len());
-        if serde_json::to_writer(&mut size, &value).is_err() || size.0 > self.max_bytes {
+        let bytes = bytes.saturating_add(sid.len());
+        if bytes > self.max_bytes {
             return;
         }
-        let bytes = size.0;
         let order = self.next_order();
         self.bytes = self.bytes.saturating_add(bytes);
         self.oldest.insert(order, sid.into());
@@ -161,10 +158,59 @@ impl<R: Copy + Eq> Cache<R> {
     }
 }
 
+impl<R: Copy + Eq> Cache<R> {
+    pub(super) fn put(&mut self, sid: &str, revision: R, value: Value, now: Instant) {
+        if self.touch(sid, revision, now) != Some(&value) {
+            self.replace(sid, revision, value, now);
+        }
+    }
+
+    pub(super) fn replace(&mut self, sid: &str, revision: R, value: Value, now: Instant) {
+        #[cfg(test)]
+        {
+            self.encodes += 1;
+        }
+        let mut size = ByteCount(0);
+        if serde_json::to_writer(&mut size, &value).is_err() {
+            self.remove(sid);
+            return;
+        }
+        self.put_sized(sid, revision, value, size.0, now);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn fold_hits_require_both_revision_and_event_id() {
+        let mut cache = Cache::<(u64, u64), vis_engine::fold::FoldSnapshot>::new(2, 8);
+        let now = Instant::now();
+        for changed in [(0, 8), (1, 7)] {
+            cache.put_sized("a", (0, 7), Default::default(), 7, now);
+            assert!(cache.get("a", (0, 7), now).is_some());
+            assert!(cache.get("a", changed, now).is_none());
+            assert_eq!(cache.bytes, 0);
+        }
+    }
+
+    #[test]
+    fn sized_entries_share_lru_idle_and_byte_limits() {
+        let mut cache = Cache::new(2, 6);
+        let now = Instant::now();
+        cache.put_sized("a", (), 1, 2, now);
+        cache.put_sized("b", (), 2, 2, now);
+        assert_eq!(cache.get("a", (), now), Some(1));
+        cache.put_sized("c", (), 3, 2, now);
+        assert!(!cache.contains("b"));
+        cache.put_sized("a", (), 4, usize::MAX, now);
+        assert!(!cache.contains("a"));
+        assert_eq!(cache.bytes, 3);
+        cache.expire(now + TTL);
+        assert_eq!(cache.bytes, 0);
+    }
 
     #[test]
     fn only_warm_unchanged_samples_skip_encoding() {

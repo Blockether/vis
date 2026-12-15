@@ -453,7 +453,6 @@ CREATE TABLE session_turn_state (
   created_at                   INTEGER NOT NULL,
 
   -- Each NULL fact inherits from the active branch.
-  fold_intents                 TEXT,
   fold_revision                INTEGER CHECK (fold_revision >= 0),
   pressure_measurement         TEXT,
   pressure_stale               INTEGER CHECK (pressure_stale IN (0, 1)),
@@ -475,11 +474,28 @@ CREATE INDEX idx_session_turn_state_running
   ON session_turn_state(session_turn_soul_id, version)
   WHERE status = 'running';
 
+-- BEGIN FOLD EVENTS
+CREATE TABLE IF NOT EXISTS session_fold_event (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  state_id  TEXT NOT NULL REFERENCES session_turn_state(id) ON DELETE CASCADE,
+  removed   TEXT NOT NULL,
+  added     TEXT NOT NULL,
+  result_count INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_fold_event_state ON session_fold_event(state_id, id);
+-- The fold cache uses the event id to identify its contents.
+CREATE TRIGGER IF NOT EXISTS trg_fold_event_immutable
+BEFORE UPDATE ON session_fold_event
+BEGIN
+  SELECT RAISE(ABORT, 'fold events are immutable');
+END;
+-- END FOLD EVENTS
+
 -- BEGIN TURN FACT INDEXES
 -- A fork copies the run, including its old index keys. Take them from the new turn.
 CREATE TRIGGER IF NOT EXISTS trg_turn_fact_ai
 AFTER INSERT ON session_turn_state
-WHEN NEW.fold_intents IS NOT NULL OR NEW.fold_revision IS NOT NULL
+WHEN NEW.fold_revision IS NOT NULL
   OR NEW.pressure_measurement IS NOT NULL OR NEW.pressure_stale IS NOT NULL
   OR NEW.image_reinspections IS NOT NULL
 BEGIN
@@ -490,7 +506,7 @@ END;
 
 -- The turn's branch and position are immutable. Fill the keys once on the first fact.
 CREATE TRIGGER IF NOT EXISTS trg_turn_fact_au
-AFTER UPDATE OF session_turn_soul_id, fold_intents, fold_revision,
+AFTER UPDATE OF session_turn_soul_id, fold_revision,
                 pressure_measurement, pressure_stale, image_reinspections ON session_turn_state
 WHEN NEW.fact_branch IS NULL OR NEW.session_turn_soul_id <> OLD.session_turn_soul_id
 BEGIN
@@ -499,9 +515,6 @@ BEGIN
   ) WHERE rowid = NEW.rowid;
 END;
 
-CREATE INDEX IF NOT EXISTS idx_turn_fact_fold_intents
-  ON session_turn_state(fact_branch, fact_position, version)
-  WHERE fact_branch IS NOT NULL AND fold_intents IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_turn_fact_fold_revision
   ON session_turn_state(fact_branch, fact_position, version)
   WHERE fact_branch IS NOT NULL AND fold_revision IS NOT NULL;

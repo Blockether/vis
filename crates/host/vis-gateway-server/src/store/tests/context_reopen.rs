@@ -91,6 +91,31 @@ async fn reopening_rebuilds_session_facts_and_discards_runtime_access() {
         .await
         .unwrap()
         .unwrap();
+    let warm = store.saved_folds(folded.clone()).await.unwrap().unwrap();
+    assert!(std::ptr::eq(warm.intents(), intents.intents()));
+    let sid = folded.clone();
+    store
+        .call(move |w| {
+            let (revision, event) = w.db.fold_head(&sid)?;
+            // Simulate a cached sibling with the same revision and a different event.
+            let sibling = vis_engine::fold::FoldSnapshot::new(revision, Vec::new());
+            w.fold_views.put_sized(
+                &sid,
+                (revision, event + 1),
+                sibling.clone(),
+                sibling.encoded_len(),
+                Instant::now(),
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let loaded = store.saved_folds(folded.clone()).await.unwrap().unwrap();
+    assert_eq!(loaded.intents(), intents.intents());
+    assert!(!std::ptr::eq(loaded.intents(), warm.intents()));
+    let again = store.saved_folds(folded.clone()).await.unwrap().unwrap();
+    assert!(std::ptr::eq(loaded.intents(), again.intents()));
+    let intents = intents.intents();
     assert_eq!(intents.len(), 1);
     assert!(intents[0].scopes.contains("t1/i1"));
     store
@@ -147,7 +172,12 @@ async fn reopening_rebuilds_session_facts_and_discards_runtime_access() {
     let measurement = initial["session_utilization"].clone();
     assert_eq!(facts.measurement.as_ref(), Some(&measurement));
     assert_eq!(
-        store.saved_folds(folded.clone()).await.unwrap().unwrap(),
+        store
+            .saved_folds(folded.clone())
+            .await
+            .unwrap()
+            .unwrap()
+            .intents(),
         intents
     );
 

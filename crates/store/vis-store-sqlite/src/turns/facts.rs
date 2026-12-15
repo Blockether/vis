@@ -40,17 +40,6 @@ pub(super) fn revision(db: &Connection, sid: &str) -> Result<u64> {
     Ok(one(db, &latest_sql("fold_revision"), [sid], |r| r.get(0))?.unwrap_or_default())
 }
 
-pub(super) fn folds(db: &Connection, sid: &str) -> Result<FoldFacts> {
-    let intents = json(db, sid, "fold_intents")?.unwrap_or_else(|| Value::Array(Vec::new()));
-    if !intents.is_array() {
-        return Err(Error::Invalid("Fold intents must be an array."));
-    }
-    Ok(FoldFacts {
-        revision: revision(db, sid)?,
-        intents,
-    })
-}
-
 pub(crate) fn pressure_stale(db: &Connection, sid: &str) -> Result<bool> {
     Ok(one(db, &latest_sql("pressure_stale"), [sid], |r| r.get(0))?.unwrap_or_default())
 }
@@ -307,7 +296,7 @@ mod tests {
                         [start],
                     )?;
                     db.execute(
-                        "UPDATE session_turn_state SET fold_intents='[]',fold_revision=1,
+                        "UPDATE session_turn_state SET fold_revision=1,
                          pressure_measurement='{}',pressure_stale=0,image_reinspections='{}'
                          WHERE id='branch1' OR id LIKE 'foreign%'",
                         [],
@@ -315,6 +304,13 @@ mod tests {
                     Ok(())
                 };
                 grow(1, 10)?;
+                assert_eq!(events::latest(db, "session")?, (0, 0));
+                db.execute(
+                    "INSERT INTO session_fold_event(state_id,removed,added,result_count)
+                     VALUES('branch1','[]','[{}]',1)",
+                    [],
+                )?;
+                assert_eq!(events::latest(db, "session")?, (1, 1));
                 let measure = |query: &str| -> Result<i32> {
                     let mut stmt = db.prepare(query)?;
                     let hits = stmt
@@ -324,13 +320,13 @@ mod tests {
                     assert_eq!(stmt.get_status(FullscanStep), 0, "{query}");
                     Ok(stmt.get_status(VmStep))
                 };
-                let mut baseline = Vec::new();
+                let head = events::latest_event_sql();
+                let mut baseline = vec![(measure(&head)?, head)];
                 // SQLITE_OMIT_EXPLAIN runs the underlying SELECT without emitting a plan.
                 let explains = db
                     .prepare("EXPLAIN QUERY PLAN SELECT 1 WHERE 0")?
                     .exists([])?;
                 for column in [
-                    "fold_intents",
                     "fold_revision",
                     "pressure_measurement",
                     "pressure_stale",

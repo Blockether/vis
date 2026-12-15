@@ -11,18 +11,55 @@ use std::{
 
 #[derive(Debug, Default)]
 struct Snapshot {
-    revision: u64,
     intents: Vec<Intent>,
     index: Arc<Index>,
 }
 
 /// A revision and its owners stay together even after the next checkpoint.
 #[derive(Clone, Debug, Default)]
-pub struct FoldSnapshot(Arc<Snapshot>);
+pub struct FoldSnapshot(Arc<Snapshot>, u64);
 
 impl FoldSnapshot {
+    pub fn new(revision: u64, intents: Vec<Intent>) -> Self {
+        let index = Arc::new(Index::new(&intents));
+        Self(Arc::new(Snapshot { intents, index }), revision)
+    }
+
     pub fn revision(&self) -> u64 {
-        self.0.revision
+        self.1
+    }
+
+    pub fn intents(&self) -> &[Intent] {
+        &self.0.intents
+    }
+
+    /// Cache budget including spare string capacity and both ownership maps.
+    pub fn encoded_len(&self) -> usize {
+        // Allow a sparse B-tree node for each set or map entry.
+        const NODE: usize = 512;
+        let index = &self.0.index;
+        let mut bytes = size_of::<Snapshot>()
+            .saturating_add(size_of::<Index>())
+            .saturating_add(64)
+            .saturating_add(
+                self.0
+                    .intents
+                    .capacity()
+                    .saturating_mul(size_of::<Intent>()),
+            )
+            .saturating_add(NODE.saturating_mul(index.turns.len()))
+            .saturating_add(NODE.saturating_mul(index.steps.len()));
+        for intent in self.intents() {
+            // An emptied set can retain its root node.
+            bytes = bytes
+                .saturating_add(intent.gist.as_ref().map_or(0, String::capacity))
+                .saturating_add(NODE.saturating_mul(intent.turns.len().max(1)))
+                .saturating_add(NODE.saturating_mul(intent.scopes.len().max(1)));
+            for scope in &intent.scopes {
+                bytes = bytes.saturating_add(scope.capacity());
+            }
+        }
+        bytes
     }
 
     pub fn is_empty(&self) -> bool {
@@ -43,12 +80,13 @@ pub struct Ledger(std::cell::RefCell<FoldSnapshot>);
 
 impl Ledger {
     pub fn replace(&self, intents: Vec<Intent>) {
+        self.install(FoldSnapshot::new(0, intents));
+    }
+
+    pub fn install(&self, snapshot: FoldSnapshot) {
+        // Different branches can have the same stored revision.
         let revision = self.revision().wrapping_add(1);
-        self.0.replace(FoldSnapshot(Arc::new(Snapshot {
-            revision,
-            index: Arc::new(Index::new(&intents)),
-            intents,
-        })));
+        self.0.replace(FoldSnapshot(snapshot.0, revision));
     }
 
     pub fn snapshot(&self) -> FoldSnapshot {
@@ -628,6 +666,56 @@ mod tests {
             });
         }
         intents
+    }
+
+    #[test]
+    fn installing_same_revision_invalidates_local_readers_and_shares_index() {
+        let folds = Ledger::default();
+        let first = FoldSnapshot::new(7, ledger(1));
+        let next = FoldSnapshot::new(7, ledger(2));
+        folds.install(first);
+        let before = folds.snapshot();
+        folds.install(next.clone());
+        let after = folds.snapshot();
+        assert_ne!(before.revision(), folds.revision());
+        assert_eq!(after.revision(), folds.revision());
+        assert_eq!(next.revision(), 7);
+        assert_eq!(after.intents(), next.intents());
+        assert!(Arc::ptr_eq(
+            &after.visibility().index,
+            &next.visibility().index
+        ));
+    }
+
+    #[test]
+    fn snapshot_size_counts_spare_capacity_in_nested_values() {
+        let mut intents = Vec::with_capacity(128);
+        let mut scope = String::with_capacity(8192);
+        scope.push_str("t1/i1");
+        intents.push(Intent {
+            issued_turn: 2,
+            issued_iteration: None,
+            gist: Some(String::with_capacity(8192)),
+            scopes: BTreeSet::from([scope]),
+            turns: BTreeSet::new(),
+        });
+        let minimum = intents
+            .capacity()
+            .saturating_mul(size_of::<Intent>())
+            .saturating_add(16384);
+        assert!(FoldSnapshot::new(0, intents).encoded_len() >= minimum);
+    }
+
+    #[test]
+    fn snapshot_size_counts_strings_and_index_entries() {
+        let mut intents = ledger(1);
+        let base = FoldSnapshot::new(0, intents.clone()).encoded_len();
+        intents[0].gist = Some("x".repeat(8192));
+        let larger = FoldSnapshot::new(0, intents.clone()).encoded_len();
+        assert!(larger >= base.saturating_add(8000));
+        intents[0].turns.extend(10..110);
+        let growth = 100usize.saturating_mul(size_of::<(u64, usize)>());
+        assert!(FoldSnapshot::new(0, intents).encoded_len() >= larger.saturating_add(growth));
     }
 
     #[test]

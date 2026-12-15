@@ -2,6 +2,9 @@
 
 use crate::prelude::*;
 
+/// Revision and last event ID on the active chain, or zero without events.
+pub type FoldHead = (u64, u64);
+
 /// A step that runs before a fork commits, with the new session ID and its
 /// source/destination checkpoint pairs. An error rolls the fork back.
 pub type BeforeCommit<'a> =
@@ -157,7 +160,22 @@ pub trait TurnStore {
     fn context_revision(&self, _sid: &str) -> Result<Option<(u64, u64)>> {
         Ok(None)
     }
-    fn session_folds(&self, sid: &str) -> Result<FoldFacts>;
+    fn session_folds(&self, sid: &str) -> Result<FoldFacts> {
+        self.fold_snapshot(sid).map(|(_, facts)| facts)
+    }
+    /// Read the head and its materialized intents in one transaction.
+    fn fold_snapshot(&self, sid: &str) -> Result<(FoldHead, FoldFacts)>;
+    fn fold_head(&self, sid: &str) -> Result<FoldHead>;
+    /// Remove increasing indices and append one intent. Return the committed
+    /// head, or None if the active owner or expected head changed.
+    fn append_fold(
+        &self,
+        turn: &str,
+        state: &str,
+        expected: FoldHead,
+        removed: &[usize],
+        intent: &Value,
+    ) -> Result<Option<FoldHead>>;
     /// Advance the branch revision and mark the last measurement stale atomically.
     fn save_folds(
         &self,

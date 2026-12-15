@@ -124,13 +124,12 @@ impl CopiedRun<'_> {
     // Only folds and pressure inherit across retries. Image deltas belong to one run.
     fn turn_facts(&self, db: &Connection, ids: &ForkIds) -> Result<Vec<(&'static str, SqlValue)>> {
         let mut statement = db.prepare_cached(
-            "SELECT fold_intents,fold_revision,pressure_measurement,pressure_stale,
+            "SELECT fold_revision,pressure_measurement,pressure_stale,
                     CASE WHEN id=?2 THEN image_reinspections END AS shown
              FROM session_turn_state WHERE session_turn_soul_id=?1 ORDER BY version DESC",
         )?;
         let mut attempts = statement.query([self.old_turn, self.old_state])?;
         let mut facts = vec![
-            ("fold_intents", SqlValue::Null),
             ("fold_revision", SqlValue::Null),
             ("pressure_measurement", SqlValue::Null),
             ("pressure_stale", SqlValue::Null),
@@ -241,6 +240,13 @@ fn copy_turn(
         ]);
     }
     copy(db, "session_turn_state", "*", &old_state, &state_changes)?;
+    db.execute(
+        "INSERT INTO session_fold_event(state_id,removed,added,result_count)
+         SELECT ?2,e.removed,e.added,e.result_count FROM session_turn_state s
+         JOIN session_fold_event e ON e.state_id=s.id
+         WHERE s.session_turn_soul_id=?1 ORDER BY s.version,e.id",
+        params![old, state],
+    )?;
     let fields = iteration_copy_fields(db)?;
     for from in rows(
         db,
@@ -399,11 +405,11 @@ mod tests {
     fn fork_takes_latest_non_null_value_per_fact() -> Result<()> {
         let db = Connection::open_in_memory()?;
         db.execute_batch(
-            "CREATE TABLE session_turn_state(id,session_turn_soul_id,version,fold_intents,
+            "CREATE TABLE session_turn_state(id,session_turn_soul_id,version,
                 fold_revision,pressure_measurement,pressure_stale,image_reinspections);
              INSERT INTO session_turn_state VALUES
-                ('old','t',0,'[]',1,'{}',0,'{}'),
-                ('s','t',1,'[1]',2,NULL,1,NULL);",
+                ('old','t',0,1,'{}',0,'{}'),
+                ('s','t',1,2,NULL,1,NULL);",
         )?;
         let run = CopiedRun {
             old_turn: "t",

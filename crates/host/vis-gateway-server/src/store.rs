@@ -113,6 +113,7 @@ fn finish_fork(w: &Worker, id: &str, through: &str, root: &str) -> db::Result<St
 
 struct Worker {
     contexts: context::Contexts,
+    fold_views: context::cache::Cache<(u64, u64), vis_engine::fold::FoldSnapshot>,
     identities: BTreeMap<String, context::Identity>,
     omitted: context::Images,
     public: context::Public,
@@ -151,6 +152,7 @@ impl Worker {
         // The store writer also publishes checkpoints and copies fork state.
         for id in &deleted {
             self.forget_context(id);
+            self.fold_views.remove(id);
             self.views.invalidate(id);
             if let Err(error) = remove_checkpoints(&self.home, id) {
                 glog!(session = id; "Cannot remove a deleted session checkpoint: {error}");
@@ -223,6 +225,7 @@ impl NativeStore {
                 };
                 let mut worker = Worker {
                     contexts: Default::default(),
+                    fold_views: Default::default(),
                     identities: BTreeMap::new(),
                     omitted: Default::default(),
                     public,

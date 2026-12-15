@@ -11,12 +11,13 @@ use std::time::Duration;
 
 use crate::schema::schema;
 use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
+/// Generation 43 replaces fold snapshots with events.
 /// Generation 42 replaces turn snapshots with sparse facts.
 /// Generation 41 drops the routing lock table;
 /// generation 40 adds a key and an expiry to each sealed secret; generation 39
 /// drops the subagent model columns; generation 38 adds the sealed `secret`
 /// table; generation 37 lets sessions select a runtime by name.
-pub const GENERATION: i64 = 42;
+pub const GENERATION: i64 = 43;
 // The vendored `schema.sql` must be the generation that this store writes.
 const _: () = assert!(crate::sql::GENERATION == GENERATION);
 const WRITE_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -531,10 +532,28 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
         crate::sql::DISPLAY_REQUEST_FROM => {
             db.execute_batch(crate::sql::DISPLAY_REQUEST_UPGRADE)?
         }
-        32..=41 => (),
+        32..=42 => (),
         _ => return Err(SchemaError::mismatch(Some(stored))),
     }
     let schema = schema()?;
+    if stored < 42 {
+        upgrade_to_turn_facts(db, stored, &schema)?;
+    }
+    migrate_folds(db, &schema)?;
+    let indexes = schema
+        .split_once("-- BEGIN TURN FACT INDEXES")
+        .and_then(|(_, tail)| tail.split_once("-- END TURN FACT INDEXES"))
+        .ok_or(Error::Invalid("Missing turn fact indexes."))?;
+    db.execute_batch(indexes.0)?;
+    inherit_fold_revisions(db)?;
+    db.execute(
+        "UPDATE vis_schema SET generation=?1,updated_at=?2 WHERE id=1",
+        (GENERATION, now_ms()),
+    )?;
+    Ok(())
+}
+
+fn upgrade_to_turn_facts(db: &Connection, stored: i64, schema: &str) -> Result<()> {
     if stored < 36 {
         let marker = match stored {
             ..=32 => "-- Runtime checkpoint ledger (generation 33).",
@@ -546,7 +565,7 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
             .ok_or(Error::Invalid("Missing schema upgrade."))?;
         db.execute_batch(upgrade)?;
     }
-    remove_runtime_pins(db, &schema)?;
+    remove_runtime_pins(db, schema)?;
     remove_agent_models(db)?;
     // Model pins no longer lock routing.
     db.execute_batch("DROP TABLE IF EXISTS session_routing_policy;")?;
@@ -558,17 +577,111 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
         db.execute_batch(secrets)?;
     }
     migrate_turn_facts(db)?;
-    migrate_measurements(db, &schema)?;
-    let indexes = schema
-        .split_once("-- BEGIN TURN FACT INDEXES")
-        .and_then(|(_, tail)| tail.split_once("-- END TURN FACT INDEXES"))
-        .ok_or(Error::Invalid("Missing turn fact indexes."))?;
-    db.execute_batch(indexes.0)?;
-    // Leave retired iteration columns in the old layout. SQLite would rewrite every row.
-    db.execute(
-        "UPDATE vis_schema SET generation=?1,updated_at=?2 WHERE id=1",
-        (GENERATION, now_ms()),
+    migrate_measurements(db, schema)
+}
+
+fn migrate_folds(db: &Connection, schema: &str) -> Result<()> {
+    let (ddl, _) = schema
+        .split_once("-- BEGIN FOLD EVENTS")
+        .and_then(|(_, tail)| tail.split_once("-- END FOLD EVENTS"))
+        .ok_or(Error::Invalid("Missing fold events."))?;
+    db.execute_batch(ddl)?;
+    db.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_turn_fact_fold_intents
+           ON session_turn_state(fact_branch, fact_position, version)
+           WHERE fact_branch IS NOT NULL AND fold_intents IS NOT NULL;",
     )?;
+    write_fold_events(db)?;
+    db.execute_batch(
+        "DROP TRIGGER IF EXISTS trg_turn_fact_ai;
+         DROP TRIGGER IF EXISTS trg_turn_fact_au;
+         DROP INDEX idx_turn_fact_fold_intents;
+         ALTER TABLE session_turn_state DROP COLUMN fold_intents;",
+    )?;
+    Ok(())
+}
+
+// Legacy snapshots and revisions inherited independently. Replay indexes events by revision.
+fn inherit_fold_revisions(db: &Connection) -> Result<()> {
+    db.execute_batch(
+        "WITH RECURSIVE tree(id,revision) AS (
+           SELECT id,0 FROM session_state WHERE parent_state_id IS NULL
+           UNION ALL
+           SELECT c.id,coalesce((
+             SELECT fold_revision FROM session_turn_state INDEXED BY idx_turn_fact_fold_revision
+             WHERE fact_branch=p.id AND fold_revision IS NOT NULL
+             ORDER BY fact_position DESC,version DESC LIMIT 1
+           ),p.revision)
+           FROM tree p JOIN session_state c ON c.parent_state_id=p.id
+         )
+         UPDATE session_turn_state AS s SET fold_revision=coalesce((
+           SELECT r.fold_revision FROM session_turn_state r INDEXED BY idx_turn_fact_fold_revision
+           WHERE r.fact_branch=s.fact_branch AND r.fold_revision IS NOT NULL
+             AND (r.fact_position,r.version)<(s.fact_position,s.version)
+           ORDER BY r.fact_position DESC,r.version DESC LIMIT 1
+         ),tree.revision)
+         FROM tree JOIN session_fold_event e
+         WHERE s.id=e.state_id AND s.fact_branch=tree.id AND s.fold_revision IS NULL;",
+    )?;
+    Ok(())
+}
+
+fn fold_snapshot(row: &rusqlite::Row<'_>) -> Result<Vec<serde_json::Value>> {
+    match crate::packed_json::json(row, "fold_intents")? {
+        Some(serde_json::Value::Array(items)) => Ok(items),
+        _ => Err(Error::Invalid("Invalid fold snapshot.")),
+    }
+}
+
+fn write_fold_events(db: &Connection) -> Result<()> {
+    // Carry only the nearest snapshot rowid through branches without folds.
+    let mut branches = db.prepare(
+        "WITH RECURSIVE tree(id,inherited) AS (
+           SELECT id,NULL FROM session_state WHERE parent_state_id IS NULL
+           UNION ALL
+           SELECT c.id,coalesce((
+             SELECT rowid FROM session_turn_state INDEXED BY idx_turn_fact_fold_intents
+             WHERE fact_branch=p.id AND fold_intents IS NOT NULL
+             ORDER BY fact_position DESC,version DESC LIMIT 1
+           ),p.inherited)
+           FROM tree p JOIN session_state c ON c.parent_state_id=p.id
+         ) SELECT id,inherited FROM tree",
+    )?;
+    let mut snapshots = db.prepare(
+        "SELECT id,fold_intents FROM session_turn_state INDEXED BY idx_turn_fact_fold_intents
+         WHERE fact_branch=?1 AND fold_intents IS NOT NULL ORDER BY fact_position,version",
+    )?;
+    let mut inherited = db.prepare("SELECT fold_intents FROM session_turn_state WHERE rowid=?1")?;
+    let mut insert = db.prepare(
+        "INSERT INTO session_fold_event(state_id,removed,added,result_count) VALUES(?1,?2,?3,?4)",
+    )?;
+    let mut tree = branches.query([])?;
+    while let Some(branch) = tree.next()? {
+        let mut runs = snapshots.query([branch.get::<_, String>(0)?])?;
+        let mut prior = branch.get::<_, Option<i64>>(1)?;
+        let mut old = Vec::new();
+        while let Some(run) = runs.next()? {
+            if let Some(id) = prior.take() {
+                let mut parent = inherited.query([id])?;
+                old = fold_snapshot(
+                    parent
+                        .next()?
+                        .ok_or(Error::Invalid("Missing fold snapshot."))?,
+                )?;
+            }
+            let new = fold_snapshot(run)?;
+            if old != new {
+                let (removed, added) = crate::turns::fold_diff(&old, &new);
+                insert.execute((
+                    run.get::<_, String>(0)?,
+                    serde_json::to_string(&removed)?,
+                    serde_json::to_string(&added)?,
+                    new.len(),
+                ))?;
+            }
+            old = new;
+        }
+    }
     Ok(())
 }
 

@@ -24,6 +24,23 @@ When migrating a backend, keep these facts with their source turn states.
 Discard the old `session_turn_state.ctx` projection after extracting the facts.
 Leave turn history and logs intact.
 
+### Fold events
+
+SQLite stores changes in `session_fold_event`. Replay the active chain across
+all retries in `depth DESC, fact_position ASC, version ASC, id ASC` order.
+Each event has two JSON arrays. Drop the entries at the strictly increasing,
+zero-based indices in `removed`, measured against the array before the event.
+Then append the intents in `added`.
+
+Migration compares successive snapshots, including inherited ones. It skips
+identical snapshots and drops `session_turn_state.fold_intents` after recording
+the changes. A fork copies events from all retries to the destination state
+in version and event ID order. Deleting a state cascades to its events.
+
+The gateway reuses a session's `FoldSnapshot` while `fold_head` matches.
+The cache uses the context TTL, LRU eviction and size cap. Changes to the
+global session revision alone leave the snapshot valid.
+
 ## Add a backend
 
 1. Implement every `vis_store::Store` trait in `crates/store/`. Use `vis_store::Error`, including `Error::Conflict` for a lost write race and `Error::Closed` for a closed store.
@@ -123,8 +140,10 @@ Leave turn history and logs intact.
 | append iteration attachment | `append_iteration_attachment` |
 | search | `search` |
 | turn history | `turn_history` |
+| read fold head | `fold_head(sid)` returns the fold revision and the newest event ID on the active chain (0 if empty). |
+| append a fold | `append_fold(turn, state, prior_revision, removed, intent)` checks active ownership and revision, records removals and one new intent, increments the revision and marks pressure stale in one write. It skips reading or packing the full array. A failed check returns `Ok(false)`. |
 | read folds | `session_folds(sid)` returns `FoldFacts`. The initial `revision` is 0 and `intents` is an empty JSON array. |
-| save folds | `save_folds(turn, state, prior_revision, intents)` returns `Ok(false)` on a revision mismatch. On success it replaces the intents, increments the revision and marks the pressure measurement stale in one write. |
+| save folds | `save_folds(turn, state, prior_revision, intents)` replaces the array through the same event store with the same revision and pressure rules. |
 | read pressure | `session_pressure(sid)` returns `PressureFacts` with an optional `measurement` and a `stale` flag. |
 | save pressure | `save_pressure(turn, state, measurement)` records the measurement and clears `stale`. |
 | read attachment reinspections | `session_reinspections(sid)` maps attachment IDs to iteration numbers. |

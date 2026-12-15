@@ -113,6 +113,7 @@ pub(super) fn run(
         if last_expiry.elapsed() >= IDLE {
             worker.expire_contexts();
             last_expiry = Instant::now();
+            worker.fold_views.expire(last_expiry);
         }
         match next_job(clock, inbox, if persistent { delay } else { IDLE }) {
             Ok(Some((work, reply))) => {

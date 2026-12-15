@@ -2182,7 +2182,7 @@ impl NativeTurns {
     ) -> Result<(), &'static str> {
         match self.0.store.saved_folds(sid.to_owned()).await {
             Ok(Ok(saved)) => {
-                folds.replace(saved);
+                folds.install(saved);
                 Ok(())
             }
             Ok(Err(error)) => {
