@@ -32,6 +32,8 @@ jobs:
       version: ${{ steps.find.outputs.version }}
       artifact: ${{ steps.find.outputs.artifact }}
       seal: ${{ steps.find.outputs.seal }}
+      tui_key: ${{ steps.find.outputs.tui_key }}
+      tui_run: ${{ steps.clients.outputs.run }}
     steps:
       - uses: actions/checkout@v6
       - id: find
@@ -50,6 +52,12 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = push ] || { [ "$GITHUB_REF" = refs/heads/main ] && [ "$version" = "$workspace" ]; }; then
             echo "seal=true" >> "$GITHUB_OUTPUT"
           fi
+          # The TUI embeds the version but not the commit. Include its local
+          # dependencies, embedded files, build recipe and pinned toolchain.
+          key=$(git ls-files -s -- Cargo.lock '**/Cargo.toml' Cargo.toml .cargo rust-toolchain.toml \
+            apps/vis-tui crates/core/vis-expr contract resources/oauth-loopback.html \
+            .github/workflows/release-target.yml | git hash-object --stdin)
+          echo "tui_key=$version-$key" >> "$GITHUB_OUTPUT"
           if [ "$REBUILD" = true ] || [ "$version" != "$workspace" ]; then exit 0; fi
           api="repos/$GITHUB_REPOSITORY/actions"
           runs=$(gh api "$api/workflows/release.yml/runs?event=workflow_dispatch&branch=main&status=success&head_sha=$GITHUB_SHA" \
@@ -63,10 +71,38 @@ jobs:
               break
             fi
           done
+      - name: Find terminal clients verified on main
+        id: clients
+        if: steps.find.outputs.artifact == '' && !inputs.rebuild
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ steps.find.outputs.tui_key }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/actions"
+          # Use a complete set from one successful release run, never PR caches.
+          builds=$(gh api "$api/artifacts?name=tui-$KEY-aarch64-apple-darwin" \
+            --jq '.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main") | .workflow_run.id')
+          if [ -z "$builds" ]; then exit 0; fi
+          runs=$(gh api "$api/workflows/release.yml/runs?event=workflow_dispatch&branch=main&status=success&per_page=100" \
+            --jq '.workflow_runs[] | select(.head_repository.id == .repository.id) | .id')
+          for run in $builds; do
+            grep -Fxq "$run" <<< "$runs" || continue
+            count=$(gh api "$api/runs/$run/artifacts?per_page=100" | jq --arg prefix "tui-$KEY-" \
+              '[.artifacts[] | select(.expired == false and (.name | startswith($prefix)))] | length')
+            if [ "$count" = 5 ]; then
+              echo "Reusing verified terminal clients from $run"
+              echo "run=$run" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
 
   # Start each platform's install as soon as its archive is ready.
   target:
     needs: [plan, web]
+    permissions:
+      actions: read
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -79,6 +115,8 @@ jobs:
     uses: ./.github/workflows/release-target.yml
     with:
       target: ${{ matrix.target }}
+      tui_key: ${{ needs.plan.outputs.tui_key }}
+      tui_run: ${{ needs.plan.outputs.tui_run }}
       runner: ${{ matrix.runner }}
       image: ${{ matrix.image || '' }}
       version: ${{ needs.plan.outputs.version }}

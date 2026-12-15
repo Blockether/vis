@@ -2,26 +2,27 @@ name: Release target
 on:
   workflow_call:
     inputs:
+      tui_key: {type: string, required: true}
+      tui_run: {type: string, required: false}
       target: {type: string, required: true}
       runner: {type: string, required: true}
       image: {type: string, required: true}
       version: {type: string, required: true}
 permissions:
+  actions: read
   contents: read
 env:
   TARGET: ${{ inputs.target }}
   VIS_BUILD_JOBS: 2
   VIS_RELEASE_VERSION: ${{ inputs.version }}
 jobs:
-  # Hosted runners compile the two binaries in parallel. The single Mac
-  # builds both in the bundle job, without an extra trip through its queue.
+  # Only packaging needs the signing Mac. Compile and test on hosted Macs.
   compile:
-    if: inputs.runner != 'vis-macos-arm64'
     strategy:
       fail-fast: false
       matrix:
-        binary: [vis-agent, vis-tui]
-    runs-on: ${{ inputs.runner }}
+        binary: ${{ fromJSON(inputs.tui_run && '["vis-agent"]' || '["vis-agent","vis-tui"]') }}
+    runs-on: ${{ inputs.runner == 'vis-macos-arm64' && 'macos-15' || inputs.runner }}
     container: ${{ inputs.image || null }}
     timeout-minutes: 60
     steps:
@@ -53,7 +54,7 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then version="${GITHUB_REF_NAME#v}"; fi
           test -n "$version"
           if [ "$BINARY" = vis-tui ]; then
-            VIS_TUI_RELEASE="$version" cargo build --locked --release -j2 --target "$TARGET" -p vis-tui
+            VIS_VERSION="$version" cargo build --locked --release -j2 --target "$TARGET" -p vis-tui
           else
             if [ "$(bin/build --release-std "$TARGET")" = small ]; then
               rustup toolchain install "$(cat rust-toolchain-small)" --profile minimal --component rust-src
@@ -65,14 +66,13 @@ jobs:
           cp "target/$TARGET/release/$BINARY$exe" target/staged/
       - uses: actions/upload-artifact@v4
         with:
-          name: native-${{ inputs.target }}-${{ matrix.binary }}
+          name: ${{ matrix.binary == 'vis-tui' && format('tui-{0}-{1}', inputs.tui_key, inputs.target) || format('agent-{0}', inputs.target) }}
           path: target/staged/
           if-no-files-found: error
-          retention-days: 1
+          retention-days: ${{ matrix.binary == 'vis-tui' && 7 || 1 }}
 
   bundle:
     needs: compile
-    if: ${{ !cancelled() && (needs.compile.result == 'success' || inputs.runner == 'vis-macos-arm64') }}
     runs-on: ${{ inputs.runner }}
     container: ${{ inputs.image || null }}
     timeout-minutes: 60
@@ -102,39 +102,23 @@ jobs:
         if: runner.environment != 'self-hosted'
         with:
           key: pack-${{ inputs.target }}
-      # The client in each archive shows the release version.
-      - name: Build the terminal client
-        if: runner.environment == 'self-hosted'
-        shell: bash
-        env:
-          TARGET: ${{ inputs.target }}
-          VERSION: ${{ inputs.version }}
-        run: |
-          version="$VERSION"
-          if [ -z "$version" ] && [ "$GITHUB_REF_TYPE" = tag ]; then version="${GITHUB_REF_NAME#v}"; fi
-          if [ -z "$version" ]; then version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1); fi
-          export VIS_TUI_RELEASE="$version"
-          cargo build --locked --release -j2 --target "$TARGET" -p vis-tui
-          case "$RUNNER_OS" in Windows) exe=.exe ;; *) exe= ;; esac
-          echo "VIS_RELEASE_TUI=$PWD/target/$TARGET/release/vis-tui$exe" >> "$GITHUB_ENV"
-      - uses: actions/download-artifact@v4
-        if: runner.environment != 'self-hosted'
+      - uses: actions/download-artifact@v8
         with:
-          pattern: native-${{ inputs.target }}-*
+          name: agent-${{ inputs.target }}
           path: target/staged
-          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: tui-${{ inputs.tui_key }}-${{ inputs.target }}
+          path: target/staged
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.tui_run || github.run_id }}
       - name: Build and verify release archives
         shell: bash
         run: |
           git config --global --add safe.directory "$PWD"
-          staged=()
-          if [ "$RUNNER_OS" = macOS ]; then
-            rustup toolchain install "$(cat rust-toolchain-small)" --profile minimal --component rust-src
-          else
-            case "$RUNNER_OS" in Windows) exe=.exe ;; *) exe= ;; esac
-            chmod +x "target/staged/vis-agent$exe" "target/staged/vis-tui$exe"
-            staged=(--agent "target/staged/vis-agent$exe" --tui "target/staged/vis-tui$exe")
-          fi
+          case "$RUNNER_OS" in Windows) exe=.exe ;; *) exe= ;; esac
+          chmod +x "target/staged/vis-agent$exe" "target/staged/vis-tui$exe"
+          staged=(--agent "target/staged/vis-agent$exe" --tui "target/staged/vis-tui$exe")
           run_script=()
           if [ "$RUNNER_OS" = Windows ]; then run_script=(python); fi
           "${run_script[@]}" bin/test-release
@@ -154,21 +138,10 @@ jobs:
   install:
     needs: bundle
     if: ${{ !cancelled() && needs.bundle.result == 'success' }}
-    runs-on: ${{ inputs.runner }}
+    runs-on: ${{ inputs.runner == 'vis-macos-arm64' && 'macos-15' || inputs.runner }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v6
-      - name: Give the job its own home on the local Mac
-        if: runner.environment == 'self-hosted'
-        run: |
-          home="$RUNNER_TEMP/vis-ci-home"
-          rm -rf "$home" && mkdir -p "$home"
-          {
-            echo "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}"
-            echo "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}"
-            echo "HOME=$home"
-          } >> "$GITHUB_ENV"
-          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
       # A name, not a pattern: the step fails when the archive of the target is missing.
       - uses: actions/download-artifact@v4
         with:
