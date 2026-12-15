@@ -69,7 +69,11 @@ impl Worker {
             Some(voice) => voice.clone(),
             None => self.default_zonos_voice()?,
         };
-        let samples = self.zonos_speak(&voice, &work.text, work.seed.unwrap_or(7))?;
+        let samples = self.zonos_speak(
+            &voice,
+            &self.lexicon.spelling(&work.text),
+            work.seed.unwrap_or(7),
+        )?;
         Ok((RATE, wave(&samples)?))
     }
 
@@ -218,7 +222,54 @@ fn wave(samples: &[f32]) -> Result<Audio, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::floats;
+    use super::{RATE, floats, fs};
+
+    /// Exercise both local models with VIS_INFER_ZONOS and VIS_INFER_GIGAAM model directories.
+    #[test]
+    fn spoken_technical_terms_survive_recognition() {
+        let (Some(dir), Some(asr)) = (
+            crate::env_path("VIS_INFER_ZONOS"),
+            crate::env_path("VIS_INFER_GIGAAM"),
+        ) else {
+            return;
+        };
+        let tts = vis_inference_c::Zonos::open(&dir).unwrap();
+        let voice = floats(&fs::read(dir.join("voices/willow.f32")).unwrap());
+        let mut model = crate::asr::Model::open(&asr).unwrap();
+        let lexicon = crate::lexicon::Lexicon::default();
+        let language = crate::LiveLanguage::default();
+        for (lang, text) in [
+            ("en", "Please check whether SQLite works correctly."),
+            (
+                "pl",
+                "Chciałbym teraz sprawdzić, czy sqlite działa poprawnie.",
+            ),
+        ] {
+            let spoken = lexicon.spelling(text);
+            assert_eq!(language.for_sentence(&spoken), lang);
+            assert!(spoken.contains("SQLite"));
+            let pcm = crate::asr::resample(tts.speak(&spoken, &voice, 7).unwrap(), RATE);
+            let row = model
+                .batch(
+                    &pcm,
+                    std::slice::from_ref(&(0..pcm.len())),
+                    crate::asr::Final {
+                        lexicon: &lexicon,
+                        speech: &|_| true,
+                    },
+                    &mut |_| {},
+                )
+                .unwrap();
+            assert!(
+                row["text"]
+                    .as_str()
+                    .unwrap()
+                    .split_whitespace()
+                    .any(|w| w == "SQLite"),
+                "{row}"
+            );
+        }
+    }
 
     #[test]
     fn an_embedding_file_reads_back_as_floats() {

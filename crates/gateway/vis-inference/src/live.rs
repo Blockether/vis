@@ -46,7 +46,7 @@ impl Decoder {
 
     pub(crate) fn batch(
         &self,
-        assets: &Assets,
+        worker: &Worker,
         pcm: &[f32],
         windows: &[std::ops::Range<usize>],
         progress: &mut impl FnMut(u32),
@@ -55,16 +55,24 @@ impl Decoder {
         if state.active.is_some() {
             return Err("Local ASR stream is busy".into());
         }
-        state.model(assets)?.batch(pcm, windows, progress)
+        state.model(&worker.assets)?.batch(
+            pcm,
+            windows,
+            asr::Final {
+                lexicon: &worker.lexicon,
+                speech: &|part| worker.has_speech(part),
+            },
+            progress,
+        )
     }
 
-    fn run(&self, assets: &Assets, id: String, work: LiveWork) -> Result<Vec<LiveUpdate>, String> {
+    fn run(&self, worker: &Worker, id: String, work: LiveWork) -> Result<Vec<LiveUpdate>, String> {
         let mut state = self.state.lock().map_err(|_| "The ASR worker failed")?;
         if let LiveWork::OpenAsr { language } = &work {
             if state.active.is_some() {
                 return Err("Local ASR stream is busy".into());
             }
-            let stream = state.model(assets)?.start(language.as_deref())?;
+            let stream = state.model(&worker.assets)?.start(language.as_deref())?;
             state.active = Some((id, stream));
             return Ok(vec![LiveUpdate::Opened]);
         }
@@ -94,11 +102,16 @@ impl Decoder {
                     })
                 }
             }
-            LiveWork::FinishAsr => stream.finish().map(|value| {
-                vec![LiveUpdate::Final {
-                    text: value["text"].as_str().unwrap_or_default().into(),
-                }]
-            }),
+            LiveWork::FinishAsr => stream
+                .finish(asr::Final {
+                    lexicon: &worker.lexicon,
+                    speech: &|part| worker.has_speech(part),
+                })
+                .map(|value| {
+                    vec![LiveUpdate::Final {
+                        text: value["text"].as_str().unwrap_or_default().into(),
+                    }]
+                }),
             LiveWork::Abort => Ok(vec![LiveUpdate::Aborted]),
             _ => Err("Unsupported speech operation".into()),
         }
@@ -138,6 +151,6 @@ impl Worker {
     }
 
     pub(crate) fn live_asr(&self, id: String, work: LiveWork) -> Result<Vec<LiveUpdate>, String> {
-        self.asr.run(&self.assets, id, work)
+        self.asr.run(self, id, work)
     }
 }

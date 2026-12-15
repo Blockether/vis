@@ -43,6 +43,10 @@ impl Regions {
         Self(spans)
     }
 
+    pub(crate) fn has_speech(&self) -> bool {
+        !self.0.is_empty()
+    }
+
     pub(crate) fn intervals(&self) -> serde_json::Value {
         self.0
             .iter()
@@ -116,7 +120,17 @@ mod tests {
         assert!(windows[1].end < pcm.len());
         if let Some(asr) = std::env::var_os("VIS_INFER_GIGAAM") {
             let mut model = crate::asr::Model::open(std::path::Path::new(&asr)).unwrap();
-            let row = model.batch(&pcm, &windows, &mut |_| {}).unwrap();
+            let row = model
+                .batch(
+                    &pcm,
+                    &windows,
+                    crate::asr::Final {
+                        lexicon: &crate::lexicon::Lexicon::default(),
+                        speech: &|_| regions.has_speech(),
+                    },
+                    &mut |_| {},
+                )
+                .unwrap();
             let lines = row["segments"].as_array().unwrap();
             assert!(lines.len() >= 2);
             assert!(lines.last().unwrap()["start"].as_f64().unwrap() > 6.0);

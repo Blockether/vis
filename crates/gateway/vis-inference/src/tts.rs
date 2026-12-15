@@ -146,6 +146,8 @@ impl crate::speech::Worker {
             if cancelled() {
                 return Ok(());
             }
+            let spelling = self.lexicon.spelling(sentence);
+            let sentence = spelling.as_ref();
             let (samples, rate) = match &model {
                 LiveTts::Supertonic(model) => (model.speak_live(sentence, language, voice)?, RATE),
                 LiveTts::Zonos(preset) => {
@@ -164,7 +166,7 @@ impl crate::speech::Worker {
     pub(crate) fn tts_synthesize(&self, work: &SpeechWork) -> Result<(u32, Audio), String> {
         let model = self.tts_model()?;
         let pcm = model.speak(
-            &work.text,
+            &self.lexicon.spelling(&work.text),
             &model_language(work.language.as_deref()),
             work.voice.as_deref(),
         )?;

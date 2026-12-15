@@ -19,6 +19,7 @@ pub fn injection_pin() -> &'static str {
 mod injection;
 mod jobs;
 mod laya;
+mod lexicon;
 mod live;
 mod live_language;
 pub use live_language::LiveLanguage;

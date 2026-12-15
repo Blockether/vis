@@ -31,6 +31,7 @@ pub(crate) struct Worker {
     /// Keeps ONNX Runtime loaded for the decision models.
     _runtime: Runtime,
     batch: Mutex<()>,
+    pub(crate) lexicon: crate::lexicon::Lexicon,
     pub(crate) asr: crate::live::Decoder,
     pub(crate) voices: crate::voice::Voices,
     pub(crate) zonos: Mutex<Option<vis_inference_c::Zonos>>,
@@ -47,6 +48,7 @@ impl Worker {
             preloading: std::sync::atomic::AtomicBool::new(false),
             _runtime: runtime,
             batch: Mutex::new(()),
+            lexicon: crate::lexicon::Lexicon::open(home),
             asr: crate::live::Decoder::default(),
             voices: crate::voice::Voices::new(home),
             zonos: Mutex::default(),
@@ -71,9 +73,7 @@ impl Worker {
         let pcm = crate::asr::resample(pcm, rate);
         let regions = crate::regions::Regions::detect(&self.vad_model()?, &pcm)?;
         let windows = regions.windows(pcm.len(), preserve_audio);
-        let mut row = self
-            .asr
-            .batch(&self.assets, &pcm, &windows, &mut progress)?;
+        let mut row = self.asr.batch(self, &pcm, &windows, &mut progress)?;
         row.as_object_mut()
             .ok_or("Invalid transcript")?
             .insert("speech_spans".into(), regions.intervals());
@@ -164,6 +164,12 @@ impl Worker {
     /// Loads the detector weights on the first call.
     pub(crate) fn speech_detector(&self) -> Result<crate::SpeechDetector, String> {
         crate::SpeechDetector::new(&self.vad_model()?)
+    }
+
+    pub(crate) fn has_speech(&self, pcm: &[f32]) -> bool {
+        self.vad_model()
+            .and_then(|vad| crate::regions::Regions::detect(&vad, pcm))
+            .is_ok_and(|regions| regions.has_speech())
     }
 
     fn vad_model(&self) -> Result<vis_inference_c::Vad, String> {

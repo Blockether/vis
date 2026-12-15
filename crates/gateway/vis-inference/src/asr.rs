@@ -17,12 +17,19 @@ pub(crate) const LIVE_RATE: u32 = 24_000;
 const CHUNK_MS: u32 = 640;
 /// Longest window of one full-context decode; attention cost grows with its square.
 const WINDOW_S: f32 = 20.0;
+const MS: usize = vis_inference_c::VAD_HOP / 10;
 
 fn threads() -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get().min(4))
 }
 
 pub(crate) struct Model(vis_inference_c::Model);
+
+#[derive(Clone, Copy)]
+pub(crate) struct Final<'a> {
+    pub(crate) lexicon: &'a crate::lexicon::Lexicon,
+    pub(crate) speech: &'a dyn Fn(&[f32]) -> bool,
+}
 
 pub(crate) struct Stream {
     inner: vis_inference_c::Stream,
@@ -63,10 +70,17 @@ impl Model {
         &mut self,
         pcm: &[f32],
         windows: &[std::ops::Range<usize>],
+        context: Final<'_>,
         report: &mut impl FnMut(u32),
     ) -> Result<Value, String> {
         self.0.set_language(None).map_err(failed)?;
-        decode(pcm, windows, |part| self.0.transcribe(part, None), report)
+        decode(
+            pcm,
+            windows,
+            context,
+            |part| self.0.transcribe(part, None),
+            report,
+        )
     }
 }
 
@@ -74,6 +88,7 @@ impl Model {
 fn decode(
     pcm: &[f32],
     windows: &[std::ops::Range<usize>],
+    context: Final<'_>,
     mut transcribe: impl FnMut(&[f32]) -> Result<String, vis_inference_c::Error>,
     report: &mut impl FnMut(u32),
 ) -> Result<Value, String> {
@@ -92,7 +107,19 @@ fn decode(
     }
     let mut chunks = Vec::with_capacity(spans.len());
     for (index, span) in spans.iter().enumerate() {
-        let text = transcribe(&pcm[span.clone()]).map_err(failed)?;
+        let part = &pcm[span.clone()];
+        let mut text = transcribe(part).map_err(failed)?;
+        // A tight cut can yield only blanks. Try one quiet margin on each side,
+        // but never send that padding to the transcript clock or the live stream.
+        if text.trim().is_empty() && part.len() <= 5000 * MS && (context.speech)(part) {
+            let mut padded = vec![0.; 300 * MS];
+            padded.extend_from_slice(part);
+            padded.extend(std::iter::repeat_n(0., 300 * MS));
+            text = transcribe(&padded).map_err(failed)?;
+        }
+        if let std::borrow::Cow::Owned(spelling) = context.lexicon.spelling(&text) {
+            text = spelling;
+        }
         chunks.push((seconds(span.start, RATE), seconds(span.end, RATE), text));
         let done = index
             .saturating_add(1)
@@ -131,11 +158,12 @@ impl Stream {
 
     /// Returns the final transcript: the whole utterance decoded again with full context. Polish FLEURS: 7.6%
     /// word errors in 640 ms chunks, 5.1% with full context.
-    pub(crate) fn finish(mut self) -> Result<Value, String> {
+    pub(crate) fn finish(mut self, context: Final<'_>) -> Result<Value, String> {
         self.pcm.extend(self.resampler.flush());
         decode(
             &self.pcm,
             std::slice::from_ref(&(0..self.pcm.len())),
+            context,
             |part| self.model.transcribe(part, None),
             &mut |_| {},
         )
@@ -246,6 +274,63 @@ pub(crate) fn resample_to(pcm: Vec<f32>, rate: u32, target: u32) -> Vec<f32> {
 mod tests {
     use super::*;
 
+    fn context() -> Final<'static> {
+        static LEXICON: std::sync::LazyLock<crate::lexicon::Lexicon> =
+            std::sync::LazyLock::new(Default::default);
+        Final {
+            lexicon: &LEXICON,
+            speech: &|pcm| pcm.iter().any(|&v| v != 0.),
+        }
+    }
+
+    #[test]
+    fn no_retry_on_silence_long_audio_or_success() {
+        for (samples, value, reply) in [(16_000, 0., ""), (96_000, 0.1, ""), (16_000, 0.1, "Tak.")]
+        {
+            let mut calls = 0;
+            let row = decode(
+                &vec![value; samples],
+                std::slice::from_ref(&(0..samples)),
+                context(),
+                |_| {
+                    calls += 1;
+                    Ok(reply.into())
+                },
+                &mut |_| {},
+            )
+            .unwrap();
+            assert_eq!(calls, 1);
+            assert_eq!(row["text"], reply);
+        }
+    }
+
+    #[test]
+    fn retry_short_speech_once_without_moving_the_clock() {
+        let pcm = vec![0.1; 2 * RATE as usize];
+        let mut lengths = Vec::new();
+        let row = decode(
+            &pcm,
+            std::slice::from_ref(&(0..pcm.len())),
+            context(),
+            |part| {
+                lengths.push(part.len());
+                Ok(if lengths.len() == 1 {
+                    String::new()
+                } else {
+                    "Tak.".into()
+                })
+            },
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(row["text"], "Tak.");
+        assert_eq!(lengths, [32_000, 41_600]);
+        assert_eq!(
+            row,
+            crate::transcript::render_timed(&[(0., 2., "Tak.".into())])
+        );
+    }
+
     #[test]
     fn final_decode_keeps_repeated_words_across_windows() {
         let mut replies = ["Tak.", "Tak, dalej."].into_iter();
@@ -253,6 +338,7 @@ mod tests {
         let row = decode(
             &pcm,
             std::slice::from_ref(&(0..pcm.len())),
+            context(),
             |_| Ok(replies.next().unwrap().to_owned()),
             &mut |_| {},
         )
@@ -282,9 +368,14 @@ mod tests {
             stream.feed(frame, offset).unwrap();
             offset += frame.len();
         }
-        let live = stream.finish().unwrap();
+        let live = stream.finish(context()).unwrap();
         let file = model
-            .batch(&pcm, std::slice::from_ref(&(0..pcm.len())), &mut |_| {})
+            .batch(
+                &pcm,
+                std::slice::from_ref(&(0..pcm.len())),
+                context(),
+                &mut |_| {},
+            )
             .unwrap();
         assert_eq!(live, file);
     }
