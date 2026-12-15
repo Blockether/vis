@@ -29,7 +29,7 @@ Run `bin/test-release` without arguments to test the packer without builds or do
 | `x86_64-pc-windows-msvc` | Windows x86-64 | `zip` |
 | `aarch64-pc-windows-msvc` | Windows arm64 | `zip` |
 
-Archives start with `vis-<version>-`. On Intel Macs, `install.sh` stops with an unsupported host error. Linux GNU bundles need a case-sensitive output volume. The pinned jail and native packages load glibc. Ubuntu 22.04 release builds check every ELF file against glibc 2.35. The Ubuntu 24.04 CI smoke test skips the release ABI check.
+Archives start with `vis-<version>-`. On Intel Macs, `install.sh` stops with an unsupported host error. Linux GNU bundles need a case-sensitive output volume. The pinned jail and native packages load glibc. Release builds run on Ubuntu 24.04 and check every ELF file against glibc 2.39. The Ubuntu 24.04 CI smoke test skips the release ABI check.
 
 ### Rust toolchains
 
@@ -208,7 +208,7 @@ Bundles carry no tokenizer. Prompt inspection shows bytes/4 estimates and, when 
 
 ## Test a release archive
 
-Use a 3.11+ interpreter with `tomllib`. Put it first on `PATH` on Ubuntu 22.04.
+Use a 3.11+ interpreter with `tomllib`.
 
 | Command or flag | Checks |
 | --- | --- |

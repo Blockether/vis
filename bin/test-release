@@ -115,16 +115,16 @@ class ReleaseTest(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(entry.external_attr >> 16), 0o755)
             self.assertEqual(archive.read(entry), program.read_bytes())
 
-    def test_glibc_gate_checks_only_requirements_and_rejects_glibc_above_235(self):
+    def test_glibc_gate_checks_only_requirements_and_rejects_glibc_above_239(self):
         executable = self.work / "vis-agent-native"
         executable.write_bytes(b"\x7fELF")
         check = RELEASE["check_glibc"]
-        definitions = "Version definition section\nName: GLIBC_2.38\n"
-        for version in ("2.35", "2.36", "ABI_DT_RELR"):
+        definitions = "Version definition section\nName: GLIBC_2.40\n"
+        for version in ("2.35", "2.39", "2.40", "ABI_DT_RELR"):
             with self.subTest(version=version), patch.dict(check.__globals__, {
                 "run": lambda *_, **_options: definitions + f"Version needs section\nName: GLIBC_{version}\n",
             }):
-                if version == "2.35":
+                if version in ("2.35", "2.39"):
                     check(self.work)
                 else:
                     with self.assertRaisesRegex(ValueError, f"GLIBC_{version}"):

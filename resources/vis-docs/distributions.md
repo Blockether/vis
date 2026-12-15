@@ -238,4 +238,4 @@ SHA256SUMS
 ```
 
 Windows uses `.zip`. `<target>` is a Rust target such as `aarch64-apple-darwin` or `x86_64-unknown-linux-gnu`.
-Linux needs glibc 2.35 or newer. Each archive includes the terminal client.
+Linux needs glibc 2.39 or newer, as in Ubuntu 24.04. Each archive includes the terminal client.

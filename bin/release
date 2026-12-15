@@ -201,7 +201,7 @@ def check_glibc(root):
                    env=dict(os.environ, LC_ALL="C"))
         needs = info.partition("Version needs section")[2]
         for version in re.findall(r"Name: GLIBC_(\S+)", needs):
-            if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", version) or tuple(map(int, version.split("."))) > (2, 35):
+            if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", version) or tuple(map(int, version.split("."))) > (2, 39):
                 raise ValueError(f"{path.relative_to(root)} needs unsupported glibc symbol version GLIBC_{version}")
 
 

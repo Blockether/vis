@@ -8,7 +8,6 @@ on:
       tui_run: {type: string, required: false}
       target: {type: string, required: true}
       runner: {type: string, required: true}
-      image: {type: string, required: true}
       version: {type: string, required: true}
 permissions:
   actions: read
@@ -24,54 +23,15 @@ jobs:
       matrix:
         binary: ${{ fromJSON(inputs.tui_run && '["vis-agent"]' || '["vis-agent","vis-tui"]') }}
     runs-on: ${{ inputs.runner }}
-    container: ${{ inputs.image || null }}
     timeout-minutes: 60
     steps:
-      - &packages
-        name: Resolve Linux build tools against signed Ubuntu indexes
-        id: packages
-        if: runner.os == 'Linux'
-        shell: bash
+      - name: Install Linux audio headers
+        if: runner.os == 'Linux' && matrix.binary == 'vis-agent'
         run: |
-          apt-get update
-          tools=(build-essential ca-certificates cmake curl git libasound2-dev pkg-config python3 unzip)
-          echo "${tools[*]}" > /tmp/tools
-          apt-get --print-uris install -y --no-install-recommends "${tools[@]}" | awk '/^\x27/ {print $2}' > /tmp/debs
-          cut -d_ -f1 /tmp/debs | xargs apt-cache --no-all-versions show | awk '
-            /^Package:/ {pkg=$2}
-            /^SHA256:/ {print pkg, $2}
-          ' > /tmp/hashes
-          echo "key=$(sha256sum /tmp/hashes | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - &archives
-        uses: actions/cache@v6
-        if: runner.os == 'Linux'
-        with:
-          path: /tmp/vis-debs
-          key: ubuntu-22.04-${{ inputs.target }}-${{ steps.packages.outputs.key }}
-      - &linux
-        name: Install Linux build tools in the glibc 2.35 container
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          read -ra tools < /tmp/tools
-          mkdir -p /tmp/vis-debs /var/cache/apt/archives
-          # Only place verified archives where apt may trust them by size.
-          while read -r file; do
-            hash=$(awk -v pkg="${file%%_*}" '$1 == pkg {print $2}' /tmp/hashes)
-            if [ -f "/tmp/vis-debs/$file" ] && echo "$hash  /tmp/vis-debs/$file" | sha256sum --check --status; then
-              cp "/tmp/vis-debs/$file" /var/cache/apt/archives/
-            fi
-          done < /tmp/debs
-          apt-get install --download-only -y --no-install-recommends "${tools[@]}"
-          cp /var/cache/apt/archives/*.deb /tmp/vis-debs/
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${tools[@]}"
-          curl --proto '=https' --tlsv1.2 -fsSLo /tmp/rustup-init.sh https://sh.rustup.rs
-          # The container HOME is not the home of root, so rustup-init needs fixed folders.
-          export RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo
-          HOME=/root sh /tmp/rustup-init.sh -y --no-modify-path --default-toolchain none
-          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
-          echo "CARGO_HOME=$CARGO_HOME" >> "$GITHUB_ENV"
-          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+          if ! pkg-config --exists alsa; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends libasound2-dev
+          fi
       - uses: actions/checkout@v6
       - &home
         name: Give the job its own home on the local Mac
@@ -152,18 +112,13 @@ jobs:
   bundle:
     needs: compile
     runs-on: ${{ inputs.runner }}
-    container: ${{ inputs.image || null }}
     timeout-minutes: 60
     steps:
-      - *packages
-      - *archives
-      - *linux
       - uses: actions/checkout@v6
       - *home
-      # The glibc 2.35 container takes the interpreter from apt: the setup action needs glibc 2.38.
       # The local Mac has its own interpreter, and the setup action cannot write /Users/runner there.
       - uses: actions/setup-python@v6
-        if: inputs.image == '' && runner.environment != 'self-hosted'
+        if: runner.environment != 'self-hosted'
         with:
           python-version: '3.12'
       # On the local Mac, CARGO_HOME is the shared home of the user. Its registry
