@@ -482,7 +482,7 @@ static int st_load(tstt_model *m, int flags);
 #ifdef TSTT_GIGAAM
 static int giga_find_lang(const struct giga_model *g, const char *lang);
 static size_t giga_arena_bytes(const tstt_model *m, int n_samples, int threads);
-static int giga_transcribe_state(const tstt_model *m, tstt_state *st, const float *audio, int n_samples, char *out, size_t out_cap);
+static int giga_transcribe_state(const tstt_model *m, tstt_state *st, const float *audio, int n_samples, char *out, size_t out_cap, char *latin, size_t latin_cap);
 #endif
 
 static tstt_model *init(tstt_model *m, int flags) {
@@ -1493,7 +1493,10 @@ size_t tstt_state_arena_bytes(const tstt_model *m, int n_samples, int threads) {
     return calc_layout(m, n_samples, threads < 1 ? 1 : threads, 0, 0, &lo) == 1 ? lo.total : 0;
 }
 
-int tstt_transcribe_state(const tstt_model *m, tstt_state *st, const float *audio, int n_samples, char *out, size_t out_cap) {
+static int transcribe_impl(const tstt_model *m, tstt_state *st, const float *audio, int n_samples, char *out, size_t out_cap, char *latin, size_t latin_cap) {
+#ifndef TSTT_GIGAAM
+    (void)latin; (void)latin_cap;
+#endif
     if (out && out_cap) out[0] = 0;
     if (!m || !st || st->m != m || n_samples < 0 || n_samples > TSTT_MAX_SAMPLES || (!audio && n_samples > 0) ||
         (!out && out_cap))
@@ -1504,7 +1507,7 @@ int tstt_transcribe_state(const tstt_model *m, tstt_state *st, const float *audi
     if (m->cohere) return cohere_transcribe_state(m, st, audio, n_samples, out, out_cap);
 #endif
 #ifdef TSTT_GIGAAM
-    if (m->giga) return giga_transcribe_state(m, st, audio, n_samples, out, out_cap);
+    if (m->giga) return giga_transcribe_state(m, st, audio, n_samples, out, out_cap, latin, latin_cap);
 #endif
 #ifdef TSTT_PROFILE
     static int reg = 0; if (!reg) { atexit(prof_dump); reg = 1; }
@@ -1654,6 +1657,16 @@ int tstt_transcribe_state(const tstt_model *m, tstt_state *st, const float *audi
         return -1;
     }
     return (int)n;
+}
+
+int tstt_transcribe_state(const tstt_model *m, tstt_state *st, const float *audio, int n_samples, char *out, size_t out_cap) {
+    return transcribe_impl(m, st, audio, n_samples, out, out_cap, NULL, 0);
+}
+
+int tstt_transcribe_auto(tstt_model *m, const float *audio, int n_samples, char *out, size_t out_cap, char *latin, size_t latin_cap) {
+    if (!latin || !latin_cap) return -1;
+    latin[0] = 0;
+    return transcribe_impl(m, m ? m->def : NULL, audio, n_samples, out, out_cap, latin, latin_cap);
 }
 
 int tstt_transcribe(tstt_model *m, const float *audio, int n_samples, char *out, size_t out_cap) {

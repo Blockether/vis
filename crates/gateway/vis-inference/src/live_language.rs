@@ -6,7 +6,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 static MODEL: LazyLock<Option<FastText>> =
     LazyLock::new(|| FastText::load_from_reader(&include_bytes!("lid.176.ftz")[..]).ok());
 
-fn detect(text: &str) -> Option<String> {
+pub(crate) fn detect(text: &str) -> Option<String> {
     let sample: String = text.chars().take(100).collect();
     // Initials, numbers and short acknowledgements give little evidence for a switch.
     if sample.chars().filter(|c| c.is_alphabetic()).count() < 4 {

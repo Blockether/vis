@@ -271,6 +271,43 @@ mod tests {
         }
     }
 
+    /// Discover a single-word confusion from independent voices, without feeding
+    /// corrected transcripts back into recognition. No audio or guesses are saved.
+    #[test]
+    fn synthetic_voices_agree_on_a_polish_model_alias() {
+        let (Some(dir), Some(asr)) = (
+            crate::env_path("VIS_INFER_ZONOS"),
+            crate::env_path("VIS_INFER_GIGAAM"),
+        ) else {
+            return;
+        };
+        let tts = vis_inference_c::Zonos::open(&dir).unwrap();
+        let recognizer = vis_inference_c::Model::open(&asr.join(crate::asr::FILE)).unwrap();
+        recognizer.set_threads(2).unwrap();
+        let prompt = "Chciałbym teraz sprawdzić, czy Parakeet działa poprawnie.";
+        let mut votes = std::collections::BTreeMap::new();
+        for name in ["willow", "rupert", "jett", "liesel"] {
+            let embedding = floats(&fs::read(dir.join(format!("voices/{name}.f32"))).unwrap());
+            let pcm = crate::asr::resample(tts.speak(prompt, &embedding, 7).unwrap(), RATE);
+            let heard = recognizer.transcribe(&pcm, None).unwrap().to_lowercase();
+            if let Some(alias) = heard
+                .strip_prefix("chciałbym teraz sprawdzić, czy ")
+                .and_then(|s| s.strip_suffix(" działa poprawnie."))
+                .filter(|s| !s.is_empty() && s.chars().all(char::is_alphabetic) && *s != "parakeet")
+            {
+                *votes.entry(alias.to_owned()).or_insert(0) += 1;
+            }
+        }
+        let (alias, _) = votes
+            .iter()
+            .find(|(_, count)| **count >= 3)
+            .expect("three independent voices must agree");
+        let lexicon = crate::lexicon::Lexicon::default();
+        assert_eq!(lexicon.spelling(prompt), prompt);
+        let heard = prompt.replace("Parakeet", alias);
+        assert_eq!(lexicon.recognized(&heard), prompt);
+    }
+
     #[test]
     fn an_embedding_file_reads_back_as_floats() {
         let raw = [0.5_f32, -1.25]

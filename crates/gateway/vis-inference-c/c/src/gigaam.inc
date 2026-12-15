@@ -487,9 +487,14 @@ static void giga_dec_start(const giga_model_t *g, tstt_state *st, const giga_hea
     linear(st, &hp->pred, dec, 1, dec + 6 * H);
 }
 
+/* UTF-8 lead bytes for U+0400..U+047F. This is a soft bias, never a ban. */
+static int giga_cyrillic(const char *text) {
+    return strpbrk(text, "\xd0\xd1") != NULL;
+}
+
 /* Greedy RNN-T over T encoder rows (projected), from and into the carried state dec; text appends at out + n */
 static size_t giga_decode(const giga_model_t *g, tstt_state *st, const giga_head_t *hp, const float *ep, int T, float *dec,
-                          char *out, size_t cap, size_t n, int any) {
+                          char *out, size_t cap, size_t n, int any, int latin) {
     const int H = g->H, J = g->J, V = hp->V;
     float *hh = dec, *cc = hh + H, *gates = cc + H, *pp = gates + 4 * H, *z = pp + J, *lo = z + J;
     int reps = 0;
@@ -499,6 +504,16 @@ static size_t giga_decode(const giga_model_t *g, tstt_state *st, const giga_head
         linear(st, &hp->out, z, 1, lo);
         int best = 0;
         for (int i = 1; i <= V; i++) if (lo[i] > lo[best]) best = i;
+        /* Only a Cyrillic winner can lose after a uniform penalty. */
+        if (latin && best != V && giga_cyrillic(hp->vocab[best])) {
+            float score = lo[best] - 2.f;
+            for (int i = 0; i <= V; i++) {
+                if (lo[i] > score && (i == V || !giga_cyrillic(hp->vocab[i]))) {
+                    best = i;
+                    score = lo[i];
+                }
+            }
+        }
         if (best == V) { t++; reps = 0; continue; }
         n = giga_put(hp->vocab[best], out, cap, n, any);
         giga_lstm(g, st, hp, best, hh, cc, gates);
@@ -508,7 +523,7 @@ static size_t giga_decode(const giga_model_t *g, tstt_state *st, const giga_head
     return n;
 }
 
-static int giga_transcribe_state(const tstt_model *m, tstt_state *st, const float *audio, int n_samples, char *out, size_t out_cap) {
+static int giga_transcribe_state(const tstt_model *m, tstt_state *st, const float *audio, int n_samples, char *out, size_t out_cap, char *latin, size_t latin_cap) {
     const giga_model_t *g = m->giga;
     giga_plan_t pl;
     const int lr = giga_plan(m, n_samples, st->nthreads, &pl);
@@ -629,7 +644,14 @@ static int giga_transcribe_state(const tstt_model *m, tstt_state *st, const floa
     linear(st, &hp->enc, B[GB_ENC], T3, B[GB_EP]);
     giga_dec_start(g, st, hp, misc);
     if (out_cap) out[0] = 0;
-    const size_t n = giga_decode(g, st, hp, B[GB_EP], T3, misc, out, out_cap, 0, 0);
+    const size_t n = giga_decode(g, st, hp, B[GB_EP], T3, misc, out, out_cap, 0, 0, 0);
+    /* Only the predictor needs to restart. Keep the primary text and projected encoder rows. */
+    if (latin && !slot && !st->giga_raw && !st->err && n && n < out_cap && giga_cyrillic(out) &&
+        strpbrk(out, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")) {
+        giga_dec_start(g, st, hp, misc);
+        size_t len = giga_decode(g, st, hp, B[GB_EP], T3, misc, latin, latin_cap, 0, 0, 1);
+        if (len + 1 >= latin_cap) latin[0] = 0;
+    }
     if (st->err) return -1;
     return (int)(n < out_cap ? n : (out_cap ? out_cap - 1 : 0));
 }
@@ -887,7 +909,7 @@ static int giga_stream_chunk(tstt_stream *s, const float *mel, int count, char *
     giga_fuse(g, st, x, len3, emb, s->misc, s->lh, s->enc);
     const giga_head_t *hp = &g->head[st->giga_raw ? 0 : 1];
     linear(st, &hp->enc, s->enc, len3, s->ep);
-    *pos = giga_decode(g, st, hp, s->ep, len3, s->dec, out, cap, *pos, s->any);
+    *pos = giga_decode(g, st, hp, s->ep, len3, s->dec, out, cap, *pos, s->any, 0);
     return st->err ? -1 : 0;
 }
 

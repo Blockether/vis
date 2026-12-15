@@ -42,6 +42,15 @@ unsafe extern "C" {
         out: *mut c_char,
         cap: usize,
     ) -> c_int;
+    fn tstt_transcribe_auto(
+        model: *mut RawModel,
+        audio: *const f32,
+        n: c_int,
+        out: *mut c_char,
+        cap: usize,
+        latin: *mut c_char,
+        latin_cap: usize,
+    ) -> c_int;
     fn tstt_transcribe_chunked(
         model: *mut RawModel,
         audio: *const f32,
@@ -205,7 +214,7 @@ fn check(samples: &[f32]) -> Result<c_int, Error> {
 }
 
 /// Calls an engine function that writes UTF-8 into a buffer and returns its length or -1.
-fn text(call: impl Fn(*mut c_char, usize) -> c_int) -> Result<String, Error> {
+fn text(mut call: impl FnMut(*mut c_char, usize) -> c_int) -> Result<String, Error> {
     let mut cap = 4096;
     loop {
         let mut buf = vec![0u8; cap];
@@ -290,6 +299,34 @@ impl Model {
             // SAFETY: tstt_info returns a NUL-terminated string owned by the model.
             let info = unsafe { CStr::from_ptr(raw) };
             info.to_string_lossy().into_owned()
+        })
+    }
+
+    /// Decode one window and, for mixed-script GigaAM AUTO, offer a second
+    /// reading of the same encoder rows. An absent or truncated alternative is empty.
+    pub fn transcribe_auto(&self, samples: &[f32]) -> Result<(String, String), Error> {
+        let n = check(samples)?;
+        self.with(|m| {
+            let mut latin = [0u8; 4096];
+            let primary = text(|out, cap| {
+                // SAFETY: samples holds n finite floats and the two output buffers are disjoint.
+                unsafe {
+                    tstt_transcribe_auto(
+                        m,
+                        samples.as_ptr(),
+                        n,
+                        out,
+                        cap,
+                        latin.as_mut_ptr().cast(),
+                        latin.len(),
+                    )
+                }
+            })?;
+            let alternative = CStr::from_bytes_until_nul(&latin)
+                .ok()
+                .and_then(|s| s.to_str().ok())
+                .unwrap_or_default();
+            Ok((primary, alternative.to_owned()))
         })
     }
 

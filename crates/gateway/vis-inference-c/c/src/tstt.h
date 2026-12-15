@@ -56,6 +56,8 @@ void tstt_free(tstt_model *m);
  * tstt_transcribe uses the model's default state (not thread-safe); for concurrent sessions on one shared immutable
  * model (or a caller-provided static arena on embedded targets), use tstt_state below. */
 int tstt_transcribe(tstt_model *m, const float *audio, int n_samples, char *out, size_t out_cap);
+/* Single window. Also writes an optional Latin-biased candidate for mixed-script AUTO GigaAM. */
+int tstt_transcribe_auto(tstt_model *m, const float *audio, int n_samples, char *out, size_t out_cap, char *latin, size_t latin_cap);
 
 /* Live transcription (GigaAM models). Feed 16 kHz mono samples as they arrive. chunk_ms (160, 320 or 640) sets the
  * attention chunk and so the latency. Each feed writes only the new text (NUL-terminated) and returns its byte

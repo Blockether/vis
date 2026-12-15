@@ -78,10 +78,95 @@ impl Model {
             pcm,
             windows,
             context,
-            |part| self.0.transcribe(part, None),
+            |part| recognize(&self.0, part),
             report,
         )
     }
+}
+
+/// Only accept an isolated, sound-aligned reading. A language guess alone
+/// cannot distinguish an ASR mistake from a quotation or a language switch.
+fn polish_reading(primary: &str, alternative: &str) -> bool {
+    if alternative.is_empty()
+        || alternative == primary
+        || alternative.contains('`')
+        || primary.contains(['"', '«', '„', '`'])
+    {
+        return false;
+    }
+    let mut other = alternative.split_whitespace();
+    let mut changed: usize = 0;
+    let mut context: usize = 0;
+    let mut closed = false;
+    for word in primary.split_whitespace() {
+        let Some(next) = other.next() else {
+            return false;
+        };
+        if word == next {
+            closed |= changed > 0;
+            context =
+                context.saturating_add(usize::from(word.chars().any(|c| c.is_ascii_alphabetic())));
+        } else if !closed && same_sound(word, next) {
+            changed = changed.saturating_add(1);
+        } else {
+            return false;
+        }
+    }
+    other.next().is_none()
+        && context >= 5
+        && (2..=3).contains(&changed)
+        && crate::live_language::detect(primary).as_deref() == Some("pl")
+        && crate::live_language::detect(alternative).as_deref() == Some("pl")
+}
+
+/// Deliberately partial: only check a decoder candidate, never invent a word.
+fn same_sound(word: &str, mut latin: &str) -> bool {
+    for c in word.chars() {
+        let sound = match c {
+            'а' => "a",
+            'б' => "b",
+            'в' => "w",
+            'г' => "g",
+            'д' => "d",
+            'е' => "e",
+            'з' => "z",
+            'и' => "i",
+            'к' => "k",
+            'л' => "l",
+            'м' => "m",
+            'н' => "n",
+            'о' => "o",
+            'п' => "p",
+            'р' => "r",
+            'с' => "s",
+            'т' => "t",
+            'у' => "u",
+            'ф' => "f",
+            'х' => "ch",
+            'ы' => "y",
+            'ш' => "sz",
+            'ч' => "cz",
+            'ц' => "c",
+            _ => return false,
+        };
+        let Some(rest) = latin.strip_prefix(sound) else {
+            return false;
+        };
+        latin = rest;
+    }
+    latin.is_empty()
+}
+
+fn recognize(
+    model: &vis_inference_c::Model,
+    pcm: &[f32],
+) -> Result<String, vis_inference_c::Error> {
+    let (primary, alternative) = model.transcribe_auto(pcm)?;
+    Ok(if polish_reading(&primary, &alternative) {
+        alternative
+    } else {
+        primary
+    })
 }
 
 /// Decodes whole windows split at pauses, reporting percent done.
@@ -117,7 +202,7 @@ fn decode(
             padded.extend(std::iter::repeat_n(0., 300 * MS));
             text = transcribe(&padded).map_err(failed)?;
         }
-        if let std::borrow::Cow::Owned(spelling) = context.lexicon.spelling(&text) {
+        if let std::borrow::Cow::Owned(spelling) = context.lexicon.recognized(&text) {
             text = spelling;
         }
         chunks.push((seconds(span.start, RATE), seconds(span.end, RATE), text));
@@ -164,7 +249,7 @@ impl Stream {
             &self.pcm,
             std::slice::from_ref(&(0..self.pcm.len())),
             context,
-            |part| self.model.transcribe(part, None),
+            |part| recognize(&self.model, part),
             &mut |_| {},
         )
     }
@@ -273,6 +358,30 @@ pub(crate) fn resample_to(pcm: Vec<f32>, rate: u32, target: u32) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn require_aligned_polish_without_drops_or_quotes() {
+        let mixed = "Właśnie rozmawiamy на тых grupkach i wszystko działa bardzo dobrze.";
+        let latin = mixed.replace("на тых", "na tych");
+        assert!(polish_reading(mixed, &latin));
+        for bad in [
+            String::new(),
+            latin.replace("na tych", ""),
+            latin.replace("tych", "dniach"),
+            latin.replace("dobrze", "źle"),
+        ] {
+            assert!(!polish_reading(mixed, &bad));
+        }
+        assert!(!polish_reading(
+            &mixed.replace("на тых", "„на тых”"),
+            &latin
+        ));
+        assert!(!polish_reading("на тых", "na tych"));
+        assert!(!polish_reading(
+            "This is a test with на тых words",
+            "This is a test with na tych words"
+        ));
+    }
 
     fn context() -> Final<'static> {
         static LEXICON: std::sync::LazyLock<crate::lexicon::Lexicon> =

@@ -7,6 +7,7 @@ const TERMS: &[&str] = &[
     "JavaScript",
     "PostgreSQL",
     "SQLite",
+    "Parakeet",
     "TypeScript",
     "WebSocket",
     "WebRTC",
@@ -24,7 +25,71 @@ pub(crate) struct Lexicon {
     seen: Mutex<BTreeSet<&'static str>>,
 }
 
+fn software_context(clause: &str) -> bool {
+    if clause.contains(['"', '„', '«', '`', '/', '=', '\\'])
+        || clause.split_whitespace().count() > 14
+    {
+        return false;
+    }
+    let lower = clause.to_lowercase();
+    let mut words = lower.split(|c: char| !c.is_alphabetic());
+    words.any(|w| {
+        matches!(
+            w,
+            "asr"
+                | "nvidia"
+                | "model"
+                | "modelu"
+                | "transkrypcji"
+                | "dekoder"
+                | "testujemy"
+                | "testować"
+                | "instaluję"
+        )
+    }) || (lower.contains("sprawdzi") && lower.contains("działa"))
+}
+
+fn append_clause(result: &mut String, clause: &str) {
+    for token in clause.split_inclusive(char::is_whitespace) {
+        let word = token.trim_end_matches([' ', '\t', ',', '.', '!', '?', ';', '\n']);
+        if word.eq_ignore_ascii_case("parakit") {
+            result.push_str("Parakeet");
+            result.push_str(token.trim_start_matches(word));
+        } else {
+            result.push_str(token);
+        }
+    }
+}
+
 impl Lexicon {
+    /// The Polish Parakit reading recurred across independent synthetic voices.
+    /// Require prior evidence of the name and a local software testing context.
+    pub(crate) fn recognized<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        let spelled = self.spelling(text);
+        if !spelled.contains("parakit") && !spelled.contains("Parakit") {
+            return spelled;
+        }
+        if !self
+            .seen
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains("Parakeet")
+            || crate::live_language::detect(text).as_deref() != Some("pl")
+        {
+            return spelled;
+        }
+        // Match a whole, unquoted word in a short technical clause, never a path or identifier.
+        let mut result = String::with_capacity(spelled.len());
+        for clause in spelled.split_inclusive(['!', '?', ';', '\n']) {
+            if !software_context(clause) {
+                result.push_str(clause);
+                continue;
+            }
+            append_clause(&mut result, clause);
+        }
+        Cow::Owned(result)
+    }
+
     pub(crate) fn open(home: &Path) -> Self {
         let path = home.join("speech-vocabulary.txt");
         let saved = fs::read_to_string(&path).unwrap_or_default();
@@ -74,6 +139,27 @@ impl Lexicon {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn phonetic_alias_requires_known_name_language_and_context() {
+        let lex = Lexicon::default();
+        let phrase = "Sprawdzam teraz, jak działa model parakit w naszym systemie.";
+        assert_eq!(lex.recognized(phrase), phrase);
+        assert_eq!(lex.spelling("Parakeet"), "Parakeet");
+        assert_eq!(
+            lex.recognized(phrase),
+            phrase.replace("parakit", "Parakeet")
+        );
+        assert_eq!(lex.spelling(phrase), phrase);
+        for line in [
+            "Wczoraj widziałem parakit w ogrodzie.",
+            "The model parakit works well in English.",
+            "Sprawdzam teraz, jak działa model parakit.txt w naszym systemie.",
+            "Sprawdzam teraz, jak działa model `parakit` w naszym systemie.",
+        ] {
+            assert_eq!(lex.recognized(line), line);
+        }
+    }
 
     #[test]
     fn remember_only_known_spellings_across_restarts() {
