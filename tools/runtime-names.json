@@ -255,7 +255,7 @@
     ".github/actions/require-draft-release/action.yml": 1,
     ".github/workflows/ci.yml": 6,
     ".github/workflows/docs.yml": 8,
-    ".github/workflows/release.yml": 4,
+    ".github/workflows/release-target.yml": 4,
     "SECURITY.md": 1,
     "apps/vis-companion-relay/README.md": 1,
     "apps/vis-companion-relay/package-lock.json": 1,

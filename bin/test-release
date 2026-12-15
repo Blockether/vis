@@ -302,7 +302,10 @@ class ReleaseTest(unittest.TestCase):
             with self.subTest(target=target):
                 self.check_release_packs(target)
 
-    def check_release_packs(self, target):
+    def test_release_uses_staged_agent(self):
+        self.check_release_packs("x86_64-pc-windows-msvc", staged=True)
+
+    def check_release_packs(self, target, staged=False):
         """Pack one target with stub stages and check the archive and its bootstrap."""
         windows = target.endswith("-msvc")
         exe = ".exe" if windows else ""
@@ -310,7 +313,7 @@ class ReleaseTest(unittest.TestCase):
         binary = self.work / "vis"
         binary.write_bytes(b"fixture")
         args = argparse.Namespace(target=target, version="0.0.1", output=output, cross=True,
-                                  manual_dir=None, inference_stub=False)
+                                  manual_dir=None, inference_stub=False, agent=binary if staged else None)
         release = RELEASE["release"]
         pinned = RELEASE["ROOT"].joinpath("rust-toolchain.toml").read_text().split('channel = "')[1].split('"')[0]
 
@@ -326,6 +329,7 @@ class ReleaseTest(unittest.TestCase):
             return "a" * 40
 
         def build(*_):
+            self.assertFalse(staged, "Rebuilt the staged agent")
             return binary
 
         def runtimes(_, work):

@@ -309,7 +309,7 @@ def release(args):
         root = work / edition
         root.mkdir()
         executable = root / ("vis-agent-native.exe" if windows else "vis-agent-native")
-        shutil.copy2(build(target, env), executable)
+        shutil.copy2(args.agent or build(target, env), executable)
         if "-apple-" in target and native:
             run("bin/sign-macos-release", executable)
         size = executable.stat().st_size
@@ -579,6 +579,7 @@ def main():
     parser.add_argument("--output", type=Path, default=ROOT / "target/release-artifacts")
     parser.add_argument("--cross", action="store_true", help="Use an installed cross toolchain; verify the archive on a target host.")
     parser.add_argument("--manual-dir", type=Path, help="staged manual directory with a SOURCE file; by default the release renders it")
+    parser.add_argument("--agent", type=Path, help="vis-agent built for this commit and target")
     parser.add_argument("--tui", type=Path, default=os.getenv("VIS_RELEASE_TUI") or None,
                         help="vis-tui binary for this target; each native archive includes it")
     parser.add_argument("--inference-stub", action="store_true", help="Local test only; omit model libraries.")

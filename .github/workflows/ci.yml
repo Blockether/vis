@@ -2,17 +2,17 @@ name: ci
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
   schedule:
     - cron: '21 3 * * *'
 permissions:
   contents: read
-# A run on main always finishes, so full-check can give a result. GitHub keeps
-# only the newest pending run of the group. Other refs cancel the older run.
+# Supersede stale branch checks, never a release or a manual run.
 concurrency:
   group: ci-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') }}
 env:
   CARGO_TERM_COLOR: never
 jobs:
@@ -160,6 +160,7 @@ jobs:
       - name: Type check the Companion
         run: npm run typecheck
   full-check:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
     env:
@@ -190,6 +191,7 @@ jobs:
       - run: tools/check-build
       - run: VIS_BUILD_JOBS=2 bin/check --strict
   linux-jail:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
     name: Linux jail and gateway (${{ matrix.runner }})
     strategy:
       fail-fast: false
@@ -236,7 +238,7 @@ jobs:
   # A real session peer under Seatbelt, on the local Mac.
   # A pull request from a fork does not run code on the local Mac.
   macos-jail:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
     runs-on: [self-hosted, macOS, ARM64, vis-macos-arm64]
     timeout-minutes: 30
     env:
@@ -278,6 +280,7 @@ jobs:
 
   # The Windows host builds on x64 and Arm.
   windows-portable:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
     strategy:
       fail-fast: false
       matrix:
