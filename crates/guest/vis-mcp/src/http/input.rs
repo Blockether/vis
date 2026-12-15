@@ -2,7 +2,7 @@
 
 use super::super::{features, unsolicited};
 use super::*;
-use vis_core::mcp::CallInput;
+use vis_gateway_core::mcp::CallInput;
 
 #[derive(Default)]
 pub(super) struct Inbox {

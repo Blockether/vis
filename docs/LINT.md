@@ -72,7 +72,7 @@ Add rules only at zero findings. Clippy already tracks `unwrap`, `expect`, `pani
 | `turn-not-found-inline` | `ApiError::turn_not_found` |
 | `queue-error-wire` | `QueueError::api_error` |
 | `header-lookup-inline` | `vis_providers::ports::header` |
-| `gateway-wall-clock-inline` | `crate::server::wall_ms` in vis-gateway |
+| `gateway-wall-clock-inline` | `crate::server::wall_ms` in vis-gateway-server |
 | `shared-get-mut-panic` | Build the value, then share it (`ModelDriverBuilder`) |
 
 ## Dependencies
@@ -83,7 +83,7 @@ CI runs these in `deps`. `bin/check` runs the first two when installed.
 | --- | --- |
 | `cargo deny check` | `deny.toml` covers advisories, licenses, bans and sources. The license list supports Apache-2.0 distribution. Duplicate versions warn. Each ignored advisory needs a reason. ONNX Runtime (MIT) loads at runtime, outside the crate check. |
 | `cargo shear` | Finds unused dependencies. List feature-only and example-only uses in `[package.metadata.cargo-shear]`. |
-| `cargo hack check --each-feature` | Builds each `vis-gateway` feature alone. |
+| `cargo hack check --each-feature` | Builds each `vis-gateway-server` feature alone. |
 
 ## Miri
 

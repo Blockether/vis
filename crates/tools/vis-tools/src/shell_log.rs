@@ -183,6 +183,6 @@ fn terminal_window(mode: &mut Mode, raw: &[u8]) -> String {
 
 pub(crate) fn bounded(raw: &[u8]) -> (String, usize) {
     let text = terminal_window(&mut Mode::Plain, raw);
-    let (inline, omitted) = vis_core::tool_output::inline(&text);
+    let (inline, omitted) = vis_gateway_core::tool_output::inline(&text);
     (inline.into_owned(), omitted)
 }

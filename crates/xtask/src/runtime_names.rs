@@ -14,7 +14,7 @@ const COORDINATES: &[&str] = &[
     "org.babashka/http-client",
 ];
 const CRATES: &[&str] = &[
-    "vis-core",
+    "vis-gateway-core",
     "vis-engine",
     "vis-events",
     "vis-tools",

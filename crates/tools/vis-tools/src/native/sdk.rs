@@ -1,7 +1,7 @@
 use crate::native::{Session, files::denied};
 use serde_json::Value;
 use std::{path::PathBuf, rc::Rc};
-use vis_core::{
+use vis_gateway_core::{
     ApiError, Request,
     services::{ApiFuture, ShellCall, ShellHost, WorkCall},
 };

@@ -20,7 +20,7 @@ Text turns leave worker startup and idle age alone. Tool calls can attach a live
 
 | Interface | Role |
 | --- | --- |
-| `vis_core::turns::Turns` | `call`, `sdk_state`, `running_count`, `drain` to park active work and `restore` to load host checkpoints before readiness. |
+| `vis_gateway_core::turns::Turns` | `call`, `sdk_state`, `running_count`, `drain` to park active work and `restore` to load host checkpoints before readiness. |
 | `ViewRegistry::ask_input` | Opens a session-owned guest Input View and waits for answer or cancel. A weak gateway reference lets the store close during a wait. The host binds `session.ask_form` on the admitted session connection and keeps its receipt off guest threads and other sessions. |
 | `NativeTurns::with_factories` | Takes store, native events, clock and one `Factories`. Its `Execution` provides engine `Provider`, `Tools`, canonical request, route, source parameter and display language. |
 

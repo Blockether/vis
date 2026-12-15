@@ -14,7 +14,7 @@ use std::{
     io::{self, IsTerminal},
     path::Path,
 };
-use vis_gateway::{
+use vis_gateway_server::{
     native_extension::{self, ApprovedRelease, ArchiveReview, ProtocolRange, Review},
     vis_cli::{self, Command, LocalCommand},
 };

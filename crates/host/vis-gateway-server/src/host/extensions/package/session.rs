@@ -1,0 +1,2608 @@
+//! Bind approved packages for the selected session runtime.
+
+mod automation;
+pub(in crate::host::extensions) mod grants;
+pub(in crate::host) mod loose;
+mod native_packages;
+mod nested;
+mod pool;
+mod providers;
+pub(in crate::host) mod services;
+pub(in crate::host) mod setting_owner;
+mod state_directory;
+mod views;
+pub(in crate::host) use automation::{AutomationCall, run_automation};
+
+use super::*;
+use crate::host::extensions::loose_review;
+use crate::server::Canonical;
+use crate::store::{NativeStore, guest_files::Active};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+    sync::Arc,
+};
+#[cfg(unix)]
+use vis_guest::native::LaunchPurpose;
+use vis_guest::native::PackageRuntime;
+use vis_guest::{
+    CallId, HostArguments, Namespace,
+    runtime::{
+        Bind, BindOrigin, Bound, CALL_OWNED_BUS, Call, CallKind, GATEWAY_STREAM, Hello, Object,
+        Operation as Frame, PROTOCOL_VERSION, Runtime, RuntimeWorker, ToolBinding,
+    },
+};
+#[cfg(unix)]
+use vis_policy::WorkerPaths;
+
+const CALLBACKS: [(&str, &str); 6] = [
+    ("hooks", "id"),
+    ("slash_commands", "name"),
+    ("apps", "key"),
+    ("app_actions", "id"),
+    ("automations", "key"),
+    ("keybindings", "key"),
+];
+
+struct Snapshot {
+    id: String,
+    scratch: Scratch,
+    root: PathBuf,
+    installed: PathBuf,
+    declaration: Value,
+    implementation: String,
+    native_entry: Option<PathBuf>,
+    prepared: Object,
+    policy: Policy,
+    session_root: Option<PathBuf>,
+    project: bool,
+    source_dir: Option<PathBuf>,
+    loose_review: Option<(PathBuf, loose_review::Identity)>,
+    state_directory: Option<state_directory::Directory>,
+    /// The Vis home of an installed and approved package. Only such a package
+    /// can add host grants when it binds.
+    vis_home: Option<PathBuf>,
+    /// The programs that the review of an installed package approved.
+    programs: BTreeMap<String, PathBuf>,
+    /// Every approved host program, for host calls. Jailed ones run under their own profile.
+    host_programs: BTreeMap<String, approval::Program>,
+}
+
+impl Snapshot {
+    fn name(&self) -> &str {
+        self.declaration["name"].as_str().unwrap_or_default()
+    }
+
+    fn nested_project(&self) -> Option<PathBuf> {
+        let root = self.session_root.as_deref().filter(|_| self.project)?;
+        let dir = self
+            .source_dir
+            .as_deref()
+            .filter(|dir| dir.starts_with(root))?;
+        dir.ancestors()
+            .take_while(|dir| *dir != root)
+            .find(|dir| {
+                dir.join(".vis")
+                    .symlink_metadata()
+                    .is_ok_and(|meta| meta.is_dir())
+            })
+            .map(Path::to_owned)
+    }
+}
+
+/// A started package worker.
+struct Worker {
+    peer: Rc<services::WorkerPeer>,
+    discovered: bool,
+    owner: String,
+    views: Option<Rc<views::Binding>>,
+    provider: services::CallProvider,
+    activity: Rc<services::activity::Activity>,
+}
+
+#[derive(Clone)]
+pub(in crate::host) struct HostContext {
+    pub store: NativeStore,
+    pub session: String,
+    pub attachments: Active,
+    pub gateway: std::rc::Weak<vis_gateway_core::Gateway>,
+}
+
+#[derive(Default)]
+pub(in crate::host) struct Extensions {
+    session: Option<String>,
+    active: Active,
+    workers: Vec<Rc<Worker>>,
+    tools: Rc<BTreeMap<String, Export>>,
+    chains: nested::Chains,
+    activity: Option<Rc<services::activity::Activity>>,
+    providers: BTreeMap<String, providers::Provider>,
+    prompts: Vec<Prompt>,
+    context_workers: Vec<usize>,
+    hooks: Vec<OpHook>,
+    pub(in crate::host) guidance_roots: Vec<PathBuf>,
+    pub(in crate::host) project_names: BTreeSet<String>,
+}
+
+/// One declared `before` or `after` hook of an operation, such as `py3`.
+struct OpHook {
+    worker: usize,
+    target: String,
+    is_before: bool,
+    ops: Vec<String>,
+    is_async: bool,
+}
+
+impl OpHook {
+    /// An operation name, `*`, or a name that ends with `*` as a prefix.
+    fn covers(&self, op: &str) -> bool {
+        self.ops.iter().any(|name| {
+            name == op
+                || name
+                    .strip_suffix('*')
+                    .is_some_and(|prefix| op.starts_with(prefix))
+        })
+    }
+}
+
+/// The reviewed installed and loose snapshots of a scope. An installed
+/// package hides a loose one with the same name.
+async fn review(
+    home: PathBuf,
+    root: Option<PathBuf>,
+    resources: &Path,
+    realm: ConfigSources,
+    runtime: &Arc<Package>,
+    runtime_enabled: bool,
+) -> io::Result<(Vec<Snapshot>, Vec<LoadFailure>, PathBuf, PathBuf)> {
+    let session_root = root.clone();
+    let reviewed = runtime.clone();
+    let (
+        Review {
+            mut snapshots,
+            mut failed,
+            ..
+        },
+        home,
+        user,
+    ) = crate::host::spawn_blocking(move || {
+        let (home, user) = crate::host::runtime::host_roots(&home)?;
+        Ok::<_, io::Error>((
+            pick(
+                &home,
+                &user,
+                session_root.as_deref(),
+                realm,
+                runtime_enabled.then_some(reviewed.as_ref()),
+                (false, true),
+            )?,
+            home,
+            user,
+        ))
+    })
+    .await
+    .map_err(io::Error::other)??;
+    if runtime_enabled && runtime.descriptor().discovery.is_some() {
+        let (mut loose, failures) =
+            loose::pick(&home, &user, root.as_deref(), realm, runtime, resources).await?;
+        failed.extend(failures);
+        loose.retain(|row| {
+            !snapshots
+                .iter()
+                .any(|manifest| manifest.declaration["name"] == row.declaration["name"])
+        });
+        snapshots.extend(loose);
+    }
+    Ok((snapshots, failed, home, user))
+}
+
+/// A package has no approval for the selected runtime: its files changed after the
+/// review, or it was installed for another runtime. Tell the person what to do.
+fn approval_gap(error: io::Error, runtime: &str) -> io::Error {
+    if error.kind() != ErrorKind::NotFound {
+        return error;
+    }
+    io::Error::new(
+        ErrorKind::NotFound,
+        format!(
+            "The package has no approval for the {runtime} runtime: its files changed \
+             after the review, or it was installed for another runtime. Review it and run \
+             `vis-agent extension sync --trust`, or install it again with --trust."
+        ),
+    )
+}
+
+/// The `before` and `after` operation hooks that `decl` declares and the worker bound.
+fn declared_hooks(decl: &Value, bound: &Bound, worker: usize) -> Vec<OpHook> {
+    let mut hooks = Vec::new();
+    for row in items(&decl["hooks"]) {
+        let (Some(id), Some(phase)) = (row["id"].as_str(), row["phase"].as_str()) else {
+            continue;
+        };
+        let target = format!("hooks/{id}");
+        if !matches!(phase, "before" | "after") || !bound.bound.contains(&target) {
+            continue;
+        }
+        hooks.push(OpHook {
+            worker,
+            target,
+            is_before: phase == "before",
+            ops: items(&row["ops"])
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+            is_async: row["is_async"] == true,
+        });
+    }
+    hooks
+}
+
+/// The refusal of a `block` decision (`gateway.json#/$defs/hook_block`), else `None`.
+fn hook_refusal(reply: &Value) -> Option<String> {
+    if reply["marker"] != "block" {
+        return None;
+    }
+    let reason = reply["reason"]
+        .as_str()
+        .unwrap_or("An extension hook refused the call.");
+    Some(
+        reply["hint"]
+            .as_str()
+            .map_or_else(|| reason.to_owned(), |hint| format!("{reason}\n{hint}")),
+    )
+}
+
+/// Run an `is_async` hook in the background.
+fn detach(call: impl Future<Output = Option<Value>> + 'static) {
+    crate::server::spawn_local(Box::pin(async move {
+        call.await;
+    }));
+}
+
+/// Write a hook failure to the gateway log. The operation goes on.
+fn hook_failed(session: &str, owner: &str, target: &str, message: &str) -> Option<Value> {
+    glog!(session = session; "{owner}: {target} failed: {message}");
+    None
+}
+
+/// Seconds that one hook can take before the operation goes on without it.
+const HOOK_SECONDS: u64 = 30;
+
+struct Prompt {
+    worker: Option<usize>,
+    text: vis_engine::prompt::Extension,
+}
+
+fn callback_slot(
+    text: &mut vis_engine::prompt::Extension,
+    child: bool,
+) -> Option<&mut Option<String>> {
+    let scoped = if child {
+        &mut text.subagent
+    } else {
+        &mut text.leader
+    };
+    [&mut text.common, scoped]
+        .into_iter()
+        .find(|field| field.is_some())
+}
+
+struct Export {
+    worker: usize,
+    target: String,
+    declaration: Value,
+    /// The runtime name of a loose tool with a declared signature, such as `search/pages`.
+    binding: Option<String>,
+}
+
+/// A loose tool with a declared callable contract binds with that signature. The runtime
+/// reads `group/id` as a namespace path; other tools keep a flat name.
+fn declared_binding(loose: bool, group: Option<&str>, id: &str, tool: &Value) -> Option<String> {
+    if !loose || !tool["contract"].is_object() {
+        return None;
+    }
+    Some(
+        group
+            .map_or_else(|| id.into(), |group| format!("{group}/{id}"))
+            .replace('-', "_"),
+    )
+}
+
+/// The call contract that the runtime binds for one tool. A namespaced tool such as
+/// `py.format_code` gets its `path`, so that a runtime with namespaces binds `py.format_code`
+/// and not a flat name.
+fn binding_contract(name: &str, row: &Value, declared: bool) -> Object {
+    if !declared {
+        let path = name.split_once('.').filter(|(namespace, member)| {
+            !namespace.is_empty() && !member.is_empty() && !member.contains(['.', '/'])
+        });
+        let mut contract = Object::from_iter([("parameters".into(), row["parameters"].clone())]);
+        contract
+            .extend(path.map(|(namespace, member)| ("path".into(), json!([namespace, member]))));
+        return contract;
+    }
+    let keys = ["name", "required", "kind", "has_default", "default_is_none"];
+    let parameters = items(row.pointer("/contract/parameters").unwrap_or(&Value::Null))
+        .map(|parameter| {
+            Value::Object(
+                keys.iter()
+                    .filter_map(|key| Some(((*key).into(), parameter.get(*key)?.clone())))
+                    .collect(),
+            )
+        })
+        .collect();
+    Object::from_iter([
+        ("declared_signature".into(), Value::Bool(true)),
+        ("parameters".into(), Value::Array(parameters)),
+    ])
+}
+
+fn items(value: &Value) -> impl Iterator<Item = &Value> {
+    value.as_array().into_iter().flatten()
+}
+
+fn declared_tools(decl: &Value) -> impl Iterator<Item = (Option<&str>, &Value)> {
+    items(&decl["tools"])
+        .map(|tool| (None, tool))
+        .chain(items(&decl["groups"]).flat_map(|group| {
+            items(&group["methods"]).map(move |tool| (group["namespace"].as_str(), tool))
+        }))
+}
+
+fn check_bind(decl: &Value, bound: &Bound) -> io::Result<()> {
+    let mut ids = BTreeSet::new();
+    for (group, tool) in declared_tools(decl) {
+        let id = tool["id"]
+            .as_str()
+            .ok_or_else(|| bad("A tool has no ID."))?;
+        let target = group.map_or_else(|| id.into(), |group| format!("{group}.{id}"));
+        if !ids.insert(target) {
+            return Err(bad("A tool ID occurs more than once."));
+        }
+    }
+    let actual: BTreeSet<_> = bound.bound.iter().map(String::as_str).collect();
+    if ids.len() > 256
+        || actual.len() != bound.bound.len()
+        || !ids.iter().all(|id| actual.contains(id.as_str()))
+    {
+        return Err(bad(
+            "The worker did not bind each declared tool exactly once.",
+        ));
+    }
+    let mut callback = |id: String| {
+        ids.insert(id);
+    };
+    for id in ["activation", "context", "prompt"] {
+        callback(id.into());
+    }
+    for (kind, key) in CALLBACKS {
+        for row in items(&decl[kind]) {
+            if let Some(id) = row[key].as_str()
+                && (kind != "keybindings" || row.get("handler").is_some())
+            {
+                callback(format!("{kind}/{id}"));
+            }
+        }
+    }
+    for (index, _) in items(&decl["network_filters"]).enumerate() {
+        callback(format!("network_filters/{index}"));
+    }
+    for (_, id, slots) in providers::declared(decl) {
+        for (slot, _) in slots {
+            callback(providers::target(id, &slot));
+        }
+    }
+    for row in items(&decl["settings"]) {
+        if let Some(id) = row["id"].as_str() {
+            for slot in ["read", "write", "on_change"] {
+                if !row[slot].is_null() {
+                    callback(format!("settings/{id}/{slot}"));
+                }
+            }
+            if actual.contains(format!("settings/{id}/read").as_str())
+                != actual.contains(format!("settings/{id}/write").as_str())
+            {
+                return Err(bad("Bind both setting readers and writers."));
+            }
+        }
+    }
+    if !actual.into_iter().all(|id| ids.contains(id)) {
+        return Err(bad("The worker bound an undeclared ID."));
+    }
+    if bound
+        .prompt
+        .as_ref()
+        .is_some_and(|text| text.len() > 16_384)
+    {
+        return Err(bad("The runtime prompt exceeds 16 KiB."));
+    }
+    grants::check_bound(decl, bound.grants.as_deref().unwrap_or_default(), false)?;
+    Ok(())
+}
+
+/// Check the bind of an installed and approved package. Return the host
+/// grants that it added for its jailed children.
+fn check_installed_bind(decl: &Value, bound: &Bound) -> io::Result<Vec<Value>> {
+    let requests = bound.grants.as_deref().unwrap_or_default();
+    let unchecked = Bound {
+        grants: None,
+        ..bound.clone()
+    };
+    check_bind(decl, &unchecked)?;
+    grants::check_bound(decl, requests, true)
+}
+
+pub(in crate::host) fn directories(
+    home: &Path,
+    user: &Path,
+    session_root: Option<&Path>,
+) -> impl Iterator<Item = (&'static str, PathBuf)> {
+    let global = env::var_os("VIS_EXTENSIONS_DIR")
+        .filter(|p| !p.is_empty())
+        .map_or_else(
+            || home.join("extensions"),
+            |p| resolved(&expand(p.as_ref(), user)),
+        );
+    // As in Vis, a session root whose `.vis` is the Vis home has no project scope.
+    let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let project = session_root
+        .filter(|root| real(&root.join(".vis")) != real(home))
+        .map(|root| root.join(".vis/extensions"))
+        .filter(|p| real(p) != real(&global));
+    [("global", Some(global)), ("project", project)]
+        .into_iter()
+        .filter_map(|(scope, path)| Some((scope, path?)))
+}
+
+fn pick(
+    home: &Path,
+    user: &Path,
+    session_root: Option<&Path>,
+    scope: ConfigSources,
+    runtime: Option<&Package>,
+    (settings, include_native): (bool, bool),
+) -> io::Result<Review> {
+    let canonical_root = session_root.map(Path::canonical).transpose()?;
+    let session_root = canonical_root.as_deref();
+    let scopes = directories(home, user, session_root).filter(|(layer, _)| {
+        if *layer == "global" {
+            scope.global
+        } else {
+            scope.project
+        }
+    });
+    let mut review = Review::default();
+    let mut digest = None;
+    for (layer, directory) in scopes {
+        let source = PackageScope {
+            home,
+            user,
+            session_root,
+            layer,
+            directory: &directory,
+        };
+        if let Some(runtime) = runtime {
+            select_runtime(&source, runtime, &mut digest, &mut review, settings);
+        }
+        if include_native {
+            native_packages::select(&source, &mut review);
+        }
+    }
+    Ok(review)
+}
+
+/// The two package sources share one ordered namespace within the scope.
+struct PackageScope<'a> {
+    home: &'a Path,
+    user: &'a Path,
+    session_root: Option<&'a Path>,
+    layer: &'a str,
+    directory: &'a Path,
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the ordered review owns the prior selection and scratch until admission"
+)]
+fn select_runtime(
+    source: &PackageScope<'_>,
+    runtime: &Package,
+    digest: &mut Option<String>,
+    review: &mut Review,
+    settings: bool,
+) {
+    let PackageScope {
+        home,
+        user,
+        session_root,
+        layer,
+        directory,
+    } = *source;
+    let Review {
+        snapshots: selected,
+        failed,
+        issues,
+    } = review;
+    let id = &runtime.descriptor().id;
+    let version = &interpreter::approval_version(runtime);
+    let base = directory.join(".runtimes").join(id);
+    let rows = match installed(&base) {
+        Ok(rows) => rows,
+        Err(error) => {
+            failed.push(LoadFailure::new(None, Some(base.clone()), &error));
+            Vec::new()
+        }
+    };
+    for (name, release) in rows {
+        let container = base.join(&name);
+        let position = selected.binary_search_by(|row| row.name().cmp(&name));
+        if super::disabled(&container) {
+            if let Ok(index) = position {
+                selected.remove(index);
+            }
+            issues.retain(|issue| issue.name != name);
+            continue;
+        }
+        let digest = match &mut *digest {
+            Some(value) => value,
+            slot => match runtime.review(&home.join("runtimes")) {
+                Ok(value) => slot.insert(value),
+                Err(error) => {
+                    failed.push(LoadFailure::new(None, Some(base), &error));
+                    return;
+                }
+            },
+        };
+        let root = container.join(release);
+        let mut stale = false;
+        let loaded = (|| -> io::Result<Snapshot> {
+            let key = approval::identity(&root, id, version, digest)?;
+            approval::check_current(&root)?;
+            let catalog = home.join("extension-approvals");
+            let own = approval::has_row(&catalog, &key);
+            let receipt =
+                approval::review_row(&catalog, &key).map_err(|error| approval_gap(error, id))?;
+            if !own {
+                // A runtime update carried the approval: prepare the store again.
+                rebuild::want(home, user, id, &base);
+            }
+            legacy::check_receipt(&receipt, &catalog, directory, &name, id)?;
+            let (id, path) = crate::host::runtime::scratch::create("vis-ext-")?;
+            let scratch = Scratch(path);
+            let frozen = scratch.0.join("snapshot");
+            // The session root can change before the worker starts. Admit only the copy it reads.
+            copy_path(
+                &root,
+                &frozen,
+                &mut super::CopyBudget::new(approval::SNAPSHOT),
+            )?;
+            if receipt["snapshot_digest"] != tree_digest(&frozen)? {
+                stale = true;
+                return Err(bad("The package changed after review."));
+            }
+            approval::check_current(&root)?;
+            if super::disabled(&container) {
+                return Err(bad("The package was disabled during review."));
+            }
+            let declaration = document(&frozen.join("vis-extension.json"), 128 * 1024)?;
+            let host_programs = approval::verify_executables(&declaration, &receipt)?;
+            let programs = approval::worker_programs(&host_programs);
+            let grants = grants::rows(&declaration)?;
+            if receipt["grants"]
+                .as_array()
+                .is_none_or(|reviewed| reviewed != grants)
+            {
+                return Err(bad("The filesystem grants do not match the approval."));
+            }
+            let policy = grants::policy(grants, session_root, user, home)?;
+            if declaration["name"] != name {
+                return Err(bad("Invalid installed declaration name."));
+            }
+            let (implementation, _) =
+                declared_entry(&frozen, &declaration, &runtime.descriptor().id)?;
+            let implementation = implementation.to_owned();
+            let prepared = document(&frozen.join("prepared.json"), 64 * 1024)?;
+            Ok(Snapshot {
+                id,
+                scratch,
+                root: frozen,
+                installed: root.join("vis-extension.json"),
+                declaration,
+                implementation,
+                native_entry: None,
+                prepared: prepared
+                    .as_object()
+                    .cloned()
+                    .ok_or_else(|| bad("Invalid prepared data."))?,
+                policy,
+                session_root: session_root.map(Path::to_owned),
+                project: layer == "project",
+                source_dir: None,
+                loose_review: None,
+                state_directory: Some(state_directory::Directory::for_package(
+                    home,
+                    &runtime.descriptor().id,
+                    layer,
+                    directory,
+                    &name,
+                )?),
+                vis_home: Some(home.to_owned()),
+                programs,
+                host_programs,
+            })
+        })();
+        match loaded {
+            Ok(snapshot) => match position {
+                Ok(index) => {
+                    if let Some(slot) = selected.get_mut(index) {
+                        *slot = snapshot;
+                    }
+                }
+                Err(index) => selected.insert(index, snapshot),
+            },
+            Err(error) => {
+                failed.push(LoadFailure::new(
+                    Some(name.clone()),
+                    Some(root.join("vis-extension.json")),
+                    &error,
+                ));
+                if settings {
+                    issues.push(SettingIssue {
+                        name,
+                        path: root.join("vis-extension.json"),
+                        project: layer == "project",
+                        stale,
+                    });
+                }
+            }
+        }
+    }
+}
+
+struct SettingIssue {
+    name: String,
+    path: PathBuf,
+    project: bool,
+    stale: bool,
+}
+
+#[derive(Default)]
+struct Review {
+    snapshots: Vec<Snapshot>,
+    failed: Vec<LoadFailure>,
+    issues: Vec<SettingIssue>,
+}
+
+/// The loaded workers, their declarations and each package that did not load.
+pub(in crate::host) type LoadReport = (Extensions, Vec<Value>, Vec<LoadFailure>);
+
+/// One extension package that did not load, with the reason for the doctor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::host) struct LoadFailure {
+    pub extension: Option<String>,
+    pub file: Option<PathBuf>,
+    pub error: String,
+}
+
+impl LoadFailure {
+    pub(in crate::host) fn new(
+        extension: Option<String>,
+        file: Option<PathBuf>,
+        error: &dyn std::fmt::Display,
+    ) -> Self {
+        Self {
+            extension,
+            file,
+            error: error.to_string(),
+        }
+    }
+
+    /// The extension name, else the file that did not load.
+    pub(in crate::host) fn label(&self) -> String {
+        self.extension.clone().unwrap_or_else(|| {
+            self.file
+                .as_deref()
+                .map_or_else(String::new, |path| path.display().to_string())
+        })
+    }
+}
+
+struct Reviewed {
+    runtime: Arc<Package>,
+    packages: io::Result<Review>,
+}
+
+fn can_extend(runtime: &Package) -> bool {
+    runtime.descriptor().roles.contains(&Role::Extension)
+        && !runtime.operation_unavailable(Operation::Extension)
+}
+
+fn scan_reviewed(
+    home: PathBuf,
+    root: Option<PathBuf>,
+    sources: ConfigSources,
+    runtimes: Vec<Arc<Package>>,
+    settings: bool,
+) -> vis_gateway_core::ports::LocalBoxFuture<'static, io::Result<(Vec<Reviewed>, PathBuf)>> {
+    Box::pin(async move {
+        let raw = if runtimes
+            .iter()
+            .any(|runtime| runtime.descriptor().interpreter.is_some())
+        {
+            interpreter::machine_config(&home).await?
+        } else {
+            Value::Null
+        };
+        crate::host::spawn_blocking(move || {
+            let (home, user) = crate::host::runtime::host_roots(&home)?;
+            let mut reviewed = Vec::new();
+            for runtime in runtimes {
+                let include_native = reviewed.is_empty();
+                let pick = |runtime: Option<&Package>| {
+                    pick(
+                        &home,
+                        &user,
+                        root.as_deref(),
+                        sources,
+                        runtime,
+                        (settings, include_native),
+                    )
+                };
+                let (runtime, packages) = if can_extend(&runtime) {
+                    let (runtime, packages) =
+                        review_runtime(runtime, &raw, |runtime| pick(Some(runtime)));
+                    (
+                        runtime,
+                        packages.or_else(|error| {
+                            if include_native {
+                                pick(None)
+                            } else {
+                                Err(error)
+                            }
+                        }),
+                    )
+                } else if include_native {
+                    (runtime, pick(None))
+                } else {
+                    continue;
+                };
+                reviewed.push(Reviewed { runtime, packages });
+            }
+            Ok((reviewed, user))
+        })
+        .await
+        .map_err(io::Error::other)?
+    })
+}
+
+fn review_runtime(
+    runtime: Arc<Package>,
+    raw: &Value,
+    pick: impl FnOnce(&Package) -> io::Result<Review>,
+) -> (Arc<Package>, io::Result<Review>) {
+    match interpreter::bind(runtime.as_ref().clone(), raw).map(Arc::new) {
+        Ok(runtime) => {
+            let packages = pick(&runtime);
+            (runtime, packages)
+        }
+        Err(error) => (runtime, Err(error)),
+    }
+}
+
+impl Snapshot {
+    /// The skill folders that the reviewed package declares, in the installed
+    /// release. A row with `settings: false` has no switch of its own.
+    pub(in crate::host) fn skill_dirs(&self) -> Vec<vis_gateway_core::skills::PackageDir> {
+        let Some(release) = self.installed.parent() else {
+            return Vec::new();
+        };
+        self.declaration
+            .get("skills")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|row| {
+                let path = row
+                    .as_str()
+                    .or_else(|| row.get("path").and_then(Value::as_str))?;
+                Some(vis_gateway_core::skills::PackageDir {
+                    package: self.name().to_owned(),
+                    dir: release.join(path).to_string_lossy().into_owned(),
+                    own_setting: row.get("settings").and_then(Value::as_bool) != Some(false),
+                })
+            })
+            .collect()
+    }
+}
+
+/// The skill folders of the reviewed packages of a session root. A disabled or
+/// stale package gives none.
+pub(in crate::host) async fn package_skills(
+    home: PathBuf,
+    root: Option<PathBuf>,
+    sources: ConfigSources,
+    runtimes: Vec<Arc<Package>>,
+) -> Vec<vis_gateway_core::skills::PackageDir> {
+    let Ok((reviewed, _)) = scan_reviewed(home, root, sources, runtimes, false).await else {
+        return Vec::new();
+    };
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for review in reviewed.into_iter().filter_map(|row| row.packages.ok()) {
+        for snapshot in review.snapshots {
+            if seen.insert(snapshot.name().to_owned()) {
+                out.extend(snapshot.skill_dirs());
+            }
+        }
+    }
+    out
+}
+
+/// Callable metadata for the session. A declared contract keeps its return type;
+/// the runtime supplies the public name and signature.
+fn public_contract(tool: &Value) -> Option<Object> {
+    if let Some(declared) = tool["contract"].as_object() {
+        let mut declared = declared.clone();
+        declared.remove("name");
+        declared.remove("signature");
+        return Some(declared);
+    }
+    tool.as_object().cloned()
+}
+
+/// Boolean settings of the runtime from the merged configuration of this scope.
+async fn hello_settings(
+    home: &Path,
+    root: Option<&Path>,
+    sources: ConfigSources,
+    runtime: &str,
+) -> Object {
+    let mut limits = Object::new();
+    let (Some(home), Ok(root)) = (home.to_str(), root.map(text).transpose()) else {
+        return limits;
+    };
+    let paths = ConfigPaths {
+        home: home.into(),
+        root: root.map(str::to_owned),
+    };
+    if let Ok(config) = Config::read(Rc::new(NativeConfigFiles::default()), paths, sources).await {
+        crate::host::runtime::worker_settings(&config.raw(), runtime, &mut limits);
+    }
+    limits
+}
+
+/// The declared grants and the scratch that an SDK Bash process of this extension can use.
+/// The session root grant is the session's own and is not repeated here.
+fn extension_shell(
+    name: &str,
+    declaration: &Value,
+    user: &Path,
+    scratch: &Path,
+) -> vis_gateway_core::services::ExtensionShell {
+    let mut shell = vis_gateway_core::services::ExtensionShell {
+        name: name.into(),
+        scratch: scratch.to_string_lossy().into_owned(),
+        ..Default::default()
+    };
+    for row in grants::rows(declaration).unwrap_or_default() {
+        let Some(path) = row["path"].as_str().filter(|path| !grants::is_root(path)) else {
+            continue;
+        };
+        let path = expand(Path::new(path), user).to_string_lossy().into_owned();
+        if row["mode"] == "read" {
+            shell.read.push(path);
+        } else {
+            shell.read_write.push(path);
+        }
+    }
+    shell
+}
+
+/// Run local futures at the same time and give their results in order.
+async fn join_all<T>(mut futures: Vec<vis_gateway_core::ports::LocalBoxFuture<'_, T>>) -> Vec<T> {
+    let mut done: Vec<Option<T>> = futures.iter().map(|_| None).collect();
+    std::future::poll_fn(|cx| {
+        let mut pending = false;
+        for (slot, future) in done.iter_mut().zip(&mut futures) {
+            if slot.is_none() {
+                match future.as_mut().poll(cx) {
+                    std::task::Poll::Ready(value) => *slot = Some(value),
+                    std::task::Poll::Pending => pending = true,
+                }
+            }
+        }
+        if pending {
+            std::task::Poll::Pending
+        } else {
+            std::task::Poll::Ready(())
+        }
+    })
+    .await;
+    done.into_iter().flatten().collect()
+}
+
+/// One package in declaration order.
+enum Row {
+    Failed(LoadFailure),
+    Start(Place, (String, PathBuf)),
+}
+
+/// Where an admitted package adds its guidance root and nested calls.
+struct Place {
+    from_project: bool,
+    project: Option<PathBuf>,
+    door: Option<nested::Door>,
+}
+
+/// An admitted package: its worker, bind answer and declaration.
+struct Admitted(Place, Worker, Bound, Value);
+
+/// The facts of one load that each package start uses.
+struct Load<'a> {
+    pool: Rc<pool::Pool>,
+    runtime: &'a Arc<Package>,
+    resources: &'a Path,
+    user: &'a PathBuf,
+    host: &'a HostContext,
+    dispatcher: Option<&'a nested::Dispatcher>,
+    activity: Option<&'a Rc<services::activity::Activity>>,
+    worker_settings: &'a Object,
+    realm: ConfigSources,
+}
+
+type Started<'a> = vis_gateway_core::ports::LocalBoxFuture<'a, io::Result<(Worker, Bound, Value)>>;
+
+impl<'a> Load<'a> {
+    /// Reject conflicting settings before starting the package.
+    fn plan(
+        &self,
+        claimed: &BTreeMap<&str, usize>,
+        snapshot: Snapshot,
+        specs: &[vis_config::SettingSpec],
+        starts: &mut Vec<Started<'a>>,
+    ) -> Row {
+        if let Some(spec) = specs.iter().find(|spec| {
+            claimed
+                .get(spec.id.as_str())
+                .is_some_and(|count| *count > 1)
+        }) {
+            return Row::Failed(LoadFailure::new(
+                Some(snapshot.name().to_owned()),
+                Some(snapshot.installed.clone()),
+                &format!("Another extension also declares the setting {}.", spec.id),
+            ));
+        }
+        let door = self.dispatcher.map(nested::Dispatcher::door);
+        let place = Place {
+            from_project: snapshot.project,
+            project: snapshot.nested_project(),
+            door: door.clone(),
+        };
+        let label = (snapshot.name().to_owned(), snapshot.installed.clone());
+        let options = StartOptions {
+            specs: specs.to_vec(),
+            sources: self.realm,
+            nested: door,
+            automation_input: None,
+            activity: self.activity.cloned(),
+            worker_settings: self.worker_settings.clone(),
+        };
+        starts.push(start_pooled(
+            self.runtime.clone(),
+            self.resources,
+            self.user.clone(),
+            snapshot,
+            self.host,
+            options,
+            Some(self.pool.clone()),
+        ));
+        Row::Start(place, label)
+    }
+}
+
+/// The admitted package of `row`, or none when it failed. A started row takes
+/// the next start result.
+fn admitted_row(
+    row: Row,
+    started: &mut impl Iterator<Item = io::Result<(Worker, Bound, Value)>>,
+    failed: &mut Vec<LoadFailure>,
+) -> io::Result<Option<Admitted>> {
+    let (place, label) = match row {
+        Row::Failed(failure) => {
+            failed.push(failure);
+            return Ok(None);
+        }
+        Row::Start(place, label) => (place, label),
+    };
+    match started
+        .next()
+        .ok_or_else(|| bad("A worker start is missing."))?
+    {
+        Ok((live, bound, declaration)) => Ok(Some(Admitted(place, live, bound, declaration))),
+        Err(error) => {
+            failed.push(LoadFailure::new(Some(label.0), Some(label.1), &error));
+            Ok(None)
+        }
+    }
+}
+
+struct StartOptions {
+    specs: Vec<vis_config::SettingSpec>,
+    sources: ConfigSources,
+    nested: Option<nested::Door>,
+    automation_input: Option<Arc<std::sync::atomic::AtomicBool>>,
+    activity: Option<Rc<services::activity::Activity>>,
+    /// Boolean runtime settings for the worker hello.
+    worker_settings: Object,
+}
+
+/// Let the worker run its approved programs. `exec_files` apply only under an
+/// `exec_root`: the Linux jail refuses them without one. A worker without an
+/// `exec_root` can run each file that it can read, so it reads the programs.
+#[cfg(any(unix, test))]
+fn grant_programs(profile: &mut vis_policy::Profile, programs: &BTreeMap<String, PathBuf>) {
+    if profile.exec_root.is_some() {
+        profile.exec_files.extend(programs.values().cloned());
+    } else {
+        profile.read_only.extend(programs.values().cloned());
+    }
+}
+
+/// How the worker of a package without loose review runs.
+#[cfg(unix)]
+enum JailMode {
+    /// An installed package with the jail off: it runs as the user.
+    Off,
+    /// An installed package with the jail on, with the session network rules.
+    On(vis_policy::Network),
+    /// A package that nobody installed: jailed, without network.
+    Bare,
+}
+
+/// The jail mode of an installed package in this scope. A configuration that
+/// does not read keeps the jail on without network.
+#[cfg(unix)]
+async fn jail_mode(home: &Path, root: Option<&Path>, sources: ConfigSources) -> JailMode {
+    let jailed = JailMode::On(vis_policy::Network::default());
+    let (Some(home), Ok(root)) = (home.to_str(), root.map(text).transpose()) else {
+        return jailed;
+    };
+    let paths = ConfigPaths {
+        home: home.into(),
+        root: root.map(str::to_owned),
+    };
+    let Ok(config) = Config::read(Rc::new(NativeConfigFiles::default()), paths, sources).await
+    else {
+        return jailed;
+    };
+    let raw = config.raw();
+    if raw.pointer("/jail/enabled") == Some(&Value::Bool(true)) {
+        JailMode::On(crate::policy_settings::network(&raw))
+    } else {
+        JailMode::Off
+    }
+}
+
+/// The session `jail.network` rules for the proxy of an installed package.
+#[cfg(unix)]
+struct Rules {
+    network: vis_policy::Network,
+    home: PathBuf,
+}
+
+#[cfg(unix)]
+impl crate::host::extensions::Gate for Rules {
+    fn refuse<'a>(
+        &'a self,
+        host: &'a str,
+        port: u16,
+        method: Option<&'a str>,
+        path: Option<&'a str>,
+    ) -> crate::host::extensions::Verdict<'a> {
+        let refusal = self
+            .network
+            .decide(host, method, path, Some(port))
+            .err()
+            .map(|refusal| format!("{refusal}: {host}:{port}. Change jail.network to allow it."));
+        Box::pin(async move { refusal })
+    }
+
+    fn floor(&self) -> (vis_policy::Network, Vec<u16>) {
+        (
+            self.network.clone(),
+            crate::host::extensions::gateway_ports(&self.home),
+        )
+    }
+}
+
+struct InstalledLaunch<'a> {
+    resources: &'a Path,
+    run: &'a Path,
+    user: PathBuf,
+    boot: Vec<PathBuf>,
+    policy: Policy,
+    state_directory: Option<PathBuf>,
+    programs: BTreeMap<String, PathBuf>,
+    #[cfg(unix)]
+    mode: JailMode,
+    /// The Vis home of an installed package.
+    #[cfg(unix)]
+    home: Option<PathBuf>,
+}
+
+/// The egress of a jailed worker: through its proxy, or none.
+#[cfg(unix)]
+fn proxy_egress(proxy: Option<&crate::host::extensions::Proxy>) -> Egress {
+    proxy.map_or_else(Egress::default, |proxy| Egress::Proxy {
+        port: proxy.port,
+        loopback: false,
+        loopback_deny: Vec::new(),
+    })
+}
+
+/// The launch of a package worker without loose review. It shares
+/// [`loose_review::worker::Launch`] with loose workers. With the jail off, an
+/// installed package runs as the user with the user's `PATH`.
+#[cfg(unix)]
+async fn installed_launch(launch: InstalledLaunch<'_>) -> io::Result<loose_review::worker::Launch> {
+    let loaded = Jail::load(launch.resources, launch.run)?;
+    let InstalledLaunch {
+        run,
+        user,
+        mut policy,
+        state_directory,
+        programs,
+        mode,
+        home,
+        ..
+    } = launch;
+    let (path, proxy) = match (mode, home) {
+        (JailMode::Off, Some(_)) => {
+            return Ok(loose_review::worker::Launch {
+                jail: Launcher::unconfined(loaded, user.clone(), run.to_owned()),
+                access: None,
+                programs,
+                proxy: None,
+                path: None,
+                homes: loose_review::worker::Homes {
+                    user: Some(user.clone()),
+                    state: state_directory,
+                    real: Some(user),
+                },
+            });
+        }
+        (JailMode::On(network), Some(home)) => {
+            let proxy = if vis_guest::jail::userns::proxy_available() {
+                Some(Arc::new(
+                    crate::host::extensions::Proxy::session(Arc::new(Rules { network, home }))
+                        .await?,
+                ))
+            } else {
+                None
+            };
+            (
+                Some(loose_review::worker::Launch::path(
+                    &programs,
+                    run,
+                    &mut policy,
+                )?),
+                proxy,
+            )
+        }
+        _ => (None, None),
+    };
+    let mut profile = policy
+        .profile(&[], None, proxy_egress(proxy.as_deref()))
+        .ok_or_else(|| bad("The OS jail is required."))?;
+    grant_programs(&mut profile, &programs);
+    profile.read_write.extend(state_directory.clone());
+    let real = path.is_some().then(|| user.clone());
+    Ok(loose_review::worker::Launch {
+        jail: loose::launcher(loaded, user, run, launch.boot, profile),
+        access: None,
+        programs,
+        homes: loose_review::worker::Homes {
+            user: None,
+            state: state_directory.filter(|_| path.is_some()),
+            real,
+        },
+        proxy,
+        path,
+    })
+}
+
+#[cfg(windows)]
+fn installed_launch(launch: InstalledLaunch<'_>) -> io::Result<loose_review::worker::Launch> {
+    let InstalledLaunch {
+        resources,
+        run,
+        user,
+        boot,
+        policy,
+        state_directory,
+        programs,
+        ..
+    } = launch;
+    let mut profile = policy
+        .profile(&[], None, Egress::default())
+        .ok_or_else(|| bad("The OS jail is required."))?;
+    profile.read_write.extend(state_directory);
+    Ok(loose_review::worker::Launch {
+        jail: loose::launcher(Jail::load(resources, run)?, user, run, boot, profile),
+        access: None,
+        programs,
+        proxy: None,
+        path: None,
+        homes: Default::default(),
+    })
+}
+
+/// The services and bind request of one package, before its worker starts.
+struct Prepared {
+    discovered: bool,
+    native_entry: Option<PathBuf>,
+    run: PathBuf,
+    boot: Vec<PathBuf>,
+    namespace: Namespace,
+    relay_root: Option<PathBuf>,
+    owner: String,
+    declaration: Value,
+    relay: Rc<services::Relay>,
+    activity: Rc<services::activity::Activity>,
+    view_binding: Option<Rc<views::Binding>>,
+    bus: Option<services::Bus>,
+    provider: services::CallProvider,
+    services: Arc<services::Services>,
+    bind: Bind,
+    hello_limits: Object,
+    stream_offered: bool,
+    loose_review: Option<(PathBuf, loose_review::Identity)>,
+    policy: Policy,
+    state_directory: Option<String>,
+    programs: BTreeMap<String, PathBuf>,
+    vis_home: Option<PathBuf>,
+    sources: ConfigSources,
+    user: PathBuf,
+}
+
+/// Build the host services of `snapshot` and its bind request.
+fn prepare(
+    runtime: &Package,
+    user: PathBuf,
+    snapshot: Snapshot,
+    host: &HostContext,
+    options: StartOptions,
+) -> io::Result<Prepared> {
+    let StartOptions {
+        specs,
+        sources,
+        nested,
+        automation_input,
+        activity,
+        worker_settings,
+    } = options;
+    let Snapshot {
+        id,
+        scratch,
+        root,
+        declaration,
+        implementation,
+        native_entry,
+        prepared,
+        policy,
+        session_root,
+        source_dir,
+        loose_review,
+        state_directory,
+        vis_home,
+        programs,
+        host_programs,
+        ..
+    } = snapshot;
+    let discovered = source_dir.is_some();
+    let run = if discovered || native_entry.is_some() {
+        scratch.0.join("run")
+    } else {
+        scratch.0.clone()
+    };
+    let mut boot = if native_entry.is_some() {
+        fs::create_dir(&run)?;
+        Vec::new()
+    } else {
+        runtime.boot_paths()
+    };
+    boot.push(root.clone());
+    let namespace = Namespace(id);
+    let settings = services::settings::Settings::start(
+        session_root.as_deref().unwrap_or(&scratch.0),
+        session_root.clone(),
+        specs,
+        host.gateway.clone(),
+        host.session.clone(),
+        sources,
+    );
+    let relay_root = session_root.clone();
+    let scope = vis_tools::native::Scope {
+        session: host.session.clone(),
+        namespace: namespace.clone(),
+        root: session_root.unwrap_or_else(|| scratch.0.clone()),
+        scratch: Some(run.clone()),
+        home: user.clone(),
+    };
+    let files = services::AttachmentAccess::new(scope, &policy, host);
+    let owner = declaration
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad("An extension has no name."))?
+        .to_owned();
+    let relay = Rc::new(services::Relay::default());
+    let activity = activity.unwrap_or_else(|| {
+        services::activity::Activity::new(
+            host.gateway.clone(),
+            host.attachments.clone(),
+            host.session.clone(),
+        )
+    });
+    let view_binding = (automation_input.is_none() && host.gateway.strong_count() > 0)
+        .then(|| views::Binding::start(host.session.clone()));
+    let interactive = view_binding.as_ref().map(|binding| {
+        services::Interactive::start(
+            host.gateway.clone(),
+            host.session.clone(),
+            owner.clone(),
+            Rc::clone(&relay),
+            binding.clone(),
+            activity.clone(),
+        )
+    });
+    let bus = host.gateway.upgrade().map(|_| {
+        services::Bus::start(
+            host.gateway.clone(),
+            owner.clone(),
+            namespace.0.clone(),
+            (!host.session.is_empty()).then(|| host.session.clone()),
+            !discovered,
+            extension_shell(&owner, &declaration, &user, &run),
+        )
+    });
+    let provider = services::CallProvider::default();
+    let env = if discovered {
+        &Value::Null
+    } else {
+        declaration
+            .pointer("/permissions/env")
+            .unwrap_or(&Value::Null)
+    };
+    let state_directory = state_directory
+        .map(|directory| directory.open())
+        .transpose()?;
+    let services = services::Services::new(host.store.clone(), owner.clone())
+        .with_state_directory(state_directory.clone())
+        .with_attachments(files)
+        .with_caller(host)
+        .with_interactive(interactive, automation_input)
+        .with_bus(bus.clone())
+        .with_settings(settings)
+        .with_scratch(run.clone(), scratch)
+        .with_host_env(env)
+        .with_host_exec(
+            host_programs,
+            user.clone(),
+            relay_root.clone(),
+            vis_home.clone(),
+        )
+        .with_nested(nested)
+        .with_provider(provider.clone());
+    let bind = Bind {
+        package: None,
+        environment: None,
+        package_dir: text(&root)?.into(),
+        declaration: declaration
+            .as_object()
+            .cloned()
+            .ok_or_else(|| bad("Use a package declaration object."))?,
+        implementation,
+        prepared,
+        origin: discovered.then_some(BindOrigin::Discovered),
+        source_dir: source_dir
+            .as_deref()
+            .map(text)
+            .transpose()?
+            .map(str::to_owned),
+        access_requests: discovered.then_some(true),
+    };
+    let stream_offered = bus.is_some() && !host.session.is_empty();
+    let mut hello_limits = worker_settings;
+    if stream_offered {
+        hello_limits.insert("gateway_stream".into(), Value::Bool(true));
+    }
+    Ok(Prepared {
+        discovered,
+        native_entry,
+        run,
+        boot,
+        namespace,
+        relay_root,
+        owner,
+        declaration,
+        relay,
+        activity,
+        view_binding,
+        bus,
+        provider,
+        services: Arc::new(services),
+        bind,
+        hello_limits,
+        stream_offered,
+        loose_review,
+        policy,
+        state_directory,
+        programs,
+        vis_home,
+        sources,
+        user,
+    })
+}
+
+/// Bind the package of `prepared` on its started worker and check the answer.
+/// A loose reviewed worker brings its bind answer in `bound`.
+async fn finish(
+    prepared: Prepared,
+    peer: Box<dyn RuntimeWorker>,
+    hello: &vis_guest::runtime::Capabilities,
+    bound: Option<Bound>,
+    host: &HostContext,
+) -> io::Result<(Worker, Bound, Value)> {
+    let Prepared {
+        discovered,
+        relay_root,
+        owner,
+        declaration,
+        relay,
+        activity,
+        view_binding,
+        bus,
+        provider,
+        bind,
+        stream_offered,
+        native_entry,
+        vis_home,
+        user,
+        ..
+    } = prepared;
+    if let Some(bus) = &bus {
+        bus.set_call_owned(hello.supports(CALL_OWNED_BUS));
+        bus.set_gateway_stream(stream_offered && hello.supports(GATEWAY_STREAM));
+    }
+    let peer = services::WorkerPeer::new(peer, relay_root, host.session.clone());
+    relay.install(&peer, hello, host.attachments.clone());
+    let bound = if let Some(bound) = bound {
+        bound
+    } else {
+        peer.bind(bind)
+            .await
+            .map_err(|error| io::Error::other(error.message))?
+    };
+    if let Some(vis_home) = vis_home.filter(|_| !discovered && native_entry.is_none()) {
+        let host = check_installed_bind(&declaration, &bound)?;
+        let (read, read_write) = grants::host_roots(&host, &user, &vis_home)?;
+        if let Some(bus) = &bus {
+            bus.grant(read, read_write);
+        }
+    } else {
+        check_bind(&declaration, &bound)?;
+    }
+    if let Some(binding) = &view_binding {
+        binding.bind(&(peer.clone() as Rc<dyn RuntimeWorker>), &bound);
+    }
+    Ok((
+        Worker {
+            peer,
+            discovered,
+            owner,
+            views: view_binding,
+            provider,
+            activity,
+        },
+        bound,
+        declaration,
+    ))
+}
+
+fn start<'a>(
+    runtime: Arc<Package>,
+    resources: &'a Path,
+    user: PathBuf,
+    snapshot: Snapshot,
+    host: &'a HostContext,
+    options: StartOptions,
+) -> vis_gateway_core::ports::LocalBoxFuture<'a, io::Result<(Worker, Bound, Value)>> {
+    start_pooled(runtime, resources, user, snapshot, host, options, None)
+}
+
+fn start_pooled<'a>(
+    runtime: Arc<Package>,
+    resources: &'a Path,
+    user: PathBuf,
+    snapshot: Snapshot,
+    host: &'a HostContext,
+    options: StartOptions,
+    pool: Option<Rc<pool::Pool>>,
+) -> vis_gateway_core::ports::LocalBoxFuture<'a, io::Result<(Worker, Bound, Value)>> {
+    Box::pin(async move {
+        let mut prepared = prepare(&runtime, user, snapshot, host, options)?;
+        #[cfg(test)]
+        let native_started = prepared.native_entry.is_some().then(Instant::now);
+        let (peer, hello, bound) = if let Some((home, identity)) = prepared.loose_review.take() {
+            #[cfg(unix)]
+            let shared = match pool {
+                Some(pool)
+                    if matches!(
+                        jail_mode(&home, prepared.relay_root.as_deref(), prepared.sources).await,
+                        JailMode::Off
+                    ) =>
+                {
+                    Some(loose::managed::Shared {
+                        pool,
+                        resources: resources.to_owned(),
+                        owner: prepared.owner.clone(),
+                        lanes: std::cell::Cell::new(1),
+                    })
+                }
+                _ => None,
+            };
+            let (peer, hello, bound) = loose::managed::WorkerLaunch {
+                runtime,
+                home,
+                identity,
+                user: prepared.user.clone(),
+                root: prepared.relay_root.clone(),
+                sources: prepared.sources,
+                jail: loose::load_jail(resources, &prepared.run)?,
+                run: prepared.run.clone(),
+                policy: prepared.policy.clone(),
+                boot: prepared.boot.clone(),
+                bind: prepared.bind.clone(),
+                hello_limits: prepared.hello_limits.clone(),
+                session: host.session.clone(),
+                namespace: prepared.namespace.clone(),
+                services: prepared.services.clone(),
+                #[cfg(unix)]
+                shared,
+            }
+            .start()
+            .await?;
+            (peer, hello, Some(bound))
+        } else {
+            let (peer, hello) = installed_worker(runtime, resources, &prepared, pool).await?;
+            (peer, hello, None)
+        };
+        let result = finish(prepared, peer, &hello, bound, host).await;
+        #[cfg(test)]
+        if let Some(started) = native_started.filter(|_| result.is_ok()) {
+            eprintln!("Native worker start to Bind: {:?}", started.elapsed());
+        }
+        result
+    })
+}
+
+/// Start and greet the worker of one installed package.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the launcher, transport source and greeting share one prepared worker"
+)]
+async fn installed_worker(
+    runtime: Arc<Package>,
+    resources: &Path,
+    prepared: &Prepared,
+    pool: Option<Rc<pool::Pool>>,
+) -> io::Result<(Box<dyn RuntimeWorker>, vis_guest::runtime::Capabilities)> {
+    #[cfg(unix)]
+    let mode = match &prepared.vis_home {
+        Some(home) => jail_mode(home, prepared.relay_root.as_deref(), prepared.sources).await,
+        None => JailMode::Bare,
+    };
+    #[cfg(unix)]
+    if let Some(pool) =
+        pool.filter(|_| prepared.native_entry.is_none() && matches!(mode, JailMode::Off))
+        && let Some(worker) = pool.package(runtime.clone(), resources, prepared).await?
+    {
+        return Ok(worker);
+    }
+    #[cfg(not(unix))]
+    let _ = pool;
+    let launcher = installed_launch(InstalledLaunch {
+        resources,
+        run: &prepared.run,
+        user: prepared.user.clone(),
+        boot: prepared.boot.clone(),
+        policy: prepared.policy.clone(),
+        state_directory: prepared.state_directory.clone().map(PathBuf::from),
+        programs: prepared.programs.clone(),
+        #[cfg(unix)]
+        mode,
+        #[cfg(unix)]
+        home: prepared.vis_home.clone(),
+    });
+    #[cfg(unix)]
+    let launcher = launcher.await;
+    let launcher = Arc::new(launcher?);
+    let descriptor = runtime.descriptor().clone();
+    let mut peer = if let Some(entry) = &prepared.native_entry {
+        PackageRuntime::native(
+            entry.clone(),
+            prepared.run.clone(),
+            launcher,
+            prepared.services.clone(),
+            prepared.namespace.clone(),
+        )
+    } else {
+        PackageRuntime::new(
+            runtime,
+            prepared.run.clone(),
+            prepared.run.clone(),
+            launcher,
+            prepared.services.clone(),
+            prepared.namespace.clone(),
+        )
+    };
+    // Keep the worker's standard error: it names the cause when the worker stops.
+    if let Some(logs) = prepared
+        .vis_home
+        .as_deref()
+        .and_then(crate::host::runtime::worker_log_dir)
+    {
+        peer = peer.with_logs(logs);
+    }
+    let peer = if prepared.native_entry.is_some() {
+        peer.start_native()
+    } else {
+        peer.start(descriptor, Role::Extension)
+    }
+    .await
+    .map_err(|error| io::Error::other(error.message))?;
+    let hello = peer
+        .hello(Hello {
+            protocol_version: PROTOCOL_VERSION,
+            role: Role::Extension,
+            limits: prepared.hello_limits.clone(),
+        })
+        .await
+        .map_err(|error| io::Error::other(error.message))?;
+    Ok((peer, hello))
+}
+
+impl Extensions {
+    pub(in crate::host) fn advertised_alias(decl: &Value) -> Option<&str> {
+        let alias = decl["alias"].as_str()?;
+        let mut tools = declared_tools(decl).peekable();
+        (tools.peek().is_none() || tools.any(|(_, tool)| tool["hidden"] != true)).then_some(alias)
+    }
+
+    pub(in crate::host) fn cancelled_activity(
+        &self,
+        run: &vis_engine::driver::Run,
+        iteration: u64,
+        index: usize,
+    ) -> Option<Value> {
+        self.activity.as_ref()?.cancel(run, iteration, index)
+    }
+
+    pub(in crate::host) fn clear_activity(&self) {
+        if let Some(activity) = &self.activity {
+            activity.clear();
+        }
+    }
+
+    /// Whether a scope would offer a provider, read from the reviewed
+    /// declarations without starting a worker.
+    pub(in crate::host) async fn declares_providers(
+        home: PathBuf,
+        root: Option<PathBuf>,
+        resources: &Path,
+        realm: ConfigSources,
+        runtime: Arc<Package>,
+    ) -> io::Result<bool> {
+        let bound = if can_extend(&runtime) {
+            interpreter::bind_scope(runtime.clone(), &home).await.ok()
+        } else {
+            None
+        };
+        let chosen = bound.as_ref().unwrap_or(&runtime);
+        let (snapshots, _, _, _) =
+            review(home, root, resources, realm, chosen, bound.is_some()).await?;
+        Ok(snapshots
+            .iter()
+            .any(|item| providers::declared(&item.declaration).next().is_some()))
+    }
+
+    pub(in crate::host) fn load_report<'a>(
+        home: PathBuf,
+        root: Option<PathBuf>,
+        resources: &'a Path,
+        realm: ConfigSources,
+        runtime: Arc<Package>,
+        host: HostContext,
+    ) -> vis_gateway_core::ports::LocalBoxFuture<'a, io::Result<LoadReport>> {
+        Box::pin(async move {
+            let mut failure = None;
+            let bound = if can_extend(&runtime) {
+                interpreter::bind_scope(runtime.clone(), &home)
+                    .await
+                    .map_err(|error| {
+                        failure = Some(LoadFailure::new(
+                            Some(runtime.descriptor().id.clone()),
+                            None,
+                            &error,
+                        ));
+                    })
+                    .ok()
+            } else {
+                None
+            };
+            let runtime_enabled = bound.is_some();
+            let runtime = bound.unwrap_or(runtime);
+            let (snapshots, mut failed, home, user) = review(
+                home,
+                root.clone(),
+                resources,
+                realm,
+                &runtime,
+                runtime_enabled,
+            )
+            .await?;
+            failed.extend(failure);
+            let worker_settings =
+                hello_settings(&home, root.as_deref(), realm, &runtime.descriptor().id).await;
+            let mut result = Self {
+                session: (!host.session.is_empty()).then(|| host.session.clone()),
+                active: host.attachments.clone(),
+                activity: Some(services::activity::Activity::new(
+                    host.gateway.clone(),
+                    host.attachments.clone(),
+                    host.session.clone(),
+                )),
+                ..Self::default()
+            };
+            let mut admitted = Vec::new();
+            // The loader owns the tool map. The map is shared only after the last worker.
+            let mut tools = BTreeMap::new();
+            let dispatcher = (!host.session.is_empty() && host.gateway.strong_count() > 0)
+                .then(nested::Dispatcher::channel);
+            let declarations: Vec<_> = snapshots
+                .iter()
+                .map(|row| services::settings::declarations(&row.declaration, row.project))
+                .collect();
+            let mut claimed: BTreeMap<_, usize> = vis_config::settings::builtins()
+                .iter()
+                .map(|spec| (spec.id.as_str(), 1))
+                .collect();
+            for spec in declarations.iter().flatten() {
+                *claimed.entry(spec.id.as_str()).or_default() += 1;
+            }
+            // Start the workers that the session needs at once at the same time.
+            // Admit them in declaration order after all have answered.
+            let mut rows = Vec::new();
+            let mut starts = Vec::new();
+            let load = Load {
+                pool: Rc::new(pool::Pool::new(&snapshots, &host.session)),
+                runtime: &runtime,
+                resources,
+                user: &user,
+                host: &host,
+                dispatcher: dispatcher.as_ref(),
+                activity: result.activity.as_ref(),
+                worker_settings: &worker_settings,
+                realm,
+            };
+            for (snapshot, specs) in snapshots.into_iter().zip(&declarations) {
+                rows.push(load.plan(&claimed, snapshot, specs, &mut starts));
+            }
+            let mut started = join_all(starts).await.into_iter();
+            for row in rows {
+                if let Some(row) = admitted_row(row, &mut started, &mut failed)? {
+                    result.admit(&mut tools, row, &mut admitted);
+                }
+            }
+            result.tools = Rc::new(tools);
+            if let Some(dispatcher) = dispatcher {
+                dispatcher.start(&result);
+            }
+            Ok((result, admitted, failed))
+        })
+    }
+
+    /// One worker, with its tools shared at once.
+    #[cfg(test)]
+    fn with_worker(worker: Worker, bound: Bound, decl: &Value) -> Self {
+        let mut extensions = Self::default();
+        let mut tools = BTreeMap::new();
+        extensions.add(&mut tools, worker, bound, decl);
+        extensions.tools = Rc::new(tools);
+        extensions
+    }
+
+    fn admit(
+        &mut self,
+        tools: &mut BTreeMap<String, Export>,
+        Admitted(place, worker, bound, declaration): Admitted,
+        admitted: &mut Vec<Value>,
+    ) {
+        if let Some(door) = &place.door {
+            door.place(self.workers.len());
+        }
+        self.add(tools, worker, bound, &declaration);
+        if let Some(project) = place.project {
+            self.guidance_roots.push(project);
+        }
+        if place.from_project
+            && let Some(name) = declaration.get("name").and_then(Value::as_str)
+        {
+            self.project_names.insert(name.into());
+        }
+        admitted.push(declaration);
+    }
+
+    fn add(
+        &mut self,
+        tools: &mut BTreeMap<String, Export>,
+        worker: Worker,
+        bound: Bound,
+        decl: &Value,
+    ) {
+        let index = self.workers.len();
+        let loose = worker.discovered;
+        self.workers.push(Rc::new(worker));
+        self.add_providers(index, &bound, decl);
+        let grouped = items(&decl["groups"]).next().is_some();
+        let alias = decl["alias"]
+            .as_str()
+            .or_else(|| decl["name"].as_str())
+            .unwrap_or_default();
+        for (group, tool) in declared_tools(decl) {
+            let Some(id) = tool["id"].as_str() else {
+                continue;
+            };
+            let target = group.map_or_else(|| id.into(), |group| format!("{group}.{id}"));
+            let public = if loose {
+                target.clone()
+            } else if grouped {
+                format!("{}.{}", group.unwrap_or(alias), id)
+            } else {
+                format!("{alias}/{id}")
+            };
+            let public = public.replace('-', "_");
+            if crate::host::callbacks::reserved(&public)
+                || tools
+                    .keys()
+                    .any(|name| crate::host::callbacks::same_binding(name, &public))
+            {
+                continue;
+            }
+            let binding = declared_binding(loose, group, id, tool);
+            tools.entry(public).or_insert_with(|| Export {
+                worker: index,
+                target,
+                declaration: tool.clone(),
+                binding,
+            });
+        }
+        self.hooks.extend(declared_hooks(decl, &bound, index));
+        if decl["context"].is_object() && bound.bound.iter().any(|id| id == "context") {
+            self.context_workers.push(index);
+        }
+        let callback = decl["prompt"].is_object() && bound.bound.iter().any(|id| id == "prompt");
+        if let Some(text) = extension_prompt(decl, bound.prompt, callback) {
+            self.prompts.push(Prompt {
+                worker: callback.then_some(index),
+                text,
+            });
+        }
+    }
+
+    pub(in crate::host) fn names(&self) -> impl Iterator<Item = &String> {
+        self.tools.keys()
+    }
+
+    pub(in crate::host) fn declarations(&self) -> impl Iterator<Item = ToolBinding> + '_ {
+        self.tools.iter().map(|(name, export)| {
+            let row = &export.declaration;
+            ToolBinding {
+                tool: export.binding.clone().unwrap_or_else(|| name.clone()),
+                contract: binding_contract(name, row, export.binding.is_some()),
+                summary: row["doc"].as_str().unwrap_or_default().into(),
+                public_contract: public_contract(row),
+            }
+        })
+    }
+
+    pub(in crate::host) fn description(&self, text: &mut String) {
+        use std::fmt::Write as _;
+        for tool in self.declarations().filter(|tool| {
+            self.export(&tool.tool)
+                .is_none_or(|export| export.declaration["hidden"] != true)
+        }) {
+            let _ = write!(text, "\n\nCall {} in a session block", tool.tool);
+            if tool.tool.contains(['.', '/']) {
+                let _ = write!(
+                    text,
+                    " ({} in a runtime without namespaces)",
+                    tool.tool.replace(['.', '/'], "_")
+                );
+            }
+            let _ = write!(
+                text,
+                ". {}\nParameters: {}",
+                tool.summary, tool.contract["parameters"]
+            );
+        }
+    }
+
+    /// True when a package declared a hook for the operation `op`.
+    pub(in crate::host) fn has_op_hooks(&self, op: &str) -> bool {
+        self.hooks.iter().any(|hook| hook.covers(op))
+    }
+
+    /// Run each `before` hook of `op` in order with the hook payload of the
+    /// extension host contract. The first `block` decision refuses the operation
+    /// with its reason. A hook that fails or times out does not stop the operation.
+    pub(in crate::host) async fn before_op(&self, op: &str, payload: &Object) -> Option<String> {
+        for hook in self.hooks.iter().filter(|h| h.is_before && h.covers(op)) {
+            let Some(reply) = self.call_hook(hook, payload.clone()).await else {
+                continue;
+            };
+            if let Some(refusal) = hook_refusal(&reply) {
+                return Some(refusal);
+            }
+        }
+        None
+    }
+
+    /// Run each `after` hook of `op`. An `is_async` hook runs in the background,
+    /// so the result does not wait for it.
+    pub(in crate::host) async fn after_op(&self, op: &str, payload: &Object) {
+        for hook in self.hooks.iter().filter(|h| !h.is_before && h.covers(op)) {
+            let call = self.call_hook(hook, payload.clone());
+            if hook.is_async {
+                detach(call);
+            } else {
+                call.await;
+            }
+        }
+    }
+
+    fn call_hook(
+        &self,
+        hook: &OpHook,
+        payload: Object,
+    ) -> impl Future<Output = Option<Value>> + 'static {
+        let worker = self.workers.get(hook.worker).cloned();
+        let target = hook.target.clone();
+        let session = self.session.clone().unwrap_or_default();
+        let call = views::callback(target.clone(), &session, payload);
+        async move {
+            let (worker, call) = (worker?, call?);
+            // The worker gets the same budget. Its own short default ended the
+            // lane after 5 seconds, and each later hook of the turn then failed.
+            let reply = tokio::time::timeout(
+                Duration::from_secs(HOOK_SECONDS + 1),
+                worker.peer.timed_call(call, HOOK_SECONDS * 1000),
+            )
+            .await;
+            match reply {
+                Ok(Ok(value)) => Some(value),
+                Ok(Err(fault)) => hook_failed(&session, &worker.owner, &target, &fault.message),
+                Err(_) => hook_failed(&session, &worker.owner, &target, "The hook timed out."),
+            }
+        }
+    }
+
+    pub(in crate::host) fn static_prompts(&self) -> Vec<vis_engine::prompt::Extension> {
+        self.prompts.iter().map(|row| row.text.clone()).collect()
+    }
+
+    pub(in crate::host) async fn prompts(
+        &self,
+        facts: &vis_gateway_core::store::SessionFacts,
+        child: bool,
+    ) -> Vec<vis_engine::prompt::Extension> {
+        let mut result = Vec::new();
+        for Prompt { worker, text } in &self.prompts {
+            let mut text = text.clone();
+            if let Some(worker) = *worker {
+                let Some(slot) = callback_slot(&mut text, child) else {
+                    result.push(text);
+                    continue;
+                };
+                let supplied = self
+                    .facts_callback(worker, facts, "prompt")
+                    .await
+                    .and_then(|v| v.as_str().filter(|s| !s.is_empty()).map(str::to_owned));
+                *slot = supplied.or_else(|| slot.take().filter(|old| !old.is_empty()));
+                if slot.is_none() {
+                    continue;
+                }
+            }
+            result.push(text);
+        }
+        result
+    }
+
+    /// Sample once per turn so the prompt and all blocks see the same facts.
+    pub(in crate::host) async fn context_facts(
+        &self,
+        facts: &vis_gateway_core::store::SessionFacts,
+    ) -> Object {
+        let mut fields = Object::new();
+        for &worker in &self.context_workers {
+            let Some(Value::Object(values)) = self.facts_callback(worker, facts, "context").await
+            else {
+                continue;
+            };
+            for (key, value) in values {
+                fields.entry(key).or_insert(value);
+            }
+        }
+        fields
+    }
+
+    async fn facts_callback(
+        &self,
+        worker: usize,
+        facts: &vis_gateway_core::store::SessionFacts,
+        target: &str,
+    ) -> Option<Value> {
+        let root = facts
+            .root
+            .as_ref()
+            .map(PathBuf::from)
+            .or_else(|| env::current_dir().ok())?;
+        let root = root.to_str()?;
+        let session = self.session.as_ref()?;
+        let id = crate::server::NativeRandom.uuid()?;
+        let arguments = Object::from_iter([
+            ("cwd".into(), json!(root)),
+            ("session_root".into(), json!(root)),
+            ("project_root".into(), json!(root)),
+            ("session_id".into(), json!(session)),
+            ("channel".into(), json!(facts.session.channel)),
+        ]);
+        let live = self.workers.get(worker)?;
+        let callback = live.peer.request(Frame::Call(Call {
+            package: None,
+            call: CallId(id),
+            target: target.into(),
+            kind: CallKind::Callback,
+            arguments,
+            context: vis_engine::context::SessionContext::extension(session),
+        }));
+        tokio::time::timeout(Duration::from_secs(10), callback)
+            .await
+            .ok()?
+            .ok()
+    }
+
+    fn export(&self, name: &str) -> Option<&Export> {
+        self.tools.get(name).or_else(|| {
+            self.tools
+                .values()
+                .find(|export| export.binding.as_deref() == Some(name))
+        })
+    }
+
+    pub(in crate::host) fn contains(&self, name: &str) -> bool {
+        self.export(name).is_some()
+    }
+
+    pub(in crate::host) async fn call(
+        &self,
+        name: &str,
+        args: HostArguments,
+    ) -> Result<Value, vis_gateway_core::ApiError> {
+        use vis_gateway_core::ApiError;
+        let unavailable = || {
+            ApiError::new(
+                404,
+                "extension-tool-unavailable",
+                "This extension tool is not available.",
+            )
+        };
+        let export = self.export(name).ok_or_else(unavailable)?;
+        nested::invoke(
+            self.workers.get(export.worker).ok_or_else(unavailable)?,
+            export,
+            args,
+            nested::Scope {
+                session: self.session.as_deref(),
+                active: &self.active,
+                chains: &self.chains,
+            },
+            Vec::new(),
+        )
+        .await
+    }
+}
+
+fn extension_prompt(
+    decl: &Value,
+    bound: Option<String>,
+    callback: bool,
+) -> Option<vis_engine::prompt::Extension> {
+    let name = decl["name"].as_str()?;
+    let mut text = decl["prompt"].as_str().unwrap_or_default().to_owned();
+    if let Some(bound) = bound.filter(|s| !s.is_empty()) {
+        if !text.is_empty() {
+            text.push_str("\n\n");
+        }
+        text.push_str(&bound);
+    }
+    if text.is_empty() && !callback {
+        return None;
+    }
+    let mut prompt = vis_engine::prompt::Extension {
+        name: name.into(),
+        alias: decl["alias"].as_str().map(str::to_owned),
+        builtin: false,
+        common: None,
+        leader: None,
+        subagent: None,
+    };
+    let audience = decl["prompt_audience"]
+        .as_str()
+        .or_else(|| decl["prompt"]["audience"].as_str());
+    *match audience {
+        Some("leader") => &mut prompt.leader,
+        Some("subagent") => &mut prompt.subagent,
+        _ => &mut prompt.common,
+    } = Some(text);
+    Some(prompt)
+}
+
+fn arguments(tool: &Value, args: HostArguments) -> Option<Object> {
+    let parameters: Vec<_> = items(&tool["parameters"]).collect();
+    let mut input = args.kwargs.unwrap_or_default();
+    if args.args.len() > parameters.len() {
+        return None;
+    }
+    for (value, param) in args.args.into_iter().zip(&parameters) {
+        if input
+            .insert(param["name"].as_str()?.into(), value)
+            .is_some()
+        {
+            return None;
+        }
+    }
+    let mut out = Object::new();
+    for param in parameters {
+        let key = param["name"].as_str()?;
+        let mut value = input.remove(key);
+        for alias in items(&param["aliases"]) {
+            if let Some(aliased) = input.remove(alias.as_str()?)
+                && value.replace(aliased).is_some()
+            {
+                return None;
+            }
+        }
+        if let Some(value) = value.or_else(|| param.get("default").cloned()) {
+            let ty = &param["type"];
+            if !ty.as_array().map_or_else(
+                || matches_type(ty, &value),
+                |allowed| allowed.iter().any(|ty| matches_type(ty, &value)),
+            ) {
+                return None;
+            }
+            out.insert(key.into(), value);
+        } else if param["required"] == true {
+            return None;
+        }
+    }
+    input.is_empty().then_some(out)
+}
+
+fn matches_type(ty: &Value, value: &Value) -> bool {
+    match ty.as_str() {
+        Some("null") => value.is_null(),
+        Some("boolean") => value.is_boolean(),
+        Some("integer") => value.is_i64() || value.is_u64(),
+        Some("number") => value.is_number(),
+        Some("string") => value.is_string(),
+        Some("array") => value.is_array(),
+        Some("object") => value.is_object(),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn worker_starts_overlap_and_keep_their_order() {
+        // User report: each new session waited about 3.5 seconds while its seven
+        // extension workers started one after another.
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let first: vis_gateway_core::ports::LocalBoxFuture<'_, u8> = Box::pin(async move {
+            rx.await.ok();
+            1
+        });
+        let second: vis_gateway_core::ports::LocalBoxFuture<'_, u8> = Box::pin(async move {
+            tx.send(()).ok();
+            2
+        });
+        let started = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            join_all(vec![first, second]),
+        )
+        .await
+        .expect("the first start waits for the second");
+        assert_eq!(started, [1, 2]);
+    }
+
+    #[test]
+    fn a_worker_without_an_exec_root_reads_its_programs() {
+        // CI report: on Linux, "The reviewed worker executable changed" stopped
+        // each jailed installed package with an approved program.
+        let programs = BTreeMap::from([("sh".to_owned(), PathBuf::from("/usr/bin/dash"))]);
+        let mut profile = vis_policy::Profile::default();
+        grant_programs(&mut profile, &programs);
+        assert!(profile.exec_files.is_empty());
+        assert!(profile.read_only.contains(&PathBuf::from("/usr/bin/dash")));
+        profile.exec_root = Some(PathBuf::from("/runtime"));
+        grant_programs(&mut profile, &programs);
+        assert_eq!(profile.exec_files, [PathBuf::from("/usr/bin/dash")]);
+    }
+
+    #[test]
+    fn a_package_from_another_runtime_version_names_the_repair() {
+        // User report: each installed package said only "No such file or directory".
+        let error = approval_gap(io::Error::from(ErrorKind::NotFound), "rt-test");
+        assert!(
+            error
+                .to_string()
+                .contains("vis-agent extension sync --trust"),
+            "{error}"
+        );
+        let other = approval_gap(io::Error::other("Bad receipt."), "rt-test");
+        assert_eq!(other.to_string(), "Bad receipt.");
+    }
+
+    #[test]
+    fn a_package_dispatches_each_bound_operation_hook() {
+        // User report: the vis-review hook never ran after a py3 block.
+        let decl = json!({"hooks":[
+            {"id":"after_step","handler":"after_step","phase":"after","ops":["py3"],"is_async":true},
+            {"id":"before_block","handler":"before_block","phase":"before","ops":["py*"]},
+            {"id":"unbound","handler":"unbound","phase":"before","ops":["py3"]}
+        ]});
+        let bound = Bound {
+            bound: vec!["hooks/after_step".into(), "hooks/before_block".into()],
+            grants: None,
+            prompt: None,
+        };
+        let hooks = declared_hooks(&decl, &bound, 3);
+        let rows: Vec<_> = hooks
+            .iter()
+            .map(|h| {
+                (
+                    h.target.as_str(),
+                    h.is_before,
+                    h.is_async,
+                    h.worker,
+                    h.covers("py3"),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("hooks/after_step", false, true, 3, true),
+                ("hooks/before_block", true, false, 3, true)
+            ]
+        );
+        assert!(!hooks[0].covers("bash"));
+        let extensions = Extensions {
+            hooks,
+            ..Extensions::default()
+        };
+        assert!(extensions.has_op_hooks("py3"));
+        assert!(!extensions.has_op_hooks("bash"));
+    }
+
+    #[tokio::test]
+    async fn a_hook_gets_the_hook_budget_and_not_the_short_request_deadline() {
+        // User report: "hooks/before_block failed: The runtime worker did not reply
+        // before its deadline", then "The runtime worker stopped" for each later block.
+        struct Slow(Rc<std::cell::Cell<Option<u64>>>);
+        impl RuntimeWorker for Slow {
+            fn abort(&self) {}
+            fn request(&self, _op: Frame) -> vis_guest::runtime::RuntimeFuture<'_, Value> {
+                Box::pin(async {
+                    Err(vis_guest::runtime::Fault {
+                        code: "runtime-timeout".into(),
+                        message: "5 s".into(),
+                        data: None,
+                    })
+                })
+            }
+            fn timed_call(
+                &self,
+                _call: Call,
+                timeout_ms: u64,
+            ) -> vis_guest::runtime::RuntimeFuture<'_, Value> {
+                self.0.set(Some(timeout_ms));
+                Box::pin(async { Ok(json!({"marker":"block","reason":"Checked."})) })
+            }
+        }
+        let budget = Rc::new(std::cell::Cell::new(None));
+        let decl = json!({"hooks":[{"id":"before_block","handler":"before_block",
+            "phase":"before","ops":["py3"]}]});
+        let bound = Bound {
+            bound: vec!["hooks/before_block".into()],
+            grants: None,
+            prompt: None,
+        };
+        let mut extensions = Extensions::default();
+        extensions.add(
+            &mut BTreeMap::new(),
+            Worker {
+                peer: services::WorkerPeer::new(
+                    Box::new(Slow(budget.clone())),
+                    None,
+                    String::new(),
+                ),
+                discovered: false,
+                owner: "slow".into(),
+                views: None,
+                provider: Default::default(),
+                activity: services::activity::Activity::new(
+                    Default::default(),
+                    Default::default(),
+                    String::new(),
+                ),
+            },
+            bound,
+            &decl,
+        );
+        let refusal = extensions.before_op("py3", &Object::new()).await;
+        assert_eq!(refusal.as_deref(), Some("Checked."));
+        assert_eq!(budget.get(), Some(HOOK_SECONDS * 1000));
+    }
+
+    #[test]
+    fn a_block_decision_refuses_the_operation() {
+        let block = json!({"marker":"block","reason":"No writes.","hint":"Use a patch."});
+        vis_testkit::assert_schema("gateway", "hook_block", &block);
+        assert_eq!(
+            hook_refusal(&block).as_deref(),
+            Some("No writes.\nUse a patch.")
+        );
+        assert_eq!(hook_refusal(&json!(null)), None);
+        assert_eq!(hook_refusal(&json!({"marker":"env","env":{}})), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_session_root_whose_vis_folder_is_the_home_loads_each_extension_once() {
+        let root = env::temp_dir().join(format!("vis-scope-{}", std::process::id()));
+        let home = root.join("home");
+        let session_root = root.join("project");
+        std::fs::create_dir_all(home.join("extensions")).unwrap();
+        std::fs::create_dir_all(&session_root).unwrap();
+        std::os::unix::fs::symlink(&home, session_root.join(".vis")).unwrap();
+        let scopes: Vec<_> = directories(&home, &root, Some(&session_root))
+            .map(|(scope, _)| scope)
+            .collect();
+        std::fs::remove_dir_all(&root).unwrap();
+        if env::var_os("VIS_EXTENSIONS_DIR").is_none() {
+            assert_eq!(scopes, ["global"]);
+        }
+    }
+
+    #[test]
+    fn an_extension_shell_gets_the_declared_grants_without_the_session_root() {
+        let declaration = json!({"permissions":{"files":[
+            {"path":"~/cache","mode":"read_write","reason":"Cache."},
+            {"path":"/opt/jdk","mode":"read","reason":"Toolchain."},
+            {"path":"${root}","mode":"read_write","reason":"Edit files."}
+        ]}});
+        let shell = extension_shell(
+            "pack",
+            &declaration,
+            Path::new("/home/u"),
+            Path::new("/tmp/w"),
+        );
+        assert_eq!(shell.name, "pack");
+        assert_eq!(shell.read, ["/opt/jdk"]);
+        assert_eq!(shell.read_write, ["/home/u/cache"]);
+        assert_eq!(shell.scratch, "/tmp/w");
+    }
+
+    #[test]
+    fn a_loose_group_tool_binds_its_declared_signature_by_group_and_id() {
+        let parameter = json!({"name":"limit","kind":"positional_only","required":false,
+            "has_default":true,"default_is_none":false,"default_source":"10",
+            "type":{"kind":"scalar","name":"int"}});
+        let contract = json!({"version":1,"name":"search.pages","tag":"observation",
+            "description":"Read pages.","signature":"(limit=10, /)","parameters":[parameter]});
+        let tool = json!({"id":"pages","doc":"Read pages.",
+            "parameters":[{"name":"limit","required":false}],"result":true,"contract":contract});
+        let binding = declared_binding(true, Some("search"), "pages", &tool);
+        assert_eq!(binding.as_deref(), Some("search/pages"));
+        assert_eq!(
+            declared_binding(true, None, "pages", &tool).as_deref(),
+            Some("pages")
+        );
+        assert_eq!(
+            declared_binding(false, Some("search"), "pages", &tool),
+            None
+        );
+        let plain = json!({"id":"pages","parameters":[]});
+        assert_eq!(
+            declared_binding(true, Some("search"), "pages", &plain),
+            None
+        );
+        assert_eq!(
+            Value::Object(binding_contract("search/pages", &tool, true)),
+            json!({"declared_signature":true,"parameters":[{"name":"limit","required":false,
+                "kind":"positional_only","has_default":true,"default_is_none":false}]})
+        );
+        assert_eq!(
+            Value::Object(binding_contract("pages", &tool, false)),
+            json!({"parameters":[{"name":"limit","required":false}]})
+        );
+        assert_eq!(
+            Value::Object(binding_contract("py.format_code", &tool, false)),
+            json!({"parameters":[{"name":"limit","required":false}],
+                "path":["py","format_code"]})
+        );
+    }
+
+    #[test]
+    fn a_declared_callable_contract_keeps_its_return_type() {
+        let returns = json!({"kind":"record","name":"Pages","sequence_field":"items",
+            "fields":[{"name":"items","required":true,"has_default":false,"default_is_none":false,
+                "type":{"kind":"generic","name":"list","arguments":[{"kind":"scalar","name":"str"}]}}]});
+        let contract = json!({"version":1,"name":"pages","tag":"observation",
+            "description":"Read pages.","signature":"()","parameters":[],"returns":returns});
+        let tool = json!({"id":"pages","doc":"Read pages.","parameters":[],"result":true,
+            "contract":contract});
+        let public = Value::Object(public_contract(&tool).unwrap());
+        assert_eq!(public["returns"], returns);
+        assert_eq!(public.get("name"), None);
+        assert_eq!(public.get("signature"), None);
+        assert_eq!(public["tag"], "observation");
+    }
+
+    #[tokio::test]
+    async fn extension_hello_reads_the_runtime_settings_of_its_scope() {
+        let home = std::env::temp_dir().join(format!("vis-hello-{}", std::process::id()));
+        let root = home.join("project");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            home.join("config.yml"),
+            "runtime_settings:\n  fixture:\n    strict: true\n    token: secret\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("vis.yml"),
+            "runtime_settings:\n  fixture:\n    strict: false\n    fast: true\n",
+        )
+        .unwrap();
+        let both = ConfigSources {
+            global: true,
+            project: true,
+        };
+        let limits = hello_settings(&home, Some(&root), both, "fixture").await;
+        let global = hello_settings(
+            &home,
+            None,
+            ConfigSources {
+                global: true,
+                project: false,
+            },
+            "fixture",
+        )
+        .await;
+        let other = hello_settings(&home, Some(&root), both, "other").await;
+        fs::remove_dir_all(&home).unwrap();
+        assert_eq!(
+            Value::Object(limits),
+            json!({"settings":{"strict":false,"fast":true}})
+        );
+        assert_eq!(Value::Object(global), json!({"settings":{"strict":true}}));
+        assert!(other.is_empty());
+    }
+
+    #[test]
+    fn an_alias_with_only_hidden_tools_is_not_advertised() {
+        let mut declared = json!({"alias":"fixture"});
+        assert_eq!(Extensions::advertised_alias(&declared), Some("fixture"));
+        declared["groups"] = json!([{"methods":[{"hidden":true}]}]);
+        assert_eq!(Extensions::advertised_alias(&declared), None);
+        declared["tools"] = json!([{"hidden":false}]);
+        assert_eq!(Extensions::advertised_alias(&declared), Some("fixture"));
+    }
+
+    #[test]
+    fn callback_only_runs_for_its_audience() {
+        for audience in ["all", "leader", "subagent"] {
+            let declared =
+                json!({"name":"fixture", "prompt":{"handler":"prompt", "audience":audience}});
+            let mut prompt = extension_prompt(&declared, None, true).unwrap();
+            assert_eq!(
+                callback_slot(&mut prompt, false).is_some(),
+                audience != "subagent"
+            );
+            assert_eq!(
+                callback_slot(&mut prompt, true).is_some(),
+                audience != "leader"
+            );
+        }
+    }
+
+    #[test]
+    fn installed_prompts_join_text_for_the_declared_audience() {
+        let declared = json!({"name":"fixture", "alias":"test", "prompt":"Static text.", "prompt_audience":"leader"});
+        let prompt = extension_prompt(&declared, Some("Bound text.".into()), false).unwrap();
+        assert_eq!(prompt.alias.as_deref(), Some("test"));
+        assert_eq!(
+            prompt.leader.as_deref(),
+            Some("Static text.\n\nBound text.")
+        );
+        assert_eq!((prompt.common, prompt.subagent), (None, None));
+        let declared =
+            json!({"name":"fixture", "prompt":{"handler":"prompt", "audience":"subagent"}});
+        assert_eq!(
+            extension_prompt(&declared, Some("Bound text.".into()), false)
+                .unwrap()
+                .subagent
+                .as_deref(),
+            Some("Bound text.")
+        );
+        assert!(extension_prompt(&declared, None, false).is_none());
+        let declared =
+            json!({"name":"fixture", "prompt":{"handler":"prompt", "audience":"common"}});
+        let prompt = extension_prompt(&declared, Some("Bound common text.".into()), true).unwrap();
+        assert_eq!(prompt.common.as_deref(), Some("Bound common text."));
+        assert_eq!((prompt.leader, prompt.subagent), (None, None));
+    }
+
+    #[test]
+    fn host_services_keep_their_binding_names() {
+        use crate::host::callbacks::reserved;
+        for (name, expected) in [
+            ("update_goal", true),
+            ("session.edit", true),
+            ("session/edit", true),
+            ("update/goal", true),
+            ("editor.edit", false),
+            ("greeter/greet", false),
+        ] {
+            assert_eq!(reserved(name), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn bind_checks_tools_and_only_admits_known_callbacks() {
+        let decl = json!({"tools":[{"id":"plain"}], "groups":[{"namespace":"g","methods":[{"id":"call"}]}], "hooks":[{"id":"before"}]});
+        let result = |names: &[&str]| Bound {
+            bound: names.iter().map(|s| (*s).into()).collect(),
+            grants: None,
+            prompt: None,
+        };
+        assert!(
+            check_bind(
+                &decl,
+                &result(&["plain", "g.call", "hooks/before", "prompt"])
+            )
+            .is_ok()
+        );
+        for tools in [
+            &["g.call"][..],
+            &["plain", "g.call", "hooks/after"][..],
+            &["plain", "plain", "g.call"][..],
+        ] {
+            assert!(check_bind(&decl, &result(tools)).is_err(), "{tools:?}");
+        }
+    }
+}

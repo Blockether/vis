@@ -5,7 +5,7 @@
 
 use serde_json::{Value, json};
 use std::path::Path;
-use vis_core::ports::{Audio, SpeechWork};
+use vis_gateway_core::ports::{Audio, SpeechWork};
 
 pub(crate) const ENGINE: &str = "supertonic-local";
 pub(crate) const ASSET: &str = "supertonic-3";

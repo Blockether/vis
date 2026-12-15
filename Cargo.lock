@@ -4637,7 +4637,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "url",
- "vis-gateway",
+ "vis-gateway-server",
  "vis-guest",
  "vis-model",
  "vis-providers",
@@ -4681,25 +4681,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "vis-core"
-version = "1.7.1"
-dependencies = [
- "futures-core",
- "jiff",
- "jsonschema 0.46.10",
- "miniz_oxide 0.8.9",
- "serde",
- "serde_json",
- "vis-codec",
- "vis-config",
- "vis-contract",
- "vis-events",
- "vis-expr",
- "vis-secrets-masking",
- "vis-testkit",
-]
-
-[[package]]
 name = "vis-engine"
 version = "1.7.1"
 dependencies = [
@@ -4707,7 +4688,7 @@ dependencies = [
  "serde_json",
  "vis-codec",
  "vis-config",
- "vis-core",
+ "vis-gateway-core",
  "vis-providers",
  "vis-testkit",
 ]
@@ -4763,7 +4744,26 @@ dependencies = [
 ]
 
 [[package]]
-name = "vis-gateway"
+name = "vis-gateway-core"
+version = "1.7.1"
+dependencies = [
+ "futures-core",
+ "jiff",
+ "jsonschema 0.46.10",
+ "miniz_oxide 0.8.9",
+ "serde",
+ "serde_json",
+ "vis-codec",
+ "vis-config",
+ "vis-contract",
+ "vis-events",
+ "vis-expr",
+ "vis-secrets-masking",
+ "vis-testkit",
+]
+
+[[package]]
+name = "vis-gateway-server"
 version = "1.7.1"
 dependencies = [
  "getrandom 0.3.4",
@@ -4781,9 +4781,9 @@ dependencies = [
  "vis-cli",
  "vis-codec",
  "vis-config",
- "vis-core",
  "vis-engine",
  "vis-events",
+ "vis-gateway-core",
  "vis-guest",
  "vis-inference",
  "vis-mcp",
@@ -4834,7 +4834,7 @@ dependencies = [
  "tokenizers",
  "tokio",
  "vis-codec",
- "vis-core",
+ "vis-gateway-core",
  "vis-infer",
  "vis-inference-ffi",
 ]
@@ -4870,7 +4870,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "vis-codec",
- "vis-core",
+ "vis-gateway-core",
  "vis-model",
  "vis-providers",
 ]
@@ -4896,8 +4896,8 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite",
  "vis-codec",
- "vis-core",
  "vis-engine",
+ "vis-gateway-core",
  "vis-providers",
  "vis-testkit",
 ]
@@ -4984,8 +4984,8 @@ dependencies = [
  "similar",
  "uds_windows",
  "vis-contract",
- "vis-core",
  "vis-engine",
+ "vis-gateway-core",
  "vis-guest",
  "vis-policy",
  "vis-testkit",

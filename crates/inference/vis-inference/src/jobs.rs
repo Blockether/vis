@@ -7,7 +7,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::broadcast;
-use vis_core::{
+use vis_gateway_core::{
     ApiError,
     ports::{Audio, JobUpdates, SpeechBatch},
 };

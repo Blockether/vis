@@ -11,7 +11,7 @@ For a small-standard-library measurement on macOS arm64:
 ```sh
 rustup toolchain install nightly-2026-10-27 --profile minimal --component rust-src
 VIS_BUILD_JOBS=2 VIS_RELEASE_STD=small bin/build --release \
-    --target aarch64-apple-darwin -p vis-gateway --bin vis
+    --target aarch64-apple-darwin -p vis-gateway-server --bin vis
 ```
 
 Use `bin/size-report <unstripped-binary>` for symbol sizes. Pass the matching archive with `--sqlite-archive` or include constant data with `--macho-constants`. `--limit` defaults to 20 rows per table. Set `VIS_RELEASE_STD=stable` for the Mach-O link map below.
@@ -26,11 +26,11 @@ chmod +x target/macho-map-cc
 VIS_LINK_MAP="$PWD/target/vis.map" \
 CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER="$PWD/target/macho-map-cc" \
 CARGO_PROFILE_RELEASE_STRIP=none \
-  bin/build --release --target aarch64-apple-darwin -p vis-gateway \
+  bin/build --release --target aarch64-apple-darwin -p vis-gateway-server \
   --bin vis
 bin/size-link-map target/vis.map target/vis \
   --image target/aarch64-apple-darwin/release/vis \
-  --asset crates/core/vis-core/src/routes/openapi.gen.json.zst
+  --asset crates/core/vis-gateway-core/src/routes/openapi.gen.json.zst
 head -201 target/vis-text.tsv
 ```
 

@@ -24,7 +24,7 @@ regex-automata = { version = "=0.4.19", default-features = false, features = ["s
 regex-syntax = { version = "=0.8.12", default-features = false }
 serde_json = { version = "=1.0.157", features = ["arbitrary_precision"] }
 vis-contract = { path = "../../core/vis-contract" }
-vis-core = { path = "../../core/vis-core" }
+vis-gateway-core = { path = "../../core/vis-gateway-core" }
 vis-guest = { path = "../../guest/vis-guest" }
 
 [target.'cfg(any(unix, windows))'.dependencies]

@@ -7,7 +7,7 @@ use std::{
     rc::Rc,
     task::{Context, Poll, Waker},
 };
-use vis_core::{
+use vis_gateway_core::{
     mcp::Definition,
     ports::{LocalBoxFuture, Spawner},
     testing::{InlineSpawner, ManualClock, ready},
@@ -358,8 +358,8 @@ impl HttpPort for FormPeer {
 #[derive(Default)]
 struct Answers(Cell<usize>);
 
-impl vis_core::mcp::CallInput for Answers {
-    fn form(&self, params: Value) -> vis_core::services::ApiFuture<'_, Value> {
+impl vis_gateway_core::mcp::CallInput for Answers {
+    fn form(&self, params: Value) -> vis_gateway_core::services::ApiFuture<'_, Value> {
         Box::pin(async move {
             assert_eq!(params["message"], "One value");
             self.0.set(self.0.get() + 1);
@@ -897,14 +897,14 @@ impl SessionInput {
     }
 }
 
-impl vis_core::mcp::CallInput for SessionInput {
-    fn form(&self, _: Value) -> vis_core::services::ApiFuture<'_, Value> {
+impl vis_gateway_core::mcp::CallInput for SessionInput {
+    fn form(&self, _: Value) -> vis_gateway_core::services::ApiFuture<'_, Value> {
         Box::pin(async { Ok(json!({"action":"cancel"})) })
     }
     fn roots(&self) -> Option<Vec<Value>> {
         Some(self.roots.clone())
     }
-    fn sample(&self, params: Value) -> vis_core::services::ApiFuture<'_, Value> {
+    fn sample(&self, params: Value) -> vis_gateway_core::services::ApiFuture<'_, Value> {
         Box::pin(async move {
             self.sampled.borrow_mut().push(params);
             Ok(self.sample.clone())

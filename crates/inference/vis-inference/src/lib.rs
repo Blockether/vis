@@ -41,7 +41,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-use vis_core::{
+use vis_gateway_core::{
     ApiError,
     ports::{
         Audio, Direction, Inference, JobUpdates, LiveReadiness, LiveUpdates, LiveWork, SpeechBatch,
@@ -103,14 +103,14 @@ impl NativeInference {
                             .iter()
                             .map(|n| (n.clamp(-1.0, 1.0) * 32767.0).round() as i16)
                             .collect();
-                        tx.blocking_send(Ok(vis_core::ports::LiveUpdate::Pcm { pcm }))
+                        tx.blocking_send(Ok(vis_gateway_core::ports::LiveUpdate::Pcm { pcm }))
                             .is_ok()
                     })
                 },
             );
             let _ = complete.send(());
             let _ = tx.blocking_send(
-                done.map(|()| vis_core::ports::LiveUpdate::Done)
+                done.map(|()| vis_gateway_core::ports::LiveUpdate::Done)
                     .map_err(failure),
             );
         });
@@ -124,7 +124,7 @@ impl NativeInference {
     pub fn decision_registry(
         &self,
         home: &Path,
-    ) -> impl vis_core::services::DecisionRegistry + use<> {
+    ) -> impl vis_gateway_core::services::DecisionRegistry + use<> {
         decision_training::Registry::new(home, self.decisions.clone())
     }
 
@@ -290,21 +290,21 @@ fn terms(rows: &[&Value]) -> Value {
 impl Inference for NativeInference {
     fn decide(
         &self,
-        request: vis_core::ports::LocalDecision,
-    ) -> vis_core::ports::DecisionFuture<'_, Value> {
+        request: vis_gateway_core::ports::LocalDecision,
+    ) -> vis_gateway_core::ports::DecisionFuture<'_, Value> {
         let decisions = self.decisions.clone();
         Box::pin(async move {
             tokio::task::spawn_blocking(move || decisions.predict(request))
                 .await
-                .map_err(|_| vis_core::ports::DecisionRefusal::CapacityExceeded)?
+                .map_err(|_| vis_gateway_core::ports::DecisionRefusal::CapacityExceeded)?
         })
     }
 
     fn decision_residency(
         &self,
         model: String,
-        precision: vis_core::ports::Precision,
-    ) -> ApiFuture<'_, vis_core::ports::Residency> {
+        precision: vis_gateway_core::ports::Precision,
+    ) -> ApiFuture<'_, vis_gateway_core::ports::Residency> {
         Box::pin(async move { Ok(self.decisions.residency(&model, precision)) })
     }
 
@@ -539,7 +539,7 @@ mod tests {
         if std::env::var("VIS_INFERENCE_TEST_DECISION").as_deref() != Ok("1") {
             return;
         }
-        use vis_core::ports::{
+        use vis_gateway_core::ports::{
             DecisionInput, DecisionQuestion, LocalDecision, Precision, QuestionKind,
         };
         let home = env_path("VIS_INFERENCE_TEST_HOME")
@@ -575,7 +575,7 @@ mod tests {
         assert_eq!(result["answers"]["weather"]["choice"], "sunny");
         assert_eq!(
             port.decisions.residency(model, precision).state,
-            vis_core::ports::ResidencyState::Ready
+            vis_gateway_core::ports::ResidencyState::Ready
         );
     }
 

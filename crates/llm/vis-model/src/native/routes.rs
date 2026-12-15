@@ -12,7 +12,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     rc::{Rc, Weak},
 };
-use vis_core::{
+use vis_gateway_core::{
     ApiError,
     services::{ApiFuture, Probe, ProviderOp, ProviderRoutes, Routing},
     store::{ModelPin, SessionFacts},

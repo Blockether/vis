@@ -12,7 +12,7 @@ use std::{
     path::Path,
     process::{Command, Stdio},
 };
-use vis_core::ports::{
+use vis_gateway_core::ports::{
     DecisionInput, DecisionQuestion, DecisionRefusal as Error, ImportedDecision, LocalDecision,
     Precision, QuestionKind,
 };

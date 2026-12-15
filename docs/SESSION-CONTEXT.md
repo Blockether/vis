@@ -287,7 +287,7 @@ these owners. Record the replacement and removal in the same change.
 
 | Location | Keep or replace |
 | --- | --- |
-| `vis-core/src/store/context.rs`, gateway `store/context.rs`, `view_store.rs` | Load typed facts; remove competing formatters and stale saved overlays |
+| `vis-gateway-core/src/store/context.rs`, gateway `store/context.rs`, `view_store.rs` | Load typed facts; remove competing formatters and stale saved overlays |
 | Gateway `host/runtime.rs`, `host/extensions/package/session.rs` | Assemble once; apply allowlists; no callback per projection |
 | `vis-engine/src/context.rs` | One projector, one differ, one renderer; retire unused boundary helpers and pointer renderer |
 | `vis-engine/src/transcript.rs`, `fold.rs`, `cache.rs` | One visible-state replay and checkpoint policy |

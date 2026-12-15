@@ -1,7 +1,7 @@
 use super::{Canceller, ProcessSnapshot, ProcessState, Task, command_label, sdk_error};
 use crate::Tools;
 use serde_json::{Value, json};
-use vis_core::{ApiError, services::WorkCall};
+use vis_gateway_core::{ApiError, services::WorkCall};
 
 fn row(task: &Task, snapshot: &ProcessSnapshot) -> Value {
     let (state, ended, failed) = match &snapshot.state {

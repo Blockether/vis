@@ -9,7 +9,7 @@ use std::{
         mpsc,
     },
 };
-use vis_core::{
+use vis_gateway_core::{
     ApiError,
     services::{ShellUpdate, WorkCall},
 };

@@ -7,7 +7,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use vis_core::tool_output::inline;
+use vis_gateway_core::tool_output::inline;
 use vis_providers::canonical::{
     Content, FinishReason, GeneratedImage, Message, ModelFallback, Part, Role, Route, ToolCall,
     Usage,

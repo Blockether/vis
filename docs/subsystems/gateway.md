@@ -7,11 +7,11 @@ The gateway runs a single-threaded core through host ports.
 ```mermaid
 flowchart LR
   subgraph pure [pure crates]
-    contract[vis-contract] --> core[vis-core]
+    contract[vis-contract] --> core[vis-gateway-core]
     codec[vis-codec] --> core
     providers[vis-providers] --> core
   end
-  core --> gw[vis-gateway: vis]
+  core --> gw[vis-gateway-server: vis]
   port[vis-store] --> gw
   sqlite[vis-store-sqlite] --> port
   guest[vis-guest] --> gw
@@ -22,12 +22,12 @@ flowchart LR
 | --- | --- |
 | `vis-contract` | Routes, wire types, bounds, errors. `xtask` generates from `contract/`. |
 | `vis-codec` | Pure JSON wire rules, canonical and ordered JSON, ETags, Zstandard and SSE frames. |
-| `vis-core` | Gateway behavior from request to response or event stream. |
+| `vis-gateway-core` | Gateway behavior from request to response or event stream. |
 | `vis-providers` | Model wire styles, OAuth, routing and error classes through `Http`. |
 | `vis-store`, `vis-store-sqlite` | The sole durable state port, `Store`, and its native SQLite backend. |
 | `vis-guest` | Runtime frames. With `native`: installed descriptors, session peers and extension workers. |
 | `vis-inference`, `vis-inference-ffi` | Local speech and decisions in `vis`. |
-| `vis-gateway` | Native sockets, timers, files and CLI. Builds `vis`. |
+| `vis-gateway-server` | Native sockets, timers, files and CLI. Builds `vis`. |
 
 ## The core is single-threaded
 
@@ -37,7 +37,7 @@ Release `RefCell` borrows before `.await`. Clippy denies `await_holding_refcell_
 
 ## Ports
 
-Hosts implement traits from `vis-core::ports`. The core makes decisions from their results.
+Hosts implement traits from `vis-gateway-core::ports`. The core makes decisions from their results.
 
 | Port | Gives | Native |
 | --- | --- | --- |
@@ -53,7 +53,7 @@ Hosts implement traits from `vis-core::ports`. The core makes decisions from the
 
 - A missing port is `None` in `Ports` and gets the contract's unavailable reply.
 - Pass plain `vis-contract` data. Use `async fn` for generic ports and `LocalBoxFuture` for `Rc<dyn Port>`.
-- Behavior tests use `vis-core::testing` for a manual clock, counted IDs, memory store and scripted provider and guest. Keep them free of sleeps and sockets.
+- Behavior tests use `vis-gateway-core::testing` for a manual clock, counted IDs, memory store and scripted provider and guest. Keep them free of sleeps and sockets.
 
 ## Inference
 
@@ -65,7 +65,7 @@ Vis loads engines on demand and advertises them once the assets and backend can 
 | `vis-inference` | Pinned model data and digests (`catalog`), graph input and output and shared tokenizer and answer rules (`laya`). |
 | Host | Expiry and keyed tag checks, media state, ORT sessions, Vis C engine models, audio devices, downloads and files. |
 
-`vis-core::ports::Inference` handles batch speech, streaming engine updates and decisions. `VoiceMedia` carries live sessions. [Inference setup](inference.md)
+`vis-gateway-core::ports::Inference` handles batch speech, streaming engine updates and decisions. `VoiceMedia` carries live sessions. [Inference setup](inference.md)
 
 ## Requests, responses and streams
 
@@ -91,6 +91,6 @@ Use Cargo with at most two jobs. `bin/check --strict` gates releases and is the 
 
 ## Route registration
 
-Give each contract area a module in `crates/core/vis-core/src/routes/<area>.rs`. Register its `ROUTES` in `routes/mod.rs` once. Key entries by contract method and path template. Change only the area's table when adding an operation.
+Give each contract area a module in `crates/core/vis-gateway-core/src/routes/<area>.rs`. Register its `ROUTES` in `routes/mod.rs` once. Key entries by contract method and path template. Change only the area's table when adding an operation.
 
 `Gateway` handles path matching, admission and middleware. Handlers use `Gateway::services()` for local async storage, routing, events and guest hooks. Native storage uses one owner thread and a bounded channel. Keep SQL types out of store records.

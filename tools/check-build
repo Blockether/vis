@@ -34,7 +34,7 @@ EOF
 chmod +x "$TMP/cargo" "$TMP/rustc" "$TMP/rustup"
 cd "$ROOT"
 step='stable host release command'
-set -- --release -p vis-gateway --bin vis
+set -- --release -p vis-gateway-server --bin vis
 bin/build "$@"
 printf '%s\n' cargo build -j2 --locked "$@" > "$TMP/expected"
 diff -u "$TMP/expected" "$TRACE"
@@ -57,7 +57,7 @@ arm_flags=$(printf '%s\037%s\037%s\037%s\037%s\037%s' -Zlocation-detail=file \
     -Cllvm-args=-machine-outliner-reruns=4 -Zunstable-options -Clinker-features=+lld -Clink-self-contained=+linker \
     -Clink-arg=-Wl,--icf=safe)
 step="$target vis small std and stable commands"
-set -- --release --target "$target" -p vis-gateway --bin vis
+set -- --release --target "$target" -p vis-gateway-server --bin vis
 TRACE_STD=1 bin/build "$@"
 printf '%s\n' cargo "+$NIGHTLY" build -j2 -Zbuild-std=std,panic_abort \
     -Zbuild-std-features=optimize_for_size --locked "$@" \

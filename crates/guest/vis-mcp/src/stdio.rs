@@ -11,7 +11,7 @@ use std::{
     rc::Rc,
     task::{Poll, Waker},
 };
-use vis_core::{
+use vis_gateway_core::{
     ApiError,
     mcp::{CallInput, Connection, Definition, fault, rpc},
     ports::{Clock, Spawner},

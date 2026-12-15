@@ -1,6 +1,6 @@
 use serde_json::Value;
 use std::{fs, path::Path};
-use vis_core::ports::{DecisionRefusal as Error, LocalDecision};
+use vis_gateway_core::ports::{DecisionRefusal as Error, LocalDecision};
 use vis_inference_ffi::{DecisionRow, DecisionSession};
 mod encode;
 

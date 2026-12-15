@@ -1,0 +1,283 @@
+use super::super::*;
+use vis_guest::native::discover_installed;
+
+fn snapshot(
+    home: &Path,
+    name: &str,
+    runtime: &str,
+    programs: BTreeMap<String, PathBuf>,
+) -> Snapshot {
+    let run = home.join(name);
+    let frozen = run.join("snapshot");
+    fs::create_dir_all(&frozen).unwrap();
+    fs::write(
+        frozen.join("proof.py"),
+        r#"import os
+from pathlib import Path
+
+async def crash():
+    marker = Path(os.environ["TMPDIR"]) / "crashed"
+    if not marker.exists():
+        marker.touch()
+        os._exit(42)
+
+async def proof():
+    return [
+        os.getpid(),
+        os.environ["VIS_HOME"],
+        os.environ["TMPDIR"],
+        os.environ.get("VIS_EXTENSION_EXECUTABLES"),
+    ]
+"#,
+    )
+    .unwrap();
+    Snapshot {
+        id: crate::server::NativeRandom.uuid().unwrap(),
+        scratch: Scratch(run),
+        root: frozen.clone(),
+        installed: frozen.join("vis-extension.json"),
+        declaration: json!({"contract_version":2, "name":name, "description":"Inspect this worker.",
+        "implementations":{(runtime):"proof.py"},
+        "tools":[
+            {"id":"proof","doc":"Inspect this worker.","parameters":[],"result":{"type":"array"}},
+            {"id":"crash","doc":"Crash this worker once.","parameters":[],"result":{"type":"null"}}
+        ]}),
+        implementation: "proof.py".into(),
+        native_entry: None,
+        prepared: Object::new(),
+        policy: Policy {
+            enabled: true,
+            // Different grants must not split the unconfined worker.
+            read_only: programs.values().cloned().collect(),
+            ..Default::default()
+        },
+        session_root: None,
+        project: false,
+        source_dir: None,
+        loose_review: None,
+        state_directory: Some(
+            state_directory::Directory::for_package(home, runtime, "global", home, name).unwrap(),
+        ),
+        vis_home: Some(home.to_owned()),
+        programs,
+        host_programs: BTreeMap::new(),
+    }
+}
+
+async fn invoke(worker: &Extensions, tool: &str) -> Result<Value, vis_gateway_core::ApiError> {
+    worker
+        .call(
+            tool,
+            HostArguments {
+                session: None,
+                args: vec![],
+                kwargs: None,
+                tool_args: None,
+                call_display: None,
+            },
+        )
+        .await
+}
+
+async fn inspect(worker: &Extensions, tool: &str) -> Value {
+    invoke(worker, tool).await.unwrap()
+}
+
+#[tokio::test]
+#[ignore = "needs a staged native runtime and jail resources"]
+async fn installed_packages_keep_their_own_state_in_shared_and_dedicated_workers() {
+    let staged = env::var_os("VIS_UPSYNC_RUNTIME_HOME").expect("Set VIS_UPSYNC_RUNTIME_HOME.");
+    let resources =
+        PathBuf::from(env::var_os("VIS_GATEWAY_RESOURCES").expect("Set VIS_GATEWAY_RESOURCES."));
+    let shared: bool = env::var("VIS_TEST_RUNTIME_PACKAGES")
+        .expect("Set VIS_TEST_RUNTIME_PACKAGES to the runtime's packages capability.")
+        .parse()
+        .unwrap();
+    let runtime = Arc::new(
+        discover_installed(Path::new(&staged))
+            .unwrap()
+            .into_iter()
+            .find(|package| package.descriptor().id == vis_config::distribution_runtime())
+            .unwrap(),
+    );
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            prove(runtime.clone(), &resources, false, shared).await;
+            prove(runtime, &resources, true, false).await;
+            crate::server::stop_detached().await;
+        })
+        .await;
+}
+
+/// A loose file of the project, as `gamma`.
+async fn loose(home: &Path, runtime: &Arc<Package>, resources: &Path) -> Snapshot {
+    let staged = PathBuf::from(env::var_os("VIS_UPSYNC_RUNTIME_HOME").unwrap());
+    if !home.join("runtimes").exists() {
+        std::os::unix::fs::symlink(staged.join("runtimes"), home.join("runtimes")).unwrap();
+    }
+    let root = home.join("work");
+    let directory = root.join(".vis/extensions");
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(
+        directory.join("gamma.py"),
+        r#"import os
+from blockether.vis import Extension, context
+ext = Extension("gamma", description="Inspect this worker.")
+
+async def proof() -> list:
+    """Inspect this worker."""
+    assert context.is_detached() is False
+    return [
+        os.getpid(),
+        os.environ["VIS_HOME"],
+        os.environ["TMPDIR"],
+        os.environ.get("VIS_EXTENSION_EXECUTABLES"),
+    ]
+
+ext.expose(proof, name="proof")
+"#,
+    )
+    .unwrap();
+    let (_, user) = crate::host::runtime::host_roots(home).unwrap();
+    let (mut rows, failed) = loose::pick(home, &user, Some(&root), SOURCES, runtime, resources)
+        .await
+        .unwrap();
+    assert_eq!((rows.len(), failed.len()), (1, 0), "{failed:?}");
+    rows.pop().unwrap()
+}
+
+const SOURCES: ConfigSources = ConfigSources {
+    global: true,
+    project: true,
+};
+
+fn fixture_gateway() -> Rc<vis_gateway_core::Gateway> {
+    use vis_gateway_core::{
+        Config, Gateway, Ports,
+        ports::Readiness,
+        testing::{CountedIds, InlineSpawner, ManualClock},
+    };
+    Rc::new(Gateway::new(
+        Config::default(),
+        Ports {
+            clock: Rc::new(ManualClock::new(1)),
+            random: Rc::new(CountedIds::default()),
+            spawner: Rc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+    ))
+}
+
+async fn prove(runtime: Arc<Package>, resources: &Path, jailed: bool, shared: bool) {
+    let home = Scratch(
+        env::temp_dir()
+            .canonical()
+            .unwrap()
+            .join(crate::server::NativeRandom.uuid().unwrap()),
+    );
+    fs::create_dir(&home.0).unwrap();
+    fs::write(
+        home.0.join("config.yaml"),
+        format!("jail:\n  enabled: {jailed}\n"),
+    )
+    .unwrap();
+    let (store, opened, _) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let gateway = fixture_gateway();
+    let host = HostContext {
+        store,
+        session: "mux-proof".into(),
+        attachments: Default::default(),
+        gateway: Rc::downgrade(&gateway),
+    };
+    let id = &runtime.descriptor().id;
+    let tool = BTreeMap::from([("true".to_owned(), PathBuf::from("/usr/bin/true"))]);
+    let snapshots = vec![
+        snapshot(&home.0, "alpha", id, tool.clone()),
+        snapshot(&home.0, "beta", id, BTreeMap::new()),
+        loose(&home.0, &runtime, resources).await,
+    ];
+    let pool = Rc::new(pool::Pool::new(&snapshots, &host.session));
+    let starts = snapshots
+        .into_iter()
+        .map(|snapshot| {
+            start_pooled(
+                runtime.clone(),
+                resources,
+                home.0.clone(),
+                snapshot,
+                &host,
+                StartOptions {
+                    specs: vec![],
+                    sources: SOURCES,
+                    nested: None,
+                    automation_input: None,
+                    activity: None,
+                    worker_settings: Default::default(),
+                },
+                Some(pool.clone()),
+            )
+        })
+        .collect();
+    let mut catalog = Extensions::default();
+    let mut tools = BTreeMap::new();
+    for row in join_all(starts).await {
+        let (worker, bound, declaration) = row.unwrap();
+        catalog.add(&mut tools, worker, bound, &declaration);
+    }
+    catalog.tools = Rc::new(tools);
+    let [alpha, beta, gamma] = proof_pids(&catalog).await;
+    assert_eq!(alpha[0] == beta[0], shared, "{alpha}, {beta}");
+    assert_eq!(catalog.live_workers(), 3);
+    assert_eq!(catalog.live_processes(), if shared { 1 } else { 3 });
+    // A loose file joins the same process when the jail is off.
+    assert_eq!(alpha[0] == gamma[0], shared, "{alpha}, {gamma}");
+    // The loose lane keeps its own scratch and an empty set of reviewed programs.
+    assert_eq!(gamma[1], gamma[2], "{gamma}");
+    assert_ne!(gamma[2], alpha[2], "{gamma}");
+    assert_eq!(gamma[3], json!("{}"), "{gamma}");
+    for (name, value) in [("alpha", &alpha), ("beta", &beta)] {
+        assert!(Path::new(value[1].as_str().unwrap()).ends_with(name));
+        assert_eq!(Path::new(value[2].as_str().unwrap()), home.0.join(name));
+    }
+    assert_eq!(alpha[3], json!(json!(tool).to_string()), "{alpha}");
+    assert_eq!(beta[3], Value::Null, "{beta}");
+    if shared {
+        recover(&catalog, [&alpha, &beta, &gamma]).await;
+    }
+    let beta = inspect(&catalog, "beta/proof").await;
+    catalog.workers[0].peer.abort();
+    assert_eq!(inspect(&catalog, "beta/proof").await, beta);
+}
+
+async fn proof_pids(catalog: &Extensions) -> [Value; 3] {
+    let (alpha, beta, gamma) = tokio::join!(
+        inspect(catalog, "alpha/proof"),
+        inspect(catalog, "beta/proof"),
+        inspect(catalog, "proof"),
+    );
+    [alpha, beta, gamma]
+}
+
+async fn recover(catalog: &Extensions, prior: [&Value; 3]) {
+    // The marker makes an accidental replay succeed. The interrupted call must fail.
+    let interrupted = invoke(catalog, "alpha/crash").await.unwrap_err();
+    assert_eq!(
+        interrupted.envelope()["error"]["message"],
+        "The runtime worker stopped."
+    );
+    assert!(
+        Path::new(prior[0][2].as_str().unwrap())
+            .join("crashed")
+            .exists()
+    );
+    let [alpha, beta, gamma] = proof_pids(catalog).await;
+    assert_ne!(alpha[0], prior[0][0]);
+    assert_eq!(alpha[0], beta[0]);
+    assert_eq!(alpha[0], gamma[0]);
+    assert!(catalog.workers.iter().all(|worker| worker.peer.is_active()));
+    assert_eq!(catalog.live_processes(), 1);
+    for (next, old) in [alpha, beta, gamma].iter().zip(prior) {
+        assert_eq!(next.as_array().unwrap()[1..], old.as_array().unwrap()[1..]);
+    }
+}

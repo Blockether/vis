@@ -7,7 +7,7 @@ use super::{
 };
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeSet, rc::Rc};
-use vis_core::{
+use vis_gateway_core::{
     ApiError,
     mcp::{CallInput, fault},
     ports::{Clock, Spawner},

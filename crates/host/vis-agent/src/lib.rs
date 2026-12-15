@@ -136,8 +136,9 @@ fn static_answer(args: &[String], remote: bool) -> bool {
         return false;
     };
     matches!(
-        vis_gateway::vis_cli::parse(words).1,
-        vis_gateway::vis_cli::Command::Display(_) | vis_gateway::vis_cli::Command::Version
+        vis_gateway_server::vis_cli::parse(words).1,
+        vis_gateway_server::vis_cli::Command::Display(_)
+            | vis_gateway_server::vis_cli::Command::Version
     )
 }
 
@@ -176,7 +177,7 @@ fn launch(ctx: &ui::Ctx, args: &[String], engine: Engine) -> io::Result<ExitCode
             && ctx.env.get("VIS_WEB_DIR").is_none()
             && track::has_component(&state::components(&ctx.layout), "web")
         {
-            use vis_gateway::vis_cli::{self, Command, GatewayCommand};
+            use vis_gateway_server::vis_cli::{self, Command, GatewayCommand};
             let (globals, command) = vis_cli::parse(args.iter().cloned());
             if globals.gateway.is_none()
                 && matches!(command, Command::Gateway(GatewayCommand::Web, _))

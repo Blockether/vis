@@ -2,7 +2,7 @@
 
 use super::{Row, kind};
 use tokenizers::Tokenizer;
-use vis_core::ports::{DecisionQuestion, DecisionRefusal as Error};
+use vis_gateway_core::ports::{DecisionQuestion, DecisionRefusal as Error};
 
 fn encode(tokenizer: &Tokenizer, text: &str) -> Result<Vec<i64>, Error> {
     tokenizer

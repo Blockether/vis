@@ -13,7 +13,7 @@ use std::{
     sync::{Arc, LazyLock, Mutex, RwLock},
     time::{Duration, Instant, SystemTime},
 };
-use vis_core::skills::{PackageDir, Skill, Source};
+use vis_gateway_core::skills::{PackageDir, Skill, Source};
 
 const SKILL_LIMIT: u64 = 256 * 1024;
 const GUIDES_LIMIT: u64 = 32 * 1024 * 1024;

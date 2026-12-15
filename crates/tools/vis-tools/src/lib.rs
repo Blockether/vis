@@ -30,7 +30,7 @@ pub use shell::{
     ContextSnapshot, ProcessSnapshot, ProcessState, Processes, ShellDoor, ShellMode, ShellRequest,
     Started, powershell,
 };
-pub use vis_core::ports::{Clock, Random};
+pub use vis_gateway_core::ports::{Clock, Random};
 pub use vis_guest::{CallId, HostArguments, HostResult, Namespace};
 
 use page::{Page, Pages, Replay, Window, page_count};
@@ -364,9 +364,9 @@ impl<'a> Tools<'a> {
     pub fn sdk_shell(
         &mut self,
         caller: &Caller,
-        request: vis_core::services::ShellCall,
+        request: vis_gateway_core::services::ShellCall,
         cancel: impl Fn() -> bool + 'static,
-    ) -> Result<Value, vis_core::ApiError> {
+    ) -> Result<Value, vis_gateway_core::ApiError> {
         self.cancel = Some(Box::new(cancel));
         let answer = shell::sdk(self, caller, request);
         self.cancel = None;
@@ -377,8 +377,8 @@ impl<'a> Tools<'a> {
     pub fn managed_work(
         &self,
         session: &str,
-        call: vis_core::services::WorkCall,
-    ) -> Result<Value, vis_core::ApiError> {
+        call: vis_gateway_core::services::WorkCall,
+    ) -> Result<Value, vis_gateway_core::ApiError> {
         shell::work::call(self, session, call)
     }
 

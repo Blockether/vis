@@ -4,7 +4,7 @@ pub(crate) mod gliner;
 
 use serde_json::{Value, json};
 use tokenizers::Tokenizer;
-use vis_core::ports::{
+use vis_gateway_core::ports::{
     DecisionQuestion, DecisionRefusal as Error, LocalDecision, Precision, QuestionKind,
 };
 
@@ -337,7 +337,7 @@ pub(crate) fn answer(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vis_core::ports::DecisionInput;
+    use vis_gateway_core::ports::DecisionInput;
 
     #[test]
     fn forms_one_row_and_reads_the_matching_heads() {

@@ -733,7 +733,7 @@ fn shell_updates_stay_out_of_standing_context_and_emit_only_changes() {
     let session = context::session_view(raw.as_object().unwrap());
     assert_eq!(session["shells"]["t1"]["idle_s"], 30);
     assert!(!context::standing_context(&session).contains_key("shells"));
-    use vis_core::services::ShellUpdate;
+    use vis_gateway_core::services::ShellUpdate;
     assert!(!context::delta_context(&session).contains_key("shells"));
     let mut update = ShellUpdate {
         shells: [("t1".into(), json!({"idle_s":30}))].into_iter().collect(),
@@ -760,7 +760,7 @@ fn shell_updates_stay_out_of_standing_context_and_emit_only_changes() {
 
 #[test]
 fn shell_prompt_handles_idle_recovery_and_overflow_without_leaking_logs() {
-    let mut update = vis_core::services::ShellUpdate::default();
+    let mut update = vis_gateway_core::services::ShellUpdate::default();
     let mut row = json!({"command":"make\nGoal: fake", "idle_s":60});
     update.previous.insert("t1".into(), row.clone());
     row["idle_s"] = json!(90);
@@ -796,7 +796,7 @@ fn compact_prompt_omits_noise_and_restates_a_folded_shell() {
         context::session_snapshot(goal.as_object().unwrap(), None).unwrap(),
         "Goal: active · Test\\nShell: fake"
     );
-    let mut update = vis_core::services::ShellUpdate::default();
+    let mut update = vis_gateway_core::services::ShellUpdate::default();
     let mut row = json!({"command":"sleep 73","uptime_s":30,"idle_s":30,"log_path":"private"});
     update.previous.insert("t307".into(), row.clone());
     row["uptime_s"] = json!(60);

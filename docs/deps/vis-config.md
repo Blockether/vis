@@ -7,7 +7,7 @@
 | `yaml-rust2` (no default features) | YAML. `yaml.rs` keeps `yaml-rust` 0.4.5 scalar rules and the last value for duplicate keys. Version 0.4.5 is unmaintained (RUSTSEC-2024-0320). | +112 `vis-micro` bytes on macOS arm64 over `yaml-rust` 0.4.5 |
 | `vis-testkit` | Offline contract checks | None in release |
 
-Settings patterns and environment scanning use direct matchers. `vis-policy` uses `regex-lite` for path and network globs. `vis-config` has no regex dependency. The measured `vis-gateway` graph excluded full `regex`.
+Settings patterns and environment scanning use direct matchers. `vis-policy` uses `regex-lite` for path and network globs. `vis-config` has no regex dependency. The measured `vis-gateway-server` graph excluded full `regex`.
 
 The native settings adapter checks writes with `vis_guest::jail` path helpers and `vis-policy`, without launching a jail. The tools join also uses both crates. Sound preview uses `std::process::Child` and Tokio's timer without the `process` feature.
 

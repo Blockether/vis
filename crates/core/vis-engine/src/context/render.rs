@@ -1,7 +1,7 @@
 //! Last mile only. Never recover state from a rendered line.
 use super::Fields;
 use serde_json::Value;
-use vis_core::services::ShellUpdate;
+use vis_gateway_core::services::ShellUpdate;
 
 pub const SHELL_UPDATE_HEADER: &str = "Shell · ";
 

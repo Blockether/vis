@@ -2,7 +2,7 @@ use super::tests::{Ids, TestPolicy, args, caller};
 use super::*;
 use std::cell::{Cell, RefCell};
 use vis_contract::shell::ShellStart;
-use vis_core::ports::LocalBoxFuture;
+use vis_gateway_core::ports::LocalBoxFuture;
 use vis_testkit::{assert_schema, load_fixture};
 
 struct Time(Cell<u64>);
@@ -122,10 +122,10 @@ fn terminal_log_keeps_the_last_frame_and_tracks_escape_state_across_pages() {
 fn shell_result_is_bounded_without_limiting_log_reads() {
     let raw = format!(
         "head {} tail",
-        "x".repeat(vis_core::tool_output::MAX_INLINE_BYTES)
+        "x".repeat(vis_gateway_core::tool_output::MAX_INLINE_BYTES)
     );
     let (output, omitted) = shell_log::bounded(raw.as_bytes());
-    assert!(output.len() <= vis_core::tool_output::MAX_INLINE_BYTES && omitted > 0);
+    assert!(output.len() <= vis_gateway_core::tool_output::MAX_INLINE_BYTES && omitted > 0);
     assert!(output.starts_with("head ") && output.ends_with(" tail"));
     let first = shell_log::chunk(raw.as_bytes(), Some(0), 0, Some(8));
     assert_eq!(first.text, "head xxx");
@@ -341,7 +341,7 @@ fn bash_takes_stdin_bytes_a_terminal_flag_and_words() {
 #[test]
 fn shell_sdk_uses_the_admitted_generation_and_different_origin_does_not_attach() {
     use super::tests::TestFile;
-    use vis_core::services::ShellCall;
+    use vis_gateway_core::services::ShellCall;
     let id = Ids::default();
     let clock = Time(Cell::new(0));
     let process = rig(&clock, b"one\ntwo\n".to_vec());
@@ -394,7 +394,7 @@ fn shell_sdk_uses_the_admitted_generation_and_different_origin_does_not_attach()
 #[test]
 fn sdk_shell_missing_cwd_is_public() {
     use super::tests::TestFile;
-    use vis_core::services::ShellCall;
+    use vis_gateway_core::services::ShellCall;
     struct MissingCwd;
     impl Policy for MissingCwd {
         fn tool(&self, _: &Caller, _: &str) -> Result<(), Error> {
@@ -435,7 +435,7 @@ fn sdk_shell_missing_cwd_is_public() {
 #[test]
 fn sdk_shell_start_reports_the_current_snapshot() {
     use super::tests::TestFile;
-    use vis_core::services::ShellCall;
+    use vis_gateway_core::services::ShellCall;
     let id = Ids::default();
     let clock = Time(Cell::new(20));
     let mut process = rig(&clock, b"ready\n".to_vec());
@@ -474,7 +474,7 @@ fn sdk_shell_start_reports_the_current_snapshot() {
 #[test]
 fn managed_resources_and_tasks_share_the_session_process() {
     use super::tests::{TestFile, call};
-    use vis_core::services::WorkCall;
+    use vis_gateway_core::services::WorkCall;
     let owner = caller("owner");
     let clock = Time(Cell::new(0));
     let processes = rig(&clock, b"one\r\ntwo\r\n".to_vec());
@@ -542,7 +542,7 @@ fn managed_resources_and_tasks_share_the_session_process() {
 #[test]
 fn owner_ended_stops_only_its_live_shells_and_keeps_the_task() {
     use super::tests::{TestFile, call};
-    use vis_core::services::WorkCall;
+    use vis_gateway_core::services::WorkCall;
     let owner = caller("child");
     let clock = Time(Cell::new(0));
     let processes = rig(&clock, b"ready\n".to_vec());
@@ -579,7 +579,7 @@ fn owner_ended_stops_only_its_live_shells_and_keeps_the_task() {
 #[test]
 fn shell_context_tracks_a_long_task_without_exposing_inputs() {
     use super::tests::{TestFile, call};
-    use vis_core::services::WorkCall;
+    use vis_gateway_core::services::WorkCall;
     let owner = caller("owner");
     let clock = Time(Cell::new(0));
     let mut processes = rig(&clock, b"onetwo".to_vec());

@@ -6,6 +6,6 @@
 | serde_json | Contract wire values. | Already linked |
 | vis-codec | Prompt digests. | Shared SHA-256 |
 | vis-config | Automatic titles from merged `titling:` settings | Already linked by every host |
-| vis-core | Shared system prompt parts and order | Existing gateway assembly code |
+| vis-gateway-core | Shared system prompt parts and order | Existing gateway assembly code |
 | vis-providers | Canonical request, stream and error data. | Shared types without transport |
 | vis-testkit | Offline wire checks. | No release cost. |

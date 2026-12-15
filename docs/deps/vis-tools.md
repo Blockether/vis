@@ -5,7 +5,7 @@
 | `similar` | Compute edit hunks from in-memory text without Git. | One Rust crate with no extra dependencies. |
 | `serde_json` | Callback values and integers above `u64`. Activity data needs `native` | The gateway already links it. |
 | `vis-contract` | Typed language results for Activity presentation | Already in the gateway; no new dependencies. |
-| `vis-core` | Clock and random ports. SDK shell route port needs `native` | The gateway already links it. |
+| `vis-gateway-core` | Clock and random ports. SDK shell route port needs `native` | The gateway already links it. |
 | `vis-guest` | Host arguments and results. The worker port, the callback peer check, the file checks and the confined workers need `native` (`vis-guest/native`) | The gateway already links it. |
 | `base64` | Attachment bytes. SDK bytes and images need `native` | Small table and codec. |
 | `regex-automata` | Smart-case content and glob tests with shared Unicode and UTF-8 rules | Shared through `regex` and `globset`. Direct calls trim wrapper code |

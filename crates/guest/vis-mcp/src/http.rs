@@ -18,7 +18,7 @@ use std::{
     task::{Poll, Waker},
 };
 use vis_codec::sse::{Decoder, Event, Item};
-use vis_core::{
+use vis_gateway_core::{
     ApiError,
     mcp::{CallInput, Connection, Definition, fault, rpc},
     ports::{Clock, Spawner},
@@ -233,9 +233,9 @@ fn metadata_hint(mut params: &str) -> Option<String> {
     None
 }
 
-struct AuthNeeded(vis_core::mcp::Catalog, Option<String>);
+struct AuthNeeded(vis_gateway_core::mcp::Catalog, Option<String>);
 impl Connection for AuthNeeded {
-    fn catalog(&self) -> &vis_core::mcp::Catalog {
+    fn catalog(&self) -> &vis_gateway_core::mcp::Catalog {
         &self.0
     }
     fn resource_metadata(&self) -> Option<String> {
@@ -249,9 +249,9 @@ impl Connection for AuthNeeded {
 impl AuthNeeded {
     fn new(metadata: Option<String>) -> Self {
         Self(
-            vis_core::mcp::Catalog {
+            vis_gateway_core::mcp::Catalog {
                 needs_auth: true,
-                ..vis_core::mcp::Catalog::default()
+                ..vis_gateway_core::mcp::Catalog::default()
             },
             metadata,
         )

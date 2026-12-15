@@ -1,0 +1,746 @@
+use super::*;
+use std::{num::NonZeroU64, time::Instant};
+use vis_gateway_core::views::Owner;
+use vis_guest::native::{session_arguments, session_result};
+
+const WAIT_MAX: Duration = Duration::from_secs(1_800);
+const POLL: Duration = Duration::from_millis(50);
+/// A Task change wakes the waiter; this read only covers a missed wake.
+const RECHECK: Duration = Duration::from_secs(1);
+
+impl Services {
+    pub(super) async fn invoke(
+        &self,
+        call: Invoke,
+        reply: &dyn Reply,
+        cancel: &Cancellation,
+    ) -> Answer {
+        let Invoke {
+            ticket,
+            id,
+            tool,
+            args,
+        } = call;
+        let (scope, gw) = self.authorize(ticket, &tool).await?;
+        scope.catalog.admit(&tool, &args)?;
+        if !reply.live() || cancel.flag.is_cancelled() {
+            return Err(stale());
+        }
+        if crate::host::input::claims(&tool) {
+            let body = crate::host::input::package_request(named(args))?;
+            return gw
+                .views()
+                .ask_input_observed(
+                    self.dispatch.gw.clone(),
+                    &self.dispatch.sid,
+                    Owner::Guest,
+                    body,
+                    Box::pin(cancel.wait()),
+                    Box::new(|waiting| reply.waiting(waiting)),
+                )
+                .await;
+        }
+        let service = Request {
+            scope: &scope,
+            gw: &gw,
+            id,
+            cancel,
+            reply,
+        };
+        // Keep native blocking operations accounted for until their actor
+        // returns. Cancelling an invoke is not permission to spawn more work.
+        if !is_gateway(&tool, &self.dispatch.bindings)
+            && !self
+                .dispatch
+                .bindings
+                .tools
+                .iter()
+                .any(|row| row.tool == tool)
+            && !matches!(
+                tool.as_str(),
+                "session.task_wait"
+                    | "session.task_operation"
+                    | "session.app_open"
+                    | "session.app_operation"
+            )
+        {
+            return self.route(service, &tool, args).await;
+        }
+        let pending = self.route(service, &tool, args);
+        tokio::select! {
+            biased;
+            () = cancel.wait() => Err(stale()),
+            result = pending => result,
+        }
+    }
+
+    async fn route(&self, request: Request<'_>, tool: &str, args: Object) -> Answer {
+        let sid = &self.dispatch.sid;
+        let activation = &self.dispatch.activation;
+        let bindings = &self.dispatch.bindings;
+        match tool {
+            "session.task_wait" => {
+                return wait_tasks(request, sid, activation, &bindings.handles, args).await;
+            }
+            "session.task_operation" => {
+                return task_operation(request, sid, activation, &bindings.handles, args).await;
+            }
+            "session.app_open" | "session.app_operation" => {
+                return self.app(request, tool, args).await;
+            }
+            "session.read_attachment" => return self.read_attachment(&request, args).await,
+            "session.view_media" => return self.view_media(&request, &Value::Object(args)).await,
+            "session.shell_wait" => return self.shell_wait(&request, args).await,
+            _ => {}
+        }
+        if bindings.tools.iter().any(|row| row.tool == tool) {
+            if !request
+                .gw
+                .services()
+                .turns
+                .active_activation(sid, activation)
+            {
+                return Err(stale());
+            }
+            // Client waits are independent and the registry cancels a dropped call.
+            return crate::host::extensions::call_observed(
+                request.gw,
+                bindings.client.as_ref(),
+                tool,
+                named(args),
+                &|waiting| request.reply.waiting(waiting),
+            )
+            .await;
+        }
+        if is_gateway(tool, bindings) {
+            return self.gateway_call(&request, tool, args).await;
+        }
+        self.native_call(&request, tool, args).await
+    }
+
+    async fn read_attachment(&self, request: &Request<'_>, args: Object) -> Answer {
+        // Base64 is ASCII. Leave room for the envelope under the 1 MiB result
+        // limit and keep each cursor single-use and local to this eval.
+        const CHUNK: usize = 768 * 1024;
+        const CACHE_BYTES: usize = 64 * 1024 * 1024;
+        let reads = &self.scope.attachments;
+        let (data, offset) = if let Some(cursor) = args
+            .get("target")
+            .and_then(|v| v.get("__vis_attachment_next__"))
+        {
+            let id = cursor.as_u64().ok_or_else(invalid)?;
+            reads.borrow_mut().remove(&id).ok_or_else(invalid)?
+        } else {
+            let result = self
+                .native_call(request, "session.read_attachment", args)
+                .await?;
+            let Value::String(data) = result else {
+                return Ok(result);
+            };
+            if data.len() <= CHUNK {
+                return Ok(Value::String(data));
+            }
+            self.scope.get(request.scope.ticket)?;
+            let used: usize = reads.borrow().values().map(|(s, _)| s.len()).sum();
+            if data.len().saturating_add(used) > CACHE_BYTES {
+                return Err(overloaded());
+            }
+            (data, 0)
+        };
+        let end = offset.saturating_add(CHUNK);
+        if end >= data.len() {
+            return Ok(Value::String(
+                data.get(offset..).ok_or_else(failed)?.to_owned(),
+            ));
+        }
+        let part = data.get(offset..end).ok_or_else(failed)?;
+        let result = json!({"data":part,"__vis_attachment_next__":request.id});
+        reads.borrow_mut().insert(request.id, (data, end));
+        Ok(result)
+    }
+
+    async fn gateway_call(&self, request: &Request<'_>, tool: &str, args: Object) -> Answer {
+        let Dispatch {
+            sid,
+            activation,
+            bindings,
+            ..
+        } = &self.dispatch;
+        let _fold = if tool == PACKAGE_FOLD {
+            Some(self.dispatch.fold.lock().await)
+        } else {
+            None
+        };
+        self.scope.get(request.scope.ticket)?;
+        dispatch(
+            request.gw,
+            sid,
+            activation,
+            tool,
+            named(args),
+            bindings,
+            Control {
+                cancel: &request.cancel.flag,
+                waiting: &|waiting| request.reply.waiting(waiting),
+            },
+        )
+        .await
+    }
+
+    async fn native_call(&self, request: &Request<'_>, tool: &str, args: Object) -> Answer {
+        let _ordered = match tool {
+            "session.shell" | "session.shell_operation" | "session.shell_wait" => {
+                Some(self.shell_ops.lock().await)
+            }
+            _ if native_reads(tool) => None,
+            _ => Some(self.file_writes.lock().await),
+        };
+        self.scope.get(request.scope.ticket)?;
+        if request.cancel.flag.is_cancelled() {
+            return Err(stale());
+        }
+        if tool == "session.attach"
+            && args
+                .get("source")
+                .is_some_and(|source| source.get("app").is_some())
+        {
+            return Err(ApiError::new(
+                400,
+                "invalid-arguments",
+                "Use the app tool to open a view.",
+            ));
+        }
+        let (name, args, kwargs) = session_arguments(tool, args).ok_or_else(invalid)?;
+        let req = HostRequest {
+            caller: self.namespace.clone(),
+            id: NonZeroU64::new(request.id).ok_or_else(invalid)?,
+            active_block: request.scope.block.clone(),
+            tool: name.unwrap_or(tool).into(),
+            arguments: HostArguments {
+                args,
+                kwargs,
+                session: None,
+                tool_args: None,
+                call_display: None,
+            },
+        };
+        let native = self.native.clone();
+        let cancel = request.cancel.flag.clone();
+        let result = tokio::task::spawn_blocking(move || native.call(req, cancel))
+            .await
+            .map_err(|_| failed())?
+            .map_err(|_| failed())?;
+        match result {
+            HostResult::Value { value } => session_result(name, value).ok_or_else(failed),
+            HostResult::Error {
+                error, error_data, ..
+            } => {
+                let mut fault = ApiError::new(400, "tool-failed", error);
+                if let Some(data) = error_data {
+                    fault = fault.extra("native", Value::Object(data));
+                }
+                Err(fault)
+            }
+        }
+    }
+
+    async fn shell_wait(&self, request: &Request<'_>, mut args: Object) -> Answer {
+        let timeout = args.insert("timeout".into(), json!(0)).unwrap_or_default();
+        let timeout = wait_seconds(&timeout)?;
+        let deadline = Instant::now().checked_add(timeout).ok_or_else(invalid)?;
+        loop {
+            // A zero-time observation validates the handle under the shell
+            // actor's authority. Never park while queued on that actor.
+            request.reply.waiting(false);
+            let result = self
+                .native_call(request, "session.shell_wait", args.clone())
+                .await?;
+            if result.get("__vis_file_error__").is_some()
+                || result
+                    .get("done")
+                    .and_then(Value::as_array)
+                    .is_none_or(|done| !done.is_empty())
+                || Instant::now() >= deadline
+            {
+                return Ok(result);
+            }
+            request.reply.waiting(true);
+            tokio::select! {
+                () = request.cancel.wait() => return Err(stale()),
+                () = tokio::time::sleep(POLL.min(deadline.saturating_duration_since(Instant::now()))) => {},
+            }
+        }
+    }
+
+    async fn view_media(&self, request: &Request<'_>, args: &Value) -> Answer {
+        require_shape("view_media_request", args)?;
+        let op = args
+            .get("operation")
+            .and_then(Value::as_str)
+            .ok_or_else(invalid)?;
+        let (mut body, path) = media_input(args.get("request").ok_or_else(invalid)?)?;
+        let attachment = if let Some(path) = path {
+            let row = self
+                .native_call(
+                    request,
+                    "session.attach",
+                    object(json!({
+                        "source":path,"options":{"audience":"user"}
+                    }))?,
+                )
+                .await?;
+            let record = row.get("value").ok_or_else(failed)?;
+            let id = record
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(failed)?;
+            if record
+                .get("size")
+                .and_then(Value::as_u64)
+                .is_none_or(|size| size > 700_000)
+            {
+                return Err(ApiError::new(
+                    413,
+                    "result-too-large",
+                    "The View media file is too large.",
+                ));
+            }
+            let data = self
+                .native_call(
+                    request,
+                    "session.read_attachment",
+                    object(json!({"target":id}))?,
+                )
+                .await?;
+            body.insert("data".into(), json!({"__vis_bytes__":data}));
+            Some(id.to_owned())
+        } else {
+            None
+        };
+        let mut result = media_reply(op, &Value::Object(body))?;
+        if let Some(id) = attachment
+            && let Some(fields) = result.as_object_mut()
+        {
+            fields.insert("attachment_id".into(), id.into());
+        }
+        response_shape("view_media_reply", result)
+    }
+
+    async fn app(&self, request: Request<'_>, tool: &str, args: Object) -> Answer {
+        let watch = args
+            .get("operation")
+            .is_some_and(|op| op == "watch" || op == "events");
+        let _ordered = if watch {
+            None
+        } else {
+            Some(self.app_writes.lock().await)
+        };
+        self.scope.get(request.scope.ticket)?;
+        let views = request.gw.views();
+        let sid = &self.dispatch.sid;
+        if tool == "session.app_open" {
+            let view = args.get("view").cloned().ok_or_else(invalid)?;
+            return views
+                .guest_app_open(request.gw, sid, &self.view_owner, view)
+                .await;
+        }
+        let body = Value::Object(args);
+        require_shape("app_operation_request", &body)?;
+        let result = views
+            .guest_app_operation(request.gw, sid, &self.view_owner, body, &|waiting| {
+                request.reply.waiting(waiting)
+            })
+            .await?;
+        let definition = if result.get("events").is_some() {
+            "app_events_reply"
+        } else {
+            "app_write_reply"
+        };
+        response_shape(definition, result)
+    }
+}
+
+struct Request<'a> {
+    scope: &'a EvalScope,
+    gw: &'a Rc<Gateway>,
+    id: u64,
+    cancel: &'a Cancellation,
+    reply: &'a dyn Reply,
+}
+
+fn object(value: Value) -> Result<Object, ApiError> {
+    let Value::Object(map) = value else {
+        return Err(invalid());
+    };
+    Ok(map)
+}
+
+// The caller has already checked the complete view_media_request schema.
+fn media_input(input: &Value) -> Result<(Object, Option<&str>), ApiError> {
+    let mut body = input.as_object().cloned().ok_or_else(invalid)?;
+    let path = input.get("path").and_then(Value::as_str);
+    body.remove("path");
+    if let Some(base64) = body.remove("base64") {
+        body.insert("data".into(), json!({"__vis_bytes__":base64}));
+    }
+    Ok((body, path))
+}
+
+pub(super) fn media_reply(op: &str, body: &Value) -> Answer {
+    let fields = crate::host::extensions::ui_media_fields(op, body)
+        .map_err(|message| ApiError::new(400, "invalid-media", message))?;
+    Ok(json!({"fields":fields}))
+}
+
+pub(super) fn named(args: Object) -> HostArguments {
+    HostArguments {
+        session: None,
+        args: vec![],
+        kwargs: Some(args),
+        tool_args: None,
+        call_display: None,
+    }
+}
+
+fn is_gateway(tool: &str, bindings: &Bindings) -> bool {
+    matches!(tool, GOAL | PACKAGE_FOLD | PACKAGE_MCP_CALL | history::TOOL)
+        || secret_call(tool)
+        || council_call(tool, bindings.council, bindings.subagents)
+        || bindings
+            .installed
+            .as_ref()
+            .is_some_and(|ext| ext.contains(tool))
+}
+
+fn native_reads(tool: &str) -> bool {
+    matches!(
+        tool,
+        "session.show" | "session.grep" | "session.ls" | "session.doc" | "session.apropos"
+    )
+}
+
+fn invalid() -> ApiError {
+    ApiError::new(
+        400,
+        "invalid-arguments",
+        "Invalid session service arguments.",
+    )
+}
+
+/// A refusal that names the field, the expected form and the change that fixes it.
+fn refuse(field: &str, problem: impl std::fmt::Display, fix: &str) -> ApiError {
+    ApiError::new(
+        400,
+        "invalid-arguments",
+        format!("Invalid session service arguments: /{field} - {problem}. {fix}"),
+    )
+}
+
+/// A half-filled or textual handle. The shape only sees a type, so name the fix here.
+fn handle_fault(body: &Value) -> Option<ApiError> {
+    let handle = body.get("handle")?;
+    match handle {
+        Value::Object(fields) => {
+            let missing: Vec<&str> = ["id", "token"]
+                .into_iter()
+                .filter(|key| fields.get(*key).and_then(Value::as_str).is_none())
+                .collect();
+            (!missing.is_empty()).then(|| {
+                refuse(
+                    "handle",
+                    format!("the handle has no {}", missing.join(" and no ")),
+                    "Pass the handle from council.run unchanged: {\"id\", \"token\"}.",
+                )
+            })
+        }
+        Value::String(_) | Value::Number(_) => Some(refuse(
+            "handle",
+            "a handle is the object that council.run returned, not a task or session ID",
+            "To stop a child by ID use council.cancel(task).",
+        )),
+        Value::Null | Value::Bool(_) | Value::Array(_) => None,
+    }
+}
+
+/// `mode` decides how many handles a wait takes; a count alone reads as a broken schema.
+fn mode_fault(args: &Value) -> Option<ApiError> {
+    let handles = args.get("handles").and_then(Value::as_array)?;
+    let mode = args.get("mode").and_then(Value::as_str)?;
+    let count = handles.len();
+    (mode == "one" && count != 1).then(|| {
+        refuse(
+            "mode",
+            format!("mode=\"one\" waits for one handle, {count} given"),
+            "Use mode=\"first\" to wait on several handles.",
+        )
+    })
+}
+
+fn failed() -> ApiError {
+    ApiError::new(500, "tool-failed", "The session service did not complete.")
+}
+
+/// The `timeout` seconds of a shell wait, refused with the bound that it breaks.
+fn wait_seconds(timeout: &Value) -> Result<Duration, ApiError> {
+    if timeout.is_null() {
+        return Ok(Duration::ZERO);
+    }
+    let seconds = timeout
+        .as_f64()
+        .filter(|n| (0.0..=WAIT_MAX.as_secs_f64()).contains(n))
+        .ok_or_else(|| {
+            refuse(
+                "timeout",
+                "expected a number of seconds from 0 to 1800",
+                "Leave timeout out to observe the shells once.",
+            )
+        })?;
+    Ok(Duration::from_secs_f64(seconds))
+}
+
+async fn wait_tasks(
+    request: Request<'_>,
+    sid: &str,
+    activation: &str,
+    handles: &TaskHandles,
+    args: Object,
+) -> Answer {
+    let args = Value::Object(args);
+    if let Some(fault) = mode_fault(&args) {
+        return Err(fault);
+    }
+    require_shape("task_wait_request", &args)?;
+    let owned = args
+        .get("handles")
+        .and_then(Value::as_array)
+        .ok_or_else(invalid)?;
+    let timeout = match args.get("timeout_ms") {
+        None | Some(Value::Null) => WAIT_MAX,
+        Some(value) => value
+            .as_u64()
+            .map(Duration::from_millis)
+            .filter(|time| *time <= WAIT_MAX)
+            .ok_or_else(invalid)?,
+    };
+    let end = Instant::now().checked_add(timeout).ok_or_else(invalid)?;
+    let team = request.gw.team();
+    loop {
+        let seen = team.generation();
+        let result = task_outcomes(request.gw, sid, activation, handles, owned).await?;
+        if result
+            .get("done")
+            .and_then(Value::as_array)
+            .is_some_and(|done| !done.is_empty())
+            || Instant::now() >= end
+        {
+            return response_shape("task_wait_reply", result);
+        }
+        request.reply.waiting(true);
+        let pause = RECHECK.min(end.saturating_duration_since(Instant::now()));
+        tokio::select! {
+            () = request.cancel.wait() => {
+                request.reply.waiting(false);
+                return Err(stale());
+            }
+            () = team.woken(seen) => {}
+            () = tokio::time::sleep(pause) => {}
+        }
+        request.reply.waiting(false);
+    }
+}
+
+async fn task_outcomes(
+    gw: &Gateway,
+    sid: &str,
+    activation: &str,
+    handles: &TaskHandles,
+    owned: &[Value],
+) -> Answer {
+    let mut done = Vec::new();
+    let mut pending = Vec::new();
+    let mut results = Vec::new();
+    for (index, handle) in owned.iter().enumerate() {
+        let saved = handles.resolve(handle);
+        let id = saved
+            .as_ref()
+            .and_then(|row| row.get("id").and_then(task))
+            .ok_or_else(|| task_not_owned(index))?;
+        let result = agents::guest_task(gw, sid, activation, id, agents::GuestTask::Await).await?;
+        if result.get("state").and_then(Value::as_str) == Some("running") {
+            pending.push(index);
+        } else {
+            done.push(index);
+            results.push(result);
+        }
+    }
+    Ok(json!({"done":done,"pending":pending,"outcomes":results}))
+}
+
+async fn task_operation(
+    request: Request<'_>,
+    sid: &str,
+    activation: &str,
+    handles: &TaskHandles,
+    args: Object,
+) -> Answer {
+    let body = Value::Object(args);
+    if let Some(fault) = handle_fault(&body) {
+        return Err(fault);
+    }
+    require_shape("task_operation_request", &body)?;
+    let saved = handles
+        .resolve(body.get("handle").ok_or_else(invalid)?)
+        .ok_or_else(task_not_found)?;
+    let id = saved.get("id").and_then(task).ok_or_else(task_not_found)?;
+    let gw = request.gw;
+    let result = if body.get("operation").and_then(Value::as_str) == Some("cancel") {
+        Value::Bool(agents::cancel_task(gw, sid, activation, id).await?)
+    } else {
+        agents::guest_task(gw, sid, activation, id, agents::GuestTask::Inspect).await?
+    };
+    response_shape("task_operation_reply", result)
+}
+
+fn task_not_found() -> ApiError {
+    ApiError::new(404, "task-not-found", "This session does not own the Task.")
+}
+
+fn task_not_owned(index: usize) -> ApiError {
+    ApiError::new(
+        404,
+        "task-not-found",
+        format!(
+            "Invalid session service arguments: /handles/{index} - this session does not own that handle. Pass the handles that council.run returned in this session; a task ID or another session's token is not a handle."
+        ),
+    )
+}
+
+fn shape(def: &str, value: &Value) -> Result<bool, ApiError> {
+    crate::host::extensions::contract_problems("session-services", def, value)
+        .map(|problems| problems.is_empty())
+        .map_err(|_| failed())
+}
+
+/// Refuses `value` with the contract fault lines, so the caller sees which field broke.
+fn require_shape(def: &str, value: &Value) -> Result<(), ApiError> {
+    let problems = crate::host::extensions::contract_problems("session-services", def, value)
+        .map_err(|_| failed())?;
+    if problems.is_empty() {
+        return Ok(());
+    }
+    Err(ApiError::new(
+        400,
+        "invalid-arguments",
+        format!("Invalid session service arguments: {}", problems.join("; ")),
+    ))
+}
+
+fn response_shape(def: &str, value: Value) -> Answer {
+    shape(def, &value)?.then_some(value).ok_or_else(failed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn refusal(args: Value) -> String {
+        let error = require_shape("task_wait_request", &args).unwrap_err();
+        error.envelope().to_string()
+    }
+
+    fn message(error: ApiError) -> String {
+        let envelope = error.envelope();
+        envelope["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .into()
+    }
+
+    fn handle(id: &str) -> Value {
+        json!({"id": id, "token": "t"})
+    }
+
+    #[test]
+    fn a_one_handle_wait_names_the_mode_that_takes_several() {
+        let several =
+            json!({"handles": [handle("a18"), handle("a19"), handle("a20")], "mode": "one"});
+        let text = message(mode_fault(&several).unwrap());
+        assert!(text.contains("/mode"), "{text}");
+        assert!(
+            text.contains("3 given") && text.contains("mode=\"first\""),
+            "{text}"
+        );
+        let one = json!({"handles": [handle("a18")], "mode": "one"});
+        assert!(
+            mode_fault(&one).is_none(),
+            "one handle in mode one is a wait"
+        );
+        let first = json!({"handles": [handle("a18"), handle("a19")], "mode": "first"});
+        assert!(
+            mode_fault(&first).is_none(),
+            "several handles in mode first"
+        );
+        assert!(
+            mode_fault(&json!({"handles": [handle("a18")], "mode": 1})).is_none(),
+            "the shape refuses a mode that is not text"
+        );
+    }
+
+    #[test]
+    fn a_task_operation_names_a_handle_that_is_an_id_or_has_no_token() {
+        let id = message(handle_fault(&json!({"handle": "a18", "operation": "snapshot"})).unwrap());
+        assert!(
+            id.contains("/handle") && id.contains("council.cancel(task)"),
+            "{id}"
+        );
+        let partial = message(
+            handle_fault(&json!({"handle": json!({"id": "council:t1"}), "operation": "cancel"}))
+                .unwrap(),
+        );
+        assert!(partial.contains("no token"), "{partial}");
+        assert!(
+            handle_fault(&json!({"handle": handle("council:t1"), "operation": "snapshot"}))
+                .is_none(),
+            "a full handle passes"
+        );
+        assert!(
+            handle_fault(&json!({"operation": "snapshot"})).is_none(),
+            "an absent handle is the shape's fault"
+        );
+    }
+
+    #[test]
+    fn a_handle_this_session_does_not_own_names_its_index() {
+        let text = message(task_not_owned(2));
+        assert!(text.contains("/handles/2"), "{text}");
+        assert!(text.contains("council.run"), "{text}");
+    }
+
+    #[test]
+    fn a_shell_wait_timeout_names_its_bound() {
+        let text = message(wait_seconds(&json!(3600)).unwrap_err());
+        assert!(
+            text.contains("/timeout") && text.contains("0 to 1800"),
+            "{text}"
+        );
+        assert_eq!(wait_seconds(&Value::Null).unwrap(), Duration::ZERO);
+        assert_eq!(wait_seconds(&json!(1)).unwrap(), Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_refused_task_wait_names_the_field_and_its_bound() {
+        let one = json!({"id": "a18", "token": "t"});
+        let ok = json!({"handles": [one], "mode": "one", "timeout_ms": 1_800_000});
+        assert!(require_shape("task_wait_request", &ok).is_ok());
+        let long = refusal(json!({"handles": [one], "mode": "one", "timeout_ms": 3_600_000}));
+        assert!(
+            long.contains("/timeout_ms") && long.contains("1800000"),
+            "{long}"
+        );
+        let bare = refusal(json!({"handles": ["a18"], "mode": "one"}));
+        assert!(bare.contains("/handles/0"), "{bare}");
+        // The contract holds the count of a one-handle wait, under the gate of its mode.
+        let several = refusal(json!({"handles": [handle("a18"), handle("a19")], "mode": "one"}));
+        assert!(several.contains("/handles"), "{several}");
+    }
+}

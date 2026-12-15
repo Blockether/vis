@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::net::TcpListener;
-use vis_core::{
+use vis_gateway_core::{
     ApiError,
     extensions::ProviderBindings,
     services::{ApiFuture, Probe, ProviderRoutes, Routing},

@@ -11,7 +11,7 @@ serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.157", features = ["preserve_order"] }
 vis-codec = { path = "../vis-codec" }
 vis-config = { path = "../vis-config" }
-vis-core = { path = "../vis-core" }
+vis-gateway-core = { path = "../vis-gateway-core" }
 vis-providers = { path = "../../llm/vis-providers" }
 
 [dev-dependencies]

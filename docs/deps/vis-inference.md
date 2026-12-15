@@ -2,7 +2,7 @@
 
 | Dependency | Use | Size cost |
 | --- | --- | --- |
-| `vis-core` | Inference port and typed refusals | Core has no inference dependency |
+| `vis-gateway-core` | Inference port and typed refusals | Core has no inference dependency |
 | `vis-codec` | Verify chunks of a model against its pin | Shared gateway SHA-256 |
 | `vis-inference-ffi` | Narrow ONNX Runtime interface | [Size](vis-inference-ffi.md) |
 | `fasttext-pure-rs` | Read fastText labels for live Supertonic speech | Rust inference code and 938,013 bytes of embedded weights |

@@ -4,8 +4,10 @@ use crate::{queue::blank, transcript::text_message};
 use serde::Serialize;
 use serde_json::{Value, json};
 use vis_codec::etag::sha256_hex;
-pub use vis_core::prompt::{Audience, Overrides, PromptPart, Section, normalize};
-use vis_core::prompt::{add_turn_rules, join_parts, normalized, system_section, turn_rules, wrap};
+pub use vis_gateway_core::prompt::{Audience, Overrides, PromptPart, Section, normalize};
+use vis_gateway_core::prompt::{
+    add_turn_rules, join_parts, normalized, system_section, turn_rules, wrap,
+};
 
 use vis_providers::canonical::{CacheTtl, Message, Role, place_cache_breakpoints};
 

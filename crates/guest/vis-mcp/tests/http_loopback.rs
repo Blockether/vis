@@ -11,7 +11,7 @@ use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
 use std::{convert::Infallible, rc::Rc, time::Duration};
 use tokio::net::TcpListener;
-use vis_core::{mcp::Definition, testing::ManualClock};
+use vis_gateway_core::{mcp::Definition, testing::ManualClock};
 use vis_mcp::HttpMcp;
 use vis_model::native::NativeHttp;
 

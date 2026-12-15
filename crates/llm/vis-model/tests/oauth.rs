@@ -6,7 +6,7 @@ use tokio::{
     task::LocalSet,
     time::timeout,
 };
-use vis_core::{
+use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request,
     extensions::{ProviderBindings, ProviderCallback},
     ports::Readiness,

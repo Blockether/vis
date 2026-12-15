@@ -6,7 +6,7 @@ use std::{
     collections::{BTreeMap, VecDeque},
     rc::Rc,
 };
-use vis_core::ApiError;
+use vis_gateway_core::ApiError;
 
 mod preview;
 pub use preview::{attachment_previews, format_bytes, request_previews};
@@ -93,7 +93,7 @@ pub fn validate_submission(
     serde_json::from_value(body).map_err(|_| invalid("invalid request"))
 }
 
-pub(crate) use vis_core::prompt::{blank, whitespace};
+pub(crate) use vis_gateway_core::prompt::{blank, whitespace};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

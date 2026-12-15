@@ -29,7 +29,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vis_core::{
+use vis_gateway_core::{
     ApiError, Request, Response,
     services::{ApiFuture, FileAction, FileCall, FileContent, FileHost},
 };

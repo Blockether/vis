@@ -140,19 +140,19 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
             session_peer_limits.into_bytes(),
         ),
         (
-            root.join("crates/core/vis-core/src/contract_data.rs"),
+            root.join("crates/core/vis-gateway-core/src/contract_data.rs"),
             contract_data(&schema, &openapi::read_schema(root, "voice")).into_bytes(),
         ),
         (
-            root.join("crates/core/vis-core/src/routes/openapi.gen.json.zst"),
+            root.join("crates/core/vis-gateway-core/src/routes/openapi.gen.json.zst"),
             pack(openapi.as_bytes()),
         ),
         (
-            root.join("crates/core/vis-core/src/routes/openapi-etag.gen.txt"),
+            root.join("crates/core/vis-gateway-core/src/routes/openapi-etag.gen.txt"),
             etag.into_bytes(),
         ),
         (
-            root.join("crates/core/vis-core/src/views/rules.gen.json.zst"),
+            root.join("crates/core/vis-gateway-core/src/views/rules.gen.json.zst"),
             pack(&view_rules::generate(
                 &openapi::read_schema(root, "view"),
                 &openapi::read_schema(root, "common"),
@@ -160,13 +160,13 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
         ),
         (
             root.join(
-                "crates/host/vis-gateway/src/host/extensions/package/session/loose/rules.gen.json.zst",
+                "crates/host/vis-gateway-server/src/host/extensions/package/session/loose/rules.gen.json.zst",
             ),
             pack(&extension_schema::project(root)),
         ),
         (
             root.join(
-                "crates/host/vis-gateway/src/host/extensions/package/session/services/contracts.gen.json.zst",
+                "crates/host/vis-gateway-server/src/host/extensions/package/session/services/contracts.gen.json.zst",
             ),
             pack(&contract_documents(root)),
         ),
@@ -179,7 +179,7 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
             asset("crates/core/vis-config/src/builtins.json")?,
         ),
         (
-            root.join("crates/core/vis-core/src/routes/speech/voices.gen.json.zst"),
+            root.join("crates/core/vis-gateway-core/src/routes/speech/voices.gen.json.zst"),
             pack(&speech_catalog::generate(root)),
         ),
         (

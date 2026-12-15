@@ -1,0 +1,118 @@
+use std::{
+    io,
+    path::Path,
+    process::{Command, Output, Stdio},
+};
+
+fn git(root: &Path, args: &[&str]) -> io::Result<Output> {
+    let mut command = Command::new("git");
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("GIT_") {
+            command.env_remove(name);
+        }
+    }
+    let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    command
+        .current_dir(root)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", null)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("LC_ALL", "C")
+        .args([
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "submodule.recurse=false",
+        ])
+        .arg("-c")
+        .arg(format!("core.hooksPath={null}"))
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+}
+
+pub(crate) fn vc_files(root: &Path) -> Option<Vec<String>> {
+    let output = git(
+        root,
+        &[
+            "--no-optional-locks",
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ],
+    )
+    .ok()?;
+    output.status.success().then(|| {
+        String::from_utf8_lossy(&output.stdout)
+            .split('\0')
+            .filter(|name| !name.trim().is_empty() && !name.contains('\n'))
+            .map(|name| root.join(name).to_string_lossy().into_owned())
+            .collect()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn vc_files_in_disposable_repository() {
+        use crate::server::NativeRandom;
+        use vis_gateway_core::ports::Random;
+        let dir =
+            std::env::temp_dir().join(format!("vis-branch-test-{}", NativeRandom.uuid().unwrap()));
+        std::fs::create_dir(&dir).unwrap();
+        struct Clean(std::path::PathBuf);
+        impl Drop for Clean {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let cleanup = Clean(dir);
+        let root = cleanup.0.as_path();
+        for args in [
+            &["init", "-b", "trunk"][..],
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "seed",
+            ],
+        ] {
+            let out = git(root, args).unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        std::fs::write(root.join("tracked"), "").unwrap();
+        std::fs::write(root.join("untracked space"), "").unwrap();
+        std::fs::write(root.join("ignored"), "").unwrap();
+        std::fs::write(root.join(".git/info/exclude"), "ignored\n").unwrap();
+        assert!(
+            git(root, &["add", "--", "tracked"])
+                .unwrap()
+                .status
+                .success()
+        );
+        let files = vc_files(root).unwrap();
+        assert_eq!(
+            files,
+            ["untracked space", "tracked"]
+                .map(|name| root.join(name).to_string_lossy().into_owned())
+        );
+        vis_testkit::assert_schema(
+            "extension-host",
+            "vc-files_service",
+            &json!({"payload":null,"result":files}),
+        );
+    }
+}

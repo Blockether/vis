@@ -1,7 +1,7 @@
 use std::sync::Mutex;
 
 use serde_json::Value;
-use vis_core::ports::{LiveReadiness, LiveUpdate, LiveWork};
+use vis_gateway_core::ports::{LiveReadiness, LiveUpdate, LiveWork};
 
 use crate::{asr, assets::Assets, speech::Worker};
 

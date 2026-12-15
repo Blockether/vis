@@ -9,7 +9,7 @@ Only what the code does not tell you. Each line: situation -> what to do.
 - `contract/` owns wire keys, vocabulary, bounds and fixtures. A change there changes the gateway, the
   terminal client, the Companion and the SDK in the same work. Test wire values against it.
 - The terminal client talks to the gateway over HTTP and SSE only and links no gateway crate.
-- `vis-core` and `vis-contract` get sockets, files, clocks and processes from `vis-gateway` via ports.
+- `vis-gateway-core` and `vis-contract` get sockets, files, clocks and processes from `vis-gateway-server` via ports.
 - The Companion relay keeps no device tokens and takes no OAuth callbacks.
 - Companion control -> `apps/vis-companion/src/components/ui/` (shadcn/ui style, one family per file).
 - Runtimes and `vis-jail` live in their own repos, pinned in `contract/engine/runtimes.lock`. Runtimes own

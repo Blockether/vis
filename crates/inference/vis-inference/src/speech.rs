@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
-use vis_core::ports::{Audio, SpeechWork};
+use vis_gateway_core::ports::{Audio, SpeechWork};
 use vis_inference_ffi::Runtime;
 
 /// The bytes of the regular files directly in `dir`: the model files.

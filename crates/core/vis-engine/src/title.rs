@@ -17,7 +17,7 @@ use std::{
     sync::Arc,
     task::Poll,
 };
-use vis_core::{
+use vis_gateway_core::{
     Gateway,
     store::{SessionPatch, SettingOwner},
 };
@@ -435,7 +435,7 @@ fn loose_string(s: &str, end: impl Fn(char) -> bool) -> Option<(String, &str)> {
 /// White space that the title trim removes: Unicode white space and the
 /// separator controls.
 fn is_space(c: char) -> bool {
-    vis_core::prompt::whitespace(c)
+    vis_gateway_core::prompt::whitespace(c)
 }
 
 fn trim_space(s: &str) -> &str {

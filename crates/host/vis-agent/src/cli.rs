@@ -74,7 +74,7 @@ Usage: vis-agent uninstall [--yes] [--keep-data] [--dry-run]
   --dry-run    show what the command removes, and change nothing.
 ";
 
-use vis_gateway::vis_cli::completion::Extra;
+use vis_gateway_server::vis_cli::completion::Extra;
 
 /// The commands of this binary for shell completion. The engine adds its own tree.
 pub(crate) const COMPLETION: &[Extra] = &[

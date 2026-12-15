@@ -109,7 +109,7 @@ impl Routes {
 }
 
 use std::sync::{Arc, Mutex};
-use vis_core::extensions::{ProviderBindings, ProviderCallback};
+use vis_gateway_core::extensions::{ProviderBindings, ProviderCallback};
 
 struct BoundProvider {
     id: String,

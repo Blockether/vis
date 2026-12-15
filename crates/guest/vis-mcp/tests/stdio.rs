@@ -8,7 +8,7 @@ use std::{
     rc::Rc,
     task::{Context, Poll, Waker},
 };
-use vis_core::{
+use vis_gateway_core::{
     ApiError,
     mcp::Definition,
     ports::{LocalBoxFuture, Spawner},
@@ -425,7 +425,7 @@ impl ChildPipe for RootsPipe {
 }
 
 struct Roots(Vec<Value>);
-impl vis_core::mcp::CallInput for Roots {
+impl vis_gateway_core::mcp::CallInput for Roots {
     fn form(&self, _: Value) -> ApiFuture<'_, Value> {
         Box::pin(async { Ok(json!({"action":"cancel"})) })
     }
@@ -446,7 +446,7 @@ fn roots_connection(
     peer: &Rc<RootsPeer>,
     clock: Rc<ManualClock>,
     spec: Value,
-) -> Rc<dyn vis_core::mcp::Connection> {
+) -> Rc<dyn vis_gateway_core::mcp::Connection> {
     let host = StdioMcp::new(Rc::new(RootsPipe(peer.clone())), clock);
     ready(host.connect(Definition {
         name: "roots".into(),

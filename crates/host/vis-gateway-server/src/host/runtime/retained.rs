@@ -1,0 +1,493 @@
+//! Keep a confined worker between turns of one session.
+
+use super::{AttachmentOwner, Policy, Session};
+#[cfg(windows)]
+use crate::compat::fs::MetadataExt;
+use crate::host::callbacks::TaskHandles;
+use serde_json::Value;
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    fs, io,
+    ops::{Deref, DerefMut},
+    path::{Path, PathBuf},
+    rc::{Rc, Weak},
+    sync::OnceLock,
+    time::Duration,
+};
+use tokio::time::Instant;
+use vis_guest::runtime::ToolBinding;
+
+const DEFAULT_TTL_MS: i64 = 1_800_000;
+const MAX_IDLE: usize = 8;
+const DEFAULT_REAPER_MS: u64 = 1_000;
+
+fn idle_ttl() -> Option<Duration> {
+    static TTL: OnceLock<Option<Duration>> = OnceLock::new();
+    *TTL.get_or_init(|| {
+        let ms = std::env::var("VIS_ENV_IDLE_TTL_MS")
+            .ok()
+            .and_then(|ms| ms.trim().parse::<i64>().ok())
+            .unwrap_or(DEFAULT_TTL_MS);
+        (ms > 0).then(|| Duration::from_millis(ms as u64))
+    })
+}
+
+#[derive(Default)]
+pub(super) struct Cache(Rc<RefCell<State>>);
+
+#[derive(Default)]
+struct State {
+    current: BTreeMap<String, Weak<Cell<bool>>>,
+    idle: BTreeMap<String, Entry>,
+    reaping: bool,
+}
+
+#[derive(Clone)]
+pub(super) struct Lease {
+    state: Weak<RefCell<State>>,
+    id: String,
+    reusable: Rc<Cell<bool>>,
+}
+
+impl Cache {
+    pub fn checkout(&self, id: &str) -> (Lease, Option<Entry>) {
+        let mut state = self.0.borrow_mut();
+        state.current.retain(|_, mark| mark.strong_count() > 0);
+        let reusable = Rc::new(Cell::new(true));
+        state.current.insert(id.into(), Rc::downgrade(&reusable));
+        let lease = Lease {
+            state: Rc::downgrade(&self.0),
+            id: id.into(),
+            reusable,
+        };
+        let entry = state.idle.remove(id).filter(Entry::live);
+        (lease, entry)
+    }
+
+    pub fn prompt(&self, facts: &vis_gateway_core::store::SessionFacts) -> Option<String> {
+        let state = self.0.borrow();
+        let entry = state
+            .idle
+            .get(&facts.session.id)
+            .filter(|entry| entry.live())?;
+        let saved = entry.worker.continuity.as_ref()?;
+        let session = &facts.session;
+        if saved.key.runtime_id != session.runtime_id
+            || saved.key.session_root.as_deref() != facts.root.as_deref()
+        {
+            return None;
+        }
+        saved.capabilities.clone()
+    }
+
+    pub fn release(&self, id: &str) {
+        let mut state = self.0.borrow_mut();
+        state.current.remove(id);
+        state.idle.remove(id);
+    }
+
+    /// Idle sandboxes kept for their next turn.
+    pub(super) fn idle(&self) -> usize {
+        self.0
+            .borrow()
+            .idle
+            .values()
+            .filter(|entry| entry.live())
+            .count()
+    }
+
+    pub(super) fn reload_session(&self, sid: &str) {
+        let mut state = self.0.borrow_mut();
+        if let Some(reusable) = state.current.get(sid).and_then(Weak::upgrade) {
+            reusable.set(false);
+        }
+        state.idle.remove(sid);
+    }
+
+    pub fn clear(&self) {
+        let mut state = self.0.borrow_mut();
+        // Reload also runs after startup restores pending turns. Keep their calls
+        // live, but never give the next turn a worker with the old bindings.
+        for reusable in state.current.values().filter_map(Weak::upgrade) {
+            reusable.set(false);
+        }
+        state.idle.clear();
+    }
+}
+
+impl Lease {
+    pub fn current(&self) -> bool {
+        self.state.upgrade().is_some_and(|s| {
+            s.borrow()
+                .current
+                .get(&self.id)
+                .is_some_and(|mark| std::ptr::eq(mark.as_ptr(), Rc::as_ptr(&self.reusable)))
+        })
+    }
+
+    pub fn park(&self, entry: Entry) {
+        if !self.reusable.get() || !self.current() || !entry.live() {
+            return;
+        }
+        let Some(state) = self.state.upgrade() else {
+            return;
+        };
+        let mut state = state.borrow_mut();
+        state.idle.retain(|_, entry| entry.live());
+        state.idle.insert(self.id.clone(), entry);
+        // A text-only turn may return an older worker without using it.
+        if state.idle.len() > MAX_IDLE
+            && let Some(oldest) = state
+                .idle
+                .iter()
+                .min_by_key(|(_, entry)| entry.idle_since)
+                .map(|(id, _)| id.clone())
+        {
+            state.idle.remove(&oldest);
+        }
+    }
+
+    pub fn arm(&self) {
+        let Some(state) = self.state.upgrade() else {
+            return;
+        };
+        let mut state = state.borrow_mut();
+        if !state.reaping && !state.idle.is_empty() && idle_ttl().is_some() {
+            state.reaping = true;
+            crate::server::spawn_local(Box::pin(reap(self.state.clone())));
+        }
+    }
+}
+
+async fn reap(state: Weak<RefCell<State>>) {
+    let ms = std::env::var("VIS_ENV_REAPER_INTERVAL_MS")
+        .ok()
+        .and_then(|ms| ms.trim().parse::<u64>().ok())
+        .filter(|ms| *ms != 0)
+        .unwrap_or(DEFAULT_REAPER_MS);
+    loop {
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+        let Some(state) = state.upgrade() else { break };
+        let mut state = state.borrow_mut();
+        state.idle.retain(|_, entry| entry.live());
+        if state.idle.is_empty() {
+            state.reaping = false;
+            break;
+        }
+    }
+}
+
+pub(super) struct Key {
+    pub home: PathBuf,
+    /// The canonical session root.
+    pub root: PathBuf,
+    /// The stored session root. A root change makes a new key.
+    pub session_root: Option<String>,
+    pub root_inode: Option<(u64, u64)>,
+    pub policy: Policy,
+    pub runtime_id: String,
+    pub interpreter: Option<PathBuf>,
+    pub tool: String,
+    pub declarations: Vec<ToolBinding>,
+    /// The `bash` setting when the worker started; a change starts a new worker.
+    pub shell_on: bool,
+}
+
+pub(super) fn inode(path: &Path) -> io::Result<(u64, u64)> {
+    let meta = fs::metadata(path)?;
+    Ok((meta.dev(), meta.ino()))
+}
+
+impl Key {
+    pub fn permits(&self, home: &Path, root: &Path, policy: &Policy) -> bool {
+        self.home == home && self.root == root && self.policy == *policy
+            // A literal and a glob can have the same canonical spelling.
+            && [&policy.deny_read, &policy.deny_write, &policy.deny_exec]
+                .into_iter()
+                .zip([&self.policy.deny_read, &self.policy.deny_write, &self.policy.deny_exec])
+                .chain(policy.write_rules.iter().zip(&self.policy.write_rules))
+                .all(|(a, b)| a.iter().zip(b).all(|(a, b)| a.is_glob() == b.is_glob()))
+    }
+}
+
+pub(super) struct Entry {
+    pub worker: Worker,
+    pub owner: AttachmentOwner,
+    idle_since: Instant,
+}
+
+impl Entry {
+    pub fn live(&self) -> bool {
+        self.live_at(Instant::now(), idle_ttl())
+    }
+
+    fn live_at(&self, now: Instant, ttl: Option<Duration>) -> bool {
+        ttl.is_none_or(|ttl| now.saturating_duration_since(self.idle_since) < ttl)
+            && self.worker.can_park()
+    }
+}
+
+pub(super) struct Continuity {
+    pub key: Key,
+    pub handles: Rc<TaskHandles>,
+    pub context: vis_engine::context::SessionContext,
+    pub capabilities: Option<String>,
+}
+
+pub(super) struct Worker {
+    pub session: Session,
+    pub continuity: Option<Continuity>,
+    pub saved: bool,
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    pub peer: Option<super::session_peer::live::Live>,
+}
+
+impl Worker {
+    pub(super) async fn configure_context(&self, data: Value) -> io::Result<()> {
+        let peer = self
+            .peer
+            .as_ref()
+            .ok_or_else(|| io::Error::other("Missing session peer."))?;
+        peer.peer.configure(data).await
+    }
+
+    pub fn retire(self, owner: AttachmentOwner) -> Option<Entry> {
+        self.continuity.as_ref()?;
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        if let Some(peer) = &self.peer {
+            peer.peer.unbind();
+        }
+        if !self.can_park() {
+            return None;
+        }
+        Some(Entry {
+            worker: self,
+            owner,
+            idle_since: Instant::now(),
+        })
+    }
+
+    fn can_park(&self) -> bool {
+        self.saved && !self.is_stopped() && self.worker().is_active()
+    }
+}
+
+impl Deref for Worker {
+    type Target = Session;
+    fn deref(&self) -> &Session {
+        &self.session
+    }
+}
+
+impl DerefMut for Worker {
+    fn deref_mut(&mut self) -> &mut Session {
+        &mut self.session
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Object;
+    use super::*;
+    use std::sync::Arc;
+    use vis_guest::Namespace;
+
+    #[test]
+    fn release_revokes_calls_but_reload_preserves_running_turns() {
+        let cache = Cache::default();
+        let (old, _) = cache.checkout("leader");
+        let (child, _) = cache.checkout("child");
+        let (leader, _) = cache.checkout("leader");
+        assert!(!old.current());
+        assert!(leader.current());
+        cache.reload_session("leader");
+        assert!(leader.current());
+        assert!(!leader.reusable.get());
+        assert!(child.current() && child.reusable.get());
+        cache.release("leader");
+        assert!(!leader.current());
+        assert!(child.current());
+        cache.clear();
+        assert!(child.current());
+        let (next, _) = cache.checkout("child");
+        assert!(!child.current());
+        assert!(next.current());
+        assert!(cache.checkout("leader").0.current());
+    }
+
+    #[tokio::test]
+    async fn warm_worker_without_task_handles_starts_once_until_it_exits() {
+        use super::super::{NativeRandom, Scope, ToolClock, ToolPorts, WorkerAuthority};
+        use vis_guest::runtime::{
+            Descriptor, Operation, Role, Runtime, RuntimeFuture, RuntimeWorker,
+        };
+
+        struct Process(Rc<Cell<bool>>);
+        impl RuntimeWorker for Process {
+            fn abort(&self) {
+                self.0.set(false);
+            }
+            fn is_active(&self) -> bool {
+                self.0.get()
+            }
+            fn request(&self, _: Operation) -> RuntimeFuture<'_, Value> {
+                panic!("Use only the worker lifetime.")
+            }
+        }
+        struct Start(Rc<Cell<bool>>);
+        impl Runtime for Start {
+            fn start(&self, _: Descriptor, _: Role) -> RuntimeFuture<'_, Box<dyn RuntimeWorker>> {
+                Box::pin(async {
+                    Ok(Box::new(Process(Rc::clone(&self.0))) as Box<dyn RuntimeWorker>)
+                })
+            }
+        }
+
+        let cache = Cache::default();
+        let mut alive = Rc::new(Cell::new(true));
+        let mut starts = 0;
+        let root = std::env::temp_dir();
+        for turn in 0usize..6 {
+            if turn == 3 {
+                alive.set(false);
+            }
+            let id = if turn == 4 { "other" } else { "session" };
+            let (lease, prior) = cache.checkout(id);
+            let mut worker = if let Some(entry) = prior {
+                entry.worker
+            } else {
+                starts += 1;
+                alive = Rc::new(Cell::new(true));
+                let live = Rc::clone(&alive);
+                let session = Session::start(
+                    Scope {
+                        session: "session".into(),
+                        namespace: Namespace("worker".into()),
+                        root: root.clone(),
+                        scratch: None,
+                        home: root.clone(),
+                    },
+                    ToolPorts {
+                        authority: Arc::new(WorkerAuthority::new(Policy::default(), None)),
+                        random: Box::new(NativeRandom),
+                        clock: Box::new(ToolClock(std::time::Instant::now())),
+                        shell: None,
+                        bridge: None,
+                        shell_logs: None,
+                        task_number: None,
+                        shell_context: None,
+                        attachments: None,
+                        other_callbacks: None,
+                        skills: None,
+                    },
+                    Box::new(move |_| Box::new(Start(live))),
+                    Descriptor {
+                        descriptor_version: 1,
+                        id: "fixture".into(),
+                        version: "0.1.0".into(),
+                        display_name: "Fixture".into(),
+                        language: "fixture".into(),
+                        protocol_version: Some(vis_guest::runtime::PROTOCOL_VERSION),
+                        protocols: None,
+                        roles: vec![Role::Session],
+                        commands: None,
+                        interpreter: None,
+                        browser: None,
+                        platforms: None,
+                        sandbox: None,
+                        session: None,
+                        docs: None,
+                        discovery: None,
+                    },
+                    "eval".into(),
+                    Object::new(),
+                    |_, _| {},
+                )
+                .await
+                .unwrap();
+                Worker {
+                    session,
+                    continuity: Some(Continuity {
+                        key: Key {
+                            home: root.clone(),
+                            root: root.clone(),
+                            session_root: None,
+                            root_inode: None,
+                            policy: Policy::default(),
+                            runtime_id: "runtime".into(),
+                            interpreter: None,
+                            tool: "eval".into(),
+                            declarations: vec![],
+                            shell_on: true,
+                        },
+                        handles: Rc::default(),
+                        context: Default::default(),
+                        capabilities: None,
+                    }),
+                    saved: false,
+                    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+                    peer: None,
+                }
+            };
+            worker.saved = true;
+            let owner = AttachmentOwner::default();
+            let entry = worker.retire(owner.clone()).unwrap();
+            assert!(entry.owner.same(&owner));
+            // User report: after extension workers restarted, every attach said
+            // "Attachments require an active session block".
+            assert!(!entry.owner.same(&AttachmentOwner::default()));
+            let ttl = Duration::from_millis(DEFAULT_TTL_MS as u64);
+            let expires = entry.idle_since + ttl;
+            assert!(entry.live_at(expires - Duration::from_millis(1), Some(ttl)));
+            assert!(!entry.live_at(expires, Some(ttl)));
+            assert!(entry.live_at(expires, None));
+            if turn == 5 {
+                cache.clear();
+                assert!(lease.current());
+            }
+            lease.park(entry);
+            if turn == 5 {
+                assert_eq!(cache.idle(), 0);
+            }
+            assert_eq!(starts, 1 + turn.saturating_sub(2).min(2));
+            if turn == 4 {
+                assert_eq!(cache.idle(), 2);
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reuse_checks_the_rule_type_and_scope() {
+        use vis_policy::Rule;
+        let root_dir = PathBuf::from("/project");
+        let home = PathBuf::from("/home");
+        let policy = Policy {
+            enabled: true,
+            deny_write: vec![Rule::glob(root_dir.clone(), "secret*").unwrap()],
+            ..Policy::default()
+        };
+        let key = Key {
+            home: home.clone(),
+            root: root_dir.clone(),
+            session_root: None,
+            root_inode: None,
+            policy: policy.clone(),
+            runtime_id: String::new(),
+            interpreter: None,
+            tool: String::new(),
+            declarations: vec![],
+            shell_on: true,
+        };
+        assert!(key.permits(&home, &root_dir, &policy));
+        assert!(!key.permits(&home, Path::new("/other"), &policy));
+        let mut next = policy;
+        next.deny_write[0] = Rule::literal(root_dir.join("secret*")).unwrap();
+        assert!(!key.permits(&home, &root_dir, &next));
+        next.read_only.push(PathBuf::from("/outside"));
+        assert!(!key.permits(&home, &root_dir, &next));
+    }
+}

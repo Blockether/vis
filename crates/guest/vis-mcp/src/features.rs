@@ -7,7 +7,7 @@ use std::{
     rc::Rc,
     task::{Poll, Waker},
 };
-use vis_core::{mcp::CallInput, ports::Clock};
+use vis_gateway_core::{mcp::CallInput, ports::Clock};
 
 /// How long a call waits for a server to read roots that changed.
 const ROOTS_GRACE_MS: u64 = 500;

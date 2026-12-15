@@ -21,7 +21,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vis_core::{
+use vis_gateway_core::{
     ApiError,
     ports::{DecisionRefusal as Error, DecisionUpload, ImportedDecision, Inference, Precision},
     services::{ApiFuture, DecisionRegistry},

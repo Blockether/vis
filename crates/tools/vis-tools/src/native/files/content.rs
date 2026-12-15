@@ -3,7 +3,7 @@ use std::{
     io::{Seek, SeekFrom},
     sync::Condvar,
 };
-use vis_core::{Body, byte_range};
+use vis_gateway_core::{Body, byte_range};
 
 pub(super) fn media(data: &[u8]) -> Option<&'static str> {
     let at = |i: usize, s: &[u8]| data.get(i..).is_some_and(|tail| tail.starts_with(s));

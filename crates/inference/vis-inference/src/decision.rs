@@ -13,7 +13,9 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-use vis_core::ports::{DecisionRefusal, LocalDecision, Precision, Residency, ResidencyState};
+use vis_gateway_core::ports::{
+    DecisionRefusal, LocalDecision, Precision, Residency, ResidencyState,
+};
 
 pub(crate) fn catalog() -> &'static [Value] {
     static MODELS: OnceLock<Vec<Value>> = OnceLock::new();

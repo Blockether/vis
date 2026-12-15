@@ -15,7 +15,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
 };
-use vis_gateway::vis_cli::completion::{Shell, script};
+use vis_gateway_server::vis_cli::completion::{Shell, script};
 
 const PROGRAM: &str = "vis-agent";
 pub(crate) const BEGIN: &str = "# >>> Vis Agent completion >>>";

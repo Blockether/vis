@@ -9,7 +9,7 @@ publish.workspace = true
 [dependencies]
 serde_json = "=1.0.157"
 vis-codec = { path = "../../core/vis-codec" }
-vis-core = { path = "../../core/vis-core" }
+vis-gateway-core = { path = "../../core/vis-gateway-core" }
 vis-providers = { path = "../../llm/vis-providers" }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]

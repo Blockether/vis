@@ -296,7 +296,7 @@ fn keyed(span: &Value) -> bool {
     text.ends_with("\"]") && text.contains("[\"")
 }
 
-/// `path+file:///a/crates/core/vis-core#0.0.1` or `...#vis-core@0.0.1` -> `vis-core`.
+/// `path+file:///a/crates/core/vis-gateway-core#0.0.1` or `...#vis-gateway-core@0.0.1` -> `vis-gateway-core`.
 fn package_name(id: &str) -> Option<String> {
     let (path, fragment) = id.split_once('#')?;
     let name = match fragment.split_once('@') {
@@ -313,7 +313,10 @@ mod tests {
     #[test]
     fn package_names_from_both_id_forms() {
         for (id, name) in [
-            ("path+file:///w/crates/core/vis-core#0.0.1", "vis-core"),
+            (
+                "path+file:///w/crates/core/vis-gateway-core#0.0.1",
+                "vis-gateway-core",
+            ),
             ("path+file:///w/crates/xtask#vis-x@0.0.1", "vis-x"),
         ] {
             assert_eq!(package_name(id).as_deref(), Some(name), "{id}");

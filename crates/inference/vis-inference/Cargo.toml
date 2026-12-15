@@ -7,7 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-vis-core = { path = "../../core/vis-core" }
+vis-gateway-core = { path = "../../core/vis-gateway-core" }
 vis-codec = { path = "../../core/vis-codec" }
 vis-inference-ffi = { path = "../vis-inference-ffi" }
 vis-infer = { path = "../vis-infer" }

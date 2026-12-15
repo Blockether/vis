@@ -2,10 +2,10 @@ id: gateway-wall-clock-inline
 language: rust
 severity: error
 message: Use crate::server::wall_ms in the gateway. Do not read the epoch milliseconds again.
-note: Seven copies in vis-gateway had three different casts. Other crates do not depend on vis-gateway.
+note: Seven copies in vis-gateway-server had three different casts. Other crates do not depend on vis-gateway-server.
 rule:
   pattern: SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis()
 files:
-  - crates/host/vis-gateway/src/**/*.rs
+  - crates/host/vis-gateway-server/src/**/*.rs
 ignores:
-  - crates/host/vis-gateway/src/server.rs
+  - crates/host/vis-gateway-server/src/server.rs

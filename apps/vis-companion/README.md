@@ -1,7 +1,7 @@
 # vis-companion
 
 Companion is the Vis gateway's desktop, web, Android and iOS client. It shares
-the TUI's gateway (`crates/host/vis-gateway/`) and uses React 19, Tailwind CSS v4
+the TUI's gateway (`crates/host/vis-gateway-server/`) and uses React 19, Tailwind CSS v4
 and Capacitor 8. Native push uses the [notification relay](../vis-companion-relay/README.md).
 
 ## What it does

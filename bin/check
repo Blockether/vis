@@ -207,7 +207,7 @@ cargo clippy -j"$JOBS" --workspace --all-targets -- -D warnings
 VIS_BUILD_JOBS="$JOBS" bin/xtask lint-ratchet
 cargo test -j"$JOBS" --workspace
 # Check the production dependency closure, including dynamically loaded backends.
-full_graph=$(cargo tree -e normal,features -p vis-gateway --no-default-features)
+full_graph=$(cargo tree -e normal,features -p vis-gateway-server --no-default-features)
 printf '%s\n' "$full_graph" | grep -q 'ort feature "load-dynamic"'
 if printf '%s\n' "$full_graph" | grep -Eq 'ort(-sys)? feature "(download-binaries|copy-dylibs)"'; then
     echo "The vis release must load the staged inference library" >&2
@@ -219,7 +219,7 @@ if [ "$VIS_RELEASE_STD" = small ]; then
     full=1
 fi
 if [ "$full" = 1 ]; then
-    set -- -p vis-gateway --bin vis
+    set -- -p vis-gateway-server --bin vis
     gateway=${CARGO_TARGET_DIR:-target}/release/vis
     if [ "$VIS_RELEASE_STD" = small ]; then
         host_target=$(rustc -vV | sed -n 's/^host: //p')

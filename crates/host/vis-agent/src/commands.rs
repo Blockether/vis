@@ -25,10 +25,10 @@ pub(crate) fn launcher(ctx: &Ctx, args: &[String]) -> Option<io::Result<ExitCode
             return Some(completion_command(ctx, rest));
         }
         "__complete" => {
-            let text = vis_gateway::vis_cli::completion::complete(
+            let text = vis_gateway_server::vis_cli::completion::complete(
                 rest,
                 cli::COMPLETION,
-                &mut vis_gateway::completion_values,
+                &mut vis_gateway_server::completion_values,
             );
             ui::print_raw(&text);
             return Some(Ok(ExitCode::SUCCESS));
@@ -86,7 +86,7 @@ fn completion_command(ctx: &Ctx, args: &[String]) -> io::Result<ExitCode> {
     {
         ctx.print(completions::INSTALL_HELP);
     }
-    Ok(emit(&vis_gateway::vis_cli::completion_command(
+    Ok(emit(&vis_gateway_server::vis_cli::completion_command(
         &paths::program_name(),
         args,
     )))
@@ -111,7 +111,7 @@ fn desktop_command(ctx: &Ctx, args: &[String]) -> io::Result<ExitCode> {
 }
 
 /// Write an engine output and give its exit code.
-fn emit(output: &vis_gateway::vis_cli::Output) -> ExitCode {
+fn emit(output: &vis_gateway_server::vis_cli::Output) -> ExitCode {
     ui::print_raw(&output.stdout);
     if !output.stderr.is_empty() {
         let _ = io::Write::write_all(&mut io::stderr().lock(), output.stderr.as_bytes());

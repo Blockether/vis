@@ -16,7 +16,7 @@ use std::{
     io::{self, IsTerminal, Write},
     path::Path,
 };
-use vis_gateway::{
+use vis_gateway_server::{
     runtime_store::{self, Receipt},
     vis_cli::{self, Command, LocalCommand},
 };

@@ -7,7 +7,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
 };
-use vis_core::ports::VoiceClip;
+use vis_gateway_core::ports::VoiceClip;
 
 #[derive(Debug)]
 pub(crate) struct Voices(PathBuf);

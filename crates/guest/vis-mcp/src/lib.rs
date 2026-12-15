@@ -10,8 +10,8 @@ pub mod stdio;
 use features::Features;
 use serde_json::{Value, json};
 use std::{cell::Cell, future::poll_fn, rc::Rc, task::Poll};
-use vis_core::mcp::rpc::invalid_response as invalid;
-use vis_core::{
+use vis_gateway_core::mcp::rpc::invalid_response as invalid;
+use vis_gateway_core::{
     ApiError,
     mcp::{CallInput, Catalog, Connection, fault},
     ports::Clock,
@@ -92,9 +92,9 @@ fn frame(
     let id = next.get().saturating_add(1);
     next.set(id);
     let frame = if answer {
-        vis_core::mcp::rpc::request(id, method, params)
+        vis_gateway_core::mcp::rpc::request(id, method, params)
     } else {
-        vis_core::mcp::rpc::notification(method, params)
+        vis_gateway_core::mcp::rpc::notification(method, params)
     };
     Ok((answer.then_some(id), frame))
 }

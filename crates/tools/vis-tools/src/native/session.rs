@@ -18,13 +18,13 @@ use std::{
     task::{Poll, Waker},
     thread,
 };
-use vis_core::{
-    ApiError,
-    services::{ShellCall, WorkCall},
-};
 use vis_engine::{
     driver::{self, Invocation, Run},
     transcript::ToolResult,
+};
+use vis_gateway_core::{
+    ApiError,
+    services::{ShellCall, WorkCall},
 };
 use vis_guest::jail::files::Authority;
 use vis_guest::native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
@@ -1102,7 +1102,7 @@ mod tests {
         fn monotonic_ms(&self) -> u64 {
             0
         }
-        fn sleep(&self, _: u64) -> vis_core::ports::LocalBoxFuture<'_, ()> {
+        fn sleep(&self, _: u64) -> vis_gateway_core::ports::LocalBoxFuture<'_, ()> {
             Box::pin(std::future::pending())
         }
     }

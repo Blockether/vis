@@ -1346,9 +1346,9 @@ pub(crate) fn invoke(
 pub(crate) fn sdk(
     tools: &mut crate::Tools<'_>,
     caller: &Caller,
-    request: vis_core::services::ShellCall,
-) -> Result<Value, vis_core::ApiError> {
-    use vis_core::{ApiError, services::ShellCall};
+    request: vis_gateway_core::services::ShellCall,
+) -> Result<Value, vis_gateway_core::ApiError> {
+    use vis_gateway_core::{ApiError, services::ShellCall};
     let (clock, processes) = wall_and_processes(tools).map_err(sdk_error)?;
     tools.policy.tool(caller, "bash").map_err(sdk_error)?;
     let owns = |t: &&Task| {
@@ -1370,9 +1370,9 @@ pub(crate) fn sdk(
                 &snapshot.log,
                 None,
                 0,
-                Some(vis_core::tool_output::MAX_INLINE_BYTES),
+                Some(vis_gateway_core::tool_output::MAX_INLINE_BYTES),
             );
-            row["out"] = json!(vis_core::tool_output::inline(&log.text).0);
+            row["out"] = json!(vis_gateway_core::tool_output::inline(&log.text).0);
             row["offset"] = json!(log.offset);
             row["next_offset"] = json!(log.next);
             row["duration_ms"] = row["uptime_ms"].clone();
@@ -1506,7 +1506,7 @@ pub(crate) fn sdk(
     }
 }
 
-fn sdk_error(error: Error) -> vis_core::ApiError {
+fn sdk_error(error: Error) -> vis_gateway_core::ApiError {
     let status = if error.kind == Some("PermissionError") {
         403
     } else {
@@ -1517,5 +1517,5 @@ fn sdk_error(error: Error) -> vis_core::ApiError {
     } else {
         "invalid-request"
     };
-    vis_core::ApiError::new(status, code, error.message)
+    vis_gateway_core::ApiError::new(status, code, error.message)
 }

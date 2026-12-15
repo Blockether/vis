@@ -9,7 +9,6 @@ use std::{
     rc::Rc,
     time::Duration,
 };
-use vis_core::services::{ApiFuture, Probe, ProviderOp};
 use vis_engine::{
     driver::{
         CallRequest, Cancel, Clock, Events, Invocation, Journal, Ordinary, Ports, Provider,
@@ -18,6 +17,7 @@ use vis_engine::{
     queue::{Admission, Event, Previews, RoutePick, SessionQueue, Status, validate_submission},
     transcript::{ToolResult, text_message},
 };
+use vis_gateway_core::services::{ApiFuture, Probe, ProviderOp};
 use vis_model::native::{
     ConfigChange, ConfiguredModel, ConfiguredProvider, HostHooks, NativeOptions, ProviderConfig,
     native_providers,
@@ -1179,7 +1179,7 @@ async fn provider_metadata_keeps_the_registry_and_picker_orders_separate() {
     );
     let missing = hub
         .routing
-        .validate_pin(vis_core::store::ModelPin {
+        .validate_pin(vis_gateway_core::store::ModelPin {
             provider: "unregistered".into(),
             model: "example".into(),
         })

@@ -6,7 +6,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf, time::UNIX_EPOCH};
-use vis_core::ports::{Audio, SpeechWork};
+use vis_gateway_core::ports::{Audio, SpeechWork};
 
 pub(crate) const ENGINE: &str = "zonos3-local";
 pub(crate) const ASSET: &str = "zonos3-mini";

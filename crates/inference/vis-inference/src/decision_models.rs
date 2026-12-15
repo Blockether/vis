@@ -5,7 +5,7 @@ use crate::laya::{Row, gliner};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 use tokenizers::Tokenizer;
-use vis_core::ports::{
+use vis_gateway_core::ports::{
     DecisionQuestion as Question, DecisionRefusal as Error, LocalDecision, Precision, QuestionKind,
 };
 use vis_inference_ffi::{DecisionRow, DecisionSession};

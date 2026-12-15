@@ -4,7 +4,7 @@ SQLite generation 30 uses `session_root`. Routing logs live at `logs/<date>/rout
 
 ## Join points
 
-- At startup the gateway picks a backend behind `vis_store::Store`, which combines domain traits such as `SessionStore`, `TurnStore` and `CouncilStore`. The native store thread maps typed commands to these traits. Keep SQL and synchronous reads outside `vis-core`. The caller supplies process identity for pending turns, Tasks and Activity.
+- At startup the gateway picks a backend behind `vis_store::Store`, which combines domain traits such as `SessionStore`, `TurnStore` and `CouncilStore`. The native store thread maps typed commands to these traits. Keep SQL and synchronous reads outside `vis-gateway-core`. The caller supplies process identity for pending turns, Tasks and Activity.
 - The Activity presenter validates events and builds durable rows for `activity_apply`. It groups rows and bounds wire pages by rows, bytes and search. Iteration and trace assembly load the Activity history reference. Storage skips guesses from operation names and legacy inline views.
 - The host resolves external attachment URIs. SQLite saves goals and compares revisions in one write. Callers handle transitions and events.
 - The host scheduler and delivery worker alone use private automation fields. They run work, send callbacks and manage credentials. Serialize public fields for clients. For agent follow-up, the host checks authorization, leader activation and process ownership. The store enforces budget and durable status.
@@ -14,8 +14,8 @@ SQLite generation 30 uses `session_root`. Routing logs live at `logs/<date>/rout
 
 1. Implement every `vis_store::Store` trait in `crates/store/`. Use `vis_store::Error`, including `Error::Conflict` for a lost write race and `Error::Closed` for a closed store.
 2. Add `vis-store` as a dev-dependency with `conformance`. Run each `vis_store::conformance::CASES` entry on a fresh store, as in `vis-store-sqlite/tests/conformance.rs`.
-3. Add a name to `NAMES` and a variant to `Backend` in `crates/host/vis-gateway/src/store/backend.rs`. `db_spec.backend` selects it at startup. The worker holds `Box<dyn vis_store::Store>`.
-4. Add a row to `docs/deps/vis-gateway.md` and check both release binary sizes.
+3. Add a name to `NAMES` and a variant to `Backend` in `crates/host/vis-gateway-server/src/store/backend.rs`. `db_spec.backend` selects it at startup. The worker holds `Box<dyn vis_store::Store>`.
+4. Add a row to `docs/deps/vis-gateway-server.md` and check both release binary sizes.
 
 ## Operation map
 

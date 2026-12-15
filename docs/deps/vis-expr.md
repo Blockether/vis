@@ -2,4 +2,4 @@
 
 | Dependency | Use | Size cost |
 |---|---|---|
-| `serde_json` | Expression and state values | Already in `vis-core` |
+| `serde_json` | Expression and state values | Already in `vis-gateway-core` |

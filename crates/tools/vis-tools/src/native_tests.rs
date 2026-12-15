@@ -14,7 +14,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use vis_core::ports::LocalBoxFuture;
+use vis_gateway_core::ports::LocalBoxFuture;
 use vis_testkit::assert_schema;
 
 struct Scratch(PathBuf);
@@ -800,7 +800,7 @@ fn opened_files_rank_first_in_the_file_index() {
 
 #[test]
 fn owner_ended_reaps_native_shells_and_leaves_the_leader_running() {
-    use vis_core::services::WorkCall;
+    use vis_gateway_core::services::WorkCall;
     let root = Scratch::new();
     let ids = Ids::default();
     let clock = Time(Instant::now());

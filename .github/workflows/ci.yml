@@ -47,7 +47,7 @@ jobs:
           tool: cargo-deny,cargo-shear,cargo-hack
       - run: cargo deny --locked check
       - run: cargo shear
-      - run: cargo hack check --locked -j2 --each-feature -p vis-gateway
+      - run: cargo hack check --locked -j2 --each-feature -p vis-gateway-server
   vis-agent:
     name: vis-agent install, update and uninstall (${{ matrix.name }})
     strategy:
@@ -200,7 +200,7 @@ jobs:
           cargo test --locked -j2 -p vis-guest --features native --test real_jail -- --nocapture
       - name: Build Vis
         run: |
-          bin/build --release -p vis-gateway --bin vis
+          bin/build --release -p vis-gateway-server --bin vis
           wc -c target/release/vis
       - name: Time the gateway against the regression limits
         run: |
@@ -256,7 +256,7 @@ jobs:
           VIS_TEST_SESSION_PACKAGE=$(dirname "$(ls "$store/$runtime"/*/vis-runtime.json)")
           VIS_HOME=$(mktemp -d "$RUNNER_TEMP/vis-test.XXXXXX")
           export VIS_HOME VIS_GATEWAY_RESOURCES VIS_TEST_SESSION_PACKAGE
-          cargo test --locked -j2 -p vis-gateway --lib host::runtime::session_peer::tests::jailed \
+          cargo test --locked -j2 -p vis-gateway-server --lib host::runtime::session_peer::tests::jailed \
             -- --ignored --test-threads=1
 
   # The Windows host builds on x64 and Arm.
@@ -267,7 +267,7 @@ jobs:
       matrix:
         include:
           - {runner: windows-2025, target: x86_64-pc-windows-msvc, check: --workspace --all-targets --all-features, full: true}
-          - {runner: windows-11-arm, target: aarch64-pc-windows-msvc, check: -p vis-gateway --no-default-features --all-targets, full: false}
+          - {runner: windows-11-arm, target: aarch64-pc-windows-msvc, check: -p vis-gateway-server --no-default-features --all-targets, full: false}
     name: windows-portable (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
@@ -292,15 +292,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:VIS_WINDOWS_JAIL_TEST_RESOURCES = (Resolve-Path target/windows-jail).Path
           cargo test --locked -j2 --target $env:TARGET -p vis-guest --features native --lib native_windows_copy_in_pipes_conpty_and_job_cleanup -- --ignored
-      - run: cargo test --locked -j2 --target ${{ matrix.target }} -p vis-gateway --no-default-features --lib discovery::tests
+      - run: cargo test --locked -j2 --target ${{ matrix.target }} -p vis-gateway-server --no-default-features --lib discovery::tests
       - name: Test the unjailed worker and shell
         run: cargo test --locked -j2 --target ${{ matrix.target }} -p vis-tools --features native --lib native::windows::tests
       - if: matrix.full
-        run: cargo test --locked -j2 --target ${{ matrix.target }} -p vis-gateway --lib windows_cli_rejects_host_directory_and_network_grants
+        run: cargo test --locked -j2 --target ${{ matrix.target }} -p vis-gateway-server --lib windows_cli_rejects_host_directory_and_network_grants
       - name: Build vis
         id: windows-build
         shell: bash
-        run: bin/build --release -p vis-gateway --bin vis --target "$TARGET"
+        run: bin/build --release -p vis-gateway-server --bin vis --target "$TARGET"
       - name: Report the executable size
         if: ${{ !cancelled() && steps.windows-build.outcome == 'success' }}
         shell: bash
