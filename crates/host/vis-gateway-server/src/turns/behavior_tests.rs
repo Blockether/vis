@@ -45,6 +45,8 @@ pub(super) struct Step {
 #[derive(Default)]
 pub(super) struct Script {
     pub(super) overflow_first: bool,
+    pub(super) compact: Option<&'static str>,
+    pub(super) summaries: RefCell<Vec<CallRequest>>,
     pub(super) measured: Cell<Option<u64>>,
     pub(super) tool_output: Option<String>,
     pub(super) steps: RefCell<VecDeque<Step>>,
@@ -90,6 +92,27 @@ impl Provider for Model {
         &self,
         call: CallRequest,
     ) -> LocalFuture<'_, Result<Pin<Box<dyn ProviderStream>>, StreamFailure>> {
+        if self.0.overflow_first && call.request.background {
+            self.0.summaries.borrow_mut().push(call);
+            let summary = self.0.compact;
+            return Box::pin(async move {
+                let Some(text) = summary else {
+                    return Err(StreamFailure {
+                        code: Some("context_length_exceeded".into()),
+                        message: "Summary too large".into(),
+                        status: None,
+                        reached_output: false,
+                    });
+                };
+                let reply = FinalResponse {
+                    parts: vec![Content::Text { text: text.into() }.into()],
+                    finish: Some(canonical::FinishReason::Stop),
+                    ..Default::default()
+                };
+                Ok(Box::pin(Once(Some(ProviderFrame::Reply(Box::new(reply)))))
+                    as Pin<Box<dyn ProviderStream>>)
+            });
+        }
         self.0.calls.borrow_mut().push(call);
         if self.0.overflow_first && self.0.calls.borrow().len() == 1 {
             return Box::pin(async {
@@ -657,6 +680,11 @@ fn the_next_model_request_sees_measured_fold_pressure_until_it_clears() {
                 .await;
             let calls = script.calls.borrow();
             let request = &calls.last().unwrap().request;
+            if calls.len() == 1 {
+                let prompt = serde_json::to_string(&request.messages).unwrap();
+                assert!(prompt.contains("session.fold("));
+                assert!(prompt.contains("without waiting"));
+            }
             let hints: Vec<_> = request
                 .messages
                 .iter()
@@ -1579,11 +1607,21 @@ fn replay_png(name: &str) -> vis_store::NewAttachment {
 
 #[test]
 fn overflow_keeps_the_upload_and_hides_only_the_tool_copy_for_one_request() {
+    image_rescue(None);
+}
+
+#[test]
+fn emergency_summary_survives_the_next_turn_without_erasing_the_upload() {
+    image_rescue(Some("Read the diagram. Pending: verify the legend."));
+}
+
+fn image_rescue(compact: Option<&'static str>) {
     use vis_store::{IterationStore, TurnStore};
     run(async {
         let home = Home::new();
         let script = Rc::new(Script {
             overflow_first: true,
+            compact,
             ..Default::default()
         });
         script.measured.set(Some(500));
@@ -1628,6 +1666,7 @@ fn overflow_keeps_the_upload_and_hides_only_the_tool_copy_for_one_request() {
                 &vis_store::FinishTurn {
                     status: Some(vis_store::TurnStatus::Done),
                     iteration_count: Some(1),
+                    ctx: Some(json!({"session_utilization":{"latest_measured_input_tokens":810}})),
                     ..Default::default()
                 },
             )
@@ -1648,7 +1687,20 @@ fn overflow_keeps_the_upload_and_hides_only_the_tool_copy_for_one_request() {
         {
             let calls = script.calls.borrow();
             assert_eq!(calls.len(), 3);
-            for (call, expected) in calls.iter().zip([2, 1, 2]) {
+            assert!(
+                serde_json::to_string(&calls[0].request.messages)
+                    .unwrap()
+                    .contains("compaction budget.")
+            );
+            let summaries = script.summaries.borrow();
+            assert_eq!(summaries.len(), 1);
+            let helper = &summaries[0].request;
+            assert!(helper.tools.is_empty());
+            let payload = serde_json::to_string(&helper.messages).unwrap();
+            assert!(payload.contains("read()"));
+            assert!(!payload.contains("base64"));
+            let next = if compact.is_some() { 1 } else { 2 };
+            for (call, expected) in calls.iter().zip([2, 1, next]) {
                 let parts = call.request.messages.iter().flat_map(|m| &m.parts);
                 assert_eq!(
                     parts
@@ -1666,7 +1718,19 @@ fn overflow_keeps_the_upload_and_hides_only_the_tool_copy_for_one_request() {
                     ),
                     expected == 2
                 );
+                if expected == 1 {
+                    let text = serde_json::to_string(&call.request.messages).unwrap();
+                    assert!(text.contains(compact.unwrap_or("read()")));
+                    assert!(text.contains("t1/i1"));
+                    assert!(!text.contains("compaction budget."));
+                }
             }
+        }
+        let saved = h.store.saved_folds(sid.clone()).await.unwrap().unwrap();
+        assert_eq!(saved.len(), usize::from(compact.is_some()));
+        if let Some(intent) = saved.first() {
+            assert!(intent.turns.is_empty());
+            assert!(intent.scopes.contains("t1/i1"));
         }
         h.stop().await;
     });

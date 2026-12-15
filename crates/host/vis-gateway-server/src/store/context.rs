@@ -8,6 +8,14 @@ impl NativeStore {
     pub(crate) fn session_utilization(&self, sid: String) -> StoreFuture<'_, Option<Value>> {
         self.call(move |w| {
             let saved = w.db.session_latest_ctx(&sid)?;
+            // The UI can still show the last measurement, but it no longer
+            // describes the input after a fold, even across a restart.
+            if saved
+                .as_ref()
+                .is_some_and(|ctx| ctx["pressure_stale"] == true)
+            {
+                return Ok(None);
+            }
             utilization(&*w.db, &sid, saved.as_ref())
         })
     }

@@ -166,13 +166,6 @@ impl NativeStore {
         })
     }
 
-    #[cfg(any(
-        all(
-            any(target_os = "macos", target_os = "linux"),
-            any(target_arch = "aarch64", target_arch = "x86_64")
-        ),
-        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-    ))]
     pub(crate) fn fold_session(
         &self,
         run: vis_engine::driver::Run,
@@ -184,16 +177,6 @@ impl NativeStore {
     }
 }
 
-#[cfg(any(
-    test,
-    any(
-        all(
-            any(target_os = "macos", target_os = "linux"),
-            any(target_arch = "aarch64", target_arch = "x86_64")
-        ),
-        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-    )
-))]
 fn fold_session(
     db: &dyn db::Store,
     run: &vis_engine::driver::Run,
@@ -301,6 +284,7 @@ fn fold_session(
     {
         util.shift_remove("hint");
     }
+    fields.insert("pressure_stale".into(), Value::Bool(true));
     fields.insert("session_summaries_revision".into(), json!(revision));
     fields.insert("session_summaries".into(), serde_json::to_value(&intents)?);
     if !db.turn_checkpoint_ctx(&run.turn_id, &run.run_id, &ctx)? {
@@ -471,6 +455,7 @@ mod tests {
             saved["session_utilization"],
             json!({"latest_measured_input_tokens":195000})
         );
+        assert_eq!(saved["pressure_stale"], true);
         assert_eq!(saved["session_summaries"][0]["issued_iteration"], 1);
         assert_eq!(selected[0].turns, BTreeSet::from([1]));
         assert_eq!(

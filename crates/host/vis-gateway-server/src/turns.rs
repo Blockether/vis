@@ -16,6 +16,7 @@ mod host_commands;
 mod injection;
 mod media;
 mod pressure;
+mod rescue;
 mod restart;
 mod title;
 pub(crate) mod usage;
@@ -757,7 +758,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             };
             let policy = TurnPolicy {
                 turn_position: turn.position.unwrap_or(1),
-                measured: Cell::new(measured),
+                measured: Cell::new(measured.map(|n| (n, folds.as_ref().map(|f| f.revision())))),
                 host: this.clone(),
                 state: state.clone(),
                 sid: sid.clone(),
@@ -2262,7 +2263,8 @@ impl RuntimePrompt {
 
 struct TurnPolicy {
     turn_position: u64,
-    measured: Cell<Option<u64>>,
+    /// Token count and the fold revision the provider actually saw.
+    measured: Cell<Option<(u64, Option<u64>)>>,
     host: NativeTurns,
     state: Rc<Mutex<Session>>,
     sid: String,
@@ -2462,7 +2464,6 @@ impl driver::Policy for TurnPolicy {
             prior.project(&mut request.request_mut().messages, ledger);
         }
         goals::project(self, request);
-        self.project_pressure(request);
         let notice = self
             .budget
             .get()
@@ -2613,6 +2614,8 @@ impl driver::Policy for TurnPolicy {
                 .map_err(|_| RunError::Store("Cannot read replay images.".into()))?;
             self.images.replace(replay);
         }
+        // Reminders are for this send, not for delegation or replay after overflow.
+        self.project_pressure(&mut request);
         self.images.borrow_mut().project(&mut request);
         if !request
             .request
@@ -2636,6 +2639,16 @@ impl driver::Policy for TurnPolicy {
             }
         }
         Ok(request)
+    }
+
+    async fn compact_overflow(
+        &self,
+        provider: &dyn driver::Provider,
+        request: &driver::CallRequest,
+        retry: &mut driver::Overflow,
+    ) -> Result<(), RunError> {
+        self.measured.set(None);
+        self.rescue(provider, request, retry).await
     }
 
     fn before_send(&self, request: &driver::CallRequest) {

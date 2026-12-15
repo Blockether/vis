@@ -48,11 +48,15 @@ impl TurnPolicy {
         if measured == 0 {
             return;
         }
-        self.measured.set(Some(measured));
+        self.measured
+            .set(Some((measured, self.folds.as_ref().map(|f| f.revision()))));
         let snapshot = self.pressure(budget, measured, request.iteration);
-        let fields = [("session_utilization".into(), json!(snapshot))]
-            .into_iter()
-            .collect();
+        let fields = [
+            ("session_utilization".into(), json!(snapshot)),
+            ("pressure_stale".into(), Value::Bool(false)),
+        ]
+        .into_iter()
+        .collect();
         if let Err(error) = self
             .host
             .0
@@ -65,9 +69,12 @@ impl TurnPolicy {
     }
 
     pub(super) fn project_pressure(&self, request: &mut driver::CallRequest) {
-        let Some(measured) = self.measured.get() else {
+        let Some((measured, revision)) = self.measured.get() else {
             return;
         };
+        if revision != self.folds.as_ref().map(|f| f.revision()) {
+            return;
+        }
         let budget = self.context_budget(request, request.route.as_ref());
         if let Some(hint) = self.pressure(budget, measured, request.iteration).hint {
             request

@@ -289,14 +289,11 @@ fn hint(used: u64, cap: u64, fold_call: impl FnOnce() -> Option<String>) -> Opti
         });
     };
     if urgent {
-        text.push_str("Fold before another large tool call or your answer. ");
+        text.push_str("Reduce context before another large tool call. ");
     }
     let _ = write!(
         text,
-        "Fold settled work with {call} as the first call of your next block. Continue the task in that same block. \
-         Do not fold a fold receipt. Folding over an earlier fold replaces its gist. \
-         Keep user facts, names, dates, numbers and requests, decisions, edits and verification. \
-         Use full filesystem paths and exact symbol names. Preserve the hypothesis, dirty files, intended edit and test."
+        "Suggested scope: {call}. Choose settled work, keep a gist and continue the task. Do not replace an earlier gist unless you preserve its facts."
     );
     Some(text)
 }

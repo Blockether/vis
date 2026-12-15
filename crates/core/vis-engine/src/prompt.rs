@@ -587,6 +587,12 @@ fn turn_system(input: &PromptInput, runtime: &Runtime, audience: Audience) -> Op
             parts.insert(pos, guide);
         }
     }
+    if runtime.presentation.fold_call.is_some() {
+        let example = runtime.fold_call("t2/i1-i4");
+        parts.push(PromptPart::new("context:fold", "Folding settled work", format!(
+            "Fold completed work whenever it is useful, without waiting for a reminder. Example: {example}. Replace the example scope with real settled steps and supply a concise gist. Keep decisions, exact paths, results, errors and next steps. A fold changes your view, not the saved history. Do not fold a fold receipt.\n"
+        )));
+    }
     let mut blocks = Vec::new();
     if !parts.is_empty() {
         blocks.push(wrap("extensions", &join_parts(&parts)));

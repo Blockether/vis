@@ -13,12 +13,27 @@ const MAX_IMAGE_BYTES: i64 = 5 * 1024 * 1024;
 
 #[derive(Default)]
 pub(crate) struct ImageReplay {
-    images: Vec<(Scope, [Part; 2])>,
+    images: Vec<(Scope, String, [Part; 2])>,
     pub(super) omitted: Vec<(Scope, Value)>,
     paired: Option<BTreeSet<Scope>>,
 }
 
 impl ImageReplay {
+    pub(crate) fn references(&self, scopes: &BTreeSet<Scope>) -> Vec<&str> {
+        self.images
+            .iter()
+            .filter(|(s, _, _)| scopes.contains(s))
+            .map(|(_, id, _)| id.as_str())
+            .chain(
+                self.omitted
+                    .iter()
+                    .filter(|(s, _)| scopes.contains(s))
+                    .filter_map(|(_, row)| row["id"].as_str()),
+            )
+            .take(MAX_IMAGES)
+            .collect()
+    }
+
     pub(crate) fn snapshot(&self) -> Value {
         json!({"items": self.omitted.iter().map(|(_, row)| row).collect::<Vec<_>>(),
             "meaning": "Stored images absent from this request. Do not infer their pixels.",
@@ -27,7 +42,7 @@ impl ImageReplay {
 
     #[cfg(test)]
     pub(super) fn parts(&self) -> impl Iterator<Item = &Part> {
-        self.images.iter().flat_map(|(_, parts)| parts)
+        self.images.iter().flat_map(|(_, _, parts)| parts)
     }
 
     pub(crate) fn project(&mut self, request: &mut vis_engine::driver::CallRequest) {
@@ -70,7 +85,7 @@ impl ImageReplay {
             );
             parts.push(Content::Text { text }.into());
         }
-        for (scope, pair) in &self.images {
+        for (scope, _, pair) in &self.images {
             if visible(scope) {
                 parts.extend_from_slice(pair);
             }
@@ -274,6 +289,7 @@ fn select(db: &dyn db::Store, candidates: Vec<Candidate>) -> db::Result<ImageRep
                 count = count.saturating_add(1);
                 replay.images.push((
                     scope,
+                    info.id.clone(),
                     [
                         Content::Text {
                             text: format!(

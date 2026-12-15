@@ -204,6 +204,14 @@ fn settled_pairs(messages: &[Message]) -> impl Iterator<Item = (std::ops::Range<
     })
 }
 
+/// The transport retry and the exact settled pairs removed from its source.
+#[derive(Debug)]
+pub struct Overflow {
+    pub messages: Vec<Message>,
+    pub removed: Vec<std::ops::Range<usize>>,
+    pub limit: u64,
+}
+
 /// The host refreshes boundaries and supplies requests for the exact provider route.
 /// The defaults are for an ordinary interactive model turn without extensions or goals.
 #[allow(async_fn_in_trait)]
@@ -317,6 +325,15 @@ pub trait Policy {
             crate::request_health::estimate_input(&projected),
             projected.messages,
         ))
+    }
+    /// Enrich only the chosen projection, never the sizing probes.
+    async fn compact_overflow(
+        &self,
+        _provider: &dyn Provider,
+        _request: &CallRequest,
+        _retry: &mut Overflow,
+    ) -> Result<(), RunError> {
+        Ok(())
     }
     /// Provider-specific recovery after the base stream retry ladder (for example overflow).
     fn recover(&self, _request: &mut CallRequest, _failure: &StreamFailure) -> Option<Retry> {
@@ -810,6 +827,45 @@ impl<P: Policy> Driver<'_, P> {
         call
     }
 
+    fn overflow(
+        &self,
+        request: &CallRequest,
+        failure: &Failure,
+        attempt: usize,
+    ) -> Option<Overflow> {
+        if self.state.has_provider_output() || failure.stream.reached_output {
+            return None;
+        }
+        let (size, units) = self.ports.policy.overflow_size(request)?;
+        let measured = failure
+            .recovery
+            .reported_input
+            .zip(failure.recovery.reported_limit);
+        let target = crate::context::rescue_target(attempt, size, measured)?;
+        let (n, messages) = crate::context::smallest_projection(units, target, size, |n| {
+            self.ports
+                .policy
+                .overflow_projection(request, n)
+                // Without a measured limit the target is only a guess.
+                .filter(|(count, _)| measured.is_none() || *count <= target)
+                .map_or((u64::MAX, None), |(tokens, messages)| {
+                    (tokens, Some((n, messages)))
+                })
+        })??;
+        Some(Overflow {
+            messages,
+            removed: settled_pairs(&request.request.messages)
+                .take(n)
+                .map(|(span, _)| span)
+                .collect(),
+            limit: if measured.is_some() {
+                target
+            } else {
+                size.saturating_sub(1)
+            },
+        })
+    }
+
     async fn ask(
         &mut self,
         request: &mut CallRequest,
@@ -881,33 +937,25 @@ impl<P: Policy> Driver<'_, P> {
                     },
                 };
             if failure.classification.category == Category::ContextLengthExceeded {
-                let size = (!self.state.has_provider_output() && !failure.stream.reached_output)
-                    .then(|| self.ports.policy.overflow_size(request))
-                    .flatten();
-                let repaired = size.and_then(|(size, units)| {
-                    let measured = failure
-                        .recovery
-                        .reported_input
-                        .zip(failure.recovery.reported_limit);
-                    let target = crate::context::rescue_target(overflow_attempt, size, measured)?;
-                    crate::context::smallest_projection(units, target, size, |n| {
-                        self.ports
-                            .policy
-                            .overflow_projection(request, n)
-                            // Without a measured limit the target is only a guess.
-                            // Allow the last smaller projection as a fallback.
-                            .filter(|(count, _)| measured.is_none() || *count <= target)
-                            .map_or((u64::MAX, None), |(tokens, messages)| {
-                                (tokens, Some(messages))
-                            })
-                    })
-                    .flatten()
-                });
-                let Some(messages) = repaired else {
+                let repaired = self.overflow(request, &failure, overflow_attempt);
+                let Some(mut retry) = repaired else {
                     return Ok(Asked::Failed(Box::new(failure)));
                 };
+                let Some(compacted) = self
+                    .cancel
+                    .race(self.ports.policy.compact_overflow(
+                        self.ports.provider,
+                        request,
+                        &mut retry,
+                    ))
+                    .await
+                else {
+                    return Ok(Asked::Cancelled);
+                };
+                compacted?;
                 initial.get_or_insert_with(|| request.clone());
-                request.request_mut().messages = messages;
+                request.request_mut().messages = retry.messages;
+                request.cache = None;
                 request.history = None;
                 if let Some(ttl) = self.plan.cache_ttl {
                     mark_cache(
