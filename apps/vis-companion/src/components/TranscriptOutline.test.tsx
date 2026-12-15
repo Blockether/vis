@@ -61,32 +61,32 @@ describe('TranscriptOutline rail on a narrow screen', () => {
     vi.restoreAllMocks();
   });
 
-  it('shows the hidden rail while the reader scrolls, and hides it again after', () => {
+  it('brightens the dim rail while scrolling and dims it after momentum stops', () => {
     vi.useFakeTimers();
     narrowScreen();
     const { container } = render(<Outline />);
     const scroller = container.firstElementChild as HTMLElement;
     const rail = screen.getByRole('button', { name: 'Jump to a message' });
-    expect(rail).toHaveClass('max-sm:opacity-0');
+    expect(rail).toHaveClass('max-sm:opacity-35');
 
     fireEvent.touchMove(scroller);
-    expect(rail).not.toHaveClass('max-sm:opacity-0');
+    expect(rail).not.toHaveClass('max-sm:opacity-35');
     act(() => vi.advanceTimersByTime(RAIL_SHOW_MS - 1));
     // Momentum scrolls on after the finger lifts and keeps the rail on screen.
     fireEvent.scroll(scroller);
     act(() => vi.advanceTimersByTime(RAIL_SHOW_MS - 1));
-    expect(rail).not.toHaveClass('max-sm:opacity-0');
+    expect(rail).not.toHaveClass('max-sm:opacity-35');
     act(() => vi.advanceTimersByTime(1));
-    expect(rail).toHaveClass('max-sm:opacity-0');
+    expect(rail).toHaveClass('max-sm:opacity-35');
   });
 
-  it('only shows the hidden rail on the first tap, and opens the card on the next', () => {
+  it('brightens the dim rail on the first tap, and opens the card on the next', () => {
     narrowScreen();
     render(<Outline />);
     const rail = screen.getByRole('button', { name: 'Jump to a message' });
 
     tap(rail);
-    expect(rail).not.toHaveClass('max-sm:opacity-0');
+    expect(rail).not.toHaveClass('max-sm:opacity-35');
     expect(screen.queryByRole('dialog', { name: 'Jump to a message' })).not.toBeInTheDocument();
 
     tap(rail);

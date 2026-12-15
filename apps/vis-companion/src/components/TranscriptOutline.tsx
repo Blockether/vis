@@ -15,9 +15,8 @@
  * through the turns. The preview follows the finger, and each held turn comes to the
  * top of the transcript at once. The release jumps to the last turn that it named.
  *
- * A NARROW SCREEN has no room for a gutter, so the rail stands over the text and is
- * hidden. It shows when the reader scrolls the transcript or taps its place, and hides
- * again `RAIL_SHOW_MS` later. A tap on the hidden rail only shows it.
+ * A NARROW SCREEN has no room for a gutter, so the rail overlays the text.
+ * Scrolling or tapping brightens it for `RAIL_SHOW_MS`.
  */
 import {
   useCallback,
@@ -235,12 +234,12 @@ export function TranscriptOutline({
   const scrubRef = useRef<Scrub | null>(null);
   // Some browsers end a scrub with a click on the rail. That click is not a press.
   const scrubbedRef = useRef(false);
-  // The rail of a narrow screen shows for a time after each scroll or tap.
+  // The rail of a narrow screen brightens for a time after each scroll or tap.
   const [shown, setShown] = useState(false);
   const shownRef = useRef(false);
   const hideRef = useRef<number | null>(null);
-  // A tap that starts on the hidden rail only shows it. The tap does not open the card.
-  const hiddenTapRef = useRef(false);
+  // A tap that starts on the dim rail only brightens it. The tap does not open the card.
+  const dimTapRef = useRef(false);
 
   const cancelTimer = useCallback(() => {
     if (timerRef.current === null) return;
@@ -261,7 +260,7 @@ export function TranscriptOutline({
     }, RAIL_SHOW_MS);
   }, []);
 
-  // A closed card leaves the rail on screen for a time, also on a narrow screen.
+  // A closed card keeps the rail bright for a time.
   const close = useCallback(() => {
     cancelTimer();
     readRef.current?.abort();
@@ -281,8 +280,8 @@ export function TranscriptOutline({
     [cancelTimer],
   );
 
-  // The scroll of the reader shows the rail. Momentum scrolls on after the finger lifts,
-  // and that scroll keeps a shown rail on screen.
+  // The scroll of the reader brightens the rail. Momentum scrolls on after the finger lifts,
+  // and that scroll keeps the rail bright.
   useEffect(() => {
     const viewport = scroller.current;
     if (!viewport) return;
@@ -362,8 +361,8 @@ export function TranscriptOutline({
       scrubbedRef.current = false;
       return;
     }
-    if (hiddenTapRef.current && event.detail !== 0) {
-      hiddenTapRef.current = false;
+    if (dimTapRef.current && event.detail !== 0) {
+      dimTapRef.current = false;
       return;
     }
     if (isOpen && pressedRef.current) {
@@ -451,7 +450,7 @@ export function TranscriptOutline({
   // the gateway waits for the release, because the jump pages it in.
   const onRailDown = (event: ReactPointerEvent) => {
     scrubbedRef.current = false;
-    hiddenTapRef.current =
+    dimTapRef.current =
       !shownRef.current && !isOpen && window.matchMedia?.(NARROW_SCREEN).matches === true;
     reveal();
     if (event.pointerType === 'mouse' || !event.isPrimary) return;
@@ -612,7 +611,7 @@ export function TranscriptOutline({
   }, [preview]);
   const previewPlace = preview && previewPosition(preview.anchor, previewHeight, preview.viewport);
   const previewStatus = preview?.entry.status ? STATUS_TEXT[preview.entry.status] : null;
-  const railLayout = cn(!shown && !isOpen && !preview && 'max-sm:opacity-0', className);
+  const railLayout = cn(!shown && !isOpen && !preview && 'max-sm:opacity-35', className);
 
   return (
     <>
