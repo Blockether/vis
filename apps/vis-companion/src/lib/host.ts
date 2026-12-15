@@ -19,10 +19,14 @@ interface VisHostPlugin {
   selection(): Promise<void>;
 }
 
-const host = registerPlugin<VisHostPlugin>('VisHost');
+let host: VisHostPlugin | undefined;
+
+function nativeHost(): VisHostPlugin {
+  return host ??= registerPlugin<VisHostPlugin>('VisHost');
+}
 
 export function selectionHaptic() {
-  if (Capacitor.isPluginAvailable('VisHost')) void host.selection().catch(() => undefined);
+  if (Capacitor.isPluginAvailable('VisHost')) void nativeHost().selection().catch(() => undefined);
 }
 
 let isMac = false;
@@ -41,7 +45,7 @@ export function isIosAppOnMac(): boolean {
 export async function loadHost(): Promise<void> {
   if (Capacitor.getPlatform() !== 'ios' || !Capacitor.isPluginAvailable('VisHost')) return;
   try {
-    isMac = (await host.info()).isMac === true;
+    isMac = (await nativeHost().info()).isMac === true;
   } catch {
     /* an app stamped before the plugin existed answers "not implemented" */
   }
