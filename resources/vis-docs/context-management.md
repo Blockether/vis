@@ -32,9 +32,10 @@ Missing a helper or variable? Check [what survives a restart](python-sandbox.md#
 `py3` can search, read, edit, and test in one block. Only printed output reaches the model. Other results stay in variables. Before each block, Vis refreshes `ctx["session"]` with the current turn, budget, and session facts.
 Look up paths in `ctx["filesystem"]["roots"]` and [access by root name](jail.md) in `ctx["session"]["access"]["filesystem"]`.
 
-The prompt shows a subset of the same facts. Updates use JSON Pointer paths relative to the named scope.
-For example, the shell update `{"/t1/idle_s":30,"remove":["/t2"]}` sets the idle time for `t1` and
-removes `t2`. A `null` value keeps the key. An empty path replaces the whole scope.
+The model sees short lines, not a copy of the object. For example, `Shell · t1: idle 30s`
+means the command has produced no output for at least 30 seconds. `Shell · t1: finished · exit 0`
+means it exited successfully. After a fold hides an update, Vis restates the running shells.
+Read `ctx["session"]["shells"]` for the current details. Do not parse prompt text as state.
 
 ### Discovery instead of catalogs
 

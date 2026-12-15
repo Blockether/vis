@@ -616,7 +616,7 @@ mod tests {
         assert_eq!(step.input, vec![normal]);
         assert_eq!(
             shell_update(&Default::default(), false, true).as_deref(),
-            Some("Shell context update:\n{\"\":{}}")
+            Some("Shell · none running")
         );
     }
 }

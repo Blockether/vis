@@ -1535,7 +1535,11 @@ fn produced_images_reach_later_turns_without_the_four_image_cutoff() {
                     })
                     .collect::<Vec<_>>()
                     .join("\n");
-                assert_eq!(text.matches("\"omitted_images\"").count(), 1);
+                assert_eq!(
+                    text.matches("Images omitted:").count(),
+                    usize::from(count > 16)
+                );
+                assert!(!text.contains("\"omitted_images\""));
                 assert_eq!(
                     text.matches("image replay budget").count(),
                     count.saturating_sub(16)

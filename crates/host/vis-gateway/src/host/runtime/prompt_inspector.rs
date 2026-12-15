@@ -369,7 +369,8 @@ pub(super) fn apply_standing(
     standing: &context::Fields,
     runtime: &prompt::Runtime,
 ) {
-    input.standing_context = context::session_snapshot(standing, runtime.snapshot_format());
+    input.standing_context =
+        context::session_snapshot(standing, runtime.presentation.context_intro.as_deref());
 }
 
 fn prompt_input(home: &Path, root: Option<&Path>, config: Option<&Value>) -> prompt::PromptInput {

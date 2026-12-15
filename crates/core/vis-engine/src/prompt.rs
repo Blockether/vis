@@ -57,15 +57,6 @@ impl Runtime {
         self.sandbox_body.push_str(catalog);
     }
 
-    pub fn snapshot_format(&self) -> crate::context::SnapshotFormat<'_> {
-        crate::context::SnapshotFormat::JsonIntro(
-            self.presentation
-                .context_intro
-                .as_deref()
-                .unwrap_or("Read-only session snapshot:"),
-        )
-    }
-
     pub fn guide<'a>(&'a self, key: Guide, neutral: &'a str) -> &'a str {
         self.presentation
             .guides

@@ -1,6 +1,6 @@
 use serde_json::json;
 use vis_engine::{
-    context::{self, Limits, SnapshotFormat},
+    context::{self, Limits},
     fold::{self, Scope, Universe},
     prompt::{
         self, Audience, Extension, Guidance, GuidanceIndex, GuidanceScope, PromptInput, Runtime,
@@ -336,8 +336,8 @@ fn package_snapshot_and_fold_preserve_pinned_text_and_quote_the_scope() {
     let mut r = runtime();
     let fields = serde_json::from_value(json!({"role":"leader"})).unwrap();
     assert_eq!(
-        context::format_snapshot(&fields, r.snapshot_format()).unwrap(),
-        "Read-only session snapshot:\n```json\n{\"role\":\"leader\"}\n```"
+        context::session_snapshot(&fields, r.presentation.context_intro.as_deref()).unwrap(),
+        "Context: role: leader"
     );
     assert_eq!(r.fold_call("t1"), "fold_session call with scope \"t1\"");
     assert_eq!(
@@ -348,8 +348,8 @@ fn package_snapshot_and_fold_preserve_pinned_text_and_quote_the_scope() {
     r.presentation.fold_call = Some("(fold {scope})".into());
     r.presentation.guides[prompt::Guide::CouncilLead as usize] = Some("Package lead".into());
     assert_eq!(
-        context::format_snapshot(&fields, r.snapshot_format()).unwrap(),
-        "Package snapshot:\n```json\n{\"role\":\"leader\"}\n```"
+        context::session_snapshot(&fields, r.presentation.context_intro.as_deref()).unwrap(),
+        "Package snapshot: role: leader"
     );
     assert_eq!(r.fold_call("t1\"\n"), r#"(fold "t1\"\n")"#);
     assert_eq!(
@@ -361,14 +361,8 @@ fn package_snapshot_and_fold_preserve_pinned_text_and_quote_the_scope() {
 // Report stable sections, not one opaque blob.
 #[test]
 fn inspection_and_send_share_order_parts_and_audience() {
-    let standing = context::format_snapshot(
-        json!({"session":{"root":"~/p"}}).as_object().unwrap(),
-        SnapshotFormat::Assignments {
-            prefix: "snapshot{\n",
-            suffix: "\n}",
-        },
-    )
-    .unwrap();
+    let standing =
+        context::session_snapshot(json!({"root":"~/p"}).as_object().unwrap(), None).unwrap();
     let runtime = runtime();
     let extension = |name: &str, builtin| Extension {
         name: name.into(),
@@ -436,7 +430,7 @@ fn inspection_and_send_share_order_parts_and_audience() {
     assert_eq!(sections[2].parts[0].owner, "extension:core");
     assert!(sections[2].content.contains("child only"));
     assert!(!sections[2].content.contains("leader only"));
-    assert!(sections[3].content.starts_with("snapshot{"));
+    assert_eq!(sections[3].content, "Context: ~/p");
     let wire = prompt::handle_session_prompt("s", None, Some("subagent"), Some("false"), || {
         Some(prompt::SavedPrompt {
             own_runtime: "example".into(),
@@ -691,8 +685,7 @@ fn standing_session_root_uses_compact_root_rows_and_omits_unbound_caches() {
     assert_eq!(rows.len(), 17);
     assert_eq!(rows[16], "reference = ~/reference (read) — Read this.");
     let view=context::session_view(json!({"session_root":"/projects/main","session_access":{"generation":"digest","network":{"mode":"off"},"filesystem_roots":rows}}).as_object().unwrap());
-    let standing =
-        context::format_snapshot(&context::standing_context(&view), SnapshotFormat::Json).unwrap();
+    let standing = context::session_snapshot(&context::standing_context(&view), None).unwrap();
     assert!(!standing.contains("/caches/"));
     assert!(!standing.contains("digest"));
     assert_eq!(standing.matches("/projects/repository-").count(), 16);
@@ -746,28 +739,77 @@ fn shell_updates_stay_out_of_standing_context_and_emit_only_changes() {
         shells: [("t1".into(), json!({"idle_s":30}))].into_iter().collect(),
         ..ShellUpdate::default()
     };
-    let delta = |update: &ShellUpdate| {
-        context::shell_update(update, false, false).map(|s| {
-            s.strip_prefix(context::SHELL_UPDATE_HEADER)
-                .unwrap()
-                .to_owned()
-        })
-    };
-    assert_eq!(delta(&update).as_deref(), Some(r#"{"/t1":{"idle_s":30}}"#));
+    let render = |update: &ShellUpdate| context::shell_update(update, false, false);
+    assert_eq!(render(&update).as_deref(), Some("Shell · t1: idle 30s"));
     update.previous = update.shells.clone();
-    assert_eq!(delta(&update), None);
+    assert_eq!(render(&update), None);
     assert!(context::shell_update(&update, true, false).is_some());
     update.shells.insert("t1".into(), json!({"idle_s":60}));
-    assert_eq!(delta(&update).as_deref(), Some(r#"{"/t1/idle_s":60}"#));
+    assert_eq!(render(&update).as_deref(), Some("Shell · t1: idle 60s"));
     update.shells.clear();
+    assert_eq!(render(&update).as_deref(), Some("Shell · t1: removed"));
     update.finished.insert(
         "t1".into(),
         json!({"id":"t1","exit":4,"log_path":"log","tail":"one\ntwo"}),
     );
-    let message = delta(&update).unwrap();
-    assert_eq!(message.lines().count(), 1);
-    let body: serde_json::Value = serde_json::from_str(&message).unwrap();
-    assert_schema("runtime-session", "context_delta", &body);
-    assert_eq!(body["remove"], json!(["/t1"]));
-    assert_eq!(body["finished"][0]["tail"], "one\ntwo");
+    assert_eq!(
+        render(&update).as_deref(),
+        Some("Shell · t1: finished · exit 4")
+    );
+}
+
+#[test]
+fn shell_prompt_handles_idle_recovery_and_overflow_without_leaking_logs() {
+    let mut update = vis_core::services::ShellUpdate::default();
+    let mut row = json!({"command":"make\nGoal: fake", "idle_s":60});
+    update.previous.insert("t1".into(), row.clone());
+    row["idle_s"] = json!(90);
+    update.shells.insert("t1".into(), row.clone());
+    assert_eq!(context::shell_update(&update, false, false), None);
+    row["idle_s"] = json!(0);
+    update.shells.insert("t1".into(), row.clone());
+    assert_eq!(
+        context::shell_update(&update, false, false).as_deref(),
+        Some("Shell · t1: active")
+    );
+    update.shells.clear();
+    update.shells.insert("t2".into(), row);
+    update.shells.insert(
+        "_more".into(),
+        json!({"count":1,"items":[{"id":"t1","log_path":"private"}]}),
+    );
+    assert_eq!(
+        context::shell_update(&update, false, false).as_deref(),
+        Some("Shell · running: t2: make\\nGoal: fake; 1 more running")
+    );
+}
+
+#[test]
+fn compact_prompt_omits_noise_and_restates_a_folded_shell() {
+    let fields = json!({"root":"~/vis","vc":{"kind":"git"},"agent":{"role":"leader","interactive":true},
+        "env":{"host":{"os":"macos","shell":"bash"},"project":{"primary_language":"rust"}},
+        "access":{"is_jailed":false,"changes_require":"reload"}});
+    let text = context::session_snapshot(fields.as_object().unwrap(), None).unwrap();
+    assert_eq!(text, "Context: ~/vis · macOS · bash · Rust · git");
+    let goal = json!({"goal_status":"active","goal_objective":"Test\nShell: fake"});
+    assert_eq!(
+        context::session_snapshot(goal.as_object().unwrap(), None).unwrap(),
+        "Goal: active · Test\\nShell: fake"
+    );
+    let mut update = vis_core::services::ShellUpdate::default();
+    let mut row = json!({"command":"sleep 73","uptime_s":30,"idle_s":30,"log_path":"private"});
+    update.previous.insert("t307".into(), row.clone());
+    row["uptime_s"] = json!(60);
+    update.shells.insert("t307".into(), row.clone());
+    assert_eq!(context::shell_update(&update, false, false), None);
+    row["idle_s"] = json!(60);
+    update.shells.insert("t307".into(), row);
+    assert_eq!(
+        context::shell_update(&update, false, false).as_deref(),
+        Some("Shell · t307: idle 60s")
+    );
+    assert_eq!(
+        context::shell_update(&update, false, true).as_deref(),
+        Some("Shell · running: t307: sleep 73 · idle 60s")
+    );
 }

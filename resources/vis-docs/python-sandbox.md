@@ -185,7 +185,8 @@ Another send fails once the pipe is closed.
 iteration. `uptime_s` and `idle_s` are rounded down to 30-second steps; `new_bytes` counts output
 past the last read offset. A shell snapshot reports `idle_s` in whole seconds. The view keeps the
 16 newest shells and shows older IDs and log paths under `_more`. When a long shell exits, Vis
-removes it and reports its exit code, log path, and up to 20 lines of output (2 KB).
+removes it and reports the ID and exit code when known. Use `await sh.logs()` for output.
+The prompt reports idle time at 30, 60, 120, 300, 600 and 1800 seconds, not on every tick.
 
 ## What the sandbox may do
 

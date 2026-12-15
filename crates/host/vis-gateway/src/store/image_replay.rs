@@ -27,16 +27,28 @@ impl ImageReplay {
         if self.parts.is_empty() && self.omitted.is_empty() {
             return;
         }
-        // This is a projection of this request, never a saved step or repeated result note.
-        let fields = serde_json::Map::from_iter([("omitted_images".into(), self.snapshot())]);
-        let text = vis_engine::context::format_snapshot(
-            &fields,
-            vis_engine::context::SnapshotFormat::JsonIntro(
-                "Read-only session fields for this request:",
-            ),
-        )
-        .unwrap_or_default();
-        let mut parts = vec![Content::Text { text }.into()];
+        let mut parts = Vec::new();
+        if !self.omitted.is_empty() {
+            let rows = self
+                .omitted
+                .iter()
+                .map(|row| {
+                    let field = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or("?");
+                    format!(
+                        "{} ({}, {}, {})",
+                        field("id"),
+                        vis_engine::context::inline(field("filename")),
+                        field("scope"),
+                        field("reason")
+                    )
+                })
+                .collect::<Vec<_>>();
+            let text = format!(
+                "Images omitted: {}. Do not infer pixels. Use show_attachment or read_attachment by ID.",
+                rows.join("; ")
+            );
+            parts.push(Content::Text { text }.into());
+        }
         parts.extend(self.parts);
         request
             .request_mut()
@@ -237,7 +249,9 @@ fn select(db: &dyn db::Store, candidates: Vec<Candidate>) -> db::Result<ImageRep
                         text: format!(
                             "Image {} ({}) from {}",
                             info.id,
-                            info.filename.as_deref().unwrap_or("image"),
+                            vis_engine::context::inline(
+                                info.filename.as_deref().unwrap_or("image")
+                            ),
                             scope_label(scope)
                         ),
                     }
@@ -442,7 +456,8 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        assert_eq!(text.matches("\"omitted_images\"").count(), 1);
+        assert_eq!(text.matches("Images omitted:").count(), 1);
+        assert!(!text.contains("```json"));
         for item in omitted["items"].as_array().unwrap() {
             assert_eq!(text.matches(item["id"].as_str().unwrap()).count(), 1);
         }

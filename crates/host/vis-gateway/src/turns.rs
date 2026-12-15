@@ -778,6 +778,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 trusted_task,
                 unacked: RefCell::default(),
                 shell_draft: RefCell::default(),
+                shell_steps: RefCell::default(),
                 shell_reset: Cell::new(replay.is_some()),
                 due: RefCell::default(),
                 resumed: replay.is_some(),
@@ -2261,6 +2262,7 @@ struct TurnPolicy {
     trusted_task: Option<i64>,
     unacked: RefCell<Vec<i64>>,
     shell_draft: RefCell<Option<(String, ShellUpdate)>>,
+    shell_steps: RefCell<Vec<u64>>,
     shell_reset: Cell<bool>,
     due: RefCell<Vec<i64>>,
     resumed: bool,
@@ -2301,7 +2303,16 @@ impl TurnPolicy {
     }
 }
 
-const BUDGET_NOTICE: &str = "\n\nAgent context update:\n";
+// Only sent steps can be the basis for a later shell delta.
+fn folded_shell_step(ledger: &[vis_engine::fold::Intent], turn: u64, sent: &[u64]) -> bool {
+    use vis_engine::fold::{Scope, fold_owner};
+    !ledger.is_empty()
+        && sent
+            .iter()
+            .any(|&iteration| fold_owner(ledger, turn, Some(Scope { turn, iteration })).is_some())
+}
+
+const BUDGET_NOTICE: &str = "\n\nBudget: ";
 
 fn budget_notice(messages: &mut [Message], notice: &str) {
     use vis_providers::canonical::Content;
@@ -2312,7 +2323,7 @@ fn budget_notice(messages: &mut [Message], notice: &str) {
         && let Content::Text { text } | Content::ToolResult { text, .. } = &mut part.content
     {
         text.push_str(BUDGET_NOTICE);
-        text.push_str(&json!({"/budget_notice":notice}).to_string());
+        text.push_str(notice);
     }
 }
 
@@ -2724,12 +2735,25 @@ impl driver::Policy for TurnPolicy {
             && let Some(gw) = self.host.gateway()
         {
             gw.services().shell.shell_sent(&self.sid, update);
-            self.shell_reset.set(false);
+            let mut steps = self.shell_steps.borrow_mut();
+            if self.shell_reset.replace(false) {
+                steps.clear();
+            }
+            steps.push(request.iteration);
         }
     }
 
     async fn input(&self, run: &Run, index: u64) -> Vec<Message> {
         let mut input = Vec::new();
+        if self.folds.as_ref().is_some_and(|folds| {
+            folded_shell_step(
+                &folds.borrow(),
+                self.turn_position,
+                &self.shell_steps.borrow(),
+            )
+        }) {
+            self.shell_reset.set(true);
+        }
         let reset = self.shell_reset.get();
         let rebase = index == 1;
         if rebase || reset {
@@ -2863,10 +2887,7 @@ pub(crate) async fn council_group(gw: &Gateway, facts: &SessionFacts) -> Option<
 mod tests {
     #[test]
     fn a_child_does_not_inherit_the_parents_shell_context() {
-        let private = format!(
-            r#"{}{{"/t1":{{}}}}"#,
-            vis_engine::context::SHELL_UPDATE_HEADER
-        );
+        let private = format!("{}t1: running", vis_engine::context::SHELL_UPDATE_HEADER);
         let history =
             delegation_history(vec![text_message(Role::User, private)].into(), vec![], None);
         assert!(history.is_empty());
@@ -3201,20 +3222,32 @@ mod tests {
             &messages[1].parts[0].content,
             Content::ToolResult { id, text, is_error: false }
                 if id == "call-1" && text.starts_with("Fixture checked.")
-                    && text.contains("4 of 8 iterations left.")
+                    && text.ends_with("Budget: 4 of 8 iterations left.")
         ));
     }
 
     #[test]
+    fn shell_repair_only_follows_a_fold_of_a_sent_update() {
+        let ledger = [vis_engine::fold::Intent {
+            issued_turn: 4,
+            issued_iteration: Some(15),
+            gist: None,
+            scopes: ["t4/i12".to_owned()].into_iter().collect(),
+            turns: Default::default(),
+        }];
+        assert!(super::folded_shell_step(&ledger, 4, &[12, 14]));
+        assert!(!super::folded_shell_step(&ledger, 4, &[14]));
+        assert!(!super::folded_shell_step(&ledger, 5, &[12]));
+        assert!(!super::folded_shell_step(&ledger, 4, &[16]));
+    }
+
+    #[test]
     fn a_shell_notice_with_a_child_budget_is_still_delivered() {
-        let note = "Shell context update:\nShell finished: t1";
+        let note = "Shell · t1: finished";
         let mut messages = [text_message(Role::User, note)];
         budget_notice(&mut messages, "4 of 8 iterations left.");
         assert!(super::includes_shell_note(&messages, note));
-        assert!(!super::includes_shell_note(
-            &messages,
-            "Shell context update:"
-        ));
+        assert!(!super::includes_shell_note(&messages, "Shell · t1"));
     }
 
     #[test]

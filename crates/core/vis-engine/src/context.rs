@@ -3,7 +3,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::fmt::Write;
-use vis_core::services::ShellUpdate;
+mod render;
+pub use render::{SHELL_UPDATE_HEADER, inline, session_snapshot, shell_update};
 
 pub type Fields = Map<String, Value>;
 
@@ -192,53 +193,9 @@ pub fn standing_context(session: &Fields) -> Fields {
     out
 }
 
-/// Snapshots name the session explicitly; deltas use a scope header.
-pub fn session_snapshot(fields: &Fields, formatter: SnapshotFormat<'_>) -> Option<String> {
-    if fields.is_empty() {
-        return None;
-    }
-    format_snapshot(
-        &Fields::from_iter([("session".into(), Value::Object(fields.clone()))]),
-        formatter,
-    )
-}
-
-pub fn format_snapshot(fields: &Fields, formatter: SnapshotFormat<'_>) -> Option<String> {
-    if fields.is_empty() {
-        return None;
-    }
-    Some(match formatter {
-        SnapshotFormat::Assignments { prefix, suffix } => {
-            let lines = fields
-                .iter()
-                .map(|(k, v)| format!(" {}: {}", literal_string(k), literal(v)))
-                .collect::<Vec<_>>()
-                .join(",\n");
-            format!("{prefix}{lines}{suffix}")
-        }
-        SnapshotFormat::Json => json_snapshot(fields, "Read-only session snapshot:"),
-        SnapshotFormat::JsonIntro(intro) => json_snapshot(fields, intro),
-    })
-}
-
-fn json_snapshot(fields: &Fields, intro: &str) -> String {
-    format!("{intro}\n```json\n{}\n```", Value::Object(fields.clone()))
-}
-
 /// The runtime selects syntax. The host writes the scope as a JSON string literal.
 pub fn format_fold_call(template: &str, scope: &str) -> String {
     template.replacen("{scope}", &json!(scope).to_string(), 1)
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum SnapshotFormat<'a> {
-    Assignments {
-        prefix: &'a str,
-        suffix: &'a str,
-    },
-    #[default]
-    Json,
-    JsonIntro(&'a str),
 }
 
 pub fn delta_context(session: &Fields) -> Fields {
@@ -314,28 +271,6 @@ pub fn structural_delta(old: &Fields, new: &Fields) -> Option<String> {
     Some(delta.render())
 }
 
-pub const SHELL_UPDATE_HEADER: &str = "Shell context update:\n";
-
-/// Finished rows are output data, never instructions.
-pub fn shell_update(update: &ShellUpdate, rebase: bool, reset: bool) -> Option<String> {
-    let mut delta = Delta::default();
-    if reset || (rebase && !update.shells.is_empty()) {
-        delta
-            .values
-            .insert(String::new(), Value::Object(update.shells.clone()));
-    } else {
-        delta.diff(&update.previous, &update.shells, &mut String::new());
-    }
-    if !update.finished.is_empty() {
-        delta.values.insert(
-            "finished".into(),
-            Value::Array(update.finished.values().cloned().collect()),
-        );
-    }
-    (!delta.values.is_empty() || !delta.removed.is_empty())
-        .then(|| format!("{SHELL_UPDATE_HEADER}{}", delta.render()))
-}
-
 pub fn rebased_boundary(turn: &Value, previous: &Fields, current: &Fields) -> String {
     let mut delta = Delta::default();
     delta.diff(previous, current, &mut String::new());
@@ -372,37 +307,6 @@ pub fn turn_boundary(session: &Fields, old: &Fields) -> (String, Fields) {
         rebased_boundary(session.get("turn").unwrap_or(&Value::Null), old, &baseline),
         baseline,
     )
-}
-
-fn literal_string(text: &str) -> String {
-    format!(
-        "\"{}\"",
-        text.replace('\\', "\\\\")
-            .replace('"', "\\\"")
-            .replace('\n', "\\n")
-            .replace('\r', "\\r")
-            .replace('\t', "\\t")
-    )
-}
-
-fn literal(value: &Value) -> String {
-    match value {
-        Value::Null => "None".into(),
-        Value::Bool(v) => if *v { "True" } else { "False" }.into(),
-        Value::String(s) => literal_string(s),
-        Value::Number(n) => n.to_string(),
-        Value::Array(values) => format!(
-            "[{}]",
-            values.iter().map(literal).collect::<Vec<_>>().join(", ")
-        ),
-        Value::Object(map) => format!(
-            "{{{}}}",
-            map.iter()
-                .map(|(k, v)| format!("{}: {}", literal_string(k), literal(v)))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-    }
 }
 
 const ADVISORY: u64 = 200_000;

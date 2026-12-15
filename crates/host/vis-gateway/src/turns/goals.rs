@@ -195,13 +195,7 @@ pub(super) fn project(policy: &TurnPolicy, request: &mut driver::CallRequest) {
     if let Some(current) = &live.current {
         let mut fields = context::Fields::new();
         context_fields(&mut fields, &json!(current));
-        let format = policy
-            .runtime
-            .as_ref()
-            .map_or(context::SnapshotFormat::Json, |runtime| {
-                runtime.snapshot_format()
-            });
-        if let Some(snapshot) = context::session_snapshot(&fields, format) {
+        if let Some(snapshot) = context::session_snapshot(&fields, None) {
             request
                 .request_mut()
                 .messages

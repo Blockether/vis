@@ -141,22 +141,21 @@ then rebuild or stop. Drop stale results from older concurrent refreshes.
 
 ## 4. Keep model input small
 
-Use one projector. Keep a stable prefix and a separate dynamic object. The
-following names describe message semantics, not extra fields to send per row.
+Keep snapshots, changes and delivery receipts structured inside the gateway.
+Render short lines only at the model boundary. For example:
 
 ```text
-Context:
-{"root":"~/vis","os":"macos","shell":"bash","lang":"rust","vc":"git"}
-State:
-{"shells":{"t307":{"cmd":"cargo test -j2","idle":30}}}
-Delta:
-{"shells":{"t307":{"idle":60}}}
+Context: ~/vis · macOS · bash · Rust · git
+Shell · t307: cargo test -j2 · idle 30s
+Shell · t307: idle 60s
+Shell · t307: finished · exit 0
 ```
 
-`Context` replaces the prefix on a rebuild. `State` replaces **all dynamic
-state**, even when empty. `Delta` updates only dynamic state. Use compact JSON,
-stable key order and one short explanation per prompt. Keep relevant restrictions
-such as a read-only project. Omit UUIDs, clock, counters, offsets, paths to logs,
+A rebuilt prefix replaces stable facts. A state frame replaces the dynamic view
+in its scope, even when empty. A delta changes only the named fields. Translate
+removals to plain text, e.g. `Goal cleared` or `Access to lib revoked`. Never
+recover facts from these lines. Compare rendered costs, not the size of internal
+JSON. Keep relevant restrictions such as a read-only project. Omit UUIDs, clock, counters, offsets, paths to logs,
 empty maps, defaults, full policy and facts already present in message headers.
 A stable field change rebuilds the prefix and invalidates its cache key.
 
@@ -167,13 +166,13 @@ and 95 percent of the compression threshold and clear after recovery. Keep
 urgent warnings. Preserve existing overflow limits and indicate hidden counts.
 Choose final thresholds from trace measurements. Do not hide required actions.
 
-Keep one-shot events separate, e.g. `Event: {"finished":{"t307":0}}`. Use
+Keep one-shot events separate, e.g. a shell exit. Use
 existing delivery IDs internally. A snapshot never fires events. Preserve the
 Council queue and reply rules. A fold does not acknowledge delivery.
 
 ## 5. Diff and delete
 
-Use RFC 7396 JSON Merge Patch **only** on the compact dynamic view. Reserve
+Use RFC 7396 JSON Merge Patch **internally** on the compact dynamic view. Reserve
 `null` there for deletion. Omit unknown values or encode an explicit typed status.
 Arrays replace as a whole; use keyed maps for entities. Prune empty domains
 before diffing. An empty change sends nothing. Compare the encoded costs of
@@ -264,7 +263,7 @@ from the next actual prefix; deduplicate events by ID where possible.
   missing, damaged or from an incompatible format, rebuild; no second reader.
   Reuse caches only when safe. Bound memory and evict with the session.
 
-Trace based on `t307` (sleep 73 s). Test the following with a fake clock:
+Internal test data, not prompt text. Trace based on `t307` (sleep 73 s). Test the following with a fake clock:
 
 ```text
 i10-i11   no shell frame
