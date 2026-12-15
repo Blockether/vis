@@ -2,6 +2,8 @@ name: Release target
 on:
   workflow_call:
     inputs:
+      manual_key: {type: string, required: true}
+      manual_run: {type: string, required: false}
       tui_key: {type: string, required: true}
       tui_run: {type: string, required: false}
       target: {type: string, required: true}
@@ -57,6 +59,11 @@ jobs:
         if: runner.environment != 'self-hosted'
         with:
           key: release-${{ inputs.target }}-${{ matrix.binary }}
+      # Cargo restores dependencies. sccache keys local libraries by compiler inputs.
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
+        if: matrix.binary == 'vis-agent' && runner.environment == 'github-hosted'
+        with:
+          version: v0.21.0
       - name: Compile ${{ matrix.binary }}
         shell: bash
         env:
@@ -72,7 +79,27 @@ jobs:
             if [ "$(bin/build --release-std "$TARGET")" = small ]; then
               rustup toolchain install "$(cat rust-toolchain-small)" --profile minimal --component rust-src
             fi
-            VIS_VERSION="$version" VIS_BUILD_ID="$GITHUB_SHA" bin/build --release --target "$TARGET" -p vis-agent --bin vis-agent
+            if [ "$RUNNER_OS" != macOS ]; then
+              export RUSTC_WRAPPER=sccache SCCACHE_GHA_ENABLED=true SCCACHE_IGNORE_SERVER_IO_ERROR=1
+              export RUSTC_LOG=rustc_codegen_llvm::back::lto=info,rustc_codegen_ssa::back::link=info
+            fi
+            export VIS_VERSION="$version" VIS_BUILD_ID="$GITHUB_SHA"
+            # Time the final LTO and linker boundaries without changing rustc flags.
+            mkdir -p target
+            SECONDS=0
+            bin/build --release --timings --target "$TARGET" -p vis-agent --bin vis-agent 2>&1 | {
+              lto=false
+              while IFS= read -r line; do
+                case "$line" in
+                  *rustc_codegen_llvm::back::lto*)
+                    if ! $lto; then echo "${SECONDS}s LLVM LTO started"; lto=true; fi ;;
+                  *rustc_codegen_ssa::back::link*'preparing Executable'*) echo "${SECONDS}s Linking executable" ;;
+                  *rustc_codegen_ssa::back::link*'reporting linker output'*) echo "${SECONDS}s Linker returned" ;;
+                  *'INFO rustc_codegen_ssa::back::link'*) ;;
+                  *) printf '%s\n' "$line" ;;
+                esac
+              done
+            } | tee target/compiler.log
           fi
           case "$RUNNER_OS" in Windows) exe=.exe ;; *) exe= ;; esac
           mkdir -p target/staged
@@ -83,6 +110,14 @@ jobs:
           path: target/staged/
           if-no-files-found: error
           retention-days: ${{ matrix.binary == 'vis-tui' && 7 || 1 }}
+      - uses: actions/upload-artifact@v4
+        if: matrix.binary == 'vis-agent'
+        with:
+          name: timings-${{ inputs.target }}
+          path: |
+            target/cargo-timings/cargo-timing.html
+            target/compiler.log
+          retention-days: 7
 
   bundle:
     needs: compile
@@ -102,7 +137,7 @@ jobs:
       # On the local Mac, CARGO_HOME is the shared home of the user. Its registry
       # is already on disk, and a saved copy is many GB.
       - uses: Swatinem/rust-cache@v2
-        if: runner.environment != 'self-hosted'
+        if: runner.environment != 'self-hosted' && !inputs.manual_run
         with:
           key: pack-${{ inputs.target }}
       - uses: actions/download-artifact@v8
@@ -115,13 +150,27 @@ jobs:
           path: target/staged
           github-token: ${{ github.token }}
           run-id: ${{ inputs.tui_run || github.run_id }}
+      - uses: actions/download-artifact@v8
+        if: inputs.manual_run != ''
+        with:
+          name: manual-${{ inputs.manual_key }}-${{ inputs.target }}
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.manual_run }}
+          path: target/manual
       - name: Build and verify release archives
+        env:
+          MANUAL_RUN: ${{ inputs.manual_run }}
         shell: bash
         run: |
           git config --global --add safe.directory "$PWD"
           case "$RUNNER_OS" in Windows) exe=.exe ;; *) exe= ;; esac
           chmod +x "target/staged/vis-agent$exe" "target/staged/vis-tui$exe"
           staged=(--agent "target/staged/vis-agent$exe" --tui "target/staged/vis-tui$exe")
+          if [ -n "$MANUAL_RUN" ]; then
+            staged+=(--manual-dir target/manual)
+          else
+            staged+=(--save-manual target/manual)
+          fi
           run_script=()
           if [ "$RUNNER_OS" = Windows ]; then run_script=(python); fi
           "${run_script[@]}" bin/test-release
@@ -130,6 +179,14 @@ jobs:
           for archive in target/release-artifacts/"$TARGET"/*."$suffix"; do
             "${run_script[@]}" bin/test-release "$archive" --verify-only
           done
+      - uses: actions/upload-artifact@v4
+        if: inputs.manual_run == ''
+        with:
+          name: manual-${{ inputs.manual_key }}-${{ inputs.target }}
+          path: target/manual/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ inputs.target }}
@@ -151,6 +208,22 @@ jobs:
         with:
           name: release-${{ inputs.target }}
           path: artifacts/release-${{ inputs.target }}
+      # Only installation needs web. A slow web build must not race the download.
+      - name: Wait for the web archive
+        uses: actions/github-script@v8
+        timeout-minutes: 21
+        with:
+          script: |
+            const run = { ...context.repo, run_id: context.runId, per_page: 100 };
+            for (;;) {
+              const { data } = await github.rest.actions.listJobsForWorkflowRun(run);
+              const web = data.jobs.find(job => job.name === 'web');
+              if (web?.status === 'completed') {
+                if (web.conclusion !== 'success') core.setFailed(`web: ${web.conclusion}`);
+                break;
+              }
+              await new Promise(resolve => setTimeout(resolve, 10000));
+            }
       - uses: actions/download-artifact@v4
         with:
           name: release-web

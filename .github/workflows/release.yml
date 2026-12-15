@@ -33,7 +33,9 @@ jobs:
       artifact: ${{ steps.find.outputs.artifact }}
       seal: ${{ steps.find.outputs.seal }}
       tui_key: ${{ steps.find.outputs.tui_key }}
-      tui_run: ${{ steps.clients.outputs.run }}
+      tui_run: ${{ steps.parts.outputs.tui_run }}
+      manual_key: ${{ steps.find.outputs.manual_key }}
+      manual_run: ${{ steps.parts.outputs.manual_run }}
     steps:
       - uses: actions/checkout@v6
       - id: find
@@ -58,6 +60,11 @@ jobs:
             apps/vis-tui crates/core/vis-expr contract resources/oauth-loopback.html \
             .github/workflows/release-target.yml | git hash-object --stdin)
           echo "tui_key=$version-$key" >> "$GITHUB_OUTPUT"
+          # The rendered manual includes platform-specific runtime pages.
+          manual=$(git ls-files -s -- resources/vis-docs contract/engine/runtimes.lock \
+            crates/xtask crates/core/vis-codec Cargo.toml Cargo.lock rust-toolchain.toml \
+            .cargo bin/release bin/manual-id | git hash-object --stdin)
+          echo "manual_key=$manual" >> "$GITHUB_OUTPUT"
           if [ "$REBUILD" = true ] || [ "$version" != "$workspace" ]; then exit 0; fi
           api="repos/$GITHUB_REPOSITORY/actions"
           runs=$(gh api "$api/workflows/release.yml/runs?event=workflow_dispatch&branch=main&status=success&head_sha=$GITHUB_SHA" \
@@ -71,35 +78,41 @@ jobs:
               break
             fi
           done
-      - name: Find terminal clients verified on main
-        id: clients
+      - name: Find components verified on main
+        id: parts
         if: steps.find.outputs.artifact == '' && !inputs.rebuild
         env:
           GH_TOKEN: ${{ github.token }}
-          KEY: ${{ steps.find.outputs.tui_key }}
+          TUI: ${{ steps.find.outputs.tui_key }}
+          MANUAL: ${{ steps.find.outputs.manual_key }}
         run: |
           set -euo pipefail
           api="repos/$GITHUB_REPOSITORY/actions"
-          # Use a complete set from one successful release run, never PR caches.
-          builds=$(gh api "$api/artifacts?name=tui-$KEY-aarch64-apple-darwin" \
-            --jq '.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main") | .workflow_run.id')
-          if [ -z "$builds" ]; then exit 0; fi
           runs=$(gh api "$api/workflows/release.yml/runs?event=workflow_dispatch&branch=main&status=success&per_page=100" \
             --jq '.workflow_runs[] | select(.head_repository.id == .repository.id) | .id')
-          for run in $builds; do
-            grep -Fxq "$run" <<< "$runs" || continue
-            count=$(gh api "$api/runs/$run/artifacts?per_page=100" | jq --arg prefix "tui-$KEY-" \
-              '[.artifacts[] | select(.expired == false and (.name | startswith($prefix)))] | length')
-            if [ "$count" = 5 ]; then
-              echo "Reusing verified terminal clients from $run"
-              echo "run=$run" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
+          # Reuse only full sets from successful runs, never PR artifacts.
+          lookup() {
+            local part=$1 prefix="$1-$2-" builds run count
+            builds=$(gh api "$api/artifacts?name=${prefix}aarch64-apple-darwin" \
+              --jq '.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main") | .workflow_run.id')
+            for run in $builds; do
+              grep -Fxq "$run" <<< "$runs" || continue
+              count=$(gh api "$api/runs/$run/artifacts?per_page=100" | jq --arg prefix "$prefix" \
+                '[.artifacts[] | select(.expired == false and (.name | startswith($prefix)))] | length')
+              if [ "$count" = 5 ]; then
+                echo "Reusing verified $part from $run"
+                echo "${part}_run=$run" >> "$GITHUB_OUTPUT"
+                break
+              fi
+            done
+          }
+          lookup tui "$TUI"
+          lookup manual "$MANUAL"
 
   # Start each platform's install as soon as its archive is ready.
   target:
-    needs: [plan, web]
+    needs: plan
+    if: needs.plan.outputs.artifact == ''
     permissions:
       actions: read
       contents: read
@@ -115,6 +128,8 @@ jobs:
     uses: ./.github/workflows/release-target.yml
     with:
       target: ${{ matrix.target }}
+      manual_key: ${{ needs.plan.outputs.manual_key }}
+      manual_run: ${{ needs.plan.outputs.manual_run }}
       tui_key: ${{ needs.plan.outputs.tui_key }}
       tui_run: ${{ needs.plan.outputs.tui_run }}
       runner: ${{ matrix.runner }}
@@ -164,9 +179,27 @@ jobs:
       contents: write
       id-token: write
 
+  notes:
+    needs: plan
+    if: needs.plan.outputs.artifact == ''
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - name: Prepare the draft notes while binaries compile
+        if: needs.plan.outputs.seal == 'true'
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: cargo run -q --locked -j2 -p xtask -- changelog notes "v$VERSION" > "$RUNNER_TEMP/notes.md"
+      - uses: actions/upload-artifact@v4
+        if: needs.plan.outputs.seal == 'true'
+        with:
+          name: draft-notes
+          path: ${{ runner.temp }}/notes.md
+          if-no-files-found: error
+
   # Only a green build can seal a candidate. Keep notes outside the upload set.
   ready:
-    needs: [plan, target, web, companion]
+    needs: [plan, target, web, companion, notes]
     runs-on: ubuntu-24.04
     env:
       VERSION: ${{ needs.plan.outputs.version }}
@@ -193,9 +226,11 @@ jobs:
           for src in artifacts/release-*/SHA256SUMS; do
             (cd "$out" && sha256sum -c "$GITHUB_WORKSPACE/$src")
           done
-      - name: Prepare the draft notes once
+      - uses: actions/download-artifact@v8
         if: needs.plan.outputs.seal == 'true'
-        run: cargo run -q --locked -j2 -p xtask -- changelog notes "v$VERSION" > "$RUNNER_TEMP/candidate/notes.md"
+        with:
+          name: draft-notes
+          path: ${{ runner.temp }}/candidate
       - id: seal
         if: needs.plan.outputs.seal == 'true'
         uses: actions/upload-artifact@v4

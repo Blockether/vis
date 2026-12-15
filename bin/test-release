@@ -313,7 +313,8 @@ class ReleaseTest(unittest.TestCase):
         binary = self.work / "vis"
         binary.write_bytes(b"fixture")
         args = argparse.Namespace(target=target, version="0.0.1", output=output, cross=True,
-                                  manual_dir=None, inference_stub=False, agent=binary if staged else None)
+                                  manual_dir=None, save_manual=self.work / target,
+                                  inference_stub=False, agent=binary if staged else None)
         release = RELEASE["release"]
         pinned = RELEASE["ROOT"].joinpath("rust-toolchain.toml").read_text().split('channel = "')[1].split('"')[0]
 
@@ -354,6 +355,7 @@ class ReleaseTest(unittest.TestCase):
             "stage_inference": lambda _, root, stub: (root / "inference").mkdir(),
         }):
             release(args)
+            self.assertEqual((args.save_manual / "index.html").read_text(), "manual")
         archive_name = f"vis-0.0.1-{target}{'.zip' if windows else '.tar.gz'}"
         names = {path.name for path in (output / target).iterdir()}
         self.assertEqual(names, {"SHA256SUMS", archive_name, f"vis-agent-{target}{exe}"})
