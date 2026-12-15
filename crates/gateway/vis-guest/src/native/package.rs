@@ -409,8 +409,15 @@ impl Package {
         if let Some(info) = self.python() {
             command.env("VIS_PYTHON_INFO", &info.probe_json);
         }
+        let root = self.root.as_path();
+        #[cfg(windows)]
+        let root = if matches!(interpreter, Some(("bb", _))) {
+            script_root(root)
+        } else {
+            root
+        };
         for arg in args {
-            command.arg(expand(arg, &self.root, paths, interpreter)?);
+            command.arg(expand(arg, root, paths, interpreter)?);
         }
         Ok(command)
     }
@@ -677,6 +684,19 @@ fn check_descriptor(d: &Descriptor) -> io::Result<()> {
 fn interpreter_arg<'a>(arg: &str, interpreter: Option<(&str, &'a Path)>) -> Option<&'a Path> {
     let (token, path) = interpreter?;
     (arg.strip_prefix("${")?.strip_suffix('}')? == token).then_some(path)
+}
+
+// The script loader misreads verbatim drive paths. Keep the reviewed root
+// for grants and only shorten argv when it names the same directory.
+#[cfg(windows)]
+fn script_root(root: &Path) -> &Path {
+    if let Some(text) = root.to_str().and_then(|s| s.strip_prefix(r"\\?\"))
+        && text.as_bytes().get(1) == Some(&b':')
+        && Path::new(text).canonicalize().as_deref().ok() == Some(root)
+    {
+        return Path::new(text);
+    }
+    root
 }
 
 fn expand(

@@ -461,6 +461,13 @@ fn babashka_descriptor_can_use_a_system_executable_or_keep_its_bundled_one() {
         version: [1, 12, 214],
     }));
     assert_eq!(package.boot_paths(), [home.0.clone(), binary.clone()]);
+    #[cfg(windows)]
+    {
+        let session = package.command(CommandKind::Session, paths).unwrap();
+        let script = Path::new(session.get_args().next().unwrap());
+        assert!(!script.to_string_lossy().starts_with(r"\\?\"));
+        assert_eq!(script.parent().unwrap().canonicalize().unwrap(), home.0);
+    }
     assert_eq!(
         package.interpreter_paths().collect::<Vec<_>>(),
         [binary.as_path()]
