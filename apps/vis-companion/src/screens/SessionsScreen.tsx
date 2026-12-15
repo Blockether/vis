@@ -1,6 +1,7 @@
 import type { SessionMatchHit, TranscriptSearchTarget } from '../lib/gateway';
+import { RecentContext, useRecentSource, type RecentRef } from '../lib/session-recents';
 import { searchTerms } from '../lib/search-highlight';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Alert } from '@/components/ui/alert';
 import { LoadMore } from '@/components/ui/button';
@@ -369,6 +370,28 @@ async function deleteOtherSessions(api: GatewayClient, ids: string[], gone: stri
       kept.push(sid);
     }
   }
+}
+
+function useRecentSearch(isSearchOpen: boolean, recentSource: RecentRef, subscriptions: Props['subscriptions']) {
+  const [recentsRevision, refreshRecents] = useState(0);
+  // No polling under the transcript. Coalesce changes that can move a row.
+  useEffect(() => {
+    if (!recentSource || !subscriptions) return;
+    let timer: number | undefined;
+    const stop = subscriptions.subscribeFleet((event) => {
+      if (timer !== undefined || !(FLEET_ROW_EVENTS.has(event.type) || event.type === 'session.created' ||
+          event.type === 'session.deleted' || event.type === 'event.elided')) return;
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        refreshRecents((revision) => revision + 1);
+      }, 500);
+    });
+    return () => {
+      window.clearTimeout(timer);
+      stop();
+    };
+  }, [recentSource, subscriptions]);
+  return { recentsRevision, needsRows: isSearchOpen || !!recentSource };
 }
 
 function hasGoodSnapshot(machine: FleetMachine | undefined) {
@@ -1377,7 +1400,10 @@ export function SessionsScreen({
   // RECENTS (`''`) while the field is blank, as the terminal's switcher lists them
   // before a word is typed. Words the pause has not settled yet ask nothing: recents
   // asked then would be a round trip nobody waits for.
-  const searchQuestion = !isSearchOpen ? null : searchNeedle || (query.trim() ? null : '');
+  // The phone header uses this same empty search, including scope and pagination.
+  const recentSource = useContext(RecentContext);
+  const { recentsRevision, needsRows } = useRecentSearch(isSearchOpen, recentSource, subscriptions);
+  const searchQuestion = !needsRows ? null : searchNeedle || (query.trim() ? null : '');
   const searchScope = useSessionSearchScope(conns, isSearchOpen, scope, clientFor);
   const searchFilter = searchScope.wire;
 
@@ -1439,7 +1465,7 @@ export function SessionsScreen({
       controller.abort();
       if (searchControllerRef.current === controller) searchControllerRef.current = null;
     };
-  }, [searchQuestion, fleetKey, scope, searchFilter]);
+  }, [searchQuestion, fleetKey, scope, searchFilter, isSearchOpen, recentsRevision]);
 
   // WHAT IS TYPED VS WHAT WAS ASKED. `typed` is the field this frame; `searchNeedle` is
   // the needle every row, count and answer below belongs to. They differ only inside a
@@ -1653,7 +1679,7 @@ export function SessionsScreen({
   // available when it falls outside the gateway's recent window, but do not pin it ahead
   // of newer work.
   const found = useMemo(() => {
-    if (!isSearchOpen) return [];
+    if (!needsRows) return [];
     const needle = searchNeedle.toLowerCase();
     return inScope.filter((machine) => searchFilter.accepts(machineKey(machine.conn))).map((machine) => {
       const api = clientFor(machine.conn);
@@ -1691,7 +1717,7 @@ export function SessionsScreen({
       );
       return { machine, sessions: sessionOrder([...answered, ...drafted]) };
     });
-  }, [isSearchOpen, inScope, searchNeedle, searchRows, draftMessages, openRow, openSid, searchFilter]);
+  }, [needsRows, inScope, searchNeedle, searchRows, draftMessages, openRow, openSid, searchFilter]);
 
   // A search is a FLEET question: it runs on every machine in scope, so the dialog
   // reports what came back and from how many of them.
@@ -2084,6 +2110,21 @@ export function SessionsScreen({
       ),
     [foundSections],
   );
+  const openResult = useCallback(({ conn, session }: { conn: GatewayConn; session: Session }) => {
+    rowCommands.read?.(conn, session);
+    void rowCommands.open(conn, session.id);
+  }, [rowCommands]);
+  useRecentSource(recentSource, {
+    current: openRow,
+    rows: foundRows,
+    ready: searchQuestion === '',
+    deleted: ({ conn, session }) => clientFor(conn).isSessionDeleted(session.id),
+    available: ({ conn }) => inScope.some((machine) =>
+      machineKey(machine.conn) === machineKey(conn) && !machine.error && !machine.isHidden &&
+      !searchUnreached.has(machineKey(conn))),
+    page: { hasMore: searchHasMore, paging: searchPaging, failed: searchPageError, load: loadMoreSearch },
+    open: openResult,
+  });
   const preview = useMemo(
     () =>
       foundRows.find(({ session }) => session.id === previewPick) ??
@@ -2103,10 +2144,8 @@ export function SessionsScreen({
     [foundRows, previewId],
   );
   const openPreview = useCallback(() => {
-    if (!preview) return;
-    rowCommands.read?.(preview.conn, preview.session);
-    void rowCommands.open(preview.conn, preview.session.id);
-  }, [preview, rowCommands]);
+    if (preview) openResult(preview);
+  }, [preview, openResult]);
   const openPreviewMessage = useCallback((hit?: SessionMatchHit) => {
     if (!preview || !hit?.turnId) {
       openPreview();

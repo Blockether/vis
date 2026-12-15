@@ -7,7 +7,7 @@
  * Every heuristic the web layer has says "iPad, keys coming", and the shell
  * reserved a third of the window for keys nobody could see. `ProcessInfo`'s
  * `isiOSAppOnMac` is the truth, and only native code can read it, so the iOS
- * project carries a one-verb `VisHost` plugin (stamped by `scripts/ios-prepare.mjs`)
+ * project carries a `VisHost` plugin (stamped by `scripts/ios-prepare.mjs`)
  * and this module asks it ONCE at launch. Readers ask synchronously afterwards:
  * a keyboard decision is made in a focus handler, not in a promise.
  */
@@ -16,6 +16,13 @@ import { desktopInvoke } from './desktop';
 
 interface VisHostPlugin {
   info(): Promise<{ isMac: boolean }>;
+  selection(): Promise<void>;
+}
+
+const host = registerPlugin<VisHostPlugin>('VisHost');
+
+export function selectionHaptic() {
+  if (Capacitor.isPluginAvailable('VisHost')) void host.selection().catch(() => undefined);
 }
 
 let isMac = false;
@@ -34,7 +41,7 @@ export function isIosAppOnMac(): boolean {
 export async function loadHost(): Promise<void> {
   if (Capacitor.getPlatform() !== 'ios' || !Capacitor.isPluginAvailable('VisHost')) return;
   try {
-    isMac = (await registerPlugin<VisHostPlugin>('VisHost').info()).isMac === true;
+    isMac = (await host.info()).isMac === true;
   } catch {
     /* an app stamped before the plugin existed answers "not implemented" */
   }

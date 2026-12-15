@@ -522,6 +522,7 @@ public class MainActivity extends BridgeActivity {
         setIntent(asShareLink(getIntent()));
         registerPlugin(AudioRoutePlugin.class);
         registerPlugin(BackGesturePlugin.class);
+        registerPlugin(VisHostPlugin.class);
         registerPlugin(NativeSpeechPlugin.class);
         registerPlugin(OAuthLoopbackPlugin.class);
         registerPlugin(PasteMenuPlugin.class);
@@ -1140,6 +1141,29 @@ if (
   readFileSync(backGesturePluginPath, 'utf8') !== backGesturePlugin
 ) {
   writeFileSync(backGesturePluginPath, backGesturePlugin);
+}
+const hostPluginPath = join(javaPackageDir, 'VisHostPlugin.java');
+const hostPlugin = `package ${appId};
+
+import android.view.HapticFeedbackConstants;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+@CapacitorPlugin(name = "VisHost")
+public class VisHostPlugin extends Plugin {
+    @PluginMethod
+    public void selection(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            getBridge().getWebView().performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            call.resolve();
+        });
+    }
+}
+`;
+if (!existsSync(hostPluginPath) || readFileSync(hostPluginPath, 'utf8') !== hostPlugin) {
+  writeFileSync(hostPluginPath, hostPlugin);
 }
 const audioRoutePluginPath = join(javaPackageDir, 'AudioRoutePlugin.java');
 const audioRoutePlugin = `package ${appId};

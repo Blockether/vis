@@ -1136,6 +1136,7 @@ export function SessionScreen({
   subscriptions,
   sid,
   onBack,
+  swipeKey,
   onOpenSession,
   onOpenCouncil,
   onParent,
@@ -1153,6 +1154,7 @@ export function SessionScreen({
   sid: string;
   searchTarget?: TranscriptSearchTarget;
   onBack: () => void;
+  swipeKey?: string;
   onOpenSession: (sid: string, fresh?: boolean) => void;
   /** Opens the sender of a Council message; that session leads back here. Defaults to onOpenSession. */
   onOpenCouncil?: (sid: string) => void;
@@ -6532,6 +6534,7 @@ export function SessionScreen({
   const headerModel: SessionHeaderModel = {
     title,
     sessionId: sid,
+    swipeKey: voicePhase === 'idle' && !liveVoiceActive ? swipeKey : undefined,
     connected,
     artifacts: {
       count: artifacts.length,

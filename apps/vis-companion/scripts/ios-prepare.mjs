@@ -1076,7 +1076,8 @@ public class VisHostPlugin: CAPPlugin, CAPBridgedPlugin {
   public let identifier = "VisHostPlugin"
   public let jsName = "VisHost"
   public let pluginMethods: [CAPPluginMethod] = [
-    CAPPluginMethod(name: "info", returnType: CAPPluginReturnPromise)
+    CAPPluginMethod(name: "info", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "selection", returnType: CAPPluginReturnPromise)
   ]
 
   public override func load() {
@@ -1084,6 +1085,13 @@ public class VisHostPlugin: CAPPlugin, CAPBridgedPlugin {
     guard let ground = UIColor(named: "SplashBackground") else { return }
     bridge?.webView?.backgroundColor = ground
     bridge?.webView?.scrollView.backgroundColor = ground
+  }
+
+  @objc public func selection(_ call: CAPPluginCall) {
+    DispatchQueue.main.async {
+      UISelectionFeedbackGenerator().selectionChanged()
+      call.resolve()
+    }
   }
 
   private func dropLaunchImages() {

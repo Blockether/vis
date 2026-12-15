@@ -55,8 +55,9 @@ import {
   isLocalPaired,
   useLocalEngine,
 } from './lib/local-engine';
-import { isIosNativeApp } from './lib/host';
-import { identityPatch } from './lib/fleet';
+import { isIosAppOnMac, isIosNativeApp, shellHost } from './lib/host';
+import { RecentContext, type RecentSource } from './lib/session-recents';
+import { identityPatch, sessionRowKey } from './lib/fleet';
 import { machineOutage } from './lib/fleet-outage';
 import { onAway, onWake, onWakeThrottled } from './lib/wake';
 import {
@@ -370,6 +371,12 @@ function SessionPane({ paneRef, className, isHeld, isBackground = false, childre
       {shown}
     </div>
   );
+}
+
+function useSessionSwipes(screen: ShellScreen, searching: boolean, recording: boolean) {
+  const source = useRef<RecentSource | null>(null);
+  if (screen !== 'session' || searching || recording || shellHost() !== 'native' || isIosAppOnMac()) return;
+  return source;
 }
 
 interface AppProps {
@@ -1422,6 +1429,8 @@ export function App({ launch = null }: AppProps = {}) {
     tab,
   });
 
+  const swipeSource = useSessionSwipes(shellView, searching, isLiveVoiceActive(voice));
+
   // THE WAY BACK IS ALSO A STROKE. On a phone the transcript IS the screen, so a
   // finger drawn in from its leading edge takes the same step the header's arrow
   // takes and Android's back gesture takes: out of the session, back to the list.
@@ -1541,6 +1550,7 @@ export function App({ launch = null }: AppProps = {}) {
           }}
         />
         <CommandSurface />
+        <RecentContext.Provider value={swipeSource}>
         <Shell>
           {(isChromeVisible || isListStroke) && (
             <Header
@@ -1633,6 +1643,7 @@ export function App({ launch = null }: AppProps = {}) {
                           client={client}
                           subscriptions={subscriptions}
                           sid={entry.target.sid}
+                          swipeKey={entry.isTop ? sessionRowKey(entry.target.conn, entry.target.sid) : undefined}
                           searchTarget={entry.isTop && searchLanding?.pane === entry.key ? searchLanding.hit : undefined}
                           fresh={freshKeys.has(entry.key)}
                           talk={entry.isTop ? entry.target.talk : undefined}
@@ -1709,6 +1720,7 @@ export function App({ launch = null }: AppProps = {}) {
             />
           )}
         </Shell>
+        </RecentContext.Provider>
       </OpenScopedSettings.Provider>
     </OpenMachineSettings.Provider>
     </CommandProvider>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GOAL_STATUSES } from '../lib/gateway-vocabulary.generated';
 import type { SessionGoal } from '../lib/types';
+import { SwipeTitle } from './SwipeTitle';
 import { PathStep, type AgentPath } from './AgentCrumb';
 import { menuPosition, type AnchorBox, type MenuPosition } from '../lib/anchored-menu';
 import { useDeskRail } from '../lib/fit-rows';
@@ -98,6 +99,7 @@ export type SessionHeaderModel = Readonly<{
   /** The path of a subagent session from its leader. It replaces the title, like the TUI header. */
   agentPath?: AgentPath;
   sessionId: string;
+  swipeKey?: string;
   connected: boolean;
   goal?: SessionGoal | null;
   artifacts: Readonly<{ count: number; hasHistory?: boolean; isOpen: boolean }>;
@@ -252,7 +254,11 @@ export function SessionHeader({
       {!isDesk && !backToParent && <BackButton label="Back to sessions" onClick={commands.back} />}
       {isDesk && sidebar && <SidebarToggle open={sidebar.isShown} onOpenChange={sidebar.onToggle} />}
       {backToParent && <ParentMark onClick={backToParent} />}
-      <div className={`min-w-0 flex-1 self-center ${backToParent ? '' : 'pl-4'} pr-4 py-1.5 mouse:py-1`}>
+      <SwipeTitle
+        swipeKey={model.swipeKey}
+        menuOpen={menu !== null || commands.find?.isOpen === true}
+        className={`min-w-0 flex-1 self-center ${backToParent ? '' : 'pl-4'} pr-4 py-1.5 mouse:py-1`}
+      >
         {/* The title is the sentence the screen is about. It stays one step above
             the connection line by size and weight — all in the app's one mono face. */}
         <h1 className="truncate text-title font-semibold text-white mouse:text-body">
@@ -294,7 +300,7 @@ export function SessionHeader({
             </>
           )}
         </div>
-      </div>
+      </SwipeTitle>
       <div className="flex min-w-0 shrink items-center gap-2 self-center pl-1 pr-[max(1rem,env(safe-area-inset-right))]">
         {apps && review && (
           <Button
