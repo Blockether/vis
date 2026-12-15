@@ -89,6 +89,47 @@ async fn call(
 }
 
 #[tokio::test]
+async fn interrupted_turn_replays_request_and_saved_result_before_notice() {
+    use vis_engine::transcript::text_message;
+    use vis_providers::canonical::Role;
+    let home = Shadow::new();
+    let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let (sid, current) = store.call(|w| {
+        let sid = w.db.session_create(&db::NewSession { root: "/history-fixture".into(), ..Default::default() })?;
+        let make = |request: &str| w.db.turn_create(&db::NewTurn {
+            session_id: sid.clone(), user_request: Some(request.into()), ..Default::default()
+        });
+        let old = make("First question")?;
+        w.db.iteration_append(&db::NewIteration {
+            turn_id: old.clone(), forms: vec![json!({"src":"read()", "stdout":"saved result", "tool_name":"execute", "tool_call_id":"live-id"})],
+            ..Default::default()
+        })?;
+        w.db.turn_finish(&old, &db::FinishTurn {
+            status: Some(db::TurnStatus::Interrupted), iteration_count: Some(1),
+            ..Default::default()
+        })?;
+        let current = make("Continue")?;
+        Ok((sid, current))
+    }).await.unwrap();
+    let history = store
+        .model_history(sid, current, Some("execute".into()), "source".into())
+        .await
+        .unwrap();
+    let messages = &history.messages;
+    assert_eq!(messages.len(), 4);
+    assert_eq!(messages[0], text_message(Role::User, "First question"));
+    assert_eq!(messages[1].role, Role::Assistant);
+    assert!(messages[2].parts.iter().any(|p| matches!(&p.content, vis_providers::canonical::Content::ToolResult {text,..} if text.contains("saved result"))));
+    assert_eq!(
+        messages[3],
+        text_message(Role::User, "The previous turn was interrupted.")
+    );
+    drop(store);
+    worker.join().unwrap();
+}
+
+#[tokio::test]
 async fn later_turns_replay_saved_calls_but_not_opaque_thinking() {
     use vis_engine::transcript::text_message;
     use vis_providers::canonical::{Content, Message, Role, ToolCall};

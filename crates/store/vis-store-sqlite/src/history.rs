@@ -17,7 +17,7 @@ fn slice(
     appended: bool,
 ) -> Result<HistorySlice> {
     rows.retain(|row| {
-        row.status == TurnStatus::Done
+        matches!(row.status, TurnStatus::Done | TurnStatus::Interrupted)
             && row
                 .user_request
                 .as_ref()
@@ -253,7 +253,8 @@ mod tests {
             .model_history_slice("session", "turn-2", first.cursor.as_ref())
             .unwrap();
         assert!(!second.appended);
-        assert!(second.rows.is_empty());
+        assert_eq!(second.rows.len(), 1);
+        assert_eq!(second.rows[0].status, TurnStatus::Interrupted);
         drop(outside);
         drop(store);
         std::fs::remove_dir_all(path).unwrap();

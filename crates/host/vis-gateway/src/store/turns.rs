@@ -388,6 +388,12 @@ impl NativeStore {
                 if !reply.trim().is_empty() {
                     history.messages.push(text_message(Role::Assistant, reply));
                 }
+                if row.status == db::TurnStatus::Interrupted {
+                    history.messages.push(text_message(
+                        Role::User,
+                        "The previous turn was interrupted.",
+                    ));
+                }
                 if history.messages.len() <= vis_engine::cache::MESSAGE_LIMIT {
                     std::sync::Arc::make_mut(&mut history.fingerprints).extend(
                         history
