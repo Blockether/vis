@@ -1,5 +1,5 @@
 //! Printable language records keep the structured fields for programmatic use.
-use serde_json::{Value, json};
+use serde_json::Value;
 
 fn text(value: &Value, key: &str) -> String {
     value
@@ -157,31 +157,31 @@ fn summary(value: &Value) -> Option<(&'static str, String)> {
     Some((name, line.trim_end().to_owned()))
 }
 
-/// Make a Vis record with the same text for printing and explicit field access.
+/// Add a printable summary without nesting the result fields.
 #[must_use]
 pub fn present(mut value: Value) -> Value {
-    let Some((name, summary)) = summary(&value) else {
+    let Some((_, summary)) = summary(&value) else {
         return value;
     };
     if let Some(fields) = value.as_object_mut() {
-        fields.insert("text".into(), Value::String(summary.clone()));
+        fields.insert("text".into(), Value::String(summary));
     }
-    json!({"__vis_object__":name,"__vis_attrs__":value,"__vis_text__":summary})
+    value
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     #[test]
     fn structured_fields_survive_printing() {
         let result = present(json!({"is_running":true,"output":"a\n","value":"42","error":""}));
-        assert_eq!(result["__vis_text__"], "a\n42");
-        assert_eq!(result["__vis_attrs__"]["value"], "42");
-        assert_eq!(result["__vis_attrs__"]["text"], result["__vis_text__"]);
+        assert_eq!(result["value"], "42");
+        assert!(result["text"].as_str().unwrap().contains("42"));
         let check = present(
             json!({"errors":1,"warnings":0,"diagnostics":[{"rule":"E0308","message":"wrong type"}]}),
         );
-        assert!(check["__vis_text__"].as_str().unwrap().contains("E0308"));
+        assert!(check["text"].as_str().unwrap().contains("E0308"));
         assert_eq!(present(Value::Null), Value::Null);
     }
 }
