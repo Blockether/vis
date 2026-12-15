@@ -26,7 +26,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Install Linux audio headers
-        if: runner.os == 'Linux' && matrix.binary == 'vis-agent'
+        if: runner.os == 'Linux'
         run: |
           if ! pkg-config --exists alsa; then
             sudo apt-get update
