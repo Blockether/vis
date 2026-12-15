@@ -950,6 +950,91 @@ fn a_created_session_can_be_filed_and_opened_in_one_call() {
 }
 
 #[test]
+fn a_history_read_error_stops_before_the_provider() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        script.reply("Should not run");
+        let h = Harness::start(
+            &home,
+            "vis.db",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            "",
+        )
+        .await;
+        let sid = h.session(Some("History")).await;
+        h.store
+            .fail_history_read
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        let receipt = h.submit(&sid, json!({"request":"continue"})).await;
+        let tid = receipt["turn_id"].as_str().unwrap();
+        h.until(async || matches!(status(&h, &sid, tid).await.as_str(), "failed" | "completed"))
+            .await;
+        assert!(script.calls.borrow().is_empty());
+        let (_, row) = h
+            .call(
+                "GET",
+                &format!("/v1/sessions/{sid}/turns/{tid}"),
+                Value::Null,
+            )
+            .await;
+        assert_eq!(row["status"], "failed");
+        assert!(
+            row["error"].to_string().contains("conversation history"),
+            "{row}"
+        );
+        h.stop().await;
+    });
+}
+
+#[test]
+fn a_provider_failure_keeps_the_request_for_the_next_turn() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        let h = Harness::start(
+            &home,
+            "vis.db",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            "",
+        )
+        .await;
+        let sid = h.session(Some("API failure")).await;
+        let first = h.submit(&sid, json!({"request":"original question"})).await;
+        h.until(async || status(&h, &sid, first["turn_id"].as_str().unwrap()).await == "failed")
+            .await;
+        script.reply("Answer");
+        let next = h.submit(&sid, json!({"request":"continue"})).await;
+        h.until(async || status(&h, &sid, next["turn_id"].as_str().unwrap()).await == "completed")
+            .await;
+        {
+            let calls = script.calls.borrow();
+            let messages = &calls.last().unwrap().request.messages;
+            let text: Vec<_> = messages
+                .iter()
+                .flat_map(|m| &m.parts)
+                .filter_map(|p| match &p.content {
+                    Content::Text { text } => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert!(
+                text.windows(3)
+                    .any(|w| w == ["original question", "The previous turn failed.", "continue"]),
+                "{text:?}"
+            );
+        }
+        h.stop().await;
+    });
+}
+
+#[test]
 fn a_turn_read_waits_for_settlement_and_includes_trace() {
     run(async {
         let home = Home::new();

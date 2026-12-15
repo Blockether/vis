@@ -586,6 +586,7 @@ impl NativeTurns {
                 }
             }
             let mut prior = None;
+            let mut history_failed = false;
             let prompt = execution.runtime_prompt;
             let mut sections = Vec::new();
             if let Some(prompt) = &prompt {
@@ -611,7 +612,9 @@ impl NativeTurns {
                 base.messages = delegation_history(history.project(), std::mem::take(&mut base.messages), standing.as_deref());
             } else if execution.route.is_some() {
                 let tool = runtime.as_ref().map(|runtime| runtime.tool_name.clone());
-                match this.0.store.model_history(sid.clone(), id.clone(), tool, execution.source_key.clone()).await {
+                let loaded = this.0.store.model_history(sid.clone(), id.clone(), tool, execution.source_key.clone()).await;
+                history_failed = loaded.is_err();
+                match loaded {
                     Ok(history) => {
                         base.messages.extend(history.messages.iter().cloned());
                         prior = Some(crate::store::folds::Prior {
@@ -757,6 +760,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 cache,
                 goal,
                 folds,
+                history_failed,
                 prior,
             };
             let mut running = json!({
@@ -780,7 +784,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 && execution.route.is_some()
                 && !queue::command_request(&turn.input.request);
             let request = turn.input.request.clone();
-            this.title_at_start(&sid, &request, model_turn && replay.is_none())
+            this.title_at_start(&sid, &request, model_turn && !history_failed && replay.is_none())
                 .await;
             let slots = &this.0.events.turn_slots;
             let permit = if cancel.stopped() {
@@ -2224,6 +2228,7 @@ struct TurnPolicy {
     cache: Option<vis_engine::cache::Pending>,
     goal: Rc<RefCell<goals::Active>>,
     folds: Option<Rc<RefCell<Vec<vis_engine::fold::Intent>>>>,
+    history_failed: bool,
     prior: Option<crate::store::folds::Prior>,
 }
 impl TurnPolicy {
@@ -2342,6 +2347,14 @@ impl driver::Policy for TurnPolicy {
     ) -> Result<Option<vis_engine::reducer::Outcome>, RunError> {
         if let Some(local) = host_commands::run(&self.host, run, turn).await? {
             return Ok(Some(local));
+        }
+        if self.history_failed {
+            return Ok(Some(vis_engine::reducer::Outcome {
+                status: Status::Failed,
+                content: vec![],
+                error: Some("Cannot read conversation history. No request was sent to the model. Try again.".into()),
+                iteration_count: 0,
+            }));
         }
         goals::start(self, run, turn).await
     }

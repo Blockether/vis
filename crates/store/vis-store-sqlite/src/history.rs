@@ -17,7 +17,7 @@ fn slice(
     appended: bool,
 ) -> Result<HistorySlice> {
     rows.retain(|row| {
-        matches!(row.status, TurnStatus::Done | TurnStatus::Interrupted)
+        row.status != TurnStatus::Running
             && row
                 .user_request
                 .as_ref()
@@ -225,12 +225,12 @@ mod tests {
             .model_history_slice("session", "turn-2001", tip.as_ref())
             .unwrap();
         assert!(!rebuilt.appended);
-        assert_eq!(rebuilt.rows.len(), 1999);
+        assert_eq!(rebuilt.rows.len(), 2000);
         assert!(
             rebuilt
                 .rows
                 .iter()
-                .all(|row| row.session_turn_id != "turn-10")
+                .any(|row| row.session_turn_id == "turn-10" && row.status == TurnStatus::Error)
         );
     }
 

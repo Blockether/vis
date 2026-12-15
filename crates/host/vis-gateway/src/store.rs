@@ -154,6 +154,8 @@ type Job = (Work, oneshot::Sender<Reply>);
 #[derive(Clone)]
 pub(crate) struct NativeStore {
     jobs: mpsc::Sender<Job>,
+    #[cfg(test)]
+    pub(crate) fail_history_read: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// The `VIS_HOME` that the configuration tier of the store reads.
     home: PathBuf,
 }
@@ -226,6 +228,8 @@ impl NativeStore {
             Self {
                 jobs,
                 home: store_home,
+                #[cfg(test)]
+                fail_history_read: Default::default(),
             },
             ready,
             worker,

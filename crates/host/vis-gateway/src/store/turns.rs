@@ -336,6 +336,13 @@ impl NativeStore {
         runtime_tool: Option<String>,
         source_key: String,
     ) -> StoreFuture<'_, std::sync::Arc<folds::History>> {
+        #[cfg(test)]
+        if self
+            .fail_history_read
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
+        {
+            return self.call(|_| Err(db::Error::Closed));
+        }
         self.call(move |w| {
             use vis_engine::transcript::text_message;
             use vis_providers::canonical::Role;
@@ -388,11 +395,13 @@ impl NativeStore {
                 if !reply.trim().is_empty() {
                     history.messages.push(text_message(Role::Assistant, reply));
                 }
-                if row.status == db::TurnStatus::Interrupted {
-                    history.messages.push(text_message(
-                        Role::User,
-                        "The previous turn was interrupted.",
-                    ));
+                let notice = match row.status {
+                    db::TurnStatus::Interrupted => Some("The previous turn was interrupted."),
+                    db::TurnStatus::Error => Some("The previous turn failed."),
+                    db::TurnStatus::Done | db::TurnStatus::Running => None,
+                };
+                if let Some(text) = notice {
+                    history.messages.push(text_message(Role::User, text));
                 }
                 if history.messages.len() <= vis_engine::cache::MESSAGE_LIMIT {
                     std::sync::Arc::make_mut(&mut history.fingerprints).extend(

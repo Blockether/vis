@@ -90,12 +90,25 @@ async fn call(
 
 #[tokio::test]
 async fn interrupted_turn_replays_request_and_saved_result_before_notice() {
+    assert_replay_before_notice(
+        db::TurnStatus::Interrupted,
+        "The previous turn was interrupted.",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn failed_turn_replays_request_and_saved_result_before_notice() {
+    assert_replay_before_notice(db::TurnStatus::Error, "The previous turn failed.").await;
+}
+
+async fn assert_replay_before_notice(status: db::TurnStatus, notice: &str) {
     use vis_engine::transcript::text_message;
     use vis_providers::canonical::Role;
     let home = Shadow::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
-    let (sid, current) = store.call(|w| {
+    let (sid, current) = store.call(move |w| {
         let sid = w.db.session_create(&db::NewSession { root: "/history-fixture".into(), ..Default::default() })?;
         let make = |request: &str| w.db.turn_create(&db::NewTurn {
             session_id: sid.clone(), user_request: Some(request.into()), ..Default::default()
@@ -106,7 +119,7 @@ async fn interrupted_turn_replays_request_and_saved_result_before_notice() {
             ..Default::default()
         })?;
         w.db.turn_finish(&old, &db::FinishTurn {
-            status: Some(db::TurnStatus::Interrupted), iteration_count: Some(1),
+            status: Some(status), iteration_count: Some(1),
             ..Default::default()
         })?;
         let current = make("Continue")?;
@@ -121,10 +134,7 @@ async fn interrupted_turn_replays_request_and_saved_result_before_notice() {
     assert_eq!(messages[0], text_message(Role::User, "First question"));
     assert_eq!(messages[1].role, Role::Assistant);
     assert!(messages[2].parts.iter().any(|p| matches!(&p.content, vis_providers::canonical::Content::ToolResult {text,..} if text.contains("saved result"))));
-    assert_eq!(
-        messages[3],
-        text_message(Role::User, "The previous turn was interrupted.")
-    );
+    assert_eq!(messages[3], text_message(Role::User, notice));
     drop(store);
     worker.join().unwrap();
 }
