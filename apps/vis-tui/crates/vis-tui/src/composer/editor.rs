@@ -24,6 +24,7 @@ pub enum Edit {
     Backspace,
     ForwardDelete,
     WordDelete,
+    ForwardWordDelete,
     KillEnd,
     KillStart,
     Transpose,
@@ -203,6 +204,8 @@ impl Editor {
             ForwardDelete => at..next(&self.text, at),
             WordDelete if at > start => word_left(&self.text[start..at], at - start) + start..at,
             WordDelete => previous(&self.text, at)..at,
+            ForwardWordDelete if at < end => at..word_right(&self.text[..end], at),
+            ForwardWordDelete => at..next(&self.text, at),
             KillEnd if at == end => at..next(&self.text, at),
             KillEnd => at..end,
             KillStart => start..at,
@@ -282,15 +285,20 @@ fn word_left(text: &str, at: usize) -> usize {
         at -= 1;
     }
     let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
-    let mut chars = text[start..at].char_indices().rev().peekable();
-    let mut pos = at;
-    while chars.peek().is_some_and(|(_, c)| whitespace(*c)) {
-        pos = start + chars.next().expect("Whitespace").0;
+    // A pill is a word even when it touches the next one.
+    let word = text[start..at].trim_end_matches(whitespace);
+    let mut bound = 0;
+    if let Some(pill) = super::paste::tokens(word).last() {
+        if pill.range.end == word.len() {
+            return start + pill.range.start;
+        }
+        bound = pill.range.end;
     }
-    while chars.peek().is_some_and(|(_, c)| !whitespace(*c)) {
-        pos = start + chars.next().expect("Word").0;
-    }
-    pos
+    start
+        + bound
+        + word[bound..]
+            .rfind(whitespace)
+            .map_or(0, |i| next(&word[bound..], i))
 }
 
 fn word_right(text: &str, at: usize) -> usize {
@@ -298,21 +306,15 @@ fn word_right(text: &str, at: usize) -> usize {
     while text[at..].starts_with('\n') {
         at += 1;
     }
-    let mut chars = text[at..]
-        .split('\n')
-        .next()
-        .unwrap_or_default()
-        .char_indices()
-        .peekable();
-    let mut pos = at;
-    for whitespace_expected in [true, false] {
-        while chars
-            .peek()
-            .is_some_and(|(_, c)| whitespace(*c) == whitespace_expected)
-        {
-            let (i, c) = chars.next().expect("Character");
-            pos = at + i + c.len_utf8();
+    let line = text[at..].split('\n').next().unwrap_or_default();
+    let word = line.trim_start_matches(whitespace);
+    let start = at + line.len() - word.len();
+    let mut end = word.len();
+    if let Some(pill) = super::paste::tokens(word).next() {
+        if pill.range.start == 0 {
+            return start + pill.range.end;
         }
+        end = pill.range.start;
     }
-    pos
+    start + word[..end].find(whitespace).unwrap_or(end)
 }

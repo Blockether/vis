@@ -555,7 +555,7 @@ fn key_event(state: &mut ComposerState, key: KeyEvent, effects: &mut Vec<Compose
         K::End => Some(Edit::End),
         K::Backspace if ctrl || alt => Some(Edit::WordDelete),
         K::Backspace => Some(Edit::Backspace),
-        K::Delete if ctrl || alt => Some(Edit::WordDelete),
+        K::Delete if ctrl || alt => Some(Edit::ForwardWordDelete),
         K::Delete => Some(Edit::ForwardDelete),
         K::Up | K::Down if alt && shift => {
             effects.push(verb("show-sessions"));
@@ -580,7 +580,7 @@ fn key_event(state: &mut ComposerState, key: KeyEvent, effects: &mut Vec<Compose
         _ => None,
     };
     if let Some(edit) = motion {
-        let extend = shift && !ctrl && !alt;
+        let extend = shift && ((!ctrl && !alt) || matches!(edit, Edit::WordLeft | Edit::WordRight));
         if matches!(edit, Edit::Left | Edit::Right) && (shift || state.editor.selection().is_none())
         {
             let caret = state.editor.caret();
@@ -604,6 +604,7 @@ fn key_event(state: &mut ComposerState, key: KeyEvent, effects: &mut Vec<Compose
             Edit::Backspace
                 | Edit::ForwardDelete
                 | Edit::WordDelete
+                | Edit::ForwardWordDelete
                 | Edit::KillEnd
                 | Edit::KillStart
         );

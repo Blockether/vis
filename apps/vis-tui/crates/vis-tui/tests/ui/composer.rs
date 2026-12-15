@@ -1177,6 +1177,40 @@ fn a_transpose_at_the_line_end_does_not_reach_into_a_pill() {
 }
 
 #[test]
+fn word_edits_between_pills_keep_the_neighbors() {
+    let text = "[IMAGE #1]żółć[IMAGE #2]";
+    let left = "[IMAGE #1]".len();
+    let right = left + "żółć".len();
+    for (at, code) in [(right, K::Char('w')), (left, K::Delete)] {
+        let mut state = pill_state(text, at, &[1, 2]);
+        update(&mut state, key(code, M::CONTROL));
+        assert_eq!(state.editor.text(), "[IMAGE #1][IMAGE #2]");
+        assert_eq!(state.editor.caret(), left);
+        assert_eq!(state.attachments.len(), 2);
+    }
+}
+
+#[test]
+fn word_arrows_select_only_the_word_between_pills() {
+    let mut state = pill_state("[IMAGE #1]abc[IMAGE #2]", 10, &[1, 2]);
+    update(&mut state, key(K::Right, M::CONTROL));
+    assert_eq!(state.editor.caret(), 13);
+    update(&mut state, key(K::Left, M::SHIFT | M::CONTROL));
+    assert_eq!(state.editor.selection(), Some(10..13));
+    update(&mut state, Msg::PasteText("x".to_owned()));
+    assert_eq!(state.editor.text(), "[IMAGE #1]x[IMAGE #2]");
+}
+
+#[test]
+fn modified_delete_takes_the_next_pill_not_the_previous_one() {
+    let mut state = pill_state("[IMAGE #1][IMAGE #2]", 10, &[1, 2]);
+    update(&mut state, key(K::Delete, M::CONTROL));
+    assert_eq!(state.editor.text(), "[IMAGE #1]");
+    assert_eq!(state.attachments.len(), 1);
+    assert_eq!(state.attachments[0].image_number, Some(1));
+}
+
+#[test]
 fn word_motion_and_deletion_beside_a_pill_stop_at_its_bounds() {
     let mut state = pill_state("x [IMAGE #1] y", 12, &[1]);
     update(&mut state, key(K::Char('b'), M::ALT));
