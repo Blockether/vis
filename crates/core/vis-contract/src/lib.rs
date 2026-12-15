@@ -5,6 +5,12 @@
 
 pub mod language;
 
+/// Companion push routes, separate from the gateway's API.
+pub mod relay {
+    pub const GRANTS: &str = "/v1/grants";
+    pub const PUSH: &str = "/v1/push";
+}
+
 mod limits_gen;
 pub use limits_gen::MAX_SSE_FRAME_BYTES;
 pub mod routes;

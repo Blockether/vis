@@ -1,6 +1,6 @@
 # vis-companion-relay
 
-A Cloudflare Worker sends Companion push notifications with publisher-owned APNs
+The Rust relay sends Companion push notifications with publisher-owned APNs
 and FCM credentials. Gateways send delivery grants. The APNs key must match
 the app's Apple team and topic.
 
@@ -12,7 +12,7 @@ gateway -> POST /v1/push    Bearer <grant>   => relay authenticates and sends
 
 ## Grant storage
 
-`src/seal.ts` seals the device token, platform, environment and expiry with
+`crates/core/vis-relay-core/src/grant.rs` seals the device token, platform, environment and expiry with
 AES-256-GCM and a Worker secret. Gateways get only the grant.
 
 ```
@@ -80,10 +80,33 @@ Anyone with a valid grant can send pushes to its device. Push exposes neither
 sessions nor device tokens. The relay receives titles, bodies and data without
 end-to-end encryption.
 
+## Native server
+
+Run `cargo run --locked -j2 -p vis-relay-server` from the workspace root.
+Set `RELAY_ORIGIN` to the public HTTPS origin and supply the same grant and
+provider secrets as for the Worker. Set `RELAY_BIND` to change the default
+`127.0.0.1:8787`. Terminate TLS at a reverse proxy. The server counts the
+TCP peer, not forwarding headers: clients behind one proxy share its quota.
+Counters live in one process. Do not spread traffic across replicas without
+an upstream rate limit.
+
+## Worker build
+
+`vis-relay-core` owns the routes, grants, payloads, signing and delivery.
+`vis-relay-worker` exposes that code to `src/index.ts`, which supplies Worker
+streams, rate limits, timers and fetch. Use Clang with a Wasm backend
+(Homebrew LLVM on macOS). From this directory in a build worktree:
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo install --locked -j2 wasm-bindgen-cli --version 0.2.130
+npm ci
+npm run build
+```
+
 ## Deploy
 
 ```bash
-npm install
 npx wrangler secret put RELAY_SEAL_KEY        # openssl rand -base64 32
 npx wrangler secret put APNS_KEY_P8           # the AuthKey_XXXX.p8, whole file
 npx wrangler secret put FCM_SERVICE_ACCOUNT   # the service-account JSON
@@ -125,7 +148,7 @@ The relay accepts both keys and issues grants with `RELAY_SEAL_KEY`. Remove
 `RELAY_SEAL_KEY_PREVIOUS` after devices re-register, or immediately to revoke
 that key's grants.
 
-## Continuous deployment
+## Verification and deployment
 
 `.github/workflows/relay.yml` runs on changes to the relay, deployment helpers
 or workflow, and on manual dispatch.
@@ -133,7 +156,7 @@ or workflow, and on manual dispatch.
 | Job | Behavior |
 | --- | --- |
 | **verify** | Also runs on PRs. Checks types, format, lint, Worker behavior and deployment helpers. |
-| **deploy** | On `main`, builds config and runs `wrangler deploy`. With either Cloudflare secret missing, it skips with a `::notice`. |
+| **deploy** | Only on manual dispatch from `main`. Uses the verified Wasm artifact and runs `wrangler deploy`. With either Cloudflare secret missing, it skips with a `::notice`. |
 | Health checks | With `RELAY_HEALTHCHECK_URL`, deploy requires an enabled production Custom Domain and configures HTTP → HTTPS. GET and HEAD must return 308 and preserve path and query. `/healthz` must report that the relay accepts grants and has at least one provider. Checks retry during propagation. Bad redirects or health fail the deployment. |
 
 | Where | Name |
@@ -153,6 +176,7 @@ variables that CI leaves unset.
 ## Tests
 
 ```bash
+npm run build
 npm run typecheck
 npm test
 ```

@@ -10,13 +10,18 @@
  */
 
 import { beforeEach, describe, expect, it } from 'vitest';
-import { handle } from '../src/index';
-import { APNS_PRODUCTION_HOST, APNS_SANDBOX_HOST, resetProviderTokens } from '../src/apns';
-import { resetAccessTokens } from '../src/fcm';
-import { seal } from '../src/seal';
+import { handle as dispatch } from '../src/index';
+import { Worker } from '../wasm/vis_relay_worker.js';
+import { seal } from './grant';
 import type { Deps, Env } from '../src/types';
 import { decodeJwt, generateEs256, generateRs256, verifyJwt } from './keys';
 
+const APNS_PRODUCTION_HOST = 'https://api.push.apple.com';
+const APNS_SANDBOX_HOST = 'https://api.sandbox.push.apple.com';
+let worker: Worker;
+function handle(request: Request, env: Env, deps: Deps) {
+  return dispatch(request, env, deps, worker);
+}
 const APPLE_TOKEN = 'a'.repeat(64);
 const ANDROID_TOKEN = `${'d'.repeat(22)}:APA91b${'E'.repeat(120)}`;
 const SEAL_KEY = 'test-seal-key-aaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -149,8 +154,7 @@ function countingBody(chunks: number): { stream: ReadableStream; pulled: number 
 }
 
 beforeEach(async () => {
-  resetProviderTokens();
-  resetAccessTokens();
+  worker = new Worker();
   apple = apple ?? (await generateEs256());
   google = google ?? (await generateRs256());
 });
@@ -423,6 +427,15 @@ describe('pushing', () => {
       const response = await handle(pushRequest(grant), env, deps);
       expect(response.status, grant.slice(0, 16)).toBe(404);
     }
+  });
+
+  it('accepts a grant issued by the WebCrypto relay', async () => {
+    const grant = await seal(SEAL_KEY, {
+      deviceToken: APPLE_TOKEN, platform: 'ios', environment: 'sandbox', expiresAt: 1_800_000_000_000,
+    });
+    const apns = fakeFetch(ok);
+    expect((await handle(pushRequest(grant), makeEnv(), makeDeps(apns.fn))).status).toBe(200);
+    expect(apns.calls[0].url).toBe(`${APNS_SANDBOX_HOST}/3/device/${APPLE_TOKEN}`);
   });
 
   it('still opens a grant sealed with the key being rotated out', async () => {

@@ -13,7 +13,7 @@ export interface Env {
   GRANT_TTL_DAYS?: string;
   /**
    * The transport cap, in bytes. It may only TIGHTEN the ceiling compiled into
-   * `index.ts`: a var is public configuration, and no configuration should be
+   * `vis-relay-core`: a var is public configuration, and no configuration should be
    * able to hand this isolate a bigger buffer than the code was reviewed for.
    */
   MAX_REQUEST_BYTES?: string;
@@ -42,25 +42,3 @@ export interface Deps {
   fetch: typeof fetch;
   now: () => number;
 }
-
-export interface Notification {
-  title: string;
-  body: string;
-  data?: Record<string, string>;
-  threadId?: string;
-  collapseId?: string;
-  badge?: number;
-  /** Ask iOS to run the Notification Service Extension (encrypted bodies). */
-  isMutable?: boolean;
-}
-
-export interface PushResult {
-  status: number;
-  reason: string;
-  /** The environment that actually worked, when it is not the sealed one. */
-  environment?: string;
-}
-
-export type Platform = 'ios' | 'ipados' | 'android';
-
-export const PLATFORMS: readonly Platform[] = ['ios', 'ipados', 'android'];

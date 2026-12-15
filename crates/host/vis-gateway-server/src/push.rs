@@ -76,7 +76,7 @@ impl NativePush {
         ]);
         let request = HttpRequest {
             method: Method::Post,
-            url: format!("{url}/v1/push"),
+            url: format!("{url}{}", vis_gateway_core::relay::PUSH),
             headers,
             body: payload.to_string().into_bytes(),
         };

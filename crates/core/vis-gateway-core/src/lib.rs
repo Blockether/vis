@@ -37,7 +37,7 @@ pub mod voice_session;
 pub use http::{ApiError, Body, Headers, Peer, Request, Response, byte_range};
 // The generator uses the same gzip encoder as the gateway.
 pub use protocol::Verdict;
-pub use vis_contract::{Method, routes::Params};
+pub use vis_contract::{Method, relay, routes::Params};
 
 use ports::{Clock, LocalBoxFuture, Random, Readiness, Spawner};
 use serde_json::{Value, json};

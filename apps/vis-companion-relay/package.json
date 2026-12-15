@@ -5,13 +5,14 @@
   "description": "Cloudflare relay for Companion push notifications.",
   "type": "module",
   "scripts": {
+    "build": "bash scripts/build.sh",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
-    "test": "node --test test/deploy.test.mjs && vitest run",
+    "test": "node --test test/*.test.mjs && vitest run",
     "format:check": "prettier --check test/*.mjs scripts/*.mjs",
     "lint": "eslint test/*.mjs scripts/*.mjs",
     "test:watch": "vitest",
-    "dev": "wrangler dev --remote",
-    "deploy": "wrangler deploy"
+    "dev": "npm run build && wrangler dev --remote",
+    "deploy": "npm run build && wrangler deploy"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261003.1",

@@ -1,0 +1,17 @@
+[package]
+name = "vis-relay-core"
+description = "Stateless push grants and delivery policy."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+base64 = "=0.22.1"
+vis-contract = { path = "../vis-contract" }
+ring = { version = "=0.17.14", features = ["wasm32_unknown_unknown_js"] }
+
+[lints]
+workspace = true

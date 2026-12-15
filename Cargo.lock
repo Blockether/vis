@@ -4922,6 +4922,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "vis-relay-core"
+version = "1.7.1"
+dependencies = [
+ "base64 0.22.1",
+ "ring",
+ "serde",
+ "serde_json",
+ "vis-contract",
+]
+
+[[package]]
+name = "vis-relay-server"
+version = "1.7.1"
+dependencies = [
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "reqwest",
+ "serde_json",
+ "tokio",
+ "vis-relay-core",
+]
+
+[[package]]
+name = "vis-relay-worker"
+version = "1.7.1"
+dependencies = [
+ "js-sys",
+ "serde_json",
+ "vis-relay-core",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+]
+
+[[package]]
 name = "vis-schema"
 version = "1.7.1"
 dependencies = [

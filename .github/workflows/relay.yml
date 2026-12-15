@@ -1,16 +1,28 @@
 name: Relay
 
-# Deploy when the relay or its deployment helpers change.
+# Verify every change. Only a manual run on main may publish the tested Worker.
 on:
   push:
     branches: [main]
     paths:
       - "apps/vis-companion-relay/**"
+      - "crates/core/vis-relay-core/**"
+      - "crates/core/vis-contract/**"
+      - "crates/host/vis-relay-*/**"
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "rust-toolchain.toml"
       - "scripts/cloudflare-https*.mjs"
       - ".github/workflows/relay.yml"
   pull_request:
     paths:
       - "apps/vis-companion-relay/**"
+      - "crates/core/vis-relay-core/**"
+      - "crates/core/vis-contract/**"
+      - "crates/host/vis-relay-*/**"
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "rust-toolchain.toml"
       - "scripts/cloudflare-https*.mjs"
       - ".github/workflows/relay.yml"
   workflow_dispatch:
@@ -44,17 +56,28 @@ jobs:
           cache: npm
           cache-dependency-path: apps/vis-companion-relay/package-lock.json
       - run: npm ci
+      - run: rustup target add wasm32-unknown-unknown
+      - run: cargo install --locked -j2 wasm-bindgen-cli --version 0.2.130
+      - run: npm run build
+      - run: cargo test --locked -j2 -p vis-relay-core -p vis-relay-server -p vis-relay-worker
       - run: npm run typecheck
       - run: npm run format:check
       - run: npm run lint
       # Provider calls and rate limits stay local.
       - run: npm test
       - run: node --test ../../scripts/cloudflare-https.test.mjs
+      - run: npx wrangler deploy --dry-run
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: relay-wasm
+          path: apps/vis-companion-relay/wasm/
+          if-no-files-found: error
 
   deploy:
     name: Deploy to Cloudflare
     needs: verify
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     environment: relay
     steps:
@@ -67,6 +90,11 @@ jobs:
           cache: npm
           cache-dependency-path: apps/vis-companion-relay/package-lock.json
       - run: npm ci
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: relay-wasm
+          path: apps/vis-companion-relay/wasm
 
       # A fork, or an account nobody has wired up yet, stands down instead of
       # failing: a permanent red X teaches everyone to ignore this workflow.

@@ -1,0 +1,331 @@
+//! Provider credentials and short-lived provider tokens never enter a grant.
+use super::{Config, Host, Post, Response, Unavailable, Value, environment, json, text, var};
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
+use ring::{
+    digest::{SHA256, digest},
+    rand::SystemRandom,
+    signature::{self, EcdsaKeyPair, RsaKeyPair},
+};
+use std::cell::RefCell;
+
+const OAUTH: &str = "https://oauth2.googleapis.com/token";
+fn der(s: &str) -> Option<Vec<u8>> {
+    let raw = s
+        .trim()
+        .strip_prefix("-----BEGIN PRIVATE KEY-----")?
+        .strip_suffix("-----END PRIVATE KEY-----")?
+        .replace("\\n", "");
+    let bytes = STANDARD
+        .decode(raw.split_whitespace().collect::<String>())
+        .ok()?;
+    (!bytes.is_empty()).then_some(bytes)
+}
+
+fn encoded(v: &Value) -> String {
+    URL_SAFE_NO_PAD.encode(v.to_string())
+}
+
+pub(super) enum Provider {
+    Apple {
+        topic: String,
+        team: String,
+        id: String,
+        key: Vec<u8>,
+    },
+    Google {
+        project: String,
+        email: String,
+        key: Vec<u8>,
+    },
+}
+
+impl Provider {
+    pub(super) fn load(env: &Config, apple: bool) -> Option<Self> {
+        if apple {
+            Some(Self::Apple {
+                topic: var(env, "APNS_TOPIC")?.into(),
+                team: var(env, "APNS_TEAM_ID")?.into(),
+                id: var(env, "APNS_KEY_ID")?.into(),
+                key: der(var(env, "APNS_KEY_P8")?)?,
+            })
+        } else {
+            let account: Value = serde_json::from_str(var(env, "FCM_SERVICE_ACCOUNT")?).ok()?;
+            let project = text(account.get("project_id")?);
+            let email = text(account.get("client_email")?);
+            if project.is_empty() || email.is_empty() {
+                return None;
+            }
+            Some(Self::Google {
+                project: project.into(),
+                email: email.into(),
+                key: der(text(account.get("private_key")?))?,
+            })
+        }
+    }
+    pub(super) fn health(env: &Config, apple: bool) -> Value {
+        match Self::load(env, apple) {
+            Some(Self::Apple { topic, .. }) => {
+                json!({
+                    "is_available": true, "topic": topic,
+                    "environment": environment(var(env, "APNS_DEFAULT_ENV").unwrap_or_default()),
+                })
+            }
+            Some(Self::Google { project, .. }) => json!({"is_available":true,"project_id":project}),
+            None if apple => json!({"is_available":false,"topic":null,"environment":null}),
+            None => json!({"is_available":false,"project_id":null}),
+        }
+    }
+    fn jwt(&self, now: u64) -> Result<String, Unavailable> {
+        let rng = SystemRandom::new();
+        let iat = now / 1000;
+        let (input, signature) = match self {
+            Self::Apple { id, team, key, .. } => {
+                let header = encoded(&json!({"alg":"ES256","kid":id}));
+                let claims = encoded(&json!({"iss":team,"iat":iat}));
+                let input = format!("{header}.{claims}");
+                let pair = EcdsaKeyPair::from_pkcs8(
+                    &signature::ECDSA_P256_SHA256_FIXED_SIGNING,
+                    key,
+                    &rng,
+                )
+                .map_err(|_| Unavailable)?;
+                let sig = pair.sign(&rng, input.as_bytes()).map_err(|_| Unavailable)?;
+                (input, sig.as_ref().to_vec())
+            }
+            Self::Google { email, key, .. } => {
+                let header = encoded(&json!({"alg":"RS256","typ":"JWT"}));
+                let claims = encoded(&json!({
+                    "iss": email, "scope": "https://www.googleapis.com/auth/firebase.messaging",
+                    "aud": OAUTH, "iat": iat, "exp": iat.saturating_add(3600),
+                }));
+                let input = format!("{header}.{claims}");
+                let pair = RsaKeyPair::from_pkcs8(key).map_err(|_| Unavailable)?;
+                let mut sig = vec![0; pair.public().modulus_len()];
+                pair.sign(
+                    &signature::RSA_PKCS1_SHA256,
+                    &rng,
+                    input.as_bytes(),
+                    &mut sig,
+                )
+                .map_err(|_| Unavailable)?;
+                (input, sig)
+            }
+        };
+        Ok(format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature)))
+    }
+    async fn authorization(
+        &self,
+        host: &impl Host,
+        cache: &Tokens,
+        now: u64,
+    ) -> Result<String, Unavailable> {
+        let (slot, owner, key, minutes) = match self {
+            Self::Apple { team, id, key, .. } => (&cache.apple, format!("{team}:{id}"), key, 45u64),
+            Self::Google { email, key, .. } => (&cache.google, email.clone(), key, 50u64),
+        };
+        let fingerprint = digest(&SHA256, key);
+        if let Some(token) = slot.borrow().as_ref()
+            && token.owner == owner
+            && token.fingerprint.as_ref() == fingerprint.as_ref()
+            && now < token.until
+        {
+            return Ok(token.value.clone());
+        }
+        let jwt = self.jwt(now)?;
+        let value = match self {
+            Self::Apple { .. } => format!("bearer {jwt}"),
+            Self::Google { .. } => {
+                let (status, body) = host.post(Post {
+                    url: OAUTH.into(),
+                    headers: [("content-type".into(), "application/x-www-form-urlencoded".into())].into(),
+                    body: format!("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion={jwt}"),
+                }).await?;
+                if !(200..300).contains(&status) {
+                    return Err(Unavailable);
+                }
+                let reply: Value = serde_json::from_str(&body).map_err(|_| Unavailable)?;
+                let access = text(reply.get("access_token").ok_or(Unavailable)?);
+                if access.is_empty() {
+                    return Err(Unavailable);
+                }
+                format!("Bearer {access}")
+            }
+        };
+        slot.replace(Some(Token {
+            owner,
+            fingerprint,
+            until: now.saturating_add(minutes.saturating_mul(60_000)),
+            value: value.clone(),
+        }));
+        Ok(value)
+    }
+}
+
+struct Token {
+    owner: String,
+    fingerprint: ring::digest::Digest,
+    until: u64,
+    value: String,
+}
+
+#[derive(Default)]
+pub(super) struct Tokens {
+    apple: RefCell<Option<Token>>,
+    google: RefCell<Option<Token>>,
+}
+
+pub(super) struct Delivery<'a> {
+    pub provider: Provider,
+    pub token: &'a str,
+    pub collapse: &'a str,
+    pub payload: String,
+    pub cache: &'a Tokens,
+    pub now: u64,
+}
+
+struct Outcome {
+    status: u16,
+    reason: String,
+}
+
+impl Delivery<'_> {
+    async fn post(&self, host: &impl Host, env: &str) -> Outcome {
+        let Ok(auth) = self
+            .provider
+            .authorization(host, self.cache, self.now)
+            .await
+        else {
+            return Outcome {
+                status: 0,
+                reason: "oauth-failed".into(),
+            };
+        };
+        let request = self.request(auth, env);
+        let Ok((status, body)) = host.post(request).await else {
+            return Outcome {
+                status: 0,
+                reason: "transport-error".into(),
+            };
+        };
+        let v: Value = serde_json::from_str(&body).unwrap_or_default();
+        Outcome {
+            status,
+            reason: self.reason(&v),
+        }
+    }
+
+    fn request(&self, auth: String, env: &str) -> Post {
+        let mut headers = std::collections::BTreeMap::from([
+            ("authorization".into(), auth),
+            ("content-type".into(), "application/json".into()),
+        ]);
+        let url = match &self.provider {
+            Provider::Apple { topic, .. } => {
+                headers.insert("apns-topic".into(), topic.clone());
+                headers.insert("apns-push-type".into(), "alert".into());
+                headers.insert("apns-priority".into(), "10".into());
+                if !self.collapse.is_empty() {
+                    headers.insert(
+                        "apns-collapse-id".into(),
+                        self.collapse
+                            .get(
+                                ..self
+                                    .collapse
+                                    .floor_char_boundary(self.collapse.len().min(64)),
+                            )
+                            .unwrap_or_default()
+                            .into(),
+                    );
+                }
+                let domain = if env == "sandbox" {
+                    "api.sandbox.push.apple.com"
+                } else {
+                    "api.push.apple.com"
+                };
+                format!("https://{domain}/3/device/{}", self.token)
+            }
+            Provider::Google { project, .. } => {
+                format!("https://fcm.googleapis.com/v1/projects/{project}/messages:send")
+            }
+        };
+        Post {
+            url,
+            headers,
+            body: self.payload.clone(),
+        }
+    }
+
+    fn reason(&self, v: &Value) -> String {
+        match self.provider {
+            Provider::Apple { .. } => v.get("reason"),
+            Provider::Google { .. } => v
+                .pointer("/error/details/0/errorCode")
+                .or_else(|| v.pointer("/error/status")),
+        }
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
+    }
+
+    async fn attempt(&self, host: &impl Host, env: &str) -> Outcome {
+        let first = self.post(host, env).await;
+        if first.status != 0 && first.status < 500 {
+            return first;
+        }
+        host.delay(250).await;
+        self.post(host, env).await
+    }
+    pub(super) async fn send(&self, host: &impl Host, mut env: &str, truncated: bool) -> Response {
+        let apple = matches!(self.provider, Provider::Apple { .. });
+        let mut result = self.attempt(host, env).await;
+        if apple
+            && result.status != 200
+            && matches!(
+                result.reason.as_str(),
+                "BadDeviceToken" | "BadEnvironmentKeyInToken"
+            )
+        {
+            let other = if env == "sandbox" {
+                "production"
+            } else {
+                "sandbox"
+            };
+            let second = self.attempt(host, other).await;
+            if second.status == 200 {
+                result = second;
+                env = other;
+            }
+        }
+        let Outcome { status, reason } = result;
+        if status == 200 {
+            return Response {
+                status,
+                body: json!({
+                    "is_delivered": true, "status": 200, "reason": "",
+                    "is_truncated": truncated, "environment": env,
+                }),
+            };
+        }
+        let dead = status == 410
+            || if apple {
+                matches!(
+                    reason.as_str(),
+                    "BadDeviceToken" | "Unregistered" | "DeviceTokenNotForTopic"
+                )
+            } else {
+                status == 404 || matches!(reason.as_str(), "UNREGISTERED" | "NOT_FOUND")
+            };
+        let body = if dead {
+            json!({"is_delivered":false,"status":status,"reason":reason,"is_dead":true})
+        } else {
+            json!({"is_delivered":false,"status":status,"reason":reason})
+        };
+        Response {
+            status: if dead { 410 } else { 502 },
+            body,
+        }
+    }
+}
