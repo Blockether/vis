@@ -162,6 +162,72 @@ describe('composer response controls', () => {
     });
   });
 
+  it.each([
+    ['verbosity', 'Verbosity', ['low', 'medium', 'high']],
+    ['codex_fast_mode', 'Speed', ['normal', 'fast', 'ultrafast']],
+  ] as const)('previews %s while saving, rolls back a refusal, and uses the gateway reply', async (id, label, choices) => {
+    const user = userEvent.setup();
+    const codex = { provider: 'openai-codex', model: 'gpt-6-astra' };
+    const fleet = [routerProvider(codex.provider)];
+    const setting = toggle(id, label, choices[0], [...choices]);
+    let refuse!: (error: Error) => void;
+    const refused = new Promise<never>((_, reject) => { refuse = reject; });
+    let confirm!: (saved: typeof setting) => void;
+    const confirmed = new Promise<typeof setting>((resolve) => { confirm = resolve; });
+    const setSetting = vi.fn().mockReturnValueOnce(refused).mockReturnValueOnce(confirmed);
+    renderSessionScreen({
+      client: {
+        cachedSessionModel: () => codex,
+        sessionModel: () => Promise.resolve(codex),
+        cachedRouter: () => fleet,
+        router: () => Promise.resolve(fleet),
+        cachedSetting: (key: string) => key === id ? setting : null,
+        setting: (key: string) => Promise.resolve(key === id ? setting : null),
+        setSetting,
+      },
+    });
+    const name = (value: string) => new RegExp(`^${label} — ${value}`);
+    const chip = (value: string) => screen.getByRole('button', { name: name(value) });
+
+    await user.click(await screen.findByRole('button', { name: name(choices[0]) }));
+    expect(chip(choices[1])).toBeDisabled();
+    expect(chip(choices[1])).toHaveAttribute('aria-busy', 'true');
+    expect(setSetting).toHaveBeenCalledWith(id, 'cycle', undefined, { scope: 'session', target_id: 's1' });
+    await act(async () => { refuse(new Error('Setting refused.')); });
+    expect(chip(choices[0])).toBeEnabled();
+    expect(screen.getByText('Setting refused.')).toBeVisible();
+
+    await user.click(chip(choices[0]));
+    expect(chip(choices[1])).toBeDisabled();
+    await act(async () => { confirm({ ...setting, value: choices[2] }); });
+    expect(chip(choices[2])).toBeEnabled();
+  });
+
+  it('does not apply an old cycle reply to another session', async () => {
+    const user = userEvent.setup();
+    const codex = { provider: 'openai-codex', model: 'gpt-6-astra' };
+    const setting = toggle('codex_fast_mode', 'Speed', 'normal', ['normal', 'fast', 'ultrafast']);
+    let confirm!: (saved: typeof setting) => void;
+    const confirmed = new Promise<typeof setting>((resolve) => { confirm = resolve; });
+    const view = renderSessionScreen({
+      client: {
+        cachedSessionModel: () => codex,
+        sessionModel: () => Promise.resolve(codex),
+        cachedSetting: (id: string) => id === setting.id ? setting : null,
+        setting: (id: string) => Promise.resolve(id === setting.id ? setting : null),
+        setSetting: () => confirmed,
+      },
+    });
+    const normal = { name: 'Speed — normal' };
+    await user.click(await screen.findByRole('button', normal));
+    expect(screen.getByRole('button', { name: 'Speed — fast' })).toBeDisabled();
+
+    view.rerenderSession('s2');
+    expect(await screen.findByRole('button', normal)).toBeEnabled();
+    await act(async () => { confirm({ ...setting, value: 'fast' }); });
+    expect(screen.getByRole('button', normal)).toBeEnabled();
+  });
+
   describe('thinking summary switch', () => {
     const thinking = { id: 'thinking_summary', label: 'Thinking summary', type: 'boolean', enabled: true };
     const claudeFleet = [

@@ -1061,6 +1061,7 @@ const SCOPED_RESPONSE_CONTROL_SETTINGS = [
 ] as const;
 const GLOBAL_RESPONSE_CONTROL_SETTINGS = ['simplified_thinking_modes'] as const;
 const RESPONSE_CONTROL_SETTINGS = new Set<string>([...SCOPED_RESPONSE_CONTROL_SETTINGS, ...GLOBAL_RESPONSE_CONTROL_SETTINGS]);
+type CycleControl = 'verbosity' | 'codex_fast_mode';
 /**
  * The rung of `options` that a turn sends for `wanted`, as Svar picks it: `wanted`
  * when the model offers it, else the strongest offered rung below it, else the
@@ -2059,7 +2060,15 @@ export function SessionScreen({
   // control for it (the model picker deliberately has none). The gateway keeps
   // it out of `/v1/settings` (`:settings? false`) because each channel owns its
   // own control.
-  const settingsTarget = useMemo(() => ({ scope: 'session' as const, target_id: sid }), [sid]);
+  // A cycle belongs to this visit, even if another machine uses the same session id.
+  const settingsTarget = useMemo(() => ({ scope: 'session' as const, target_id: sid }), [client, sid]);
+  const activeSettingsTarget = useRef<typeof settingsTarget | null>(null);
+  const [pendingCycles, setPendingCycles] = useState<Partial<Record<CycleControl, {
+    target: typeof settingsTarget;
+    value: string | undefined;
+  }>>>({});
+  const verbosityCycle = pendingCycles.verbosity?.target === settingsTarget ? pendingCycles.verbosity : undefined;
+  const speedCycle = pendingCycles.codex_fast_mode?.target === settingsTarget ? pendingCycles.codex_fast_mode : undefined;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [reasoning, setReasoning] = useState<Toggle | null>(() =>
     client.cachedSetting('reasoning_level', settingsTarget),
@@ -2077,11 +2086,9 @@ export function SessionScreen({
   const [verbosity, setVerbosity] = useState<Toggle | null>(() =>
     client.cachedSetting('verbosity', settingsTarget),
   );
-  const [verbosityBusy, setVerbosityBusy] = useState(false);
   const [codexSpeed, setCodexSpeed] = useState<Toggle | null>(() =>
     client.cachedSetting('codex_fast_mode', settingsTarget),
   );
-  const [codexSpeedBusy, setCodexSpeedBusy] = useState(false);
   const [thinkingSummary, setThinkingSummary] = useState<Toggle | null>(() =>
     client.cachedSetting('thinking_summary', settingsTarget),
   );
@@ -2102,6 +2109,7 @@ export function SessionScreen({
   // A failed read is not a model capability. Retry the control data on reconnect,
   // wake and session/picker changes, without clearing the last successful values.
   useEffect(() => {
+    activeSettingsTarget.current = settingsTarget;
     let controller: AbortController | undefined;
     // The open read already names the default, so the mount refresh skips that read.
     const refresh = (readDefault = true) => {
@@ -2154,6 +2162,7 @@ export function SessionScreen({
         refresh();
     });
     return () => {
+      activeSettingsTarget.current = null;
       stopWake();
       stopSettings();
       controller?.abort();
@@ -2229,29 +2238,27 @@ export function SessionScreen({
     setReasoningBusy(false);
   }
 
-  async function cycleVerbosity() {
-    if (!verbosity || verbosityBusy) return;
-    setVerbosityBusy(true);
+  async function cycleResponseControl(
+    id: CycleControl,
+    setting: Toggle,
+    receive: (toggle: Toggle) => void,
+  ) {
+    if (pendingCycles[id]?.target === settingsTarget) return;
+    const choices = setting.choices ?? [];
+    const at = typeof setting.value === 'string' ? choices.indexOf(setting.value) : -1;
+    const value = choices.length ? choices[(at + 1) % choices.length] : undefined;
+    // Only the chip previews the change. The gateway still cycles its own saved value.
+    setPendingCycles((current) => ({ ...current, [id]: { target: settingsTarget, value } }));
     try {
-      setVerbosity(await client.setSetting(verbosity.id, 'cycle', undefined, settingsTarget));
+      const saved = await client.setSetting(setting.id, 'cycle', undefined, settingsTarget);
+      if (activeSettingsTarget.current === settingsTarget) receive(saved);
     } catch (e) {
-      setComposerNotice((e as Error).message);
+      if (activeSettingsTarget.current === settingsTarget) setComposerNotice((e as Error).message);
+    } finally {
+      setPendingCycles((current) => current[id]?.target === settingsTarget
+        ? { ...current, [id]: undefined }
+        : current);
     }
-    setVerbosityBusy(false);
-  }
-
-  async function cycleCodexSpeed(setting: Toggle) {
-    if (codexSpeedBusy) return;
-    if (setting.type === 'boolean') {
-      return flipSwitch(setting, setting.enabled ?? false, setCodexSpeed);
-    }
-    setCodexSpeedBusy(true);
-    try {
-      setCodexSpeed(await client.setSetting(setting.id, 'cycle', undefined, settingsTarget));
-    } catch (e) {
-      setComposerNotice((e as Error).message);
-    }
-    setCodexSpeedBusy(false);
   }
 
   const activeProvider = modelPref?.provider ?? defaultPref?.provider;
@@ -5401,9 +5408,11 @@ export function SessionScreen({
       verbosityAvailable && (verbosityAvailable.choices?.length ?? 0) > 0
         ? {
             label: verbosityAvailable.label,
-            value: typeof verbosityAvailable.value === 'string' ? verbosityAvailable.value : 'default',
-            busy: verbosityBusy,
-            cycle: cycleVerbosity,
+            value: verbosityCycle?.value ?? (typeof verbosityAvailable.value === 'string'
+              ? verbosityAvailable.value
+              : 'default'),
+            busy: Boolean(verbosityCycle),
+            cycle: () => cycleResponseControl('verbosity', verbosityAvailable, setVerbosity),
           }
         : undefined,
     thinking: thinkingSummaryAvailable
@@ -5421,11 +5430,13 @@ export function SessionScreen({
     speed: codexSpeedAvailable
       ? {
           label: 'Speed',
-          value: typeof codexSpeedAvailable.value === 'string'
+          value: speedCycle?.value ?? (typeof codexSpeedAvailable.value === 'string'
             ? codexSpeedAvailable.value
-            : codexSpeedAvailable.enabled ? 'fast' : 'normal',
-          busy: codexSpeedBusy,
-          cycle: () => cycleCodexSpeed(codexSpeedAvailable),
+            : codexSpeedAvailable.enabled ? 'fast' : 'normal'),
+          busy: Boolean(speedCycle),
+          cycle: () => codexSpeedAvailable.type === 'boolean'
+            ? flipSwitch(codexSpeedAvailable, codexSpeedAvailable.enabled ?? false, setCodexSpeed)
+            : cycleResponseControl('codex_fast_mode', codexSpeedAvailable, setCodexSpeed),
         }
       : undefined,
   };

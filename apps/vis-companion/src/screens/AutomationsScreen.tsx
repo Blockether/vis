@@ -73,6 +73,7 @@ export function AutomationsBoard({
   const [list, setList] = useState<AutomationList | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pendingEnabled, setPendingEnabled] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
@@ -129,6 +130,19 @@ export function AutomationsBoard({
             : [...current.automations, automation],
         },
     );
+  const toggleEnabled = (automation: Automation) =>
+    void run(async () => {
+      const enabled = !automation.enabled;
+      setPendingEnabled(enabled);
+      try {
+        const saved = await client.updateAutomation(automation.id, { enabled });
+        keep(saved);
+        setNotice(saved.enabled ? 'Automation resumed.' : 'Automation paused.');
+        refresh();
+      } finally {
+        setPendingEnabled(null);
+      }
+    });
   const save = (draft: AutomationDraft) =>
     void run(async () => {
       if (editing) {
@@ -191,6 +205,8 @@ export function AutomationsBoard({
           client={client}
           gatewayUrl={gatewayUrl}
           busy={busy}
+          pendingEnabled={pendingEnabled}
+          onToggleEnabled={() => toggleEnabled(selected)}
           refreshKey={revision}
           run={run}
           onBack={() => open(null)}
@@ -292,6 +308,8 @@ function AutomationDetail({
   client,
   gatewayUrl,
   busy,
+  pendingEnabled,
+  onToggleEnabled,
   refreshKey,
   run,
   onBack,
@@ -304,6 +322,8 @@ function AutomationDetail({
   client: AutomationsClient;
   gatewayUrl?: string;
   busy: boolean;
+  pendingEnabled: boolean | null;
+  onToggleEnabled: () => void;
   refreshKey: number;
   run: (action: () => Promise<void>) => Promise<void>;
   onBack: () => void;
@@ -314,6 +334,7 @@ function AutomationDetail({
   onNotice: (text: string) => void;
 }) {
   const owner = automation.owner;
+  const shownEnabled = pendingEnabled ?? automation.enabled;
   const [isDeleteAsked, setIsDeleteAsked] = useState(false);
   const [runs, setRuns] = useState<AutomationRun[] | null>(null);
   const [runsError, setRunsError] = useState<string | null>(null);
@@ -357,8 +378,10 @@ function AutomationDetail({
             <ChevronIcon back className="size-3.5" />
           </Button>
           <div className="min-w-0 flex-1 space-y-1 pt-1.5 mouse:pt-1">
-            <p className="font-mono text-ui text-dialog-hint">
-              {automation.enabled ? 'On' : 'Paused'} · {automation.id}
+            <p role="status" className="font-mono text-ui text-dialog-hint">
+              {pendingEnabled === null
+                ? (automation.enabled ? 'On' : 'Paused')
+                : (pendingEnabled ? 'Resuming…' : 'Pausing…')} · {automation.id}
             </p>
             <h2 className="break-words font-mono text-body font-semibold text-white">
               {automation.name}
@@ -388,17 +411,12 @@ function AutomationDetail({
             <Button
               size="icon"
               variant="outline"
-              aria-label={automation.enabled ? 'Pause' : 'Resume'}
+              aria-label={shownEnabled ? 'Pause' : 'Resume'}
+              aria-busy={pendingEnabled !== null}
               disabled={busy}
-              onClick={() =>
-                void run(async () => {
-                  await client.updateAutomation(automation.id, { enabled: !automation.enabled });
-                  onNotice(automation.enabled ? 'Automation paused.' : 'Automation resumed.');
-                  onChanged();
-                })
-              }
+              onClick={onToggleEnabled}
             >
-              {automation.enabled ? <PauseIcon /> : <PlayIcon />}
+              {shownEnabled ? <PauseIcon /> : <PlayIcon />}
             </Button>
           </div>
         </div>
@@ -443,9 +461,11 @@ function AutomationDetail({
             {automation.triggers.map((trigger) => triggerLabel(trigger)).join(', ')}
           </Fact>
           <Fact label="Next run">
-            {automation.enabled && automation.next_run_at
-              ? timeLabel(automation.next_run_at)
-              : 'Not scheduled'}
+            {pendingEnabled !== null
+              ? 'Pending update'
+              : automation.enabled && automation.next_run_at
+                ? timeLabel(automation.next_run_at)
+                : 'Not scheduled'}
           </Fact>
           <Fact label="Target">{targetLabel(automation.target)}</Fact>
           <Fact label="Delivery">{deliveryLabel(automation.delivery)}</Fact>

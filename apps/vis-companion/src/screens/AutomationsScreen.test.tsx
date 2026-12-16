@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { AutomationsPanel } from './settings/AutomationsPanel';
 import { storyAutomationsClient } from '../dev/story-data';
@@ -68,6 +68,35 @@ describe('Automations board', () => {
     expect(remove).toHaveBeenCalledWith('auto-standup');
     expect(await screen.findByText('Review new pull requests')).toBeVisible();
     expect(screen.queryByText('Morning summary')).toBeNull();
+  });
+
+  it.each([
+    ['Morning summary', 'auto-standup', 'Pause', 'Resume', 'Pausing…', 'On', 'Paused', 'paused', false],
+    ['Review new pull requests', 'auto-review', 'Resume', 'Pause', 'Resuming…', 'Paused', 'On', 'resumed', true],
+  ] as const)('previews %s status changes without claiming success before confirmation', async (
+    name, id, action, inverse, pending, before, after, result, enabled,
+  ) => {
+    const client = await openAutomation(name);
+    let refuse!: (error: Error) => void;
+    const refused = new Promise<never>((_, reject) => { refuse = reject; });
+    const update = vi.spyOn(client, 'updateAutomation').mockReturnValueOnce(refused);
+    const notice = `Automation ${result}.`;
+    click(action);
+    expect(screen.getByText(`${pending} · ${id}`)).toBeVisible();
+    expect(screen.getByText('Pending update')).toBeVisible();
+    expect(screen.getByRole('button', { name: inverse })).toBeDisabled();
+    expect(screen.queryByText(`${after} · ${id}`)).not.toBeInTheDocument();
+    expect(screen.queryByText(notice)).not.toBeInTheDocument();
+    expect(update).toHaveBeenCalledWith(id, { enabled });
+
+    await act(async () => { refuse(new Error('Automation change refused.')); });
+    expect(screen.getByText(`${before} · ${id}`)).toBeVisible();
+    expect(screen.getByText('Automation change refused.')).toBeVisible();
+    expect(screen.getByRole('button', { name: action })).toBeEnabled();
+
+    click(action);
+    expect(await screen.findByText(notice)).toBeVisible();
+    expect(screen.getByText(`${after} · ${id}`)).toBeVisible();
   });
 
   it('lets you pause, run and delete an automation of an extension, but not edit it', async () => {
