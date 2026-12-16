@@ -108,7 +108,7 @@ describe('the app bar', () => {
     for (const name of ['New project on laptop', 'Search sessions', 'Open preferences']) {
       const button = screen.getByRole('button', { name });
       expect(bar).toContainElement(button);
-      expect(button.querySelector('svg')).toHaveClass('size-5');
+      expect(button.querySelector('svg')).toHaveClass(name === 'New project on laptop' ? 'size-5' : 'size-4');
     }
     view.unmount();
     view.restore();

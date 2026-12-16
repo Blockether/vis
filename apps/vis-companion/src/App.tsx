@@ -1773,7 +1773,7 @@ function SessionActions({ onSearch, onAppSettings }: HeaderProps) {
           aria-keyshortcuts="/"
           onClick={onSearch}
         >
-          <SearchIcon className="size-5" />
+          <SearchIcon className="size-4" />
         </Button>
       )}
       <Button
@@ -1784,7 +1784,7 @@ function SessionActions({ onSearch, onAppSettings }: HeaderProps) {
         title="Preferences"
         onClick={onAppSettings ?? undefined}
       >
-        <SettingsIcon className="size-5" />
+        <SettingsIcon className="size-4" />
       </Button>
     </>
   );
