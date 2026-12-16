@@ -54,6 +54,7 @@ function FilePathBar({
 }) {
   // The home folder shows as `~`, as in the TUI.
   const [folder, name] = splitPath(homeifyPath(path));
+  if (!onClose && !folder && line === undefined) return null;
   return (
     <div className={cn(
       "flex min-h-8 shrink-0 items-center gap-2 border-b border-edge font-mono text-chip mouse:min-h-7",
@@ -74,13 +75,7 @@ function FilePathBar({
           )}
         </p>
       </div>
-      <OpenInMenu
-        client={client}
-        sid={sid}
-        path={path}
-        line={line}
-        onFailure={onFailure}
-      />
+      {onClose && <OpenInMenu client={client} sid={sid} path={path} line={line} onFailure={onFailure} />}
       {onClose && (
         <CloseButton
           size="sm"
@@ -97,16 +92,26 @@ function OpenFileView({
   sid,
   file,
   previewSlot,
+  openerSlot,
   notes,
 }: {
   client: GatewayClient;
   sid: string;
   file: OpenFile;
   previewSlot: HTMLElement | null;
+  openerSlot: HTMLElement | null;
   notes: LineComments;
 }) {
   const read = useSessionFile(client, sid, file.path, file.line);
-  return <SessionFileView client={client} sid={sid} file={file} read={read} previewSlot={previewSlot} notes={notes} />;
+  return (
+    <>
+      {openerSlot && createPortal(
+        <OpenInMenu client={client} sid={sid} path={file.path} line={file.line} onFailure={read.setFailure} />,
+        openerSlot,
+      )}
+      <SessionFileView client={client} sid={sid} file={file} read={read} previewSlot={previewSlot} notes={notes} />
+    </>
+  );
 }
 
 export function SessionFileView({
@@ -140,11 +145,12 @@ export function SessionFileView({
       className="grid size-8 shrink-0 place-items-center text-dialog-hint hover:text-white aria-pressed:text-accent-ink mouse:size-7"
       onClick={() => setPreview(!preview)}
     >
-      <VisibilityIcon shown={preview} />
+      <VisibilityIcon shown={preview} className={onClose ? undefined : "size-3"} />
     </Button>
   );
   return (
     <>
+      {previewSlot && createPortal(toggle, previewSlot)}
       <FilePathBar
         onClose={onClose}
         client={client}
@@ -153,7 +159,7 @@ export function SessionFileView({
         line={file.line}
         onFailure={read.setFailure}
       >
-        {previewSlot ? createPortal(toggle, previewSlot) : onClose && toggle}
+        {onClose && toggle}
       </FilePathBar>
       <div className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", preview ? "bg-panel" : "bg-code py-1 font-mono text-chip")}>
         <FileBody
@@ -197,6 +203,7 @@ export function FilePanel({
   /** Put one prompt with every comment into the composer. */
   onPrompt?: (text: string) => void;
 }) {
+  const [openerSlot, setOpenerSlot] = useState<HTMLDivElement | null>(null);
   const [previewSlot, setPreviewSlot] = useState<HTMLDivElement | null>(null);
   const shown = files.find((file) => file.path === active) ?? files[0];
   const leftArrow = useRef<HTMLButtonElement>(null);
@@ -318,7 +325,7 @@ export function FilePanel({
                   key={file.path}
                   ref={isSelected ? selectedTab : null}
                   className={cn(
-                    "group flex max-w-56 shrink-0 items-center border-r border-edge",
+                    "group flex max-w-44 shrink-0 items-center border-r border-edge",
                     isSelected
                       ? "bg-code font-semibold text-white shadow-[inset_0_3px_var(--color-accent)]"
                       : "text-dialog-hint hover:text-white",
@@ -332,10 +339,10 @@ export function FilePanel({
                     aria-selected={isSelected}
                     tabIndex={isSelected ? 0 : -1}
                     title={homeifyPath(file.path)}
-                    className="flex h-full min-w-0 items-center gap-1.5 pl-3 peer-[:not(:empty)]:pl-0 peer-[:not(:empty)]:[&>svg]:hidden font-mono text-meta focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
+                    className="flex h-full min-w-0 items-center gap-1 pl-2 peer-[:not(:empty)]:pl-0 peer-[:not(:empty)]:[&>svg]:hidden font-mono text-[9px] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
                     onClick={() => onSelect(file.path)}
                   >
-                    <FileTypeIcon path={file.path} />
+                    <FileTypeIcon path={file.path} className="size-3" />
                     <span className="min-w-0 truncate">{name}</span>
                     {counts.get(file.path) ? (
                       <span
@@ -350,7 +357,6 @@ export function FilePanel({
                     size="sm"
                     aria-label={`Close ${name}`}
                     className={cn(
-                      "mx-1",
                       !isSelected &&
                         "mouse:opacity-0 mouse:group-hover:opacity-100 mouse:focus-visible:opacity-100",
                     )}
@@ -379,6 +385,7 @@ export function FilePanel({
             onSelect={onSelect}
           />
         )}
+        <div ref={setOpenerSlot} className="mx-2 flex shrink-0 items-center empty:hidden" />
         {files.length > 1 && (
           <CloseButton
             aria-label="Close files"
@@ -400,6 +407,7 @@ export function FilePanel({
             sid={sid}
             file={shown}
             previewSlot={previewSlot}
+            openerSlot={openerSlot}
             notes={{
               comments: comments.filter(
                 (comment) => comment.path === shown.path,

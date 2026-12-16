@@ -181,6 +181,7 @@ describe("FilePanel", () => {
   it("shows the file name only in its tab and separates the panel from the tree", () => {
     show(gateway(), [{ path: "Cargo.lock" }], "Cargo.lock");
     expect(screen.getAllByText("Cargo.lock")).toHaveLength(1);
+    expect(within(screen.getByRole("tabpanel")).queryByTitle("Cargo.lock")).toBeNull();
     expect(screen.getByLabelText("Files")).toHaveClass("border-t", "border-edge-strong");
   });
 
@@ -234,8 +235,8 @@ describe("FilePanel", () => {
     expect(onSelect).toHaveBeenCalledWith(NOTES);
     fireEvent.click(screen.getByRole("button", { name: "Close NOTES.md" }));
     expect(onCloseFile).toHaveBeenCalledWith(NOTES);
-    const panel = within(screen.getByRole("tabpanel"));
-    fireEvent.click(await panel.findByRole("button", { name: "Open in Finder" }));
+    const bar = screen.getByLabelText("Close files").parentElement!;
+    fireEvent.click(await within(bar).findByRole("button", { name: "Open in Finder" }));
     await waitFor(() =>
       expect(client.openPath).toHaveBeenCalledWith("s1", APP, {
         editor: "finder",
@@ -247,7 +248,7 @@ describe("FilePanel", () => {
   it("opens the file in the app picked from the menu, and keeps that choice", async () => {
     const client = gateway();
     show(client, [{ path: APP, line: 2 }], APP);
-    const panel = within(screen.getByRole("tabpanel"));
+    const panel = within(screen.getByRole("complementary", { name: "Files" }));
     fireEvent.click(await panel.findByRole("button", { name: "Open in" }));
     fireEvent.click(screen.getByRole("menuitemradio", { name: "VS Code" }));
     await waitFor(() =>
