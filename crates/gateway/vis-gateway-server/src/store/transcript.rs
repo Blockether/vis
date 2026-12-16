@@ -1,6 +1,46 @@
 use super::*;
 use vis_gateway_core::activity::history_id;
 
+impl NativeStore {
+    pub(crate) fn recording_rows(
+        &self,
+        sid: String,
+        turn: String,
+        queued: Option<String>,
+    ) -> StoreFuture<'_, Vec<db::Attachment>> {
+        self.call(move |w| {
+            let opt = db::AttachmentReadOptions {
+                inline_limit: Some(-1),
+                ..Default::default()
+            };
+            if let Some(id) = queued {
+                w.db.sent_attachments(&sid, &id, &opt)
+            } else {
+                Ok(w.db
+                    .turns_attachments(std::slice::from_ref(&turn), &opt)?
+                    .remove(&turn)
+                    .unwrap_or_default())
+            }
+        })
+    }
+
+    pub(crate) fn recording_bytes(&self, id: String) -> StoreFuture<'_, Option<Vec<u8>>> {
+        self.call(move |w| w.db.attachment_bytes(&id))
+    }
+
+    pub(crate) fn save_transcription(
+        &self,
+        run: String,
+        id: String,
+        text: Option<String>,
+        segments: Option<Value>,
+    ) -> StoreFuture<'_, ()> {
+        self.call(move |w| {
+            w.db.save_transcription(&run, &id, text.as_deref(), segments.as_ref())
+        })
+    }
+}
+
 pub(super) fn load(
     db: &dyn db::Store,
     logs: &Path,
@@ -387,19 +427,17 @@ pub(super) fn turn_attachments(
     attachment_id: Option<String>,
     descriptors: bool,
 ) -> db::Result<Option<Vec<db::Attachment>>> {
-    if db.session_turn(sid, turn)?.is_none() {
-        return Ok(None);
-    }
-    let mut rows = db
-        .turns_attachments(
-            &[turn.into()],
-            &db::AttachmentReadOptions {
-                inline_limit: descriptors.then_some(-1),
-                attachment_id,
-            },
-        )?
-        .remove(turn)
-        .unwrap_or_default();
+    let options = db::AttachmentReadOptions {
+        inline_limit: descriptors.then_some(-1),
+        attachment_id,
+    };
+    let mut rows = if db.session_turn(sid, turn)?.is_some() {
+        db.turns_attachments(&[turn.into()], &options)?
+            .remove(turn)
+            .unwrap_or_default()
+    } else {
+        db.sent_attachments(sid, turn, &options)?
+    };
     rows.retain(|a| {
         a.info.audience != "model" && !tool_output::is_output(a.info.storage_uri.as_deref())
     });

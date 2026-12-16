@@ -194,6 +194,7 @@ import {
   peekDraftMessage,
   readDraftMessage,
   watchDraftMessageExits,
+  watchRecordingErrors,
   writeDraftMessage,
 } from '../lib/draft-messages';
 import { watchComposerInputDiagnostics } from '../lib/diagnostics';
@@ -2012,6 +2013,8 @@ export function SessionScreen({
     draftMessageReadyRef.current = false;
     setDraftMessageReady(false);
     setComposerNotice(null);
+    readingRef.current = null;
+    setVoicePreview('');
     setVoicePhase('idle');
     setVoiceRequested(false);
     speechOutput.stop();
@@ -4228,8 +4231,12 @@ export function SessionScreen({
     draftMessageReadyRef.current = false;
     setDraftMessageReady(false);
     watchDraftMessageExits();
+    const stopWatching = watchRecordingErrors((key) => {
+      if (key === draftMessageId) setError('Could not save this recording. Send it before closing the app.');
+    });
     void readDraftMessage(draftMessageId).then((message) => {
       if (cancelled) return;
+      if (message.missingRecording) setError('An unsent recording could not be restored.');
       if (message.text || message.attachments.length > 0) {
         setPrompt((current) => current || message.text);
         setPastes((current) =>
@@ -4244,6 +4251,7 @@ export function SessionScreen({
     });
     // Leaving the screen is one of the moments the message must be on disk.
     return () => {
+      stopWatching();
       cancelled = true;
       void flushDraftMessages();
     };
@@ -4723,8 +4731,11 @@ export function SessionScreen({
         }
         return;
       }
-      // Same PCM origin and format. A pause can put the cut before the preview's
-      // end, in which case some of its words still belong to the next window.
+      if (!words && reading?.pending) {
+        await reading.pending.catch(() => undefined);
+        if (stale()) throw new DOMException('Dictation ended', 'AbortError');
+      }
+      // Only reuse words fully covered by this PCM segment.
       const fallback = reading?.bytes && reading.bytes <= wav.size ? reading.words : '';
       appendDictation(words || fallback || '');
       readingRef.current = {};

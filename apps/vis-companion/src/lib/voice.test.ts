@@ -138,6 +138,24 @@ it('keeps recording beyond fifteen minutes when segments are acknowledged', asyn
   await recording.cancel();
 });
 
+it('covers the preview in one segment so it can rescue a blank decode without repeating the tail', async () => {
+  const feed = dictationAudio();
+  const onPreview = vi.fn(async (_wav: Blob) => {});
+  const onSegment = vi.fn(async (_wav: Blob) => {});
+  const recording = await startWavRecording({ onPreview, onSegment });
+  feed(15);
+  feed(0.3, 0);
+  feed(3);
+  await vi.waitFor(() => expect(onPreview).toHaveBeenCalledTimes(2));
+  feed(3);
+  const tail = recording.stop();
+  feed(0.25);
+  const rest = await tail;
+  const bytes = onSegment.mock.calls[0][0].size - 44;
+  expect(bytes).toBeGreaterThanOrEqual(18.3 * 32000);
+  expect(bytes + rest.size - 44).toBe(21.55 * 32000);
+});
+
 it('retries the same unconfirmed segment after a temporary outage', async () => {
   const feed = dictationAudio();
   const onSegment = vi.fn(async (_wav: Blob) => {}).mockRejectedValueOnce(new Error('offline'));

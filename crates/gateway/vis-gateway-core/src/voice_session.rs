@@ -50,6 +50,9 @@ pub fn close_state(state: &mut Value) {
     for field in ["capture_generation", "output_epoch"] {
         state[field] = json!(state[field].as_u64().unwrap_or_default() + 1);
     }
+    if let Some(fields) = state.as_object_mut() {
+        fields.remove("running_turn_id");
+    }
     state["capture"] = json!("off");
     state["output"] = json!("interrupted");
 }
@@ -173,6 +176,7 @@ mod tests {
         let mut state = initial_state("voice-session", true);
         assert_eq!(state["capture"], "muted");
         state["output_epoch"] = json!(42);
+        state["running_turn_id"] = json!("current");
         close_state(&mut state);
         assert_eq!(
             state,

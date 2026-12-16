@@ -27,6 +27,7 @@ vi.mock('../lib/live-voice-audio', () => ({
 }));
 
 import { renderSessionScreen } from './session-screen-harness';
+import { readPendingVoice } from '../lib/pending-voice';
 import { startWavRecording } from '../lib/voice';
 import { clearDraftMessage, draftMessageKey } from '../lib/draft-messages';
 
@@ -40,7 +41,7 @@ const capabilities = {
 
 async function startDictation() {
   const transcribeVoice = vi.fn(() => Promise.resolve({ text: 'Spoken words' }));
-  renderSessionScreen({
+  const { rerenderSession } = renderSessionScreen({
     client: {
       cachedCapabilities: () => capabilities,
       capabilities: () => Promise.resolve(capabilities),
@@ -49,7 +50,7 @@ async function startDictation() {
     },
   });
   fireEvent.click(await screen.findByRole('button', { name: /^Dictate message/ }));
-  return { transcribeVoice, mic: await screen.findByRole('button', { name: 'Finish dictation' }) };
+  return { rerenderSession, transcribeVoice, mic: await screen.findByRole('button', { name: 'Finish dictation' }) };
 }
 
 const editor = () => screen.getByLabelText('Message Vis') as HTMLTextAreaElement;
@@ -127,6 +128,40 @@ describe('a press on the microphone during dictation', () => {
     preview.resolve({ text: 'Old reading' });
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
     expect(editor().value).toBe('Spoken words');
+  });
+
+  it('does not show a previous session’s preview while retrying pending audio', async () => {
+    const { transcribeVoice, rerenderSession } = await startDictation();
+    const options = vi.mocked(startWavRecording).mock.calls.at(-1)?.[0];
+    await act(async () => options!.onPreview!(new Blob(['partial']), new AbortController().signal));
+    expect(editor().value).toBe('Spoken words');
+    vi.mocked(readPendingVoice).mockResolvedValueOnce(new Blob(['other']));
+    const retry = deferred<{ text: string }>();
+    transcribeVoice.mockReturnValueOnce(retry.promise);
+    rerenderSession('s2');
+    fireEvent(window, new Event('online'));
+    await waitFor(() => expect(transcribeVoice).toHaveBeenCalledTimes(2));
+    expect(editor().value).toBe('');
+    await act(async () => retry.resolve({ text: 'Other session' }));
+  });
+
+  it('waits for the last reading when a complete segment decodes blank', async () => {
+    const { transcribeVoice, mic } = await startDictation();
+    const options = vi.mocked(startWavRecording).mock.calls.at(-1)?.[0];
+    const preview = deferred<{ text: string }>();
+    transcribeVoice.mockReturnValueOnce(preview.promise).mockResolvedValueOnce({ text: '' });
+    const signal = new AbortController().signal;
+    const pending = options!.onPreview!(new Blob(['partial']), signal);
+    await waitFor(() => expect(transcribeVoice).toHaveBeenCalledTimes(1));
+    const segment = options!.onSegment!(new Blob(['partial and pause']), signal);
+    await waitFor(() => expect(transcribeVoice).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      preview.resolve({ text: 'First phrase.' });
+      await Promise.all([pending, segment]);
+    });
+    fireEvent.click(mic);
+    await screen.findByRole('button', { name: /^Dictate message/ });
+    expect(editor().value).toBe('First phrase. Spoken words');
   });
 
   it('never commits a longer preview as the result of a shorter cut', async () => {

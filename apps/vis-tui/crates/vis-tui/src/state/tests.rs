@@ -2227,6 +2227,56 @@ fn a_typed_edit_survives_the_full_recording_transcript_without_a_duplicate() {
 }
 
 #[test]
+fn armed_dictation_only_sends_a_draft_that_still_contains_its_preview() {
+    use crate::voice::{VoiceEffect, VoiceMsg};
+    for revise in [false, true] {
+        for replaced in [false, true] {
+            let mut app = open();
+            voice_message(&mut app, "toggle-voice-conversation");
+            let started = voice_message(&mut app, "toggle-voice-recording");
+            let [VoiceEffect::StartCapture { id, .. }] = started.voice.as_slice() else {
+                panic!("{:?}", started.voice);
+            };
+            let id = *id;
+            app.reduce(Message::Voice(VoiceMsg::CaptureStarted {
+                id,
+                result: Ok(()),
+            }));
+            app.reduce(Message::Voice(VoiceMsg::Partial {
+                id,
+                text: "hello".into(),
+            }));
+            voice_message(&mut app, "toggle-voice-recording");
+            app.reduce(Message::Voice(VoiceMsg::CaptureStopped {
+                id,
+                result: Ok(()),
+            }));
+            if replaced {
+                draft(&mut app, "hand written");
+            }
+            let update = app.reduce(Message::Voice(if revise {
+                VoiceMsg::Transcript {
+                    id,
+                    result: Ok("Hello!".into()),
+                }
+            } else {
+                VoiceMsg::Dictated { id, result: Ok(()) }
+            }));
+            if replaced {
+                assert!(update.effects.is_empty(), "{:?}", update.effects);
+                assert_eq!(session(&app).draft.text, "hand written");
+            } else {
+                let expected = if revise { "Hello!" } else { "hello" };
+                assert!(
+                    matches!(request(&update), SessionRequest::Submit { row, .. }
+                    if row.draft.text == expected)
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn live_voice_answer_is_spoken_once_and_snapshots_do_not_speak() {
     use crate::voice::VoiceEffect;
     let mut app = open();

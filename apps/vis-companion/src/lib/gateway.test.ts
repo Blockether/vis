@@ -1472,6 +1472,44 @@ describe('GatewayClient turn cancellation', () => {
     expect(body.turn_features).toEqual({ voice_projection: true });
   });
 
+  it('orders sends through upload retries without blocking another session', async () => {
+    const posts: string[] = [];
+    let uploads = 0;
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      if (url.includes('/attachments?')) return Response.json({ upload_id: String(++uploads), size: 3 });
+      const { request } = JSON.parse(String(init.body));
+      posts.push(request);
+      if (request === 'listen' && uploads === 1) {
+        return Response.json({ error: { type: 'invalid-upload', upload_ids: ['1'] } }, { status: 400 });
+      }
+      return Response.json({ turn_id: request });
+    });
+    const { GatewayClient } = await import('./gateway');
+    const client = new GatewayClient(conn);
+    await Promise.all([
+      client.submitTurn('session-1', 'listen', {
+        attachments: [{ filename: 'clip.wav', media_type: 'audio/wav', base64: 'YWJj', native_input: true }],
+      }),
+      client.submitTurn('session-1', 'next'),
+      client.submitTurn('session-2', 'independent'),
+    ]);
+    expect(posts).toEqual(['independent', 'listen', 'listen', 'next']);
+  });
+
+  it('unblocks the next send after an upload fails', async () => {
+    vi.stubGlobal('fetch', async (url: string) => url.includes('/attachments?')
+      ? Response.json({}, { status: 413 })
+      : Response.json({ turn_id: 'next' }));
+    const { GatewayClient } = await import('./gateway');
+    const client = new GatewayClient(conn);
+    const first = client.submitTurn('session-1', 'listen', {
+      attachments: [{ filename: 'clip.wav', media_type: 'audio/wav', base64: 'YWJj' }],
+    });
+    const next = client.submitTurn('session-1', 'next');
+    await expect(first).rejects.toThrow();
+    await expect(next).resolves.toMatchObject({ turn_id: 'next' });
+  });
+
   it('keeps the native recording flag on the upload reference', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(Response.json({ upload_id: 'recording', size: 3 }))

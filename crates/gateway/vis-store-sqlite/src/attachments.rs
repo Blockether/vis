@@ -323,35 +323,61 @@ pub(crate) fn insert_batch(
     Ok(())
 }
 
+pub(crate) fn insert_sent(db: &Connection, sent: &SentAttachments, now: i64) -> Result<()> {
+    for (position, item) in sent.attachments.iter().enumerate() {
+        insert(
+            db,
+            &AttachmentTarget {
+                turn: &sent.into_turn_id,
+                iteration: None,
+                queued: Some(&sent.queued_turn_id),
+                position: position as i64,
+                now,
+            },
+            item,
+            "image",
+            "both",
+        )?
+        .ok_or(crate::Error::Invalid("Invalid delivered attachment."))?;
+    }
+    Ok(())
+}
+
 fn grouped_user_attachments(
     db: &Connection,
     ids: &[String],
     opt: &AttachmentReadOptions,
-    queued: bool,
+    session: Option<&str>,
 ) -> Result<BTreeMap<String, Vec<Attachment>>> {
     let mut result = BTreeMap::<String, Vec<Attachment>>::new();
     if ids.is_empty() {
         return Ok(result);
     }
     let ids = serde_json::to_string(ids)?;
-    let (source, join) = if queued {
+    let (source, join) = if session.is_some() {
         (
         "SELECT oldest.queued_turn_id sid,oldest.session_turn_soul_id turn FROM session_attachment oldest WHERE oldest.rowid IN (
-          SELECT min(rowid) FROM session_attachment WHERE queued_turn_id IN (SELECT value FROM json_each(?1)) GROUP BY queued_turn_id)",
+          SELECT min(a.rowid) FROM session_attachment a JOIN session_turn_soul q ON q.id=a.session_turn_soul_id
+          JOIN chain c ON c.id=q.session_state_id WHERE a.queued_turn_id IN (SELECT value FROM json_each(?2)) GROUP BY a.queued_turn_id)",
         "a.queued_turn_id=source.sid AND a.session_turn_soul_id=source.turn"
     )
     } else {
         (
         "SELECT DISTINCT session_turn_soul_id sid FROM session_attachment WHERE session_turn_iteration_id IS NULL AND queued_turn_id IS NULL
-          AND session_turn_soul_id IN (SELECT value FROM json_each(?1))", "a.session_turn_soul_id=source.sid AND a.session_turn_iteration_id IS NULL AND a.queued_turn_id IS NULL"
+          AND session_turn_soul_id IN (SELECT value FROM json_each(?2))", "a.session_turn_soul_id=source.sid AND a.session_turn_iteration_id IS NULL AND a.queued_turn_id IS NULL"
     )
     };
-    let sql=format!("WITH source AS ({source}) SELECT source.sid,{INFO},CASE WHEN ?2 IS NULL OR a.size_bytes<=?2 THEN a.bytes END bytes,a.storage_codec
-       FROM source LEFT JOIN session_attachment a ON {join} AND (?3 IS NULL OR a.id=?3) {AUDIO} ORDER BY source.sid,a.position");
+    let prefix = if session.is_some() {
+        format!("{CHAIN},")
+    } else {
+        "WITH".into()
+    };
+    let sql=format!("{prefix} source AS ({source}) SELECT source.sid,{INFO},CASE WHEN ?3 IS NULL OR a.size_bytes<=?3 THEN a.bytes END bytes,a.storage_codec
+       FROM source LEFT JOIN session_attachment a ON {join} AND (?4 IS NULL OR a.id=?4) {AUDIO} ORDER BY source.sid,a.position");
     for (id, value) in rows(
         db,
         &sql,
-        params![ids, opt.inline_limit, opt.attachment_id],
+        params![session, ids, opt.inline_limit, opt.attachment_id],
         |r| {
             let a = r
                 .get::<_, Option<String>>("id")?
@@ -565,6 +591,32 @@ impl AttachmentStore for SqliteStore {
         })
     }
 
+    fn save_transcription(
+        &self,
+        run: &str,
+        id: &str,
+        text: Option<&str>,
+        segments: Option<&serde_json::Value>,
+    ) -> vis_store::Result<()> {
+        let words = text.filter(|s| !s.trim().is_empty());
+        let segments = words.and(segments).map(payload::pack).transpose()?;
+        self.write(|db| {
+            let updated = db.execute("UPDATE session_attachment SET transcription=?3, transcription_segments=?4
+                WHERE id=?1 AND session_turn_iteration_id IS NULL AND media_type GLOB 'audio/*'
+                AND session_turn_soul_id=(SELECT session_turn_soul_id FROM session_turn_state WHERE id=?2 AND status='running')",
+                params![id,run,words,segments])?;
+            if updated != 0 {
+                if words.is_some() {
+                    db.execute("DELETE FROM session_attachment_transcription_status WHERE attachment_id=?1", [id])?;
+                } else {
+                    let status = if text.is_some() { "silent" } else { "unavailable" };
+                    db.execute("INSERT OR REPLACE INTO session_attachment_transcription_status(attachment_id,status) VALUES (?1,?2)", params![id,status])?;
+                }
+            }
+            Ok(())
+        })
+    }
+
     fn attachment_bytes(&self, id: &str) -> vis_store::Result<Option<Vec<u8>>> {
         self.read(|db| {
             Ok(one(
@@ -582,7 +634,22 @@ impl AttachmentStore for SqliteStore {
         ids: &[String],
         opt: &AttachmentReadOptions,
     ) -> vis_store::Result<BTreeMap<String, Vec<Attachment>>> {
-        self.read(|db| grouped_user_attachments(db, ids, opt, false))
+        self.read(|db| grouped_user_attachments(db, ids, opt, None))
+    }
+
+    fn sent_attachments(
+        &self,
+        sid: &str,
+        queued: &str,
+        opt: &AttachmentReadOptions,
+    ) -> vis_store::Result<Vec<Attachment>> {
+        self.read(|db| {
+            Ok(
+                grouped_user_attachments(db, &[queued.to_owned()], opt, Some(sid))?
+                    .remove(queued)
+                    .unwrap_or_default(),
+            )
+        })
     }
 
     fn iteration_attachments_meta(&self, id: &str) -> vis_store::Result<Vec<AttachmentMeta>> {

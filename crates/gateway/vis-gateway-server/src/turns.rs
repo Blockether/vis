@@ -1,6 +1,7 @@
 //! One local turn owner per session. The store thread owns all SQLite calls.
 
 use vis_llm::pricing as cost;
+mod audio;
 #[cfg(test)]
 mod behavior_tests;
 #[cfg(test)]
@@ -720,7 +721,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             if let Some(user) = base.messages.last_mut() {
                 for row in &turn.input.attachments {
                     attach_input(user, row);
-                    let descriptor = ["filename", "media_type", "reference", "kind", "size"]
+                    let descriptor = ["filename", "media_type", "reference", "kind", "size", "native_input"]
                         .into_iter()
                         .filter_map(|k| row.get(k).map(|v| (k.to_owned(), v.clone())))
                         .collect();
@@ -2553,6 +2554,15 @@ fn running_children_gate(
 }
 
 impl driver::Policy for TurnPolicy {
+    async fn media(
+        &self,
+        run: &Run,
+        _: Option<&canonical::Route>,
+        attachments: &[Value],
+    ) -> vis_engine::media::Media {
+        audio::prepare(&self.host, run, None, attachments).await
+    }
+
     fn expose_reply_prose(&self) -> bool {
         !self.voice
     }
@@ -3035,7 +3045,12 @@ impl driver::Policy for TurnPolicy {
         let (delivery, events) = queue.take_marked(&run.turn_id, index, self.host.wall_ms());
         let sent = delivery
             .iter()
-            .filter_map(|row| queue.get(&row.turn_id).cloned())
+            .filter_map(|row| {
+                // take_marked moved the input out of the byte-free receipt.
+                let mut receipt = queue.get(&row.turn_id)?.clone();
+                receipt.input.attachments.clone_from(&row.input.attachments);
+                Some(receipt)
+            })
             .collect();
         if delivery.is_empty()
             || self
@@ -3058,11 +3073,18 @@ impl driver::Policy for TurnPolicy {
             .find(|event| event.kind == "turn.input")
             .and_then(|event| event.payload.get("messages").cloned());
         let _ = self.host.effects(&run.session_id, events).await;
+        drop(state);
         for row in delivery {
             let mut message = text_message(Role::User, row.input.request);
-            for attachment in &row.input.attachments {
-                attach_input(&mut message, attachment);
+            let mut descriptors = Vec::new();
+            for mut attachment in row.input.attachments {
+                attach_input(&mut message, &attachment);
+                attachment.remove("base64");
+                descriptors.push(Value::Object(attachment));
             }
+            audio::prepare(&self.host, run, Some(&row.turn_id), &descriptors)
+                .await
+                .attach(&mut message);
             input.push(message);
         }
         input

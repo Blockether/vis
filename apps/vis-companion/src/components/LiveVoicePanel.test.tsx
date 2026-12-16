@@ -270,6 +270,8 @@ describe('hands-free opt-in panel', () => {
     expect(screen.queryByRole('button', { name: 'Stop speech' })).not.toBeInTheDocument();
     await act(async () => {
       Socket.last.onmessage?.({ data: JSON.stringify({ type: 'utterance.admitted', utterance_id: 1, turn_id: 't', idempotency_key: 'v:1', status: 'running' }) });
+      Socket.last.onmessage?.({ data: JSON.stringify({ type: 'session.state', state: { ...state, agent: 'running', running_turn_id: 't' } }) });
+      Socket.last.onmessage?.({ data: JSON.stringify({ type: 'utterance.admitted', utterance_id: 2, turn_id: 'q', idempotency_key: 'v:2', status: 'queued' }) });
     });
     fireEvent.click(screen.getByRole('button', { name: 'More voice controls' }));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel voice task' }));

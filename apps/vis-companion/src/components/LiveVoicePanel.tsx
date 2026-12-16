@@ -22,7 +22,7 @@ import {
   liveVoiceDeviceReason,
   liveVoiceNeedsVerification,
 } from '../lib/live-voice-audio';
-import { LiveVoiceSession, liveVoiceStatus } from '../lib/live-voice';
+import { LiveVoiceSession, cancellableVoiceTurn, liveVoiceStatus } from '../lib/live-voice';
 import type { LiveVoiceView, LiveVoiceGateway } from '../lib/live-voice';
 import {
   claimLiveVoice,
@@ -252,6 +252,7 @@ export function LiveVoicePanelContent({
       ? liveVoiceStatus(view)
       : null;
   const stopped = !status && (view !== null || reason !== null);
+  const cancelTarget = cancellableVoiceTurn(view);
   const output = view?.state?.output;
   const speech =
     view?.outputMuted || output === 'muted'
@@ -398,10 +399,10 @@ export function LiveVoicePanelContent({
                 title="Cancel voice task"
                 icon={<CloseIcon className="size-3.5" />}
                 variant="destructive"
-                disabled={!view.turnId}
+                disabled={!cancelTarget}
                 onSelect={() => {
                   setMenu(null);
-                  if (view.turnId) onCancelTask(view.turnId);
+                  if (cancelTarget) onCancelTask(cancelTarget);
                 }}
               />
             </DropdownMenuContent></DropdownMenu>

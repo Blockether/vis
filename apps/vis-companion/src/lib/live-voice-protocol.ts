@@ -8,6 +8,7 @@ export type LiveVoiceState = {
   capture: string;
   utterance: string;
   agent: string;
+  running_turn_id?: string;
   output: string;
 };
 export type LiveVoiceCapabilities = {

@@ -252,6 +252,10 @@ impl SqliteStore {
                 content_json=coalesce(?15,content_json),error=coalesce(?16,error),prior_outcome=coalesce(?17,prior_outcome)
                 WHERE id=?1 AND status='running'",params![state,finish.status.unwrap_or_default().as_str(),finish.iteration_count,finish.duration_ms,finish.tokens.is_some(),t.input.unwrap_or_default(),t.regular(),t.cache_created.unwrap_or_default(),t.cached.unwrap_or_default(),t.output.unwrap_or_default(),t.reasoning.unwrap_or_default(),cost.map(|c|c.total_cost.unwrap_or_default()),cost.and_then(|c|c.provider.as_ref()),cost.and_then(|c|c.model.as_ref()),content,error,finish.prior_outcome])?!=0;
             if updated {
+                // Cancellation can drop ASR before the last file. No transcript will follow.
+                crate::execute_cached(db, "INSERT OR IGNORE INTO session_attachment_transcription_status(attachment_id,status)
+                    SELECT id,'unavailable' FROM session_attachment WHERE session_turn_soul_id=?1
+                    AND session_turn_iteration_id IS NULL AND media_type GLOB 'audio/*' AND transcription IS NULL", [id])?;
                 after(db)?;
             }
             Ok(updated)

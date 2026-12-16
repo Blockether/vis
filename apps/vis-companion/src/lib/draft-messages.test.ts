@@ -8,9 +8,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // `vi.mock` factories run at import time, before module-scope `const`s of this
 // file exist — the shared state has to be hoisted with them.
 const native = vi.hoisted(() => ({
+  files: new Map<string, string>(),
   store: new Map<string, string>(),
   /** Every native write, in order: which key it landed on and what it carried. */
   writes: [] as { key: string; value: string }[],
+}));
+
+vi.mock('@capacitor/filesystem', () => ({
+  Directory: { LibraryNoCloud: 'LIBRARY_NO_CLOUD' },
+  Filesystem: {
+    writeFile: async ({ path, data }: { path: string; data: string }) => native.files.set(path, data),
+    readFile: async ({ path }: { path: string }) => ({ data: native.files.get(path) }),
+    deleteFile: async ({ path }: { path: string }) => native.files.delete(path),
+  },
 }));
 
 vi.mock('@capacitor/preferences', () => ({
@@ -38,6 +48,7 @@ import {
   type DraftMessage,
   subscribe,
   writeDraftMessage,
+  watchRecordingErrors,
 } from './draft-messages';
 import type { PendingAttachment } from './attachments';
 
@@ -113,6 +124,56 @@ describe('draft message attachments', () => {
     native.store.clear();
     await hydrateDraftMessages();
     clearDraftMessage(key);
+  });
+
+  it.each([4, 4_000_004])('restores a native recording (%i chars) and removes its bytes on clear', async (length) => {
+    const base64 = `data:audio/wav;base64,${'A'.repeat(length)}`;
+    const audio = { id: `recording-${length}`, filename: 'clip.wav', media_type: 'audio/wav', native_input: true,
+      base64, previewUrl: base64, size: length * 3 / 4 };
+    writeDraftMessage(key, { text: '', attachments: [audio] });
+    await flushDraftMessages();
+    vi.resetModules();
+    const reloaded = await import('./draft-messages');
+    const [restored] = (await reloaded.readDraftMessage(key)).attachments;
+    expect(restored?.native_input).toBe(true);
+    expect(restored?.base64 === base64).toBe(true);
+    reloaded.clearDraftMessage(key);
+    await reloaded.flushDraftMessages();
+    expect(native.files.size).toBe(0);
+  });
+
+  it('warns the active composer on a failed recording write and keeps the recording in memory', async () => {
+    const { Filesystem } = await import('@capacitor/filesystem');
+    const write = vi.spyOn(Filesystem, 'writeFile').mockRejectedValueOnce(new Error('quota'));
+    const warn = vi.fn();
+    const stop = watchRecordingErrors(warn);
+    try {
+      const base64 = 'data:audio/wav;base64,AQID';
+      const clip = { id: 'quota', filename: 'clip.wav', media_type: 'audio/wav', native_input: true,
+        base64, previewUrl: base64, size: 3 };
+      writeDraftMessage(key, { text: '', attachments: [clip] });
+      await flushDraftMessages();
+      expect(warn).toHaveBeenCalledWith(key);
+      expect(peekDraftMessage(key).attachments).toEqual([clip]);
+    } finally {
+      stop();
+      write.mockRestore();
+    }
+  });
+
+  it('keeps a recording-only session visible when the file could not be restored', async () => {
+    const base64 = 'data:video/mp4;base64,AQID';
+    const clip = { id: 'video', filename: 'clip.mp4', media_type: 'video/mp4', native_input: true,
+      base64, previewUrl: base64, size: 3 };
+    writeDraftMessage(key, { text: '', attachments: [clip] });
+    await flushDraftMessages();
+    native.files.clear();
+    vi.resetModules();
+    const reloaded = await import('./draft-messages');
+    const message = await reloaded.readDraftMessage(key);
+    expect(message.attachments).toEqual([]);
+    expect(message.missingRecording).toBe(true);
+    expect(reloaded.draftMessageHasUnsent(message)).toBe(true);
   });
 
   it('holds an image with no words, and calls it unsent', () => {

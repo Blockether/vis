@@ -296,6 +296,11 @@
             "rejected"
           ]
         },
+        "running_turn_id": {
+          "description": "The running task this voice session may cancel. Absent for tasks started elsewhere.",
+          "type": "string",
+          "format": "uuid"
+        },
         "agent": {
           "enum": [
             "idle",

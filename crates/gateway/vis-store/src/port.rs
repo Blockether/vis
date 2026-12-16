@@ -239,11 +239,26 @@ pub trait AttachmentStore {
         requests: &[(&str, &str, u64)],
     ) -> Result<Vec<ReplayImage>>;
     fn attachment_bytes(&self, id: &str) -> Result<Option<Vec<u8>>>;
+    /// A blank transcript means silence. None means recognition failed.
+    fn save_transcription(
+        &self,
+        run: &str,
+        id: &str,
+        text: Option<&str>,
+        segments: Option<&Value>,
+    ) -> Result<()>;
     fn turns_attachments(
         &self,
         ids: &[String],
         opt: &AttachmentReadOptions,
     ) -> Result<BTreeMap<String, Vec<Attachment>>>;
+    /// Attachments delivered into a turn visible to this session.
+    fn sent_attachments(
+        &self,
+        sid: &str,
+        queued: &str,
+        opt: &AttachmentReadOptions,
+    ) -> Result<Vec<Attachment>>;
     fn iteration_attachments_meta(&self, id: &str) -> Result<Vec<AttachmentMeta>>;
     fn iterations_attachments_meta(
         &self,
@@ -474,6 +489,7 @@ pub trait QueueStore {
     fn interrupt_abandoned_runs(&self, runs: &[(String, String, String)]) -> Result<usize>;
     fn delete_pending_turn(&self, id: &str) -> Result<bool>;
     fn parked_run(&self, id: &str) -> Result<Option<PendingTurn>>;
+    fn queued_turn(&self, sid: &str, id: &str) -> Result<Option<PendingTurn>>;
     fn list_pending_turns(&self) -> Result<PendingTurns>;
 }
 

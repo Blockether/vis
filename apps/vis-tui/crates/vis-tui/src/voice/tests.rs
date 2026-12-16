@@ -127,7 +127,7 @@ fn an_armed_dictated_capture_submits_the_existing_draft() {
     update(&mut state, VoiceMsg::CaptureStopped { id, result: Ok(()) });
     assert!(matches!(
         update(&mut state, VoiceMsg::Dictated { id, result: Ok(()) }).first(),
-        Some(VoiceEffect::Submit { owner }) if *owner == original
+        Some(VoiceEffect::Submit { owner, id: sent }) if *owner == original && *sent == id
     ));
 }
 
@@ -182,7 +182,7 @@ fn an_armed_rewritten_dictation_submits_the_composer_text() {
     assert!(
         effects
             .iter()
-            .any(|effect| matches!(effect, VoiceEffect::Submit { owner } if *owner == original)),
+            .any(|effect| matches!(effect, VoiceEffect::Submit { owner, id: sent } if *owner == original && *sent == id)),
         "{effects:?}"
     );
 }

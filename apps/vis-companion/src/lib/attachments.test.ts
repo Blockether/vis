@@ -423,6 +423,12 @@ describe('diagnostics attachments', () => {
 // A queued row pulled back to the composer gets its bytes from the gateway, which
 // may store only the payload. The composer chip shows nothing without a data URL.
 describe('a gateway attachment back in the composer', () => {
+  it('preserves explicit native input for queue edits without inferring it from audio', () => {
+    const audio = { filename: 'memo.wav', media_type: 'audio/wav', base64: 'AQID' };
+    expect(pendingFromGateway({ ...audio, native_input: true }).native_input).toBe(true);
+    expect(pendingFromGateway(audio).native_input).toBeUndefined();
+  });
+
   it('becomes a data URL and keeps its composer marker', () => {
     const pending = pendingFromGateway({
       filename: 'shot.png',

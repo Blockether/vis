@@ -355,6 +355,7 @@ pub enum VoiceEffect {
     /// Send the draft a dictation has already written into the composer.
     Submit {
         owner: VoiceOwner,
+        id: u64,
     },
 }
 
@@ -623,6 +624,7 @@ pub fn update(state: &mut VoiceState, msg: VoiceMsg) -> Vec<VoiceEffect> {
                             if auto_submit {
                                 effects.push(VoiceEffect::Submit {
                                     owner: capture.owner,
+                                    id,
                                 });
                             }
                         } else {
@@ -688,6 +690,7 @@ pub fn update(state: &mut VoiceState, msg: VoiceMsg) -> Vec<VoiceEffect> {
                         {
                             effects.push(VoiceEffect::Submit {
                                 owner: capture.owner,
+                                id,
                             });
                         }
                         notify(

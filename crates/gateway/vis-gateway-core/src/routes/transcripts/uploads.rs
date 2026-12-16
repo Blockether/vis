@@ -5,7 +5,8 @@ use vis_codec::base64::base64_encode;
 
 const TTL_MS: u64 = 10 * 60 * 1000;
 const COUNT: usize = 64;
-const BUDGET: usize = 320 * 1024 * 1024;
+// Audio is the largest allowed file. Keep a full turn until its final POST.
+const BUDGET: usize = (MAX_FILES * MAX_AUDIO_BYTES) as usize;
 
 struct Upload {
     sid: String,
@@ -178,6 +179,12 @@ impl Gateway {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn staging_fits_one_full_batch_without_evicting_its_first_file() {
+        let largest = MAX_AUDIO_BYTES.max(MAX_VIDEO_BYTES).max(MAX_FILE_BYTES);
+        assert!(BUDGET >= (MAX_FILES * largest) as usize);
+    }
 
     #[test]
     fn upload_id_is_reusable_in_its_session_until_expiry() {

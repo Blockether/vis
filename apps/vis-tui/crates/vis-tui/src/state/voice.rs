@@ -18,6 +18,12 @@ pub(super) struct DictationSpan {
     text: String,
 }
 
+impl DictationSpan {
+    fn owns(&self, draft: &Draft) -> bool {
+        draft.text.get(self.body..self.end) == Some(self.text.as_str())
+    }
+}
+
 fn owner(session: &SessionState) -> VoiceOwner {
     VoiceOwner {
         session_id: session.id.clone(),
@@ -68,7 +74,16 @@ impl App {
                 VoiceEffect::Revise { owner, id, text } => {
                     self.dictate(owner, id, text, false, out);
                 }
-                VoiceEffect::Submit { owner } => self.submit_voice_draft(owner, out),
+                VoiceEffect::Submit { owner, id } => {
+                    if let Some(span) = &self.dictation
+                        && span.id == id
+                        && span.owner == owner
+                        && let Some(session) = self.models.get(&owner.session_id)
+                        && span.owns(&session.draft)
+                    {
+                        self.submit_voice_draft(owner, out);
+                    }
+                }
                 effect => out.voice.push(effect),
             }
         }
@@ -165,9 +180,7 @@ impl App {
             return;
         };
         let mut draft = session.draft.clone();
-        let owned = span
-            .as_ref()
-            .filter(|span| draft.text.get(span.body..span.end) == Some(span.text.as_str()));
+        let owned = span.as_ref().filter(|span| span.owns(&draft));
         let mut write = true;
         self.dictation = match owned {
             Some(span) if text.is_empty() => {

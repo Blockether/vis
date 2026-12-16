@@ -112,7 +112,7 @@ function encodePcmWav(chunks: Int16Array[], sampleRate: number): Blob {
 
 // Match vis-inference-c's batch split: centre the cut on the quietest 300 ms
 // in the last 40% of a 20 s window. A brief hesitation is not an endpoint.
-function dictationCut(frames: Int16Array[], rate: number): number {
+function dictationCut(frames: Int16Array[], rate: number, previewSamples: number): number {
   const step = Math.round(rate / 50);
   const energy = new Float64Array(1000);
   let sample = 0;
@@ -124,11 +124,13 @@ function dictationCut(frames: Int16Array[], rate: number): number {
     if (sample === step * energy.length) break;
   }
   let best = Infinity;
-  let cut = 0;
+  // A blank segment can use its preview only if none of those words spill
+  // into the next segment. Prefer a quiet cut after the preview.
+  let cut = previewSamples;
   let sum = 0;
   for (let i = 0; i < energy.length; i++) {
     sum += energy[i] - (energy[i - 15] ?? 0);
-    if (i >= 600 && sum <= best) {
+    if (i >= 600 && (i - 7) * step >= previewSamples && sum <= best) {
       best = sum;
       cut = (i - 7) * step;
     }
@@ -159,6 +161,7 @@ class DictationBuffer {
   private retryAt = 0;
   private samples = 0;
   private nextPreview = 1;
+  private previewSamples = 0;
   private freshAudio = false;
   private readonly rate: number;
   private readonly send: NonNullable<WavRecordingOptions['onSegment']>;
@@ -184,9 +187,7 @@ class DictationBuffer {
   private drain() {
     if (this.paused || this.pending || this.samples < this.retryAt) return;
     while (this.samples > 20 * this.rate) {
-      this.preview?.abort();
-      this.nextPreview = 1;
-      const count = dictationCut(this.frames, this.rate);
+      const count = dictationCut(this.frames, this.rate, this.previewSamples);
       let left = count;
       const phrase: Int16Array[] = [];
       for (const frame of this.frames) {
@@ -213,6 +214,7 @@ class DictationBuffer {
     if (!this.freshAudio) return;
     this.freshAudio = false;
     this.nextPreview = this.samples / this.rate + 0.75;
+    this.previewSamples = this.samples;
     this.preview = new AbortController();
     void this.show(encodePcmWav(this.frames, this.rate), this.preview.signal)
       .catch(() => { /* The final decode still owns all the audio. */ })
@@ -224,6 +226,9 @@ class DictationBuffer {
   }
 
   private consume(count: number) {
+    this.preview?.abort();
+    this.nextPreview = 1;
+    this.previewSamples = 0;
     this.retryAt = 0;
     this.samples -= count;
     this.frames = afterSamples(this.frames, count);

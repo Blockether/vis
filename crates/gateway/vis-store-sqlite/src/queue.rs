@@ -56,6 +56,12 @@ fn put(
     Ok(())
 }
 fn replace_on(db: &Connection, sid: &str, queue: &QueueUpdate, at: i64) -> Result<()> {
+    for sent in &queue.sent_attachments {
+        if !is_current_turn(db, sid, &sent.into_turn_id)? {
+            return Err(crate::Error::Invalid("Wrong delivery turn."));
+        }
+        crate::attachments::insert_sent(db, sent, at)?;
+    }
     for receipt in &queue.sent_receipts {
         aggregates::put(db, receipt, true)?;
     }
@@ -312,6 +318,19 @@ impl QueueStore for SqliteStore {
 
     fn parked_run(&self, id: &str) -> vis_store::Result<Option<PendingTurn>> {
         self.read(|db| parked_on(db, id))
+    }
+
+    fn queued_turn(&self, sid: &str, id: &str) -> vis_store::Result<Option<PendingTurn>> {
+        self.read(|db| {
+            Ok(one(
+                db,
+                "SELECT turn_id,session_id,kind,position,payload,owner_pid,owner_started_at
+                 FROM gateway_pending_turn WHERE session_id=?1 AND turn_id=?2 AND kind='queued'",
+                params![sid, id],
+                pending,
+            )?
+            .map(decode))
+        })
     }
 
     /// Every queued and parked row. One damaged payload never fails the listing: a

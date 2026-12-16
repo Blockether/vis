@@ -1246,6 +1246,29 @@ impl Store for NativeStore {
         descriptors: bool,
     ) -> StoreFuture<'_, Option<Vec<Value>>> {
         self.call(move |w| {
+            // A held edit still lives in the queue, not in the transcript. Queued
+            // inputs have no attachment ids and expose only user-supplied fields.
+            if attachment.is_none()
+                && let Some(row) = w.db.queued_turn(&id, &turn)?
+                && let Some(queued) = turns::queued_turn(row.payload)
+            {
+                let rows = queued
+                    .input
+                    .attachments
+                    .into_iter()
+                    .filter(|row| row.get("audience").and_then(Value::as_str) != Some("model"))
+                    .map(|mut row| {
+                        row.retain(|key, _| {
+                            matches!(
+                                key.as_str(),
+                                "filename" | "media_type" | "size" | "reference" | "native_input"
+                            ) || (!descriptors && key == "base64")
+                        });
+                        Value::Object(row)
+                    })
+                    .collect();
+                return Ok(Some(rows));
+            }
             let rows = transcript::turn_attachments(&*w.db, &id, &turn, attachment, descriptors)?;
             rows.map(|rows| {
                 rows.into_iter()

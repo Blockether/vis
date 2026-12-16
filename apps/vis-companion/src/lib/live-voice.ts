@@ -35,11 +35,18 @@ export type LiveVoiceView = {
   transcript: string;
   final: boolean;
   state: LiveVoiceState | null;
+  /** Last admission for desktop notices, not necessarily the running task. */
   turnId: string | null;
   message: string | null;
   reconciled: boolean;
   receipts: VoiceAdmissionReceipt[];
 };
+export function cancellableVoiceTurn(view: LiveVoiceView | null): string | null {
+  const state = view?.state;
+  if (view?.phase !== 'live' || !state) return null;
+  if (state.agent !== 'running' && state.agent !== 'waiting_for_input') return null;
+  return state.running_turn_id ?? null;
+}
 /** One state for each surface: the panel, a lock screen and a notice. Null when voice is not active. */
 export function liveVoiceStatus(view: LiveVoiceView): LiveVoiceStatus | null {
   if (view.phase !== 'starting' && view.phase !== 'live') return null;
@@ -536,7 +543,7 @@ export class LiveVoiceSession {
     }
   }
   cancelTask(turnId: string): void {
-    if (!this.ownedTurns.has(turnId)) return;
+    if (turnId !== cancellableVoiceTurn(this.view)) return;
     try {
       this.send({ type: 'task.cancel', turn_id: turnId });
     } catch {

@@ -285,6 +285,8 @@ interface StagedTurnAttachment {
   observeProgress: (listener: AttachmentUploadProgress) => () => void;
 }
 
+// Sends share a queue across client instances for the same gateway and session.
+const submissionTails = new Map<string, Promise<void>>();
 const turnSendingListeners = new Set<(sid: string, gateway: string, isSending: boolean) => void>();
 
 /**
@@ -6628,17 +6630,20 @@ export class GatewayClient {
     } = {},
   ): Promise<SubmittedTurn> {
     const clientId = options.idempotencyKey ?? `companion:${randomUuid()}`;
-    this.submissionKeys.set(sid, clientId);
+    const key = draftMessageKey(this.base, sid);
     // Send clears the draft at once, but the gateway may not count the turn until
     // this POST answers. Keep an untitled session in the list overlay until then,
     // or its row drops out and comes back. Its text names the row until the title.
-    const releaseSending = holdSending(
-      draftMessageKey(this.base, sid),
-      options.displayRequest ?? request,
-    );
+    const releaseSending = holdSending(key, options.displayRequest ?? request);
     // The gateway answers only after it starts the turn, so the list hears the send now.
-    for (const listener of turnSendingListeners) listener(sid, this.base, true);
+    const previous = submissionTails.get(key);
+    let release!: () => void;
+    const tail = new Promise<void>((resolve) => { release = resolve; });
+    submissionTails.set(key, tail);
     try {
+      for (const listener of turnSendingListeners) listener(sid, this.base, true);
+      if (previous) await previous;
+      this.submissionKeys.set(sid, clientId);
       const files = options.attachments ?? [];
       if (!files.length) return await this.postTurn(sid, request, options, clientId, []);
       for (let attempt = 0; ; attempt += 1) {
@@ -6667,6 +6672,9 @@ export class GatewayClient {
       for (const listener of turnSendingListeners) listener(sid, this.base, false);
       throw cause;
     } finally {
+      // Even a failed upload or retry must let the next send proceed.
+      if (submissionTails.get(key) === tail) submissionTails.delete(key);
+      release();
       releaseSending();
     }
   }

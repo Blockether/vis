@@ -37,7 +37,7 @@ fn launched(row: db::Aggregate) -> Option<(i64, (String, String, String))> {
 }
 
 /// The turn and its input of a stored queued payload.
-fn queued_turn(mut payload: Value) -> Option<Turn> {
+pub(super) fn queued_turn(mut payload: Value) -> Option<Turn> {
     let data = payload.as_object_mut()?;
     let (turn, input) = data.remove("turn").zip(data.remove("input"))?;
     let Ok(mut turn) = serde_json::from_value::<Turn>(turn) else {
@@ -245,8 +245,11 @@ fn tokens(step: &Step) -> Option<db::Tokens> {
     })
 }
 
-fn user_attachment(row: serde_json::Map<String, Value>) -> Option<db::NewAttachment> {
-    let field = |key| row.get(key).and_then(Value::as_str).map(str::to_owned);
+fn user_attachment(mut row: serde_json::Map<String, Value>) -> Option<db::NewAttachment> {
+    let mut field = |key: &str| match row.remove(key)? {
+        Value::String(value) => Some(value),
+        _ => None,
+    };
     // A user row can supply inline bytes but cannot point at a host file or backend key.
     Some(db::NewAttachment {
         media_type: field("media_type")?,
@@ -530,9 +533,28 @@ impl NativeStore {
                 .iter()
                 .map(|turn| receipt(turn, SENT))
                 .collect::<db::Result<Vec<_>>>()?;
+            let sent_attachments = sent
+                .into_iter()
+                .filter(|turn| !turn.input.attachments.is_empty())
+                .map(|turn| {
+                    Ok(db::SentAttachments {
+                        queued_turn_id: turn.turn_id,
+                        into_turn_id: turn
+                            .into_turn_id
+                            .ok_or(db::Error::Invalid("Missing delivery turn."))?,
+                        attachments: turn
+                            .input
+                            .attachments
+                            .into_iter()
+                            .filter_map(user_attachment)
+                            .collect(),
+                    })
+                })
+                .collect::<db::Result<_>>()?;
             let update = db::QueueUpdate {
                 turns,
                 sent_receipts,
+                sent_attachments,
                 owner,
                 hold: paused.map(|hold| hold.store()),
                 ..Default::default()

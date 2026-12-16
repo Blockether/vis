@@ -95,6 +95,15 @@ impl Input {
         self.enqueue(id, LiveWork::FinishAsr)
     }
 
+    /// A generation change resets the microphone, not ASR jobs already finishing.
+    fn reset_capture(&mut self) {
+        self.received = 0;
+        self.endpoint.reset();
+        if let Some(detector) = self.detector.as_mut() {
+            detector.reset();
+        }
+    }
+
     fn end(&mut self) -> Result<()> {
         match self.current {
             Some((id, _)) => self.finish(id),
@@ -197,11 +206,7 @@ impl Media {
                 if (self.lease.state.borrow()["capture"] == "muted") == muted {
                     return Ok(());
                 }
-                self.input.received = 0;
-                self.input.endpoint.reset();
-                if let Some(detector) = self.input.detector.as_mut() {
-                    detector.reset();
-                }
+                self.input.reset_capture();
                 if muted {
                     self.state("capture", "muted");
                     if let Some((id, _)) = self.input.current {
@@ -210,10 +215,6 @@ impl Media {
                         self.state("utterance", "idle");
                     }
                 } else {
-                    if let Some((current, _)) = self.input.current.take() {
-                        self.input.enqueue(current, LiveWork::Abort)?;
-                    }
-                    self.input.pending.clear();
                     self.state("capture_generation", self.generation().wrapping_add(1));
                     self.state("capture", "live");
                     self.state("utterance", "idle");
@@ -227,24 +228,28 @@ impl Media {
                 self.state("output", if muted { "muted" } else { "idle" });
             }
             Control::Cancel(id) => {
-                if !self.turns.contains_key(&id) {
+                if self
+                    .turns
+                    .get(&id)
+                    .is_none_or(|task| task.status != "running")
+                {
                     events.push(error_event(
                         "task_not_owned",
-                        "This voice session does not own that task.",
+                        "This voice session does not own a running task with that ID.",
                         false,
                     ));
                     return Ok(());
                 }
-                if call(
-                    &self.gateway,
-                    &self.lease.sid,
-                    Operation::Cancel,
-                    &id,
-                    Value::Null,
-                )
-                .await
-                .is_some()
-                {
+                if cancellation_requested(
+                    call(
+                        &self.gateway,
+                        &self.lease.sid,
+                        Operation::Cancel,
+                        &id,
+                        Value::Null,
+                    )
+                    .await,
+                ) {
                     if let Some(task) = self.turns.get_mut(&id) {
                         task.status = "cancelling";
                     }
@@ -509,28 +514,9 @@ impl Media {
     }
 
     fn refresh_agent(&self) {
-        let statuses = self
-            .turns
-            .iter()
-            .map(|(id, turn)| {
-                if turn.status == "running" && self.views.values().any(|turn| turn == id) {
-                    "waiting_for_input"
-                } else {
-                    turn.status
-                }
-            })
-            .collect::<BTreeSet<_>>();
-        let status = [
-            "waiting_for_input",
-            "cancelling",
-            "running",
-            "queued",
-            "terminal",
-        ]
-        .into_iter()
-        .find(|status| statuses.contains(status))
-        .unwrap_or("idle");
-        self.state("agent", status);
+        if self.lease.live() {
+            update_agent(&mut self.lease.state.borrow_mut(), &self.turns, &self.views);
+        }
     }
 
     async fn speak(
@@ -609,15 +595,20 @@ impl Media {
                     turn.into(),
                 );
             }
-            _ if !owned => return Ok(()),
-            "turn.started" => {
-                if let Some(task) = self.turns.get_mut(turn) {
-                    task.status = "running";
-                }
-            }
             "turn.input" => {
                 if !task_steered(&mut self.turns, turn, &event) {
                     return Ok(());
+                }
+            }
+            _ if !owned => return Ok(()),
+            "turn.queued.deleted" => {
+                if let Some(task) = self.turns.get_mut(turn) {
+                    task.status = "terminal";
+                }
+            }
+            "turn.started" => {
+                if let Some(task) = self.turns.get_mut(turn) {
+                    task.status = "running";
                 }
             }
             "speech.committed" => {
@@ -691,16 +682,42 @@ impl Media {
     }
 }
 
+fn update_agent(
+    state: &mut Value,
+    turns: &BTreeMap<String, Turn>,
+    views: &BTreeMap<String, String>,
+) {
+    let Some(fields) = state.as_object_mut() else {
+        return;
+    };
+    fields.remove("running_turn_id");
+    let mut running = turns.iter().filter(|(_, task)| task.status == "running");
+    let status = if turns.values().any(|task| task.status == "cancelling") {
+        "cancelling"
+    } else if let Some((id, _)) = running.next() {
+        // A new admission can race the previous task's terminal event. Never guess its ID.
+        if running.next().is_none() {
+            fields.insert("running_turn_id".into(), json!(id));
+        }
+        if views.values().any(|owner| owner == id) {
+            "waiting_for_input"
+        } else {
+            "running"
+        }
+    } else if turns.values().any(|task| task.status == "queued") {
+        "queued"
+    } else if turns.is_empty() {
+        "idle"
+    } else {
+        "terminal"
+    };
+    fields.insert("agent".into(), json!(status));
+}
+
 fn task_steered(turns: &mut BTreeMap<String, Turn>, active: &str, event: &Value) -> bool {
     let Some(iteration) = event["iteration"].as_u64() else {
         return false;
     };
-    if turns
-        .get(active)
-        .is_none_or(|task| task.status == "terminal")
-    {
-        return false;
-    }
     let mut epoch = None;
     for id in event["messages"]
         .as_array()
@@ -716,13 +733,20 @@ fn task_steered(turns: &mut BTreeMap<String, Turn>, active: &str, event: &Value)
         }
     }
     let Some(epoch) = epoch else { return false };
-    let Some(task) = turns.get_mut(active) else {
-        return false;
+    // A text turn can consume our input without granting us playback or cancellation.
+    let Some(task) = turns
+        .get_mut(active)
+        .filter(|task| task.status == "running")
+    else {
+        return true;
     };
     task.epoch = task.epoch.max(epoch);
     task.min_iteration = task.min_iteration.max(iteration);
-    task.status = "running";
     true
+}
+
+fn cancellation_requested(response: Option<Value>) -> bool {
+    response.is_some_and(|body| body["status"] == "cancelling")
 }
 
 async fn call(
@@ -1004,6 +1028,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn unmute_keeps_pending_finals() {
+        let (tx, mut rx) = mpsc::channel(2);
+        let mut input = Input::new(tx, &vis_gateway_core::ports::LiveReadiness::limits());
+        input.pending.insert(
+            1,
+            Pending {
+                epoch: 0,
+                revision: 1,
+            },
+        );
+        input.current = Some((1, 120));
+        input.end().unwrap();
+        input.reset_capture();
+        assert!(matches!(rx.try_recv(), Ok((1, LiveWork::FinishAsr))));
+        assert!(input.pending.contains_key(&1));
+    }
+
+    #[test]
+    fn cancellation_requires_a_running_task() {
+        assert!(!cancellation_requested(Some(
+            json!({"accepted":false,"reason":"not_running"})
+        )));
+        assert!(cancellation_requested(Some(json!({"status":"cancelling"}))));
+    }
+
+    #[test]
     fn steering_transfers_only_owned_voice_rows_to_the_current_epoch() {
         let task = |epoch, status| Turn {
             epoch,
@@ -1019,12 +1069,24 @@ mod tests {
         let event = json!({"iteration": 3, "messages": [
             {"queued_turn_id":"spoken"}, {"queued_turn_id":"spoken"}, {"queued_turn_id":"external"}
         ]});
-        assert!(!task_steered(&mut turns, "external", &event));
+        let external = json!({"iteration": 2, "messages": [{"queued_turn_id":"other"}]});
+        assert!(task_steered(&mut turns, "external", &external));
+        assert!(!turns.contains_key("external"));
+        assert_eq!(turns["other"].status, "terminal");
         assert!(task_steered(&mut turns, "running", &event));
         assert_eq!(turns["running"].epoch, 4);
         assert_eq!(turns["running"].min_iteration, 3);
         assert_eq!(turns["spoken"].status, "terminal");
-        assert_eq!(turns["other"].status, "queued");
+        assert_eq!(turns["other"].status, "terminal");
         assert!(!task_steered(&mut turns, "running", &event));
+        let mut state = json!({});
+        update_agent(&mut state, &turns, &BTreeMap::new());
+        assert_eq!(
+            state,
+            json!({"agent":"running", "running_turn_id":"running"})
+        );
+        turns.get_mut("running").unwrap().status = "terminal";
+        update_agent(&mut state, &turns, &BTreeMap::new());
+        assert_eq!(state, json!({"agent":"terminal"}));
     }
 }

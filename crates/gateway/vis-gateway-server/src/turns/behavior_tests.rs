@@ -15,7 +15,7 @@ use vis_engine::{
 };
 use vis_gateway_core::{
     Body, Config, Ports, Request,
-    ports::Readiness,
+    ports::{Direction, Inference, Readiness, SpeechBatch, SpeechCatalog},
     services::{Routing, Services},
     store::ModelPin,
     testing::{CountedIds, InlineSpawner},
@@ -48,6 +48,7 @@ pub(super) struct Step {
 
 #[derive(Default)]
 pub(super) struct Script {
+    pub(super) inference: Option<Rc<dyn vis_gateway_core::ports::Inference>>,
     pub(super) overflow_first: bool,
     pub(super) compact: Option<&'static str>,
     pub(super) summaries: RefCell<Vec<CallRequest>>,
@@ -347,6 +348,7 @@ impl Harness {
             store.clone(),
             clock.clone(),
         ));
+        let inference = factories.script.inference.clone();
         let turns = NativeTurns::with_factories(
             store.clone(),
             events.clone(),
@@ -376,6 +378,7 @@ impl Harness {
                 events,
                 turns: Rc::new(turns.clone()),
                 routing: Rc::new(TestRouting),
+                inference,
                 ..Default::default()
             },
         ));
@@ -466,6 +469,129 @@ pub(super) fn run<F: Future<Output = ()>>(test: F) {
         .build()
         .unwrap()
         .block_on(tokio::task::LocalSet::new().run_until(test));
+}
+
+struct Speech;
+impl Inference for Speech {
+    fn speech_catalog(&self, _: Direction) -> ApiFuture<'_, SpeechCatalog> {
+        Box::pin(async {
+            Ok(SpeechCatalog {
+                selected: Some("local".into()),
+                ..Default::default()
+            })
+        })
+    }
+    fn submit(&self, work: SpeechBatch) -> ApiFuture<'_, Value> {
+        Box::pin(async move {
+            let SpeechBatch::Transcribe { wav, .. } = work else {
+                panic!()
+            };
+            Ok(match wav.as_slice() {
+                [1] => {
+                    json!({"is_done":true,"text":"recorded words","segments":[{"text":"recorded words","start":0,"end":1}]})
+                }
+                [2] => json!({"is_done":true,"text":""}),
+                [3] => json!({"is_done":true,"error":"bad encoding"}),
+                _ => panic!("native audio must bypass ASR"),
+            })
+        })
+    }
+}
+
+#[test]
+fn ordinary_audio_unsupported_by_the_local_engine_finishes_unavailable() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script {
+            inference: Some(Rc::new(vis_inference::NativeInference::open(&home.0))),
+            ..Default::default()
+        });
+        let h = Harness::start(
+            &home,
+            "vis.db",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            "{}",
+        )
+        .await;
+        let sid = h.session(Some("Unsupported audio")).await;
+        script.reply("No transcript.");
+        let result = h
+            .submit(
+                &sid,
+                json!({"request":"Listen", "attachments":[
+                    {"filename":"a.m4a","media_type":"audio/mp4","base64":"AQID"}
+                ]}),
+            )
+            .await;
+        let tid = result["turn_id"].as_str().unwrap();
+        h.until(async || status(&h, &sid, tid).await == "completed")
+            .await;
+        let (_, body) = h
+            .call(
+                "GET",
+                &format!("/v1/sessions/{sid}/turns/{tid}/attachments?transcription_only=true"),
+                Value::Null,
+            )
+            .await;
+        assert_eq!(
+            body["attachments"][0]["transcription_status"],
+            "unavailable"
+        );
+        h.stop().await;
+    });
+}
+
+#[test]
+fn ordinary_audio_reaches_the_model_and_the_saved_attachment() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script {
+            inference: Some(Rc::new(Speech)),
+            ..Default::default()
+        });
+        let h = Harness::start(
+            &home,
+            "vis.db",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            "{}",
+        )
+        .await;
+        let sid = h.session(Some("Audio")).await;
+        script.reply("Done.");
+        let result = h.submit(&sid, json!({"request":"Listen", "attachments":[
+            {"filename":"a.wav","media_type":"audio/wav","base64":"AQ=="},
+            {"filename":"b.wav","media_type":"audio/wav","base64":"Ag=="},
+            {"filename":"c.wav","media_type":"audio/wav","base64":"Aw=="},
+            {"filename":"d.wav","media_type":"audio/wav","base64":"BA==","native_input":true}
+        ]})).await;
+        let tid = result["turn_id"].as_str().unwrap();
+        h.until(async || status(&h, &sid, tid).await == "completed")
+            .await;
+        let prompt = serde_json::to_string(&script.calls.borrow()[0].request.messages).unwrap();
+        assert!(prompt.contains("recorded words"));
+        assert!(prompt.contains("found no words"));
+        assert!(prompt.contains("could NOT transcribe"));
+        let (_, body) = h
+            .call(
+                "GET",
+                &format!("/v1/sessions/{sid}/turns/{tid}/attachments"),
+                Value::Null,
+            )
+            .await;
+        let rows = &body["attachments"];
+        assert_eq!(rows[0]["transcription"], "recorded words");
+        assert_eq!(rows[0]["transcription_segments"][0]["end"], 1);
+        assert_eq!(rows[1]["transcription_status"], "silent");
+        assert_eq!(rows[2]["transcription_status"], "unavailable");
+        assert_eq!(rows[3]["transcription_status"], "unavailable");
+        h.stop().await;
+    });
 }
 
 #[test]
@@ -1077,6 +1203,7 @@ fn send_now_keeps_the_message_and_image_in_the_active_turn() {
     run(async {
         let home = Home::new();
         let script = Rc::new(Script {
+            inference: Some(Rc::new(Speech)),
             tool_output: Some("read".into()),
             ..Default::default()
         });
@@ -1096,7 +1223,11 @@ fn send_now_keeps_the_message_and_image_in_the_active_turn() {
         let first = h.submit(&sid, json!({"request":"work"})).await;
         let first = first["turn_id"].as_str().unwrap();
         h.until(async || script.calls.borrow().len() == 1).await;
-        let queued = h.submit(&sid, json!({"request":"check [IMAGE #1]", "attachments":[{"filename":"shot.png","media_type":"image/png","base64":"iVBORw0KGgo=","reference":"[IMAGE #1]"}]})).await;
+        let queued = h.submit(&sid, json!({"request":"check [IMAGE #1]", "attachments":[
+            {"filename":"shot.png","media_type":"image/png","base64":"iVBORw0KGgo=","reference":"[IMAGE #1]"},
+            {"filename":"voice.wav","media_type":"audio/wav","base64":"AQID","native_input":true},
+            {"filename":"note.wav","media_type":"audio/wav","base64":"AQ=="}
+        ]})).await;
         let id = queued["turn_id"].as_str().unwrap();
         let (code, _) = h
             .call(
@@ -1127,6 +1258,33 @@ fn send_now_keeps_the_message_and_image_in_the_active_turn() {
         let sent = format!("{:?}", script.calls.borrow()[1]);
         assert_eq!(sent.matches("check [IMAGE #1]").count(), 1);
         assert!(sent.contains("data:image/png;base64,iVBORw0KGgo="));
+        let (code, stored) = h
+            .call(
+                "GET",
+                &format!("/v1/sessions/{sid}/turns/{id}/attachments"),
+                Value::Null,
+            )
+            .await;
+        assert_eq!(code, 200);
+        assert_eq!(
+            stored["attachments"][0]["base64"], "iVBORw0KGgo=",
+            "{stored}"
+        );
+        assert_eq!(stored["attachments"][1]["base64"], "AQID");
+        assert_eq!(stored["attachments"][1]["queued_turn_id"], id);
+        assert_eq!(stored["attachments"][2]["transcription"], "recorded words");
+        assert!(sent.contains("recorded words"));
+        let other = h.session(Some("Other")).await;
+        for (session, turn) in [(&other, id), (&sid, first)] {
+            let (_, result) = h
+                .call(
+                    "GET",
+                    &format!("/v1/sessions/{session}/turns/{turn}/attachments"),
+                    Value::Null,
+                )
+                .await;
+            assert_eq!(result["attachments"], json!([]));
+        }
         h.stop().await;
     });
 }
@@ -2280,7 +2438,16 @@ fn a_held_queued_turn_saves_its_text_and_uploaded_attachments() {
         let id = |reply: Value| reply["turn_id"].as_str().unwrap().to_owned();
         let first = id(h.submit(&sid, json!({"request":"work"})).await);
         h.until(async || script.calls.borrow().len() == 1).await;
-        let edited = id(h.submit(&sid, json!({"request":"alpha"})).await);
+        let memo = upload(&h, &sid, "memo.wav", "audio/wav", vec![1, 2, 3]).await;
+        let edited = id(h
+            .submit(
+                &sid,
+                json!({"request":"alpha", "attachments":[
+                    {"upload_id":memo,"native_input":true},
+                    {"filename":"hidden.txt","audience":"model","media_type":"text/plain","base64":"AQID"}
+                ]}),
+            )
+            .await);
         let later = id(h.submit(&sid, json!({"request":"beta"})).await);
         let turn = |tid: &str| format!("/v1/sessions/{sid}/turns/{tid}");
         let upload_id = upload(&h, &sid, "shot.png", "image/png", vec![1, 2, 3]).await;
@@ -2295,6 +2462,25 @@ fn a_held_queued_turn_saves_its_text_and_uploaded_attachments() {
         assert_eq!(code, 200, "{held}");
         vis_testkit::assert_schema("gateway", "turn", &held);
         assert_eq!(held["turn_id"], json!(edited));
+        let path = format!("{}/attachments", turn(&edited));
+        let (_, queued) = h.call("GET", &path, Value::Null).await;
+        assert_eq!(queued["attachments"][0]["native_input"], true, "{queued}");
+        assert_eq!(queued["attachments"][0]["base64"], "AQID");
+        let (_, meta) = h
+            .call(
+                "GET",
+                &format!("{path}?transcription_only=true"),
+                Value::Null,
+            )
+            .await;
+        assert_eq!(queued["attachments"].as_array().unwrap().len(), 1);
+        assert_eq!(meta["attachments"][0]["native_input"], true);
+        assert!(meta["attachments"][0].get("base64").is_none());
+        let other = h.session(Some("Other")).await;
+        let (_, outside) = h
+            .call("GET", &path.replace(&sid, &other), Value::Null)
+            .await;
+        assert_eq!(outside["attachments"], json!([]));
         assert_eq!(held["edit"]["expires_at"], json!(1_000 + 60_000));
         assert!(
             !format!("{held}").contains(EDITOR),

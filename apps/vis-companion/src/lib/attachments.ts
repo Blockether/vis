@@ -95,6 +95,7 @@ export function pendingFromGateway(attachment: GatewayAttachment): PendingAttach
     previewUrl: base64,
     size: attachment.size ?? Math.floor((payload.length * 3) / 4) - padding,
     ...(attachment.reference ? { reference: attachment.reference } : {}),
+    ...(attachment.native_input !== undefined ? { native_input: attachment.native_input } : {}),
   };
 }
 

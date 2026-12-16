@@ -4,6 +4,7 @@
 // Store staged attachment bytes separately so typing cannot rewrite large payloads.
 
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Preferences } from '@capacitor/preferences';
 import { bridged } from './bridge';
 import type { ComposerPaste } from './paste';
@@ -40,6 +41,7 @@ export interface DraftMessage {
    * until the gateway titles the session. It is not unsent work.
    */
   sending?: true;
+  missingRecording?: boolean;
 }
 
 export type DraftMessageStore = Record<string, DraftMessage>;
@@ -72,6 +74,41 @@ let dirty = false;
 // words several times a second and the staged pictures not at all; this is what
 // keeps the expensive half of the write out of that loop.
 let storedBytes = '';
+
+// Recording ids are immutable. Capacitor backs files with IndexedDB on the web.
+const recordings = new Map<string, Promise<boolean>>();
+const recordingFile = (id: string) => ({ directory: Directory.LibraryNoCloud, path: `vis-draft-${encodeURIComponent(id)}.bin` });
+const recordingErrors = new Set<(key: string) => void>();
+
+export function watchRecordingErrors(listener: (key: string) => void): () => void {
+  recordingErrors.add(listener);
+  return () => { recordingErrors.delete(listener); };
+}
+
+function saveRecording(key: string, file: PendingAttachment): void {
+  if (recordings.has(file.id)) return;
+  const write = bridged(async () => {
+    await Filesystem.writeFile({ ...recordingFile(file.id), data: file.base64.slice(file.base64.indexOf(',') + 1) });
+    return true;
+  }, () => false, 30_000);
+  recordings.set(file.id, write);
+  void write.then((saved) => {
+    if (saved || recordings.get(file.id) !== write) return;
+    recordings.delete(file.id);
+    for (const listener of recordingErrors) listener(key);
+  });
+}
+
+async function restoreRecordings(bytes: StoredBytes): Promise<void> {
+  await Promise.all(Object.entries(bytes).map(async ([id, value]) => {
+    if (!value.startsWith('recording:')) return;
+    const data = await bridged(async () => (await Filesystem.readFile(recordingFile(id))).data, () => '', 10_000);
+    if (typeof data === 'string' && data) {
+      bytes[id] = value.slice('recording:'.length) + data;
+      recordings.set(id, Promise.resolve(true));
+    } else delete bytes[id];
+  }));
+}
 
 // Readers outside the composer — the sessions list asks which empty rows are
 // still holding unsent words. They read a SNAPSHOT, replaced whenever they are
@@ -132,6 +169,7 @@ function parseAttachments(value: unknown, bytes: StoredBytes): PendingAttachment
       id: attachment.id,
       filename: attachment.filename,
       media_type: attachment.media_type,
+      native_input: typeof attachment.native_input === 'boolean' ? attachment.native_input : undefined,
       base64,
       previewUrl: base64,
       size: typeof attachment.size === 'number' ? attachment.size : base64.length,
@@ -153,7 +191,10 @@ function parseStore(raw: string | null, bytes: StoredBytes): DraftMessageStore {
       out[key] = {
         text: message.text,
         pastes: Array.isArray(message.pastes) ? (message.pastes as ComposerPaste[]) : [],
-        attachments: parseAttachments((message as { attachments?: unknown }).attachments, bytes),
+        attachments: parseAttachments(message.attachments, bytes),
+        missingRecording: message.missingRecording === true || Array.isArray(message.attachments) && message.attachments.some(
+          (file) => file?.native_input === true && !bytes[file.id],
+        ),
         counter: typeof message.counter === 'number' ? message.counter : 0,
         imageCounter: typeof message.imageCounter === 'number' ? message.imageCounter : 0,
         at: typeof message.at === 'number' ? message.at : 0,
@@ -178,7 +219,9 @@ export async function hydrateDraftMessages(): Promise<DraftMessageStore> {
       read(DRAFT_MESSAGES_KEY),
       read(DRAFT_ATTACHMENTS_KEY),
     ]);
-    const onDisk = parseStore(raw, parseBytes(rawBytes));
+    const bytes = parseBytes(rawBytes);
+    await restoreRecordings(bytes);
+    const onDisk = parseStore(raw, bytes);
     // The signature names what DISK holds. Anything already staged in a live
     // composer is newer than disk and unwritten, so it is not counted here.
     storedBytes = persistable(onDisk).signature;
@@ -281,6 +324,9 @@ export function writeDraftMessage(
     };
   }
   dirty = true;
+  for (const file of attachments) {
+    if (file.native_input) saveRecording(key, file);
+  }
   schedule();
   if (draftMessageHasUnsent(current[key]) !== held) announce();
 }
@@ -301,7 +347,7 @@ export function clearDraftMessage(key: string): void {
  */
 export function draftMessageHasUnsent(message: DraftMessage | undefined): boolean {
   return Boolean(
-    message && !message.sending && (message.text.trim() || message.attachments.length > 0),
+    message && !message.sending && (message.missingRecording || message.text.trim() || message.attachments.length > 0),
   );
 }
 
@@ -405,9 +451,13 @@ function persistable(current: DraftMessageStore): {
     const message = current[key];
     const attachments: StoredAttachment[] = [];
     for (const attachment of message.attachments) {
-      if (attachment.base64.length > budget) continue;
-      budget -= attachment.base64.length;
-      bytes[attachment.id] = attachment.base64;
+      if (attachment.native_input) {
+        bytes[attachment.id] = `recording:${attachment.base64.slice(0, attachment.base64.indexOf(',') + 1)}`;
+      } else {
+        if (attachment.base64.length > budget) continue;
+        budget -= attachment.base64.length;
+        bytes[attachment.id] = attachment.base64;
+      }
       staged.push(`${attachment.id}:${attachment.base64.length}`);
       attachments.push({
         id: attachment.id,
@@ -415,6 +465,7 @@ function persistable(current: DraftMessageStore): {
         media_type: attachment.media_type,
         size: attachment.size,
         reference: attachment.reference,
+        native_input: attachment.native_input,
       });
     }
     messages[key] = { ...message, attachments };
@@ -487,6 +538,12 @@ export async function flushDraftMessages(): Promise<void> {
     await push(DRAFT_ATTACHMENTS_KEY, staged);
   }
   await push(DRAFT_MESSAGES_KEY, words);
+  await Promise.all([...recordings].map(async ([id, write]) => {
+    await write;
+    if (recordings.get(id) !== write || Object.values(store ?? {}).some((m) => m.attachments.some((a) => a.id === id))) return;
+    recordings.delete(id);
+    await bridged(() => Filesystem.deleteFile(recordingFile(id)), () => undefined);
+  }));
 }
 
 let listening = false;

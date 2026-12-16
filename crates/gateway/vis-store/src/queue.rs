@@ -30,11 +30,19 @@ pub struct PendingTurn {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
+pub struct SentAttachments {
+    pub queued_turn_id: String,
+    pub into_turn_id: String,
+    pub attachments: Vec<NewAttachment>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct QueueUpdate {
     pub turns: Vec<PendingTurnInput>,
     pub hold: Option<Value>,
     pub owner: PendingOwner,
     pub sent_receipts: Vec<NewAggregate>,
+    pub sent_attachments: Vec<SentAttachments>,
     pub claimed_turn_id: Option<String>,
 }
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LiveVoiceSession } from './live-voice';
+import { LiveVoiceSession, cancellableVoiceTurn } from './live-voice';
 import type { LiveVoiceGateway, LiveVoiceView } from './live-voice';
 import type { LiveVoiceAudio, LiveVoiceControl } from './live-voice-audio';
 import { decodeVoiceFrame, encodeVoiceFrame, LIVE_VOICE_LIMITS as L } from './live-voice-protocol';
@@ -798,11 +798,73 @@ describe('hands-free live session', () => {
     await vi.advanceTimersByTimeAsync(30_000);
     expect(h.gateway.startLiveVoice).toHaveBeenCalledTimes(1);
   });
+  it('keeps cancellation on the running voice task after queued steering', async () => {
+    const h = harness();
+    await h.session.start();
+    h.ready();
+    h.commit();
+    const queued = '00000000-0000-4000-8000-000000000003';
+    h.emit({
+      type: 'utterance.admitted',
+      utterance_id: 2,
+      turn_id: queued,
+      idempotency_key: 'v:2',
+      status: 'queued',
+    });
+    h.emit({ type: 'session.state', state: { ...state, agent: 'running', running_turn_id: tid } });
+    expect(cancellableVoiceTurn(h.session.current())).toBe(tid);
+    h.session.cancelTask(queued);
+    h.session.cancelTask(tid);
+    expect(h.controls().filter((event) => event.type === 'task.cancel')).toEqual([
+      { type: 'task.cancel', turn_id: tid },
+    ]);
+  });
+  it.each(['queued', 'cancelling', 'terminal', 'idle'])(
+    'rejects stale cancellation when the agent is %s',
+    async (agent) => {
+      const h = harness();
+      await h.session.start();
+      h.ready();
+      h.commit();
+      h.emit({ type: 'session.state', state: { ...state, agent: 'running', running_turn_id: tid } });
+      h.emit({ type: 'session.state', state: { ...state, agent } });
+      h.session.cancelTask(tid);
+      expect(h.controls().some((event) => event.type === 'task.cancel')).toBe(false);
+      expect(cancellableVoiceTurn(h.session.current())).toBeNull();
+    },
+  );
+  it('never targets queued speech steering a text task', async () => {
+    const h = harness();
+    await h.session.start();
+    h.ready();
+    h.emit({
+      type: 'utterance.admitted',
+      utterance_id: 1,
+      turn_id: tid,
+      idempotency_key: 'v:1',
+      status: 'queued',
+    });
+    expect(cancellableVoiceTurn(h.session.current())).toBeNull();
+    h.session.cancelTask(tid);
+    expect(h.controls().some((event) => event.type === 'task.cancel')).toBe(false);
+    h.emit({ type: 'session.state', state: { ...state, agent: 'running' } });
+    expect(cancellableVoiceTurn(h.session.current())).toBeNull();
+  });
+  it('allows cancellation once the gateway promotes a queued voice task', async () => {
+    const h = harness();
+    await h.session.start();
+    h.ready();
+    h.emit({ type: 'session.state', state: { ...state, agent: 'queued' } });
+    h.emit({ type: 'session.state', state: { ...state, agent: 'running', running_turn_id: tid } });
+    h.session.cancelTask(tid);
+    expect(h.controls()).toContainEqual({ type: 'task.cancel', turn_id: tid });
+  });
   it('ending mode or stopping speech never cancels work; explicit cancel is ownership guarded', async () => {
     const h = harness();
     await h.session.start();
     h.ready();
     h.commit();
+    h.emit({ type: 'session.state', state: { ...state, agent: 'running', running_turn_id: tid } });
     h.session.interrupt();
     h.session.cancelTask('other');
     expect(h.controls().some((event) => event.type === 'task.cancel')).toBe(false);
