@@ -85,7 +85,7 @@ impl Services {
                 return self.app(request, tool, args).await;
             }
             "session.read_attachment" => return self.read_attachment(&request, args).await,
-            "session.view_media" => return self.view_media(&request, &Value::Object(args)).await,
+            "session.view_media" => return self.view_media(&request, Value::Object(args)).await,
             "session.shell_wait" => return self.shell_wait(&request, args).await,
             _ => {}
         }
@@ -266,14 +266,19 @@ impl Services {
         }
     }
 
-    async fn view_media(&self, request: &Request<'_>, args: &Value) -> Answer {
-        require_shape("view_media_request", args)?;
+    async fn view_media(&self, request: &Request<'_>, args: Value) -> Answer {
+        require_shape("view_media_request", &args)?;
+        let mut args = object(args)?;
+        let mut body = object(args.remove("request").ok_or_else(invalid)?)?;
         let op = args
             .get("operation")
             .and_then(Value::as_str)
             .ok_or_else(invalid)?;
-        let (mut body, path) = media_input(args.get("request").ok_or_else(invalid)?)?;
-        let attachment = if let Some(path) = path {
+        if let Some(base64) = body.remove("base64") {
+            body.insert("data".into(), tagged_bytes(base64));
+        }
+        let path = body.remove("path");
+        let attachment = if let Some(path) = path.as_ref().and_then(Value::as_str) {
             let row = self
                 .native_call(
                     request,
@@ -306,7 +311,7 @@ impl Services {
                     object(json!({"target":id}))?,
                 )
                 .await?;
-            body.insert("data".into(), json!({"__vis_bytes__":data}));
+            body.insert("data".into(), tagged_bytes(data));
             Some(id.to_owned())
         } else {
             None
@@ -320,7 +325,7 @@ impl Services {
         response_shape("view_media_reply", result)
     }
 
-    async fn app(&self, request: Request<'_>, tool: &str, args: Object) -> Answer {
+    async fn app(&self, request: Request<'_>, tool: &str, mut args: Object) -> Answer {
         let watch = args
             .get("operation")
             .is_some_and(|op| op == "watch" || op == "events");
@@ -333,7 +338,7 @@ impl Services {
         let views = request.gw.views();
         let sid = &self.dispatch.sid;
         if tool == "session.app_open" {
-            let view = args.get("view").cloned().ok_or_else(invalid)?;
+            let view = args.remove("view").ok_or_else(invalid)?;
             return views
                 .guest_app_open(request.gw, sid, &self.view_owner, view)
                 .await;
@@ -379,21 +384,17 @@ fn object(value: Value) -> Result<Object, ApiError> {
     Ok(map)
 }
 
-// The caller has already checked the complete view_media_request schema.
-fn media_input(input: &Value) -> Result<(Object, Option<&str>), ApiError> {
-    let mut body = input.as_object().cloned().ok_or_else(invalid)?;
-    let path = input.get("path").and_then(Value::as_str);
-    body.remove("path");
-    if let Some(base64) = body.remove("base64") {
-        body.insert("data".into(), json!({"__vis_bytes__":base64}));
-    }
-    Ok((body, path))
+fn tagged_bytes(data: Value) -> Value {
+    Value::Object(Object::from_iter([("__vis_bytes__".into(), data)]))
 }
 
 pub(super) fn media_reply(op: &str, body: &Value) -> Answer {
     let fields = crate::host::extensions::ui_media_fields(op, body)
         .map_err(|message| ApiError::new(400, "invalid-media", message))?;
-    Ok(json!({"fields":fields}))
+    Ok(Value::Object(Object::from_iter([(
+        "fields".into(),
+        fields,
+    )])))
 }
 
 pub(super) fn named(args: Object) -> HostArguments {

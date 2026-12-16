@@ -80,7 +80,7 @@ impl<'a> Rule<'a> {
             .any(|parts| !parts.is_empty() && parts.iter().all(|part| magic_part(part, bytes)))
     }
 
-    fn raw(&self, request: &Value) -> Result<Vec<u8>, String> {
+    fn raw<'b>(&self, request: &'b Value) -> Result<(&'b str, Vec<u8>), String> {
         let wrong = || self.source("input_type").to_owned();
         // The worker has no authorized path reader. Only accept explicitly tagged bytes.
         if request.get("path").is_some() {
@@ -105,7 +105,7 @@ impl<'a> Rule<'a> {
                 ]),
             ));
         }
-        base64_decode(data).ok_or_else(wrong)
+        Ok((data, base64_decode(data).ok_or_else(wrong)?))
     }
 
     fn requested<'b>(&self, request: &'b Value) -> Result<Option<&'b str>, String> {
@@ -228,11 +228,26 @@ fn dimensions(data: &[u8], kind: &str) -> Option<(u32, u32)> {
     }
 }
 
+// The decoder accepts missing padding and ignores unused bits in the last digit.
+// Only the final partial group can differ from the canonical encoding.
+fn canonical_data(encoded: &str, bytes: &[u8]) -> String {
+    let (whole, tail) = bytes.as_chunks::<3>();
+    if tail.is_empty() {
+        return encoded.to_owned();
+    }
+    let Some((prefix, _)) = encoded.split_at_checked(whole.len().saturating_mul(4)) else {
+        return base64_encode(bytes);
+    };
+    let mut result = String::with_capacity(prefix.len().saturating_add(4));
+    result.push_str(prefix);
+    result.push_str(&base64_encode(tail));
+    result
+}
+
 /// A picture object: check its type, data size and declared dimensions.
 fn declared_picture(rule: &Rule<'_>, value: &Value) -> Result<Value, String> {
-    let mut fields = value
+    let fields = value
         .as_object()
-        .cloned()
         .ok_or_else(|| "Give a picture object.".to_owned())?;
     let Some(kind) = value
         .get("media_type")
@@ -271,6 +286,7 @@ fn declared_picture(rule: &Rule<'_>, value: &Value) -> Result<Value, String> {
             "given_width":given_width.unwrap_or(&none), "given_height":given_height.unwrap_or(&none), "width":width, "height":height,
         })));
     }
+    let mut fields = fields.clone();
     fields.insert("width".into(), json!(width));
     fields.insert("height".into(), json!(height));
     Ok(Value::Object(fields))
@@ -278,7 +294,7 @@ fn declared_picture(rule: &Rule<'_>, value: &Value) -> Result<Value, String> {
 
 /// Tagged bytes: find the type from the magic number and read the dimensions.
 fn raw_picture(rule: &Rule<'_>, request: &Value) -> Result<Value, String> {
-    let bytes = rule.raw(request)?;
+    let (encoded, bytes) = rule.raw(request)?;
     let found = rule
         .types
         .iter()
@@ -296,7 +312,12 @@ fn raw_picture(rule: &Rule<'_>, request: &Value) -> Result<Value, String> {
         ));
     }
     let (width, height) = checked_dimensions(rule, &bytes, kind)?;
-    Ok(json!({"data":base64_encode(&bytes),"media_type":kind,"width":width,"height":height}))
+    Ok(Value::Object(serde_json::Map::from_iter([
+        ("media_type".into(), kind.into()),
+        ("width".into(), width.into()),
+        ("height".into(), height.into()),
+        ("data".into(), canonical_data(encoded, &bytes).into()),
+    ])))
 }
 
 fn picture(rule: &Rule<'_>, request: &Value) -> Result<Value, String> {
@@ -380,7 +401,7 @@ fn media(rule: &Rule<'_>, request: &Value) -> Result<Value, String> {
         }
         return Ok(Value::Object(value));
     }
-    let bytes = rule.raw(request)?;
+    let (encoded, bytes) = rule.raw(request)?;
     let found = if let Some(requested) = requested {
         if !rule.magic(&bytes, requested) {
             return Err(rule.error("media_magic", &json!({"media_type":requested})));
@@ -410,7 +431,11 @@ fn media(rule: &Rule<'_>, request: &Value) -> Result<Value, String> {
         let kind = explicit.cloned().or_else(|| kind.map(|v| json!(v)));
         return Err(rule.error("kind", &json!({"media_type":found,"kind":kind})));
     }
-    Ok(json!({"kind":found_kind,"media_type":found,"data":base64_encode(&bytes)}))
+    Ok(Value::Object(serde_json::Map::from_iter([
+        ("kind".into(), found_kind.into()),
+        ("media_type".into(), found.into()),
+        ("data".into(), canonical_data(encoded, &bytes).into()),
+    ])))
 }
 
 pub(in crate::host) fn reply(rule: &str, request: &Value) -> Result<Value, String> {
@@ -427,6 +452,14 @@ pub(in crate::host) fn reply(rule: &str, request: &Value) -> Result<Value, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decoded_data_uses_canonical_padding_and_tail_bits() {
+        for input in ["", "YWJj", "YWJjZA", "YWJjZB==", "YWJjZGX", "YWJjZGU="] {
+            let bytes = base64_decode(input).unwrap();
+            assert_eq!(canonical_data(input, &bytes), base64_encode(&bytes));
+        }
+    }
 
     #[test]
     fn pinned_media_requests_match_without_io() {
