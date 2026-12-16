@@ -1,13 +1,59 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import fixture from '../../../../contract/fixtures/message-links.json';
-import { OpenSessionContext } from '../lib/open-session';
+import { SessionEventsContext } from '../lib/session-events';
+import type { SessionSubscriptionHub } from '../lib/subscriptions';
+import type { SseEvent } from '../lib/types';
+import { OpenSessionContext, SessionLinksContext } from '../lib/open-session';
 import { OpenPathContext } from '../lib/open-path';
 import { longUrlLabel } from '../lib/web-links';
 import { Markdown, UserMessage } from './ChatContent';
 
 afterEach(cleanup);
+
+it('names session links from the list and reads a missing title once for both messages', async () => {
+  const known = 'd51567da-265e-46e4-b8de-b221d2b69163';
+  const other = '83d1d828-d2a1-45b2-bbdc-4a5fea1ec354';
+  const session = vi.fn().mockResolvedValue({ id: other, title: '  Another chat  ' });
+  const client = {
+    cachedSession: () => null,
+    cachedSessions: () => [{ id: known, title: 'Known chat', live: false, current_turn_id: null, server_time_ms: 0, turn_count: 0 }],
+    session,
+  };
+  const text = `vis_session_id#${known} and vis_session_id#${other}`;
+  render(
+    <SessionLinksContext.Provider value={client}>
+      <UserMessage>{text}</UserMessage>
+      <Markdown>{text}</Markdown>
+    </SessionLinksContext.Provider>,
+  );
+  expect(screen.getAllByRole('link', { name: 'Known chat' })).toHaveLength(2);
+  const links = await screen.findAllByRole('link', { name: 'Another chat' });
+  expect(links).toHaveLength(2);
+  expect(links[0].getAttribute('href')).toBe(`vis://s/${other}`);
+  expect(session).toHaveBeenCalledExactlyOnceWith(other);
+});
+
+it('keeps a renamed session title when a pending lookup finishes late', async () => {
+  const sid = 'd51567da-265e-46e4-b8de-b221d2b69163';
+  const client = {
+    cachedSession: () => null,
+    cachedSessions: () => null,
+    session: vi.fn().mockResolvedValue({ id: sid, title: 'Old' }),
+  };
+  let receive!: (event: SseEvent) => void;
+  const hub = { subscribeFleet(listener: typeof receive) { receive = listener; return () => {}; } } as unknown as SessionSubscriptionHub;
+  render(
+    <SessionEventsContext.Provider value={hub}>
+      <SessionLinksContext.Provider value={client}>
+        <Markdown>{`vis_session_id#${sid}`}</Markdown>
+      </SessionLinksContext.Provider>
+    </SessionEventsContext.Provider>,
+  );
+  await act(async () => receive({ type: 'session.title_updated', session_id: 'source', titled_session_id: sid, title: 'New' }));
+  expect(screen.getByRole('link').textContent).toBe('New');
+});
 
 it.each([UserMessage, Markdown])('opens a marked session from transcript prose (%#)', (Message) => {
   const sid = 'd51567da-265e-46e4-b8de-b221d2b69163';

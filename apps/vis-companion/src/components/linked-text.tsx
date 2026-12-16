@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 import { BrandLogo } from "./BrandLogo";
-import { useOpenSession } from "../lib/open-session";
+import { useOpenSession, useSessionLinkTitle } from "../lib/open-session";
 import { sessionDeepLink } from "../lib/router";
 import { linkedSessionId, messageLinkParts } from "../lib/message-links";
 import { fileLocation } from "../lib/file-links";
@@ -82,9 +82,11 @@ export function fileUrlLink(
 
 export function SessionLink({ sid, label }: { sid: string; label: string }) {
   const open = useOpenSession();
+  const title = useSessionLinkTitle(sid);
   return (
     <a
       href={sessionDeepLink(sid)}
+      title={title ? label : undefined}
       className={TEXT_LINK}
       onClick={(event) => {
         if (!open || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -92,7 +94,7 @@ export function SessionLink({ sid, label }: { sid: string; label: string }) {
         open(sid);
       }}
     >
-      {withMark(<BrandLogo className={LINK_MARK} />, label)}
+      {withMark(<BrandLogo className={LINK_MARK} />, title || label)}
     </a>
   );
 }

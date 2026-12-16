@@ -274,7 +274,7 @@ import { visibleAnsweredTurnCount } from '../lib/unread';
 import { App } from '@capacitor/app';
 
 import { OpenPathContext } from '../lib/open-path';
-import { OpenSessionContext } from '../lib/open-session';
+import { OpenSessionContext, SessionLinksContext } from '../lib/open-session';
 import { projectPath, sessionIsArchived } from '../lib/fleet';
 import { rootRelativePath } from '../lib/path';
 import { SessionRootsContext } from '../lib/session-roots';
@@ -7478,7 +7478,7 @@ export function SessionScreen({
         <OpenSessionContext.Provider value={onOpenCouncil ?? onOpenSession}>
         <ArtifactLinkContext.Provider value={artifactLinks}>
           <ProviderSettingsContext.Provider value={onManageProviders}>
-            {screen}
+            <SessionLinksContext.Provider value={client}>{screen}</SessionLinksContext.Provider>
           </ProviderSettingsContext.Provider>
         </ArtifactLinkContext.Provider>
         </OpenSessionContext.Provider>

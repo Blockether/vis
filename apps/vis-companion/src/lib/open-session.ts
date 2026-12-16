@@ -1,4 +1,6 @@
-import { createContext, useContext } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
+import type { GatewayClient } from './gateway';
+import { SessionEventsContext } from './session-events';
 import type { GatewayConn } from './types';
 
 /**
@@ -10,6 +12,49 @@ export const OpenSessionContext = createContext<((sid: string) => void) | null>(
 
 export function useOpenSession(): ((sid: string) => void) | null {
   return useContext(OpenSessionContext);
+}
+
+type SessionLinks = Pick<GatewayClient, 'cachedSession' | 'cachedSessions' | 'session'>;
+export const SessionLinksContext = createContext<SessionLinks | null>(null);
+
+// A prompt and its answer often link the same session. Share only pending reads on this gateway.
+const pendingTitles = new WeakMap<SessionLinks, Map<string, Promise<string | undefined>>>();
+
+function readTitle(client: SessionLinks, sid: string) {
+  const pending = pendingTitles.get(client) ?? new Map<string, Promise<string | undefined>>();
+  const held = pending.get(sid);
+  if (held) return held;
+  const read = client.session(sid).then((row) => row.title?.trim(), () => undefined)
+    .finally(() => pending.delete(sid));
+  pending.set(sid, read);
+  pendingTitles.set(client, pending);
+  return read;
+}
+
+export function useSessionLinkTitle(sid: string) {
+  const client = useContext(SessionLinksContext);
+  const events = useContext(SessionEventsContext);
+  const cached = client?.cachedSession(sid)?.title?.trim() ||
+    client?.cachedSessions()?.find((row) => row.id === sid)?.title?.trim();
+  const [resolved, setResolved] = useState<{ client: SessionLinks; sid: string; title: string }>();
+  useEffect(() => {
+    if (!client) return;
+    let pending = !cached;
+    if (pending) void readTitle(client, sid).then((title) => {
+      if (pending && title) setResolved({ client, sid, title });
+    });
+    const off = events?.subscribeFleet((event) => {
+      if (event.type !== 'session.title_updated' || typeof event.title !== 'string') return;
+      if ((event.titled_session_id ?? event.session_id ?? event.sid) !== sid) return;
+      pending = false;
+      setResolved({ client, sid, title: event.title.trim() });
+    });
+    return () => {
+      pending = false;
+      off?.();
+    };
+  }, [client, events, sid, cached]);
+  return resolved && resolved.client === client && resolved.sid === sid ? resolved.title : cached;
 }
 
 /** The session the shell shows, and how it got there. */
