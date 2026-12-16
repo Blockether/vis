@@ -94,8 +94,8 @@ describe('a queued message delivered into the turn', () => {
   });
 
   // User report: the paste was a full-width block that tore it out of the sentence.
-  it('keeps the chip in the sentence and opens the pasted text with a copy icon', () => {
-    const paste = 'Problem: crash\nActual: blank window';
+  it('keeps the final newline for copying without adding a blank row to the paste panel', () => {
+    const paste = 'Problem: crash\nActual: blank window\n';
     const { container } = render(
       <IterationTrace
         iterations={[
@@ -125,7 +125,8 @@ describe('a queued message delivered into the turn', () => {
     expect(panel.querySelector('[data-slot="copy-button"]')).toBeNull();
     expect(panel.querySelector('[data-slot="close-button"]')).not.toBeNull();
     const lines = Array.from(panel.querySelectorAll('[data-paste-body] > :not(:has([data-slot]))'), (line) => line.textContent);
-    expect(lines).toEqual(paste.split('\n'));
+    expect(chip.querySelector('code')?.textContent).toBe(paste);
+    expect(lines).toEqual(['Problem: crash', 'Actual: blank window']);
     fireEvent.keyDown(panel, { key: 'Escape' });
     expect(document.body.querySelector('[data-slot="popover-content"]')).toBeNull();
   });

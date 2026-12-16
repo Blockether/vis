@@ -6392,7 +6392,7 @@ function PasteChip({ summary, content }: { summary: string; content: string }) {
         data-paste-body
         className={`min-h-0 flex-1 overflow-auto overscroll-contain whitespace-pre-wrap break-words px-3 py-2 text-ui [&>:first-child]:pr-7 mouse:text-title text-you-message-foreground ${PROSE}`}
       >
-        <UserRequestText text={content} openPath={openPath} />
+        <UserRequestText text={content.replace(/\r?\n$/, '')} openPath={openPath} />
       </div>
     </InlineChip>
   );
