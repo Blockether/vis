@@ -1,6 +1,8 @@
 //! The transport-neutral Vis gateway. Hosts supply ports and forward requests.
 
 pub mod activity;
+#[cfg(test)]
+mod admission_tests;
 pub mod agents;
 mod coding;
 mod contract_data;
@@ -123,6 +125,8 @@ pub type Handler = for<'a> fn(
 
 #[derive(Debug)]
 pub struct Gateway {
+    #[cfg(test)]
+    verify_actor: Option<admission_tests::Verifier>,
     config: Config,
     ports: Ports,
     services: services::Services,
@@ -145,12 +149,16 @@ pub struct Gateway {
 
 // Single-user admission only. No transport or gateway secret identifies a person.
 enum Admission {
+    #[cfg(test)]
+    Actor(admission_tests::Principal),
     Public,
     PendingContent,
     Voice,
     Host,
     Private,
-    Gateway { exact: bool },
+    Gateway {
+        exact: bool,
+    },
 }
 
 fn unauthorized() -> ApiError {
@@ -175,6 +183,8 @@ impl Gateway {
         let started_at = ports.clock.monotonic_ms();
         let ticket_key = routes::tickets::key(&config.token, ports.random.as_ref());
         Self {
+            #[cfg(test)]
+            verify_actor: None,
             config,
             ports,
             services,
@@ -379,6 +389,26 @@ impl Gateway {
         response
     }
 
+    fn protected_admission(
+        &self,
+        request: &Request,
+        proof: Option<bool>,
+    ) -> Result<Admission, ApiError> {
+        #[cfg(test)]
+        if let Some(verify) = self.verify_actor {
+            return verify(request).map(Admission::Actor);
+        }
+        if let Some(exact) = proof {
+            Ok(Admission::Gateway { exact })
+        } else if request.is_owned_stdio() {
+            Ok(Admission::Host)
+        } else if !self.requires_token() {
+            Ok(Admission::Private)
+        } else {
+            Err(unauthorized())
+        }
+    }
+
     async fn admit(&self, request: &mut Request) -> Response {
         let path = request.path.as_str();
         let method = Method::parse(&request.method);
@@ -417,14 +447,11 @@ impl Gateway {
             Admission::PendingContent
         } else if open {
             Admission::Public
-        } else if let Some(exact) = proof {
-            Admission::Gateway { exact }
-        } else if request.is_owned_stdio() {
-            Admission::Host
-        } else if !self.requires_token() {
-            Admission::Private
         } else {
-            return unauthorized().response();
+            match self.protected_admission(request, proof) {
+                Ok(admission) => admission,
+                Err(error) => return error.response(),
+            }
         };
         request.admission = Some(admission);
         let lost = request
