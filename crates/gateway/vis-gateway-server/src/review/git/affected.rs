@@ -35,7 +35,7 @@ fn snapshot(root: &Path) -> Option<Value> {
             ".",
         ])
         .ok()?;
-    let mut bytes = checked(status, "Git status").ok()?;
+    let bytes = checked(status, "Git status").ok()?;
     let mut paths = BTreeSet::new();
     let mut total = 0_usize;
     for row in std::str::from_utf8(&bytes).ok()?.split('\0') {
@@ -66,8 +66,13 @@ fn snapshot(root: &Path) -> Option<Value> {
         }
         paths.insert(relative);
     }
-    // Status alone does not distinguish two edits of an already dirty file.
-    for path in &paths {
+    let revision = revision(root, &paths, bytes)?;
+    Some(json!({"complete":true,"revision":revision,"paths":paths}))
+}
+
+// Status alone does not distinguish two edits of an already dirty file.
+fn revision(root: &Path, paths: &BTreeSet<String>, mut bytes: Vec<u8>) -> Option<String> {
+    for path in paths {
         let file = root.join(path);
         if file
             .ancestors()
@@ -91,5 +96,5 @@ fn snapshot(root: &Path) -> Option<Value> {
             _ => return None,
         }
     }
-    Some(json!({"complete":true,"revision":sha256_hex(&bytes),"paths":paths}))
+    Some(sha256_hex(&bytes))
 }

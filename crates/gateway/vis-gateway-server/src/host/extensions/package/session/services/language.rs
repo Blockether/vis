@@ -68,14 +68,13 @@ impl Worker {
         }
         let queue = QUEUES.with_borrow_mut(|entries| {
             entries.retain(|(_, q)| q.strong_count() > 0);
-            for (owner, weak) in entries.iter() {
-                if owner.ptr_eq(gateway)
-                    && let Some(queue) = weak.upgrade()
-                    && queue.root == root
-                    && queue.policy == *policy
-                {
-                    return queue;
-                }
+            let existing = entries
+                .iter()
+                .filter(|(owner, _)| owner.ptr_eq(gateway))
+                .filter_map(|(_, weak)| weak.upgrade())
+                .find(|queue| queue.root == root && queue.policy == *policy);
+            if let Some(queue) = existing {
+                return queue;
             }
             let queue = Arc::new(Queue {
                 root: root.to_owned(),
