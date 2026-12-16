@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Report the start of each lint attribute whose reason says too little.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+# shellcheck disable=SC2016 # awk reads $0 as the current source line.
+git ls-files -z --cached --others --exclude-standard -- '*.rs' |
+    while IFS= read -r -d '' path; do
+        if [[ -f $path ]]; then printf './%s\0' "$path"; fi
+    done | xargs -0 awk '
+    FNR == 1 { start = 0 }
+    !start && /^[[:space:]]*#!?\[(allow|expect)\(/ { start = FNR }
+    start && match($0, /reason[[:space:]]*=[[:space:]]*"/) {
+        reason = substr($0, RSTART + RLENGTH)
+        sub(/".*/, "", reason)
+        text = tolower(reason)
+        sub(/^[[:space:]]+/, "", text)
+        sub(/[[:space:]]+$/, "", text)
+        sub(/[.!]+$/, "", text)
+        if (length(text) < 12 || text ~ /^(todo|fixme)|placeholder/) {
+            printf "%s:%d: weak lint reason: %s\n", FILENAME, start, reason
+            bad = 1
+        }
+        start = 0
+    }
+    /\)\]/ { start = 0 }
+    END { exit bad }
+' >&2

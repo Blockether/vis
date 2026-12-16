@@ -4,7 +4,7 @@ set -eu
 repo=$(mktemp -d)
 trap 'rm -rf "$repo"' EXIT
 mkdir -p "$repo/bin" "$repo/apps/vis-companion"
-cp bin/check bin/xtask "$repo/bin/"
+cp bin/check bin/check-layout bin/check-reasons "$repo/bin/"
 cp .gitignore "$repo/"
 cd "$repo"
 unset CI VIS_RELEASE_STD GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
@@ -84,19 +84,35 @@ rm other.rs
 git mv core.rs apps/vis-companion/b.ts
 quick
 
-# A second run uses the binary; dirty path dependencies invalidate it.
-unset CARGO_BUILD_TARGET CARGO_TARGET_DIR
-export VIS_XTASK_CACHE="$repo/.git/tools"
-mkdir -p crates/wire/vis-codec target/debug
-echo first >crates/wire/vis-codec/lib.rs
+# Both inner and outer attributes, including untracked files with spaces.
+cat >'lint test.rs' <<'EOF'
+#[derive(Debug)]
+let reason = "x";
+#[expect(dead_code, reason = "fields are trait objects without Debug")]
+EOF
+bin/check-reasons
+cat >>'lint test.rs' <<'EOF'
+#[expect(dead_code, reason = "fix")]
+#![allow(
+    clippy::panic,
+    reason = "TODO: explain later"
+)]
+#[allow(dead_code, reason = "a placeholder text")]
+#[expect(dead_code, reason = "dyn fields")]
+EOF
+if bin/check-reasons 2>.git/errors; then exit 1; fi
+for line in 4 5 9 10; do grep -q "lint test.rs:$line:" .git/errors; done
+rm 'lint test.rs'
+
+# Stub metadata so this test never needs a Rust toolchain.
+mkdir -p crates/demo apps/vis-tui/crates
 cat >bin/cargo <<'EOF'
 #!/bin/sh
-echo build >>.git/builds
-cp bin/npm target/debug/xtask
+[ "$1" = metadata ] || exit 42
+printf '{"packages":[{"manifest_path":"%s/crates/demo/Cargo.toml"}]}\n' "$(pwd -P)"
 EOF
-bin/xtask check >/dev/null
-bin/xtask check >/dev/null
-[ "$(cat .git/builds)" = build ]
-echo second >crates/wire/vis-codec/lib.rs
-bin/xtask check >/dev/null
-[ "$(wc -l <.git/builds)" -eq 2 ]
+touch crates/demo/Cargo.toml
+bin/check-layout
+touch apps/vis-tui/crates/Cargo.toml
+if bin/check-layout >.git/errors 2>&1; then exit 1; fi
+grep -q 'apps/vis-tui/crates/Cargo.toml' .git/errors

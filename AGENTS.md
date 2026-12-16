@@ -4,7 +4,7 @@ Only what the code does not tell you. Each line: situation -> what to do.
 
 ## Layout
 - One Cargo workspace. Rust library and gateway crates live in `crates/<group>/<crate>`, terminal client
-  crates in `apps/vis-tui/crates/`; `xtask check-layout` refuses others. Owners: `docs/subsystems/README.md`.
+  crates in `apps/vis-tui/crates/`; `bin/check-layout` refuses others. Owners: `docs/subsystems/README.md`.
 - One release with local inference. The gateway serves the Companion web build at `/`.
 - `contract/` owns wire keys, vocabulary, bounds and fixtures. A change there changes the gateway, the
   terminal client, the Companion and the SDK in the same work. Test wire values against it.
@@ -31,7 +31,7 @@ Only what the code does not tell you. Each line: situation -> what to do.
 - Snapshot test fails -> fix the code, never the snapshot.
 - New dependency -> a row in `docs/deps/<crate>.md`: why, and its size cost.
 - Lint exception -> `#[expect(lint, reason = "...")]`; the reason names the invariant
-  (`xtask -- reasons` refuses `fix`, `ok`, `temp`).
+  (`bin/check-reasons` refuses `fix`, `ok`, `temp`).
 - Repo path needed at run time -> look up from the current directory to the workspace `Cargo.toml`;
   never `env!("CARGO_MANIFEST_DIR")` (a shared build dir keeps a path from another checkout).
 
@@ -47,12 +47,13 @@ Only what the code does not tell you. Each line: situation -> what to do.
 ## Checks
 - Rust edit -> `cargo test --locked -j2 -p <crate>`; terminal client -> `-p vis-tui`.
 - Companion edit -> `npm ci && npm run typecheck` in `apps/vis-companion`.
-- Edit in `contract/schema/`, `contract/engine/` or another `xtask gen` input -> `bin/xtask gen`; commit
+- Edit in `contract/schema/`, `contract/engine/` or another `xtask gen` input -> `cargo run --locked -j2 -p xtask -- gen`; commit
   its outputs in the same commit. After a merge or rebase -> run `gen` again: generated files keep
   our side without a conflict (`.gitattributes`).
-- Before pushing, run the affected tests. Use the Rust REPL for quick probes. Full checks run in CI;
+- Before pushing, run the affected tests. Use `rs.repl_eval` for probes, `rs.run_tests` for focused tests and `rs.check` for Clippy.
+  Use Cargo for `--locked`, `-j2` and running generators; the Rust extension has no such options. Full checks run in CI;
   optional `bin/check` runs shell checks without compiling Rust. Use `--workspace` for Rust checks.
-- Lint count went down -> `bin/xtask lint-ratchet --lower` in the same commit.
+- Lint count went down -> `cargo run --locked -j2 -p xtask -- lint-ratchet --lower` in the same commit.
 - `bin/check` ends with `NOT RUN: ...` -> name those checks; never report "all checks pass".
 - Check or hook fails -> fix the cause; never `--no-verify`. Fails in code you did not touch -> name the
   file and the check in the answer and tell its owner in Council.

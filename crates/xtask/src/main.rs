@@ -3,7 +3,6 @@
 //!   cargo run -p xtask -- gen          write the generated files
 //!   cargo run -p xtask -- gen --check  fail if a generated file is stale
 //!   cargo run -p xtask -- lint-ratchet fail if a strict lint count goes up
-//!   cargo run -p xtask -- reasons      fail on an allow or expect reason that says nothing
 //!   cargo run -p xtask -- manual <dir> render the user manual
 //!   cargo run -p xtask -- bench run    time the waits of a person (see bench.rs)
 //!   cargo run -p xtask -- changelog    write the changelog from commit trailers
@@ -20,12 +19,10 @@ mod bench;
 mod changelog;
 mod config_schema;
 mod extension_schema;
-mod layout;
 mod lint_ratchet;
 mod manual;
 mod manual_md;
 mod openapi;
-mod reasons;
 mod runtime_names;
 mod speech_catalog;
 mod view_rules;
@@ -44,16 +41,13 @@ fn main() -> ExitCode {
         ["runtime-names", "--lower"] => runtime_names::check(&root, true),
         ["lint-ratchet", rest @ ..] => lint_ratchet::check(&root, rest),
         ["manual", rest @ ..] => manual::run(&root, rest).map_err(std::io::Error::other),
-        ["check-layout"] => layout::check(&root),
-        ["reasons"] => reasons::check(&root),
         ["changelog", rest @ ..] => changelog::run(&root, rest),
         #[cfg(unix)]
         ["bench", rest @ ..] => bench::run(&root, rest),
-        ["check"] => check(&root),
         ["gen"] => generate(&root, false),
         ["gen", "--check"] => generate(&root, true),
         _ => Err(std::io::Error::other(
-            "usage: xtask check | gen [--check] | runtime-names [--lower] | lint-ratchet [--lower] [--target <triple>] | check-layout | reasons | manual <out-dir> | changelog draft|release|notes|check | bench store|run [options]",
+            "usage: xtask gen [--check] | runtime-names [--lower] | lint-ratchet [--lower] [--target <triple>] | manual <out-dir> | changelog draft|release|notes|check | bench store|run [options]",
         )),
     };
     result.map_or_else(|error| fail(&error), |()| ExitCode::SUCCESS)
@@ -77,7 +71,7 @@ fn contract_documents(root: &Path) -> Vec<u8> {
     serde_json::to_vec(&documents).expect("encode contract schemas")
 }
 
-/// Cargo output: `CARGO_TARGET_DIR` when set (bin/wt worktrees), else `target` in the checkout.
+/// Cargo output: `CARGO_TARGET_DIR` when set, else `target` in the checkout.
 fn build_dir(root: &Path) -> PathBuf {
     root.join(std::env::var_os("CARGO_TARGET_DIR").unwrap_or_else(|| "target".into()))
 }
@@ -89,14 +83,6 @@ fn fail(error: &std::io::Error) -> ExitCode {
 
 fn pack(data: &[u8]) -> Vec<u8> {
     zstd::bulk::compress(data, 19).expect("compress generated asset")
-}
-
-fn check(root: &Path) -> std::io::Result<()> {
-    layout::check(root)?;
-    generate(root, true)?;
-    runtime_names::check(root, false)?;
-    reasons::check(root)?;
-    changelog::run(root, &["check"])
 }
 
 fn generate(root: &Path, check: bool) -> std::io::Result<()> {

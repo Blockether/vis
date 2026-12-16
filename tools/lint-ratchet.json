@@ -597,7 +597,7 @@
       "vis-store-sqlite": 8,
       "vis-testkit": 1,
       "vis-tools": 60,
-      "xtask": 35
+      "xtask": 34
     },
     "clippy::items_after_statements": {
       "vis-gateway-core": 7,
@@ -686,7 +686,7 @@
     },
     "clippy::print_stdout": {
       "vis-gateway-server": 2,
-      "xtask": 6
+      "xtask": 5
     },
     "clippy::single_match_else": {
       "vis-events": 1,

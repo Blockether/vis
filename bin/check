@@ -88,15 +88,6 @@ skip() {
     echo "not run: $1 ($2)"
 }
 finish() {
-    # Drop build files this run did not use: old versions of our crates pile up in each build dir.
-    if [ "$scope" = workspace ] && [ -n "${VIS_WT_NAME:-}" ] && [ -f sweep.timestamp ]; then
-        cargo sweep --file >/dev/null 2>&1 || true
-        rm -f sweep.timestamp
-    fi
-    if [ "$scope" = workspace ] && [ -n "${VIS_WT_NAME:-}" ] && [ -z "${CI:-}" ] &&
-        { [ "$strict" = 0 ] || [ -z "$not_run" ]; }; then
-        bin/wt seed "$VIS_WT_NAME"
-    fi
     if [ -z "$not_run" ]; then
         echo "ALL CHECKS RAN"
         exit 0
@@ -114,6 +105,7 @@ git ls-files -s | awk '$1 == "100755" { print $4 }' | while read -r f; do
     [ "$(head -c 2 "$f")" = "#!" ] || { echo "tracked executable is not a script: $f"; exit 1; }
 done
 echo "bin/check: $scope"
+bin/check-reasons
 if [ "$scope" = quick ]; then
     base=$(git merge-base HEAD origin/main 2>/dev/null || git rev-parse HEAD)
     git diff --check "$base" --
@@ -132,7 +124,7 @@ if [ "$scope" = quick ]; then
     while IFS= read -r path; do
         case "$path" in
             apps/vis-companion/*) companion=1 ;;
-            .gitignore|bin/check|bin/test-check|bin/wt|bin/wt-seed|bin/test-wt-seed|bin/xtask) checks=1 ;;
+            .gitignore|bin/check|bin/test-check|bin/check-layout|bin/check-reasons) checks=1 ;;
         esac
     done <<< "$changed
 $new"
@@ -151,9 +143,8 @@ $new"
     fi
     if (( checks )); then
         bin/test-check
-        bin/test-wt-seed
         if command -v shellcheck >/dev/null 2>&1; then
-            shellcheck bin/check bin/test-check bin/test-wt-seed bin/wt bin/xtask
+            shellcheck bin/check bin/test-check bin/check-layout bin/check-reasons
         else
             skip shellcheck "install shellcheck"
         fi
@@ -165,8 +156,10 @@ $new"
 fi
 cargo fmt --all -- --check
 bin/test-check
-bin/test-wt-seed
-bin/xtask check
+bin/check-layout
+cargo run --locked -q -j"$JOBS" -p xtask -- gen --check
+cargo run --locked -q -j"$JOBS" -p xtask -- runtime-names
+cargo run --locked -q -j"$JOBS" -p xtask -- changelog check
 # Structural rules: sgconfig.yml and tools/ast-grep. CI installs ast-grep; see docs/LINT.md.
 if command -v ast-grep >/dev/null 2>&1; then
     ast-grep test --skip-snapshot-tests
@@ -185,12 +178,8 @@ for tool in deny shear; do
         skip "$tool" "cargo install --locked cargo-$tool"
     fi
 done
-# The fast checks above end in seconds; the builds start here.
-if [ -n "${VIS_WT_NAME:-}" ] && command -v cargo-sweep >/dev/null 2>&1; then
-    cargo sweep --stamp >/dev/null
-fi
 cargo clippy -j"$JOBS" --workspace --all-targets -- -D warnings
-VIS_BUILD_JOBS="$JOBS" bin/xtask lint-ratchet
+VIS_BUILD_JOBS="$JOBS" cargo run --locked -q -j"$JOBS" -p xtask -- lint-ratchet
 cargo test -j"$JOBS" --workspace
 # Workspace integration tests already build the gateway.
 gateway=${CARGO_TARGET_DIR:-target}/debug/vis
@@ -230,7 +219,7 @@ if command -v rustup >/dev/null 2>&1; then
                 cargo check --locked -j"$JOBS" --target "$target" --workspace --all-targets --all-features
                 cargo clippy --locked -j"$JOBS" --target "$target" --workspace --all-targets --all-features -- -D warnings
                 if [ "$target" = x86_64-pc-windows-gnullvm ]; then
-                    VIS_BUILD_JOBS="$JOBS" bin/xtask lint-ratchet --target "$target"
+                    VIS_BUILD_JOBS="$JOBS" cargo run --locked -q -j"$JOBS" -p xtask -- lint-ratchet --target "$target"
                 fi
             else
                 skip "$target" "${target%%-*}-w64-mingw32-clang is not on PATH"
