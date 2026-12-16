@@ -1703,7 +1703,7 @@ export function SessionScreen({
   const outlineGlidingRef = useRef(false);
   const transcriptRef = useRef<HTMLDivElement>(null);
   // One user activation, one post-commit reveal. Keeping this as state (rather than
-  // calling scrollToEnd inside send) makes React mount the optimistic prompt before
+  // calling scrollToEnd inside send) lets React mount the prompt or queue row before
   // the scroller measures its new end.
   const [submitScrollRequest, setSubmitScrollRequest] = useState(0);
   // While the browser owns that smooth movement, the ordinary follow correctors must
@@ -4841,10 +4841,10 @@ export function SessionScreen({
     const pendingAttachments = ownedAttachments;
     const pendingPastes = pastes;
     const sent: GatewayAttachment[] = pendingAttachments;
+    setSubmitScrollRequest((request) => request + 1);
     // A locally or remotely observed running bubble means submit should enqueue without
     // replacing the answer currently streaming.
     if (running || runningTurn || queued.length) {
-      pinBeforeComposerGrowth();
       setAttachments([], pendingAttachments);
       setPrompt('');
       setPastes(new Map());
@@ -4911,7 +4911,6 @@ export function SessionScreen({
             attachments: sent.length ? sent : undefined,
           };
           runningTurnRef.current = started;
-          setSubmitScrollRequest((request) => request + 1);
           setRunningTurn(started);
         }
         if (composerRef.current?.value === '' && !attachmentsRef.current.length) {
@@ -4951,7 +4950,6 @@ export function SessionScreen({
       attachments: sent.length ? sent : undefined,
     };
     runningTurnRef.current = optimistic;
-    setSubmitScrollRequest((request) => request + 1);
     setRunningTurn(optimistic);
 
     const checkAttach = subscriptions.recovery(sid)?.beginSubmit() ?? (() => undefined);
@@ -5133,7 +5131,7 @@ export function SessionScreen({
     settle(2);
   }
 
-  // Measure before the keyboard or queue takes space from the transcript.
+  // Measure before the keyboard takes space from the transcript.
   // A reader in history keeps their position.
   function pinBeforeComposerGrowth() {
     const viewport = scrollRef.current;

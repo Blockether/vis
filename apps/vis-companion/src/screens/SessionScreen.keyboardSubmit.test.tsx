@@ -82,6 +82,27 @@ describe('sending from the native composer', () => {
     expect(keyboardHide).not.toHaveBeenCalled();
   });
 
+  it('returns to the live answer as soon as a message enters the queue', async () => {
+    renderSessionScreen({ client: { submitTurn: () => new Promise(() => {}) } });
+    const composer = await screen.findByLabelText('Message Vis');
+    fireEvent.change(composer, { target: { value: 'First prompt' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    const queue = await screen.findByRole('button', { name: 'Queue message' });
+    const viewport = screen.getByRole('region', { name: 'Transcript' });
+    Object.defineProperties(viewport, {
+      scrollHeight: { configurable: true, value: 1_200 },
+      clientHeight: { configurable: true, value: 600 },
+    });
+    viewport.scrollTop = 200;
+    fireEvent.scroll(viewport);
+    fireEvent.change(composer, { target: { value: 'Next prompt' } });
+    const scrollTo = vi.fn();
+    viewport.scrollTo = scrollTo;
+    fireEvent.click(queue);
+    await waitFor(() => expect(scrollTo).toHaveBeenCalledWith({ top: 600, behavior: 'smooth' }));
+    fireEvent(viewport, new Event('scrollend'));
+  });
+
   it('smoothly reveals the submitted prompt after it mounts', async () => {
     renderSessionScreen({
       client: { submitTurn: () => new Promise(() => {}) },
