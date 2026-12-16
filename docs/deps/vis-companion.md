@@ -11,6 +11,7 @@ The rows are the npm packages that the shadcn/ui component registry
 | `@radix-ui/react-slot` | `asChild`: a component gives its props and classes to its child element. | About 1 KB. |
 | `@radix-ui/react-switch` | `Switch`: the switch role, keyboard and form value. | About 2 KB, with Radix parts that the other Radix packages share. |
 | `@radix-ui/react-checkbox` | `Checkbox`: the checkbox role, the mixed state, keyboard and form value. | About 2 KB, with shared Radix parts. |
+| `@lobehub/icons-static-svg` | Provider logos in the usage bar. | About 4.5 KB for eight SVGs. |
 
 The markdown renderer (`apps/vis-companion/src/lib/markdown-render.ts`) uses the parts of
 `react-markdown` by name. They were already in the bundle through `react-markdown`, so they add nothing.
