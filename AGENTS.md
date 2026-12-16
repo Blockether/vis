@@ -35,37 +35,23 @@ Only what the code does not tell you. Each line: situation -> what to do.
 - Repo path needed at run time -> look up from the current directory to the workspace `Cargo.toml`;
   never `env!("CARGO_MANIFEST_DIR")` (a shared build dir keeps a path from another checkout).
 
-## Build and disk
-The Mac is shared by many sessions; each Rust build dir costs 5-15 GB.
+## Shared checkout
+- Work directly on `main` in the same checkout and `target/` as other sessions. No separate worktrees.
+- Check `git status` and both staged and unstaged diffs. Keep other edits, even in the same file.
+  Commit only your hunks. Use a private Git index if the real index has other changes.
+- Before pushing, check the commits in `origin/main..HEAD`. Coordinate unrelated commits in Council.
 - Commands run from the repo root with 2 jobs at most (`-j2`, `VIS_BUILD_JOBS=2`).
-- Change files -> your own worktree: `bin/wt new <name>`, run commands with `bin/wt run <name> -- <cmd>`,
-  push from there, `bin/wt rm <name>` after the push. The main checkout only follows `origin/main`:
-  sessions that build or rebase in it wait on each other's locks and break each other's rebases.
-  Never `git worktree add`, a worktree outside `.worktrees/`, or your own `CARGO_TARGET_DIR`: each
-  makes a private `target/` with incremental caches (one such tree reached 53 GB).
-- `bin/wt` links the worktree's `target` to `target/wt/<name>`, turns incremental caches off and shares
-  compiled dependencies through sccache (30 GB cap), also for plain `cargo` in the worktree.
-  On APFS, a successful local workspace check refreshes `target/wt-seed`. `bin/wt new` clones
-  registry dependencies from it, never local crates. `du` counts shared blocks in each clone.
-  `VIS_WT_APFS=0` skips both steps. `bin/wt seed <name>` refreshes it from a finished debug build.
-- `bin/check` refuses the main checkout and stops when less than 20 GB is free
-  (`VIS_CHECK_MIN_FREE_GB`). After a run it deletes build output the run did not use.
-- Disk low or a check fails with `No space left on device` -> `bin/wt ls`, `bin/wt rm` your finished
-  worktrees, `bin/wt sweep 1`. Never `rm` another session's worktree or build dir.
 - Delete only build output you made, or that its owner released in Council.
 - macOS arm64 CI runs on this Mac. Each job gets its own home, never the user's Vis state.
 
 ## Checks
 - Rust edit -> `cargo test --locked -j2 -p <crate>`; terminal client -> `-p vis-tui`.
-- Companion-only edit -> `bin/check` installs and typechecks the app. For mixed edits also run
-  `npm ci && npm run typecheck` in `apps/vis-companion`.
+- Companion edit -> `npm ci && npm run typecheck` in `apps/vis-companion`.
 - Edit in `contract/schema/`, `contract/engine/` or another `xtask gen` input -> `bin/xtask gen`; commit
   its outputs in the same commit. After a merge or rebase -> run `gen` again: generated files keep
   our side without a conflict (`.gitattributes`).
-- Before the push -> `bin/wt run <name> -- bin/check --detach`, then `bin/wt run <name> -- bin/check --wait`
-  until it exits. The run outlives your shell, so a timeout or restart does not lose the build.
-  Local checks use changes since the fork from `origin/main`. `--workspace` forces the Rust checks.
-  `bin/xtask` shares the built tool across worktrees; each runs it in its own checkout.
+- Before pushing, run the affected tests. Use the Rust REPL for quick probes. Full checks run in CI;
+  local `bin/check` is optional.
 - Lint count went down -> `bin/xtask lint-ratchet --lower` in the same commit.
 - `bin/check` ends with `NOT RUN: ...` -> name those checks; never report "all checks pass".
 - Check or hook fails -> fix the cause; never `--no-verify`. Fails in code you did not touch -> name the

@@ -8,7 +8,7 @@ cp bin/check bin/xtask "$repo/bin/"
 cp .gitignore "$repo/"
 cd "$repo"
 unset CI VIS_RELEASE_STD GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
-export VIS_CHECK_MAIN=1 VIS_CHECK_MIN_FREE_GB=0
+export VIS_CHECK_MIN_FREE_GB=0
 git init -q
 export PATH="$repo/bin:$PATH"
 cat >bin/cargo <<'EOF'
