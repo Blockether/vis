@@ -16,6 +16,20 @@ function Editor() {
     presets={{ balanced: [a, b], quality: [b], cost: [a] }} onChange={setValue} onAdd={() => {}} />;
 }
 
+it('fills only the active routing tab', async () => {
+  const user = userEvent.setup();
+  render(<Editor />);
+  const recommended = screen.getByRole('tab', { name: 'Recommended' });
+  const custom = screen.getByRole('tab', { name: 'Custom' });
+  expect(recommended).toHaveClass('bg-accent', 'font-bold');
+  expect(recommended).not.toHaveClass('rounded-full');
+  expect(recommended).not.toHaveClass('border-b');
+  expect(custom).not.toHaveClass('bg-accent');
+  await user.click(custom);
+  expect(custom).toHaveClass('bg-accent', 'font-bold');
+  expect(recommended).not.toHaveClass('bg-accent');
+});
+
 it('seeds Custom once and keeps edits across preset changes', async () => {
   const user = userEvent.setup();
   render(<Editor />);

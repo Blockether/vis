@@ -30,7 +30,8 @@ export function ModelPriorityEditor({ label, value, presets, available, labels, 
     update(next);
   }
   return (
-    <Tabs segmented label={label} choices={modes} selected={value.mode} className="space-y-0"
+    <Tabs label={label} choices={modes} selected={value.mode} className="space-y-0"
+      bar={{ className: 'flex min-h-13 items-stretch border-y border-edge-strong bg-panel-2' }}
       onSelect={(id) => onChange(id === 'custom'
         ? { ...value, mode: 'custom', custom: value.custom ?? models }
         : { ...value, mode: 'recommended' })}>
