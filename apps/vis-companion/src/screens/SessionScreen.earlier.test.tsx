@@ -29,15 +29,15 @@ const rows = (from: number, to: number) => Array.from({ length: to - from }, (_,
 function sessionHolding(
   held: number,
   total: number,
-  transcriptEarlier: () => Promise<unknown>,
+  transcriptEarlier: (signal: AbortSignal) => Promise<unknown>,
 ) {
   let offset = total - held;
   return renderSessionScreen({
     client: {
       cachedTranscript: () => rows(offset, total),
       transcriptWindow: () => ({ offset, total }),
-      transcriptEarlier: () =>
-        transcriptEarlier().then((older) => {
+      transcriptEarlier: (_sid: string, signal: AbortSignal) =>
+        transcriptEarlier(signal).then((older) => {
           offset = 0;
           return older;
         }),
@@ -166,6 +166,28 @@ describe('scrolling up to the oldest turn', () => {
       expect(screen.getByText('Turn 31')).toBeInTheDocument();
     });
     expect(transcriptEarlier).toHaveBeenCalledOnce();
+  });
+
+  it('keeps paging without a retry prompt when the same session renews its subscription', async () => {
+    const message = 'network error: The operation was aborted.';
+    const transcriptEarlier = vi.fn(async (_signal: AbortSignal) => rows(0, 30))
+      .mockImplementationOnce((signal) => new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(new Error(message)), { once: true });
+      }));
+    const view = sessionHolding(6, 30, transcriptEarlier);
+    await screen.findByText('Turn 24');
+    await waitFor(() => {
+      scrollNearOldest();
+      expect(transcriptEarlier).toHaveBeenCalledOnce();
+    });
+    await act(async () => view.rerenderSession('s1'));
+    expect(transcriptEarlier.mock.calls[0][0].aborted).toBe(true);
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try loading earlier turns again' })).not.toBeInTheDocument();
+    await waitFor(() => {
+      scrollNearOldest();
+      expect(transcriptEarlier).toHaveBeenCalledTimes(2);
+    });
   });
 
   it('waits for the reader to retry a failed page', async () => {

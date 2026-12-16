@@ -6222,7 +6222,7 @@ export function SessionScreen({
         setEarlierRemaining(client.transcriptWindow(sid).offset);
       })
       .catch((cause: unknown) => {
-        if (earlierSidRef.current !== asked) return;
+        if (signal?.aborted || earlierSidRef.current !== asked) return;
         // A failed page waits for the reader's retry, not for the next scroll past it.
         setEarlierFailed(true);
         setError((cause as Error).message);
