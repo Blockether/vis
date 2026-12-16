@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { GatewayClient } from '../lib/gateway';
 import type { FileSuggestion } from '../lib/types';
-import { ChevronIcon, CollapseAllIcon, ExpandAllIcon, FileTreeIcon, FileTypeIcon, HiddenFilesIcon, RefreshIcon } from './icons';
+import { ChevronIcon, CircleSlashIcon, CollapseAllIcon, ExpandAllIcon, FileTreeIcon, FileTypeIcon, HiddenFilesIcon, RefreshIcon } from './icons';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 
@@ -9,7 +9,28 @@ const TREE_LIMIT = 1000;
 const toggleClass = 'aria-expanded:bg-accent aria-expanded:text-accent-foreground aria-expanded:enabled:hover:text-accent-foreground';
 const rowClass = 'flex min-h-11 w-full items-center gap-1.5 rounded-md px-2 text-left hover:bg-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent mouse:min-h-7';
 
+const badges = new Map([
+  ['untracked', ['U', 'Untracked', 'text-ok']],
+  ['added', ['A', 'Added', 'text-ok']],
+  ['modified', ['M', 'Modified', 'text-warn']],
+  ['conflicted', ['!', 'Conflicted', 'text-err']],
+  ['ignored', ['', 'Ignored', 'text-dialog-hint']],
+]);
+
+function GitBadge({ status }: { status?: string }) {
+  const badge = status && badges.get(status);
+  if (!badge) return null;
+  const [mark, label, color] = badge;
+  return (
+    <span role="img" aria-label={label} title={label}
+      className={`ml-auto flex w-4 shrink-0 justify-center font-mono text-meta font-semibold ${color}`}>
+      {mark || <CircleSlashIcon className="size-3.5" />}
+    </span>
+  );
+}
+
 interface Folder {
+  status?: string;
   folders: Map<string, Folder>;
   files: FileSuggestion[];
 }
@@ -27,7 +48,8 @@ function fileIndex(rows: FileSuggestion[]) {
       folder.folders.set(name, child);
       folder = child;
     }
-    if (!file.name.endsWith('/')) folder.files.push(file);
+    if (file.name.endsWith('/')) folder.status = file.status;
+    else folder.files.push(file);
   }
   return { root, paths };
 }
@@ -101,6 +123,7 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
         <FileTypeIcon path={file.name} className="size-4 shrink-0 text-dialog-hint" />
         <span className="truncate">{name}</span>
         {query && <span className="min-w-0 flex-1 truncate text-meta text-dialog-hint">{file.name.slice(0, file.name.lastIndexOf('/') + 1)}</span>}
+        <GitBadge status={file.status} />
       </Button>
     );
   }
@@ -120,6 +143,7 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
                 }}>
                 <ChevronIcon open={open} className="size-4 shrink-0 text-dialog-hint" />
                 <span className="truncate">{name}</span>
+                <GitBadge status={folder.folders.get(name)?.status} />
               </Button>
               {open && <div className="ml-4 border-l border-edge pl-1">{branch(folder.folders.get(name)!, path)}</div>}
             </div>

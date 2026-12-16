@@ -58,6 +58,28 @@ impl Repo {
     }
 }
 
+#[test]
+fn file_badges_match_only_listed_paths_under_the_session_root() {
+    let repo = Repo::new();
+    let root = repo.0.join("project");
+    fs::create_dir(&root).unwrap();
+    repo.write("project/.gitignore", "cache/\n*.log\n");
+    repo.write("project/main.rs", "old");
+    repo.commit();
+    repo.write("project/main.rs", "new");
+    repo.write("project/new file", "");
+    fs::create_dir(root.join("cache")).unwrap();
+    repo.write("project/cache/info", "");
+    repo.write("project/test.log", "");
+    let mut rows = json!([{"name":"main.rs"},{"name":"new file"},{"name":"cache/"},{"name":"test.log"},{"name":".gitignore","status":"clean"}]);
+    super::file_badges(&root, &mut rows);
+    assert_eq!(rows[0]["status"], "modified");
+    assert_eq!(rows[1]["status"], "untracked");
+    assert_eq!(rows[2]["status"], "ignored");
+    assert_eq!(rows[3]["status"], "ignored");
+    assert_eq!(rows[4]["status"], "clean");
+}
+
 impl Drop for Repo {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);

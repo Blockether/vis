@@ -10,6 +10,8 @@ mod actions;
 mod affected;
 pub(crate) use affected::language_changes;
 mod compare;
+mod files;
+pub(crate) use files::file_badges;
 mod process;
 
 use process::{Git, Repository};

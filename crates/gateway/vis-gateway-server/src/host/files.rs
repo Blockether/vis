@@ -274,6 +274,16 @@ impl FileHost for SessionFiles {
             let grant = self.grant(sid.ok_or_else(unavailable)?).await?;
             match call {
                 FileCall::Sdk(action) => grant.sdk_action(action).await,
+                FileCall::Suggest { .. } => {
+                    let root = grant.scope.root.clone();
+                    let mut rows = grant.read_action(call).await.map_err(file_error)?;
+                    crate::host::spawn_blocking(move || {
+                        crate::review::file_badges(&root, &mut rows);
+                        rows
+                    })
+                    .await
+                    .map_err(|_| unavailable())
+                }
                 _ => grant.read_action(call).await.map_err(file_error),
             }
         })

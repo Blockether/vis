@@ -5,6 +5,19 @@ import { FileFinder } from './FileFinder';
 
 afterEach(cleanup);
 
+it('marks Git status on the right in folders and search results', async () => {
+  const suggestFiles = async () => [
+    { name: 'new.ts', size: '', age: '', status: 'untracked' },
+    { name: 'cache/', size: '', age: '', status: 'ignored' },
+    { name: 'main.ts', size: '', age: '', status: 'modified' },
+  ];
+  render(<FileFinder client={{ suggestFiles }} sid="s1" hasFiles={false} onOpen={vi.fn()} />);
+  expect(await screen.findByTitle('Untracked')).toHaveTextContent('U');
+  expect(screen.getByTitle('Ignored')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Find files'), { target: { value: 'main' } });
+  expect(await screen.findByTitle('Modified')).toHaveTextContent('M');
+});
+
 function setup(hasFiles = false) {
   const onOpen = vi.fn();
   const suggestFiles = vi.fn(async (_sid: string, query: string, _signal?: AbortSignal, _limit?: number, hidden = false, folder?: string) =>
