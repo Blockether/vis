@@ -19,6 +19,7 @@ include!("launch.rs");
 #[derive(Debug)]
 pub(crate) struct Process {
     child: Option<Box<dyn WorkerProcess>>,
+    #[cfg(target_os = "linux")]
     spawn_thread: Option<mpsc::Sender<()>>,
 }
 
@@ -43,17 +44,18 @@ impl Process {
         thread::Builder::new()
             .name("vis-runtime-spawn".into())
             .spawn(move || {
+                #[cfg(target_os = "linux")]
                 let (keep_alive, park_thread) = mpsc::channel();
                 let result = launcher.spawn(command, purpose, stdio).map(|child| Self {
                     child: Some(child),
+                    #[cfg(target_os = "linux")]
                     spawn_thread: Some(keep_alive),
                 });
+                // If the caller timed out, dropping the result stops the late child.
+                drop(send.send(result));
                 // Linux's parent-death signal follows the spawning thread.
-                // Keep it alive until the process is reaped. A late spawn is
-                // dropped (and reaped here) when the receiver is already gone.
-                if send.send(result).is_ok() {
-                    let _ = park_thread.recv();
-                }
+                #[cfg(target_os = "linux")]
+                let _ = park_thread.recv();
             })
             .map_err(|e| io::Error::new(e.kind(), format!("create runtime spawn thread: {e}")))?;
         receive.receive_by(deadline, "spawn")?.map_err(|error| {
@@ -109,6 +111,7 @@ impl Process {
             return Ok(());
         };
         let deadline = Instant::now() + STOP_LIMIT;
+        #[cfg(target_os = "linux")]
         let spawn_thread = self.spawn_thread.take();
         let captured = child.capture_descendants(scope);
         close_peer();
@@ -126,6 +129,7 @@ impl Process {
         if !reaped && !wait_reaped(&mut *child, deadline) {
             // Keep the spawning thread alive while the process is reaped.
             thread::spawn(move || {
+                #[cfg(target_os = "linux")]
                 let _spawn_thread = spawn_thread;
                 let _ = child.wait();
             });

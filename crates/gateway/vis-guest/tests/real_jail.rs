@@ -76,7 +76,7 @@ fn real_seatbelt_allows_one_write_and_blocks_denied_paths() {
             LaunchPurpose::Version,
             LaunchStdio {
                 stdout: None,
-                stderr: Some(fs::File::create(&log).unwrap()),
+                stderr: Some(fs::File::create(&log).unwrap().into()),
             },
         )
         .unwrap();
@@ -125,7 +125,7 @@ fn git_runs_in_the_jail_through_the_xcode_shims() {
             LaunchPurpose::Version,
             LaunchStdio {
                 stdout: Some(fs::File::create(&log).unwrap()),
-                stderr: Some(fs::File::create(root.join("err")).unwrap()),
+                stderr: Some(fs::File::create(root.join("err")).unwrap().into()),
             },
         )
         .unwrap();
@@ -308,7 +308,7 @@ fn linux_shell(
             LaunchPurpose::Version,
             LaunchStdio {
                 stdout: None,
-                stderr: Some(fs::File::create(&log).unwrap()),
+                stderr: Some(fs::File::create(&log).unwrap().into()),
             },
         )
         .unwrap();

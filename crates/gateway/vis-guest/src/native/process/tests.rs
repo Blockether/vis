@@ -60,7 +60,7 @@ impl WorkerProcess for TestChild {
 }
 
 #[test]
-fn keep_the_spawning_thread_until_reaping_and_preserve_children_on_eof() {
+fn keep_the_spawning_thread_only_on_linux_and_preserve_children_on_eof() {
     let (end, thread_ended) = mpsc::channel();
     let events = Arc::new(Mutex::new(Vec::new()));
     let mut process = Process::spawn_package(
@@ -71,16 +71,56 @@ fn keep_the_spawning_thread_until_reaping_and_preserve_children_on_eof() {
         Instant::now() + Duration::from_secs(3),
     )
     .unwrap();
+    #[cfg(target_os = "linux")]
     assert!(matches!(
-        thread_ended.try_recv(),
-        Err(mpsc::TryRecvError::Empty)
+        thread_ended.recv_timeout(Duration::from_millis(100)),
+        Err(mpsc::RecvTimeoutError::Timeout)
     ));
+    #[cfg(not(target_os = "linux"))]
+    thread_ended.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(process.id(), Some(999));
     process
         .stop(StopScope::Worker, || events.lock().unwrap().push("eof"))
         .unwrap();
+    #[cfg(target_os = "linux")]
     thread_ended.recv_timeout(Duration::from_secs(3)).unwrap();
     assert!(process.id().is_none());
     assert_eq!(*events.lock().unwrap(), ["capture", "eof"]);
+}
+
+#[test]
+fn a_spawn_that_finishes_after_the_deadline_still_stops_the_tree() {
+    struct Blocked(Mutex<mpsc::Receiver<()>>, TestLauncher);
+    impl Launcher for Blocked {
+        fn spawn(
+            &self,
+            command: Command,
+            purpose: LaunchPurpose,
+            stdio: LaunchStdio,
+        ) -> io::Result<Box<dyn WorkerProcess>> {
+            self.0
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(3))
+                .unwrap();
+            self.1.spawn(command, purpose, stdio)
+        }
+    }
+
+    let (release, gate) = mpsc::channel();
+    let (end, thread_ended) = mpsc::channel();
+    let events = Arc::new(Mutex::new(vec!["eof"]));
+    let result = Process::spawn_package(
+        Arc::new(Blocked(Mutex::new(gate), TestLauncher(end, events.clone()))),
+        Command::new("unused-test-command"),
+        LaunchPurpose::Version,
+        LaunchStdio::default(),
+        Instant::now(),
+    );
+    assert!(matches!(result, Err(Error::Deadline("spawn"))));
+    release.send(()).unwrap();
+    thread_ended.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(*events.lock().unwrap(), ["eof", "capture", "term", "kill"]);
 }
 
 #[cfg(unix)]

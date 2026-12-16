@@ -73,7 +73,7 @@ impl<L: Launcher> Launcher for TestLauncher<L> {
             std::os::windows::io::AsHandle::as_handle(&std::io::stderr()).try_clone_to_owned()?;
         #[cfg(unix)]
         let handle = std::os::fd::AsFd::as_fd(&std::io::stderr()).try_clone_to_owned()?;
-        stdio.stderr = Some(handle.into());
+        stdio.stderr = Some(std::fs::File::from(handle).into());
         self.0.spawn(command, purpose, stdio)
     }
 }

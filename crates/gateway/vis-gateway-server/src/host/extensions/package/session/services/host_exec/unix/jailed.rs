@@ -191,7 +191,7 @@ pub(in super::super) fn spawn(
         &profile,
         LaunchStdio {
             stdout: Some(io.output(1)?),
-            stderr: Some(io.output(2)?),
+            stderr: Some(io.output(2)?.into()),
         },
         Some(io.input()?),
     )

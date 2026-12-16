@@ -9,7 +9,6 @@ use crate::{
 use std::{
     ffi::{OsStr, OsString},
     fmt,
-    fs::File,
     io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Command, ExitStatus},
@@ -581,7 +580,7 @@ fn copy_output(
 /// Copy merged output to the host file, or discard it.
 fn drain_output(
     source: Option<vis_guest::jail::WindowsStream>,
-    output: Option<File>,
+    output: Option<impl Write + Send + 'static>,
 ) -> io::Result<()> {
     if let Some(mut source) = source {
         thread::Builder::new()
@@ -895,7 +894,7 @@ fn host_worker(
     stdio: LaunchStdio,
 ) -> io::Result<Box<dyn WorkerProcess>> {
     user_environment(&mut command);
-    stdio.apply_for(&mut command, purpose);
+    stdio.apply_for(&mut command, purpose)?;
     Ok(Box::new(Host::spawn(&mut command)?))
 }
 
@@ -1538,7 +1537,7 @@ mod tests {
             ),
         ]);
         let stdio = LaunchStdio {
-            stdout: Some(File::create(&log).unwrap()),
+            stdout: Some(fs::File::create(&log).unwrap()),
             stderr: None,
         };
         let mut child =

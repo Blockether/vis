@@ -1,10 +1,14 @@
 //! Run the extension package protocol over inherited pipes.
 
 mod evidence;
+pub use evidence::LaunchStderr;
 mod shared;
+mod spares;
+mod writer;
 
 use shared::Sharing;
 pub use shared::{SharedExtension, SharedPackage};
+use writer::Writer;
 
 use crate::native::{
     CallbackCancel, Error, HostCalls, HostRequest, LaunchPurpose, LaunchStdio, Launcher, Package,
@@ -21,14 +25,13 @@ use crate::{
         discovery_entry,
     },
 };
-use serde::Serialize;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
     future::poll_fn,
     io,
-    io::{Read, Write},
+    io::Read,
     path::PathBuf,
     sync::{
         Arc, Mutex, PoisonError,
@@ -164,10 +167,10 @@ impl PackageRuntime {
         let purpose = LaunchPurpose::Extension {
             run_dir: self.scratch,
         };
-        let stdio = match &self.logs {
-            Some(dir) => evidence::worker_logs(dir).map_err(io_fault)?,
-            None => LaunchStdio::default(),
-        };
+        let stdio = self
+            .logs
+            .as_deref()
+            .map_or_else(LaunchStdio::default, LaunchStdio::worker_logs);
         let mut process = Process::spawn_package(self.launcher, command, purpose, stdio, deadline)
             .map_err(|error| {
                 crate::log::line(
@@ -178,7 +181,7 @@ impl PackageRuntime {
             })?;
         let pipes = process.take_control().map_err(io_fault)?;
         let live = Arc::new(Live {
-            writer: start_writer(pipes.write)?,
+            writer: Arc::new(Mutex::new(Writer::new(pipes.write))),
             seq: Arc::default(),
             sharing,
             state: Mutex::new(State::default()),
@@ -232,20 +235,18 @@ fn off_thread<'a, T: Send + 'static>(
         waiter: None,
     }));
     let send = Arc::clone(&receipt);
-    let started = thread::Builder::new()
-        .name("vis-runtime-request".into())
-        .spawn(move || {
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))
-                .unwrap_or_else(|_| Err(protocol()));
-            let waiter = {
-                let mut shared = send.lock().unwrap_or_else(PoisonError::into_inner);
-                shared.result = Some(result);
-                shared.waiter.take()
-            };
-            if let Some(waiter) = waiter {
-                waiter.wake();
-            }
-        });
+    let started = spares::dispatch(move || {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))
+            .unwrap_or_else(|_| Err(protocol()));
+        let waiter = {
+            let mut shared = send.lock().unwrap_or_else(PoisonError::into_inner);
+            shared.result = Some(result);
+            shared.waiter.take()
+        };
+        if let Some(waiter) = waiter {
+            waiter.wake();
+        }
+    });
     if let Err(error) = started {
         return Box::pin(async move { Err(io_fault(error)) });
     }
@@ -495,9 +496,9 @@ impl Live {
     ) -> Answer {
         let (body, id, wait, until) = {
             // Serialize admission and writes to keep request IDs in wire order.
-            let writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
             let (body, id, wait, until) = self.admit(op, mode)?;
-            if let Err(error) = send(&writer, &body) {
+            if let Err(error) = writer.send(&body) {
                 drop(writer);
                 self.close(error.clone());
                 return Err(error);
@@ -845,10 +846,10 @@ impl Live {
             Ok(value) => Reply::Value { id, value },
             Err(error) => Reply::Error { id, error },
         };
-        send(
-            &self.writer.lock().unwrap_or_else(PoisonError::into_inner),
-            &reply,
-        )
+        self.writer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .send(&reply)
     }
 
     fn reverse(
@@ -1062,40 +1063,6 @@ fn valid_text(value: &str, max: usize) -> bool {
     !value.trim().is_empty() && value.chars().count() <= max
 }
 
-type WriteJob = (Vec<u8>, mpsc::SyncSender<Result<(), Fault>>);
-type Writer = mpsc::SyncSender<WriteJob>;
-
-fn start_writer(mut pipe: impl Write + Send + 'static) -> Result<Arc<Mutex<Writer>>, Fault> {
-    let (writer, pending) = mpsc::sync_channel::<WriteJob>(1);
-    thread::Builder::new()
-        .name("vis-extension-writer".into())
-        .spawn(move || {
-            while let Ok((bytes, ack)) = pending.recv() {
-                let result = pipe.write_all(&bytes).map_err(io_fault);
-                let failed = result.is_err();
-                let _ = ack.send(result);
-                if failed {
-                    break;
-                }
-            }
-        })
-        .map_err(io_fault)?;
-    Ok(Arc::new(Mutex::new(writer)))
-}
-
-fn send(writer: &Writer, frame: &impl Serialize) -> Result<(), Fault> {
-    let bytes = encode(frame, Framing::Lines).map_err(|_| protocol())?;
-    if bytes.len() > FRAME_BYTES + 1 {
-        return Err(protocol());
-    }
-    let (ack, done) = mpsc::sync_channel(1);
-    writer.try_send((bytes, ack)).map_err(|_| stopped())?;
-    done.recv_timeout(REQUEST).map_err(|error| match error {
-        mpsc::RecvTimeoutError::Timeout => timeout(),
-        mpsc::RecvTimeoutError::Disconnected => stopped(),
-    })?
-}
-
 #[cold]
 #[inline(never)]
 fn fault(code: &str, message: &str) -> Fault {
@@ -1163,7 +1130,7 @@ mod tests {
     use super::*;
     use crate::runtime::Hello;
     use serde_json::json;
-    use std::io::{BufRead, BufReader, PipeReader, PipeWriter, pipe};
+    use std::io::{BufRead, BufReader, PipeReader, PipeWriter, Write, pipe};
 
     pub(super) struct Peer(BufReader<PipeReader>, PipeWriter);
 
@@ -1243,7 +1210,7 @@ mod tests {
         let (input, guest_write) = pipe().unwrap();
         let (guest_read, output) = pipe().unwrap();
         let live = Arc::new(Live {
-            writer: start_writer(output).unwrap(),
+            writer: Arc::new(Mutex::new(Writer::new(Box::new(output)))),
             seq: Arc::default(),
             sharing,
             state: Mutex::default(),

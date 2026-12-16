@@ -197,7 +197,7 @@ fn pipe((mut child, streams): (Child, Streams)) -> io::Result<ProcessPipe> {
     if let Some(stderr) = streams.stderr {
         child
             .pumps
-            .push(pump(stderr, Vec::new(), Arc::clone(&child.stop))?);
+            .push(pump(stderr, Vec::<File>::new(), Arc::clone(&child.stop))?);
     }
     Ok(ProcessPipe {
         stdin,
@@ -865,7 +865,7 @@ fn nonblocking(file: &File) -> io::Result<()> {
 
 fn pump(
     mut source: File,
-    mut sinks: Vec<File>,
+    mut sinks: Vec<impl Write + Send + 'static>,
     stop: Arc<Stop>,
 ) -> io::Result<JoinHandle<io::Result<()>>> {
     nonblocking(&source).map_err(stage("set output pipe nonblocking"))?;
@@ -1017,6 +1017,24 @@ fn pump_input(
 mod stop_tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn worker_stderr_drains_past_the_cap_and_stops_with_an_open_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = LaunchStdio::worker_logs(dir.path()).stderr.unwrap();
+        let (reader, mut writer) = io::pipe().unwrap();
+        let source = File::from(std::os::fd::OwnedFd::from(reader));
+        let stop = Stop::new().unwrap();
+        let drain = pump(source, vec![log], Arc::clone(&stop)).unwrap();
+        writer.write_all(&vec![b'x'; 1024 * 1024]).unwrap();
+        stop.set();
+        drain.join().unwrap().unwrap();
+        drop(writer);
+        assert_eq!(
+            std::fs::read(dir.path().join("worker.log")).unwrap(),
+            vec![b'x'; 64 * 1024]
+        );
+    }
 
     #[test]
     fn an_idle_pump_sleeps_until_data_or_stop() {

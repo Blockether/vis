@@ -27,7 +27,7 @@ impl Launcher for TestLauncher {
         purpose: LaunchPurpose,
         stdio: LaunchStdio,
     ) -> io::Result<Box<dyn WorkerProcess>> {
-        stdio.apply_for(&mut command, &purpose);
+        stdio.apply_for(&mut command, &purpose)?;
         Ok(Box::new(TestChild(command.spawn()?)))
     }
 }

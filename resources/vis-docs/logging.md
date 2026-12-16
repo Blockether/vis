@@ -12,8 +12,7 @@ Paths below start in the dated folder. Parts in angle brackets vary by run.
 | --- | --- | --- |
 | Output of a managed gateway start, startup failures included | `gateway-boot-<database-hash>-<time>-<PID>.log` | Text |
 | Model call retries and fallbacks of a session, with the provider error | `routing/<session>.jsonl` | JSON Lines |
-| Startup output and errors of an extension worker | `runtime-<id>/worker.log` | Text |
-| Standard output of an extension worker | `runtime-<id>/worker-stdout.log` | Text |
+| First 64 KiB of an extension worker’s standard error | `runtime-<id>/worker.log` | Text |
 
 | Other logs | Where to look |
 | --- | --- |

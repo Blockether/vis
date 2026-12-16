@@ -42,23 +42,30 @@ impl ControlPipes {
 #[derive(Debug, Default)]
 pub struct LaunchStdio {
     pub stdout: Option<File>,
-    pub stderr: Option<File>,
+    pub stderr: Option<super::LaunchStderr>,
 }
 
 impl LaunchStdio {
     /// Set all three streams on a standard command (for example in a test adapter).
-    pub fn apply_for(self, command: &mut Command, purpose: &LaunchPurpose) {
-        self.apply(command);
+    pub fn apply_for(self, command: &mut Command, purpose: &LaunchPurpose) -> io::Result<()> {
+        self.apply(command)?;
         if purpose.run_dir().is_some() {
             command.stdin(Stdio::piped()).stdout(Stdio::piped());
         }
+        Ok(())
     }
 
-    pub fn apply(self, command: &mut Command) {
+    pub fn apply(self, command: &mut Command) -> io::Result<()> {
         command
             .stdin(Stdio::null())
             .stdout(self.stdout.map_or_else(Stdio::null, Stdio::from))
-            .stderr(self.stderr.map_or_else(Stdio::null, Stdio::from));
+            .stderr(
+                self.stderr
+                    .map(super::LaunchStderr::into_stdio)
+                    .transpose()?
+                    .unwrap_or_else(Stdio::null),
+            );
+        Ok(())
     }
 }
 

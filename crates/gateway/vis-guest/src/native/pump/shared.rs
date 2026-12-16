@@ -244,7 +244,7 @@ impl Live {
     }
 
     fn cancel_closed_call(&self, call: CallId, name: String) -> Result<(), Fault> {
-        let writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
         let seq = self
             .seq
             .load(Ordering::Relaxed)
@@ -259,16 +259,13 @@ impl Live {
             .unwrap_or_else(PoisonError::into_inner)
             .retired
             .insert(id);
-        send(
-            &writer,
-            &Request {
-                id,
-                op: Operation::Cancel {
-                    call,
-                    package: Some(name),
-                },
+        writer.send(&Request {
+            id,
+            op: Operation::Cancel {
+                call,
+                package: Some(name),
             },
-        )
+        })
     }
 
     pub(super) fn route_package(
