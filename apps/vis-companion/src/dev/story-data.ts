@@ -2663,27 +2663,12 @@ export function storySettingsFetch(populated = false): typeof fetch {
         },
       ]
     : [];
-  const subagents = {
-    id: 'subagents',
-    label: 'Subagents',
-    description: 'Let an agent start helper agents. Off stops all of them.',
-    type: 'boolean',
-    enabled: true,
-  };
-  const council = {
-    id: 'council',
-    label: 'Council',
-    description: 'Exchange messages between the sessions of one project.',
-    type: 'boolean',
-    enabled: true,
-    children: [subagents],
-  };
-  const agentName = {
-    id: 'agent_name',
-    label: 'Agent name',
-    type: 'string',
-    value: 'Vis',
-    max_length: 80,
+  const models = {
+    id: 'subagent_models',
+    label: 'Subagent models',
+    type: 'object',
+    editor: 'models',
+    value: { mode: 'recommended', preset: 'balanced', custom: null },
     source: 'default',
     is_override: false,
   };
@@ -2697,24 +2682,17 @@ export function storySettingsFetch(populated = false): typeof fetch {
     if (url.pathname === '/v1/router') body = { providers: populated ? STORY_PROVIDERS : [] };
     if (url.pathname === '/v1/settings' && init?.method === 'POST') {
       const request = JSON.parse(String(init.body));
-      const text = [agentName].find((item) => item.id === request.id);
-      if (text) {
-        text.value = String(request.value);
-        body = text;
-      } else {
-        const feature = [council, subagents].find((item) => item.id === request.id);
-        if (feature) feature.enabled = !feature.enabled;
-        body = feature;
-      }
+      models.value = request.value;
+      body = models;
     } else if (url.pathname === '/v1/settings') {
       // The client caches only a catalog that names its revision.
       body = {
         revision: 'story-settings',
         groups: [
           {
-            id: 'general',
-            title: 'General',
-            toggles: [agentName, council],
+            id: 'providers',
+            title: 'Providers',
+            toggles: [models],
           },
         ],
       };

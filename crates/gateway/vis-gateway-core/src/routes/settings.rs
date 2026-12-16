@@ -764,33 +764,16 @@ impl Resolved {
         }
         let mut groups = Vec::new();
         let mut general = Vec::new();
-        if global {
-            let mut agent = self.agent.clone();
-            agent["scopes"] = json!(["global"]);
-            general.push(agent);
-        }
-        for key in [
-            "council",
-            "session",
-            "apps",
-            "sounds",
-            "voice",
-            "provider",
-            "experimental",
-        ] {
-            if key != "provider" || !global {
-                general.extend(by_group.remove(key).unwrap_or_default());
-            }
+        for key in ["session", "apps", "sounds", "voice", "experimental"] {
+            general.extend(by_group.remove(key).unwrap_or_default());
         }
         section(&mut groups, "general", "General", general);
-        if global {
-            section(
-                &mut groups,
-                "providers",
-                "Providers",
-                by_group.remove("provider").unwrap_or_default(),
-            );
-        }
+        section(
+            &mut groups,
+            "providers",
+            "Providers",
+            by_group.remove("provider").unwrap_or_default(),
+        );
         let mut access: Vec<_> = self.access.iter().map(|r| self.access_wire(g, r)).collect();
         access.extend(by_group.remove("sandbox").unwrap_or_default());
         section(&mut groups, "permissions", "Permissions", access);
@@ -1615,16 +1598,16 @@ mod tests {
             Readiness::Ready,
             services,
         );
-        let effective = ready(effective_setting(&gateway, None, "council")).unwrap();
+        let effective = ready(effective_setting(&gateway, None, "provider_fallback")).unwrap();
         assert_eq!(reads.0.get(), 0);
         let scope = ready(target(&gateway, "global", None)).unwrap();
         let full = ready(Resolved::read(&gateway, scope)).unwrap();
-        let council = full
+        let fallback = full
             .toggles
             .iter()
-            .find(|row| row.spec.id == "council")
+            .find(|row| row.spec.id == "provider_fallback")
             .unwrap();
-        assert_eq!(effective.as_ref(), Some(&council.current().value));
+        assert_eq!(effective.as_ref(), Some(&fallback.current().value));
         assert_eq!(reads.0.get(), 1);
     }
 

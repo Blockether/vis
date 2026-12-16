@@ -53,8 +53,7 @@ fn default_settings_nest_their_toggles_and_answer_in_batches() {
         toggles.push(toggle);
     }
     let toggle = |id: &str| *toggles.iter().find(|t| t["id"] == id).unwrap();
-    assert_eq!(toggle("agent_name")["value"], "Vis");
-    assert_eq!(toggle("agent_name")["inherited_source"], "default");
+    assert!(toggles.iter().all(|row| row["id"] != "agent_name"));
     // An idle voice model stays loaded for 1 hour by default.
     let idle = toggle("speech_model_idle_unload");
     assert_eq!(idle["value"], "1 hour", "{idle}");
@@ -70,6 +69,14 @@ fn default_settings_nest_their_toggles_and_answer_in_batches() {
         serde_json::json!({"mode":"recommended","preset":"balanced","custom":null})
     );
     assert_eq!(toggle("model_routing")["value"], subagents["value"]);
-    assert_eq!(subagents["parent"], "subagents");
+    assert!(subagents["parent"].is_null());
+    assert!(
+        toggles
+            .iter()
+            .all(|row| row["id"] != "council" && row["id"] != "subagents")
+    );
+    assert!(settings["groups"].as_array().unwrap().iter().any(|group| {
+        group["id"] == "providers" && group["toggles"].as_array().unwrap().contains(subagents)
+    }));
     assert_eq!(&batch["items"]["subagent_models"]["setting"], subagents);
 }

@@ -10,7 +10,7 @@ import {
   INCOMPATIBLE_STATUS,
   onSettingsChanged,
 } from '../../lib/gateway';
-import { filterSettings, replaceSetting, settingWriteMessage } from '../../lib/setting-tree';
+import { filterSettings, settingsSections, replaceSetting, settingWriteMessage } from '../../lib/setting-tree';
 import type {
   GatewayConn,
   McpAuthFlow,
@@ -598,9 +598,9 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
   const needle = search.toLowerCase().trim();
   const hit = (...texts: string[]) => !needle || texts.join(' ').toLowerCase().includes(needle);
   // A search keeps the rows that match by name or description, and a whole group that matches by title.
-  const shown = groups
+  const shown = settingsSections(groups)
     .map((group) => {
-      const rows = group.toggles.filter((toggle) => toggle.id !== 'agent_name');
+      const rows = group.toggles;
       const toggles = hit(group.title)
         ? rows
         : filterSettings(rows, (toggle) => hit(toggle.label, toggle.description ?? ''));

@@ -34,7 +34,7 @@ beforeEach(() => {
           ? {}
           : new URL(String(input), URL_A).origin === new URL(URL_B).origin
             ? { revision: 'search-b', groups: [{ id: 'general', title: 'General', toggles: [
-                { id: 'council', label: 'Council', type: 'boolean', enabled: true },
+                { id: 'alerts', label: 'Alerts', type: 'boolean', enabled: true },
               ] }] }
             : catalog,
       ),
@@ -91,9 +91,9 @@ it('hides the machines without a match and names them', async () => {
   expect(await screen.findByRole('switch', { name: 'Auto compress: on' })).toBeVisible();
 
   await user.clear(search);
-  await user.type(search, 'council');
+  await user.type(search, 'alerts');
   expect(await screen.findByText('Hidden without matches: tower')).toBeVisible();
-  expect(await screen.findByRole('switch', { name: 'Council: on' })).toBeVisible();
+  expect(await screen.findByRole('switch', { name: 'Alerts: on' })).toBeVisible();
 
   await user.clear(search);
   expect(screen.getByText('tower')).toBeVisible();

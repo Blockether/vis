@@ -2119,7 +2119,7 @@ async fn settings_write_and_inherit_with_stale_batch_refusal() {
     let home = Shadow::new();
     let authored = "# Authored note
 agent_name: Example
-toggles: {council: true}
+toggles: {provider_fallback: true}
 ";
     std::fs::write(home.0.join("config.yml"), authored).unwrap();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
@@ -2147,25 +2147,28 @@ toggles: {council: true}
     );
     let path = "/v1/settings";
     let before = call(&g, "GET", path, Value::Null, 200, Some("settings")).await;
-    let edit = json!({"scope":"global","revision":before["revision"],"changes":[{"id":"council","action":"value","value":false}]});
+    let edit = json!({"scope":"global","revision":before["revision"],"changes":[{"id":"provider_fallback","action":"value","value":false}]});
     let after = call(&g, "PATCH", path, edit.clone(), 200, Some("settings")).await;
     assert_ne!(before["revision"], after["revision"]);
     call(&g, "PATCH", path, edit, 409, None).await;
     let row = call(
         &g,
         "GET",
-        "/v1/settings?ids=council",
+        "/v1/settings?ids=provider_fallback",
         Value::Null,
         200,
         Some("settings_read"),
     )
     .await;
-    assert_eq!(row["items"]["council"]["setting"]["own_value"], false);
+    assert_eq!(
+        row["items"]["provider_fallback"]["setting"]["own_value"],
+        false
+    );
     let back = call(
         &g,
         "POST",
         path,
-        json!({"id":"council","action":"inherit"}),
+        json!({"id":"provider_fallback","action":"inherit"}),
         200,
         Some("setting"),
     )
@@ -2764,10 +2767,14 @@ async fn settings_preserve_scope_lineage_and_session_sources() {
 mod automation;
 
 #[tokio::test]
-async fn council_routes_use_the_global_toggle() {
+async fn council_ignores_saved_off_switches() {
     let home = Shadow::new();
     let config_file = home.0.join("config.yml");
-    std::fs::write(&config_file, "toggles: {council: false}\n").unwrap();
+    std::fs::write(
+        &config_file,
+        "toggles: {council: false, subagents: false}\n",
+    )
+    .unwrap();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     assert_eq!(opened.await.unwrap(), Ok(()));
     let g = Gateway::with_services(
@@ -2803,11 +2810,6 @@ async fn council_routes_use_the_global_toggle() {
     .await;
     let sid = session["id"].as_str().unwrap();
     let members = format!("/v1/sessions/{sid}/council/members");
-    let error = call(&g, "GET", &members, Value::Null, 409, None).await;
-    assert_eq!(
-        error["error"],
-        json!({"type":"disabled","message":"Council is disabled"})
-    );
     let facts = g
         .services()
         .store
@@ -2815,13 +2817,10 @@ async fn council_routes_use_the_global_toggle() {
         .await
         .unwrap()
         .unwrap();
-    assert!(crate::turns::council_group(&g, &facts).await.is_none());
-    std::fs::write(config_file, "toggles: {council: true, subagents: false}\n").unwrap();
     assert_eq!(
         call(&g, "GET", &members, Value::Null, 200, None).await,
         json!([])
     );
-    assert!(vis_gateway_core::agents::enabled(&g, &facts).await.is_err());
     assert!(crate::turns::council_group(&g, &facts).await.is_some());
     drop(g);
     worker.join().unwrap();

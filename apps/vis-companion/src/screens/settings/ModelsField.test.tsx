@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { renderOpenBands } from '../../test-settings';
 import { GatewayClient } from '../../lib/gateway';
 import type { RouterProvider, SettingValue, SettingsResponse, SettingsTarget, Toggle } from '../../lib/types';
+import { searchMachine } from './MachineSettings';
 import { ScopedSettingsDialog } from './ScopedSettingsDialog';
 import fixture from '../../../../../contract/fixtures/setting-models.json';
 
@@ -38,12 +39,22 @@ const fleet: RouterProvider[] = [
   },
 ];
 
+it('shows subagent models under Providers even when the parent switches are off', () => {
+  const models = fixture.row as unknown as Toggle;
+  const groups = [{ id: 'general', title: 'General', toggles: [{
+    id: 'council', label: 'Council', type: 'boolean' as const, enabled: false,
+    children: [{ id: 'subagents', label: 'Subagents', type: 'boolean' as const, enabled: false, children: [models] }],
+  }] }];
+  expect(searchMachine(groups, '').generalRows).toEqual([]);
+  expect(searchMachine(groups, 'Subagent models').providers?.toggles).toEqual([models]);
+});
+
 function open() {
   const client = new GatewayClient({ url: 'http://127.0.0.1:7890' });
   let row = fixture.row as unknown as Toggle;
   const response = (): SettingsResponse => ({
     revision: 'models-1', scope: 'project', target_id: 'p',
-    groups: [{ id: 'council', title: 'Council', toggles: [row] }],
+    groups: [{ id: 'providers', title: 'Providers', toggles: [row] }],
   });
   vi.spyOn(client, 'cachedSettings').mockReturnValue(null);
   vi.spyOn(client, 'settings').mockImplementation(async () => response());

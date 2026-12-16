@@ -1756,18 +1756,14 @@ impl LazyWorker {
                 .await
                 .is_ok_and(|rows| !rows.is_empty());
             bindings = super::callbacks::Bindings::from_client(&gw, sid);
-            bindings.council = vis_gateway_core::council::enabled(&gw)
-                .await
-                .unwrap_or(false);
-            bindings.subagents = vis_gateway_core::agents::enabled(&gw, &self.facts)
-                .await
-                .is_ok();
+            bindings.council = true;
+            bindings.subagents = true;
             bindings.history = vis_gateway_core::agent_can_read_history(&gw, sid)
                 .await
                 .unwrap_or(false);
             bindings.manual_history = (!self.live_turn).then(|| self.attachment_owner.clone());
             bindings.goal = true;
-            bindings.task_door = bindings.subagents;
+            bindings.task_door = true;
             bindings.fold = Some(super::callbacks::FoldBinding {
                 store: self.store.clone(),
                 active: self.attachment_owner.clone(),

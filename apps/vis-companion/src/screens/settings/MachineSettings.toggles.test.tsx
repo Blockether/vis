@@ -26,7 +26,7 @@ beforeEach(() => {
       {
         id: 'sandbox',
         title: 'Sandbox',
-        toggles: [backend, { id: 'council', label: 'Council', type: 'boolean', enabled: true }],
+        toggles: [backend, { id: 'alerts', label: 'Alerts', type: 'boolean', enabled: true }],
       },
     ],
   });
@@ -91,7 +91,7 @@ describe('settings the open session decides elsewhere', () => {
             id: 'bash', label: 'Bash commands', type: 'boolean', enabled: true,
             source: 'global', is_override: true, overridden_by: { scope: 'project', enabled: false },
           },
-          { id: 'council', label: 'Council', type: 'boolean', enabled: true },
+          { id: 'alerts', label: 'Alerts', type: 'boolean', enabled: true },
         ],
       }],
     });
@@ -113,7 +113,7 @@ describe('settings the open session decides elsewhere', () => {
       'Group settings set this to off for this session. Change it in Group settings.',
       'Project settings turn this off for this session. Change it in Project settings.',
     ]);
-    expect(screen.getByRole('switch', { name: 'Council: on' })).toBeEnabled();
+    expect(screen.getByRole('switch', { name: 'Alerts: on' })).toBeEnabled();
     await userEvent.click(bash);
     expect(save).not.toHaveBeenCalled();
   });
@@ -122,13 +122,13 @@ describe('settings the open session decides elsewhere', () => {
 describe('rows under a boolean parent', () => {
   // A row under a boolean parent that is off cannot act, so it shows only while the parent is on.
   it('hides the rows under a parent that is off until the parent is on', async () => {
-    const subagents: Toggle = { id: 'subagents', label: 'Subagents', type: 'boolean', enabled: true };
-    const council: Toggle = { id: 'council', label: 'Council', type: 'boolean', enabled: false, children: [subagents] };
+    const badges: Toggle = { id: 'badges', label: 'Badges', type: 'boolean', enabled: true };
+    const alerts: Toggle = { id: 'alerts', label: 'Alerts', type: 'boolean', enabled: false, children: [badges] };
     vi.spyOn(GatewayClient.prototype, 'settings').mockResolvedValue({
       revision: 'toggles-1',
-      groups: [{ id: 'general', title: 'General', toggles: [council] }],
+      groups: [{ id: 'general', title: 'General', toggles: [alerts] }],
     });
-    const save = vi.spyOn(GatewayClient.prototype, 'setSetting').mockResolvedValue({ ...council, enabled: true });
+    const save = vi.spyOn(GatewayClient.prototype, 'setSetting').mockResolvedValue({ ...alerts, enabled: true });
     renderOpenBands(
       <MachineSettings
         gateway={gateway}
@@ -136,12 +136,12 @@ describe('rows under a boolean parent', () => {
         onSpeechChange={async () => DEFAULT_SPEECH_PREFS}
       />,
     );
-    const parent = await screen.findByRole('switch', { name: 'Council: off' });
-    expect(screen.queryByRole('switch', { name: /Subagents/ })).toBeNull();
+    const parent = await screen.findByRole('switch', { name: 'Alerts: off' });
+    expect(screen.queryByRole('switch', { name: /Badges/ })).toBeNull();
     expect(screen.queryByText(/to change this/)).toBeNull();
     await userEvent.click(parent);
-    expect(save).toHaveBeenCalledExactlyOnceWith('council', 'toggle');
-    expect(await screen.findByRole('switch', { name: 'Subagents: on' })).toBeEnabled();
+    expect(save).toHaveBeenCalledExactlyOnceWith('alerts', 'toggle');
+    expect(await screen.findByRole('switch', { name: 'Badges: on' })).toBeEnabled();
   });
 });
 
@@ -222,15 +222,15 @@ describe('enum setting dropdown', () => {
 describe('experimental feature flags', () => {
   it('renders badges from metadata and refreshes dependent rows after a flip', async () => {
     const feature: Toggle = {
-      id: 'subagents',
-      label: 'Subagents',
+      id: 'badges',
+      label: 'Badges',
       type: 'boolean',
       enabled: false,
       is_experimental: true,
     };
     const mode: Toggle = {
-      id: 'subagents_mode',
-      label: 'Subagents mode',
+      id: 'badges_mode',
+      label: 'Badges mode',
       type: 'enum',
       value: 'managed',
       choices: ['managed', 'manual'],
@@ -256,16 +256,16 @@ describe('experimental feature flags', () => {
         onSpeechChange={async () => DEFAULT_SPEECH_PREFS}
       />,
     );
-    const toggle = await screen.findByRole('switch', { name: /^Subagents:/ });
+    const toggle = await screen.findByRole('switch', { name: /^Badges:/ });
     expect(toggle).not.toBeChecked();
     expect(screen.getAllByText('Experimental')).toHaveLength(2);
-    expect(screen.queryByRole('combobox', { name: 'Subagents mode' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Badges mode' })).toBeNull();
     await userEvent.click(toggle);
-    await screen.findByRole('combobox', { name: 'Subagents mode' });
+    await screen.findByRole('combobox', { name: 'Badges mode' });
     expect(toggle).toBeChecked();
     expect(screen.getAllByText('Experimental')).toHaveLength(3);
     await userEvent.click(toggle);
-    await waitFor(() => expect(screen.queryByRole('combobox', { name: 'Subagents mode' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('combobox', { name: 'Badges mode' })).toBeNull());
     expect(settings).toHaveBeenCalledTimes(3);
   });
 });

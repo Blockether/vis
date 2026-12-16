@@ -274,7 +274,6 @@ pub enum SettingsMsg {
         catalog: Value,
         mcp: Result<Value, String>,
         router: Option<Result<Value, String>>,
-        agent: Option<Value>,
     },
     InventoryFailed {
         target: Target,
@@ -1348,7 +1347,6 @@ pub fn update(state: &mut SettingsState, msg: SettingsMsg) -> Vec<Effect> {
             catalog,
             mcp,
             router,
-            agent,
         } => {
             if state.target == target && state.session == session {
                 state.loading = false;
@@ -1357,7 +1355,6 @@ pub fn update(state: &mut SettingsState, msg: SettingsMsg) -> Vec<Effect> {
                     &target,
                     mcp.as_ref(),
                     router.as_ref().map(Result::as_ref),
-                    agent.as_ref(),
                 );
                 if let Some(label) = catalog["label"].as_str().filter(|s| !s.is_empty()) {
                     // Read the label for display without changing request identity.

@@ -665,24 +665,25 @@ fn team_picker_keeps_turn_groups_actions_and_no_child_for_unstarted_tasks() {
         {"team_id":"new","status":"running","session_id":"new-1","role":"implement","title":"Fix parser","created_at":200},
         {"team_id":"new","status":"waiting","session_id":"new-2","role":"verify","title":"Check parser","created_at":300}
     ])).unwrap();
-    let p = picker(&agents, Some("parent"), true, false, 120, 1000);
+    let p = picker(&agents, Some("parent"), false, 120, 1000);
     assert_eq!(p.title, "Agents");
     assert_eq!(p.entries[0].label, "Turn · 2 agents");
     assert_eq!(choose(&p.entries, 0), Some(&Choice::Child("new-1".into())));
     assert_eq!(p.entries[1].search, "IMPLEMENT Fix parser");
     assert_eq!(choose(&p.entries, 2), None);
     assert_eq!(p.entries[3].label, "Turn · 1 agent");
-    assert_eq!(choose(&p.entries, 5), Some(&Choice::Refresh));
     assert_eq!(
-        choose(&p.entries, 6),
+        choose(&p.entries, 5),
         Some(&Choice::Parent("parent".into()))
     );
+    let empty = picker(&[], None, false, 42, 0);
+    assert_eq!(empty.title, "Agents");
     assert_eq!(
-        picker(&agents, None, false, false, 42, 0).title,
-        "Agents · Disabled"
+        empty.entries[0].label,
+        "No subagents yet. Delegate a task to create one."
     );
     assert_eq!(
-        picker(&agents, None, true, true, 42, 0).title,
+        picker(&agents, None, true, 42, 0).title,
         "Agents · Loading…"
     );
 }

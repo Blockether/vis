@@ -473,7 +473,6 @@ impl Runtime {
         let picker = super::palette::build(
             self.prompt.editor.keymap(),
             session.is_some_and(|s| !s.turns.is_empty()),
-            session.is_some_and(|s| s.subagents_enabled),
             session.is_some_and(|s| model::breadcrumb(&s.id, &self.agents).is_some()),
             session.is_some_and(crate::state::SessionState::thinking_summary_available),
         );
@@ -1314,7 +1313,7 @@ impl Runtime {
                     .map(|b| b.parent_id);
                 None
             }
-            "agent-team" => return sid.map_or(input, |sid| self.team_key(sid)),
+            "agent-team" => return session.map_or(input, |s| self.team_key(s)),
             "toggle-agent-dock" | "toggle-agent-timeline" => {
                 if let Some(sid) = sid {
                     let msg = if verb == "toggle-agent-dock" {
@@ -1475,6 +1474,19 @@ mod artifact_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_team_opens_without_a_settings_request() {
+        let mut app = App::new(None);
+        app.reduce(Message::Opened(
+            serde_json::from_value(serde_json::json!({"id":"s", "status":"idle", "agent_name":"Vis", "turn_count":0, "live":false})).unwrap(),
+        ));
+        let mut runtime = Runtime::default();
+        let mut host = crate::shell::ShellState::default();
+        let input = runtime.command(&app, &mut host, "agent-team", true);
+        assert!(input.requests.is_empty());
+        assert!(runtime.dialogs.is_active());
+    }
 
     #[test]
     fn leader_note_includes_streamed_prose_before_the_step_ends() {

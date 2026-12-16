@@ -92,7 +92,6 @@ fn settings_list_walks_show_search_and_results() {
                 catalog: json!({"groups":input["groups"]}),
                 router: Some(Ok(input["router"].clone())),
                 mcp: Ok(input["servers"].clone()),
-                agent: Some(input["agent"].clone()),
             }
         } else {
             SettingsMsg::Inventory {
@@ -363,7 +362,6 @@ fn settings_host_walks_show_the_dialog() {
                 catalog: json!({"groups":input["groups"]}),
                 router: Some(Ok(input["router"].clone())),
                 mcp: Ok(input["servers"].clone()),
-                agent: Some(input["agent"].clone()),
             },
         );
         for k in input["keys"].as_array().unwrap() {
@@ -491,7 +489,6 @@ fn fleet_settings() -> SettingsState {
                 json!({"servers":[{"name":"docs","transport":"streamable_http",
                 "url":"https://mcp.test/","enabled":true,"is_managed":true,"is_connected":true,"tools":3}]}),
             ),
-            agent: None,
         },
     );
     state
@@ -515,6 +512,55 @@ fn enter_on(state: &mut SettingsState, label: &str) -> Editor {
 
 fn row_of(state: &SettingsState, id: &str) -> Box<settings::Row> {
     Box::new(state.rows.iter().find(|r| r.id == id).unwrap().clone())
+}
+
+#[test]
+fn providers_opens_and_saves_the_top_level_subagent_model_order() {
+    let mut state = fleet_settings();
+    let target = Target::default();
+    update(
+        &mut state,
+        SettingsMsg::Loaded {
+            target,
+            session: None,
+            catalog: json!({"groups":[
+                {"id":"general", "title":"General", "toggles":[
+                    {"id":"agent_name", "label":"Agent name", "type":"string"}
+                ]},
+                {"id":"providers", "title":"Providers", "toggles":[
+                    {"id":"subagent_models", "label":"Subagent models", "type":"object",
+                     "editor":"models", "value":{"mode":"recommended", "preset":"balanced", "custom":null}}
+                ]}
+            ]}),
+            router: Some(Ok(json!({"providers":[]}))),
+            mcp: Ok(json!({"servers":[]})),
+        },
+    );
+    assert!(!state.rows.iter().any(|row| row.id == "agent_name"));
+    let index = state
+        .rows
+        .iter()
+        .position(|row| row.id == "subagent_models")
+        .unwrap();
+    let section = state.rows[..index]
+        .iter()
+        .rfind(|row| row.kind == settings::Kind::Section)
+        .unwrap();
+    assert_eq!(section.id, "providers");
+    let Editor::ModelPriority { row, step, .. } = enter_on(&mut state, "Subagent models") else {
+        panic!("No model priority editor")
+    };
+    assert_eq!(row.depth, 0);
+    assert_eq!(step, settings::models::Step::Mode);
+    let order = json!({"mode":"custom", "preset":"balanced", "custom":[
+        {"provider":"openai", "model":"gpt-5"}
+    ]});
+    assert!(matches!(
+        update(&mut state, SettingsMsg::SetValue { row: Box::new(row), value: order.clone() })
+            .as_slice(),
+        [Effect::ChangeSetting { id, action: "value", value: Some(value), .. }]
+            if id == "subagent_models" && value == &order
+    ));
 }
 
 // User report: Enter on a provider showed only its status and limits. Users expect

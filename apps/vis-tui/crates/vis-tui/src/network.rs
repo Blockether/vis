@@ -81,7 +81,6 @@ pub enum Feature {
         source: vis_tui_wire::Attachment,
         filename: String,
     },
-    TeamEnabled(String),
     ModelKey {
         sid: String,
         key: crate::shell::model_keys::ModelKey,
@@ -190,10 +189,6 @@ pub enum FeatureReply {
     FilesAttached {
         sid: String,
         result: crate::composer::attachments::Admission,
-    },
-    TeamEnabled {
-        sid: String,
-        enabled: bool,
     },
     ModelKey {
         sid: String,
@@ -451,17 +446,6 @@ impl Feature {
             Self::ModelKey { sid, key } => {
                 let result = key.run(client, &sid).await.map_err(error);
                 FeatureReply::ModelKey { sid, result }
-            }
-            Self::TeamEnabled(sid) => {
-                let scope = vis_tui_wire::settings::Scope {
-                    name: "session",
-                    target_id: Some(&sid),
-                };
-                let enabled = client
-                    .setting(scope, "subagents")
-                    .await
-                    .is_ok_and(|row| row["enabled"] == true);
-                FeatureReply::TeamEnabled { sid, enabled }
             }
             Self::Models(sid) => {
                 let entries = settings::runtime::session_model_entries(client, &sid).await;
@@ -1396,11 +1380,6 @@ async fn read_or_write(
         }
         SessionRequest::ModelDetails { route, .. } => {
             crate::shell::model_keys::model_details(client, id, route.clone()).await
-        }
-        SessionRequest::Subagents { .. } => {
-            client
-                .setting(settings::runtime::session_scope(id), "subagents")
-                .await
         }
         SessionRequest::ToggleThinkingSummary => {
             client

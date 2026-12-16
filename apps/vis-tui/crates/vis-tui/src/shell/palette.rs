@@ -7,13 +7,7 @@ use crate::{
     dialogs::{Command, CommandWhen, Item, Picker, command_palette},
 };
 
-pub(super) fn build(
-    map: &Keymap,
-    has_turns: bool,
-    team: bool,
-    parent: bool,
-    thinking_summary: bool,
-) -> Picker {
+pub(super) fn build(map: &Keymap, has_turns: bool, parent: bool, thinking_summary: bool) -> Picker {
     let mut items = Vec::new();
     let mut add = |group: &str, verb: &str, label: &str, description: &str, when| {
         let hint = match verb {
@@ -67,6 +61,12 @@ pub(super) fn build(
             HasTurns,
         ),
         (
+            "agent-team",
+            "Agent team",
+            "Inspect tasks, budgets and subagents",
+            Always,
+        ),
+        (
             "session-metrics",
             "Session Metrics",
             "Show the token use and budgets of this session",
@@ -104,15 +104,6 @@ pub(super) fn build(
         ),
     ] {
         add("Session", verb, label, description, when);
-    }
-    if team {
-        add(
-            "Session",
-            "agent-team",
-            "Agent team",
-            "Inspect tasks, budgets and subagents",
-            Always,
-        );
     }
     if parent {
         add(
@@ -231,7 +222,7 @@ pub(super) fn build(
 
 /// Return aliases with a live local handler. Keep their labels in the palette.
 pub(super) fn slash_aliases(map: &Keymap, has_turns: bool, thinking_summary: bool) -> Vec<Value> {
-    build(map, has_turns, false, false, thinking_summary)
+    build(map, has_turns, false, thinking_summary)
         .items
         .into_iter()
         .filter_map(|item| {

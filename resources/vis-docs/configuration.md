@@ -32,13 +32,7 @@ Set the project's `agent_name` in `vis.yml`. The default is `Vis`.
 agent_name: Ada
 ```
 
-| Where | How to rename |
-| --- | --- |
-| Terminal | **Settings** > **General** > **Agent name** |
-| Companion | **Settings** > select the gateway > **General** |
-| Program | [Configuration API](configuration-api.md#change-one-setting) |
-
-Settings saves to `~/.vis/state.yml`, overriding project names. Remove the key to restore them.
+The [Configuration API](configuration-api.md#change-one-setting) saves the name to `~/.vis/state.yml`, overriding project names. Remove the key to restore them.
 Use 1 to 80 characters without control characters. Vis trims surrounding spaces and rejects blanks.
 
 UI changes appear immediately, including on remote clients. Reopen after YAML edits. The
@@ -1008,8 +1002,8 @@ toggles:
 
 | Section | Settings |
 | --- | --- |
-| **General** | Agent name, Council with Subagents, apps, sounds, voice, notifications, experiments |
-| **Providers** | Accounts and model request options, including fallback |
+| **General** | Apps, sounds, voice, notifications, experiments |
+| **Providers** | Accounts, subagent models, and model request options, including fallback |
 | **Permissions** | Files, network, process access, and sandbox tools |
 | **Tools** | MCP servers and extensions |
 | **Automations** | Scheduled and webhook prompts |

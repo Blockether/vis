@@ -163,7 +163,7 @@
     "id": "subagent_models",
     "label": "Subagent models",
     "description": "Choose a preset or set the model order for subagents.",
-    "group": "council",
+    "group": "provider",
     "scopes": [
       "global",
       "project"
@@ -174,23 +174,7 @@
       "preset": "balanced",
       "custom": null
     },
-    "parent": "subagents",
     "editor": "models"
-  },
-  {
-    "id": "subagents",
-    "label": "Subagents",
-    "description": "Let an agent start helper agents. Off stops all of them.",
-    "group": "council",
-    "scopes": [
-      "global",
-      "project",
-      "group",
-      "session"
-    ],
-    "type": "boolean",
-    "default": true,
-    "parent": "council"
   },
   {
     "id": "sound_presets",
@@ -250,17 +234,6 @@
         }
       ]
     }
-  },
-  {
-    "id": "council",
-    "label": "Council",
-    "description": "Exchange messages between the sessions of one project.",
-    "group": "council",
-    "scopes": [
-      "global"
-    ],
-    "type": "boolean",
-    "default": true
   },
   {
     "id": "session_snapshot_limit",

@@ -634,8 +634,14 @@ impl Runtime {
         if super::automations::owns(id) {
             return self.finish_automation(id, result);
         }
-        if let Some(sid) = id.strip_prefix(super::team_keys::PREFIX) {
-            return self.finish_team_key(sid, result);
+        if id.starts_with(super::team_keys::PREFIX) {
+            return Input {
+                open: match result {
+                    DialogResult::Item(item) => item.value.as_str().map(str::to_owned),
+                    _ => None,
+                },
+                ..Input::default()
+            };
         }
         if id.starts_with(super::model_keys::REASONING_PREFIX) {
             return self.finish_model_key(id, result);
@@ -1131,7 +1137,6 @@ impl Runtime {
             }
             FeatureReply::ModelKey { sid, result } => self.model_key_reply(app, sid, result),
             FeatureReply::ModelSelected(sid, result) => self.model_selected(sid, result),
-            FeatureReply::TeamEnabled { sid, enabled } => self.team_key_reply(app, &sid, enabled),
             FeatureReply::Models(sid, entries) => {
                 dialogs::update(
                     &mut self.dialogs,

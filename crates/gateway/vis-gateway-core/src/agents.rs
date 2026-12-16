@@ -534,20 +534,6 @@ fn check_spawn(args: &mut Value, batch: bool) -> Result<(), ApiError> {
     Ok(())
 }
 
-pub async fn enabled(gw: &Gateway, parent: &SessionFacts) -> Result<(), ApiError> {
-    if !council::enabled(gw).await?
-        || crate::routes::settings::effective_setting(gw, Some(&parent.session.id), "subagents")
-            .await?
-            == Some(Value::Bool(false))
-    {
-        return Err(conflict(
-            "feature-disabled",
-            "Subagents are disabled. Enable Subagents in Experimental settings.",
-        ));
-    }
-    Ok(())
-}
-
 fn dependency_status(deps: &[&Value]) -> &'static str {
     if deps.iter().all(|row| row["status"] == "completed") {
         "queued"
@@ -1427,9 +1413,6 @@ pub fn operation<'a>(
             .session_get(actor.into())
             .await?
             .ok_or_else(|| unknown("Unknown session"))?;
-        if matches!(operation, Command::Spawn | Command::Run) {
-            enabled(gw, &parent).await?;
-        }
         match operation {
             Command::Timeline => timeline(gw, actor, needed(&args, "session_id")?).await,
             Command::Run => run(gw, &parent, args).await,

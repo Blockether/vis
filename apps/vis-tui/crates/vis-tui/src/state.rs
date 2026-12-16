@@ -244,9 +244,6 @@ pub enum SessionRequest {
     Keybindings {
         revision: u64,
     },
-    Subagents {
-        revision: u64,
-    },
     ToggleThinkingSummary,
 }
 
@@ -526,13 +523,6 @@ impl App {
                 self.selected = target;
             }
             Message::Resize => out.repaint = true,
-            Message::SettingsChanged => {
-                for id in &self.tabs {
-                    if let Some(session) = self.models.get_mut(id) {
-                        session.refresh_subagents(&mut out);
-                    }
-                }
-            }
             Message::RoutesChanged => {
                 for id in &self.tabs {
                     if let Some(session) = self.models.get_mut(id) {
@@ -540,7 +530,7 @@ impl App {
                     }
                 }
             }
-            Message::StreamConnected | Message::FleetGap => {}
+            Message::StreamConnected | Message::FleetGap | Message::SettingsChanged => {}
             Message::LocalNotice { text, now_ms } => {
                 if self.notices.len() == 64 {
                     self.notices.pop_front();

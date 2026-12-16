@@ -1,27 +1,12 @@
 //! Team picker rows for the shared dialog host.
 
-use super::{
-    Effect,
-    model::{self, Agent, Row},
-};
+use super::model::{self, Agent, Row};
 use vis_tui_width::{ellipsize, is_inline_sentinel, pad_right, width};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Choice {
-    Refresh,
     Parent(String),
     Child(String),
-}
-
-impl Choice {
-    pub fn effect(&self, sid: &str) -> Effect {
-        match self {
-            Self::Refresh => Effect::RefreshTeam {
-                sid: sid.to_owned(),
-            },
-            Self::Parent(id) | Self::Child(id) => Effect::OpenSession { id: id.clone() },
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,24 +45,14 @@ pub fn choose(entries: &[Entry], selected: usize) -> Option<&Choice> {
     entry.choice.as_ref()
 }
 
-/// `enabled` is the settings flag; `loading` means the gateway has not returned a snapshot.
+/// `loading` means the gateway has not returned a snapshot.
 pub fn picker(
     agents: &[Agent],
     parent: Option<&str>,
-    enabled: bool,
     loading: bool,
     cols: u16,
     now: i64,
 ) -> Picker {
-    if !enabled {
-        return Picker {
-            title: "Agents · Disabled",
-            entries: vec![Entry::plain(
-                "Enable Subagents in Settings → Experimental.",
-                None,
-            )],
-        };
-    }
     if loading {
         return Picker {
             title: "Agents · Loading…",
@@ -127,7 +102,6 @@ pub fn picker(
             choice: row.session_to_open().map(|id| Choice::Child(id.into())),
         }));
     }
-    entries.push(Entry::plain("Refresh team", Some(Choice::Refresh)));
     if let Some(parent) = parent {
         entries.push(Entry::plain(
             "Open parent",

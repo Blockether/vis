@@ -50,7 +50,6 @@ pub fn background_chip(dock: &Background, chords: &Chords) -> Option<String> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
     OpenSession { id: String },
-    RefreshTeam { sid: String },
     CancelTask { sid: String, id: String },
     StopAll { sid: String },
     OpenTaskLog { sid: String, row: Box<Task> },

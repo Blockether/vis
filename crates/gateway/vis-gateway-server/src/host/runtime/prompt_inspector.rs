@@ -19,7 +19,6 @@ use vis_gateway_core::{
 
 pub(super) struct BuiltinGuides {
     council: bool,
-    agents: bool,
     mcp: bool,
     history: bool,
     /// The prompt listing of the skills that the session can use.
@@ -34,14 +33,12 @@ impl BuiltinGuides {
         let Some(gw) = gateway.upgrade() else {
             return Self {
                 council: false,
-                agents: false,
                 mcp: false,
                 history: false,
                 skills: None,
             };
         };
         let council = crate::turns::council_group(&gw, facts).await.is_some();
-        let agents = council && vis_gateway_core::agents::enabled(&gw, facts).await.is_ok();
         let mcp = gw
             .services()
             .mcp
@@ -50,7 +47,6 @@ impl BuiltinGuides {
             .is_ok_and(|rows| !rows.is_empty());
         Self {
             council,
-            agents,
             mcp,
             history: vis_gateway_core::agent_can_read_history(&gw, &facts.session.id)
                 .await
@@ -86,7 +82,7 @@ impl BuiltinGuides {
             || standing
                 .get("agent")
                 .is_some_and(|agent| agent["role"] == "subagent");
-        let role = self.agents.then(|| {
+        let role = self.council.then(|| {
             let guide = if child {
                 Guide::CouncilChild
             } else {
@@ -549,7 +545,6 @@ mod tests {
         for history in [true, false] {
             let guides = BuiltinGuides {
                 council: false,
-                agents: false,
                 mcp: false,
                 history,
                 skills: None,
@@ -568,7 +563,6 @@ mod tests {
     fn an_actual_child_gets_the_child_guide_for_a_leader_request() {
         let guides = BuiltinGuides {
             council: true,
-            agents: true,
             mcp: false,
             history: true,
             skills: None,

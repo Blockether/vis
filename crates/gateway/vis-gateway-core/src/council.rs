@@ -46,10 +46,6 @@ pub struct Member {
 
 /// The runtime owns active sessions, child controls and turn scheduling.
 pub trait Host {
-    fn council_enabled(&self) -> bool {
-        true
-    }
-
     fn members(&self) -> Vec<Member> {
         Vec::new()
     }
@@ -205,17 +201,7 @@ async fn session_group(gw: &Gateway, facts: &SessionFacts) -> Result<Option<Stri
     Ok(Some(format!("workspace:{}", sha256_hex(key.as_bytes()))))
 }
 
-/// Check the global Council toggle and the host veto.
-pub async fn enabled(gw: &Gateway) -> Result<bool, ApiError> {
-    Ok(gw.services().council.council_enabled()
-        && crate::routes::settings::effective_setting(gw, None, "council").await?
-            != Some(Value::Bool(false)))
-}
-
 pub async fn group(gw: &Gateway, sid: &str, requested: Option<&str>) -> Result<String, ApiError> {
-    if !enabled(gw).await? {
-        return Err(error(409, "disabled", "Council is disabled"));
-    }
     let missing = || {
         error(
             404,

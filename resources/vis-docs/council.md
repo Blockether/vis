@@ -41,21 +41,11 @@ Consultations can incur model charges. Reusing findings can save research. Savin
 Members can read the entire log. Leave out credentials, private data, and full logs. Moving
 a session changes which log it uses. Old messages stay where they were.
 
-Turn Council off in gateway settings or [configuration](configuration.md).
-
-```yaml
-toggles:
-  council: false
-```
-
-| Switch | Default | When off |
-|---|---|---|
-| **Council** | On | Hides Council tools and **Subagents**, disables subagents, and stops new messages and delivery. Keeps the log. |
-| **Subagents** under **Council** | On | Blocks new subagents, wakes, and further steps. Also settable as `subagents: false` under `toggles`. |
+Council and subagents are always available.
 
 ### Choose the model of subagents
 
-Set **Subagent models** under **Subagents** in Settings or in the project's `vis.yml`.
+Set **Subagent models** under **Settings** > **Providers** or in the project's `vis.yml`.
 
 ```yaml
 toggles:

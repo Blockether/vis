@@ -185,7 +185,6 @@ pub struct SessionState {
     pub queue: QueueState,
     pub active_turn: Option<ActiveTurn>,
     pub team: TeamState,
-    pub subagents_enabled: bool,
     pub tasks: TaskState,
     pub views: ViewsState,
     pub group_id: Option<String>,
@@ -243,7 +242,6 @@ pub struct SessionState {
     limits_revision: BTreeMap<String, u64>,
     limits_poll: Option<(String, u64)>,
     model_revision: u64,
-    subagents_revision: u64,
     extension_revision: u64,
     attachment_words: BTreeMap<String, (i64, Vec<Value>)>,
     attachment_requests: BTreeMap<String, i64>,
@@ -269,7 +267,6 @@ impl SessionState {
             queue: QueueState::default(),
             active_turn: None,
             team: TeamState::default(),
-            subagents_enabled: false,
             tasks: TaskState::default(),
             views: ViewsState::default(),
             group_id: None,
@@ -323,7 +320,6 @@ impl SessionState {
             limits_revision: BTreeMap::new(),
             limits_poll: None,
             model_revision: 0,
-            subagents_revision: 0,
             extension_revision: 0,
             attachment_words: BTreeMap::new(),
             attachment_requests: BTreeMap::new(),
@@ -503,20 +499,9 @@ impl SessionState {
         if self.active_turn.is_none() && !self.queue.rows.is_empty() {
             self.send(out, SessionRequest::DrainIdle);
         }
-        self.refresh_subagents(out);
         // Create and open answer without version-control facts. The gateway
         // answers this read from its cache and sends session.vc on each change.
         self.send(out, SessionRequest::Vc);
-    }
-
-    pub(crate) fn refresh_subagents(&mut self, out: &mut Update) {
-        self.subagents_revision = self.subagents_revision.wrapping_add(1);
-        self.send(
-            out,
-            SessionRequest::Subagents {
-                revision: self.subagents_revision,
-            },
-        );
     }
 
     pub fn thinking_summary_available(&self) -> bool {
@@ -2630,13 +2615,6 @@ impl SessionState {
                     } else {
                         self.model = Some(details);
                     }
-                }
-            }
-            SessionRequest::Subagents { revision } => {
-                if revision == self.subagents_revision
-                    && let Ok(row) = result
-                {
-                    self.subagents_enabled = row["enabled"] == true;
                 }
             }
             SessionRequest::ToggleThinkingSummary => {

@@ -282,20 +282,6 @@ impl Services {
         if tool == history::TOOL && !vis_gateway_core::agent_can_read_history(&gw, sid).await? {
             return Err(denied());
         }
-        if council_call(tool, bindings.council, false) && !council::enabled(&gw).await? {
-            return Err(denied());
-        }
-        if council_call(tool, false, bindings.subagents)
-            || matches!(tool, "session.task_wait" | "session.task_operation")
-        {
-            let facts = gw
-                .services()
-                .store
-                .session_get(sid.clone())
-                .await?
-                .ok_or_else(stale)?;
-            agents::enabled(&gw, &facts).await?;
-        }
         if bindings.tools.iter().any(|row| row.tool == tool)
             && !bindings
                 .client

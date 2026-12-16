@@ -10,10 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
 use vis_tui_wire::{
     Client, Error,
-    settings::{
-        AuthOwner, AuthStep, McpChange, ProviderChange, ProviderRead, Scope, SettingWrite,
-        setting_item,
-    },
+    settings::{AuthOwner, AuthStep, McpChange, ProviderChange, ProviderRead, Scope, SettingWrite},
 };
 
 pub enum Reply {
@@ -437,7 +434,7 @@ async fn load(client: &Client, target: Target, session: Option<String>) -> Reply
 async fn load_inventory(client: &Client, target: Target, session: Option<String>) -> SettingsMsg {
     let scope = scope(&target);
     let machine = target.scope() == "global";
-    let (catalog, mcp, router, (agent, thinking)) = tokio::join!(
+    let (catalog, mcp, router, thinking) = tokio::join!(
         client.settings(scope, session.as_deref()),
         client.mcp_servers(scope),
         async {
@@ -449,15 +446,12 @@ async fn load_inventory(client: &Client, target: Target, session: Option<String>
         },
         async {
             if machine {
-                let mut items = client
-                    .setting_items(scope, &["agent_name", "simplified_thinking_modes"])
+                client
+                    .setting(scope, "simplified_thinking_modes")
                     .await
-                    .unwrap_or_default();
-                let agent = setting_item(items["agent_name"].take()).ok();
-                let thinking = setting_item(items["simplified_thinking_modes"].take()).ok();
-                (agent, thinking)
+                    .ok()
             } else {
-                (None, None)
+                None
             }
         },
     );
@@ -473,7 +467,6 @@ async fn load_inventory(client: &Client, target: Target, session: Option<String>
                 target,
                 session,
                 catalog,
-                agent,
                 mcp: mcp.map_err(|e| e.to_string()),
                 router: router.map(|result| result.map_err(|e| e.to_string())),
             }

@@ -386,7 +386,6 @@ pub fn assemble(
     target: &super::Target,
     mcp: Result<&Value, &String>,
     router: Option<Result<&Value, &String>>,
-    agent: Option<&Value>,
 ) -> Vec<Row> {
     let scope = target.scope();
     let scoped = scope != "global";
@@ -396,7 +395,7 @@ pub fn assemble(
         .partition(|group| group["extension"].is_object());
     let mut out = project(&Value::Array(ordinary), scoped);
     if !scoped {
-        let (start, end) = section(&out, "general").unwrap_or_else(|| {
+        let (_, end) = section(&out, "general").unwrap_or_else(|| {
             out.insert(0, Row::new(Kind::Section, "general", "General"));
             (0, 1)
         });
@@ -406,16 +405,6 @@ pub fn assemble(
             view.push(Row::gateway(thinking, false, 0));
         }
         out.splice(end..end, view);
-        let mut agent_row = Row::new(Kind::Gateway, "agent_name", "Agent name");
-        agent_row.description = "Shared by all gateway clients. Overrides project names.".into();
-        if let Some(agent) = agent {
-            agent_row.data = agent.clone();
-            agent_row.locked = agent["lock_reason"].as_str().map(str::to_owned);
-        } else {
-            agent_row.data = serde_json::json!({"value":"Unavailable"});
-            agent_row.locked = Some("The gateway did not return the agent name.".into());
-        }
-        out.insert(start + 1, agent_row);
         let status = router.as_ref().and_then(|r| r.as_ref().ok()).copied();
         let error = router
             .as_ref()

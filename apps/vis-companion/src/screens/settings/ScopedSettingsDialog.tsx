@@ -3,7 +3,7 @@ import { SearchIcon } from '../../components/icons';
 import { onSettingsChanged, type GatewayClient } from '../../lib/gateway';
 import type { SettingDecidedIn, SettingValue, SettingsResponse, SettingsTarget, Toggle, ToggleGroup } from '../../lib/types';
 import { OpenMachineSettings, OpenScopedSettings } from '../../lib/open-settings';
-import { filterSettings, flattenSettings, settingWriteMessage } from '../../lib/setting-tree';
+import { filterSettings, flattenSettings, settingsSections, settingWriteMessage } from '../../lib/setting-tree';
 import { Alert } from '@/components/ui/alert';
 import { CloseButton, Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -103,7 +103,7 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
   };
   const needle = search.toLowerCase().trim();
   const bandsOpen = useContext(SettingsBandsOpen);
-  const groups = (data?.groups ?? [])
+  const groups = settingsSections(data?.groups ?? [])
     .map((group) => ({
       ...group,
       toggles: group.title.toLowerCase().includes(needle)

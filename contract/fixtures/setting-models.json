@@ -5,7 +5,6 @@
     "label": "Subagent models",
     "type": "object",
     "editor": "models",
-    "parent": "subagents",
     "description": "Choose a preset or set the model order for subagents.",
     "scopes": [
       "global",

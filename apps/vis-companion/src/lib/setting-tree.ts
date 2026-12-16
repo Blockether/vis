@@ -1,10 +1,26 @@
 // Settings rows nest at any depth: a row can hold its own rows in `children`.
 
-import type { SettingValue, Toggle } from './types';
+import type { SettingValue, Toggle, ToggleGroup } from './types';
 
 /** Every row and the rows under it, in display order. */
 export function flattenSettings(rows: readonly Toggle[]): Toggle[] {
   return rows.flatMap((row) => [row, ...flattenSettings(row.children ?? [])]);
+}
+
+/** Keep model selection independent of the switches in a machine or project catalog. */
+export function settingsSections(groups: readonly ToggleGroup[]): ToggleGroup[] {
+  const general = groups.find((group) => group.id === 'general');
+  if (!general) return [...groups];
+  const rows = general.toggles.filter((row) =>
+    !['agent_name', 'council', 'subagents', 'subagent_models'].includes(row.id),
+  );
+  const sections = groups.map((group) => group === general ? { ...group, toggles: rows } : group);
+  const models = flattenSettings(general.toggles).find((row) => row.id === 'subagent_models');
+  if (!models) return sections;
+  const providers = sections.find((group) => group.id === 'providers');
+  if (!providers) return [...sections, { id: 'providers', title: 'Providers', toggles: [models] }];
+  if (providers.toggles.some((row) => row.id === models.id)) return sections;
+  return sections.map((group) => group === providers ? { ...group, toggles: [...group.toggles, models] } : group);
 }
 
 /** Put `updated` in place of the row with its id, at any depth. The rows under it stay. */
