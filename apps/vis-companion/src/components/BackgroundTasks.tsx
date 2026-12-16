@@ -357,6 +357,7 @@ function TaskOutput({ client, sid, task, ended, position, onOpenView }: OutputPr
   }, [lines, expanded]);
 
   const name = label(task);
+  const repl = task.kind === 'shell' && name.endsWith(' REPL');
   const text = lines?.join('\n') ?? '';
   const output = (
     <div data-theme="blockether-dark" className="flex min-h-0 flex-1 flex-col bg-code font-mono text-ui text-code-foreground">
@@ -364,15 +365,15 @@ function TaskOutput({ client, sid, task, ended, position, onOpenView }: OutputPr
         onScroll={({ currentTarget: node }) => {
           follow.current = node.scrollHeight - node.clientHeight - node.scrollTop < 4;
         }}>
-        <div className="mb-4 break-all font-bold"><span aria-hidden className="text-accent">{task.kind === 'shell' ? '$' : '›'} </span>{name}</div>
+        <div className="mb-4 break-all font-bold"><span aria-hidden className="text-accent">{task.kind === 'shell' && !repl ? '$' : '›'} </span>{name}</div>
         {failed && <p role="alert" className="text-code-error">Could not read the output.</p>}
         <div className="text-code-duration">
           {lines === undefined && !failed && 'Reading the output…'}
           {lines === null && 'This task keeps no output.'}
-          {lines?.length === 0 && (ended ? 'No output.' : 'No output yet.')}
+          {lines?.length === 0 && (ended ? 'No output.' : repl ? 'Evaluation results appear in the conversation.' : 'No output yet.')}
         </div>
         {text && <pre aria-label={`Output of ${name}`} className="m-0 whitespace-pre-wrap break-all font-mono">{text}</pre>}
-        {!ended && !failed && lines != null && <span aria-hidden className="inline-block h-3.5 w-2 bg-accent align-middle" />}
+        {!ended && !failed && lines != null && (!repl || text) && <span aria-hidden className="inline-block h-3.5 w-2 bg-accent align-middle" />}
       </div>
       <div className="flex shrink-0 items-center gap-2 px-4 py-2 text-meta text-dialog-hint">
         <SidebarTabIcon tab="processes" />

@@ -301,6 +301,13 @@ it('shows stop all only for more than one row, also when subagents run', async (
   expect(within(panel()).getByRole('button', { name: /stop all/ })).toBeEnabled();
 });
 
+it('explains why a background REPL has no terminal output', async () => {
+  await mount([row('t1', 'Node.js REPL', { kind: 'shell' })], { taskLog: async () => [] });
+  await act(async () => openPanel());
+  expect(panel()).toHaveTextContent('Evaluation results appear in the conversation.');
+  expect(panel()).not.toHaveTextContent('No output yet.');
+});
+
 it('opens output immediately and returns from the switcher with Escape', async () => {
   const taskLog = vi.fn(async () => ['building', 'done']);
   await mount([row('t1', 'make', { kind: 'shell' })], { taskLog });

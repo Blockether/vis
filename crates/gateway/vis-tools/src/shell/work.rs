@@ -3,6 +3,26 @@ use crate::Tools;
 use serde_json::{Value, json};
 use vis_gateway_core::{ApiError, services::WorkCall};
 
+fn task_label(task: &Task, max: usize) -> String {
+    let request = &task.request;
+    if matches!(request.command.trim(), "exec" | "&")
+        && request.env.contains_key("VIS_LANG_RENDEZVOUS")
+    {
+        // The driver path and arguments are private to the extension.
+        return match request
+            .args
+            .first()
+            .and_then(|path| path.rsplit(['/', '\\']).next())
+        {
+            Some("node" | "node.exe") => "Node.js REPL",
+            Some("bun" | "bun.exe") => "Bun REPL",
+            _ => "Language REPL",
+        }
+        .into();
+    }
+    command_label(&request.command, max)
+}
+
 fn row(task: &Task, snapshot: &ProcessSnapshot) -> Value {
     let (state, ended, failed) = match &snapshot.state {
         ProcessState::Running => ("running", None, false),
@@ -16,7 +36,7 @@ fn row(task: &Task, snapshot: &ProcessSnapshot) -> Value {
     };
     let mut value = json!({
         "id":task.id, "session_id":task.owner, "kind":"shell", "name":format!("{} shell", task.id),
-        "label":command_label(&task.request.command,120), "state":state,
+        "label":task_label(task,120), "state":state,
         "origin":{}, "started_at":task.started.started_at, "view_ids":[], "detached":false,
     });
     if let Some(ended) = ended {
@@ -82,7 +102,7 @@ pub(crate) fn call(tools: &Tools<'_>, session: &str, request: WorkCall) -> Resul
             for task in rows {
                 if !task.resource_stopped && running(&snapshot(task)?) {
                     resources.insert(&task.alias, json!({
-                        "id":task.alias,"kind":"shell","label":command_label(&task.request.command,48),
+                        "id":task.alias,"kind":"shell","label":task_label(task,48),
                         "detail":task.request.command,"pid":task.started.pid,"owner":"foundation-core",
                         "status":"running","can_stop":true,"can_logs":true,"can_health":true,
                         "created_at":task.started.started_at,
