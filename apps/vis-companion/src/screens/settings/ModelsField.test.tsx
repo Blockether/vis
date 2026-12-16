@@ -73,6 +73,9 @@ it('opens routing while Providers stays closed', async () => {
     await user.click(button);
     expect(screen.getByRole('tablist', { name })).toBeVisible();
   }
+  expect(screen.getByText(/^Your main agent/)).toBeVisible();
+  expect(screen.getByText(/^Subagents handle tasks/)).toBeVisible();
+  expect(screen.queryByText('Vis tries the first model with quota left.')).toBeNull();
   expect(screen.queryByText(fixture.row.description)).toBeNull();
   expect(screen.getByRole('button', { name: 'Show Providers' })).toHaveAttribute('aria-expanded', 'false');
 });

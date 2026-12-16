@@ -49,9 +49,6 @@ export function ModelPriorityEditor({ label, value, presets, available, labels, 
         </div>
       ) : (
         <>
-          <Text as="p" variant="description" className="px-3 py-2 sm:px-4">
-            Vis tries the first model with quota left.
-          </Text>
           <ol className="divide-y divide-edge border-t border-edge" aria-label="Model priority">
             {models.map(({ provider, model }, index) => (
               <li key={JSON.stringify([provider, model])} className="flex items-center gap-2 px-3 py-2 sm:px-4">
