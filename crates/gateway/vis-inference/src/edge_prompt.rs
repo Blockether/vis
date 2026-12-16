@@ -95,10 +95,9 @@ fn options(q: &DecisionQuestion) -> Result<Vec<(String, &Value)>, DecisionRefusa
                     .iter()
                     .map(|item| {
                         let key = item.as_str().ok_or(InvalidRequest)?;
-                        if !seen.insert(key) {
-                            return Err(InvalidRequest);
-                        }
-                        Ok((key.to_owned(), &Value::Null))
+                        seen.insert(key)
+                            .then(|| (key.to_owned(), &Value::Null))
+                            .ok_or(InvalidRequest)
                     })
                     .collect()
             } else {

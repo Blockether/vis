@@ -4,7 +4,7 @@ use crate::{ModelIdle, failure, liquid, pressure, resident};
 use serde_json::{Value, json};
 use std::{
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -28,6 +28,24 @@ struct Loaded {
 pub(crate) struct Store {
     root: PathBuf,
     loaded: Mutex<Option<Loaded>>,
+}
+
+fn check_files(path: &Path, projector: &Path, media: bool) -> Result<(), ApiError> {
+    if !path.is_file() {
+        return Err(ApiError::new(
+            404,
+            "not-found",
+            "Generation model not installed",
+        ));
+    }
+    if media && !projector.is_file() {
+        return Err(ApiError::new(
+            409,
+            "engine-unavailable",
+            "This model needs a media projector",
+        ));
+    }
+    Ok(())
 }
 
 fn valid_id(id: &str) -> bool {
@@ -117,20 +135,7 @@ impl Store {
         let path = dir.join("model.gguf");
         let projector = dir.join("mmproj.gguf");
         let media = !input.media.is_empty();
-        if !path.is_file() {
-            return Err(ApiError::new(
-                404,
-                "not-found",
-                "Generation model not installed",
-            ));
-        }
-        if media && !projector.is_file() {
-            return Err(ApiError::new(
-                409,
-                "engine-unavailable",
-                "This model needs a media projector",
-            ));
-        }
+        check_files(&path, &projector, media)?;
         let mut slot = self
             .loaded
             .lock()

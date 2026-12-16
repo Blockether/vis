@@ -96,6 +96,14 @@ impl Store {
         Residency { installed, state }
     }
 
+    fn projector_path(&self, model: &Value) -> Result<PathBuf, DecisionRefusal> {
+        let dir = self.projector_dir(model);
+        if !assets::complete(&model["projector"], &dir) {
+            return Err(DecisionRefusal::ProjectorNotInstalled);
+        }
+        Ok(dir.join("mmproj.gguf"))
+    }
+
     pub(crate) fn predict(&self, mut work: LocalDecision) -> Result<Value, DecisionRefusal> {
         let model = catalog::decision(&work.model_id).ok_or(DecisionRefusal::UnknownModel)?;
         if work.model_id != work.model_ref {
@@ -115,11 +123,7 @@ impl Store {
             let projector = if images.is_empty() {
                 None
             } else {
-                let dir = self.projector_dir(model);
-                if !assets::complete(&model["projector"], &dir) {
-                    return Err(DecisionRefusal::ProjectorNotInstalled);
-                }
-                Some(dir.join("mmproj.gguf"))
+                Some(self.projector_path(model)?)
             };
             (images, projector)
         } else {
@@ -221,6 +225,14 @@ fn ensure_installed(
     })
 }
 
+fn install_error(id: &str, error: DecisionRefusal) -> String {
+    if let DecisionRefusal::Unavailable(message) = error {
+        message
+    } else {
+        format!("Could not install {id}: {error:?}")
+    }
+}
+
 fn download(model: &Value, path: &Path) -> io::Result<()> {
     assets::install(model, path, |_, _| {})
 }
@@ -229,14 +241,15 @@ fn download(model: &Value, path: &Path) -> io::Result<()> {
 pub fn install(home: &Path, id: &str, accept_license: bool) -> Result<PathBuf, String> {
     let model = catalog::decision(id).ok_or("Unknown decision model")?;
     let path = Store::new(home).path(model);
-    ensure_installed(model, &path, accept_license, download).map_err(|error| match error {
-        DecisionRefusal::LicenseRequired => format!(
-            "Accept the {} before downloading {id}: {}",
-            assets::field(model, "license"),
-            assets::field(model, "license-url"),
-        ),
-        DecisionRefusal::Unavailable(message) => message,
-        _ => format!("Could not install {id}: {error:?}"),
+    ensure_installed(model, &path, accept_license, download).map_err(|error| {
+        if matches!(error, DecisionRefusal::LicenseRequired) {
+            return format!(
+                "Accept the {} before downloading {id}: {}",
+                assets::field(model, "license"),
+                assets::field(model, "license-url"),
+            );
+        }
+        install_error(id, error)
     })?;
     Ok(path)
 }
@@ -245,10 +258,8 @@ pub fn install(home: &Path, id: &str, accept_license: bool) -> Result<PathBuf, S
 pub fn install_d3_projector(home: &Path) -> Result<PathBuf, String> {
     let model = catalog::decision("d3-edge").ok_or("Unknown decision model")?;
     let path = Store::new(home).projector_dir(model);
-    ensure_installed(&model["projector"], &path, false, download).map_err(|error| match error {
-        DecisionRefusal::Unavailable(message) => message,
-        _ => format!("Could not install the D3 Edge projector: {error:?}"),
-    })?;
+    ensure_installed(&model["projector"], &path, false, download)
+        .map_err(|error| install_error("the D3 Edge projector", error))?;
     Ok(path)
 }
 

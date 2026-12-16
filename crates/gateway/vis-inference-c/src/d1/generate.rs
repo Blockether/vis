@@ -34,7 +34,7 @@ extern "C" fn cancelled(state: &AtomicBool) -> bool {
 
 #[derive(Debug)]
 pub struct Generator(Model);
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct Prompt<'a> {
     pub text: &'a str,
     pub media: &'a [Vec<u8>],
@@ -90,7 +90,7 @@ impl Generator {
             limit: input.max_tokens,
             temperature: input.temperature,
             output: output.as_mut_ptr(),
-            capacity: output.len() as i32,
+            capacity: i32::try_from(output.len()).map_err(|_| Error::Invalid)?,
             written: 0,
             tokens: 0,
             generated: 0,
@@ -100,7 +100,7 @@ impl Generator {
         // SAFETY: the model is exclusive. No pointer outlives this call and writes are capacity-bounded.
         match unsafe { vis_generate(self.0.ptr.as_ptr(), &mut req) } {
             0 => {
-                output.truncate(req.written as usize);
+                output.truncate(usize::try_from(req.written).map_err(|_| Error::Inference)?);
                 Ok(Completion {
                     text: String::from_utf8_lossy(&output).into_owned(),
                     prompt_tokens: req.tokens,
@@ -108,7 +108,9 @@ impl Generator {
                 })
             }
             1 => Err(Error::Invalid),
-            2 => Err(Error::TooLong(req.tokens as u64)),
+            2 => Err(Error::TooLong(
+                u64::try_from(req.tokens).map_err(|_| Error::Inference)?,
+            )),
             _ => Err(Error::Inference),
         }
     }
