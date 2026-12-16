@@ -57,6 +57,21 @@ async function openApplication() {
 }
 
 describe('simplified thinking modes in the Application column', () => {
+  it('reserves the row before the first read without guessing the switch state', async () => {
+    vi.spyOn(GatewayClient.prototype, 'setting').mockReturnValue(new Promise(() => {}));
+    await openApplication();
+    expect(screen.getByText('Simplified thinking modes')).toBeVisible();
+    expect(screen.getByText(/Offer quick, balanced and deep/)).toBeVisible();
+    expect(screen.queryByRole('switch', { name: /Simplified thinking modes/ })).toBeNull();
+  });
+
+  it('shows the cached value while refreshing it', async () => {
+    vi.spyOn(GatewayClient.prototype, 'cachedSetting').mockReturnValue(thinkingModes(false));
+    vi.spyOn(GatewayClient.prototype, 'setting').mockReturnValue(new Promise(() => {}));
+    await openApplication();
+    expect(screen.getByRole('switch', { name: 'Simplified thinking modes: off' })).toBeDisabled();
+  });
+
   it("shows the primary machine's value and flips it with one tap", async () => {
     const read = vi
       .spyOn(GatewayClient.prototype, 'setting')

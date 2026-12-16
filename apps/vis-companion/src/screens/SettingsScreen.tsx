@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { GatewayConn, SpeechPrefs, ThemePref, Toggle, ToggleGroup } from '../lib/types';
 import { GatewayClient } from '../lib/gateway';
@@ -262,30 +262,34 @@ export function SettingsDialog({
   );
   const openMachine = panelMachines.length === 1 ? machineLabel(panelMachines[0]) : undefined;
 
-  // Simplified thinking modes belong to the primary machine. The row stays hidden
-  // until that machine answers, because a guess would show the wrong state. An offline
-  // machine gets no read, like its own settings.
+  // Reserve the row before the health probe finishes. A cached switch is read-only
+  // until the primary machine confirms its value.
   const thinkingConn = gateways.find((conn) => conn.url === primaryUrl) ?? gateways[0];
-  const thinkingOnline = thinkingConn ? health[thinkingConn.url]?.state === 'online' : false;
-  const [thinkingModes, setThinkingModes] = useState<Toggle | null>(null);
+  const thinkingHealth = thinkingConn && health[thinkingConn.url]?.state;
+  const thinkingClient = useMemo(() => thinkingConn && new GatewayClient(thinkingConn), [thinkingConn]);
+  const cachedModes = useMemo(() => thinkingClient?.cachedSetting('simplified_thinking_modes'), [thinkingClient]);
+  const [confirmed, setConfirmed] = useState<{ client: GatewayClient; row: Toggle | null }>();
   const [thinkingBusy, setThinkingBusy] = useState(false);
+  const current = confirmed?.client === thinkingClient ? confirmed : undefined;
+  const thinkingModes = current ? current.row : cachedModes;
   useEffect(() => {
-    if (!thinkingConn || !thinkingOnline) return;
+    if (!thinkingClient || thinkingHealth !== 'online') return;
     const ctrl = new AbortController();
-    new GatewayClient(thinkingConn)
-      .setting('simplified_thinking_modes', ctrl.signal)
-      .then((row) => setThinkingModes(row.type === 'boolean' ? row : null))
-      .catch(() => setThinkingModes(null));
+    const finish = (row: Toggle | null) => {
+      if (!ctrl.signal.aborted) setConfirmed({ client: thinkingClient, row });
+    };
+    thinkingClient.setting('simplified_thinking_modes', ctrl.signal)
+      .then((row) => finish(row.type === 'boolean' ? row : null))
+      .catch(() => finish(null));
     return () => ctrl.abort();
-  }, [thinkingConn, thinkingOnline]);
+  }, [thinkingClient, thinkingHealth]);
 
   async function toggleThinkingModes() {
-    if (!thinkingConn || !thinkingModes || thinkingBusy) return;
+    if (!thinkingClient || !current?.row || thinkingBusy) return;
     setThinkingBusy(true);
     try {
-      setThinkingModes(
-        await new GatewayClient(thinkingConn).setSetting(thinkingModes.id, 'toggle'),
-      );
+      const row = await thinkingClient.setSetting(current.row.id, 'toggle');
+      setConfirmed({ client: thinkingClient, row });
     } catch (e) {
       setErr((e as Error).message);
     }
@@ -318,19 +322,22 @@ export function SettingsDialog({
         />
       ),
     },
-    ...(thinkingModes
+    ...(thinkingClient && thinkingHealth !== 'offline' && current?.row !== null
       ? [
           {
-            label: thinkingModes.label,
-            description: thinkingModes.description,
-            control: (
+            label: thinkingModes?.label ?? 'Simplified thinking modes',
+            description: thinkingModes?.description ??
+              'Offer quick, balanced and deep. Off offers every thinking level of the model.',
+            control: thinkingModes ? (
               <Switch
                 label={thinkingModes.label}
                 checked={thinkingModes.enabled === true}
                 isBusy={thinkingBusy}
-                disabled={thinkingBusy}
+                disabled={thinkingBusy || !current || thinkingHealth !== 'online'}
                 onCheckedChange={() => void toggleThinkingModes()}
               />
+            ) : (
+              <span aria-hidden className="h-7 w-[2.875rem] shrink-0 bg-panel-2 mouse:h-6 mouse:w-10" />
             ),
           },
         ]
