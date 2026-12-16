@@ -199,7 +199,6 @@ export function FilePanel({
 }) {
   const [previewSlot, setPreviewSlot] = useState<HTMLDivElement | null>(null);
   const shown = files.find((file) => file.path === active) ?? files[0];
-  const tabArea = useRef<HTMLDivElement>(null);
   const tabStrip = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ left: false, right: false });
   const overflow = edges.left || edges.right;
@@ -208,8 +207,7 @@ export function FilePanel({
     const strip = tabStrip.current;
     if (!strip) return;
     const { scrollLeft, scrollWidth, clientWidth } = strip;
-    const available = tabArea.current?.clientWidth || clientWidth;
-    const aligned = scrollWidth <= available;
+    const aligned = scrollWidth <= clientWidth;
     const left = !aligned && scrollLeft > 0.5;
     const right = !aligned && scrollLeft + clientWidth < scrollWidth - 0.5;
     setEdges((old) => old.left === left && old.right === right ? old : { left, right });
@@ -217,19 +215,6 @@ export function FilePanel({
       thumb.current.style.width = `${100 * clientWidth / scrollWidth}%`;
       thumb.current.style.left = `${100 * scrollLeft / scrollWidth}%`;
     }
-  }
-  function arrow(back: boolean) {
-    const enabled = back ? edges.left : edges.right;
-    return overflow && (
-      <Button variant="plain" aria-label={back ? "Scroll tabs left" : "Scroll tabs right"}
-        disabled={!enabled} className="grid w-7 shrink-0 place-items-center text-dialog-hint hover:text-white disabled:opacity-30"
-        onClick={() => {
-          const strip = tabStrip.current!;
-          strip.scrollBy({ left: strip.clientWidth * (back ? -0.8 : 0.8), behavior: "smooth" });
-        }}>
-        <ChevronIcon back={back} className="size-3" />
-      </Button>
-    );
   }
   const selectedTab = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -287,77 +272,73 @@ export function FilePanel({
     >
       {/* A low bar: the file gets the room. */}
       <div className="flex min-h-9 shrink-0 items-stretch border-b border-edge-strong pr-[max(0.25rem,env(safe-area-inset-right))] mouse:min-h-8">
-        <div ref={tabArea} className="flex min-w-0 flex-1">
-          {arrow(true)}
-          <div className="relative min-w-0 flex-1">
-            <div
-              ref={tabStrip}
-              onScroll={measureTabs}
-              role="tablist"
-              aria-label="Open files"
-              className="absolute inset-0 flex items-stretch overflow-x-auto"
-              onKeyDown={selectByKey}
-            >
-              {files.map((file) => {
-                const isSelected = file === shown;
-                const name = fileName(file.path);
-                return (
-                  <div
-                    key={file.path}
-                    ref={isSelected ? selectedTab : null}
-                    className={cn(
-                      "group flex max-w-56 shrink-0 items-center border-r border-edge",
-                      isSelected
-                        ? "bg-code font-semibold text-white shadow-[inset_0_3px_var(--color-accent)]"
-                        : "text-dialog-hint hover:text-white",
-                    )}
+        <div className="relative min-w-0 flex-1">
+          <div
+            ref={tabStrip}
+            onScroll={measureTabs}
+            role="tablist"
+            aria-label="Open files"
+            className="absolute inset-0 flex items-stretch overflow-x-auto"
+            onKeyDown={selectByKey}
+          >
+            {files.map((file) => {
+              const isSelected = file === shown;
+              const name = fileName(file.path);
+              return (
+                <div
+                  key={file.path}
+                  ref={isSelected ? selectedTab : null}
+                  className={cn(
+                    "group flex max-w-56 shrink-0 items-center border-r border-edge",
+                    isSelected
+                      ? "bg-code font-semibold text-white shadow-[inset_0_3px_var(--color-accent)]"
+                      : "text-dialog-hint hover:text-white",
+                  )}
+                >
+                  {isSelected && <div ref={setPreviewSlot} className="peer empty:hidden" />}
+                  <Button
+                    variant="plain"
+                    role="tab"
+                    data-file-tab={file.path}
+                    aria-selected={isSelected}
+                    tabIndex={isSelected ? 0 : -1}
+                    title={homeifyPath(file.path)}
+                    className="flex h-full min-w-0 items-center gap-1.5 pl-3 peer-[:not(:empty)]:pl-0 peer-[:not(:empty)]:[&>svg]:hidden font-mono text-meta focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
+                    onClick={() => onSelect(file.path)}
                   >
-                    {isSelected && <div ref={setPreviewSlot} className="peer empty:hidden" />}
-                    <Button
-                      variant="plain"
-                      role="tab"
-                      data-file-tab={file.path}
-                      aria-selected={isSelected}
-                      tabIndex={isSelected ? 0 : -1}
-                      title={homeifyPath(file.path)}
-                      className="flex h-full min-w-0 items-center gap-1.5 pl-3 peer-[:not(:empty)]:pl-0 peer-[:not(:empty)]:[&>svg]:hidden font-mono text-meta focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
-                      onClick={() => onSelect(file.path)}
-                    >
-                      <FileTypeIcon path={file.path} />
-                      <span className="min-w-0 truncate">{name}</span>
-                      {counts.get(file.path) ? (
-                        <span
-                          className="shrink-0 tabular-nums text-accent-ink"
-                          aria-label={`${counts.get(file.path)} comments`}
-                        >
-                          {counts.get(file.path)}
-                        </span>
-                      ) : null}
-                    </Button>
-                    <CloseButton
-                      size="sm"
-                      aria-label={`Close ${name}`}
-                      className={cn(
-                        "mx-1",
-                        !isSelected &&
-                          "mouse:opacity-0 mouse:group-hover:opacity-100 mouse:focus-visible:opacity-100",
-                      )}
-                      onClick={() => onCloseFile(file.path)}
-                    />
-                  </div>
-                );
-              })}
-            </div>
-            {edges.left && <div className="pointer-events-none absolute inset-y-0 left-0 w-5 bg-linear-to-r from-panel" />}
-            {edges.right && <div className="pointer-events-none absolute inset-y-0 right-0 w-5 bg-linear-to-l from-panel" />}
-            {overflow && <div ref={thumb} className="pointer-events-none absolute bottom-0 h-0.5 rounded-full bg-dialog-hint/40" />}
+                    <FileTypeIcon path={file.path} />
+                    <span className="min-w-0 truncate">{name}</span>
+                    {counts.get(file.path) ? (
+                      <span
+                        className="shrink-0 tabular-nums text-accent-ink"
+                        aria-label={`${counts.get(file.path)} comments`}
+                      >
+                        {counts.get(file.path)}
+                      </span>
+                    ) : null}
+                  </Button>
+                  <CloseButton
+                    size="sm"
+                    aria-label={`Close ${name}`}
+                    className={cn(
+                      "mx-1",
+                      !isSelected &&
+                        "mouse:opacity-0 mouse:group-hover:opacity-100 mouse:focus-visible:opacity-100",
+                    )}
+                    onClick={() => onCloseFile(file.path)}
+                  />
+                </div>
+              );
+            })}
           </div>
-          {arrow(false)}
+          {edges.left && <div className="pointer-events-none absolute inset-y-0 left-0 w-5 bg-linear-to-r from-panel" />}
+          {edges.right && <div className="pointer-events-none absolute inset-y-0 right-0 w-5 bg-linear-to-l from-panel" />}
+          {overflow && <div ref={thumb} className="pointer-events-none absolute bottom-0 h-0.5 rounded-full bg-dialog-hint/40" />}
         </div>
         {files.length > 1 && (
           <DropdownMenu variant="band" label="List open files" align="end"
-            className="w-auto shrink-0 gap-1 border-x border-edge px-2 font-mono text-meta text-dialog-hint"
-            icon={<>{files.length}<ChevronIcon open className="size-3" /></>}
+            className="w-8 shrink-0 border-x border-edge text-dialog-hint mouse:w-7"
+            icon={<ChevronIcon open className="size-3" />}
             items={files.map((file) => ({
               id: file.path,
               label: files.some((other) => other !== file && fileName(other.path) === fileName(file.path))

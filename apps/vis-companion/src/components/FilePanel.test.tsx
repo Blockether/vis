@@ -100,30 +100,23 @@ describe("FilePanel", () => {
     const onSelect = vi.fn();
     show(gateway(), [{ path: APP }, { path: NOTES }], APP, { onSelect });
     const menu = screen.getByRole("button", { name: "List open files" });
-    expect(menu).toHaveTextContent("2");
+    expect(menu.textContent).toBe("");
+    expect(menu.querySelector("svg")).toBeInTheDocument();
     fireEvent.click(menu);
     expect(await screen.findByRole("menuitemradio", { name: /app.ts/ })).toBeChecked();
     fireEvent.click(screen.getByRole("menuitemradio", { name: /NOTES.md/ }));
     expect(onSelect).toHaveBeenCalledWith(NOTES);
   });
 
-  it("offers scroll arrows only for hidden tabs and disables the reached edge", () => {
+  it("keeps overflowing tabs scrollable without separate arrow buttons", () => {
     show(gateway(), [{ path: APP }, { path: NOTES }], APP);
     const strip = screen.getByRole("tablist");
-    expect(screen.queryByLabelText("Scroll tabs right")).toBeNull();
     Object.defineProperties(strip, { clientWidth: { value: 200 }, scrollWidth: { value: 400 } });
-    strip.scrollBy = vi.fn();
+    strip.scrollLeft = 100;
     fireEvent.scroll(strip);
-    expect(screen.getByLabelText("Scroll tabs left")).toBeDisabled();
-    fireEvent.click(screen.getByLabelText("Scroll tabs right"));
-    expect(strip.scrollBy).toHaveBeenCalledOnce();
-    strip.scrollLeft = 200;
-    fireEvent.scroll(strip);
-    expect(screen.getByLabelText("Scroll tabs right")).toBeDisabled();
-    expect(screen.getByLabelText("Scroll tabs left")).toBeEnabled();
-    Object.defineProperty(strip.parentElement!.parentElement!, "clientWidth", { value: 400 });
-    fireEvent.scroll(strip);
-    expect(screen.queryByLabelText("Scroll tabs right")).toBeNull();
+    expect(screen.queryByLabelText(/Scroll tabs/)).toBeNull();
+    expect(strip).toHaveClass("overflow-x-auto");
+    expect(screen.getByLabelText("List open files")).toBeVisible();
   });
 
   it("marks a line by clicking a syntax token", async () => {
