@@ -50,12 +50,26 @@ async function pasteImage() {
   );
 }
 
+it("anchors the caret in editable text after a pasted image and its visual space", async () => {
+  renderSessionScreen();
+  const field = editor();
+  field.focus();
+  await pasteImage();
+  const chip = field.querySelector("[data-mark]")!;
+  const selection = document.getSelection()!;
+  expect(chip.classList.contains("pr-[1ch]")).toBe(true);
+  expect(selection.anchorNode).toBeInstanceOf(Text);
+  expect(chip.nextSibling?.contains(selection.anchorNode)).toBe(true);
+  expect(field.selectionStart).toBe("[IMAGE #1]".length);
+});
+
 it("inserts an owned image reference at the caret and detaches its shelf item when the token is typed away", async () => {
   renderSessionScreen();
   fireEvent.input(editor(), { target: { value: "Compare  please" } });
   editor().setSelectionRange(8, 8);
   await pasteImage();
   expect(editor().value).toBe("Compare [IMAGE #1] please");
+  expect(editor().selectionStart).toBe("Compare [IMAGE #1] ".length);
   expect(editor().querySelector("[data-mark]")?.textContent).toContain("Image #1");
   fireEvent.input(editor(), { target: { value: "Compare  please" } });
   expect(

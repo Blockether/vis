@@ -52,7 +52,7 @@ export function insertImageReferences(
   const inserted = `${before && !/\s$/.test(before) ? " " : ""}${tokens}${after && !/^\s/.test(after) ? " " : ""}`;
   return {
     text: before + inserted + after,
-    caret: caret + inserted.length,
+    caret: caret + inserted.length + (after.startsWith(" ") ? 1 : 0),
     attachments,
     counter,
   };

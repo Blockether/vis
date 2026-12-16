@@ -101,9 +101,10 @@ describe('ComposerEditor', () => {
     editor.focus();
     const chip = editor.querySelector('[data-mark]')!;
     const stop = document.getSelection()!.anchorNode!;
-    expect(stop).toBe(chip.nextSibling);
-    stop.appendChild(document.createTextNode('.'));
-    document.getSelection()!.collapse(stop, 1);
+    expect(stop.parentNode).toBe(chip.nextSibling);
+    const offset = document.getSelection()!.anchorOffset;
+    (stop as Text).insertData(offset, '.');
+    document.getSelection()!.collapse(stop, offset + 1);
     fireEvent.input(editor);
     expect(editor.value).toBe(`${mark.token}.`);
     expect(editor.selectionStart).toBe(mark.token.length + 1);

@@ -504,7 +504,7 @@ class Box {
         if (!data) continue;
         if (shape.length && shape[shape.length - 1].startsWith('t')) shape[shape.length - 1] += data;
         else shape.push(`t${data}`);
-      } else if (isCaretStop(node) && !node.hasChildNodes()) {
+      } else if (isCaretStop(node) && node.textContent === (node.nextSibling ? '' : caretAnchor)) {
         shape.push('s');
       } else if (node instanceof HTMLElement && node.dataset.mark !== undefined && this.hosts.get(node.dataset.key ?? '') === node) {
         shape.push(`m${node.dataset.mark}`);
@@ -529,6 +529,8 @@ class Box {
       if (piece.stop) {
         const stop = document.createElement('span');
         stop.dataset.caretStop = '';
+        // WebKit can skip an empty inline after a non-editable chip.
+        stop.textContent = piece.text;
         children.push(stop);
         continue;
       }
@@ -606,7 +608,7 @@ function piecesOf(parent: Node, count: number, root: Node): string {
 }
 
 function pieceOf(node: Node, index: number, root: Node): string {
-  if (node.nodeType === Node.TEXT_NODE) return (node as Text).data;
+  if (node.nodeType === Node.TEXT_NODE) return editableText(node, (node as Text).data);
   if (!(node instanceof HTMLElement)) return '';
   if (node.dataset.mark !== undefined) return node.dataset.mark;
   if (node instanceof HTMLBRElement) {
@@ -629,7 +631,9 @@ function offsetAt(root: HTMLElement, node: Node, offset: number): number {
     node = chip.parentNode;
     offset = indexOf(chip) + 1;
   }
-  let length = node.nodeType === Node.TEXT_NODE ? offset : piecesOf(node, offset, root).length;
+  let length = node.nodeType === Node.TEXT_NODE
+    ? editableText(node, (node as Text).data.slice(0, offset)).length
+    : piecesOf(node, offset, root).length;
   for (let child = node; child !== root && child.parentNode; child = child.parentNode) {
     const index = indexOf(child);
     length += piecesOf(child.parentNode, index, root).length;
@@ -649,6 +653,9 @@ function pointAt(root: HTMLElement, offset: number): [Node, number] {
       if (offset === at + length && isCaretStop(node.nextSibling)) return [node.nextSibling, 0];
       if (offset <= at + length) return [node, offset - at];
     } else if (offset <= at) {
+      if (isCaretStop(node) && node.firstChild instanceof Text && node.firstChild.data.startsWith(caretAnchor)) {
+        return [node.firstChild, 1];
+      }
       return isCaretStop(node) ? [node, 0] : [root, index];
     } else if (offset < at + length) {
       return [root, offset - at < length / 2 ? index : index + 1];
@@ -667,7 +674,10 @@ function indexOf(node: Node): number {
 function shapeOf(text: string, pattern: RegExp | null): Shape {
   const shape: Shape = [];
   for (const piece of piecesOfText(text, pattern)) {
-    if (piece.stop) shape.push('s');
+    if (piece.stop) {
+      shape.push('s');
+      continue;
+    }
     if (piece.mark !== undefined) shape.push(`m${piece.mark}`);
     else if (piece.text) shape.push(`t${piece.text}`);
   }
@@ -677,6 +687,14 @@ function shapeOf(text: string, pattern: RegExp | null): Shape {
 
 function sameShape(left: Shape, right: Shape): boolean {
   return left.length === right.length && left.every((part, index) => part === right[index]);
+}
+
+// The trailing stop occupies a DOM position, not a character in the draft.
+const caretAnchor = '\u200b';
+
+function editableText(node: Node, data: string): string {
+  return isCaretStop(node.parentNode) && node === node.parentNode.firstChild && data.startsWith(caretAnchor)
+    ? data.slice(1) : data;
 }
 
 function isCaretStop(node: Node | null): node is HTMLSpanElement {
@@ -699,7 +717,7 @@ function piecesOfText(text: string, pattern: RegExp | null): Piece[] {
   }
   if (offset < text.length) pieces.push({ text: text.slice(offset) });
   // WebKit can type before a trailing chip when the selection ends on the editor itself.
-  else if (offset > 0) pieces.push({ text: '', stop: true });
+  else if (offset > 0) pieces.push({ text: caretAnchor, stop: true });
   return pieces;
 }
 
