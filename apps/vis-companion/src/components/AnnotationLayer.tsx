@@ -38,6 +38,7 @@ export interface AnnotationSurface {
   fit(width: number, height: number): void;
   /** Drop the last stroke. */
   undo(): void;
+  redo(): void;
   /** Drop every stroke. */
   clear(): void;
   /**
@@ -65,6 +66,7 @@ export function AnnotationLayer({
   className = '',
   label = 'Drawing layer',
   onStrokesChange,
+  onRedoChange,
 }: {
   ref?: Ref<AnnotationSurface>;
   /** Off, the sheet is inert and every pointer reaches the picture below it. */
@@ -73,10 +75,13 @@ export function AnnotationLayer({
   className?: string;
   label?: string;
   /** How many strokes exist now — an owner enables Undo/Clear/Apply with it. */
+  onRedoChange?: (available: boolean) => void;
   onStrokesChange?: (count: number) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const strokesRef = useRef<Stroke[]>([]);
+  const undone = useRef<Stroke[]>([]);
+  const redoChanged = useRef(onRedoChange);
   const drawingRef = useRef<Stroke | null>(null);
   const changed = useRef(onStrokesChange);
   // Read by the imperative surface, which is built once: a pointer that arrives
@@ -84,12 +89,14 @@ export function AnnotationLayer({
   const activeRef = useRef(active);
   const colorRef = useRef(color);
   useEffect(() => {
+    redoChanged.current = onRedoChange;
     changed.current = onStrokesChange;
     activeRef.current = active;
     colorRef.current = color;
   });
 
   function announce(): void {
+    redoChanged.current?.(!drawingRef.current && undone.current.length > 0);
     changed.current?.(strokesRef.current.length);
   }
 
@@ -149,6 +156,7 @@ export function AnnotationLayer({
   function stopStroke(): boolean {
     if (!drawingRef.current) return false;
     drawingRef.current = null;
+    undone.current = [];
     return true;
   }
 
@@ -162,15 +170,26 @@ export function AnnotationLayer({
         canvas.width = width;
         canvas.height = height;
         strokesRef.current = [];
+        undone.current = [];
         drawingRef.current = null;
         announce();
       },
       undo() {
-        strokesRef.current = strokesRef.current.slice(0, -1);
-        drawingRef.current = null;
+        if (drawingRef.current) return;
+        const stroke = strokesRef.current.pop();
+        if (!stroke) return;
+        undone.current.push(stroke);
+        repaint();
+      },
+      redo() {
+        if (drawingRef.current) return;
+        const stroke = undone.current.pop();
+        if (!stroke) return;
+        strokesRef.current.push(stroke);
         repaint();
       },
       clear() {
+        undone.current = [];
         strokesRef.current = [];
         drawingRef.current = null;
         repaint();
@@ -242,18 +261,14 @@ export function AnnotationLayer({
   );
 }
 
-/**
- * The pen's own controls: which ink, and the two ways back. Presentational — it
- * holds no strokes, so the same rail drives a viewer, a document page, or anything
- * else that mounts an {@link AnnotationLayer}. Each square swatch is a 28px chip.
- * Every control reserves a 44px touch / 28px pointer target with 8px separation;
- * bare icon actions keep their smaller face and reserve touch reach as margin.
- */
+/** The viewer owns the controls; the annotation layer owns the strokes. */
 export function PenToolbar({
   color,
   onColor,
   strokeCount,
   onUndo,
+  onRedo,
+  canRedo,
   onClear,
   className = '',
 }: {
@@ -261,6 +276,8 @@ export function PenToolbar({
   onColor: (token: PenToken) => void;
   strokeCount: number;
   onUndo: () => void;
+  onRedo: () => void;
+  canRedo: boolean;
   onClear: () => void;
   className?: string;
 }) {
@@ -268,37 +285,52 @@ export function PenToolbar({
     <div
       role="group"
       aria-label="Drawing tools"
-      className={`flex flex-col items-center gap-2 rounded-none border border-dialog-edge bg-panel px-0 py-1 shadow-float sm:p-1 ${className}`}
+      className={`mx-auto flex w-fit max-w-full items-center gap-2 pb-2 ${className}`}
     >
-      {PEN_COLORS.map((pen) => (
-        <Button
-          key={pen.token}
-          type="button"
-          variant="plain"
-          nativeClick
-          // The pen swatch keeps its size inside the touch target.
-          className="flex min-h-11 min-w-11 shrink-0 items-center justify-center mouse:min-h-7 mouse:min-w-7"
-          onClick={() => onColor(pen.token)}
-          aria-label={pen.label}
-          aria-pressed={color === pen.token}
-        >
-          <span
-            className={`size-7 rounded-none border border-field-edge ${pen.className} ${
-              color === pen.token ? 'ring-2 ring-accent' : ''
-            }`}
-          />
-        </Button>
-      ))}
+      <div className="flex min-w-0 items-center gap-2 overflow-x-auto p-1">
+        {PEN_COLORS.map((pen) => (
+          <Button
+            key={pen.token}
+            type="button"
+            variant="plain"
+            nativeClick
+            // The pen swatch keeps its size inside the touch target.
+            className="flex min-h-11 min-w-11 shrink-0 items-center justify-center mouse:min-h-7 mouse:min-w-7"
+            onClick={() => onColor(pen.token)}
+            aria-label={pen.label}
+            aria-pressed={color === pen.token}
+          >
+            <span
+              className={`size-7 rounded-none border border-field-edge ${pen.className} ${
+                color === pen.token ? 'ring-2 ring-accent' : ''
+              }`}
+            />
+          </Button>
+        ))}
+      </div>
       <Button
         size="icon"
         variant="outline"
         aria-label="Undo"
-        title="Undo"
+        title="Undo (⌘Z / Ctrl+Z)"
+        aria-keyshortcuts="Meta+Z Control+Z"
         onClick={onUndo}
         disabled={!strokeCount}
         className="my-1.5 mouse:my-0"
       >
         <UndoIcon />
+      </Button>
+      <Button
+        size="icon"
+        variant="outline"
+        aria-label="Redo"
+        title="Redo (⇧⌘Z / Ctrl+Shift+Z / Ctrl+Y)"
+        aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z Control+Y"
+        onClick={onRedo}
+        disabled={!canRedo}
+        className="my-1.5 mouse:my-0"
+      >
+        <UndoIcon className="-scale-x-100" />
       </Button>
       <Button
         size="icon"

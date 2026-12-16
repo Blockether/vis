@@ -179,7 +179,7 @@ export function ImageViewer({
   const imageRef = useRef<HTMLImageElement | null>(null);
   const annotationRef = useRef<AnnotationSurface | null>(null);
   const [drawingRequested, setDrawing] = useState(false);
-  const [drawingToolsOpen, setDrawingToolsOpen] = useState(true);
+  const [canRedo, setCanRedo] = useState(false);
   const [penColor, setPenColor] = useState<PenToken>(PEN_COLORS[0].token);
   const [strokeCount, setStrokeCount] = useState(0);
   const [busy, setBusy] = useState<'copy' | 'apply' | 'trim' | null>(null);
@@ -260,6 +260,16 @@ export function ImageViewer({
     // on a phone keyboard as much as on a desktop one, so the viewer answers
     // them instead of making the reader close it once per picture.
     const keyDown = (event: KeyboardEvent) => {
+      if (drawing && !event.altKey && !event.isComposing && (event.metaKey || event.ctrlKey)) {
+        const key = event.key.toLowerCase();
+        if (key === 'z' || (event.ctrlKey && !event.shiftKey && key === 'y')) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.shiftKey || key === 'y') annotationRef.current?.redo();
+          else annotationRef.current?.undo();
+          return;
+        }
+      }
       if (event.key === 'Escape') {
         event.preventDefault();
         onClose();
@@ -267,12 +277,12 @@ export function ImageViewer({
       if (event.key === 'ArrowLeft') stepTo(step - 1);
       if (event.key === 'ArrowRight') stepTo(step + 1);
     };
-    window.addEventListener('keydown', keyDown);
+    window.addEventListener('keydown', keyDown, true);
     return () => {
       document.body.style.overflow = previousOverflow;
-      window.removeEventListener('keydown', keyDown);
+      window.removeEventListener('keydown', keyDown, true);
     };
-  }, [onClose, stepTo, step]);
+  }, [drawing, onClose, stepTo, step]);
 
   function fitAnnotations() {
     const image = imageRef.current;
@@ -433,29 +443,6 @@ export function ImageViewer({
         {file.notice}
       </div>
 
-      {editable && drawing && (
-        <div className="absolute right-[max(0.75rem,env(safe-area-inset-right))] top-1/2 z-20 flex -translate-y-1/2 items-center gap-1 sm:right-4">
-          <Button
-            size="icon"
-            variant="overlay"
-            aria-label={drawingToolsOpen ? 'Hide drawing tools' : 'Show drawing tools'}
-            title={drawingToolsOpen ? 'Hide drawing tools' : 'Show drawing tools'}
-            aria-expanded={drawingToolsOpen}
-            onClick={() => setDrawingToolsOpen((open) => !open)}
-          >
-            <ChevronIcon back={!drawingToolsOpen} />
-          </Button>
-          {drawingToolsOpen && (
-            <PenToolbar
-              color={penColor}
-              onColor={setPenColor}
-              strokeCount={strokeCount}
-              onUndo={() => annotationRef.current?.undo()}
-              onClear={() => annotationRef.current?.clear()}
-            />
-          )}
-        </div>
-      )}
 
       <div className="sr-only" aria-live="polite">
         {status || (gallery ? `${step + 1} of ${gallery.length}` : '')}
@@ -477,7 +464,7 @@ export function ImageViewer({
           same inset the band does, and drop it again at `sm:` exactly where the
           band's `sm:pt-0` does, so picture and title never disagree about where
           the top of the screen is. The cap is the frame less its own pads (4rem
-          and 5rem): a percentage does not work here, because the box around the
+          and 5rem plus drawing tools): a percentage does not work here, because the box around the
           picture has no height of its own, and a tall picture then runs under
           the toolbar at 100%.
 
@@ -491,7 +478,7 @@ export function ImageViewer({
           viewport declares itself unselectable too, not only the sheet over the
           picture. */}
       <div
-        className={`absolute inset-0 grid cursor-grab place-items-center px-4 pb-20 pt-[calc(4rem+env(safe-area-inset-top))] active:cursor-grabbing sm:pt-16 ${ZOOM_FRAME_CLASS}`}
+        className={`absolute inset-0 grid cursor-grab place-items-center px-4 pb-[calc(5rem+var(--tools))] ${drawing ? '[--tools:3.75rem] mouse:[--tools:2.75rem]' : '[--tools:0px]'} pt-[calc(4rem+env(safe-area-inset-top))] active:cursor-grabbing sm:pt-16 ${ZOOM_FRAME_CLASS}`}
         {...handlers}
         ref={viewportRef}
       >
@@ -505,7 +492,7 @@ export function ImageViewer({
             alt={shown.name}
             draggable={false}
             onLoad={fitAnnotations}
-            className="block max-h-[calc(100dvh-9rem-env(safe-area-inset-top))] max-w-[calc(100vw-2rem)] select-none object-contain sm:max-h-[calc(100dvh-9rem)]"
+            className="block max-h-[calc(100dvh-9rem-var(--tools)-env(safe-area-inset-top))] max-w-[calc(100vw-2rem)] select-none object-contain sm:max-h-[calc(100dvh-9rem-var(--tools))]"
           />
           {editable ? (
             <AnnotationLayer
@@ -513,6 +500,7 @@ export function ImageViewer({
               active={drawing}
               color={penColor}
               onStrokesChange={setStrokeCount}
+              onRedoChange={setCanRedo}
               label="Image annotation layer"
               className="absolute inset-0 size-full"
             />
@@ -521,6 +509,17 @@ export function ImageViewer({
       </div>
 
       <div className="absolute inset-x-0 bottom-0 z-20 border-t border-edge-strong bg-panel pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-2">
+        {drawing && (
+          <PenToolbar
+            color={penColor}
+            onColor={setPenColor}
+            strokeCount={strokeCount}
+            canRedo={canRedo}
+            onUndo={() => annotationRef.current?.undo()}
+            onRedo={() => annotationRef.current?.redo()}
+            onClear={() => annotationRef.current?.clear()}
+          />
+        )}
         <div className="mx-auto flex max-w-[1400px] items-center gap-5 overflow-x-auto overscroll-x-contain p-1.5 mouse:gap-2 mouse:p-0 mouse:pb-1">
           {/* One segmented control: the readout is the middle cell, not a field. */}
           <div

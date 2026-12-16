@@ -521,6 +521,23 @@ describe('a mouse while the pen is out', () => {
     }
   });
 
+  it.each(['ctrlKey', 'metaKey'])('uses %s for drawing history without passing it to the composer', (modifier) => {
+    drawStroke();
+    const shortcut = (key: string, shiftKey = false) => {
+      const event = new KeyboardEvent('keydown', { key, [modifier]: true, shiftKey, bubbles: true, cancelable: true });
+      act(() => { window.dispatchEvent(event); });
+      expect(event.defaultPrevented).toBe(true);
+    };
+    shortcut('z');
+    expect(named('Undo').disabled).toBe(true);
+    shortcut('Z', true);
+    expect(named('Undo').disabled).toBe(false);
+    shortcut('z');
+    if (modifier === 'ctrlKey') shortcut('y');
+    else act(() => named('Redo').click());
+    expect(named('Undo').disabled).toBe(false);
+  });
+
   it('still draws with a drag on the picture', () => {
     const stage = drawStroke();
     expect(stage.style.transform).toMatch(/^translate3d\(0px, 0px, 0(?:px)?\) scale\(1\)$/);
