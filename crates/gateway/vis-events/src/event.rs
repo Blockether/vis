@@ -59,6 +59,7 @@ event_kinds! {
     SessionGoalUpdated => ("session.goal_updated", "session_goal_updated_payload", false, false),
     SessionModelUpdated => ("session.model_updated", "session_model_updated_payload", false, false),
     SessionStatus => ("session.status", "session_status_payload", false, false),
+    SessionPromptSuggested => ("session.prompt_suggested", "session_prompt_suggested_payload", false, false),
     SessionTeamUpdated => ("session.team_updated", "team_update", false, false),
     SessionTitleUpdated => ("session.title_updated", "session_title_updated_payload", false, false),
     SessionVc => ("session.vc", "session_vc", false, false),

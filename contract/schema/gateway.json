@@ -13511,6 +13511,11 @@
           "x-vis-payload": "session_model_updated_payload"
         },
         {
+          "const": "session.prompt_suggested",
+          "description": "Live only. A draft for the user after turn_id. Never send it automatically.",
+          "x-vis-payload": "session_prompt_suggested_payload"
+        },
+        {
           "const": "session.status",
           "x-vis-payload": "session_status_payload"
         },
@@ -21197,6 +21202,25 @@
         "is_awaiting_input",
         "awaiting_input_count",
         "current_turn_id"
+      ]
+    },
+    "session_prompt_suggested_payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "turn_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        }
+      },
+      "required": [
+        "turn_id",
+        "text"
       ]
     },
     "session_title_updated_payload": {

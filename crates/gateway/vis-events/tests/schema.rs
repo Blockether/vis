@@ -37,6 +37,7 @@ fn sample(kind: Kind) -> Value {
         SessionStatus => {
             json!({"is_live":false, "is_awaiting_input":false, "awaiting_input_count":0, "current_turn_id":null})
         }
+        SessionPromptSuggested => json!({"turn_id":"t", "text":"Run the tests"}),
         SessionTeamUpdated => load_fixture("team-updated")["events"][0].clone(),
         SessionTitleUpdated => json!({"title":"Name"}),
         SettingsChanged => json!({"target":{"scope":"global"}}),
