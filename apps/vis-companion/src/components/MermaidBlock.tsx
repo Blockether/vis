@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
+import { render as renderDiagram } from 'pele';
 import { canvasPngBlob } from '../lib/image-file';
 import { CopyButton } from '@/components/ui/copy-button';
 
@@ -9,11 +10,8 @@ import { CopyButton } from '@/components/ui/copy-button';
 // Pele renders synchronously, so each source is drawn once and kept: a block
 // that mounts again (scrolling, a new message, a session switch) paints its
 // cached picture in the first frame. Colours are CSS variables, so a new palette
-// needs no new drawing. The library loads on FIRST USE only. When Pele cannot
-// draw the fence (a syntax error mid-stream, a chunk that fails to load) the
-// block falls back to the fence's own source, as the TUI does.
-
-type Pele = typeof import('pele');
+// needs no new drawing. Bundle Pele with chat so an open tab never needs
+// to fetch a diagram chunk from a previous build.
 
 type Drawing = { svg: string } | { failed: true };
 
@@ -27,28 +25,12 @@ const PICTURE_SCALE = 2;
 /** iOS refuses a canvas above about 16.7 million pixels; stay under it. */
 const PICTURE_MAX_PIXELS = 16_000_000;
 
-let loadedPele: Pele | null = null;
-let loadingPele: Promise<Pele> | null = null;
-
-/** Load Pele once, after the web fonts: text widths are measured with them. */
-function loadPele(): Promise<Pele> {
-  loadingPele ??= (async () => {
-    await globalThis.document?.fonts?.ready;
-    loadedPele = await import('pele');
-    return loadedPele;
-  })().catch((cause: unknown) => {
-    loadingPele = null;
-    throw cause;
-  });
-  return loadingPele;
-}
-
 const drawings = new Map<string, Drawing>();
 /** Each drawing needs ids of its own: two diagrams share one document. */
 let sequence = 0;
 
 /** The cached drawing of a source, or a new one. A failure is cached too. */
-function drawDiagram(pele: Pele, source: string): Drawing {
+function drawDiagram(source: string): Drawing {
   const cached = drawings.get(source);
   if (cached) {
     drawings.delete(source);
@@ -58,7 +40,7 @@ function drawDiagram(pele: Pele, source: string): Drawing {
   let drawing: Drawing;
   try {
     sequence += 1;
-    const { svg } = pele.render(source, {
+    const { svg } = renderDiagram(source, {
       fontFamily: FONT,
       fontFamilyMono: FONT,
       fontSize: 14,
@@ -131,30 +113,14 @@ export const MermaidBlock = memo(function MermaidBlock({
   fallback: ReactNode;
 }) {
   const block = useRef<HTMLDivElement>(null);
-  const [pele, setPele] = useState<Pele | null>(loadedPele);
-  const [loadFailed, setLoadFailed] = useState(false);
-
+  const [fontsReady, setFontsReady] = useState(() => document.fonts?.status !== 'loading');
   useEffect(() => {
-    if (pele) return;
-    let live = true;
-    loadPele().then(
-      (loaded) => {
-        if (live) setPele(loaded);
-      },
-      () => {
-        if (live) setLoadFailed(true);
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [pele]);
+    if (fontsReady) return;
+    void document.fonts.ready.then(() => setFontsReady(true));
+  }, [fontsReady]);
 
-  if (loadFailed) return <>{fallback}</>;
-  // Nothing is drawn while the chunk loads: a fence that flashed its source and
-  // then became a picture moved the whole transcript under the reader.
-  if (!pele) return null;
-  const drawing = drawDiagram(pele, source);
+  if (!fontsReady) return null;
+  const drawing = drawDiagram(source);
   if ('failed' in drawing) return <>{fallback}</>;
 
   return (

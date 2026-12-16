@@ -19,6 +19,11 @@ afterEach(() => {
 });
 
 describe('a mermaid fence', () => {
+  it('draws the first diagram without another download when fonts are ready', () => {
+    render(<MermaidBlock source={SOURCE} compact={false} fallback={fallback} />);
+    expect(screen.getByRole('img', { name: 'Diagram' })).toBeInTheDocument();
+  });
+
   it('is painted as the picture Pele draws from it', async () => {
     render(<MermaidBlock source={SOURCE} compact={false} fallback={fallback} />);
 
@@ -51,22 +56,6 @@ describe('a mermaid fence', () => {
     });
 
     expect(screen.getByRole('img', { name: 'Diagram' }).innerHTML).toBe(drawn);
-  });
-});
-
-describe('before the renderer is loaded', () => {
-  it('shows the fence itself when the library cannot load', async () => {
-    vi.resetModules();
-    vi.doMock('pele', () => {
-      throw new Error('chunk gone');
-    });
-    const { MermaidBlock: Fresh } = await import('./MermaidBlock');
-    try {
-      render(<Fresh source={SOURCE} compact={false} fallback={fallback} />);
-      expect(await screen.findByTestId('fence')).toBeInTheDocument();
-    } finally {
-      vi.doUnmock('pele');
-    }
   });
 });
 
