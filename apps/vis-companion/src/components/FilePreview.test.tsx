@@ -41,7 +41,9 @@ it('switches the phone sheet between Markdown source and preview', async () => {
     kind: 'text', path, line: 1, first_line: 1, lines: ['# Changes'], is_truncated: false, size_bytes: 9,
   }) });
   render(<FilePreview client={client} sid="session-1" path={path} onClose={vi.fn()} />);
-  fireEvent.click(await screen.findByRole('radio', { name: 'Preview' }));
+  const preview = await screen.findByRole('radio', { name: 'Preview' });
+  expect(screen.getByLabelText('Markdown view')).toHaveClass('ml-auto', 'h-5');
+  fireEvent.click(preview);
   expect(await screen.findByRole('heading', { name: 'Changes' })).toBeVisible();
   fireEvent.click(screen.getByRole('radio', { name: 'Source' }));
   expect(screen.queryByRole('heading', { name: 'Changes' })).toBeNull();

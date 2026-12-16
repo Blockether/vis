@@ -130,7 +130,8 @@ export function SessionFileView({
         onFailure={read.setFailure}
       >
         {markdown && (
-          <ToggleGroup type="single" variant="compact" className="shrink-0" aria-label="Markdown view"
+          <ToggleGroup type="single" variant="compact" aria-label="Markdown view"
+            className="ml-auto h-5 [&>button]:relative [&>button]:px-1.5 [&>button]:after:absolute [&>button]:after:-inset-y-1.5 [&>button]:after:inset-x-0 mouse:[&>button]:px-2"
             value={preview ? "preview" : "source"} onValueChange={(mode) => setPreview(mode === "preview")}>
             <ToggleGroupItem value="source">Source</ToggleGroupItem>
             <ToggleGroupItem value="preview">Preview</ToggleGroupItem>
