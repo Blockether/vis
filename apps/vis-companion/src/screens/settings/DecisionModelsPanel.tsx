@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { CollapsibleContent } from '@/components/ui/collapsible';
 import { Text } from '@/components/ui/text';
 import type { GatewayClient } from '../../lib/gateway';
 import type { DecisionModel } from '../../lib/types';
 import { SettingsPanel } from './SettingsLayout';
+import { SettingsChoiceDisclosure, SettingsItemList } from './SettingsSection';
 
 const RESIDENCY_POLL_MS = 5_000;
 
@@ -32,6 +34,17 @@ export function DecisionModelsPanel({ client, search }: {
   const [refresh, setRefresh] = useState(0);
   const [activity, setActivity] = useState<Record<string, ModelActivity>>({});
   const modelWrite = useRef(0);
+  const listId = useId();
+  const [openModels, setOpenModels] = useState<Set<string>>(() => new Set());
+
+  function toggleModel(modelRef: string) {
+    setOpenModels((current) => {
+      const next = new Set(current);
+      if (next.has(modelRef)) next.delete(modelRef);
+      else next.add(modelRef);
+      return next;
+    });
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -93,8 +106,8 @@ export function DecisionModelsPanel({ client, search }: {
   if (search && matches?.length === 0 && !catalogError) return null;
 
   return (
-    <SettingsPanel title="Decision models">
-      <div className="divide-y divide-edge">
+    <SettingsPanel title="Decision models" isFoldable>
+      <SettingsItemList>
         {catalogError ? (
           <div className="space-y-2 px-3 py-2 sm:px-4">
             <Alert variant="destructive" role="alert">{catalogError}</Alert>
@@ -113,18 +126,24 @@ export function DecisionModelsPanel({ client, search }: {
           const kind = stage && 'kind' in stage ? stage.kind : null;
           const busy = Boolean(kind) || model.residency === 'loading';
           const loadLabel = model.installed ? 'Load' : 'Download and load';
+          const isOpen = openModels.has(model.model_ref);
+          const detailId = `${listId}-${model.model_ref}`;
+          const status = kind === 'load'
+            ? (model.installed ? 'Loading…' : 'Downloading and loading…')
+            : residencyLabel(model);
           return (
-            <div key={model.model_ref} data-decision-model={model.model_ref} className="space-y-2 px-3 py-2 sm:px-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="min-w-0 break-words">
-                  <Text as="p" variant="label">{model.model_ref}</Text>
-                  <Text as="p" role="status" variant="description" data-decision-residency={model.residency}>
-                    {kind === 'load' ? (model.installed ? 'Loading…' : 'Downloading and loading…') : residencyLabel(model)}
-                  </Text>
-                </div>
+            <div key={model.model_ref} data-decision-model={model.model_ref} className="grid bg-input">
+              <SettingsChoiceDisclosure
+                title={model.model_ref}
+                sub={status}
+                isOpen={isOpen}
+                controls={detailId}
+                onToggle={() => toggleModel(model.model_ref)}
+              />
+              <CollapsibleContent open={isOpen} id={detailId} className="space-y-2 border-t border-edge-strong px-3 py-3 sm:px-4">
                 <div className="flex flex-wrap gap-2">
                   {model.residency !== 'ready' && (
-                    <Button size="panel" variant="outline" aria-label={`${loadLabel} ${model.model_ref}`}
+                    <Button aria-label={`${loadLabel} ${model.model_ref}`}
                       aria-busy={kind === 'load'} disabled={busy} onClick={() => void load(model.model_ref)}>
                       {loadLabel}
                     </Button>
@@ -136,13 +155,13 @@ export function DecisionModelsPanel({ client, search }: {
                     </Button>
                   )}
                 </div>
-              </div>
-              {stage && 'error' in stage && <Alert variant="destructive" role="alert">{stage.error}</Alert>}
-              {stage && 'choice' in stage && <Text as="p" role="status" variant="description">Test result: {stage.choice}</Text>}
+                {stage && 'error' in stage && <Alert variant="destructive" role="alert">{stage.error}</Alert>}
+                {stage && 'choice' in stage && <Text as="p" role="status" variant="description">Test result: {stage.choice}</Text>}
+              </CollapsibleContent>
             </div>
           );
         })}
-      </div>
+      </SettingsItemList>
     </SettingsPanel>
   );
 }

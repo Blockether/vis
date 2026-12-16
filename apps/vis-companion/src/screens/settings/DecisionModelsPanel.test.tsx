@@ -26,6 +26,35 @@ function open(client: Pick<GatewayClient, 'decisionModels' | 'loadDecisionModel'
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
+it('expands just the model row whose actions were requested', async () => {
+  const loadDecisionModel = vi.fn();
+  open({
+    decisionModels: async () => ({ models: [cold, { ...ready, model_ref: 'other' }] }),
+    loadDecisionModel,
+    testDecisionModel: vi.fn(),
+  });
+
+  expect(screen.queryByRole('button', { name: /d3-edge Not installed/ })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Show Decision models' }));
+  const first = await screen.findByRole('button', { name: /d3-edge Not installed/ });
+  const second = screen.getByRole('button', { name: /other Loaded/ });
+  expect(first).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('button', { name: 'Download and load d3-edge' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Test other' })).toBeNull();
+
+  fireEvent.click(first);
+  expect(first).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByRole('button', { name: 'Download and load d3-edge' })).toBeVisible();
+  expect(second).toHaveAttribute('aria-expanded', 'false');
+  expect(loadDecisionModel).not.toHaveBeenCalled();
+
+  fireEvent.click(second);
+  expect(screen.getByRole('button', { name: 'Test other' })).toBeVisible();
+  fireEvent.click(first);
+  expect(screen.queryByRole('button', { name: 'Download and load d3-edge' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Test other' })).toBeVisible();
+});
+
 it('downloads a catalog model, retries a failed load and runs an inference against that model', async () => {
   let finish!: (value: DecisionModel) => void;
   const loadDecisionModel = vi.fn()
@@ -34,7 +63,9 @@ it('downloads a catalog model, retries a failed load and runs an inference again
   const testDecisionModel = vi.fn().mockResolvedValue({ answers: { intent: { choice: 'question' } } });
   open({ decisionModels: async () => ({ models: [cold] }), loadDecisionModel, testDecisionModel });
 
-  fireEvent.click(await screen.findByRole('button', { name: 'Download and load d3-edge' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Show Decision models' }));
+  fireEvent.click(await screen.findByRole('button', { name: /d3-edge Not installed/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Download and load d3-edge' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Disk is full');
   fireEvent.click(screen.getByRole('button', { name: 'Download and load d3-edge' }));
   expect(screen.getByText('Downloading and loading…')).toBeVisible();
@@ -57,12 +88,14 @@ it('retries a catalog error, finds a model by ref and refreshes its idle residen
     .mockResolvedValueOnce({ models: [ready, { ...cold, model_ref: 'other' }] })
     .mockResolvedValue({ models: [installed] });
   open({ decisionModels, loadDecisionModel: vi.fn(), testDecisionModel: vi.fn() }, 'd3_edge');
+  fireEvent.click(screen.getByRole('button', { name: 'Show Decision models' }));
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(screen.getByRole('alert')).toHaveTextContent('Network failed');
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(screen.getByText('Loaded')).toBeVisible();
   expect(screen.queryByText('other')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /d3-edge Loaded/ }));
   await act(() => vi.advanceTimersByTimeAsync(5_000));
   expect(screen.getByText('Installed · not loaded')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Load d3-edge' })).toBeVisible();

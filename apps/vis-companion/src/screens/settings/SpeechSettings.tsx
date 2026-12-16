@@ -27,7 +27,7 @@ import {
   type DeviceVoice,
 } from '../../lib/speech-voices';
 import { onWake } from '../../lib/wake';
-import { SettingsChoiceDisclosure, SettingsChoiceGroup, SettingsDisclosure } from './SettingsSection';
+import { SettingsChoiceDisclosure, SettingsChoiceGroup, SettingsDisclosure, SettingsItemList } from './SettingsSection';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { CollapsibleContent } from '@/components/ui/collapsible';
@@ -475,26 +475,11 @@ export function VoicesPanel({
               {confirmingInstall === voice.id && (
                 <div className="border-t border-edge-strong">
                   <div className="space-y-2 px-3 pt-3 sm:px-4">
-                    <Text as="p" variant="description">
-                      {voice.notice ?? `This voice requires acceptance of ${voice.license}.`}
-                    </Text>
-                    {voice.license && (
-                      <Text as="p" variant="section">
-                        {voice.license}
-                      </Text>
-                    )}
-                    {voice.source_url && (
-                      <a
-                        className="block truncate text-accent-ink underline"
-                        href={voice.source_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        <Text variant="description" ink="inherit">
-                          Read the source and licence
-                        </Text>
-                      </a>
-                    )}
+                    <LicenceNotice
+                      notice={voice.notice}
+                      licence={voice.license}
+                      source={voice.source_url}
+                    />
                   </div>
                   <ItemConfirm
                     question={`Accept ${voice.license ?? 'these terms'} and download ${voice.label ?? voice.id}?`}
@@ -767,6 +752,44 @@ function engineWord(reading: EngineReading | null): string {
   }
 }
 
+function LicenceNotice({ notice, licence, source }: {
+  notice?: string | null;
+  licence?: string | null;
+  source?: string | null;
+}) {
+  const links = new Map<string, URL>();
+  const addLink = (address: string) => {
+    try {
+      const url = new URL(address);
+      if (url.protocol !== 'https:' && url.protocol !== 'http:') return false;
+      links.set(url.href, url);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const description = notice?.replace(/https?:\/\/[^\s<>"']+/gi, (address) => (
+    addLink(address.replace(/[),.;!?]+$/, '')) ? '' : address
+  )).replace(/ {2,}/g, ' ').trim();
+  // The notice may link to the licence itself. Prefer it to the repository URL.
+  if (links.size === 0 && source) addLink(source);
+  return (
+    <div className="space-y-1">
+      {description && <Text as="p" variant="description">{description}</Text>}
+      {links.size === 0 && licence && <Text as="p" variant="section">{licence}</Text>}
+      {[...links.values()].map((url) => (
+        <p key={url.href}>
+          <a className="text-accent-ink underline underline-offset-2" href={url.href} target="_blank" rel="noopener noreferrer">
+            <Text variant="description" ink="inherit">
+              {links.size === 1 ? licence || 'Read the source and licence' : url.hostname}
+            </Text>
+          </a>
+        </p>
+      ))}
+    </div>
+  );
+}
+
 /** One engine's preparation action and exceptional detail, directly under its own row. */
 function EngineProblem({
   engineName,
@@ -809,30 +832,7 @@ function EngineProblem({
       {reading?.error && <Alert variant="destructive">{reading.error}</Alert>}
       {canPrepare &&
         licenses.map((license) => (
-          <div key={license.asset} className="space-y-1">
-            {license.notice && (
-              <Text as="p" variant="description">
-                {license.notice}
-              </Text>
-            )}
-            {license.license && (
-              <Text as="p" variant="section">
-                {license.license}
-              </Text>
-            )}
-            {license.source_url && (
-              <a
-                className="block truncate text-accent-ink underline"
-                href={license.source_url}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <Text variant="description" ink="inherit">
-                  Read the source and licence
-                </Text>
-              </a>
-            )}
-          </div>
+          <LicenceNotice key={license.asset} notice={license.notice} licence={license.license} source={license.source_url} />
         ))}
       {canPrepare && licenses.length > 0 && isConfirming ? (
         <ItemConfirm
@@ -1153,7 +1153,7 @@ export function SpeechEnginesPanel({
           />
           <CollapsibleContent open={open === 'asr'} id="speech-asr-engines" className="border-t border-edge-strong">
             {asrEngines.length > 0 ? (
-              <div className="grid grid-cols-1 gap-px bg-edge">
+              <SettingsItemList>
                 {asrEngines.map((engine) => {
                   const reading = listening[engine.id] ?? null;
                   return (
@@ -1174,7 +1174,7 @@ export function SpeechEnginesPanel({
                     </div>
                   );
                 })}
-              </div>
+              </SettingsItemList>
             ) : (
               <>
                 <p className="px-3 py-4 sm:px-4">
@@ -1201,7 +1201,7 @@ export function SpeechEnginesPanel({
           />
           <CollapsibleContent open={open === 'tts'} id="speech-tts-engines" className="border-t border-edge-strong">
             <section role="group" aria-label="TTS engines" className="min-w-0">
-              <div className="grid grid-cols-1 divide-y divide-edge">
+              <SettingsItemList>
                 <div data-speech-engine="device" className="grid bg-input">
                   <SettingsChoiceDisclosure
                     title="This device"
@@ -1358,7 +1358,7 @@ export function SpeechEnginesPanel({
                     </div>
                   );
                 })}
-              </div>
+              </SettingsItemList>
             </section>
           </CollapsibleContent>
         </div>

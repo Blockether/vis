@@ -56,6 +56,7 @@ import {
 import { NotificationsPanel } from './NotificationSettings';
 import { SpeechEnginesPanel, type SaveSpeechPrefs } from './SpeechSettings';
 import { DecisionModelsPanel, matchesEngineModel } from './DecisionModelsPanel';
+import { SettingsItemList } from './SettingsSection';
 import { FormLabel, SettingsLoading, SettingsPanel, SettingsSection } from './SettingsLayout';
 import { ExtensionsPanel, isExtensionGroup, type SettingHead } from './ExtensionSettings';
 import { ownsLegend, SettingField, SettingMachine, SettingState, SettingTag } from './SettingField';
@@ -867,7 +868,7 @@ export function MachineSettings({
     // the machine row that owns it with nothing between them, and Providers read as
     // part of that row instead of the first thing under it.
     <SettingMachine.Provider value={settingMachine}>
-    <div className="min-w-0 touch-pan-y divide-y divide-edge overflow-x-hidden border-t border-edge-strong">
+    <div className="min-w-0 touch-pan-y divide-y divide-edge-strong overflow-x-hidden border-t border-edge-strong">
       {err && (
         <div className="p-3 sm:p-4">
           <Alert variant="destructive">{err}</Alert>
@@ -899,21 +900,23 @@ export function MachineSettings({
           )}
           {isEnginesShown && (
             <SettingsSection title="Engines">
-              {isSpeechShown && (
-                <SpeechEnginesPanel client={client} prefs={speechPrefs} onChange={onSpeechChange}>
-                  {rowList(speechOptions)}
-                </SpeechEnginesPanel>
-              )}
-              {isDecisionShown && <DecisionModelsPanel client={client} search={decisionSearch} />}
-              {engineRows.length > 0 && (
-                <SettingsPanel title="Idle timeout per model">
-                  <div className="divide-y divide-edge">
-                    {engineRows.map((row) => (
-                      <div key={row.id} data-engine-setting={row.id}>{settingRow(row)}</div>
-                    ))}
-                  </div>
-                </SettingsPanel>
-              )}
+              <SettingsItemList className="divide-edge-strong">
+                {isSpeechShown && (
+                  <SpeechEnginesPanel client={client} prefs={speechPrefs} onChange={onSpeechChange}>
+                    {rowList(speechOptions)}
+                  </SpeechEnginesPanel>
+                )}
+                {isDecisionShown && <DecisionModelsPanel client={client} search={decisionSearch} />}
+                {engineRows.length > 0 && (
+                  <SettingsPanel title="Idle timeout per model">
+                    <SettingsItemList>
+                      {engineRows.map((row) => (
+                        <div key={row.id} data-engine-setting={row.id}>{settingRow(row)}</div>
+                      ))}
+                    </SettingsItemList>
+                  </SettingsPanel>
+                )}
+              </SettingsItemList>
             </SettingsSection>
           )}
           {/* Only a route from the model picker opens the band; else the bands context decides. */}

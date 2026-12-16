@@ -1,4 +1,4 @@
-import { useId, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { useId, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from 'react';
 import { ChevronIcon } from '../../components/icons';
 import { Button } from '@/components/ui/button';
 import { iconControlClass } from '@/components/ui/classes';
@@ -19,16 +19,15 @@ const SETTINGS_HEADER_CLASS =
 const SETTINGS_DISCLOSURE_CLASS =
   'flex min-h-12 w-full min-w-0 items-center gap-3 px-3 py-2 text-left sm:px-4 transition-colors duration-150 enabled:hover:text-accent-ink focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent motion-reduce:transition-none mouse:min-h-10';
 
-/**
- * One engine row with separate selection and settings controls.
- *
- * The status follows the name on one line. The selected fill shows the choice without dots.
- * Both controls keep the selected fill. Touch targets keep a minimum height of 44 pixels.
- */
+export function SettingsItemList({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
+  return <div className={cn('min-w-0 divide-y divide-edge', className)} {...props} />;
+}
+
+/** A compact engine row. Without selection, the whole row opens its actions. */
 export function SettingsChoiceDisclosure({
   title,
   sub,
-  isSelected,
+  isSelected = false,
   isOpen,
   controls,
   onSelect,
@@ -36,12 +35,33 @@ export function SettingsChoiceDisclosure({
 }: {
   title: string;
   sub: string;
-  isSelected: boolean;
+  isSelected?: boolean;
   isOpen: boolean;
   controls: string;
-  onSelect: () => void;
+  onSelect?: () => void;
   onToggle: () => void;
 }) {
+  if (!onSelect) {
+    return (
+      <Button
+        variant="plain"
+        nativeClick
+        aria-label={`${title} ${sub}`}
+        aria-expanded={isOpen}
+        aria-controls={controls}
+        onClick={onToggle}
+        className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_2.75rem] bg-input text-left text-white enabled:hover:text-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent mouse:grid-cols-[minmax(0,1fr)_2.5rem]"
+      >
+        <span className="flex min-w-0 items-center gap-3 px-3">
+          <Text variant="option" ink="inherit" className="min-w-0 truncate">{title}</Text>
+          <Text variant="meta" className="ml-auto min-w-0 truncate" aria-live="polite">{sub}</Text>
+        </span>
+        <span className={cn(SETTINGS_CHOICE_DISCLOSURE_CLASS, 'text-dialog-hint')}>
+          <ChevronIcon open={isOpen} className="size-3 shrink-0" />
+        </span>
+      </Button>
+    );
+  }
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_2.75rem] mouse:grid-cols-[minmax(0,1fr)_2.5rem]">
       <ItemChoiceCell
