@@ -380,10 +380,7 @@ pub(super) async fn pick(
             loose_review::Identity {
                 path: key.file,
                 source_digest: key.source,
-                runtime_id: key.runtime,
                 runtime_digest: key.release,
-                python_abi: key.python_abi,
-                bb_version: key.bb_version,
                 extension: name.to_owned(),
             },
         ));

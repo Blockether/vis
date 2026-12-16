@@ -146,11 +146,8 @@ pub(crate) fn command(ctx: &Ctx, args: &[String]) -> Option<io::Result<()>> {
         }) else {
             return Ok(None);
         };
-        let trust = args.flag("trust");
-        review_options(&args, options, trust, is_catalog)?;
-        if !trust {
-            review::confirm(&package, insecure)?;
-        } else if package.executables.iter().any(|row| row["jail"] == false) {
+        review_options(&args, options, is_catalog)?;
+        if !args.flag("trust") || package.executables.iter().any(|row| row["jail"] == false) {
             review::summary(io::stderr(), &package, insecure)?;
         }
         ctx.say(&native_extension::publish(
@@ -191,7 +188,6 @@ fn prepare_approved(
 fn review_options(
     args: &vis_cli::Arguments,
     options: Options<'_>,
-    trust: bool,
     catalog: bool,
 ) -> io::Result<()> {
     // A catalog ID selects its approved release with --subdirectory and --version.
@@ -217,12 +213,8 @@ fn review_options(
     {
         return Err(invalid("Use a lowercase SHA-256 digest."));
     }
-    if (trust && options.hash.is_none())
-        || (!trust && !(io::stdin().is_terminal() && io::stderr().is_terminal()))
-    {
-        return Err(invalid(
-            "Unattended native installs need --trust --sha256 DIGEST.",
-        ));
+    if options.hash.is_none() && !(io::stdin().is_terminal() && io::stderr().is_terminal()) {
+        return Err(invalid("Unattended native installs need --sha256 DIGEST."));
     }
     Ok(())
 }

@@ -169,6 +169,23 @@ fn local_http_resolves_relative_archive_and_redacts_query() {
 }
 
 #[test]
+fn explicit_install_needs_no_trust_flag() {
+    let (_, Command::Local(LocalCommand::Domain(&["extension", "install"]), args)) = vis_cli::parse(
+        ["extension", "install", "./example"]
+            .into_iter()
+            .map(String::from),
+    ) else {
+        panic!("expected extension install");
+    };
+    let digest = "a".repeat(64);
+    let options = Options {
+        hash: Some(&digest),
+        allow_http: false,
+    };
+    review_options(&args, options, false).unwrap();
+}
+
+#[test]
 fn detects_native_release_links_and_local_declarations() {
     for link in [
         "github:owner/project@v1.0.0",

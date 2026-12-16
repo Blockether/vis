@@ -59,7 +59,8 @@ fn pinned_built_in_commands_render_help_with_the_registered_flags() {
             continue;
         }
         if matches!(words.as_slice(), ["extension", "requests" | "approve"]) {
-            continue; // LX4 owns the access review commands and their flags.
+            assert!(help(&words).is_err(), "{heading} is no longer a command");
+            continue;
         }
         // The root help shows the main flags; `-p --help` shows every one-shot flag.
         let shown = if words.is_empty() {

@@ -798,10 +798,7 @@ impl Resolved {
                 continue;
             };
             let rows = by_extension.remove(name).unwrap_or_default();
-            if !rows.is_empty()
-                || extension["status"] != "loaded"
-                || !extension["access_review"].is_null()
-            {
+            if !rows.is_empty() || extension["status"] != "loaded" {
                 groups.push(json!({"id":format!("extension:{name}"), "title":name,"extension":extension,"toggles":nest(rows)}));
             }
         }

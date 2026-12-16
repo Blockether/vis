@@ -209,7 +209,7 @@ fn approval_gap(error: io::Error, runtime: &str) -> io::Error {
         format!(
             "The package has no approval for the {runtime} runtime: its files changed \
              after the review, or it was installed for another runtime. Review it and run \
-             `vis-agent extension sync --trust`, or install it again with --trust."
+             `vis-agent extension sync --trust`, or install it again."
         ),
     )
 }

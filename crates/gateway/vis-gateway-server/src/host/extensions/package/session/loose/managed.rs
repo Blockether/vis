@@ -1,4 +1,4 @@
-//! Restart a loose peer when the approved request set changes.
+//! Restart a loose peer when its worker exits.
 
 use super::*;
 use crate::host::extensions::loose_review::worker::{
@@ -40,7 +40,6 @@ pub(in super::super) struct Shared {
 
 struct Live {
     wire: Rc<dyn RuntimeWorker>,
-    approval_id: Option<String>,
     _files: Scratch,
 }
 
@@ -86,13 +85,29 @@ impl WorkerLaunch {
         } else {
             None
         };
+        #[cfg(unix)]
+        if let JailMode::On(network) =
+            jail_mode(&self.home, self.root.as_deref(), self.sources).await
+        {
+            policy.network = network;
+        }
+        let root = self.root.clone();
         let (access, mut policy) = tokio::task::spawn_blocking(move || {
+            // A frozen declaration may finish binding after an edit, without new grants.
+            let declaration = if identity.source_current() {
+                declaration
+            } else {
+                Value::Null
+            };
+            let files = grants::policy(grants::rows(&declaration)?, root.as_deref(), &user, &home)?;
+            policy.read_only.extend(files.read_only);
+            policy.read_write.extend(files.read_write);
             let access = Access::start(
                 home,
                 user,
                 identity,
                 &declaration,
-                &mut policy,
+                &policy,
                 &runtime,
                 environment,
             )?;
@@ -111,10 +126,8 @@ impl WorkerLaunch {
         fs::DirBuilder::new().mode(0o700).create(&path)?;
         let files = Scratch(path);
         let path = Launch::path(access.approved_programs(), &files.0, &mut policy)?;
-        let (proxy, egress) = if access.direct {
-            (None, Egress::Open)
-        } else {
-            let proxy = Arc::new(Proxy::start(access.clone()).await?);
+        let (proxy, egress) = {
+            let proxy = Arc::new(Proxy::start(self.home.clone(), policy.network.clone()).await?);
             let egress = Egress::Proxy {
                 port: proxy.port,
                 loopback: false,
@@ -170,7 +183,6 @@ impl WorkerLaunch {
                     return Ok((
                         Live {
                             wire: Rc::new(wire),
-                            approval_id: access.approval_id.clone(),
                             _files: files,
                         },
                         hello,
@@ -214,7 +226,6 @@ impl WorkerLaunch {
         Ok((
             Live {
                 wire: Rc::from(wire),
-                approval_id: access.approval_id.clone(),
                 _files: files,
             },
             hello,
@@ -286,14 +297,8 @@ impl Managed {
         if self.closed.get() {
             return Err(fault(bad("The extension scope is closed.")));
         }
-        let approved = self
-            .launch
-            .identity
-            .receipt(&self.launch.home)
-            .filter(|row| row.approval.is_some() && self.launch.identity.source_current())
-            .map(|row| row.id);
         let prior = self.live.borrow().wire.clone();
-        if prior.is_active() && self.live.borrow().approval_id == approved {
+        if prior.is_active() {
             return Ok(prior);
         }
         prior.abort();

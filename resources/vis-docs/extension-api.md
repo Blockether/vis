@@ -506,9 +506,9 @@ async def read_status():
 | Grant | How it works |
 | --- | --- |
 | Fixed path | Declare it in `permissions.files` of `vis-extension.json`. [Permissions](extension-packages.md#permissions) |
-| Host-specific path | At load, call `ext.grant(path, mode="read", reason=...)`. Only installed packages approved with `--trust` can add these paths. Vis checks path and mode. Grants apply only to the extension's jailed child processes. Use `mode="read_write"` only where the tool writes. [Process jail](jail.md) |
-| Worker session files | Add to `permissions.files` in `vis-extension.json`, for example `{"path":"${root}","mode":"read","reason":"Read project reports."}`. Review and install with `--trust`. Reinstall with `--trust` to approve the request for an existing install. |
-| Loose extension call | Call `access.request("exec", "git")` or `access.request("network", "api.example.com:443")`. Give an executable base name or a host and port, not a path, argument, URL or credential. The worker refuses the operation until the current jail has the approved grant. Outside a loose extension call, the function does nothing. [Approve access](extension-packages.md#approve-access-for-a-loose-extension) |
+| Host-specific path | At load, call `ext.grant(path, mode="read", reason=...)`. Only installed packages can add these paths. Vis checks path and mode. Grants apply only to the extension's jailed child processes. Use `mode="read_write"` only where the tool writes. [Process jail](jail.md) |
+| Worker session files | Add to `permissions.files` in `vis-extension.json`, for example `{"path":"${root}","mode":"read","reason":"Read project reports."}`. Review permissions before installing. Reinstall after changing the manifest. |
+| Loose extension call | `access.request("exec", "git")` checks a declared executable. It does not queue a request. [Loose extension access](extension-packages.md#access-for-a-loose-extension) |
 | Approved worker | Starts in the session root and can read it and the session's configured roots. Use `read_write` only for changes to project files. Session jail rules still apply. The grant covers workers in a session only. |
 
 ### Background work and reload

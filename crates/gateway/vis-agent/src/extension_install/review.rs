@@ -1,14 +1,6 @@
 use super::*;
 use std::io::Write;
 
-pub(super) fn confirm(review: &Review, insecure: bool) -> io::Result<()> {
-    summary(io::stderr(), review, insecure)?;
-    package_fetch::confirm(
-        "Trust and install these native extension bytes?",
-        "Extension store unchanged.",
-    )
-}
-
 pub(super) fn summary(mut out: impl Write, review: &Review, insecure: bool) -> io::Result<()> {
     let archive = &review.archive;
     let transport = if insecure { " (insecure HTTP)" } else { "" };

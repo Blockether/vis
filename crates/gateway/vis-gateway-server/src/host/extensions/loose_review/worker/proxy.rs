@@ -1,8 +1,6 @@
 //! A jailed process can reach the network only through this proxy. A [`Gate`]
-//! decides each destination: the review of a loose worker, or the
-//! `jail.network` policy of a session.
+//! checks the session network policy for each destination.
 
-use super::Access;
 use crate::server::NativeRandom;
 use http_body_util::{BodyExt, Full, combinators::UnsyncBoxBody};
 use hyper::{
@@ -75,42 +73,33 @@ pub(crate) fn gateway_ports(home: &Path) -> Vec<u16> {
     reserved
 }
 
-/// A loose worker reaches only the destinations that the operator approved.
-struct Review {
-    access: Arc<Access>,
+/// Block egress until the worker has bound its declaration.
+struct WorkerGate {
+    home: std::path::PathBuf,
+    network: Network,
     bound: Arc<AtomicBool>,
 }
 
-impl Gate for Review {
+impl Gate for WorkerGate {
     fn refuse<'a>(
         &'a self,
         host: &'a str,
         port: u16,
-        _: Option<&'a str>,
-        _: Option<&'a str>,
+        method: Option<&'a str>,
+        path: Option<&'a str>,
     ) -> Verdict<'a> {
         Box::pin(async move {
-            let name = format!("{host}:{port}");
-            let approved = if self.bound.load(Ordering::Acquire) {
-                let access = self.access.clone();
-                let name = name.clone();
-                tokio::task::spawn_blocking(move || access.request("proxy", &name).unwrap_or(false))
-                    .await
-                    .unwrap_or(false)
-            } else {
-                false
-            };
-            (!approved).then(|| {
-                format!(
-                    "Approve network {name} for {}: vis extension requests",
-                    self.access.identity.extension
-                )
-            })
+            if !self.bound.load(Ordering::Acquire) {
+                return Some("The extension is not bound.".into());
+            }
+            self.network
+                .decide(host, method, path, Some(port))
+                .err()
+                .map(|error| error.to_string())
         })
     }
-
     fn floor(&self) -> (Network, Vec<u16>) {
-        (Network::default(), gateway_ports(&self.access.home))
+        (self.network.clone(), gateway_ports(&self.home))
     }
 }
 
@@ -153,10 +142,14 @@ impl Proxy {
         environment
     }
 
-    pub(in crate::host::extensions) async fn start(access: Arc<Access>) -> io::Result<Self> {
+    pub(in crate::host::extensions) async fn start(
+        home: std::path::PathBuf,
+        network: Network,
+    ) -> io::Result<Self> {
         let bound = Arc::new(AtomicBool::new(false));
-        let gate = Arc::new(Review {
-            access,
+        let gate = Arc::new(WorkerGate {
+            home,
+            network,
             bound: bound.clone(),
         });
         Self::with_gate(gate, bound).await
@@ -402,64 +395,33 @@ mod tests {
     use crate::host::extensions::loose_review::tests::world;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    fn access(
-        home: &std::path::Path,
-        user: &std::path::Path,
-        identity: &super::super::super::Identity,
-        reviewed: bool,
-    ) -> Arc<Access> {
-        let row = identity.receipt(home).unwrap();
-        Arc::new(Access {
-            identity: identity.clone(),
-            home: home.into(),
-            user: user.into(),
-            grants: if reviewed {
-                row.requests
-            } else {
-                Default::default()
-            },
-            declared: Default::default(),
-            programs: Default::default(),
-            environment: Default::default(),
-            rate: std::sync::Mutex::new((std::time::Instant::now(), 0)),
-            direct: false,
-            approval_id: reviewed.then_some(row.id),
-        })
-    }
-
     #[tokio::test]
-    async fn proxy_uses_the_bound_workers_review_and_exact_destination() {
-        let (temp, home, identity) = world();
-        identity.record(&home, []).unwrap();
+    async fn proxy_checks_binding_and_session_network_rules() {
+        let (_temp, home, _) = world();
         let peer = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let destination = peer.local_addr().unwrap();
-        let pending = Proxy::start(access(&home, &temp.0, &identity, false))
+        let pending = Proxy::start(home.clone(), Network::default())
             .await
             .unwrap();
         let pending_key = key(&pending);
         let target = format!("GET http://{destination}/proof HTTP/1.1");
         assert_eq!(response(&pending, &target, "").await.0, 407);
         assert_eq!(response(&pending, &target, &pending_key).await.0, 403);
-        assert!(identity.receipt(&home).unwrap().requests.is_empty());
-        pending.bind();
-        assert_eq!(response(&pending, &target, &pending_key).await.0, 403);
-        let review = identity.receipt(&home).unwrap();
-        assert_eq!(
-            review.requests.iter().cloned().collect::<Vec<_>>(),
-            [("proxy".into(), destination.to_string())]
-        );
-        assert!(review.approve(&home, true, || true).is_err());
-        review.approve(&home, false, || true).unwrap();
-        let approved = Proxy::start(access(&home, &temp.0, &identity, true))
-            .await
-            .unwrap();
+        let network = Network {
+            rules: vec![vis_policy::NetworkRule {
+                host: "127.0.0.1".into(),
+                ports: vec![destination.port()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let approved = Proxy::start(home, network).await.unwrap();
         approved.bind();
         assert_eq!(response(&approved, &target, &pending_key).await.0, 407);
         let approved_key = key(&approved);
         let other_port = if destination.port() == 1 { 2 } else { 1 };
         let other = format!("CONNECT 127.0.0.1:{other_port} HTTP/1.1");
         assert_eq!(response(&approved, &other, &approved_key).await.0, 403);
-        assert!(identity.receipt(&home).unwrap().approval.is_none());
         let origin = async {
             let (mut client, _) = peer.accept().await.unwrap();
             let request = header(&mut client).await;

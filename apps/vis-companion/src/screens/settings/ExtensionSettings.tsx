@@ -52,7 +52,7 @@ export function extensionScope(group: ToggleGroup): 'project' | 'global' | undef
 
 /** A failed load keeps its section visible, even when it has no settings. */
 export function hasExtensionNotice(group: ToggleGroup): boolean {
-  return Boolean(group.extension && (group.extension.status !== 'loaded' || group.extension.access_review));
+  return Boolean(group.extension && group.extension.status !== 'loaded');
 }
 
 /** A reload report: a short summary that stays visible, and details that a reader opens. */
@@ -98,7 +98,6 @@ export function extensionReloadStatus(
 export function ExtensionNotice({ group }: { group: ToggleGroup }) {
   const extension = group.extension;
   if (!extension || !hasExtensionNotice(group)) return null;
-  const review = extension.access_review;
   const stale = extension.status === 'stale';
   return (
     <div className="p-3 sm:p-4">
@@ -106,12 +105,6 @@ export function ExtensionNotice({ group }: { group: ToggleGroup }) {
         <Alert variant={stale ? 'warning' : 'destructive'}>
           {stale ? 'Reload failed. Vis uses the last loaded version.' : 'Extension failed to load.'}
           {extension.error ? ` ${extension.error}` : ''}
-        </Alert>
-      )}
-      {review && (
-        <Alert variant="warning">
-          {review.count} access {review.count === 1 ? 'request needs' : 'requests need'} approval.
-          Run <code>vis extension requests</code> on this machine to review them.
         </Alert>
       )}
     </div>

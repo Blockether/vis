@@ -1,7 +1,6 @@
 //! Call the owner of an installed setting with its reviewed package.
 
 use super::*;
-use crate::host::extensions::loose_review::worker::seed_review;
 use vis_config::SettingSpec;
 use vis_gateway_core::{
     ApiError,
@@ -50,16 +49,10 @@ impl Catalog {
                 let mut selected: Vec<_> = rows
                     .into_iter()
                     .filter(|row| {
-                        if review
+                        !review
                             .snapshots
                             .iter()
                             .any(|manifest| manifest.name() == row.name())
-                        {
-                            return false;
-                        }
-                        row.loose_review.as_ref().is_some_and(|(home, identity)| {
-                            seed_review(identity, home, &user, &row.declaration).is_ok()
-                        })
                     })
                     .collect();
                 review.snapshots.append(&mut selected);
@@ -118,22 +111,14 @@ impl Catalog {
                 .owners
                 .iter()
                 .map(|owner| {
-                    let mut row = section(
+                    section(
                         owner.snapshot.name(),
                         &owner.snapshot.installed,
                         owner.snapshot.project,
                         &self.user,
                         target.root,
                         None,
-                    );
-                    if let Some((home, identity)) = &owner.snapshot.loose_review
-                        && let Some(review) =
-                            identity.receipt(home).filter(|review| review.pending())
-                    {
-                        row["access_review"] =
-                            json!({"id":review.id,"count":review.requests.len()});
-                    }
-                    row
+                    )
                 })
                 .chain(self.issues.iter().map(|issue| {
                     section(

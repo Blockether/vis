@@ -43,7 +43,7 @@ packages and private metadata. Loose `.py` files stay visible. Share `vis.yml` d
 and receipts out of Git.
 
 Adding a project or opening a session can load configured extensions. Review unfamiliar code, `vis.yml`, and
-local overrides first. CLI installs and sync require `--trust`. Validation checks package rules. Review code
+local overrides first. Running `extension install` trusts the package and its declared permissions, with or without the jail. Sync still requires `--trust`. Validation checks package rules. Review code
 security yourself.
 
 ## Install a native extension
@@ -60,13 +60,13 @@ vis-agent extension list
 A release can also come from `gitlab:`, `s3://`, HTTPS, a file URL, or a local path. Vis detects
 native packages from the release index or `implementations.native` in `vis-extension.json`.
 You can install a local package directory or point to its `vis-extension.json` file. A direct ZIP
-or gzip-compressed tar archive always needs `--sha256 DIGEST`. An unattended install needs both
-`--trust` and `--sha256 DIGEST`: use the archive digest, or the tree digest for a local directory.
+or gzip-compressed tar archive always needs `--sha256 DIGEST`. An unattended install needs
+`--sha256 DIGEST`: use the archive digest, or the tree digest for a local directory.
 Prefer a digest from a source you already trust. A digest supplied by the release itself checks
 integrity, not who published it.
 
 Review the source, release, target, archive and tree digests and the `permissions` of the package.
-The default answer is No. Run `/reload` to use the
+Run `/reload` to use the
 package. A project package wins over a global one. In the same scope, a native package wins over
 a runtime package with the same name. `vis-agent extension list` shows both kinds. Run
 `vis-agent extension remove NAME` to unlink a global install, or add `--project` for a project
@@ -172,20 +172,15 @@ Give it the declaration's name as `id`, the same `version` and `protocol`, and a
 one row per platform. Each row has `target` (such as `darwin-arm64`), `url` (a relative link or absolute
 URL), `format` (`zip` or `tar.gz`), `sha256` (lowercase hex), and `size` (bytes). Do not send `signature`.
 
-## Approve access for a loose extension
+## Access for a loose extension
 
-Discovered extensions get read-only access to the entry directory in a jail. They can request more
-environment names, executables, write paths, or network access at load or during use.
+Vis loads discovered files without a separate approval step. Check unfamiliar projects before opening
+sessions. During discovery the jailed worker can read its entry directory. Declare `permissions.files`,
+`permissions.env` and `permissions.executables` for use after discovery. For example, declare a `read`
+grant for `${root}/helpers` and import your helpers inside the tool, not at registration time.
 
-1. List pending reviews with `vis-agent extension requests NAME`. Omit `NAME` for all.
-2. Review code and permissions. If you trust both, run `vis-agent extension approve ID --trust` with the
-   review ID.
-3. Run `/reload` in the session. The next worker gets approval. Review again when the entry file, runtime,
-   or request set changes.
-
-A proxy approval covers one host and port. Direct access covers all hosts. To request direct access for a
-loaded extension, run `vis-agent extension requests NAME --direct-network HOST:PORT`. Add `--source FILE` if
-names match. Add `--direct-network` to the approval command only if you accept access to all hosts.
+The jailed worker uses the session network rules through a proxy. An access request checks the current
+grants; it cannot add a grant. After changing a declaration, run `/reload`.
 
 ## Declare packages in configuration
 
@@ -222,7 +217,7 @@ packages, and prepare dependencies before tool use. The first open can take long
 Each session gets its project's tools, providers, environment, and toggles, wherever the gateway started.
 Python uses the package environment or declared uv project.
 
-On Unix, with the jail off, the extensions of one session share one runtime process: installed packages and loose files. They must use the same runtime, and the runtime must support package sharing. Their grants can differ: with the jail off they do not change the process. Each extension keeps its own state, temporary directory and `VIS_EXTENSION_EXECUTABLES`. A loose file keeps its access review, its approved environment and its proxy. An older runtime that cannot share a loose file gives it its own process. With the jail on, each extension runs in its own process.
+On Unix, with the jail off, the extensions of one session share one runtime process: installed packages and loose files. They must use the same runtime, and the runtime must support package sharing. Their grants can differ: with the jail off they do not change the process. Each extension keeps its own state, temporary directory and `VIS_EXTENSION_EXECUTABLES`. A loose file keeps its declared environment and its proxy. An older runtime that cannot share a loose file gives it its own process. With the jail on, each extension runs in its own process.
 
 After source or config edits, run `/reload` in each session that needs the change. Both `/reload` and
 `/reload --all` refresh global and project extensions for the current session only. Other sessions
@@ -326,8 +321,7 @@ Global is the default even beside `vis.yml`. Use `--save` to record the declarat
 
    ```bash
    vis-agent extension install ./greeter \
-     --project \
-     --trust
+     --project
    ```
 
    You can pass `./greeter/vis-extension.json` or `./greeter/pyproject.toml`. Start relative paths with
@@ -345,8 +339,7 @@ Global is the default even beside `vis.yml`. Use `--save` to record the declarat
 vis-agent extension install example/greeting \
   --version 1.2.0 \
   --project \
-  --save \
-  --trust
+  --save
 ```
 
 Vis records the exact approved version, reviewed `--revision` commit, or relative local path.
@@ -370,8 +363,7 @@ For one project, run this from its directory.
 ```bash
 vis-agent extension install example/greeting \
   --version 1.2.0 \
-  --project \
-  --trust
+  --project
 ```
 
 For every project, use `--global`.
@@ -379,8 +371,7 @@ For every project, use `--global`.
 ```bash
 vis-agent extension install example/greeting \
   --version 1.2.0 \
-  --global \
-  --trust
+  --global
 ```
 
 For a monorepo, include the package folder.
@@ -388,8 +379,7 @@ For a monorepo, include the package folder.
 ```bash
 vis-agent extension install example/extensions/tools/greeting \
   --version 1.2.0 \
-  --project \
-  --trust
+  --project
 ```
 
 | Input | Result |
@@ -411,15 +401,14 @@ extension page URL. Vis rejects file and tree URLs. For unlisted code,
 
 ### Install source that is not in the catalog
 
-Review unlisted source and dependencies before `--trust`. Get the full 40-character lowercase commit SHA
+Review unlisted source and dependencies before installation. Get the full 40-character lowercase commit SHA
 from GitHub or `git ls-remote`. Branches and tags are invalid.
 
 ```bash
 vis-agent extension install example/greeting \
   --revision 8f4c1d2e5a9b70c3e61d84af2b5079cc31de6a04 \
   --subdirectory extensions/greeting \
-  --project \
-  --trust
+  --project
 ```
 
 Use `--subdirectory` for the package folder. With `--save`, [sync](#declare-packages-in-configuration) can
@@ -481,7 +470,7 @@ folders.
 Set `DO_NOT_TRACK=1` to opt out.
 
 ```bash
-DO_NOT_TRACK=1 vis-agent extension install example/greeting --project --trust
+DO_NOT_TRACK=1 vis-agent extension install example/greeting --project
 ```
 
 ## Publish and maintain releases

@@ -169,12 +169,17 @@ async fn pinned_discovery_binds_frozen_sources_and_safe_repository_contributions
 
     let project = scratch.0.join("repository");
     let directory = project.join(".vis/extensions");
+    source(&project.join("helpers"), "message.txt", "-value");
     let expected = ["first", "second", "third"];
     for name in expected {
         let group = format!(
             r#"from blockether import vis
 
-ext = vis.Extension({name:?}, description="Grouped test tools.")
+from pathlib import Path
+
+ext = vis.Extension({name:?}, description="Grouped test tools.", permissions={{
+    "files": [{{"path": "${{root}}/helpers", "mode": "read", "reason": "Read the test message."}}]
+}})
 
 class Group:
     """Example tools."""
@@ -182,7 +187,7 @@ class Group:
     @ext.method()
     async def greet(self) -> str:
         """Return the group name."""
-        return {name:?}
+        return {name:?} + (Path(__file__).resolve().parents[2] / "helpers/message.txt").read_text()
 
 ext.expose(Group(), name={name:?})
 "#
@@ -204,7 +209,20 @@ ext.expose(Group(), name={name:?})
     assert!(failures.is_empty(), "{failures:?}");
     assert_eq!(names(&declarations), expected);
     for name in expected {
-        assert!(extensions.contains(&format!("{name}.greet")));
+        let value = extensions
+            .call(
+                &format!("{name}.greet"),
+                HostArguments {
+                    session: None,
+                    args: vec![],
+                    kwargs: None,
+                    tool_args: None,
+                    call_display: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(value, format!("{name}-value"));
     }
 }
 
@@ -519,7 +537,7 @@ async fn pinned_discovery_honors_scope_globs_reload_and_manifest_precedence() {
 
 #[tokio::test]
 #[ignore = "needs the pinned Toy worker and OS jail resources"]
-async fn pinned_loose_review_grants_only_the_approved_requests() {
+async fn pinned_loose_workers_use_declarations_without_receipts() {
     use vis_gateway_core::services::SettingTarget;
 
     let staged = path("VIS_LX4_TOY_HOME").canonical().unwrap();
@@ -605,21 +623,7 @@ async fn pinned_loose_review_grants_only_the_approved_requests() {
     }
 
     let (id, ext) = bind().await;
-    let early = id.receipt(&home).unwrap();
-    assert_eq!(
-        early.requests.iter().cloned().collect::<Vec<_>>(),
-        [("env".into(), "LOOSE_TEST_ACCESS_ENV".into())]
-    );
-    assert_eq!(call(&ext).await, "false:null");
-    let review = id.receipt(&home).unwrap();
-    assert_eq!(
-        review.requests.iter().cloned().collect::<Vec<_>>(),
-        [
-            ("env".into(), "LOOSE_TEST_ACCESS_ENV".into()),
-            ("exec".into(), "echo".into()),
-        ]
-    );
-    assert!(early.approve(&home, false, || true).is_err());
+    assert_eq!(call(&ext).await, "false:allowed");
     let rows = setting_owner::Catalog::scan(
         home.clone(),
         Some(root_dir.clone()),
@@ -642,42 +646,18 @@ async fn pinned_loose_review_grants_only_the_approved_requests() {
     .sections;
     assert_eq!(rows.len(), 1, "{rows:?}");
     vis_testkit::validate_schema("gateway", "settings_extension", &rows[0]).unwrap();
-    assert_eq!(rows[0]["access_review"], json!({"id":review.id,"count":2}));
-    review.approve(&home, false, || true).unwrap();
-    assert_eq!(call(&ext).await, "true:allowed");
+    assert!(rows[0].get("access_review").is_none());
     source(&directory, "extension.toy", "greeting:access-second");
-    assert_eq!(call(&ext).await, "false:null");
     drop(ext);
     let (new_id, ext) = bind().await;
-    assert_eq!(call(&ext).await, "false:null");
     assert_ne!(id, new_id);
-    assert_ne!(review.id, new_id.receipt(&home).unwrap().id);
+    assert_eq!(call(&ext).await, "false:allowed");
     drop(ext);
-
-    source(&directory, "extension.toy", "greeting:host-shell");
-    let (id, ext) = bind().await;
-    assert_eq!(call(&ext).await, "pending");
-    let review = id.receipt(&home).unwrap();
-    assert_eq!(
-        review.requests.iter().cloned().collect::<Vec<_>>(),
-        [("exec".into(), "echo".into())]
-    );
-    review.approve(&home, false, || true).unwrap();
-    assert_eq!(call(&ext).await, "started");
-    drop(ext);
-
     source(&directory, "extension.toy", "greeting:write-path");
-    let (id, ext) = bind().await;
+    let (_, ext) = bind().await;
     assert_eq!(call(&ext).await, "pending");
     assert_eq!(fs::read_to_string(&grant).unwrap(), "before");
-    let review = id.receipt(&home).unwrap();
-    assert_eq!(
-        review.requests.iter().cloned().collect::<Vec<_>>(),
-        [("write".into(), text(&grant).unwrap().into())]
-    );
-    review.approve(&home, false, || true).unwrap();
-    assert_eq!(call(&ext).await, "written");
-    assert_eq!(fs::read_to_string(&grant).unwrap(), "written");
+    assert!(!home.join("extension-approvals").exists());
     assert!(!directory.join("unexpected").exists());
 }
 

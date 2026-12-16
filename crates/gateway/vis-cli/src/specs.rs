@@ -726,10 +726,8 @@ pub(super) const SPECS: &[Spec] = &[
     },
     Spec {
         path: &["extension"],
-        doc: "Install and manage extension packages. It also reviews access for loose files: a runtime with discovery loads loose files without a manifest.",
-        usage: Some(
-            "vis-agent extension <list|install|sync|requests|approve|versions|update|...> [args...]",
-        ),
+        doc: "Install and manage extension packages. Runtimes with discovery load loose files without a manifest.",
+        usage: Some("vis-agent extension <list|install|sync|versions|update|...> [args...]"),
         raw: false,
         runnable: false,
         args: &[],
@@ -2229,7 +2227,7 @@ pub(super) const SPECS: &[Spec] = &[
     },
     Spec {
         path: &["extension", "install"],
-        doc: "Install a native extension release or a package for the selected runtime.",
+        doc: "Trust and install an extension. Unattended native installs require --sha256.",
         usage: Some(
             "vis-agent extension install SOURCE [--trust] [--allow-http] [--save] [--subdirectory PATH] [--version VERSION | --revision SHA | --sha256 DIGEST] [--project | --global]",
         ),
@@ -2246,7 +2244,7 @@ pub(super) const SPECS: &[Spec] = &[
             },
             Arg {
                 name: "trust",
-                doc: "Trust the package. A non-interactive native install also needs --sha256.",
+                doc: "Skip the native install summary unless a program runs outside the jail.",
                 kind: Kind::Bool,
                 flag: true,
                 required: false,
@@ -2326,76 +2324,6 @@ pub(super) const SPECS: &[Spec] = &[
         raw: false,
         runnable: true,
         args: EXTENSION_NAME_SCOPE,
-        examples: &[],
-    },
-    Spec {
-        path: &["extension", "requests"],
-        doc: "List pending access requests from loose extensions. Review the source and requests before approval.",
-        usage: Some(
-            "vis-agent extension requests [NAME] [--direct-network HOST:PORT] [--source FILE]",
-        ),
-        raw: false,
-        runnable: true,
-        args: &[
-            Arg {
-                name: "name",
-                doc: "Loose extension name.",
-                kind: Kind::Text,
-                flag: false,
-                required: false,
-                variadic: false,
-            },
-            Arg {
-                name: "direct-network",
-                doc: "Add a request for direct network.",
-                kind: Kind::Text,
-                flag: true,
-                required: false,
-                variadic: false,
-            },
-            Arg {
-                name: "source",
-                doc: "Select a source when a name matches more than once.",
-                kind: Kind::Text,
-                flag: true,
-                required: false,
-                variadic: false,
-            },
-        ],
-        examples: &[],
-    },
-    Spec {
-        path: &["extension", "approve"],
-        doc: "Approve the exact access requests in a loose extension review. Run /reload to start a new worker.",
-        usage: Some("vis-agent extension approve ID --trust [--direct-network]"),
-        raw: false,
-        runnable: true,
-        args: &[
-            Arg {
-                name: "id",
-                doc: "ID from extension requests.",
-                kind: Kind::Text,
-                flag: false,
-                required: true,
-                variadic: false,
-            },
-            Arg {
-                name: "trust",
-                doc: "Confirm that you reviewed the source and requests.",
-                kind: Kind::Bool,
-                flag: true,
-                required: false,
-                variadic: false,
-            },
-            Arg {
-                name: "direct-network",
-                doc: "Confirm direct network to all hosts.",
-                kind: Kind::Bool,
-                flag: true,
-                required: false,
-                variadic: false,
-            },
-        ],
         examples: &[],
     },
     Spec {

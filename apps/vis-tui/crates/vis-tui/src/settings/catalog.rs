@@ -267,8 +267,7 @@ fn append_rows(
 fn extension_rows(out: &mut Vec<Row>, group: &Value, source: &[Value], scoped: bool) {
     let extension = &group["extension"];
     let status = text(extension, "status");
-    let review = extension.get("access_review").is_some_and(|v| !v.is_null());
-    if source.is_empty() && !matches!(status, "failed" | "stale") && !review {
+    if source.is_empty() && !matches!(status, "failed" | "stale") {
         return;
     }
     let name = text(group, "title");
@@ -295,12 +294,6 @@ fn extension_rows(out: &mut Vec<Row>, group: &Value, source: &[Value], scoped: b
         r.bad = true;
         r.extension = Some(name.to_owned());
         r.description = text(extension, "error").to_owned();
-        out.push(r);
-    }
-    if review {
-        let mut r = Row::new(Kind::Info, "", "Access requests need approval");
-        r.description = "Run vis extension requests on this machine to review them.".into();
-        r.extension = Some(name.to_owned());
         out.push(r);
     }
     if let Some(engine) = engine {

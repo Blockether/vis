@@ -56,7 +56,7 @@ pub(super) fn sdk_response(result: Result<(u16, Value), vis_gateway_core::ApiErr
 pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
     if !matches!(
         op,
-        "list" | "install" | "remove" | "versions" | "update" | "sync" | "requests" | "approve"
+        "list" | "install" | "remove" | "versions" | "update" | "sync"
     ) {
         return Output::unimplemented();
     }
@@ -76,9 +76,6 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
             .filter(|p| !p.is_empty())
             .map(|p| resolved(&expand(p.as_ref(), &user)))
             .unwrap_or_else(|| user.join(".vis"));
-        if matches!(op, "requests" | "approve") {
-            return super::loose_review::cli::command(&home, &user, op, args);
-        }
         let cwd = env::current_dir()?.canonical()?;
         let global = env::var_os("VIS_EXTENSIONS_DIR")
             .filter(|p| !p.is_empty())
@@ -129,7 +126,6 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
             .to_owned();
         if !args.flag("trust") {
             match op {
-                "install" => return Err(bad("Review the source and pass --trust to install.")),
                 "sync" if !args.flag("dry-run") => {
                     return Err(bad("Review the declared sources and pass --trust to sync."));
                 }

@@ -50,7 +50,7 @@ fn install(home: &Path) -> PathBuf {
         .current_dir(home)
         .args(["extension", "install"])
         .arg(manifest)
-        .args(["--trust", "--sha256", &sha256])
+        .args(["--sha256", &sha256])
         .output()
         .unwrap();
     assert!(

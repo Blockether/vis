@@ -131,7 +131,7 @@ impl Launcher for ShellJail {
             || !request.args.is_empty()
         {
             return Err(Error::tool(
-                "A loose extension shell uses only the worker's approved grants.",
+                "A loose extension shell uses only the worker's declared grants.",
             ));
         }
         #[cfg(windows)]
@@ -634,7 +634,7 @@ fn check_opts(opts: &Value, denied: &[&str]) -> Result<(), String> {
         _ => true,
     };
     if !opts.is_object() || denied.iter().any(|key| present(&opts[*key])) {
-        return Err("A loose extension shell uses only the worker's approved grants.".into());
+        return Err("A loose extension shell uses only the worker's declared grants.".into());
     }
     Ok(())
 }

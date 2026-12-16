@@ -48,33 +48,7 @@ fn declared_requests<'a>(
                 .flatten()
                 .map(|(name, _)| ("exec", name.as_str())),
         )
-        .chain(
-            declaration
-                .pointer("/permissions/files")
-                .unwrap_or(&Value::Null)
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|row| row["mode"] == "read_write")
-                .filter_map(|row| row["path"].as_str().map(|name| ("write", name))),
-        )
         .filter_map(|(kind, name)| identity.checked(user, home, kind, name).ok())
-}
-
-pub(in crate::host::extensions) fn seed_review(
-    identity: &Identity,
-    home: &Path,
-    user: &Path,
-    declaration: &Value,
-) -> io::Result<()> {
-    let seeds: BTreeSet<_> = declared_requests(identity, home, user, declaration).collect();
-    if !identity
-        .receipt(home)
-        .is_some_and(|row| seeds.is_subset(&row.requests))
-    {
-        identity.record(home, seeds)?;
-    }
-    Ok(())
 }
 
 pub(in crate::host::extensions) struct Access {
@@ -83,11 +57,10 @@ pub(in crate::host::extensions) struct Access {
     user: PathBuf,
     declared: BTreeSet<String>,
     grants: BTreeSet<Request>,
+    network: vis_policy::Network,
     programs: BTreeMap<String, PathBuf>,
     environment: BTreeMap<String, String>,
     rate: Mutex<(Instant, u8)>,
-    pub direct: bool,
-    pub approval_id: Option<String>,
 }
 
 impl Access {
@@ -96,65 +69,52 @@ impl Access {
         user: PathBuf,
         identity: Identity,
         declaration: &Value,
-        policy: &mut Policy,
+        policy: &Policy,
         runtime: &vis_guest::native::Package,
         mut environment: Option<Environment>,
     ) -> io::Result<Arc<Self>> {
         let mut access = Self {
             grants: BTreeSet::new(),
+            network: policy.network.clone(),
             programs: BTreeMap::new(),
             environment: BTreeMap::new(),
             declared: declared_env(declaration).map(str::to_owned).collect(),
             rate: Mutex::new((Instant::now(), 0)),
-            direct: false,
-            approval_id: None,
             home,
             user,
             identity,
         };
-        // A frozen declaration may finish binding after an edit, but it does not get grants.
-        if access.identity.source_current() {
-            let row = access.identity.record(
-                &access.home,
-                declared_requests(&access.identity, &access.home, &access.user, declaration),
-            )?;
-            if let Some(approval) = &row.approval {
-                runtime.verify(
-                    &access.home.join("runtimes"),
-                    &access.identity.runtime_digest,
-                )?;
-                access.direct = row.requests.iter().any(|(kind, _)| kind == "network");
-                if approval["direct_network"].as_bool() != Some(access.direct) {
-                    return Err(refuse("Invalid loose extension network approval."));
-                }
-                access.programs = super::approval::verify_programs(row.executables()?, approval)?;
-                for (kind, name) in &row.requests {
-                    access
-                        .identity
-                        .checked(&access.user, &access.home, kind, name)?;
-                    match kind.as_str() {
-                        "write" => policy.read_write.push(access.identity.write_path(
-                            &access.user,
-                            &access.home,
-                            name,
-                        )?),
-                        "env" if access.declared.contains(name) => {
-                            if let Some(value) =
-                                environment.as_mut().and_then(|env| env.resolve(name))
-                            {
-                                access.environment.insert(name.clone(), value);
-                            }
-                        }
-                        "env" => {
-                            return Err(refuse(
-                                "Declare the environment name in the loose extension before requesting access.",
-                            ));
-                        }
-                        _ => (),
-                    }
-                }
-                access.approval_id = Some(row.id);
-                access.grants = row.requests;
+        runtime.verify_admission(
+            &access.home.join("runtimes"),
+            &access.identity.runtime_digest,
+        )?;
+        access.grants =
+            declared_requests(&access.identity, &access.home, &access.user, declaration).collect();
+        for path in &policy.read_write {
+            if let Some(name) = path.to_str() {
+                access.grants.insert(access.identity.checked(
+                    &access.user,
+                    &access.home,
+                    "write",
+                    name,
+                )?);
+            }
+        }
+        let names = access
+            .grants
+            .iter()
+            .filter(|(kind, _)| kind == "exec")
+            .map(|(_, name)| (name.as_str(), "Declared executable."))
+            .collect::<BTreeMap<_, _>>();
+        if !names.is_empty() {
+            let programs = approval::review_programs(names.clone())?;
+            access.programs = approval::verify_programs(names, &json!({"executables":programs}))?;
+        }
+        for (kind, name) in &access.grants {
+            if kind == "env"
+                && let Some(value) = environment.as_mut().and_then(|env| env.resolve(name))
+            {
+                access.environment.insert(name.clone(), value);
             }
         }
         Ok(Arc::new(access))
@@ -181,17 +141,16 @@ impl Access {
             ));
         }
         let request = self.identity.checked(&self.user, &self.home, kind, name)?;
-        if self.grants.contains(&request) {
-            return Ok(true);
+        if kind == "network" {
+            let (host, port) = name
+                .rsplit_once(':')
+                .ok_or_else(|| refuse("Expected host:port."))?;
+            return Ok(self
+                .network
+                .decide(host, None, None, port.parse().ok())
+                .is_ok());
         }
-        if !self
-            .identity
-            .receipt(&self.home)
-            .is_some_and(|row| row.requests.contains(&request))
-        {
-            self.identity.record_from_worker(&self.home, request)?;
-        }
-        Ok(false)
+        Ok(self.grants.contains(&request))
     }
 
     fn require(&self, kind: &str, name: &str) -> Result<(), String> {
@@ -202,7 +161,7 @@ impl Access {
             return Ok(());
         }
         Err(format!(
-            "Approve {kind} {name} for {}: vis extension requests",
+            "{} has no declared {kind} grant for {name}.",
             self.identity.extension
         ))
     }

@@ -223,12 +223,11 @@ it('counts project extensions after a machine reload and opens Project settings'
 });
 
 
-it('shows pending access without reporting a load failure', () => {
+it('ignores old access reviews for a loaded extension', () => {
   render(<ExtensionNotice group={{
     id: 'extension:sync', title: 'sync', toggles: [],
     extension: { name: 'sync', origin: 'project', status: 'loaded', access_review: { id: 'a'.repeat(64), count: 2 } },
   }} />);
-  expect(screen.getByText('vis extension requests')).toBeTruthy();
-  expect(screen.getByText(/2 access requests need approval/)).toBeTruthy();
+  expect(screen.queryByRole('alert')).toBeNull();
   expect(screen.queryByText(/failed to load/)).toBeNull();
 });
