@@ -670,7 +670,9 @@ describe('the wait between a submit and the first token', () => {
       });
     });
 
-    expect((await screen.findAllByText(/Vis is calling claude-opus-5/)).length).toBeGreaterThan(0);
+    for (const phase of await screen.findAllByText(/Vis is calling claude-opus-5/)) {
+      expect(phase.closest('[aria-hidden="true"], [role="status"]')).toHaveClass('select-none');
+    }
     expect(screen.queryByText(/Vis is transcribing/)).toBeNull();
   });
 

@@ -4411,7 +4411,7 @@ function TurnPhaseLine({
   return (
     <>
       <div
-        className="mt-5 truncate whitespace-nowrap font-mono text-ui text-vis-message"
+        className="mt-5 select-none truncate whitespace-nowrap font-mono text-ui text-vis-message"
         aria-hidden="true"
       >
         {ticking ? <Spinner /> : null}
@@ -4424,13 +4424,13 @@ function TurnPhaseLine({
       </div>
       {ticking && (wait || busy) ? (
         <div
-          className="mt-1 truncate whitespace-nowrap pl-[3ch] font-mono text-ui text-footer-muted"
+          className="mt-1 select-none truncate whitespace-nowrap pl-[3ch] font-mono text-ui text-footer-muted"
           aria-hidden="true"
         >
           {waitDetail(now, wait, busy)}
         </div>
       ) : null}
-      <span className="sr-only" role="status">
+      <span className="sr-only select-none" role="status">
         {phase}
       </span>
     </>
