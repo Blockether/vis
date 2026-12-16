@@ -182,8 +182,15 @@ Reuse `after` and the same filters. Reading leaves notifications pending.
 
 ### Choose who to notify
 
+In a session block, `kids = await council.run(["Check the parser"])` starts a child.
+Call `council.run` again in the same turn to add children to the team. To reach the
+first child instead, use `await council.publish(content, ping=[kids[0]])`.
+Pass the whole handle, not its token. A handle names one task; the ping goes to the
+child session that ran it.
+
 | Argument | Notifies |
 | --- | --- |
+| `ping=kids` | Children named by task handles from this session. You can mix handles and session IDs. |
 | `ping=[session_id]` | Named sessions in the group. Use a bare session UUID or `vis_session_id#<uuid>`. |
 | `ping="all"` | Active peers only, excluding the author. Archived sessions stay idle. |
 | No ping | Nobody. Council saves the message, which can still [answer a request](#automatic-replies). |

@@ -326,6 +326,21 @@ fn a_new_leader_activation_recovers_orphans_without_touching_admitted_turns() {
 }
 
 #[test]
+fn a_second_run_adds_a_child_to_the_active_team() {
+    let scheduler = Rc::<Scheduler>::default();
+    let gw = gateway(scheduler.clone());
+    let parent = facts(LEADER.into());
+    let first = ready(run(&gw, &parent, json!({"tasks":["first"]}))).unwrap();
+    let next = ready(run(&gw, &parent, json!({"tasks":["next"]}))).unwrap();
+    assert_ne!(first[0]["session_id"], next[0]["session_id"]);
+    assert_ne!(first[0]["task_id"], next[0]["task_id"]);
+    let rows = scheduler.rows.borrow();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|row| row["team_id"] == "parent-turn"));
+    assert_eq!(scheduler.admitted.borrow().len(), 2);
+}
+
+#[test]
 fn a_ping_continues_a_failed_child_as_a_new_task() {
     let scheduler = Rc::<Scheduler>::default();
     let gw = gateway(scheduler.clone());

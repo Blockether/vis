@@ -38,22 +38,35 @@ impl Handles {
         (handle["token"].is_string() && row["restore_key"] == handle["token"]).then(|| row.clone())
     }
 
-    pub(super) fn resolve_specs(&self, args: &mut Value) -> Result<(), ApiError> {
-        let child = |value: &mut Value| -> Result<(), ApiError> {
+    pub(super) fn resolve_children(&self, row: &mut Value, field: &str) -> Result<(), ApiError> {
+        let Some(values) = row.get_mut(field).and_then(Value::as_array_mut) else {
+            return Ok(());
+        };
+        for value in values {
             if value.is_object() {
-                let row = self.resolve(value).ok_or_else(missing)?;
-                *value = row.get("child_session_id").cloned().ok_or_else(missing)?;
+                let child = self.resolve(value).ok_or_else(missing)?;
+                *value = child
+                    .get("child_session_id")
+                    .filter(|id| id.is_string())
+                    .cloned()
+                    .ok_or_else(missing)?;
+            } else if value.is_string()
+                && self
+                    .0
+                    .borrow()
+                    .values()
+                    .any(|row| row["restore_key"] == *value)
+            {
+                return Err(super::refused(format!(
+                    "{field} received a task token. Pass the whole handle from council.run, not its token"
+                )));
             }
-            Ok(())
-        };
-        let spec = |row: &mut Value| -> Result<(), ApiError> {
-            if let Some(values) = row.get_mut("after").and_then(Value::as_array_mut) {
-                for value in values {
-                    child(value)?;
-                }
-            }
-            Ok(())
-        };
+        }
+        Ok(())
+    }
+
+    pub(super) fn resolve_specs(&self, args: &mut Value) -> Result<(), ApiError> {
+        let spec = |row: &mut Value| self.resolve_children(row, "after");
         let tasks = &mut args["tasks"];
         if let Some(rows) = tasks.as_array_mut() {
             for row in rows {
@@ -82,6 +95,31 @@ fn missing() -> ApiError {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn council_ping_resolves_owned_children_only() {
+        let handles = Handles(RefCell::new(BTreeMap::from([
+            (
+                "council:t1".into(),
+                json!({"restore_key":"owned", "child_session_id":"child"}),
+            ),
+            ("council:w1".into(), json!({"restore_key":"watch"})),
+        ])));
+        let mut args = json!({"ping":[{"id":"council:t1", "token":"owned"}, "peer"]});
+        handles.resolve_children(&mut args, "ping").unwrap();
+        assert_eq!(args["ping"], json!(["child", "peer"]));
+        for handle in [
+            json!("owned"),
+            json!({"id":"council:t1", "token":"foreign"}),
+            json!({"id":"council:w1", "token":"watch"}),
+        ] {
+            assert!(
+                handles
+                    .resolve_children(&mut json!({"ping":[handle]}), "ping")
+                    .is_err()
+            );
+        }
+    }
 
     #[test]
     fn council_task_references_require_the_bound_handle() {

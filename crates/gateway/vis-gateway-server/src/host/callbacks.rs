@@ -37,7 +37,7 @@ const CALLS: &[(&str, &[&str], &str)] = &[
     (
         "council.run",
         &["tasks"],
-        "Start children from strings or {\"task\": ..., \"role\": \"research|implement|verify\", \"title\": ...}. Returns one task handle per child. Resume via council.publish with ping.",
+        "Start children from strings or {\"task\": ..., \"role\": \"research|implement|verify\", \"title\": ...}. Call again in the same turn to add children. Returns one handle per child; pass handles to council.publish as ping.",
     ),
     (
         "council.cancel",
@@ -97,7 +97,7 @@ const CALLS: &[(&str, &[&str], &str)] = &[
     (
         "council.publish",
         &["content"],
-        "Post or reply. Ping an ended child by session ID to resume its context. Wait on the returned `tasks` as for council.run.",
+        "Post or reply. Use ping=kids or ping=[kids[0]] with handles from council.run, not tokens. Session IDs also work. For ended children wait on the returned `tasks`.",
     ),
     (
         "council.read",
@@ -440,7 +440,7 @@ const COUNCIL_IDS: &[(&str, &[&str], &str, &str)] = &[
         "council.publish",
         &["thread_id", "reply_to"],
         "entry",
-        "council.publish takes entry IDs as integers, from council.read or council.threads. To reach a session, pass ping=[session_id]",
+        "council.publish takes entry IDs as integers, from council.read or council.threads. To reach a session, pass ping=[session_id] or ping=[handle]",
     ),
     (
         "council.get",
@@ -654,6 +654,7 @@ async fn dispatch(
         bindings.handles.resolve_specs(&mut args)?;
     }
     if name == "council.publish" {
+        bindings.handles.resolve_children(&mut args, "ping")?;
         let inactive = || {
             ApiError::new(
                 409,
