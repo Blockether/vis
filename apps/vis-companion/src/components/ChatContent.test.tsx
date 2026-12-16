@@ -111,6 +111,8 @@ it('puts copy after the turn stamp and fork action in both message headers', asy
       const header = article.firstElementChild as HTMLElement;
       const copy = within(header).getByRole('button', { name: 'Copy message' });
       expect(header.lastElementChild?.lastElementChild).toBe(copy);
+      expect(copy).toHaveTextContent('Copy message');
+      expect(copy.previousElementSibling).toHaveTextContent('/');
       fireEvent.click(copy);
     }
     await waitFor(() => expect(writeText.mock.calls).toEqual([['Question'], ['**Answer**\n\nDone.']]));

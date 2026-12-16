@@ -96,6 +96,7 @@ import {
 } from '@/components/ui/button';
 import { THINKING_LABEL } from '@/components/ui/classes';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
+import { buttonVariants } from '@/components/ui/button-variants';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Item } from '@/components/ui/item';
 import { Spinner } from '@/components/ui/spinner';
@@ -5271,6 +5272,23 @@ function TapTime({ date }: { date: Date }) {
   );
 }
 
+function MessageCopy({ text, compact }: { text: string; compact: boolean }) {
+  if (!text) return null;
+  return (
+    <>
+      <span className="font-normal text-dialog-hint first:hidden">{compact ? ' · ' : ' / '}</span>
+      <CopyButton
+        value={text}
+        label="Copy message"
+        size="sm"
+        className={buttonVariants({ variant: 'meta', size: 'inline', className: 'border-0 px-0' })}
+      >
+        {compact ? undefined : 'Copy message'}
+      </CopyButton>
+    </>
+  );
+}
+
 function TurnStamp({ position, createdAt, compact }: { position?: number; createdAt?: number; compact: boolean }) {
 
   const date = createdAt == null ? null : new Date(createdAt);
@@ -5565,7 +5583,7 @@ export const AssistantMessage = memo(function AssistantMessage({
               </Button>
             </span>
           )}
-          {copyText && <CopyButton value={copyText} label="Copy message" size="sm" />}
+          <MessageCopy text={copyText} compact={compact} />
         </div>
       </div>
       <div className="min-w-0 [&>:first-child]:mt-0">
@@ -6588,6 +6606,7 @@ function UserMessageHeading({ position, createdAt, parts }: {
   createdAt?: number;
   parts: UserMessagePart[];
 }) {
+  const compact = useMediaMatch(NARROW_SCREEN);
   const copyText = parts.map((part) => {
     if (part.type === 'paste') return part.content;
     return part.type === 'image' ? part.summary : part.text;
@@ -6596,8 +6615,8 @@ function UserMessageHeading({ position, createdAt, parts }: {
     <div className="mb-2 flex min-h-11 flex-wrap items-center justify-between gap-2 font-mono text-meta font-bold text-you-role mouse:min-h-7">
       <span>You</span>
       <div className="ml-auto flex items-center justify-end gap-x-[1ch]">
-        <TurnStamp compact={useMediaMatch(NARROW_SCREEN)} position={position} createdAt={createdAt} />
-        {copyText && <CopyButton value={copyText} label="Copy message" size="sm" />}
+        <TurnStamp compact={compact} position={position} createdAt={createdAt} />
+        <MessageCopy text={copyText} compact={compact} />
       </div>
     </div>
   );
