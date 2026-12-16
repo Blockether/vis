@@ -5,10 +5,12 @@
 //! an older generation again.
 
 use std::{
-    cell::RefCell,
     collections::BTreeSet,
     path::{Component, Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -130,8 +132,13 @@ fn watcher() -> Option<notify::RecommendedWatcher> {
 
 /// The file system watcher of the prompt cache. It is made at the first watch.
 pub(crate) struct Watch {
-    watcher: RefCell<Option<notify::RecommendedWatcher>>,
-    watched: RefCell<BTreeSet<(PathBuf, bool)>>,
+    state: Arc<tokio::sync::Mutex<Registration>>,
+}
+
+#[derive(Default)]
+struct Registration {
+    watcher: Option<notify::RecommendedWatcher>,
+    watched: BTreeSet<(PathBuf, bool)>,
 }
 
 impl Watch {
@@ -143,46 +150,59 @@ impl Watch {
         listeners.retain(|sender| !sender.is_closed());
         listeners.push(kick);
         Self {
-            watcher: RefCell::default(),
-            watched: RefCell::default(),
+            state: Arc::default(),
         }
     }
 
     /// Watch each folder, with its subfolders when the flag is set. False when
     /// a folder cannot be watched: then the cache must not keep its parts long.
     pub(crate) fn ensure(&self, paths: &[(PathBuf, bool)]) -> bool {
-        use notify::{RecursiveMode, Watcher};
-        let mut watched = self.watched.borrow_mut();
-        let mut slot = self.watcher.borrow_mut();
-        if slot.is_none() {
-            let Some(made) = watcher() else {
-                return false;
-            };
-            *slot = Some(made);
-        }
-        let Some(watcher) = slot.as_mut() else {
+        // A registration already in progress must not stall a session route.
+        let Ok(mut state) = self.state.clone().try_lock_owned() else {
             return false;
         };
-        let mut complete = true;
-        for (path, recursive) in paths {
-            if watched.contains(&(path.clone(), *recursive)) {
-                continue;
-            }
-            if watched.len() >= WATCH_LIMIT {
-                return false;
-            }
-            let mode = if *recursive {
+        let pending: Vec<_> = paths
+            .iter()
+            .filter(|entry| !state.watched.contains(*entry))
+            .cloned()
+            .collect();
+        if pending.is_empty() {
+            return true;
+        }
+        if pending.len() <= WATCH_LIMIT.saturating_sub(state.watched.len()) {
+            // Until commit succeeds the caller uses the short, unwatched lifetime.
+            drop(super::spawn_blocking(move || state.register(pending)));
+        }
+        false
+    }
+}
+
+impl Registration {
+    fn register(&mut self, pending: Vec<(PathBuf, bool)>) {
+        use notify::{RecursiveMode, Watcher};
+        if self.watcher.is_none() {
+            self.watcher = watcher();
+        }
+        let Some(active) = self.watcher.as_mut() else {
+            return;
+        };
+        // FSEvents stops and restarts its run loop on each watch() call.
+        let mut batch = active.paths_mut();
+        for (path, recursive) in pending {
+            let mode = if recursive {
                 RecursiveMode::Recursive
             } else {
                 RecursiveMode::NonRecursive
             };
-            if watcher.watch(path, mode).is_ok() {
-                watched.insert((path.clone(), *recursive));
-            } else {
-                complete = false;
+            if batch.add(&path, mode).is_ok() {
+                self.watched.insert((path, recursive));
             }
         }
-        complete
+        if batch.commit().is_err() {
+            self.watcher = None;
+            self.watched.clear();
+            bump();
+        }
     }
 }
 
@@ -239,6 +259,23 @@ mod tests {
         let _watch = Watch::new(kick);
         bump();
         assert_eq!(changed.try_recv(), Ok(()));
+    }
+
+    #[tokio::test]
+    async fn cold_watch_registration_does_not_block_the_gateway() {
+        let (kick, _changed) = tokio::sync::mpsc::unbounded_channel();
+        let watch = Watch::new(kick);
+        let paths = [(std::env::current_dir().unwrap(), false)];
+        // Use the short cache lifetime until registration completes.
+        assert!(!watch.ensure(&paths));
+        tokio::time::timeout(std::time::Duration::from_secs(15), async {
+            while !watch.ensure(&paths) {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(watch.ensure(&paths));
     }
 
     #[test]
