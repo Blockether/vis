@@ -49,7 +49,7 @@ formats under one ID. The gateway chooses the backend from the installed files:
   absolute library directory or use `inference/` next to the executable. On macOS,
   Vis also checks Homebrew. A signed gateway may require libraries signed by the
   same team. Restart after replacing loaded libraries.
-- **MLX**: on Apple Silicon, install the [optional helper](../../native/vis-mlx/)
+- **MLX**: on Apple Silicon, install the [optional helper](../gateway/vis-inference/mlx/)
   and its Metal shaders beside the gateway in `inference/`. Put `config.json`,
   `tokenizer.json`, `tokenizer_config.json` and the MLX `.safetensors` weights in
   the model directory. This backend generates text from text. It needs no llama.cpp.
