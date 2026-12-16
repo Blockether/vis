@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import { renderOpenBands } from '../../test-settings';
 import userEvent, { PointerEventsCheckLevel } from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -169,6 +169,37 @@ describe('rows under a boolean parent', () => {
   });
 });
 
+it('keeps each machine row independent, and ignores a catalog older than a saved choice', async () => {
+  const alerts: Toggle = { id: 'alerts', label: 'Alerts', type: 'boolean', enabled: true };
+  const catalog = {
+    revision: 'toggles-1',
+    groups: [{ id: 'sandbox', title: 'Sandbox', toggles: [backend, alerts] }],
+  };
+  vi.mocked(GatewayClient.prototype.cachedSettings).mockReturnValue(catalog);
+  let finishRead!: (value: typeof catalog) => void;
+  vi.mocked(GatewayClient.prototype.settings).mockImplementation(() => new Promise((resolve) => { finishRead = resolve; }));
+  let refuse!: (error: Error) => void;
+  vi.spyOn(GatewayClient.prototype, 'setSetting')
+    .mockImplementationOnce(() => new Promise((_resolve, reject) => { refuse = reject; }))
+    .mockResolvedValueOnce({ ...backend, value: 'fast' });
+
+  const select = await openSettings();
+  const control = screen.getByRole('switch', { name: 'Alerts: on' });
+  await userEvent.click(control);
+  expect(control).not.toBeChecked();
+  expect(control).toBeDisabled();
+  await userEvent.click(select);
+  await userEvent.click(screen.getByRole('option', { name: 'fast' }));
+  await waitFor(() => expect(select).toBeEnabled());
+  expect(control).toBeDisabled();
+  await act(async () => finishRead(catalog));
+  expect(select).toHaveTextContent('fast');
+  refuse(new Error('Switch refused'));
+  await screen.findByText('Switch refused');
+  expect(control).toBeEnabled();
+  expect(control).toBeChecked();
+});
+
 describe('enum setting dropdown', () => {
   // #242 and #243: opening Settings must not save a value that the user did not choose.
   it('shows off without saving and lets the user turn the setting on and off', async () => {
@@ -218,20 +249,24 @@ describe('enum setting dropdown', () => {
     await userEvent.click(select);
     await userEvent.click(screen.getByRole('option', { name: 'fast' }));
     expect(select).toBeDisabled();
+    expect(select).toHaveTextContent('fast');
     expect(save).toHaveBeenCalledTimes(1);
-    finish({ ...backend, value: 'fast' });
-    await waitFor(() => expect(select).toHaveTextContent('fast'));
+    finish({ ...backend, value: 'safe' });
+    await waitFor(() => expect(select).toHaveTextContent('safe'));
     expect(select).toBeEnabled();
   });
 
   it('keeps the saved value after a refusal and allows retry', async () => {
+    let refuse!: (error: Error) => void;
     const save = vi
       .spyOn(GatewayClient.prototype, 'setSetting')
-      .mockRejectedValueOnce(new Error('Setting could not be saved'))
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { refuse = reject; }))
       .mockResolvedValueOnce({ ...backend, value: 'off' });
     const select = await openSettings();
     await userEvent.click(select);
     await userEvent.click(screen.getByRole('option', { name: 'off' }));
+    expect(select).toHaveTextContent('off');
+    refuse(new Error('Setting could not be saved'));
     await screen.findByText('Setting could not be saved');
     expect(select).toHaveTextContent('auto');
     expect(select).toBeEnabled();

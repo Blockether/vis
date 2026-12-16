@@ -3,12 +3,12 @@ import { SearchIcon } from '../../components/icons';
 import { onSettingsChanged, type GatewayClient } from '../../lib/gateway';
 import type { SettingDecidedIn, SettingValue, SettingsResponse, SettingsTarget, Toggle, ToggleGroup } from '../../lib/types';
 import { OpenMachineSettings, OpenScopedSettings } from '../../lib/open-settings';
-import { filterSettings, flattenSettings, settingsSections, settingWriteMessage } from '../../lib/setting-tree';
+import { filterSettings, flattenSettings, replaceSetting, settingsSections, settingWriteMessage } from '../../lib/setting-tree';
 import { Alert } from '@/components/ui/alert';
 import { CloseButton, Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Text } from '@/components/ui/text';
-import { McpServersPanel, SettingRow, settingTree } from './MachineSettings';
+import { McpServersPanel, SettingRow, settingPreview, settingTree } from './MachineSettings';
 import { ExtensionsPanel, SkillSources, isSkillGroup, hasExtensionNotice, isExtensionGroup, type SettingHead } from './ExtensionSettings';
 import { SettingMachine } from './SettingField';
 import { hostOf } from '../../lib/endpoints';
@@ -33,7 +33,7 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
   const machineHost = hostOf(client.base);
   const settingMachine = useMemo(() => ({ client, label: machineHost }), [client, machineHost]);
   const [data, setData] = useState<SettingsResponse | null>(() => client.cachedSettings(owner));
-  const [pending, setPending] = useState<string | null>(null);
+  const [pending, setPending] = useState<{ id: string; preview?: boolean | string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const searchInput = useRef<HTMLInputElement>(null);
@@ -58,7 +58,7 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
           }
         }
       } catch (err) {
-        if (!controller.signal.aborted) setError((err as Error).message);
+        if (!controller.signal.aborted && version === epoch.current) setError((err as Error).message);
       }
       reading = false;
     };
@@ -74,13 +74,17 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
     if (saving.current) return false;
     saving.current = true;
     epoch.current += 1;
-    setPending(toggle.id);
+    setPending({ id: toggle.id, preview: settingPreview(toggle, action, value) });
     setError(null);
     return (async () => {
       try {
         const saved = await client.setSetting(toggle.id, action, value, owner);
-        setData(await client.settings(undefined, owner));
-        // The value is saved, but the extension could not act on the change.
+        setData((current) => current && ({
+          ...current,
+          groups: current.groups.map((group) => ({ ...group, toggles: replaceSetting(group.toggles, saved) })),
+        }));
+        // Keep the acknowledged row if a follow-up read of dependent settings fails.
+        void reread({ background: true });
         if (saved.change_error) setError(saved.change_error);
         return true;
       } catch (err) {
@@ -93,10 +97,17 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
     });
   };
   // An explicit refresh replaces the catalog; a poll that started earlier must not.
-  const reread = async () => {
-    epoch.current += 1;
-    setError(null);
-    setData(await client.settings(undefined, owner));
+  const reread = async ({ background = false } = {}) => {
+    const version = ++epoch.current;
+    if (!background) setError(null);
+    try {
+      const next = await client.settings(undefined, owner);
+      if (version === epoch.current) setData(next);
+    } catch (err) {
+      if (version !== epoch.current) return;
+      if (!background) throw err;
+      setError((current) => current ?? (err as Error).message);
+    }
   };
   const retry = async () => {
     try { await reread(); } catch (err) { setError((err as Error).message); }
@@ -129,6 +140,7 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
   };
   const row = (toggle: Toggle, head?: SettingHead) => settingTree(toggle, (setting) => (
     <SettingRow key={setting.id} toggle={setting} head={setting === toggle ? head : undefined} busy={pending !== null}
+      preview={pending?.id === setting.id ? pending.preview : undefined}
       onToggle={() => void save(setting, 'toggle')} onPick={(value) => save(setting, 'value', value)} onInherit={() => void save(setting, 'inherit')}
       onRemove={() => save(setting, 'inherit')}
       onOpenSettings={setting.decided_in && canOpen(setting.decided_in) ? openSettings : undefined} />

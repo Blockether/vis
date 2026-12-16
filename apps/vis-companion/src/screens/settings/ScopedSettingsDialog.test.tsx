@@ -4,7 +4,7 @@ import { renderOpenBands } from '../../test-settings';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { GatewayClient } from '../../lib/gateway';
-import type { SettingsResponse, SettingsTarget } from '../../lib/types';
+import type { SettingsResponse, SettingsTarget, Toggle } from '../../lib/types';
 import { OpenMachineSettings, OpenScopedSettings } from '../../lib/open-settings';
 import { ScopedSettingsDialog } from './ScopedSettingsDialog';
 
@@ -55,6 +55,42 @@ it('writes and inherits only the selected owner, without carrying form state to 
   expect(screen.getByRole('searchbox', { name: 'Search settings' })).toHaveValue('');
   await waitFor(() => expect(read).toHaveBeenLastCalledWith(expect.any(AbortSignal), { scope: 'session', target_id: 'b' }));
 });
+it('shows a scoped switch immediately, rolls back a refusal, and unblocks on acknowledgment', async () => {
+  const user = userEvent.setup();
+  const target: SettingsTarget = { scope: 'session', target_id: 'a' };
+  const client = new GatewayClient({ url: 'http://127.0.0.1:7890' });
+  const flag: Toggle = {
+    id: 'subagents', label: 'Subagents', type: 'boolean', enabled: false,
+    scopes: ['global', 'session'], source: 'global', is_override: false,
+  };
+  const catalog: SettingsResponse = {
+    revision: 'scoped-1', ...target,
+    groups: [{ id: 'agent', title: 'Agent', toggles: [flag] }],
+  };
+  vi.spyOn(client, 'cachedSettings').mockReturnValue(null);
+  vi.spyOn(client, 'settings').mockResolvedValueOnce(catalog).mockImplementation(() => new Promise(() => {}));
+  vi.spyOn(client, 'cachedMcpServers').mockReturnValue([]);
+  vi.spyOn(client, 'mcpServers').mockResolvedValue([]);
+  let refuse!: (error: Error) => void;
+  vi.spyOn(client, 'setSetting')
+    .mockImplementationOnce(() => new Promise((_resolve, reject) => { refuse = reject; }))
+    .mockResolvedValueOnce({ ...flag, enabled: true, source: 'session', is_override: true });
+  renderOpenBands(<ScopedSettingsDialog client={client} target={target} onClose={() => {}} />);
+  const control = await screen.findByRole('switch', { name: 'Subagents: off' });
+  await user.click(control);
+  expect(control).toBeChecked();
+  expect(control).toBeDisabled();
+  refuse(new Error('Setting refused'));
+  await screen.findByText('Setting refused');
+  expect(control).not.toBeChecked();
+  expect(control).toBeEnabled();
+  await user.click(control);
+  await waitFor(() => expect(control).toBeEnabled());
+  expect(control).toBeChecked();
+  expect(screen.getByText('Set here')).toBeVisible();
+  expect(client.settings).toHaveBeenLastCalledWith(undefined, target);
+});
+
 it('shows a rejected number in its session setting form', async () => {
   const user = userEvent.setup();
   const target: SettingsTarget = { scope: 'session', target_id: 'a' };

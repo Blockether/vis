@@ -67,6 +67,16 @@ it.each([true, false])('keeps a config-file switch read-only when enabled=%s', a
   expect(screen.queryByRole('region', { name: 'linear details' })).toBeNull();
 });
 
+it('uses the confirmed MCP row without waiting for the inventory refresh', async () => {
+  const { client, control, row } = await openServer();
+  client.mcpServers.mockImplementationOnce(() => new Promise(() => {}));
+  fireEvent.click(control);
+  await waitFor(() => expect(control).toBeEnabled());
+  expect(control).not.toBeChecked();
+  expect(row).toHaveAccessibleDescription('Disabled');
+  expect(client.mcpServers).toHaveBeenCalledTimes(2);
+});
+
 // Regression: a server that never finishes connecting kept showing `connecting`
 // even after the panel stopped polling. Each server needs its own deadline.
 it('shows unhealthy after 30 seconds of silence without timing out another server', async () => {
@@ -127,7 +137,7 @@ it('shows unhealthy even when the inventory request itself never answers', async
   }
 });
 
-it('keeps the switch busy while saving and preserves its value after a failure', async () => {
+it('shows enable intent while busy without changing runtime status, then rolls back on refusal', async () => {
   const { client, control, row } = await openServer();
   let reject!: (error: Error) => void;
   client.setMcpServerEnabled.mockImplementationOnce(
@@ -138,6 +148,8 @@ it('keeps the switch busy while saving and preserves its value after a failure',
   );
   fireEvent.click(control);
   expect(control).toHaveAttribute('aria-busy', 'true');
+  expect(control).not.toBeChecked();
+  expect(row).toHaveAccessibleDescription('Connected');
   expect(control).toBeDisabled();
   fireEvent.click(control);
   expect(client.setMcpServerEnabled).toHaveBeenCalledTimes(1);

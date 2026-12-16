@@ -509,15 +509,22 @@ export function settingTree(toggle: Toggle, render: (toggle: Toggle) => ReactNod
   );
 }
 
-/**
- * The same value row is used for gateway and scoped settings. Only scoped settings pass
- * `onInherit`: global settings are the root scope, so their rows show no provenance or reset.
- */
-export function SettingRow({ toggle, busy, head, error, onToggle, onPick, onInherit, onRemove, onOpenSettings }: {
+type SettingAction = 'toggle' | 'value' | 'inherit';
+
+/** Preview the control only; the gateway still decides provenance, locks and dependent rows. */
+export function settingPreview(toggle: Toggle, action: SettingAction, value?: SettingValue): boolean | string | undefined {
+  if (toggle.inheritance === 'restrict') return undefined; // A wider scope may decide the effective value.
+  if (action === 'toggle' && toggle.type === 'boolean') return !toggle.enabled;
+  if (action === 'value' && toggle.type === 'enum' && typeof value === 'string') return value;
+}
+
+/** The machine and scoped dialogs share the value row; only scopes can inherit. */
+export function SettingRow({ toggle, busy, preview, head, error, onToggle, onPick, onInherit, onRemove, onOpenSettings }: {
   toggle: Toggle;
   /** The gateway's refusal of this row's last write, for an editor that shows it in place. */
   error?: string | null;
   busy: boolean;
+  preview?: boolean | string;
   /** Only on the row that names an extension: the label is its heading, with its scope beside it. */
   head?: SettingHead;
   onToggle: () => void;
@@ -567,8 +574,8 @@ export function SettingRow({ toggle, busy, head, error, onToggle, onPick, onInhe
               {/* The row that names an extension omits the shared Auto/On/Off explanation. */}
               {!head && toggle.description && <Text as="p" variant="description" className="mt-0.5 break-words">{toggle.description}</Text>}
             </div>
-            {toggle.type === 'boolean' && <Switch className="self-center" label={toggle.label} checked={!!toggle.enabled} isBusy={busy} disabled={busy || lock !== null} onCheckedChange={onToggle} />}
-            {toggle.type === 'enum' && <EnumSetting toggle={toggle} busy={busy} disabled={lock !== null} onPick={(value) => void onPick(value)} />}
+            {toggle.type === 'boolean' && <Switch className="self-center" label={toggle.label} checked={typeof preview === 'boolean' ? preview : !!toggle.enabled} isBusy={busy} disabled={busy || lock !== null} onCheckedChange={onToggle} />}
+            {toggle.type === 'enum' && <EnumSetting toggle={typeof preview === 'string' ? { ...toggle, value: preview } : toggle} busy={busy} disabled={lock !== null} onPick={(value) => void onPick(value)} />}
           </div>
         )}
         {toggle.decided_in && onOpenSettings && (
@@ -714,26 +721,32 @@ export function MachineSettings({
   const [rowErr, setRowErr] = useState<{ id: string; message: string } | null>(null);
   // The project extensions of the open session; a machine reload report names them (#373).
   const [projectExtensions, setProjectExtensions] = useState<SettingsProjectExtensions | undefined>();
-  const [pending, setPending] = useState<string | null>(null);
+  const writes = useRef(new Map<string, boolean | string | undefined>());
+  const [pending, setPending] = useState(() => new Map<string, boolean | string | undefined>());
+  const catalogEpoch = useRef(0);
+  const refreshAfterWrite = useRef(false);
   const [failure, setFailure] = useState<'unreachable' | 'unauthorized' | 'incompatible' | null>(
     null,
   );
   const load = useCallback(
-    async (signal?: AbortSignal) => {
+    async (signal?: AbortSignal, background = false) => {
+      const version = ++catalogEpoch.current;
       // Status flags are assigned only after the request settles, and never once the
       // caller has been torn down — so mounting this loader writes no state
       // synchronously and none after unmount.
       try {
         const settings = await client.settings(undefined, undefined, contextSessionId);
-        if (signal) {
-          if (signal.aborted) return;
-        }
-        setErr(null);
+        if (signal?.aborted || version !== catalogEpoch.current) return;
+        if (!background) setErr(null);
         setFailure(null);
         setGroups(settingsGroups(settings));
         setProjectExtensions(settings.project_extensions);
       } catch (e) {
-        if (signal?.aborted) return;
+        if (signal?.aborted || version !== catalogEpoch.current) return;
+        if (background) {
+          setErr((current) => current ?? (e as Error).message);
+          return;
+        }
         // A token-gated gateway that's actually up answers /healthz (so the list
         // reads Online) but 401s on /v1/settings. Surface that as "unauthorized",
         // NOT "offline" — otherwise the dialog contradicts the reachable list.
@@ -761,7 +774,10 @@ export function MachineSettings({
     // never once the signal aborts.
     void load(controller.signal);
     // Another client can save a setting while this dialog is open.
-    const offChanged = onSettingsChanged(client.base, () => void load(controller.signal));
+    const offChanged = onSettingsChanged(client.base, () => {
+      if (writes.current.size) refreshAfterWrite.current = true;
+      else void load(controller.signal);
+    });
     return () => { controller.abort(); offChanged(); };
   }, [client, load]);
 
@@ -775,56 +791,38 @@ export function MachineSettings({
           toggles: replaceSetting(group.toggles, updated),
         })) ?? null,
     );
-    // The value is saved, but the extension could not act on the change.
+    // The gateway returns the effective row even when storage or a change hook fails.
     if (updated.change_error) setErr(updated.change_error);
   }
 
-  async function flip(toggle: Toggle) {
-    setPending(toggle.id);
-    try {
-      patch(await client.setSetting(toggle.id, 'toggle'));
-      // Feature flags can reveal or hide their dependent settings.
-      if (toggle.is_experimental) await load();
-    } catch (e) {
-      setErr((e as Error).message);
-    }
-    setPending(null);
-  }
-
-  async function pick(toggle: Toggle, value: SettingValue) {
+  async function save(toggle: Toggle, action: SettingAction, value?: SettingValue) {
+    if (writes.current.has(toggle.id)) return false;
+    writes.current.set(toggle.id, settingPreview(toggle, action, value));
+    setPending(new Map(writes.current));
     setErr(null);
     setRowErr(null);
-    setPending(toggle.id);
-    return (async () => {
-      try {
-        patch(await client.setSetting(toggle.id, 'value', value));
-        return true;
-      } catch (e) {
-        const message = settingWriteMessage((e as Error).message, toggle, value);
-        if (toggle.editor === 'presets') setRowErr({ id: toggle.id, message });
-        else setErr(message);
-        return false;
+    try {
+      const updated = action === 'value'
+        ? await client.setSetting(toggle.id, action, value)
+        : await client.setSetting(toggle.id, action);
+      catalogEpoch.current += 1;
+      patch(updated);
+      // Feature flags can reveal or hide dependent settings.
+      if (toggle.is_experimental) refreshAfterWrite.current = true;
+      return true;
+    } catch (e) {
+      const message = settingWriteMessage((e as Error).message, toggle, value);
+      if (toggle.editor === 'presets') setRowErr({ id: toggle.id, message });
+      else setErr(message);
+      return false;
+    } finally {
+      writes.current.delete(toggle.id);
+      setPending(new Map(writes.current));
+      if (!writes.current.size && refreshAfterWrite.current) {
+        refreshAfterWrite.current = false;
+        void load(undefined, true);
       }
-    })().finally(() => {
-      setPending(null);
-    });
-  }
-
-  /** Deletes a secret's saved machine value; a configured value can still apply. */
-  async function remove(toggle: Toggle) {
-    setErr(null);
-    setPending(toggle.id);
-    return (async () => {
-      try {
-        patch(await client.setSetting(toggle.id, 'inherit'));
-        return true;
-      } catch (e) {
-        setErr((e as Error).message);
-        return false;
-      }
-    })().finally(() => {
-      setPending(null);
-    });
+    }
   }
 
   // A Vis band and an extension under Extensions draw and save their rows the same way.
@@ -832,9 +830,9 @@ export function MachineSettings({
     settingTree(
       toggle,
       (row) => (
-        <SettingRow key={row.id} toggle={row} head={row === toggle ? head : undefined} busy={pending === row.id}
+        <SettingRow key={row.id} toggle={row} head={row === toggle ? head : undefined} busy={pending.has(row.id)} preview={pending.get(row.id)}
           error={rowErr?.id === row.id ? rowErr.message : null}
-          onToggle={() => void flip(row)} onPick={(value) => pick(row, value)} onRemove={() => remove(row)} />
+          onToggle={() => void save(row, 'toggle')} onPick={(value) => save(row, 'value', value)} onRemove={() => save(row, 'inherit')} />
       ),
     );
   const rowList = (toggles: Toggle[]) =>
@@ -1052,7 +1050,11 @@ export function McpServersPanel({
   // once, before any session has tried to connect them.
   const [challenged, setChallenged] = useState<Set<string>>(() => new Set());
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [enableIntent, setEnableIntent] = useState<{ name: string; enabled: boolean } | null>(null);
+  const inventoryEpoch = useRef(0);
+  const [inventoryError, setInventoryError] = useState<string | null>(null);
+  const [actionError, setError] = useState<string | null>(null);
+  const error = actionError ?? inventoryError;
   const [test, setTest] = useState<McpTestResult | null>(null);
   const [auth, setAuth] = useState<{
     flow: McpAuthFlow;
@@ -1105,16 +1107,20 @@ export function McpServersPanel({
   const [timedOut, setTimedOut] = useState<Set<string>>(() => new Set());
   const load = useCallback(
     async (isPoll = false) => {
+      const version = ++inventoryEpoch.current;
       // A user action opens a fresh settle window; a poll only spends the open one.
       if (!isPoll) {
+        setError(null);
         settlingSince.current.clear();
         setTimedOut(new Set());
       }
       try {
-        setServers(await client.mcpServers(undefined, target));
-        setError(null);
+        const rows = await client.mcpServers(undefined, target);
+        if (version !== inventoryEpoch.current) return;
+        setServers(rows);
+        setInventoryError(null);
       } catch (e) {
-        setError((e as Error).message);
+        if (version === inventoryEpoch.current) setInventoryError((e as Error).message);
       }
     },
     [client, target],
@@ -1319,14 +1325,20 @@ export function McpServersPanel({
   }
 
   async function toggle(server: McpServer) {
+    const enabled = !server.enabled;
     setBusy(server.name);
+    setError(null);
+    setEnableIntent({ name: server.name, enabled });
     try {
-      await client.setMcpServerEnabled(server.name, !server.enabled, target);
-      await load();
+      const saved = await client.setMcpServerEnabled(server.name, enabled, target);
+      setServers((current) => current?.map((row) => row.name === saved.name ? saved : row) ?? null);
+      void load();
     } catch (e) {
       setError((e as Error).message);
+    } finally {
+      setEnableIntent(null);
+      setBusy(null);
     }
-    setBusy(null);
   }
 
   // Kill / start are RUNTIME ops: they stop or revive the child process without
@@ -1727,7 +1739,7 @@ export function McpServersPanel({
                       trailing text. Config-file settings are visible but read-only. */}
                   <Switch
                     label={`${server.name} MCP server`}
-                    checked={server.enabled}
+                    checked={enableIntent?.name === server.name ? enableIntent.enabled : server.enabled}
                     isBusy={busy === server.name}
                     disabled={!server.is_managed || !idle}
                     title={
