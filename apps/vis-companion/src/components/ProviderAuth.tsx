@@ -1462,9 +1462,12 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
         const rejected = providerAuthState(provider) === 'rejected';
         const isProbing = pending === `status:${provider.id}`;
         const mark = providerQuotaMark(provider);
-        const isOpen = authed && expanded.has(provider.id);
+        const limits = provider.limits?.dynamic?.limits ?? [];
+        const unlimitedOnly = limits.length > 0 && limits.every((row) => row.is_unlimited);
+        const canExpand = authed && !unlimitedOnly;
+        const isOpen = canExpand && expanded.has(provider.id);
         const panelId = `provider-limits-${provider.id}`;
-        const hasLimits = (provider.limits?.dynamic?.limits ?? []).some(
+        const hasLimits = limits.some(
           (row) => !!(row.presentation?.label ?? row.label),
         );
 
@@ -1572,8 +1575,9 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
                   selected={provider.id === focusId}
                   aria-current={provider.id === focusId || undefined}
                   className={`${settingsRowHeight} min-w-0 gap-3 py-0`}
-                  aria-expanded={authed ? isOpen : undefined}
-                  aria-controls={authed && isOpen ? panelId : undefined}
+                  disabled={authed && unlimitedOnly}
+                  aria-expanded={canExpand ? isOpen : undefined}
+                  aria-controls={isOpen ? panelId : undefined}
                   onClick={() => {
                     if (!authed) {
                       void auth.signIn(provider);
@@ -1593,7 +1597,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
                     detail={rejected ? providerStatusLine(provider) : undefined}
                     isAlarm={rejected}
                     mark={authed ? (mark ?? '') : null}
-                    isOpen={authed ? isOpen : undefined}
+                    isOpen={canExpand ? isOpen : undefined}
                   />
                 </Item>
               </div>

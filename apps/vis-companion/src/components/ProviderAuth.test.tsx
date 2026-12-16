@@ -404,6 +404,17 @@ describe('ProviderRows', () => {
     },
   );
 
+  it('does not offer a limits panel for unlimited credits alone', () => {
+    const account = signedIn({ limits: {
+      status: 'ok', dynamic: { limits: [{ id: 'credits', label: 'Credits', is_unlimited: true }] },
+    } as ProviderLimits });
+    render(<ProviderRows auth={state({ providers: [account] })} />);
+    const row = screen.getByText(account.label).closest('[data-row-surface]');
+    expect(row).not.toHaveAttribute('aria-expanded');
+    fireEvent.click(screen.getByText(account.label));
+    expect(screen.queryByText('Limits')).toBeNull();
+  });
+
   it.each([null, 'status:github-copilot', 'auth:complete'])(
     'keeps row refresh read-only and ignores it while busy (%s)',
     (pending) => {
