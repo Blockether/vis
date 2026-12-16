@@ -75,6 +75,13 @@ it('keeps the expanded tree in place until the refreshed files arrive', async ()
   expect(file).not.toBeInTheDocument();
 });
 
+it('uses compact icons beside the file search field', () => {
+  setup(true);
+  for (const label of ['Refresh files', 'Show hidden files', 'Browse files']) {
+    expect(screen.getByLabelText(label).querySelector('svg')).toHaveClass('size-3.5');
+  }
+});
+
 it('marks the file browser toggle while the tree is visible', async () => {
   setup(true);
   const toggle = screen.getByLabelText('Browse files');

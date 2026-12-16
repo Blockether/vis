@@ -175,7 +175,7 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
         <Button variant="ghost" size="icon" aria-label="Refresh files" onClick={() => {
           setVisible(true); setRevision((n) => n + 1);
         }}>
-          <RefreshIcon isBusy={show && result?.revision !== revision} className="size-4" />
+          <RefreshIcon isBusy={show && result?.revision !== revision} />
         </Button>
         <Input type="search" aria-label="Find files" placeholder="Search files" value={query}
           onChange={(event) => search(event.target.value)} />
@@ -183,17 +183,17 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
           aria-keyshortcuts="Meta+Shift+. Control+Shift+." title="Show hidden files (⌘⇧. / Ctrl+Shift+.)"
           className="aria-pressed:bg-accent aria-pressed:text-accent-foreground aria-pressed:enabled:hover:text-accent-foreground"
           onClick={toggleHidden}>
-          <HiddenFilesIcon shown={hidden} className="size-4" />
+          <HiddenFilesIcon shown={hidden} />
         </Button>
         {hasFiles && !query ? (
           <Button variant="ghost" size="icon" aria-label="Browse files" aria-expanded={visible} className={toggleClass}
             onClick={() => setVisible(!visible)}>
-            <FileTreeIcon className="size-4" />
+            <FileTreeIcon />
           </Button>
         ) : <Button variant="ghost" size="icon" aria-label={collapse ? 'Collapse all folders' : 'Expand visible folders'}
           aria-expanded={!query && collapse} className={toggleClass}
           disabled={!!query || !paths.size} onClick={() => setExpanded(collapse ? new Set() : paths)}>
-          {collapse ? <CollapseAllIcon className="size-4" /> : <ExpandAllIcon className="size-4" />}
+          {collapse ? <CollapseAllIcon /> : <ExpandAllIcon />}
         </Button>}
       </div>
       {show && <nav ref={tree} onScroll={(event) => { setPosition(event.currentTarget.scrollTop); }}
