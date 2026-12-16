@@ -744,9 +744,12 @@ export function TranscriptOutline({
               )}
               {previewStatus && <p className={`shrink-0 font-bold ${previewStatus.tone}`}>{previewStatus.label}</p>}
             </div>
-            <p className={`mt-1 ${preview.entry.isCouncilNote ? 'truncate' : 'line-clamp-3'} text-body font-semibold text-dialog-foreground`}>
+            <JustifiedProse
+              enabled={!preview.entry.isCouncilNote}
+              className={`mt-1 text-body text-dialog-foreground ${preview.entry.isCouncilNote ? 'truncate font-semibold' : 'line-clamp-3 italic'}`}
+            >
               {preview.entry.label}
-            </p>
+            </JustifiedProse>
             {preview.entry.answer && (
               <div ref={answerRef} className="mt-2">
                 <JustifiedProse

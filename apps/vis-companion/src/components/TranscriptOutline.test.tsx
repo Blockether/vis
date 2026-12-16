@@ -98,6 +98,7 @@ describe('TranscriptOutline rail', () => {
     act(() => vi.advanceTimersByTime(100));
     const tooltip = screen.getByRole('tooltip');
     expect(tooltip).toHaveTextContent('T2 / 2');
+    expect(tooltip.querySelector('.italic')).toHaveTextContent(ENTRIES[1].label);
     expect(tooltip).not.toHaveTextContent('Done');
     expect(screen.queryByRole('img', { name: 'Running' })).toBeNull();
   });
