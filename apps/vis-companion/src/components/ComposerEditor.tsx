@@ -9,6 +9,9 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 
+import { linkedSessionId, messageLinkParts } from '../lib/message-links';
+import { SESSION_ID_MARKER_PREFIX } from '../lib/session-id';
+import { SessionLink } from './linked-text';
 import { ImageViewer } from './ImageViewer';
 import { MarkChip, type ComposerMark, type ComposerMarkCommands } from './ComposerMarks';
 
@@ -135,6 +138,8 @@ export function ComposerEditor({
         {...aria}
       />
       {chips.map((chip) => {
+        const sid = linkedSessionId(chip.token);
+        if (sid) return createPortal(<SessionLink sid={sid} label={chip.token} />, chip.host, chip.key);
         const mark = byToken.get(chip.token);
         return mark
           ? createPortal(
@@ -289,7 +294,12 @@ class Box {
   }
 
   private includesChip({ start, end }: Span) {
-    return start !== end && this.pattern()?.test(this.read().slice(start, end));
+    if (start === end) return false;
+    for (const { at } of markers(this.read(), this.pattern())) {
+      if (at >= end) break;
+      if (at >= start) return true;
+    }
+    return false;
   }
 
   private replace({ start, end }: Span, text: string, deletedText?: string) {
@@ -595,7 +605,7 @@ function chipHost(document: Document, token: string, key: string): HTMLElement {
   host.contentEditable = 'false';
   host.dataset.mark = token;
   host.dataset.key = key;
-  host.className = 'inline-flex select-none align-top data-[selected]:outline-2 data-[selected]:outline-accent';
+  host.className = 'inline-flex max-w-full select-none align-top data-[selected]:outline-2 data-[selected]:outline-accent';
   return host;
 }
 
@@ -703,17 +713,30 @@ function isCaretStop(node: Node | null): node is HTMLSpanElement {
 
 type Piece = { text: string; mark?: string; stop?: boolean };
 
+/** Keep the common keystroke path free of URL parsing. */
+function* markers(text: string, pattern: RegExp | null) {
+  const parts = text.includes(SESSION_ID_MARKER_PREFIX) ? messageLinkParts(text) : [text];
+  let offset = 0;
+  for (const part of parts) {
+    const value = typeof part === 'string' ? part : part.url;
+    if (typeof part !== 'string' && linkedSessionId(value)) {
+      yield { at: offset, token: value };
+    } else if (pattern) {
+      for (const match of value.matchAll(pattern)) yield { at: offset + match.index, token: match[0] };
+    }
+    offset += value.length;
+  }
+}
+
 function piecesOfText(text: string, pattern: RegExp | null): Piece[] {
-  if (!pattern) return text ? [{ text }] : [];
   const pieces: Piece[] = [];
   let offset = 0;
-  for (const match of text.matchAll(pattern)) {
-    const at = match.index ?? 0;
+  for (const { at, token } of markers(text, pattern)) {
     if (at > offset) pieces.push({ text: text.slice(offset, at) });
     // Browsers can skip a chip at a line start or beside another chip without an editable stop.
     if (at === offset || text[at - 1] === '\n') pieces.push({ text: '', stop: true });
-    pieces.push({ text: match[0], mark: match[0] });
-    offset = at + match[0].length;
+    pieces.push({ text: token, mark: token });
+    offset = at + token.length;
   }
   if (offset < text.length) pieces.push({ text: text.slice(offset) });
   // WebKit can type before a trailing chip when the selection ends on the editor itself.

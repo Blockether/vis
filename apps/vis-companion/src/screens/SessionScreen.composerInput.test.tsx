@@ -90,6 +90,22 @@ describe('native composer input', () => {
     expect(submitTurn.mock.calls[0]?.[1]).toBe(text);
   });
 
+  it('shows a pasted session title before sending its original marker', () => {
+    const sid = '12f8ed34-e06b-4604-8a57-dc6cc791ffc1';
+    const marker = `vis_session_id#${sid}`;
+    const submitTurn = vi.fn().mockResolvedValue({ turn_id: 'session-link', status: 'running' });
+    renderSessionScreen({ client: {
+      submitTurn,
+      cachedSession: (id: string) => id === sid ? sessionFixture({ id, title: 'Linked chat' }) : sessionFixture(),
+    } });
+    const composer = screen.getByLabelText('Message Vis');
+    composer.focus();
+    fireEvent.paste(composer, { clipboardData: { files: [], getData: () => marker } });
+    expect(composer.querySelector('a')?.textContent).toBe('Linked chat');
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(submitTurn.mock.calls[0]?.[1]).toBe(marker);
+  });
+
   // WebKit issue #164077: a correction can precede its input notification.
   // Unrelated transcript renders must not write the stale React snapshot back.
   it('preserves a native correction before the input event arrives', () => {

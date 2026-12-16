@@ -3,6 +3,7 @@ import { act, fireEvent, render } from '@testing-library/react';
 import { useRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { OpenSessionContext, SessionLinksContext } from '../lib/open-session';
 import { ComposerEditor, type ComposerEditorElement } from './ComposerEditor';
 import type { ComposerMark } from './ComposerMarks';
 
@@ -364,6 +365,47 @@ describe('ComposerEditor', () => {
     expect(editor.querySelector('b')).toBeNull();
     expect(editor.value).toBe('a [IMAGE #1] bold');
     expect(editor.querySelector('[data-mark]')).not.toBeNull();
+  });
+
+  it('pastes a titled session link and keeps the marker for copy and editing', () => {
+    const sid = '12f8ed34-e06b-4604-8a57-dc6cc791ffc1';
+    const marker = `vis_session_id#${sid}`;
+    const open = vi.fn();
+    const client = {
+      cachedSession: () => ({ id: sid, title: 'Session links', live: false, current_turn_id: null, server_time_ms: 0, turn_count: 0 }),
+      cachedSessions: () => null,
+      session: vi.fn(),
+    };
+    const view = render(
+      <SessionLinksContext.Provider value={client}>
+        <OpenSessionContext.Provider value={open}><Composer /></OpenSessionContext.Provider>
+      </SessionLinksContext.Provider>,
+    );
+    const editor = view.getByRole('textbox') as ComposerEditorElement;
+    editor.focus();
+    fireEvent.paste(editor, { clipboardData: { files: [], getData: () => `See ${marker}` } });
+    const link = view.getByRole('link', { name: 'Session links' });
+    expect(link.querySelector('img')).not.toBeNull();
+    expect(editor.value).toBe(`See ${marker}`);
+    expect(editor.selectionStart).toBe(editor.value.length);
+    fireEvent.click(link);
+    expect(open).toHaveBeenCalledWith(sid);
+    editor.setSelectionRange(4, editor.value.length);
+    const setData = vi.fn();
+    fireEvent.copy(editor, { clipboardData: { setData } });
+    expect(setData).toHaveBeenCalledWith('text/plain', marker);
+    editor.setSelectionRange(editor.value.length, editor.value.length);
+    fireEvent.keyDown(editor, { key: 'Backspace' });
+    expect(editor.value).toBe('See ');
+  });
+
+  it('restores session chips beside images but leaves code and URLs alone', () => {
+    const marker = 'vis_session_id#12f8ed34-e06b-4604-8a57-dc6cc791ffc1';
+    const text = `\`${marker}\` https://example.org/${marker} [IMAGE #1]${marker}`;
+    const { editor } = mount(text);
+    expect(editor.querySelectorAll('[data-mark]')).toHaveLength(2);
+    expect(editor.querySelector('a')?.textContent).toBe(marker);
+    expect(editor.value).toBe(text);
   });
 
   it('pastes plain text at the caret', () => {
