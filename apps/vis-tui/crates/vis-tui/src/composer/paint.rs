@@ -266,7 +266,7 @@ pub fn render_attachments(
             p.put(w - 1, y, "│", border);
         }
         let focus = state.attachment_focus == Some(i);
-        let plain = if focus {
+        let plain = if focus || state.editor.all_selected {
             p.style("header-active-tab-fg", "header-active-tab-bg")
                 .add_modifier(Modifier::BOLD)
         } else {

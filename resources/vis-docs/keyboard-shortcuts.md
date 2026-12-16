@@ -306,7 +306,8 @@ Open **Projects** with **Ctrl+X b w**. Keys act on its selected row when focused
 
 | Keys | What they do |
 |---|---|
-| Ctrl+A | Go to the start of the line |
+| Ctrl+A | Select the whole message, including pastes and attachments |
+| Home | Go to the start of the line |
 | Ctrl+E | Go to the end of the line |
 | Ctrl+B | Move back one character |
 | Ctrl+F | Move forward one character |

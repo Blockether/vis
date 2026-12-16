@@ -9,6 +9,7 @@ pub struct Editor {
     text: String,
     caret: usize,
     anchor: Option<usize>,
+    pub(super) all_selected: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,7 +37,7 @@ impl Editor {
         Self {
             caret: text.len(),
             text,
-            anchor: None,
+            ..Self::default()
         }
     }
 
@@ -50,7 +51,15 @@ impl Editor {
         self.text.is_empty()
     }
 
+    pub(super) fn select_all(&mut self) {
+        self.anchor = Some(self.text.len());
+        self.caret = 0;
+        // Unlike a text range, Ctrl+A includes files even when the editor is empty.
+        self.all_selected = true;
+    }
+
     pub fn set_caret(&mut self, offset: usize, extend: bool) {
+        self.all_selected = false;
         if extend {
             self.anchor.get_or_insert(self.caret);
         } else {
@@ -80,8 +89,7 @@ impl Editor {
     pub(super) fn replace(&mut self, range: Range<usize>, text: &str) {
         let start = range.start;
         self.text.replace_range(range, text);
-        self.caret = start + text.len();
-        self.anchor = None;
+        self.set_caret(start + text.len(), false);
     }
 
     pub(super) fn remove_token(&mut self, token: &str) {

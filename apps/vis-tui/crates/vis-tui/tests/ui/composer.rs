@@ -406,6 +406,36 @@ fn sample_image(id: &str) -> attachments::Attachment {
 }
 
 #[test]
+fn ctrl_a_then_backspace_clears_the_whole_draft() {
+    let mut state = walk("zażółć\nnext", &[]);
+    update(
+        &mut state,
+        Msg::AcceptAttachments(vec![sample_image("first"), sample_image("second")]),
+    );
+    update(&mut state, Msg::PasteText("one\ntwo".to_owned()));
+    state.editor.set_caret(2, false);
+    update(&mut state, key(K::Char('a'), M::CONTROL));
+    assert_eq!(state.editor.selected_text(), Some(state.editor.text()));
+    update(&mut state, key(K::Backspace, M::NONE));
+    assert!(state.editor.is_empty());
+    assert!(state.attachments.is_empty());
+    assert!(state.pastes.is_empty());
+}
+
+#[test]
+fn ctrl_a_then_backspace_clears_a_file_without_text() {
+    let mut state = walk("", &[]);
+    let file = attachments::Attachment {
+        media_type: "application/pdf".to_owned(),
+        ..sample_image("document")
+    };
+    update(&mut state, Msg::AcceptAttachments(vec![file]));
+    update(&mut state, key(K::Char('a'), M::CONTROL));
+    update(&mut state, key(K::Backspace, M::NONE));
+    assert!(state.attachments.is_empty());
+}
+
+#[test]
 fn rail_labels_focus_and_image_ownership() {
     let mut state = walk("abc[IMAGE #4]", &[]);
     update(

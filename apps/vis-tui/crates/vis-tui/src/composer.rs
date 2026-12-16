@@ -428,6 +428,11 @@ fn key_event(state: &mut ComposerState, key: KeyEvent, effects: &mut Vec<Compose
         }
         return;
     }
+    if ctrl && !alt && matches!(key.code, K::Char('a' | 'A')) {
+        state.attachment_focus = None;
+        state.editor.select_all();
+        return;
+    }
     if let Some(index) = state.attachment_focus {
         match key.code {
             _ if abort => state.attachment_focus = None,
@@ -453,6 +458,10 @@ fn key_event(state: &mut ComposerState, key: KeyEvent, effects: &mut Vec<Compose
             }
             _ => {}
         }
+        return;
+    }
+    if state.editor.all_selected && matches!(key.code, K::Backspace | K::Delete) {
+        state.reset();
         return;
     }
     let quit = matches!(key.code,K::Char('c'|'C') if ctrl);
@@ -502,7 +511,6 @@ fn key_event(state: &mut ComposerState, key: KeyEvent, effects: &mut Vec<Compose
     let verb = |name: &str| E::Action(Action::Verb(name.to_owned()));
     let motion = match key.code {
         K::Char(ch) if ctrl && !alt => match ch.to_ascii_lowercase() {
-            'a' => Some(Edit::Start),
             'e' => Some(Edit::End),
             'b' => Some(Edit::Left),
             'f' => Some(Edit::Right),
