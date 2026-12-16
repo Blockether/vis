@@ -1730,6 +1730,7 @@ export function SessionScreen({
   // backgrounded webview loses the network mid-request, and dropping the blob
   // there would throw away a finished sentence.
   const pendingVoiceRef = useRef<Blob | null>(null);
+  const [voiceFailures, setVoiceFailures] = useState(0);
   // Scroll ownership is explicit: a pin is one correction, never a timed fight with
   // the browser's layout or the reader's finger.
   const followingRef = useRef(true);
@@ -1961,6 +1962,7 @@ export function SessionScreen({
     if (recordingRef.current) trackDictationAudio(recordingRef.current.cancel());
     recordingRef.current = null;
     pendingVoiceRef.current = null;
+    setVoiceFailures(0);
     setTurns(cachedTranscript ?? []);
     setAttachmentCache((held) => ({ ...held, recent: new Map(), metadata: new Map() }));
     setTurnsFresh(false);
@@ -3119,6 +3121,8 @@ export function SessionScreen({
         }
         appendDictation(text || reading?.words || '');
         pendingVoiceRef.current = null;
+        setVoiceFailures(0);
+        if (options.isOutboxRetry) setComposerNotice(null);
         void clearPendingVoice(voiceMailboxId);
         if (!dictatedRef.current) {
           setComposerNotice('No speech recognised — nothing was captured.');
@@ -3127,6 +3131,8 @@ export function SessionScreen({
         if (visit !== voiceVisitRef.current) return;
         const message = (cause as Error).message;
         const unreachable =
+          // WebKit can reject the response stream with a bare TypeError: Load failed.
+          (cause instanceof TypeError && /load failed|failed to fetch|network|terminated/i.test(message)) ||
           message.startsWith('network error') ||
           message.includes('did not answer') ||
           message.includes('stopped sending') ||
@@ -3136,6 +3142,7 @@ export function SessionScreen({
         const retryableStatus =
           status === 408 || status === 425 || status === 429 || (status >= 500 && status < 600);
         const retryable = unreachable || retryableStatus;
+        setVoiceFailures((count) => retryable ? count + 1 : 0);
         if (!retryable) {
           // A non-retryable failure cannot be fixed by waking and submitting the
           // same WAV again, so it must leave both copies of the outbox instead
@@ -3263,16 +3270,26 @@ export function SessionScreen({
     voicePhaseRef.current = voicePhase;
   });
   const retryPendingVoice = useCallback(async () => {
-    if (voicePhaseRef.current !== 'idle') return;
+    if (voicePhaseRef.current !== 'idle' || voiceAcquisitionRef.current || recordingRef.current) return;
     // The ref is only a fast path: after a cold start it is empty and the
     // outbox is the sole record that anything was ever said.
     const visit = voiceVisitRef.current;
     const wav = pendingVoiceRef.current ?? (await readPendingVoice(voiceMailboxId));
-    if (!wav || visit !== voiceVisitRef.current || voicePhaseRef.current !== 'idle') return;
+    if (!wav || visit !== voiceVisitRef.current || voicePhaseRef.current !== 'idle' ||
+        voiceAcquisitionRef.current || recordingRef.current) return;
+    // Claim synchronously: wake and the retry timer can fire in the same turn.
+    voicePhaseRef.current = 'transcribing';
     setVoicePhase('transcribing');
     await transcribeVoice(wav, { isOutboxRetry: true });
   }, [transcribeVoice, voiceMailboxId]);
   useEffect(() => onWake(() => void retryPendingVoice()), [retryPendingVoice]);
+  // A gateway can recover without a browser online event or an app wake.
+  useEffect(() => {
+    if (!voiceFailures || voicePhase !== 'idle' || !pendingVoiceRef.current) return;
+    const delay = Math.min(30_000, 1000 * 2 ** (voiceFailures - 1));
+    const timer = setTimeout(() => void retryPendingVoice(), delay);
+    return () => clearTimeout(timer);
+  }, [voiceFailures, voicePhase, retryPendingVoice]);
   // Cold start / session switch: adopt whatever this session still owes.
   useEffect(() => {
     void retryPendingVoice();
@@ -4584,6 +4601,12 @@ export function SessionScreen({
       return;
     }
 
+    if (pendingVoiceRef.current) {
+      // A new recording would overwrite the only outbox slot for this session.
+      setComposerNotice('Retrying your saved recording before starting another.');
+      await retryPendingVoice();
+      return;
+    }
     if (voiceModel?.status === 'downloading') {
       setComposerNotice('Voice model is still downloading — dictation starts when it lands.');
       return;

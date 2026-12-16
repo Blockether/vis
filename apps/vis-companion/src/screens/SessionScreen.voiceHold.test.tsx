@@ -80,6 +80,22 @@ describe('a press on the microphone during dictation', () => {
     expect(voice.stop).not.toHaveBeenCalled();
   });
 
+  it('retries the tail after stop without repeating the committed phrase', async () => {
+    const { transcribeVoice, mic } = await startDictation();
+    const options = vi.mocked(startWavRecording).mock.calls.at(-1)?.[0];
+    transcribeVoice.mockResolvedValueOnce({ text: 'Dobra, tak, tak.' })
+      .mockRejectedValueOnce(new TypeError('Load failed'))
+      .mockResolvedValueOnce({ text: 'Ostatnie słowo to pomarańcza.' });
+    await act(async () => options!.onSegment!(new Blob(['first']), new AbortController().signal));
+    fireEvent.click(mic);
+    await screen.findByText(/Saved what you said/);
+    expect(editor().value).toBe('Dobra, tak, tak.');
+    await waitFor(() => expect(editor().value).toBe('Dobra, tak, tak. Ostatnie słowo to pomarańcza.'),
+      { timeout: 2500 });
+    expect(transcribeVoice).toHaveBeenCalledTimes(3);
+    expect(screen.queryByText(/Saved what you said/)).not.toBeInTheDocument();
+  });
+
   it('uses the reading still in flight at stop when the final pass is blank', async () => {
     const { transcribeVoice, mic } = await startDictation();
     const options = vi.mocked(startWavRecording).mock.calls.at(-1)?.[0];
