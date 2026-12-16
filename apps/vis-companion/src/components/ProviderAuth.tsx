@@ -18,6 +18,7 @@ import { Alert } from '@/components/ui/alert';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { settingsRowHeight } from '@/components/ui/classes';
 import { ItemConfirm, Item } from '@/components/ui/item';
 import { Text } from '@/components/ui/text';
 import {
@@ -1570,7 +1571,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
                   ref={provider.id === focusId ? focusRef : undefined}
                   selected={provider.id === focusId}
                   aria-current={provider.id === focusId || undefined}
-                  className="min-w-0 gap-3"
+                  className={`${settingsRowHeight} min-w-0 gap-3 py-0`}
                   aria-expanded={authed ? isOpen : undefined}
                   aria-controls={authed && isOpen ? panelId : undefined}
                   onClick={() => {

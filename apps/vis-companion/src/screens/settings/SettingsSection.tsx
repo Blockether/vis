@@ -1,7 +1,7 @@
 import { useId, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from 'react';
 import { ChevronIcon } from '../../components/icons';
 import { Button } from '@/components/ui/button';
-import { iconControlClass } from '@/components/ui/classes';
+import { iconControlClass, settingsRowHeight } from '@/components/ui/classes';
 import { ItemChoiceCell } from '@/components/ui/item';
 import { IsNestedChoice } from '@/components/ui/item-context';
 import { Text } from '@/components/ui/text';
@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils';
 
 // The settings chevron shares the selected fill of the adjacent engine cell.
 const SETTINGS_CHOICE_DISCLOSURE_CLASS =
-  'grid min-h-11 w-11 place-items-center transition-[background-color,color] duration-150 active:bg-accent-2 motion-reduce:transition-none mouse:min-h-8 mouse:w-10';
+  `${settingsRowHeight} grid w-11 place-items-center transition-[background-color,color] duration-150 active:bg-accent-2 motion-reduce:transition-none mouse:w-10`;
 
 // With no separate action, the full settings header is the fold target.
 const SETTINGS_HEADER_CLASS =

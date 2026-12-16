@@ -1,3 +1,5 @@
+export const settingsRowHeight = 'min-h-11 mouse:min-h-8';
+
 // Icon controls never draw an enclosing border, ring or circular face. Keyboard
 // focus adds an underline instead, and in a header it inverts the cell (`index.css`);
 // the hit target remains independent of the glyph.
