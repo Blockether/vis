@@ -78,6 +78,32 @@ describe('scrolling up to the oldest turn', () => {
     vi.restoreAllMocks();
   });
 
+  it('reveals the last four held turns even if the observer misses the scroll', async () => {
+    sessionHolding(12, 12, vi.fn(async () => null));
+    await screen.findByText('Turn 4');
+    const viewport = screen.getByRole('region', { name: 'Transcript' });
+    Object.defineProperty(viewport, 'clientHeight', { value: 600 });
+    fireEvent.scroll(viewport, { target: { scrollTop: 0 } });
+    expect(await screen.findByText('Turn 0')).toBeInTheDocument();
+  });
+
+  it('continues through a gateway page without another scroll or observer report', async () => {
+    const transcriptEarlier = vi.fn(async () => rows(0, 12));
+    sessionHolding(8, 12, transcriptEarlier);
+    await screen.findByText('Turn 4');
+    const viewport = screen.getByRole('region', { name: 'Transcript' });
+    Object.defineProperty(viewport, 'clientHeight', { value: 600 });
+    fireEvent.scroll(viewport, { target: { scrollTop: 0 } });
+    expect(await screen.findByText('Turn 0')).toBeInTheDocument();
+    expect(transcriptEarlier).toHaveBeenCalledOnce();
+  });
+
+  it('shows no count above the first mounted turn', async () => {
+    sessionHolding(12, 12, vi.fn(async () => null));
+    await screen.findByText('Turn 4');
+    expect(screen.queryByText('4 earlier')).not.toBeInTheDocument();
+  });
+
   it('loads the earlier page without a click', async () => {
     const transcriptEarlier = vi.fn(() => Promise.resolve(rows(0, 30)));
     sessionHolding(6, 30, transcriptEarlier);
@@ -110,7 +136,7 @@ describe('scrolling up to the oldest turn', () => {
       await transcriptEarlier.mock.results[0].value;
     });
     // Each turn of the page is still held above the three turns on screen.
-    expect(screen.getByLabelText('27 earlier turns')).toBeInTheDocument();
+    expect(screen.queryByText('Turn 26')).not.toBeInTheDocument();
 
     await waitFor(() => {
       scrollNearOldest();

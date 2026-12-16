@@ -1439,7 +1439,7 @@ export function SessionScreen({
   const [visibleTurnCount, setVisibleTurnCount] = useState(INITIAL_VISIBLE_TURNS);
   // How much of that window is actually mounted right now. Ramps to
   // `visibleTurnCount` off the critical path; never shrinks the window itself,
-  // so the "load earlier" affordance and its counts stay stable while it fills.
+  // so the history boundary stays stable while it fills.
   const [hydratedTurnCount, setHydratedTurnCount] = useState(FIRST_PAINT_TURNS);
   // BLO-170: the window counts back from the NEWEST turn, so admitting the finished
   // turn's durable row pushes the oldest mounted row out of it in the very commit
@@ -5172,6 +5172,7 @@ export function SessionScreen({
       // A stale scroll event from a reflow must not change following or overwrite
       // the snapshot while that transaction is pending.
       if (isViewportRotating() || rotationRestorePendingRef.current) return;
+      checkEarlierRef.current?.();
       // The one opening correction has already happened; subsequent scroll events
       // belong to the reader and are measured normally — but only the ones that
       // MOVED the scroller. A scroll event that finds it on the same pixel as the
@@ -6161,6 +6162,7 @@ export function SessionScreen({
   // so a page too short to push the mark away loads the next one. It waits for
   // the opening sheet and for the ramp to mount the window, or one sight of the
   // mark would reveal the whole held history before its rows had any height.
+  const checkEarlierRef = useRef<(() => void) | null>(null);
   const earlierMarkRef = useRef<HTMLDivElement>(null);
   const loadEarlierRef = useRef(loadEarlierTurns);
   useEffect(() => {
@@ -6174,17 +6176,33 @@ export function SessionScreen({
   useEffect(() => {
     const mark = earlierMarkRef.current;
     const scroller = scrollRef.current;
-    if (!earlierArmed || !mark || !scroller || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(
+    if (!earlierArmed || !mark || !scroller) return;
+    // The observer and the scroll frame can both see the same edge. Claim it once.
+    const load = () => {
+      if (checkEarlierRef.current !== check) return;
+      checkEarlierRef.current = null;
+      observer?.disconnect();
+      loadEarlierRef.current();
+    };
+    // A flick can pass the mark into the ballast without an intersection report.
+    // Check again when a page lands, even if the reader has stopped scrolling.
+    const check = () => {
+      const height = scroller.clientHeight;
+      if (height > 0 && scroller.scrollTop <= ballastHeight(ballastRef.current) + height) load();
+    };
+    const observer = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(
       (entries) => {
-        if (!entries.some((entry) => entry.isIntersecting)) return;
-        observer.disconnect();
-        loadEarlierRef.current();
+        if (entries.some((entry) => entry.isIntersecting)) load();
       },
       { root: scroller, rootMargin: `${LOAD_EARLIER_MARGIN} 0px ${LOAD_EARLIER_REACH_BELOW} 0px` },
     );
-    observer.observe(mark);
-    return () => observer.disconnect();
+    checkEarlierRef.current = check;
+    observer?.observe(mark);
+    check();
+    return () => {
+      checkEarlierRef.current = null;
+      observer?.disconnect();
+    };
   }, [earlierArmed, visibleStart, earlierRemaining]);
 
   // THE BALLAST KEEPS ITS SIZE IN A FLICK AND GETS A NEW ONE AT REST. A change of its
@@ -6944,8 +6962,8 @@ export function SessionScreen({
                     // Not anchorable: this row is pinned above the history it loads, so
                     // its own top never moves and anchoring on it would hold nothing
                     // while 40 000 px lands underneath it.
-                    <div ref={earlierMarkRef} className="mb-5" data-anchor="skip" data-earlier-turns="">
-                      {earlierFailed ? (
+                    <div ref={earlierMarkRef} data-anchor="skip" data-earlier-turns="">
+                      {earlierFailed && (
                         <LoadMore
                           aria-label="Try loading earlier turns again"
                           variant="destructive"
@@ -6955,13 +6973,6 @@ export function SessionScreen({
                           }}
                         >
                           Try again
-                        </LoadMore>
-                      ) : (
-                        // A rule, not a button: scrolling to it loads what it counts.
-                        <LoadMore aria-label={`${earlierTotal} earlier turns`}>
-                          {loadingEarlier && visibleStart === 0
-                            ? 'Loading earlier…'
-                            : `${earlierTotal} earlier`}
                         </LoadMore>
                       )}
                     </div>
