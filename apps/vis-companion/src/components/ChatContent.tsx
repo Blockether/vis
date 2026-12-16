@@ -1225,6 +1225,17 @@ function turnRouting(turn: TranscriptTurn) {
   };
 }
 
+function footerSummary(meta: string) {
+  const prefix = meta.match(/^[^/\s]+\/(?=\S)/)?.[0];
+  if (!prefix) return meta;
+  return (
+    <>
+      <span className="hidden sm:inline">{prefix}</span>
+      {meta.slice(prefix.length)}
+    </>
+  );
+}
+
 function turnMetaSummary(turn: TranscriptTurn): string | null {
   const summary = turn.meta_summary?.trim();
   if (summary) return summary.replace(/\(cached ([^)]+)\)/, '↺ $1');
@@ -5650,7 +5661,7 @@ export const AssistantMessage = memo(function AssistantMessage({
         {meta && (
           <footer className="mt-5 min-w-0 text-right font-mono text-chip text-footer-muted mouse:text-meta">
             <div className="wrap-anywhere sm:overflow-hidden sm:text-ellipsis sm:whitespace-nowrap" title={meta}>
-              {meta}
+              {footerSummary(meta)}
             </div>
             {fallbackNote && (
               <div

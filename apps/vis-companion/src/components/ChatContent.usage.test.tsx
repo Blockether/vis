@@ -19,6 +19,17 @@ const goalTurn: TranscriptTurn = {
 };
 
 describe('goal usage footer', () => {
+  it.each([undefined, 'openai/gpt-test · 42.6 tok/s'])(
+    'hides only the provider prefix on phones (summary: %s)',
+    (meta_summary) => {
+      const view = render(<AssistantMessage turn={{ ...goalTurn, meta_summary }} />);
+      const prefix = view.container.querySelector('footer span');
+      expect(prefix).toHaveClass('hidden', 'sm:inline');
+      expect(prefix?.textContent).toBe('openai/');
+      expect(prefix?.nextSibling?.textContent).toMatch(/^gpt-test · /);
+    },
+  );
+
   it('shows the measured generation rate before cost on a completed reply', () => {
     const view = render(<AssistantMessage turn={{ ...goalTurn, request: 'Hello', tokens_per_second: 42.56 }} />);
     expect(view.container.querySelector('footer')).toHaveTextContent('100→20 ↺ 70 · 42.6 tok/s · ~$0.0123');
