@@ -60,7 +60,6 @@ import { FormLabel, SettingsLoading, SettingsPanel, SettingsSection } from './Se
 import { ExtensionsPanel, isExtensionGroup, isSkillGroup, SkillSources, type SettingHead } from './ExtensionSettings';
 import { ownsLegend, SettingField, SettingMachine, SettingState, SettingTag } from './SettingField';
 import { machineLabel } from '../../lib/fleet';
-import { AutomationsPanel } from './AutomationsPanel';
 import { PresetsField } from './PresetsField';
 import { ModelsField } from './ModelsField';
 
@@ -638,14 +637,12 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
   const skills = shown.filter(isSkillGroup);
   const sectionIds = ['general', 'engines', 'providers', 'voice'];
   // Panels without setting rows stand in a search only when their own name matches.
-  const extensions = shown.filter(isExtensionGroup);
+  const extensions = (hit('Extensions') ? groups : shown).filter(isExtensionGroup);
   const isNotificationsShown = hit('Notifications') || sounds.length > 0;
   const isSpeechShown = showSpeechGroup || speechOptions.length > 0;
   const isEnginesShown = isSpeechShown || isDecisionShown || engineRows.length > 0;
   const isProvidersShown = hit(providers?.title ?? 'Providers') || Boolean(providers?.toggles.length);
   const isMcpShown = hit('MCP servers');
-  const isExtensionsShown = hit('Extensions') || extensions.length > 0;
-  const isAutomationsShown = hit('Automations');
   const generalRows = general?.toggles.filter((toggle) => !toggle.is_experimental) ?? [];
   const experimentalRows = general?.toggles.filter((toggle) => toggle.is_experimental) ?? [];
   const isGeneralShown =
@@ -654,10 +651,10 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
     (group) => group.toggles.length > 0 && !isExtensionGroup(group) && !isSkillGroup(group) && !sectionIds.includes(group.id),
   );
   const isEmpty =
-    Boolean(needle) && !isGeneralShown && !isEnginesShown && !isProvidersShown && otherGroups.length === 0 && !skills.length && !isMcpShown && !isExtensionsShown && !isAutomationsShown;
+    Boolean(needle) && !isGeneralShown && !isEnginesShown && !isProvidersShown && otherGroups.length === 0 && !skills.length && !isMcpShown && !extensions.length;
   return {
-    needle, hit, general, providers, voice, skills, extensions, otherGroups, generalRows, experimentalRows,
-    sounds, isNotificationsShown, isSpeechShown, isProvidersShown, isMcpShown, isExtensionsShown, isAutomationsShown,
+    needle, general, providers, voice, skills, extensions, otherGroups, generalRows, experimentalRows,
+    sounds, isNotificationsShown, isSpeechShown, isProvidersShown, isMcpShown,
     isGeneralShown, isEmpty, speechOptions, engineRows, isEnginesShown, isDecisionShown, decisionSearch,
   };
 }
@@ -849,8 +846,8 @@ export function MachineSettings({
   const settingRows = (group: ToggleGroup) => rowList(group.toggles);
   const isReady = failure === null && groups !== null;
   const {
-    needle, hit, general, providers, voice, skills, extensions, otherGroups, generalRows, experimentalRows,
-    sounds, isNotificationsShown, isSpeechShown, isProvidersShown, isMcpShown, isExtensionsShown, isAutomationsShown,
+    needle, general, providers, voice, skills, extensions, otherGroups, generalRows, experimentalRows,
+    sounds, isNotificationsShown, isSpeechShown, isProvidersShown, isMcpShown,
     isGeneralShown, isEmpty, speechOptions, engineRows, isEnginesShown, isDecisionShown, decisionSearch,
   } = searchMachine(groups ?? [], search);
   // The sections mount only once this machine has answered with its catalog. On a phone the
@@ -979,11 +976,10 @@ export function MachineSettings({
         <>
           <SkillSources groups={skills} rows={settingRows} searching={Boolean(needle)} />
           {isMcpShown && <McpServersPanel client={client} machine={gateway.id ?? gateway.url} />}
-          {isExtensionsShown && (
-            <ExtensionsPanel client={client} groups={hit('Extensions') ? (groups ?? []).filter(isExtensionGroup) : extensions}
+          {extensions.length > 0 && (
+            <ExtensionsPanel client={client} groups={extensions}
               projectExtensions={projectExtensions} hasActions={!needle} onRefresh={load} renderSetting={settingRow} />
           )}
-          {isAutomationsShown && <AutomationsPanel client={client} gatewayUrl={gateway.url} />}
         </>
       )}
     </div>

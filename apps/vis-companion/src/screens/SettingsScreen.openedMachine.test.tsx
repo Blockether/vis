@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { GatewayClient } from '../lib/gateway';
 import { SettingsDialog } from './SettingsScreen';
 import type { GatewayConn } from '../lib/types';
 
@@ -82,10 +83,13 @@ const onlineRows = (count = 1) =>
 
 describe('machine settings disclosures', () => {
   it('opens a sole machine automatically and keeps it open when its name is pressed', async () => {
+    const automations = vi.spyOn(GatewayClient.prototype, 'automations');
     open([{ url: URL_A, token: 't', label: 'tower' }]);
 
     expect(await screen.findByText('MCP servers')).toBeVisible();
     expect(screen.getByText('Providers')).toBeVisible();
+    expect(automations).not.toHaveBeenCalled();
+    expect(screen.queryByText('Extensions')).toBeNull();
     const name = screen.getByText('tower');
     expect(name.closest('button')).toBeNull();
     fireEvent.click(name);
