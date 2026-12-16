@@ -360,14 +360,6 @@ fn contract_data(schema: &Value, voice: &Value) -> String {
     }
     writeln!(
         out,
-        "pub(crate) const DECISION_UPLOAD_MAX: u64 = {};",
-        schema["$defs"]["decision_archive_bytes"]["maximum"]
-            .as_u64()
-            .unwrap()
-    )
-    .unwrap();
-    writeln!(
-        out,
         "pub(crate) const VOICE_LIMITS: &str = {:?};",
         voice["x-vis-voice-limits"].to_string()
     )

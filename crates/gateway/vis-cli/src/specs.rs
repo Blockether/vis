@@ -604,38 +604,18 @@ pub(super) const SPECS: &[Spec] = &[
     },
     Spec {
         path: &["decisions", "models", "download"],
-        doc: "Download an inference bundle and optionally its complete training checkpoint.",
-        usage: Some(
-            "vis-agent decisions models download --model NAME [--precision PRECISION] [--training]",
-        ),
+        doc: "Download a Liquid Q8_0 model and its multimodal projector.",
+        usage: Some("vis-agent decisions models download --model NAME"),
         raw: false,
         runnable: true,
-        args: &[
-            Arg {
-                name: "model",
-                doc: "Exact model name from the pinned catalog.",
-                kind: Kind::Text,
-                flag: true,
-                required: true,
-                variadic: false,
-            },
-            Arg {
-                name: "precision",
-                doc: "Inference precision. The default is FP32 unless configured otherwise.",
-                kind: Kind::Text,
-                flag: true,
-                required: false,
-                variadic: false,
-            },
-            Arg {
-                name: "training",
-                doc: "Also download the complete training checkpoint, not Python dependencies.",
-                kind: Kind::Bool,
-                flag: true,
-                required: false,
-                variadic: false,
-            },
-        ],
+        args: &[Arg {
+            name: "model",
+            doc: "d1-omni-600M or d1-3B.",
+            kind: Kind::Text,
+            flag: true,
+            required: true,
+            variadic: false,
+        }],
         examples: &[],
     },
     Spec {

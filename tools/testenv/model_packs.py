@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Download and stage the pinned speech and decision model packs."""
+"""Download and stage the pinned speech model packs."""
 
 import hashlib
 import json
@@ -8,7 +8,6 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
-import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEECH = json.loads((ROOT / "crates/gateway/vis-inference/speech-manifest.json").read_text())
@@ -93,34 +92,3 @@ def stage(cache, packs, offline):
         else:
             raise AssetsUnavailable(f"Cannot stage {key}: " + "; ".join(messages))
     return models
-
-
-def stage_laya(cache, offline):
-    manifest = json.loads((ROOT / "crates/gateway/vis-inference/decisions-manifest.json").read_text())
-    model, = (row for row in manifest if row["id"] == "laya-typed-decisions")
-    asset = model["artifacts"]["inference-int8"]
-    base = cache / "decision-models"
-    install = base / model["id"] / model["revision"] / "inference-int8"
-    marker = install / ".vis-verified"
-    if (marker.is_file() and marker.read_text().strip() == asset["sha256"]
-            and all((install / name).is_file() for name in asset["requires"])):
-        return base, model
-    (cache / "downloads").mkdir(parents=True, exist_ok=True)
-    archive = download(cache / "downloads", asset, offline)
-    if archive.stat().st_size != asset["bytes"]:
-        raise ValueError(f"Incorrect archive size: {asset['file']}")
-    install.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=install.parent) as tmp, zipfile.ZipFile(archive) as packed:
-        tree = Path(tmp) / "model"
-        if sorted(packed.namelist()) != sorted(asset["requires"]):
-            raise ValueError(f"Incorrect entries: {asset['file']}")
-        for name in asset["requires"]:
-            if Path(name).is_absolute() or ".." in Path(name).parts:
-                raise ValueError(f"Invalid entry path: {name}")
-            path = tree / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with packed.open(name) as source, path.open("wb") as target:
-                shutil.copyfileobj(source, target)
-        (tree / marker.name).write_text(asset["sha256"] + "\n")
-        tree.replace(install)
-    return base, model

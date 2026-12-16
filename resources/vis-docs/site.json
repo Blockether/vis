@@ -178,7 +178,7 @@
               "title": "Python SDK basics"
             },
             {
-              "blurb": "Download Laya decision bundles, train both heads, publish a verified FP32 version, and select it by name.",
+              "blurb": "Install Liquid AI D1 on the gateway, classify text, images or audio and read scores from local decision models.",
               "page": "decision-models",
               "title": "Decision models"
             }

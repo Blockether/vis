@@ -8,7 +8,6 @@ import fixtures from './web/catalog.fixture.json';
 
 const officialSources = [
   ['Blockether/spel', 'extensions/vis-spel', 'vis-spel'],
-  ['Blockether/vis-decisions', '', 'vis-decisions'],
   ['Blockether/vis-everystate', '', 'vis-everystate'],
   ['Blockether/vis-lang-clojure', 'extension', 'vis-lang-clojure'],
   ['Blockether/vis-lang-javascript', '', 'vis-lang-javascript'],

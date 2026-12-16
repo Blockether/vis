@@ -8054,57 +8054,13 @@
           "response_schema": "decision_models",
           "tag": "observation",
           "summary": "List decision models",
-          "description": "Returns every decision model the gateway knows, with the install and residency state of each precision variant. Reads state only and starts no download.",
+          "description": "Returns both local decision models and their install and residency state. Starts no download.",
           "section": "Decisions",
           "statuses": {
             "200": {
               "description": "The decision models and the state of their variants."
             }
           }
-        },
-        "post": {
-          "request": "binary",
-          "response": "json",
-          "response_schema": "decision_model",
-          "statuses": {
-            "201": {
-              "description": "The model that the archive became."
-            },
-            "413": {
-              "schema": "error_response",
-              "description": "The archive is larger than the upload limit."
-            },
-            "503": {
-              "schema": "error_response",
-              "description": "Another decision archive upload is in progress. Try again later."
-            }
-          },
-          "tag": "mutation",
-          "summary": "Import a decision model",
-          "description": "Imports one model archive, which is the request body, and answers 201 with its immutable model ref and revision. The call verifies the archive before it registers anything: the `x-content-sha256` header must carry the digest of the body, the length must match, and the archive must hold a bundle this gateway can run. Accepts one upload at a time and answers 503 while another upload runs; 413 above the upload limit, 400 for a bad digest or archive, and 422 for a bundle that does not validate.",
-          "section": "Decisions",
-          "parameters": [
-            {
-              "name": "X-Content-SHA256",
-              "in": "header",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "pattern": "^[0-9a-f]{64}$"
-              },
-              "description": "The SHA-256 digest of the archive in lowercase hexadecimal."
-            },
-            {
-              "name": "Content-Length",
-              "in": "header",
-              "schema": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 6000000000
-              },
-              "description": "The archive length in bytes, if known. It must match the bytes sent."
-            }
-          ]
         }
       },
       "path": "/v1/decisions/models"
@@ -8118,7 +8074,7 @@
           "response_schema": "decision_model",
           "tag": "observation",
           "summary": "Read a decision model",
-          "description": "Returns the registered model that the immutable ref names: its revision and the state of its variants. A client reads this after an upload whose answer it lost, instead of retrying the mutation. Answers 404 for a ref that no model carries.",
+          "description": "Returns the pinned revision and install and residency state of one local decision model. Answers 404 for an unknown model.",
           "section": "Decisions",
           "statuses": {
             "200": {
@@ -8132,102 +8088,6 @@
     {
       "audience": "sdk",
       "operations": {
-        "get": {
-          "request": "none",
-          "response": "json",
-          "response_schema": "decision_alias",
-          "tag": "observation",
-          "summary": "Read a decision alias",
-          "description": "Returns the alias and the model ref it points at. Answers 404 for an alias that does not exist.",
-          "section": "Decisions",
-          "statuses": {
-            "200": {
-              "description": "The alias and its model ref."
-            }
-          }
-        },
-        "put": {
-          "request": "json",
-          "response": "json",
-          "response_schema": "decision_alias",
-          "request_schema": "decision_alias_write",
-          "tag": "mutation",
-          "summary": "Point a decision alias at a model",
-          "description": "Moves the alias to the model ref in the body and answers the alias. `expected_current` turns the write into a compare-and-swap: the call answers 409 when the alias no longer points at that ref. Answers 400 when the body names no string `model_ref`, 409 when the alias holds another ref, and 413 above 8 KiB.",
-          "section": "Decisions",
-          "statuses": {
-            "200": {
-              "description": "The alias after the change."
-            }
-          }
-        }
-      },
-      "path": "/v1/decisions/aliases/:alias"
-    },
-    {
-      "audience": "sdk",
-      "operations": {
-        "post": {
-          "request": "json",
-          "response": "json",
-          "response_schema": "decision_job",
-          "statuses": {
-            "202": {
-              "description": "The training job."
-            }
-          },
-          "request_schema": "decision_training_request",
-          "tag": "mutation",
-          "summary": "Start a decision training job",
-          "description": "Starts one offline training job from local data files that the gateway already holds, and answers 202 with the job. The body names the training data, the evaluation data, the training configuration and the validation policy. Answers 400 when the body names no such files or does not parse, 413 above 8 KiB, and 503 when training is not available.",
-          "section": "Decisions"
-        }
-      },
-      "path": "/v1/decisions/training/jobs"
-    },
-    {
-      "audience": "sdk",
-      "operations": {
-        "get": {
-          "request": "none",
-          "response": "json",
-          "response_schema": "decision_job",
-          "statuses": {
-            "200": {
-              "description": "The job."
-            },
-            "202": {
-              "description": "The job is cancelling."
-            }
-          },
-          "tag": "observation",
-          "summary": "Read a decision training job",
-          "description": "Returns one training job with its status, stage and model. Answers 404 for an id no job uses.",
-          "section": "Decisions"
-        },
-        "delete": {
-          "request": "none",
-          "response": "json",
-          "response_schema": "decision_job",
-          "statuses": {
-            "200": {
-              "description": "The job after the request."
-            },
-            "202": {
-              "description": "The job is cancelling."
-            }
-          },
-          "tag": "mutation",
-          "summary": "Cancel a decision training job",
-          "description": "Cancels a running job and discards the checkpoint of a completed one. Answers 202 while the job is cancelling and 200 when it is over. Answers 404 for an id no job uses.",
-          "section": "Decisions"
-        }
-      },
-      "path": "/v1/decisions/training/jobs/:job-id"
-    },
-    {
-      "audience": "sdk",
-      "operations": {
         "post": {
           "request": "json",
           "response": "json",
@@ -8235,7 +8095,7 @@
           "request_schema": "decision_request",
           "tag": "mutation",
           "summary": "Answer one decision request",
-          "description": "Answers one decision request from an installed decision model or from an `openai/<id>` model, and returns the answers with the routing that chose the model. The body is at most 128 KiB; a larger body is refused with 413. A decision model that is written for a different input answers 422.",
+          "description": "Runs an explicit decision request on an installed local model. Omit `model` to use `d1-omni-600M`. Send either custom `questions` or one task preset: `intent`, `routing`, `relevance`, `tool_selection`, `interruption`, or `completion`. The preset answer key is its task name. For routing and tool selection, send available names in `criteria`. Relevance rates supplied content against the query; interruption and completion answer yes or no. Put the task context in `state`, or use null with media only. Supply either up to four JPEG or PNG images or one WAV file as base64 data URIs. Only Omni accepts WAV. The body limit is 8 MiB. The gateway never reads paths or fetches URLs in media inputs.",
           "section": "Decisions",
           "statuses": {
             "200": {
@@ -8243,7 +8103,7 @@
             },
             "400": {
               "schema": "error_response",
-              "description": "The request is invalid or names no model."
+              "description": "The decision request is invalid or exceeds the model input limit."
             },
             "404": {
               "schema": "error_response",
@@ -8251,11 +8111,11 @@
             },
             "409": {
               "schema": "error_response",
-              "description": "The model is not installed, its artifact is missing, or its provider is unavailable."
+              "description": "The model is not installed."
             },
             "413": {
               "schema": "error_response",
-              "description": "The request body is larger than 128 KiB."
+              "description": "The request body is larger than 8 MiB."
             },
             "422": {
               "schema": "error_response",
@@ -8990,7 +8850,7 @@
     },
     {
       "name": "Decisions",
-      "description": "Decision models, aliases, imports and training jobs."
+      "description": "Local decision models, custom questions and task presets."
     },
     {
       "name": "Automations",
@@ -10658,61 +10518,12 @@
         "envelope"
       ]
     },
-    "decision_alias_write": {
-      "type": "object",
-      "properties": {
-        "model_ref": {
-          "type": "string"
-        },
-        "expected_current": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "model_ref"
-      ]
-    },
-    "decision_training_request": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "train_data": {
-          "type": "string"
-        },
-        "eval_data": {
-          "type": "string"
-        },
-        "training_config": {
-          "type": "string"
-        },
-        "validation_policy": {
-          "type": "string"
-        },
-        "source_job_id": {
-          "type": "string"
-        },
-        "model_id": {
-          "type": "string",
-          "default": "laya-typed-decisions"
-        }
-      },
-      "required": [
-        "train_data",
-        "eval_data",
-        "training_config",
-        "validation_policy"
-      ]
-    },
     "decision_precision": {
       "type": "string",
       "enum": [
-        "fp32",
         "int8"
       ],
-      "default": "fp32"
+      "default": "int8"
     },
     "decision_request": {
       "type": "object",
@@ -10721,13 +10532,15 @@
           "$ref": "#/$defs/decision_precision"
         },
         "model": {
-          "$ref": "common.json#/$defs/non_blank_string"
+          "$ref": "common.json#/$defs/non_blank_string",
+          "default": "d1-omni-600M"
         },
         "state": {
           "type": [
             "string",
             "object",
-            "array"
+            "array",
+            "null"
           ]
         },
         "questions": {
@@ -10751,12 +10564,18 @@
                       {
                         "type": "object",
                         "minProperties": 1,
-                        "maxProperties": 64
+                        "maxProperties": 64,
+                        "propertyNames": {
+                          "$ref": "common.json#/$defs/non_blank_string"
+                        },
+                        "additionalProperties": {
+                          "$ref": "common.json#/$defs/non_blank_string"
+                        }
                       },
                       {
                         "type": "array",
                         "items": {
-                          "type": "string"
+                          "$ref": "common.json#/$defs/non_blank_string"
                         },
                         "minItems": 1,
                         "maxItems": 64
@@ -10783,8 +10602,11 @@
                   },
                   "criteria": {
                     "type": "array",
-                    "minItems": 1,
-                    "maxItems": 64
+                    "minItems": 2,
+                    "maxItems": 10,
+                    "items": {
+                      "$ref": "common.json#/$defs/non_blank_string"
+                    }
                   }
                 },
                 "required": [
@@ -10805,9 +10627,26 @@
                     }
                   },
                   "criteria": {
-                    "type": [
-                      "object",
-                      "null"
+                    "oneOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "true",
+                          "false"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "true": {
+                            "$ref": "common.json#/$defs/non_blank_string"
+                          },
+                          "false": {
+                            "$ref": "common.json#/$defs/non_blank_string"
+                          }
+                        }
+                      }
                     ]
                   }
                 },
@@ -10818,12 +10657,190 @@
               }
             ]
           }
+        },
+        "task": {
+          "type": "string",
+          "enum": [
+            "intent",
+            "routing",
+            "relevance",
+            "tool_selection",
+            "interruption",
+            "completion"
+          ]
+        },
+        "criteria": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "$ref": "common.json#/$defs/non_blank_string"
+          }
+        },
+        "images": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "type": "string",
+            "pattern": "^data:image/(jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$"
+          }
+        },
+        "files": {
+          "type": "array",
+          "maxItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^data:audio/wav;base64,[A-Za-z0-9+/]+={0,2}$"
+          }
         }
       },
       "required": [
-        "model",
-        "state",
-        "questions"
+        "state"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "questions"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "task"
+                ]
+              },
+              {
+                "required": [
+                  "criteria"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "required": [
+            "task",
+            "criteria"
+          ],
+          "properties": {
+            "task": {
+              "enum": [
+                "routing",
+                "tool_selection"
+              ]
+            }
+          },
+          "not": {
+            "required": [
+              "questions"
+            ]
+          }
+        },
+        {
+          "required": [
+            "task"
+          ],
+          "properties": {
+            "task": {
+              "enum": [
+                "intent",
+                "relevance",
+                "interruption",
+                "completion"
+              ]
+            }
+          },
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "questions"
+                ]
+              },
+              {
+                "required": [
+                  "criteria"
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "if": {
+        "required": [
+          "model"
+        ],
+        "properties": {
+          "model": {
+            "const": "d1-3B"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "files": {
+            "maxItems": 0
+          }
+        }
+      },
+      "not": {
+        "allOf": [
+          {
+            "required": [
+              "images"
+            ],
+            "properties": {
+              "images": {
+                "minItems": 1
+              }
+            }
+          },
+          {
+            "required": [
+              "files"
+            ],
+            "properties": {
+              "files": {
+                "minItems": 1
+              }
+            }
+          }
+        ]
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "type": "null"
+              }
+            }
+          },
+          "then": {
+            "anyOf": [
+              {
+                "required": [
+                  "images"
+                ],
+                "properties": {
+                  "images": {
+                    "minItems": 1
+                  }
+                }
+              },
+              {
+                "required": [
+                  "files"
+                ],
+                "properties": {
+                  "files": {
+                    "minItems": 1
+                  }
+                }
+              }
+            ]
+          }
+        }
       ]
     },
     "mcp_auth_flow_request": {
@@ -11262,16 +11279,6 @@
           }
         }
       }
-    },
-    "decision_archive_bytes": {
-      "type": "integer",
-      "minimum": 1,
-      "maximum": 6000000000
-    },
-    "decision_expanded_bytes": {
-      "type": "integer",
-      "minimum": 1,
-      "maximum": 6000000000
     },
     "session_goal": {
       "type": "object",
@@ -18438,37 +18445,7 @@
         "models": {
           "type": "array",
           "items": {
-            "type": "object",
-            "properties": {
-              "model_ref": {
-                "type": "string",
-                "minLength": 1
-              },
-              "variants": {
-                "type": "object",
-                "propertyNames": {
-                  "$ref": "#/$defs/decision_precision"
-                },
-                "additionalProperties": {
-                  "type": "object",
-                  "properties": {
-                    "installed": {
-                      "type": "boolean"
-                    },
-                    "residency": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "installed",
-                    "residency"
-                  ]
-                }
-              }
-            },
-            "required": [
-              "model_ref"
-            ]
+            "$ref": "#/$defs/decision_model"
           }
         }
       },
@@ -20154,60 +20131,54 @@
           "minLength": 1
         },
         "revision": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "model_ref"
-      ],
-      "additionalProperties": true
-    },
-    "decision_alias": {
-      "type": "object",
-      "properties": {
-        "alias": {
-          "type": "string"
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
         },
-        "model_ref": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "alias",
-        "model_ref"
-      ],
-      "additionalProperties": false
-    },
-    "decision_job": {
-      "type": "object",
-      "properties": {
-        "job_id": {
-          "type": "string"
+        "installed": {
+          "type": "boolean"
         },
-        "status": {
+        "residency": {
           "enum": [
-            "running",
-            "registering",
-            "cancelling",
-            "completed",
-            "failed",
-            "cancelled",
-            "deleted"
+            "cold",
+            "loading",
+            "ready"
           ]
         },
-        "stage": {
-          "type": "string"
-        },
-        "model_id": {
-          "type": "string"
+        "variants": {
+          "type": "object",
+          "required": [
+            "int8"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "int8": {
+              "type": "object",
+              "required": [
+                "installed",
+                "residency"
+              ],
+              "properties": {
+                "installed": {
+                  "type": "boolean"
+                },
+                "residency": {
+                  "enum": [
+                    "cold",
+                    "loading",
+                    "ready"
+                  ]
+                }
+              }
+            }
+          }
         }
       },
       "required": [
-        "job_id",
-        "status"
+        "model_ref",
+        "revision",
+        "installed",
+        "residency",
+        "variants"
       ],
       "additionalProperties": true
     },

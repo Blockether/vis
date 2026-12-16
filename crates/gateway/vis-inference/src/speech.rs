@@ -7,7 +7,6 @@ use std::{
     sync::{Arc, Mutex},
 };
 use vis_gateway_core::ports::{Audio, SpeechWork};
-use vis_inference_c::Runtime;
 
 /// The bytes of the regular files directly in `dir`: the model files.
 pub(crate) fn model_bytes(dir: &Path) -> u64 {
@@ -28,8 +27,6 @@ pub(crate) struct Worker {
     pub(crate) models: Resident<crate::tts::Model>,
     limits: Mutex<Limits>,
     preloading: std::sync::atomic::AtomicBool,
-    /// Keeps ONNX Runtime loaded for the decision models.
-    _runtime: Runtime,
     batch: Mutex<()>,
     pub(crate) lexicon: crate::lexicon::Lexicon,
     pub(crate) asr: crate::live::Decoder,
@@ -40,13 +37,12 @@ pub(crate) struct Worker {
 }
 
 impl Worker {
-    pub(crate) fn new(home: &Path, runtime: Runtime) -> Self {
+    pub(crate) fn new(home: &Path) -> Self {
         Self {
             assets: Arc::new(Assets::new(home)),
             models: Resident::default(),
             limits: Mutex::default(),
             preloading: std::sync::atomic::AtomicBool::new(false),
-            _runtime: runtime,
             batch: Mutex::new(()),
             lexicon: crate::lexicon::Lexicon::open(home),
             asr: crate::live::Decoder::default(),

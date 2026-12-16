@@ -2,7 +2,9 @@
 
 use std::env;
 
-const SOURCES: [&str; 10] = [
+const SOURCES: [&str; 12] = [
+    "d1.c",
+    "d1_api.c",
     "frontend.c",
     "model.c",
     "wav.c",
@@ -47,7 +49,9 @@ fn kernel(name: &str, source: &str, flags: &[&str], defines: &[&str]) {
 }
 
 /// The headers and kernel sources the C files include: a change in any of them rebuilds the library.
-const HEADERS: [&str; 11] = [
+const HEADERS: [&str; 13] = [
+    "d1.h",
+    "d1_api.h",
     "kernels.h",
     "simd.h",
     "internal.h",
@@ -118,6 +122,8 @@ fn main() {
     rerun_lines();
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let mut lib = base();
+    lib.std("c11").include("c/d1-headers");
+    println!("cargo:rerun-if-changed=c/d1-headers");
     for source in SOURCES {
         lib.file(format!("c/src/{source}"));
     }

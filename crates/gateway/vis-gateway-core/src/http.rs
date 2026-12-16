@@ -150,22 +150,6 @@ impl Request {
         self
     }
 
-    pub(crate) async fn take_body_chunks(&self) -> Result<BodyChunks, ApiError> {
-        if !self.gzip
-            && let InputBody::Stream(stream) = &self.body
-        {
-            return stream.borrow_mut().take().ok_or_else(body_taken);
-        }
-        let mut bytes = Some(self.body_bytes().await?.to_vec());
-        Ok(Box::pin(Chunks(move |_: &mut Context<'_>| {
-            Poll::Ready(bytes.take().map(Ok))
-        })))
-    }
-
-    pub(crate) fn has_body(&self) -> bool {
-        !matches!(self.body, InputBody::Absent)
-    }
-
     pub(crate) async fn body_prefix(&self, limit: usize) -> BodyRead {
         if !self.gzip
             && let InputBody::Stream(stream) = &self.body

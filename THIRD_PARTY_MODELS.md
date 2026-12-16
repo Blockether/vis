@@ -5,26 +5,14 @@ their licenses, authors and download sources.
 
 The gateway includes the unchanged [fastText lid.176.ftz model](https://fasttext.cc/docs/en/language-identification.html) by Facebook AI Research under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). It detects the language of spoken replies.
 
-This file is generated from `resources/vis-models/manifest.json` and
-`resources/vis-models/decisions.json`. Edit the manifests, then run
-`vis-agent speech models licenses --markdown > THIRD_PARTY_MODELS.md`. Tests check that the document matches the manifest.
-
 | Model | License | Commercial use | Source | Installation |
 | --- | --- | --- | --- | --- |
 | `gigaam-multilingual-v2-q8` | MIT | yes | the Vis assets release | automatically |
+| `fireredvad-stream-q8` | Apache-2.0 | yes | the Vis assets release | only when asked for by name |
 | `supertonic-3` | OpenRAIL-M | yes, subject to use restrictions | the Vis assets release | after license acceptance |
 | `zonos3-mini` | Apache-2.0 | yes | the Vis assets release | automatically |
-| `laya-typed-decisions` | Apache-2.0 | yes | the Vis assets release | only when asked for by name |
-| `gliner2.5-base` | Apache-2.0 | yes | the Vis assets release | only when asked for by name |
-| `gliner2.5-small` | Apache-2.0 | yes | the Vis assets release | only when asked for by name |
-| `gliner2.5-multi` | Apache-2.0 | yes | the Vis assets release | only when asked for by name |
-| `gliner2.5-decide` | Apache-2.0 | yes | the Vis assets release | only when asked for by name |
-| `gliner2.5-decide-1b` | Apache-2.0 | yes | the Vis assets release | only when asked for by name |
-| `gliner2.5-multi-decide` | Apache-2.0 | yes | the Vis assets release | only when asked for by name |
-| `decision2.0-eos-0.8b` | Apache-2.0 | yes | the Vis assets release | only when asked for by name |
-| `decision2.0-kai-0.6b` | Apache-2.0 | yes | the Vis assets release | only when asked for by name |
-| `d3-edge` | Apache-2.0 | yes | the Vis assets release | only when asked for by name |
-| `d3-lite` | Apache-2.0 | yes | the Vis assets release | only when asked for by name |
+| `d1-omni-600M` | LFM Open License 1.0 | subject to revenue threshold | Liquid AI on Hugging Face | on request |
+| `d1-3B` | LFM Open License 1.0 | subject to revenue threshold | Liquid AI on Hugging Face | on request |
 
 ## `gigaam-multilingual-v2-q8`
 
@@ -36,6 +24,17 @@ GigaAM Multilingual v2 by SberDevices (https://huggingface.co/ai-sage/GigaAM-Mul
 - Installs into: `~/.vis/models/gigaam-multilingual-v2-q8`
 - Downloaded from, in order:
   - the Vis assets release, 823 MB, 2 files - <https://github.com/Blockether/vis>
+
+## `fireredvad-stream-q8`
+
+Engine `fireredvad` - Apache-2.0 - commercial use permitted - hosted by Vis
+
+FireRedVAD Stream-VAD by FireRedTeam, Xiaohongshu (https://huggingface.co/FireRedTeam/FireRedVAD), Apache-2.0, revision 7990aacc. int8 conversion for the Vis C engine by the Vis project, published under the same terms.
+
+- Source: <https://huggingface.co/FireRedTeam/FireRedVAD/tree/7990aaccc6b7aec1e527743bd30201f2c4a03b8c>
+- Installs into: `~/.vis/models/fireredvad-stream-q8`
+- Downloaded from, in order:
+  - the Vis assets release, 1 MB, 2 files - <https://github.com/Blockether/vis>
 
 ## `supertonic-3`
 
@@ -67,198 +66,12 @@ ZONOS3-Mini by Zyphra (https://huggingface.co/Zyphra/ZONOS3-Mini), Apache-2.0 we
 
 ## Decision models
 
-## `laya-typed-decisions`
+Liquid AI publishes both models under the LFM Open License 1.0. Check the
+commercial use terms before downloading. The license sets an annual revenue
+threshold of USD 10 million. The weights are not part of the Vis distribution.
 
-Decision model - Apache-2.0 - commercial use permitted - hosted by Vis.
+Each download includes a Q8_0 model and its Q8_0 multimodal projector.
+`crates/gateway/vis-inference/decisions-manifest.json` pins their SHA-256 digests.
 
-Laya typed decisions by ConvAI Innovations, Apache-2.0. Full ModernBERT encoder and both decision heads; FP32 ONNX export by Vis. Baseline act/escalate decisions are not approved for autonomous actions.
-
-- Source: <https://huggingface.co/convaiinnovations/laya-typed-decisions/tree/dd079950600224fb459af2a0cb1d74e1e57ee9cf>
-- Pinned revision: `dd079950600224fb459af2a0cb1d74e1e57ee9cf`
-- Installs into: `~/.vis/models/decisions/laya-typed-decisions/dd079950600224fb459af2a0cb1d74e1e57ee9cf/`
-- Downloaded from the shared Vis assets-pack release (verified by SHA-256):
-  - inference: <https://github.com/Blockether/vis/releases/download/assets-pack/laya-typed-decisions-fp32.zip> (1057 MB, SHA-256 `0ce5be63e83b7f1373f85277a514765718391c2645c7b5ebff823527abff396d`)
-  - inference-int8: <https://github.com/Blockether/vis/releases/download/assets-pack/laya-typed-decisions-int8.zip> (366 MB, SHA-256 `5ffe1ffb30ff03e6fba9d6aad3141b49529e6585d85231106a0d5199050b9d2b`)
-  - training: <https://github.com/Blockether/vis/releases/download/assets-pack/laya-typed-decisions-training.zip> (781 MB, SHA-256 `2788bf3c2e99eb66a1a3e9338a3cbcdb20ae4316a493dbb8815ca9dec4c9e387`)
-- Training checkpoints are installed only when explicitly requested.
-- The vis-decisions extension supplies training dependencies.
-- Model scores do not authorize autonomous actions; evaluate both decision
-  heads on held-out examples before relying on them.
-
-## `gliner2.5-base`
-
-Decision model - Apache-2.0 - commercial use permitted - hosted by Vis.
-
-GLiNER2.5 base by Fastino, Apache-2.0. Full boundary-head checkpoint and FP32 ONNX export by Vis. Classification and act/escalate only, not entity/JSON extraction; not approved for autonomous actions.
-
-- Source: <https://huggingface.co/fastino/gliner2.5-base-v1/tree/7f1ae80f150e9d3e262ec1684d0d78208e2595d0>
-- Pinned revision: `7f1ae80f150e9d3e262ec1684d0d78208e2595d0`
-- Installs into: `~/.vis/models/decisions/gliner2.5-base/7f1ae80f150e9d3e262ec1684d0d78208e2595d0/`
-- Downloaded from the shared Vis assets-pack release (verified by SHA-256):
-  - inference: <https://github.com/Blockether/vis/releases/download/assets-pack/gliner2.5-base-fp32.zip> (749 MB, SHA-256 `fe7a5d0599522596abf6ab6ebb1035470b7588832963fc7e1d29eb48e84fcb80`)
-  - training: <https://github.com/Blockether/vis/releases/download/assets-pack/gliner2.5-base-training.zip> (694 MB, SHA-256 `162cf2e5bba6553e6857a2b5b95dd478a6468581d777e94ebc966de98de057b9`)
-- Training checkpoints are installed only when explicitly requested.
-- The vis-decisions extension supplies training dependencies.
-- Model scores do not authorize autonomous actions; evaluate both decision
-  heads on held-out examples before relying on them.
-
-## `gliner2.5-small`
-
-Decision model - Apache-2.0 - commercial use permitted - hosted by Vis.
-
-GLiNER2.5 small by Fastino, Apache-2.0. Full boundary-head checkpoint and FP32 ONNX export by Vis. Classification and act/escalate only, not entity/JSON extraction; not approved for autonomous actions.
-
-- Source: <https://huggingface.co/fastino/gliner2.5-small-v1/tree/7132dc4561c3f94563c6147e75ffa8ef34c4964a>
-- Pinned revision: `7132dc4561c3f94563c6147e75ffa8ef34c4964a`
-- Installs into: `~/.vis/models/decisions/gliner2.5-small/7132dc4561c3f94563c6147e75ffa8ef34c4964a/`
-- Downloaded from the shared Vis assets-pack release (verified by SHA-256):
-  - inference: <https://github.com/Blockether/vis/releases/download/assets-pack/gliner2.5-small-fp32.zip> (293 MB, SHA-256 `2dadae0d021fd6bbc16e2529f1798233853a7fb0be65a9a2f60b5b57ea18a790`)
-  - inference-int8: <https://github.com/Blockether/vis/releases/download/assets-pack/gliner2.5-small-int8.zip> (70 MB, SHA-256 `d4acc508f2e893344f36cc972f3e273445e00a98731a140649681ba83064cbc3`)
-  - training: <https://github.com/Blockether/vis/releases/download/assets-pack/gliner2.5-small-training.zip> (263 MB, SHA-256 `e4d9b44afbba8ef91214b53f2675923bf769f49193c39d0fbeb113f0a0a717be`)
-- Training checkpoints are installed only when explicitly requested.
-- The vis-decisions extension supplies training dependencies.
-- Model scores do not authorize autonomous actions; evaluate both decision
-  heads on held-out examples before relying on them.
-
-## `gliner2.5-multi`
-
-Decision model - Apache-2.0 - commercial use permitted - hosted by Vis.
-
-GLiNER2.5 multi by Fastino, Apache-2.0. Multilingual full boundary-head checkpoint and FP32 ONNX export by Vis. Classification and act/escalate only, not entity/JSON extraction; not approved for autonomous actions.
-
-- Source: <https://huggingface.co/fastino/gliner2.5-multi-v1/tree/2ca71aafb3446d9014e1c55c7ff51c9bc7209c47>
-- Pinned revision: `2ca71aafb3446d9014e1c55c7ff51c9bc7209c47`
-- Installs into: `~/.vis/models/decisions/gliner2.5-multi/2ca71aafb3446d9014e1c55c7ff51c9bc7209c47/`
-- Downloaded from the shared Vis assets-pack release (verified by SHA-256):
-  - inference: <https://github.com/Blockether/vis/releases/download/assets-pack/gliner2.5-multi-fp32.zip> (1132 MB, SHA-256 `c446ae8e84e606febe06f27a341aee8c5bad566a740c21335df589a6fb1a8fee`)
-  - training: <https://github.com/Blockether/vis/releases/download/assets-pack/gliner2.5-multi-training.zip> (960 MB, SHA-256 `206644eeb9b1ba76ca9588a077410bf678c484b8e949bb91e691e3ae04c59d29`)
-- Training checkpoints are installed only when explicitly requested.
-- The vis-decisions extension supplies training dependencies.
-- Model scores do not authorize autonomous actions; evaluate both decision
-  heads on held-out examples before relying on them.
-
-## `gliner2.5-decide`
-
-Decision model - Apache-2.0 - commercial use permitted - hosted by Vis.
-
-GLiNER2.5 Decide by Fastino, Apache-2.0. Full span-head checkpoint and FP32 ONNX export by Vis. Classification and act/escalate only, not entity/JSON extraction; not approved for autonomous actions.
-
-- Source: <https://huggingface.co/fastino/GLiNER2.5-Decide/tree/bbe10ff77ebb238777c17d3a8ac9260e30929057>
-- Pinned revision: `bbe10ff77ebb238777c17d3a8ac9260e30929057`
-- Installs into: `~/.vis/models/decisions/gliner2.5-decide/bbe10ff77ebb238777c17d3a8ac9260e30929057/`
-- Downloaded from the shared Vis assets-pack release (verified by SHA-256):
-  - inference: <https://github.com/Blockether/vis/releases/download/assets-pack/gliner2.5-decide-fp32.zip> (1754 MB, SHA-256 `36a64cde0ed30e0e26ce7d6a7a320f1c7de3b572d947c3077ef4e58c25518af2`)
-  - training: <https://github.com/Blockether/vis/releases/download/assets-pack/gliner2.5-decide-training.zip> (1799 MB, SHA-256 `9efeb355eab7b386c74f13f1206504909d831283b538fda8fd25a2592cc49c2e`)
-- Training checkpoints are installed only when explicitly requested.
-- The vis-decisions extension supplies training dependencies.
-- Model scores do not authorize autonomous actions; evaluate both decision
-  heads on held-out examples before relying on them.
-
-## `gliner2.5-decide-1b`
-
-Decision model - Apache-2.0 - commercial use permitted - hosted by Vis.
-
-GLiNER2.5 Decide 1B by Fastino, Apache-2.0. Full span-head checkpoint with encoder and tokenizer settings adapted for Transformers 4.57.6, and FP32 ONNX export by Vis. Classification and act/escalate only, not entity/JSON extraction; not approved for autonomous actions.
-
-- Source: <https://huggingface.co/fastino/GLiNER2.5-Decide-1B/tree/688cd7ba8917a0855ad3ce929cba5a9998932e79>
-- Pinned revision: `688cd7ba8917a0855ad3ce929cba5a9998932e79`
-- Installs into: `~/.vis/models/decisions/gliner2.5-decide-1b/688cd7ba8917a0855ad3ce929cba5a9998932e79/`
-- Downloaded from the shared Vis assets-pack release (verified by SHA-256):
-  - inference: 3 parts, joined in order (4143 MB, SHA-256 `4f0c4233b5a769f6b1aa186152eb6abe38a8c69876baffd0f6daedef2848c0eb`)
-    - <https://github.com/Blockether/vis/releases/download/assets-pack/gliner2.5-decide-1b-fp32.zip.001> (2000 MB, SHA-256 `90d420854ae10b802084b8e212164f16cc7dd2849b3ce3c8ffe56a4e3c78be12`)
-    - <https://github.com/Blockether/vis/releases/download/assets-pack/gliner2.5-decide-1b-fp32.zip.002> (2000 MB, SHA-256 `0392d2747bd2187b2e16768a804c9566e168824b4157b3c59dc356d2ed0bd6f7`)
-    - <https://github.com/Blockether/vis/releases/download/assets-pack/gliner2.5-decide-1b-fp32.zip.003> (143 MB, SHA-256 `b73fc746af5b61af92f992a30f40dcea5d01fcbe977f87dc36e24e2bf5b71da4`)
-  - training: 3 parts, joined in order (4414 MB, SHA-256 `f91c5fd97651b861f50d4770089e911950901f2bf707818a3ae44a88a4c62583`)
-    - <https://github.com/Blockether/vis/releases/download/assets-pack/gliner2.5-decide-1b-training.zip.001> (2000 MB, SHA-256 `f4871aecf22da2085b24e40a228216d7fc26650745753422e374a515bdb2919a`)
-    - <https://github.com/Blockether/vis/releases/download/assets-pack/gliner2.5-decide-1b-training.zip.002> (2000 MB, SHA-256 `e52663bdcd5801659a395b3a901c58e9d016d7590e30f09344136240c04cd4cb`)
-    - <https://github.com/Blockether/vis/releases/download/assets-pack/gliner2.5-decide-1b-training.zip.003> (414 MB, SHA-256 `713d44f86693c3c663a425d0a2633a1af691db114a33d457346ef0413d9dc10c`)
-- Training checkpoints are installed only when explicitly requested.
-- The vis-decisions extension supplies training dependencies.
-- Model scores do not authorize autonomous actions; evaluate both decision
-  heads on held-out examples before relying on them.
-
-## `gliner2.5-multi-decide`
-
-Decision model - Apache-2.0 - commercial use permitted - hosted by Vis.
-
-GLiNER2.5 multi-Decide by Fastino, Apache-2.0. Multilingual full boundary-head checkpoint and FP32 ONNX export by Vis. Classification and act/escalate only, not entity/JSON extraction; not approved for autonomous actions.
-
-- Source: <https://huggingface.co/fastino/GLiNER2.5-multi-Decide/tree/a35a0cd3b7a0f00f2effc576f454cd48fa98aa5f>
-- Pinned revision: `a35a0cd3b7a0f00f2effc576f454cd48fa98aa5f`
-- Installs into: `~/.vis/models/decisions/gliner2.5-multi-decide/a35a0cd3b7a0f00f2effc576f454cd48fa98aa5f/`
-- Downloaded from the shared Vis assets-pack release (verified by SHA-256):
-  - inference: <https://github.com/Blockether/vis/releases/download/assets-pack/gliner2.5-multi-decide-fp32.zip> (1132 MB, SHA-256 `93029029369386a5236e413087622a81139ab5cda7eaf81d4d4fbe3c9a2d62dc`)
-  - training: <https://github.com/Blockether/vis/releases/download/assets-pack/gliner2.5-multi-decide-training.zip> (998 MB, SHA-256 `c2e5e0eaf9e141d6325dadf39f9f53b7c0ee7249ce1f3b394f97489f5c635c13`)
-- Training checkpoints are installed only when explicitly requested.
-- The vis-decisions extension supplies training dependencies.
-- Model scores do not authorize autonomous actions; evaluate both decision
-  heads on held-out examples before relying on them.
-
-## `decision2.0-eos-0.8b`
-
-Decision model - Apache-2.0 - commercial use permitted - hosted by Vis.
-
-Decision 2.0 Eos 0.8B by vLLM Semantic Router, Apache-2.0, fine-tuned from Decision 1.0 Eos 0.8B and Qwen3.5 0.8B. Full Qwen3.5 backbone and decision-head checkpoint, and FP32 ONNX export by Vis. Choice, score and yes/no decisions without an action head; not approved for autonomous actions.
-
-- Source: <https://huggingface.co/vllm-sr/Decision-2.0-Eos-0.8B/tree/3594047d69f476f1d01cf84c593e213fc3a4dfe0>
-- Pinned revision: `3594047d69f476f1d01cf84c593e213fc3a4dfe0`
-- Installs into: `~/.vis/models/decisions/decision2.0-eos-0.8b/3594047d69f476f1d01cf84c593e213fc3a4dfe0/`
-- Downloaded from the shared Vis assets-pack release (verified by SHA-256):
-  - inference: <https://github.com/Blockether/vis/releases/download/assets-pack/decision2.0-eos-0.8b-fp32-chunked.zip> (1763 MB, SHA-256 `4161c997a6f887df6986d92bfcdd64c2349405a5591d018efedadb8924d90108`)
-  - training: <https://github.com/Blockether/vis/releases/download/assets-pack/decision2.0-eos-0.8b-training.zip> (1525 MB, SHA-256 `40cf3908b994a7244a25654ac0eb32f940b9bb94b095130907516c7cfbe5173f`)
-- Training checkpoints are installed only when explicitly requested.
-- The vis-decisions extension supplies training dependencies.
-- Model scores do not authorize autonomous actions; evaluate the decision
-  head on held-out examples before relying on it.
-
-## `decision2.0-kai-0.6b`
-
-Decision model - Apache-2.0 - commercial use permitted - hosted by Vis.
-
-Decision 2.0 Kai 0.6B by vLLM Semantic Router, Apache-2.0, fine-tuned from Qwen3 0.6B Base. Full Qwen3 backbone and decision-head checkpoint, and FP32 ONNX export by Vis. Choice, score and yes/no decisions without an action head; not approved for autonomous actions.
-
-- Source: <https://huggingface.co/vllm-sr/Decision-2.0-Kai-0.6B/tree/cd49ea3813fd8ba0928a9a23ef6c9a0f2f0cd764>
-- Pinned revision: `cd49ea3813fd8ba0928a9a23ef6c9a0f2f0cd764`
-- Installs into: `~/.vis/models/decisions/decision2.0-kai-0.6b/cd49ea3813fd8ba0928a9a23ef6c9a0f2f0cd764/`
-- Downloaded from the shared Vis assets-pack release (verified by SHA-256):
-  - inference: <https://github.com/Blockether/vis/releases/download/assets-pack/decision2.0-kai-0.6b-fp32-chunked.zip> (1437 MB, SHA-256 `e9e824176ae330d3c5b2bbe25d88e68961109d5cdf4bf4565214dbe9e2f3818b`)
-  - inference-int8: <https://github.com/Blockether/vis/releases/download/assets-pack/decision2.0-kai-0.6b-int8.zip> (512 MB, SHA-256 `4a5bcbd2b83af773840c7251787fd188cfd8a8dab5885cde7f48fbc35ec50a75`)
-  - training: <https://github.com/Blockether/vis/releases/download/assets-pack/decision2.0-kai-0.6b-training.zip> (1226 MB, SHA-256 `a243b0c4471866023d0758cb0145438d48e4caba6a0d346c3181b1e50c4116b4`)
-- Training checkpoints are installed only when explicitly requested.
-- The vis-decisions extension supplies training dependencies.
-- Model scores do not authorize autonomous actions; evaluate the decision
-  head on held-out examples before relying on it.
-
-## `d3-edge`
-
-Decision model - Apache-2.0 - commercial use permitted - hosted by Vis.
-
-D3 Edge (Decision 3.0, 0.6B) by vLLM Semantic Router, Apache-2.0, built on Qwen3.5 0.8B. Text-only FP32 ONNX export by Vis, without the vision encoder; it reads the option codes in one noncausal pass. Choice, score and yes/no decisions without an action head; not approved for autonomous actions. The training checkpoint keeps the original text weights and the readout, without the vision encoder.
-
-- Source: <https://huggingface.co/vllm-sr/d3-edge/tree/18d61df78684675463af9ae732872478845c5a79>
-- Pinned revision: `18d61df78684675463af9ae732872478845c5a79`
-- Installs into: `~/.vis/models/decisions/d3-edge/18d61df78684675463af9ae732872478845c5a79/`
-- Downloaded from the shared Vis assets-pack release (verified by SHA-256):
-  - inference: <https://github.com/Blockether/vis/releases/download/assets-pack/d3-edge-fp32-chunked.zip> (1034 MB, SHA-256 `07b9f13a0c07321a07ccfafa72609284028af6e0031951bdef28333779352335`)
-  - training: <https://github.com/Blockether/vis/releases/download/assets-pack/d3-edge-training.zip> (798 MB, SHA-256 `f36ea31655f4078c2156c9c42e60e6fae17188e68c43b42e219d4e0aeee2a151`)
-- Training checkpoints are installed only when explicitly requested.
-- The vis-decisions extension supplies training dependencies.
-- Model scores do not authorize autonomous actions; evaluate the decision
-  head on held-out examples before relying on it.
-
-## `d3-lite`
-
-Decision model - Apache-2.0 - commercial use permitted - hosted by Vis.
-
-D3 Lite (Decision 3.0, 0.8B) by vLLM Semantic Router, Apache-2.0, built on Qwen3.5 0.8B. Text-only FP32 ONNX export by Vis, without the vision encoder; it reads the option codes in one noncausal pass. Choice, score and yes/no decisions without an action head; not approved for autonomous actions. The training checkpoint keeps the original text weights and the readout, without the vision encoder.
-
-- Source: <https://huggingface.co/vllm-sr/d3-lite/tree/a8d25a91ef75552803f7009d25b7bd435991abd9>
-- Pinned revision: `a8d25a91ef75552803f7009d25b7bd435991abd9`
-- Installs into: `~/.vis/models/decisions/d3-lite/a8d25a91ef75552803f7009d25b7bd435991abd9/`
-- Downloaded from the shared Vis assets-pack release (verified by SHA-256):
-  - inference: <https://github.com/Blockether/vis/releases/download/assets-pack/d3-lite-fp32-chunked.zip> (1561 MB, SHA-256 `0d50c95703ab101356d9eb342400f67e17e0481156f9094b4a1eb6229bba6025`)
-  - training: <https://github.com/Blockether/vis/releases/download/assets-pack/d3-lite-training.zip> (1204 MB, SHA-256 `36e378c44453ce315c12bbf9178c97b970be891b374f79e0b2388669035696f3`)
-- Training checkpoints are installed only when explicitly requested.
-- The vis-decisions extension supplies training dependencies.
-- Model scores do not authorize autonomous actions; evaluate the decision
-  head on held-out examples before relying on it.
+- [d1-omni-600M](https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/tree/8eb2d2a1c5404bba8a34a88bd8e159c242197d51) ([license](https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/8eb2d2a1c5404bba8a34a88bd8e159c242197d51/LICENSE))
+- [d1-3B](https://huggingface.co/LiquidAI/d1-3B-GGUF/tree/bb1e436ea78eb96a3f1acb6da865f70c2fbeb563) ([license](https://huggingface.co/LiquidAI/d1-3B-GGUF/blob/bb1e436ea78eb96a3f1acb6da865f70c2fbeb563/LICENSE))

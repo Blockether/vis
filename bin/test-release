@@ -190,31 +190,6 @@ class ReleaseTest(unittest.TestCase):
                                  [revision for _, _, revision in pins if revision in missing])
                 self.assertTrue(all(tag in entry["reason"] for entry in unavailable))
 
-    def inference_fixture(self, folder, target):
-        names = ["libonnxruntime.dylib", "onnxruntime-LICENSE", "onnxruntime-ThirdPartyNotices.txt"]
-        (folder / "manifest.json").write_text("{}")
-        entries = []
-        for name in names:
-            path = folder / name
-            path.write_bytes(b"fixture")
-            entries.append({"file": name, "bytes": 7, "sha256": RELEASE["sha256"](path)})
-        manifest = {"target": target, "files": entries}
-        (folder / "manifest.json").write_text(json.dumps(manifest))
-        return names, entries, manifest
-
-    def test_inference_manifest_checks_libraries_licenses_and_digest(self):
-        target = "aarch64-apple-darwin"
-        names, entries, manifest = self.inference_fixture(self.work, target)
-        RELEASE["check_inference"](target, self.work, manifest)
-        library = self.work / names[0]
-        library.write_bytes(b"invalid")
-        with self.assertRaisesRegex(ValueError, "SHA-256"):
-            RELEASE["check_inference"](target, self.work, manifest)
-        library.unlink()
-        entries.pop(0)
-        with self.assertRaisesRegex(ValueError, "Stage ONNX Runtime"):
-            RELEASE["check_inference"](target, self.work, manifest)
-
     def test_smoke_archive_before_publishing(self):
         work, out = self.work / "stage", self.work / "output"
         work.mkdir()
@@ -238,15 +213,13 @@ class ReleaseTest(unittest.TestCase):
         finish = RELEASE["finish_release"]
         with patch.dict(finish.__globals__, {"run": smoke}):
             with self.assertRaises(subprocess.CalledProcessError):
-                finish(assets, out, stub=False)
+                finish(assets, out)
         self.assertEqual(tested, assets)
         self.assertEqual(list(out.iterdir()), [previous])
 
     def test_verify_bundle_checks_all_files(self):
         root = self.work / "bundle"
         root.mkdir()
-        (root / "inference").mkdir()
-        self.inference_fixture(root / "inference", "aarch64-apple-darwin")
         license_file = root / "LICENSE"
         license_file.write_text("original")
         for name in ("index.html", "assets/guides.json", "SOURCE"):
@@ -260,7 +233,7 @@ class ReleaseTest(unittest.TestCase):
             runtime.mkdir(parents=True)
             (runtime / "vis-runtime.json").write_text(json.dumps(descriptor))
             runtimes.append(dict(descriptor, repository=url, revision=sha))
-        RELEASE["write_manifest"](root, "aarch64-apple-darwin", "vis", "0.0.1", "abc", runtimes, [], False)
+        RELEASE["write_manifest"](root, "aarch64-apple-darwin", "vis", "0.0.1", "abc", runtimes, [])
         for valid in (True, False):
             if not valid:
                 license_file.write_text("modified")
@@ -279,7 +252,7 @@ class ReleaseTest(unittest.TestCase):
         root.mkdir()
         archive = self.work / "vis.tar.gz"
         absent = [{"repository": url, "revision": sha} for _, url, sha in RELEASE["runtime_pins"]()]
-        RELEASE["write_manifest"](root, "aarch64-apple-darwin", "vis", "0.0.1", "abc", [], absent, False)
+        RELEASE["write_manifest"](root, "aarch64-apple-darwin", "vis", "0.0.1", "abc", [], absent)
         RELEASE["pack"](root, archive, 1_700_000_000)
         archive.with_name("SHA256SUMS").write_text(f"{RELEASE['sha256'](archive)}  {archive.name}\n")
         out = self.work / "unpack"
@@ -314,7 +287,7 @@ class ReleaseTest(unittest.TestCase):
         binary.write_bytes(b"fixture")
         args = argparse.Namespace(target=target, version="0.0.1", output=output, cross=True,
                                   manual_dir=None, save_manual=self.work / target,
-                                  inference_stub=False, agent=binary if staged else None)
+                                  agent=binary if staged else None)
         release = RELEASE["release"]
         pinned = RELEASE["ROOT"].joinpath("rust-toolchain.toml").read_text().split('channel = "')[1].split('"')[0]
 
@@ -352,7 +325,6 @@ class ReleaseTest(unittest.TestCase):
         with patch.dict(os.environ, branch, clear=True), patch.dict(release.__globals__, {
             "run": run, "build": build, "bundle_runtimes": runtimes, "build_manual": manual,
             "stage_jail": lambda _, work: (work / "vis-jail").mkdir(),
-            "stage_inference": lambda _, root, stub: (root / "inference").mkdir(),
         }):
             release(args)
             self.assertEqual((args.save_manual / "index.html").read_text(), "manual")
@@ -371,6 +343,7 @@ class ReleaseTest(unittest.TestCase):
                 manifest = json.load(packed.extractfile("manifest.json"))
                 native = packed.extractfile("vis-agent-native").read()
         self.assertEqual(manifest["edition"], "vis")
+        self.assertFalse(any(name.startswith("inference/") for name in members))
         self.assertEqual(native, (output / target / f"vis-agent-{target}{exe}").read_bytes())
         sums = (output / target / "SHA256SUMS").read_text()
         self.assertIn(f"  vis-agent-{target}{exe}\n", sums)
@@ -456,13 +429,6 @@ class ReleaseTest(unittest.TestCase):
         # Only a local build takes the placeholder version of Cargo.toml.
         self.assertRegex(version(None, {}), r"^[0-9]+\.[0-9]+\.[0-9]+")
 
-    def test_workflow_rejects_local_stub(self):
-        import argparse
-
-        with patch.dict("os.environ", {"GITHUB_ACTIONS": "true"}):
-            with self.assertRaisesRegex(ValueError, "cannot build an inference stub"):
-                RELEASE["release"](argparse.Namespace(target="aarch64-apple-darwin", inference_stub=True))
-
 
 def unpack(archive, root):
     zip_format = archive.suffix == ".zip"
@@ -525,8 +491,6 @@ def verify(archive, root):
         raise ValueError("The archive has no manual.")
     if manifest["edition"] != "vis":
         raise ValueError("Expected a Vis archive.")
-    folder = root / "inference"
-    RELEASE["check_inference"](target, folder, json.loads((folder / "manifest.json").read_text()))
     print(f"{archive.name}: checksums, file manifest and runtime pins passed", flush=True)
     return manifest
 

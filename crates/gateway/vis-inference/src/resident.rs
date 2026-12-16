@@ -1,6 +1,6 @@
 //! Keep loaded speech models between requests.
 //!
-//! A model load costs much more than one short request (seconds for an ONNX voice).
+//! A model load costs much more than one short request (seconds for a voice).
 //! Each key keeps one loaded model. Requests for the same key take turns on it.
 //! `sweep` drops a model that no request used for the idle time. Under memory
 //! pressure it also drops each model that no request used for `PRESSURE_GRACE`.

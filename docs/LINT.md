@@ -81,7 +81,7 @@ CI runs these in `deps`. `bin/check` runs the first two when installed.
 
 | Check | Scope |
 | --- | --- |
-| `cargo deny check` | `deny.toml` covers advisories, licenses, bans and sources. The license list supports Apache-2.0 distribution. Duplicate versions warn. Each ignored advisory needs a reason. ONNX Runtime (MIT) loads at runtime, outside the crate check. |
+| `cargo deny check` | `deny.toml` covers advisories, licenses, bans and sources. The license list supports Apache-2.0 distribution. Duplicate versions warn. Each ignored advisory needs a reason. |
 | `cargo shear` | Finds unused dependencies. List feature-only and example-only uses in `[package.metadata.cargo-shear]`. |
 | `cargo hack check --each-feature` | Builds each `vis-gateway-server` feature alone. |
 

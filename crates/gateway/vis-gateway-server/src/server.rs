@@ -597,18 +597,6 @@ impl PidCache {
     }
 }
 
-fn inference_port(home: &std::path::Path) -> Option<Rc<vis_inference::NativeInference>> {
-    let exe = std::env::current_exe().ok()?;
-    let dir = vis_inference::sidecar_dir(&exe);
-    match vis_inference::NativeInference::open(home, &dir) {
-        Ok(port) => Some(Rc::new(port)),
-        Err(error) => {
-            glog!("Local inference is unavailable: {error}");
-            None
-        }
-    }
-}
-
 /// Apply the voice model settings from `config.yml` and `state.yml` while the
 /// inference port lives. A changed setting applies within the period.
 async fn speech_settings(
@@ -678,23 +666,15 @@ pub(crate) async fn build_gateway(
     } else {
         (services, turns)
     };
-    let inference = inference_port(&options.home);
-    if let Some(port) = &inference {
-        spawn_local(Box::pin(speech_settings(
-            Rc::downgrade(port),
-            services.configuration.files.clone(),
-            services.configuration.paths.clone(),
-        )));
-    }
-    let decision_registry = inference.as_ref().map(|port| {
-        Rc::new(port.decision_registry(home))
-            as Rc<dyn vis_gateway_core::services::DecisionRegistry>
-    });
+    let inference = Rc::new(vis_inference::NativeInference::open(home));
+    spawn_local(Box::pin(speech_settings(
+        Rc::downgrade(&inference),
+        services.configuration.files.clone(),
+        services.configuration.paths.clone(),
+    )));
     let voice_media = voice.map(|voice| {
         voice.bind_store(store.clone());
-        if let Some(inference) = &inference {
-            voice.bind(inference.clone(), turns.clone());
-        }
+        voice.bind(inference.clone(), turns.clone());
         voice as Rc<dyn vis_gateway_core::services::VoiceMedia>
     });
     let gateway = Rc::new(Gateway::with_services(
@@ -707,8 +687,7 @@ pub(crate) async fn build_gateway(
         Readiness::Starting,
         Services {
             voice_media,
-            decision_registry,
-            inference: inference.map(|port| port as Rc<dyn vis_gateway_core::ports::Inference>),
+            inference: Some(inference),
             site: Some(Rc::new(crate::site::NativeSite::new(home))),
             snapshots: Some(store.clone()),
             ..services

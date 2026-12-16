@@ -106,21 +106,12 @@ fn decisions_status(endpoint: &Endpoint) -> io::Result<Output> {
         else {
             continue;
         };
-        let state = |v: &Value| {
-            if *v == true {
-                "installed"
-            } else {
-                "not installed"
-            }
+        let state = if row["installed"] == true {
+            "installed"
+        } else {
+            "not installed"
         };
-        let _ = writeln!(out, "{model}@{revision}: {}", state(&row["installed"]));
-        if let Some(int8) = row["variants"].get("int8") {
-            let _ = writeln!(
-                out,
-                "{model}@{revision} (int8): {}",
-                state(&int8["installed"])
-            );
-        }
+        let _ = writeln!(out, "{model}@{revision}: {state}");
     }
     Ok(Output::stdout(out))
 }

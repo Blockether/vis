@@ -1,6 +1,5 @@
 use crate::{Options, argument};
 use vis_cli::{Arguments, Globals, Output};
-use vis_gateway_core::ports::Precision;
 
 pub(crate) fn execute(path: &[&str], globals: &Globals, args: &Arguments) -> Option<Output> {
     match path {
@@ -13,27 +12,9 @@ pub(crate) fn execute(path: &[&str], globals: &Globals, args: &Arguments) -> Opt
                 let id = args
                     .value("model")
                     .ok_or_else(|| argument("Specify a model"))?;
-                let configured = std::env::var("VIS_DECISION_PRECISION").ok();
-                let precision = match args
-                    .value("precision")
-                    .or(configured.as_deref())
-                    .unwrap_or("fp32")
-                {
-                    "fp32" => Precision::Fp32,
-                    "int8" => Precision::Int8,
-                    _ => return Err(argument("Unknown decision precision")),
-                };
-                use std::fmt::Write;
-                let training = args.flag("training");
-                let mut out = String::new();
-                for (kind, path) in vis_inference::install_decision(&home, id, precision, training)?
-                {
-                    let _ = writeln!(out, "{kind}: {}", path.display());
-                }
-                if training {
-                    out.push_str("Training runtime: https://github.com/Blockether/vis-decisions\n");
-                }
-                Ok::<_, std::io::Error>(Output::stdout(out))
+                let path =
+                    vis_inference::install_decision(&home, id).map_err(std::io::Error::other)?;
+                Ok::<_, std::io::Error>(Output::stdout(format!("int8: {}\n", path.display())))
             })()
             .unwrap_or_else(Output::user_error),
         ),

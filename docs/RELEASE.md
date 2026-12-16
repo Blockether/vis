@@ -16,7 +16,6 @@ bin/release
 | `--output` | Defaults to `target/release-artifacts/<target>/` for the archive, the bootstrap `vis-agent-<target>` (`.exe` on Windows) and `SHA256SUMS`. |
 | `--version` | Numeric version. Defaults to the workspace version locally. The executable, health response and build stamp agree. |
 | Verification | Archives are checked before publication. A matching host also runs a loopback text turn from each extracted archive. Cross-builds check files only. |
-| `--inference-stub` | Skips archive checks for local tests without `bin/stage-inference`. Keep stub archives local. GitHub Actions rejects them. |
 | `VIS_RELEASE_CACHE` | Directory of jail archives, e.g. `v0.2.2/vis-jail-darwin-arm64.tar.gz` and `v0.2.2/vis-jail-windows-x64.zip`. Cached files need the pinned SHA-256. |
 
 Run `bin/test-release` without arguments to test the packer without builds or downloads. [Size reports](SIZE.md).
@@ -57,13 +56,11 @@ manifest.json                    # target, edition, source commit, runtime pins,
 runtimes/<id>/<version>/         # packages built from the runtime lock
 vis-jail/prebuilds/<platform>/    # pinned release, with digest files and licenses
 vis-docs/                        # optional pinned manual
-inference/                       # vis only; manifest, libraries and licenses
 ```
 
 | Sidecar | Details |
 | --- | --- |
 | Manual | Stage at `target/manual/$(bin/manual-id)` or use `bin/release <target> --manual-dir <directory>`. The stage includes validated manuals from locked runtime packages. Vis serves `/docs` without changing the executable. The packer checks the pin and rejects symlinks. |
-| Inference | `bin/stage-inference <target>` writes `target/inference/<target>/inference/`. Its `manifest.json` gives the Rust target and each sibling file's `{file, bytes, sha256}`. The packer checks libraries, licenses, sizes and digests. Only `vis` loads these files. |
 | Jail | Linux includes bubblewrap and libcap licenses and source archives. Windows x64 and arm64 include v0.2.1 `visjail.dll` and `visjail-ui.exe` for guarded copy-in. Session and extension worker transport needs Unix, so Windows omits the locked default session package. Linux and macOS load jail files beside the active executable. Native loaders check their pins. `SHA256SUMS` covers delivery. |
 | Version | `vis-agent version` prints `vis-agent <version>`, matching `protocol.version` in `GET /healthz`. `/v1/health` is undefined. `protocol.build` is the first 12 hex digits of the Git commit. The stamp uses the full commit and track `release` for stable or `beta` for prerelease. |
 
@@ -121,7 +118,7 @@ src/, tui-src/        # dev track source checkouts
 
 An update finds the archive in `SHA256SUMS`, verifies its SHA-256 and unpacks safe paths into staging. It checks `manifest.json` for target, edition, version, commit, file sizes and digests, then checks `vis-agent <version>`. It publishes by rename and writes `selected` atomically. Failed checks leave the install intact. New runtime versions join existing ones in `$VIS_HOME/runtimes`.
 
-The public command runs the selected engine via Unix `exec` or starts it and waits on Windows. The engine finds the jail, runtimes, inference and `vis-tui` beside its file. On Unix the command raises the open-file limit to 65536, capped at the hard limit.
+The public command runs the selected engine via Unix `exec` or starts it and waits on Windows. The engine finds the jail, runtimes and `vis-tui` beside its file. On Unix the command raises the open-file limit to 65536, capped at the hard limit.
 
 An update copies the new engine to the command path. Windows first moves the running command to `vis-agent.exe.old-<id>`. The next start deletes it, or a hidden helper deletes it after uninstall.
 
@@ -212,4 +209,4 @@ Use a 3.11+ interpreter with `tomllib`.
 
 | Command or flag | Checks |
 | --- | --- |
-| `bin/test-release <archive> --verify-only` | Archive checksum, file manifest, runtime pins and inference sidecars. Keep `SHA256SUMS` beside the archive. |
+| `bin/test-release <archive> --verify-only` | Archive checksum, file manifest and runtime pins. Keep `SHA256SUMS` beside the archive. |

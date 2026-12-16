@@ -10,16 +10,3 @@ ggml) into the binary. These engines need no sidecar library.
 
 The engine is based on [tstt](https://github.com/spelabs-ai/tstt) by SPE Labs (MIT); see `NOTICE`.
 `zonos/` comes from Zyphra's ZONOS3 ggml server (MIT) and ggml (MIT); see `zonos/LICENSE-*`.
-
-## ONNX Runtime
-
-This crate owns sidecar C calls and loads model libraries at runtime.
-
-| Dependency | Use | Size cost |
-| --- | --- | --- |
-| `libloading` | Open pinned ONNX Runtime by absolute path and check its version | Shared with `ort` |
-| `ort` with `load-dynamic` and `api-24` | Load ONNX Runtime and run the decision graph | `download-binaries`, `copy-dylibs` and static runtime are off |
-
-Both count toward Full’s 1,743,904-byte increase on macOS arm64. [Separate sidecar sizes](../subsystems/inference.md#release-checks).
-
-`packaging/inference.json` pins the archives. `bin/stage-inference` stages them outside Git and writes a file manifest.

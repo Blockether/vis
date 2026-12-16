@@ -3,10 +3,7 @@
 use crate::{
     ApiError, Request, Response,
     events::Sources,
-    ports::{
-        DecisionFuture, DecisionInput, DecisionUpload, ImportedDecision, Inference, LiveReadiness,
-        LocalBoxFuture, Precision,
-    },
+    ports::{Inference, LiveReadiness, LocalBoxFuture},
     store::{ModelPin, NewSession, SessionFacts, Store, UnavailableStore},
 };
 use serde_json::{Value, json};
@@ -754,58 +751,6 @@ fn unavailable_provider_route<T>() -> ApiFuture<'static, T> {
     })
 }
 
-/// Remote Decisions API. Availability reads credentials, not model state.
-pub trait DecisionProvider {
-    fn available(&self) -> ApiFuture<'_, bool> {
-        Box::pin(async { Ok(false) })
-    }
-    fn decide(&self, request: DecisionInput) -> DecisionFuture<'_, Value>;
-}
-
-/// Registry metadata and training do not require the inference backend.
-/// The host must not publish an import until its runtime validation succeeds.
-pub trait DecisionRegistry {
-    fn precision(&self) -> ApiFuture<'_, Precision> {
-        Box::pin(async { Ok(Precision::Fp32) })
-    }
-    fn versions(&self) -> ApiFuture<'_, Vec<ImportedDecision>> {
-        Box::pin(async { Ok(vec![]) })
-    }
-    fn resolve(&self, _name: String) -> ApiFuture<'_, Option<ImportedDecision>> {
-        Box::pin(async { Ok(None) })
-    }
-    fn alias(&self, _name: String) -> ApiFuture<'_, Option<Value>> {
-        Box::pin(async { Ok(None) })
-    }
-    fn activate(
-        &self,
-        _name: String,
-        _target: String,
-        _expected: Option<String>,
-    ) -> ApiFuture<'_, Option<Value>> {
-        Box::pin(async { Ok(None) })
-    }
-    fn training_start(&self, _request: Value) -> ApiFuture<'_, Option<Value>> {
-        Box::pin(async { Ok(None) })
-    }
-    fn training_job(&self, _id: String, _cancel: bool) -> ApiFuture<'_, Option<Value>> {
-        Box::pin(async { Ok(None) })
-    }
-    fn import(
-        &self,
-        mut archive: DecisionUpload,
-        _inference: Option<Rc<dyn Inference>>,
-    ) -> ApiFuture<'_, Value> {
-        Box::pin(async move {
-            while archive.read().await?.is_some() {}
-            Err(crate::ports::DecisionRefusal::Unavailable(
-                "Decision model runtime is not available".into(),
-            )
-            .into())
-        })
-    }
-}
-
 #[derive(Clone, Debug)]
 pub struct LiveStart {
     pub session: String,
@@ -970,8 +915,6 @@ pub struct Services {
     pub files: Rc<dyn FileHost>,
     pub turns: Rc<dyn crate::turns::Turns>,
     pub inference: Option<Rc<dyn Inference>>,
-    pub decision_provider: Option<Rc<dyn DecisionProvider>>,
-    pub decision_registry: Option<Rc<dyn DecisionRegistry>>,
     pub voice_media: Option<Rc<dyn VoiceMedia>>,
     pub views: Rc<dyn crate::views::ViewHost>,
     pub devices: Option<Rc<dyn crate::devices::Devices>>,
@@ -1006,8 +949,6 @@ impl Default for Services {
             files: Rc::new(Offline),
             turns: Rc::new(Offline),
             inference: None,
-            decision_provider: None,
-            decision_registry: None,
             voice_media: None,
             views: Rc::new(crate::views::Offline),
             devices: None,

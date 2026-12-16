@@ -10,7 +10,7 @@
 | [`vis-injection-guard`](vis-injection-guard/) | Inspect tool results, withhold unsafe text and restrict secret access for the run |
 | [`vis-llm`](vis-llm/) | Model driver and turn requests. The `native` feature adds the provider transport. |
 | [`vis-llm-providers`](vis-llm-providers/) | Provider protocols and routing |
-| [`vis-inference-c`](vis-inference-c/) | C and C++ engines, ONNX Runtime loader and safe Rust bindings |
+| [`vis-inference-c`](vis-inference-c/) | C and C++ engines and safe Rust bindings |
 | [`vis-inference`](vis-inference/) | Model catalog, speech and decision workers |
 | [`vis-guest`](vis-guest/) | Runtime package and worker protocol. The `native` feature adds the worker host and the jail. |
 | [`vis-mcp`](vis-mcp/) | Native MCP transport |

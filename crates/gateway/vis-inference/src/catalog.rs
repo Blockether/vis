@@ -15,9 +15,16 @@ pub(crate) fn injection() -> &'static Value {
     })
 }
 
-pub(crate) fn decisions() -> Vec<Value> {
-    serde_json::from_str(include_str!("../decisions-manifest.json"))
-        .expect("pinned decision manifest")
+fn decisions() -> &'static [Value] {
+    static MODELS: std::sync::OnceLock<Vec<Value>> = std::sync::OnceLock::new();
+    MODELS.get_or_init(|| {
+        serde_json::from_str(include_str!("../decisions-manifest.json"))
+            .expect("pinned decision manifest")
+    })
+}
+
+pub(crate) fn decision(id: &str) -> Option<&'static Value> {
+    decisions().iter().find(|row| row["id"] == id)
 }
 
 /// Count and hash model bytes before the host makes them available to an engine.
@@ -80,6 +87,34 @@ mod tests {
                     .any(|file| file["path"] == voice["embedding"] && file["bytes"] == 768)
             );
         }
+    }
+
+    #[test]
+    fn decisions_pin_only_official_q8_weights_and_projectors() {
+        assert_eq!(decisions().len(), 2);
+        for (id, default) in [("d1-omni-600M", true), ("d1-3B", false)] {
+            let row = decision(id).unwrap();
+            assert_eq!(row["precision"], "int8");
+            assert_eq!(row["default"], default);
+            let revision = row["revision"].as_str().unwrap();
+            let base = format!("https://huggingface.co/LiquidAI/{id}-GGUF/resolve/{revision}");
+            let sources = row["sources"].as_array().unwrap();
+            assert_eq!(sources.len(), 1);
+            let files = sources[0]["files"].as_array().unwrap();
+            assert_eq!(files.len(), 2);
+            for (file, (name, prefix)) in files
+                .iter()
+                .zip([("model.gguf", ""), ("mmproj.gguf", "mmproj-")])
+            {
+                assert_eq!(file["path"], name);
+                assert_eq!(file["url"], format!("{base}/{prefix}{id}-Q8_0.gguf"));
+                assert!(file["bytes"].as_u64().unwrap() > 0);
+                let hash = file["sha256"].as_str().unwrap();
+                assert_eq!(hash.len(), 64);
+                assert!(hash.bytes().all(|b| b.is_ascii_hexdigit()));
+            }
+        }
+        assert!(decision("d1-3b").is_none());
     }
 
     #[test]

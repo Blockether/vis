@@ -1,11 +1,6 @@
 //! Local model facts and work. No native handle or model path crosses this port.
 
-use crate::{
-    ApiError,
-    contract_data::DECISION_UPLOAD_MAX,
-    http::{BodyChunks, next_chunk},
-    services::ApiFuture,
-};
+use crate::{ApiError, services::ApiFuture};
 use futures_core::Stream;
 use serde_json::{Value, json};
 use std::pin::Pin;
@@ -89,7 +84,6 @@ pub enum ResidencyState {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Precision {
-    Fp32,
     Int8,
 }
 
@@ -97,8 +91,7 @@ pub enum Precision {
 pub struct DecisionQuestion {
     pub id: String,
     pub kind: QuestionKind,
-    pub instructions: String,
-    pub raw_instructions: Value,
+    pub instructions: Value,
     pub criteria: Value,
 }
 
@@ -113,7 +106,8 @@ pub enum QuestionKind {
 pub struct DecisionInput {
     pub model: String,
     pub state: Value,
-    pub state_text: String,
+    pub images: Vec<String>,
+    pub files: Vec<String>,
     pub questions: Vec<DecisionQuestion>,
 }
 
@@ -126,31 +120,15 @@ pub struct LocalDecision {
     pub precision: Precision,
 }
 
-#[derive(Clone, Debug)]
-pub struct ImportedDecision {
-    pub model_ref: String,
-    pub model_id: String,
-    pub revision: String,
-}
-
 /// Decision refusers do not include request text or model paths in public errors.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DecisionRefusal {
     InvalidRequest,
-    ModelRequired,
     UnknownModel,
     UnknownArtifact,
     ModelNotInstalled,
-    ProviderUnavailable,
-    InvalidArchive,
-    ArchiveChecksum,
-    UnsafePath,
-    InvalidAlias,
-    AliasConflict,
-    InvalidRegistry,
     InvalidBundle,
     CapacityExceeded,
-    TrainingUnavailable,
     Unavailable(String),
     InputTooLong {
         input_tokens: u64,
@@ -167,7 +145,6 @@ impl From<DecisionRefusal> for ApiError {
                 "invalid-request",
                 "Check the decision request fields and limits.",
             ),
-            ModelRequired => (400, "model-required", "Specify a decision model."),
             UnknownModel => (404, "unknown-model", "Select a registered decision model."),
             UnknownArtifact => (
                 409,
@@ -179,36 +156,6 @@ impl From<DecisionRefusal> for ApiError {
                 "model-not-installed",
                 "Install the decision model or select another model.",
             ),
-            ProviderUnavailable => (
-                409,
-                "provider-unavailable",
-                "OpenAI decision models need an OpenAI API key.",
-            ),
-            InvalidArchive => (
-                400,
-                "invalid-archive",
-                "Check the decision archive format and contents.",
-            ),
-            ArchiveChecksum => (
-                400,
-                "archive-checksum",
-                "The decision archive checksum does not match.",
-            ),
-            UnsafePath => (
-                400,
-                "unsafe-path",
-                "Use relative paths inside the decision archive.",
-            ),
-            InvalidAlias => (400, "invalid-alias", "Use a valid decision model alias."),
-            AliasConflict => (
-                409,
-                "alias-conflict",
-                "Read the current decision alias before changing it.",
-            ),
-            InvalidRegistry => {
-                return Self::new(409, "error", "Decision alias registry is invalid")
-                    .extra("reason", "invalid-registry");
-            }
             InvalidBundle => (
                 422,
                 "invalid-bundle",
@@ -218,11 +165,6 @@ impl From<DecisionRefusal> for ApiError {
                 503,
                 "capacity-exceeded",
                 "Decision capacity is exhausted. Try again later.",
-            ),
-            TrainingUnavailable => (
-                503,
-                "training-unavailable",
-                "Decision training is unavailable on this gateway.",
             ),
             Unavailable(diagnostic) => {
                 return Self::new(503, "error", diagnostic).extra("reason", "unavailable");
@@ -247,79 +189,6 @@ impl From<DecisionRefusal> for ApiError {
 }
 
 pub type DecisionFuture<'a, T> = super::LocalBoxFuture<'a, Result<T, DecisionRefusal>>;
-
-/// The port stages a ZIP by reading chunks until verified EOF. Read all chunks
-/// successfully before archive inspection, runtime validation or publication.
-pub struct DecisionUpload {
-    chunks: BodyChunks,
-    declared: Option<u64>,
-    sha: String,
-    digest: Option<vis_codec::etag::Sha256Hex>,
-    count: u64,
-    verified: std::rc::Rc<std::cell::Cell<bool>>,
-}
-
-impl std::fmt::Debug for DecisionUpload {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DecisionUpload")
-            .field("count", &self.count)
-            .finish_non_exhaustive()
-    }
-}
-
-impl DecisionUpload {
-    pub(crate) fn new(
-        chunks: BodyChunks,
-        declared: Option<u64>,
-        sha: String,
-    ) -> (Self, std::rc::Rc<std::cell::Cell<bool>>) {
-        let verified = std::rc::Rc::new(std::cell::Cell::new(false));
-        (
-            Self {
-                chunks,
-                declared,
-                sha,
-                digest: Some(Default::default()),
-                count: 0,
-                verified: verified.clone(),
-            },
-            verified,
-        )
-    }
-
-    pub fn sha256(&self) -> &str {
-        &self.sha
-    }
-
-    pub async fn read(&mut self) -> Result<Option<Vec<u8>>, ApiError> {
-        let Some(mut digest) = self.digest.take() else {
-            return if self.verified.get() {
-                Ok(None)
-            } else {
-                Err(DecisionRefusal::InvalidArchive.into())
-            };
-        };
-        if let Some(chunk) = next_chunk(&mut self.chunks).await {
-            let chunk = chunk?;
-            self.count = self.count.saturating_add(chunk.len() as u64);
-            if self.count > DECISION_UPLOAD_MAX {
-                let msg = "Decision archive exceeds the upload limit";
-                return Err(ApiError::new(413, "upload-too-large", msg).public(msg));
-            }
-            digest.update(&chunk);
-            self.digest = Some(digest);
-            return Ok(Some(chunk));
-        }
-        if self.count == 0 || self.declared.is_some_and(|length| length != self.count) {
-            return Err(DecisionRefusal::InvalidArchive.into());
-        }
-        if digest.finish() != self.sha {
-            return Err(DecisionRefusal::ArchiveChecksum.into());
-        }
-        self.verified.set(true);
-        Ok(None)
-    }
-}
 
 #[derive(Clone, Debug, Default)]
 pub struct LiveReadiness {

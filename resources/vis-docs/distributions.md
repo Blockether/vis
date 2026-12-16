@@ -223,7 +223,6 @@ and `~/.vis` (sessions, settings, credentials). `--keep-data` limits state remov
 | `~/.vis/install/bundles/<tag>.<edition>.<id>/` | One installed build |
 | `<build>/vis-jail/` | Sandbox library for this platform |
 | `<build>/runtimes/` | Bundled guest runtime packages |
-| `<build>/inference/` | Local inference libraries, `vis` only |
 | `<build>/manifest.json` | Size and SHA-256 of each file |
 
 `vis-agent --version` prints the version. `VIS_HOME` overrides `~/.vis`. On Windows, state

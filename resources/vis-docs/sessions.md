@@ -64,7 +64,7 @@ Keep attribution when redistributing modified weights or clips. Each component h
 |---|---|
 | GigaAM ASR weights | MIT. [Pinned model card](https://huggingface.co/ai-sage/GigaAM-Multilingual-v2/blob/c21483b5e185ff32f6fb2e2c801f92f4e7fbfee8/README.md) |
 | Supertonic weights | OpenRAIL-M. Vis converts them for its C engine and marks the changed files. [Supertone Supertonic 3](https://huggingface.co/Supertone/supertonic-3) |
-| Code | The Vis C engine is MIT, based on tstt by SPE Labs (MIT). ONNX Runtime is MIT. Weight and voice terms still apply. |
+| Code | The Vis C engine is MIT, based on tstt by SPE Labs (MIT). Weight and voice terms still apply. |
 
 Only pass `--accept-license` if you agree to [OpenRAIL-M and Attachment A](https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE). Disclose synthetic audio. Do not impersonate people without consent or give medical advice. Check rights for recordings you import.
 

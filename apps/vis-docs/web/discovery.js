@@ -22,7 +22,6 @@ export const firstPartyExtensions = [
     name: 'vis-spel',
     tagPrefix: 'vis-spel/v',
   },
-  { repository: 'blockether/vis-decisions', subdirectory: '', name: 'vis-decisions' },
   { repository: 'blockether/vis-everystate', subdirectory: '', name: 'vis-everystate' },
   {
     repository: 'blockether/vis-lang-clojure',

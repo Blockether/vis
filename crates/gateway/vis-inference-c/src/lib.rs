@@ -9,6 +9,8 @@
 //! A [`Vad`] loads one `.vvad` voice activity detector: a [`VadStream`] returns the speech probability of each
 //! 10 ms of live audio.
 
+pub mod d1;
+
 use std::alloc::{Layout, alloc, dealloc};
 use std::ffi::{CStr, CString, c_char, c_int, c_long, c_void};
 use std::fmt;
@@ -837,9 +839,5 @@ impl fmt::Debug for Stream {
 #[cfg(test)]
 mod tests;
 
-mod decision;
-mod runtime;
 mod zonos;
-pub use decision::{DecisionRow, DecisionSession, Heads};
-pub use runtime::Runtime;
 pub use zonos::{ZONOS_FILES, Zonos};

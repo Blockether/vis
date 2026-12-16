@@ -6,9 +6,6 @@ mod asr;
 mod assets;
 mod catalog;
 mod decision;
-mod decision_models;
-mod decision_registry;
-mod decision_training;
 pub use decision::install as install_decision;
 pub use injection::install as install_injection;
 
@@ -18,8 +15,9 @@ pub fn injection_pin() -> &'static str {
 }
 mod injection;
 mod jobs;
-mod laya;
 mod lexicon;
+mod liquid;
+mod liquid_prompt;
 mod live;
 mod live_language;
 pub use live_language::LiveLanguage;
@@ -51,19 +49,12 @@ use vis_gateway_core::{
     },
     services::ApiFuture,
 };
-use vis_inference_c::Runtime;
 
 #[derive(Debug)]
 pub struct NativeInference {
     work: Arc<speech::Worker>,
     decisions: Arc<decision::Store>,
     jobs: Arc<Jobs>,
-}
-
-/// The release installs `inference` next to the executable. An explicit path
-/// is useful for builds and does not change model storage.
-pub fn sidecar_dir(exe: &Path) -> PathBuf {
-    env_path("VIS_INFERENCE_LIB_DIR").unwrap_or_else(|| exe.with_file_name("inference"))
 }
 
 impl NativeInference {
@@ -122,14 +113,6 @@ impl NativeInference {
         Ok((updates, completion))
     }
 
-    /// Open the persistent registry and offline job manager for this gateway.
-    pub fn decision_registry(
-        &self,
-        home: &Path,
-    ) -> impl vis_gateway_core::services::DecisionRegistry + use<> {
-        decision_training::Registry::new(home, self.decisions.clone())
-    }
-
     /// Apply the voice settings: idle unload, memory limit and preload.
     pub fn set_speech_limits(&self, limits: SpeechLimits, preload: bool) {
         self.work.set_limits(limits);
@@ -139,17 +122,15 @@ impl NativeInference {
         self.work.sweep();
     }
 
-    /// Callers must leave the port absent on failure. This operation does not
-    /// create a home, start a download, or load a model.
-    pub fn open(home: &Path, sidecar: &Path) -> Result<Self, String> {
-        let runtime = Runtime::load(sidecar)?;
-        let work = Arc::new(speech::Worker::new(home, runtime));
+    /// Opening a port does not download weights or start a model.
+    pub fn open(home: &Path) -> Self {
+        let work = Arc::new(speech::Worker::new(home));
         sweep_idle_models(Arc::downgrade(&work));
-        Ok(Self {
+        Self {
             work,
             decisions: Arc::new(decision::Store::new(home)),
             jobs: Arc::new(Jobs::default()),
-        })
+        }
     }
 }
 
@@ -170,7 +151,7 @@ fn sweep_idle_models(worker: std::sync::Weak<speech::Worker>) {
         });
 }
 
-/// Print attribution from the pinned asset catalog, without loading a sidecar.
+/// Print attribution from the pinned asset catalog.
 pub fn speech_licenses(markdown: bool) -> String {
     use std::fmt::Write;
     if markdown {
@@ -478,8 +459,7 @@ mod tests {
             return;
         }
         let home = env_path("VIS_INFERENCE_TEST_HOME").expect("set the test home");
-        let dir = env_path("VIS_INFERENCE_LIB_DIR").expect("set the sidecar directory");
-        let port = NativeInference::open(&home, &dir).expect("load sidecars");
+        let port = NativeInference::open(&home);
         let caps = port.work.live_readiness().capabilities();
         assert_eq!(caps["available"], true);
         assert_eq!(caps["engines"]["tts"]["engine"], zonos::ENGINE);
@@ -508,9 +488,7 @@ mod tests {
         }
         let home = env_path("VIS_INFERENCE_TEST_HOME")
             .expect("set VIS_INFERENCE_TEST_HOME to a temporary Vis home");
-        let dir = env_path("VIS_INFERENCE_LIB_DIR")
-            .expect("set VIS_INFERENCE_LIB_DIR to the staged directory");
-        let port = NativeInference::open(&home, &dir).expect("load both pinned sidecars");
+        let port = NativeInference::open(&home);
         let tts = port
             .work
             .synthesize(
@@ -537,7 +515,7 @@ mod tests {
     }
 
     #[test]
-    fn offline_laya() {
+    fn offline_liquid() {
         if std::env::var("VIS_INFERENCE_TEST_DECISION").as_deref() != Ok("1") {
             return;
         }
@@ -546,48 +524,113 @@ mod tests {
         };
         let home = env_path("VIS_INFERENCE_TEST_HOME")
             .expect("set VIS_INFERENCE_TEST_HOME to a temporary Vis home");
-        let dir = env_path("VIS_INFERENCE_LIB_DIR")
-            .expect("set VIS_INFERENCE_LIB_DIR to the staged directory");
-        let port = NativeInference::open(&home, &dir).expect("load both pinned sidecars");
-        let model = "laya-typed-decisions";
+        let port = NativeInference::open(&home);
         let precision = Precision::Int8;
-        assert!(port.decisions.residency(model, precision).installed);
-        let result = port
-            .decisions
-            .predict(LocalDecision {
-                model_ref: model.into(),
-                model_id: model.into(),
-                revision: Some("dd079950600224fb459af2a0cb1d74e1e57ee9cf".into()),
-                precision,
-                input: DecisionInput {
-                    model: model.into(),
-                    state: json!("A clear blue sky."),
-                    state_text: "A clear blue sky.".into(),
-                    questions: vec![DecisionQuestion {
-                        id: "weather".into(),
-                        kind: QuestionKind::Choice,
-                        instructions: "Describe the weather.".into(),
-                        raw_instructions: json!("Describe the weather."),
-                        criteria: json!(["sunny", "rainy"]),
-                    }],
-                },
-            })
-            .expect("predict with the pinned Laya INT8 graph");
-        assert_eq!(result["model"], "laya-rl-agent");
-        assert_eq!(result["answers"]["weather"]["choice"], "sunny");
-        assert_eq!(
-            port.decisions.residency(model, precision).state,
-            vis_gateway_core::ports::ResidencyState::Ready
-        );
+        let media = env_path("VIS_INFERENCE_TEST_MEDIA");
+        let uri = |name: &str, mime: &str| {
+            let bytes = std::fs::read(media.as_ref().unwrap().join(name)).expect("read test clip");
+            format!(
+                "data:{mime};base64,{}",
+                vis_codec::base64::base64_encode(&bytes)
+            )
+        };
+        for model in ["d1-omni-600M", "d1-3B"] {
+            if media.is_none() && model == "d1-3B" {
+                continue;
+            }
+            assert!(port.decisions.residency(model, precision).installed);
+            let ask = |state: &str, images, files, kind, prompt: &str, criteria| {
+                let result = port
+                    .decisions
+                    .predict(LocalDecision {
+                        model_ref: model.into(),
+                        model_id: model.into(),
+                        revision: None,
+                        precision,
+                        input: DecisionInput {
+                            model: model.into(),
+                            state: json!(state),
+                            files,
+                            images,
+                            questions: vec![DecisionQuestion {
+                                id: "kind".into(),
+                                kind,
+                                instructions: json!(prompt),
+                                criteria,
+                            }],
+                        },
+                    })
+                    .expect("predict with the pinned Q8 model");
+                assert_eq!(result["model"], model);
+                assert_eq!(result["usage"]["output_tokens"], 0);
+                result["answers"]["kind"].clone()
+            };
+            assert_eq!(
+                ask(
+                    "A clear blue sky.",
+                    vec![],
+                    vec![],
+                    QuestionKind::Choice,
+                    "Describe the weather.",
+                    json!(["sunny", "rainy"])
+                )["choice"],
+                "sunny"
+            );
+            let yes = ask(
+                "The sky is blue.",
+                vec![],
+                vec![],
+                QuestionKind::Noul,
+                "Is the sky blue?",
+                Value::Null,
+            );
+            assert!(yes["noul"].as_f64().unwrap() > 0.5, "{model}: {yes}");
+            let rating = ask(
+                "I absolutely love it!",
+                vec![],
+                vec![],
+                QuestionKind::Score,
+                "Rate the sentiment.",
+                json!(["negative", "neutral", "positive"]),
+            );
+            assert!(rating["score"].as_f64().unwrap() > 1., "{model}: {rating}");
+            if media.is_some() {
+                assert_eq!(
+                    ask(
+                        "Classify the attachment.",
+                        vec![uri("cats.png", "image/png")],
+                        vec![],
+                        QuestionKind::Choice,
+                        "What animals are in the photo?",
+                        json!({"cats":"Domestic cats", "dogs":"Dogs", "birds":"Birds"})
+                    )["choice"],
+                    "cats"
+                );
+                if model == "d1-omni-600M" {
+                    assert_eq!(
+                        ask(
+                            "Recording from a public event.",
+                            vec![],
+                            vec![uri("jfk.wav", "audio/wav")],
+                            QuestionKind::Choice,
+                            "What kind of utterance is this?",
+                            json!({"request":"A request to do something", "question":"A question asking for information", "speech":"A speech to an audience"})
+                        )["choice"],
+                        "speech"
+                    );
+                }
+            }
+            assert_eq!(
+                port.decisions.residency(model, precision).state,
+                vis_gateway_core::ports::ResidencyState::Ready
+            );
+        }
     }
 
     #[test]
-    fn missing_sidecar_does_not_create_a_home() {
+    fn opening_a_port_does_not_create_a_home() {
         let unused = std::env::temp_dir().join(format!("vis-inference-test-{}", nonce().unwrap()));
-        assert_eq!(
-            NativeInference::open(&unused, &unused).unwrap_err(),
-            "The inference sidecar is missing"
-        );
+        let _port = NativeInference::open(&unused);
         assert!(!unused.exists());
     }
 }

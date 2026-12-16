@@ -169,8 +169,7 @@ fn offline_zonos_learns_a_new_name_only_while_idle() {
         return;
     }
     let home = crate::env_path("VIS_INFERENCE_TEST_HOME").unwrap();
-    let dir = crate::env_path("VIS_INFERENCE_LIB_DIR").unwrap();
-    let port = crate::NativeInference::open(&home, &dir).unwrap();
+    let port = crate::NativeInference::open(&home);
     let worker = &port.work;
     worker.prepare_live().unwrap();
     let speak = |text: &str| {

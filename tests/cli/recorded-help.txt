@@ -678,22 +678,20 @@ DESCRIPTION
   Manage local decision model assets.
 
 SUBCOMMANDS
-  download        Download an inference bundle and optionally its complete training checkpoint.
+  download        Download a Liquid Q8_0 model and its multimodal projector.
   status          List pinned models and their installed inference bundles.
 
 Run "vis-agent decisions models <subcommand> --help" for more details.
 
 @@ decisions models download
 USAGE
-  vis-agent decisions models download --model NAME [--precision PRECISION] [--training]
+  vis-agent decisions models download --model NAME
 
 DESCRIPTION
-  Download an inference bundle and optionally its complete training checkpoint.
+  Download a Liquid Q8_0 model and its multimodal projector.
 
 FLAGS
-  --model MODEL          Exact model name from the pinned catalog. (required)
-  --precision PRECISION  Inference precision. The default is FP32 unless configured otherwise.
-  --training             Also download the complete training checkpoint, not Python dependencies.
+  --model MODEL       d1-omni-600M or d1-3B. (required)
 
 @@ decisions models status
 USAGE

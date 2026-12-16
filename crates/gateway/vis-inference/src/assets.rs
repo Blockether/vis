@@ -131,6 +131,26 @@ fn rows<'a>(value: &'a Value, key: &str) -> &'a Vec<Value> {
 }
 
 pub(crate) fn complete(asset: &Value, dir: &Path) -> bool {
+    if let Some(revision) = asset["revision"].as_str() {
+        if !fs::read_to_string(dir.join(".vis-verified")).is_ok_and(|text| text.trim() == revision)
+        {
+            return false;
+        }
+        // A revisioned pack has one pinned file inventory. Its receipt is written
+        // only after verification, so readiness need not rehash large weights.
+        let files = rows(&asset["sources"][0], "files");
+        return rows(asset, "requires").iter().all(|name| {
+            let path = dir.join(name.as_str().expect("pinned path"));
+            files
+                .iter()
+                .find(|file| file["path"] == *name)
+                .is_some_and(|file| {
+                    fs::symlink_metadata(path).is_ok_and(|metadata| {
+                        metadata.is_file() && Some(metadata.len()) == file["bytes"].as_u64()
+                    })
+                })
+        });
+    }
     rows(asset, "requires")
         .iter()
         .all(|file| dir.join(file.as_str().expect("pinned path")).is_file())
@@ -229,7 +249,13 @@ pub(crate) fn install(
         } else {
             files.clone()
         };
-        if result.is_ok() && complete(asset, &content) {
+        if result.is_err() {
+            continue;
+        }
+        if let Some(revision) = asset["revision"].as_str() {
+            fs::write(content.join(".vis-verified"), format!("{revision}\n"))?;
+        }
+        if complete(asset, &content) {
             report("extracting", 99);
             if !complete(asset, destination) && destination.exists() {
                 fs::remove_dir_all(destination)?;
@@ -372,7 +398,7 @@ fn cached(
         let len = metadata.len();
         len > 0 && total.is_some_and(|size| len < size)
     });
-    if !resume && partial.is_some() && checksum(&path)? == expected {
+    if !resume && partial.is_some() && pinned(&path, source)? {
         progress(fs::metadata(&path)?.len());
         return Ok(path);
     }
@@ -386,15 +412,6 @@ fn cached(
     verify_transfer(source, &path, status.success())?;
     progress(fs::metadata(&path)?.len());
     Ok(path)
-}
-
-pub(crate) fn download(
-    source: &Value,
-    dest: &Path,
-    mut progress: impl FnMut(u64),
-) -> io::Result<()> {
-    let success = transfer_file(source, dest, false, Transfer::default(), &mut progress)?.success();
-    verify_transfer(source, dest, success)
 }
 
 fn transfer_file(
@@ -490,19 +507,17 @@ fn verify_transfer(source: &Value, dest: &Path, success: bool) -> io::Result<()>
     if !success {
         return Err(io::Error::other("Model download failed"));
     }
-    if checksum(dest)? == field(source, "sha256") {
+    if pinned(dest, source)? {
         Ok(())
     } else {
         fs::remove_file(dest)?;
-        Err(io::Error::other("Model download checksum does not match"))
+        Err(io::Error::other(
+            "Model download size or checksum does not match",
+        ))
     }
 }
 
-pub(crate) fn checksum(dest: &Path) -> io::Result<String> {
-    Ok(model_digest(dest)?.sha256())
-}
-
-pub(crate) fn model_digest(dest: &Path) -> io::Result<Digest> {
+fn model_digest(dest: &Path) -> io::Result<Digest> {
     let mut file = File::open(dest)?;
     let mut digest = Digest::default();
     let mut buffer = [0; 32 * 1024];
@@ -528,7 +543,7 @@ mod tests {
         let part = scratch.0.join(format!("{expected}.part"));
         let bytes = b"model";
         fs::write(&part, bytes).unwrap();
-        let expected = checksum(&part).unwrap();
+        let expected = vis_codec::etag::sha256_hex(bytes);
         let cached_path = scratch.0.join(format!("{expected}.part"));
         fs::rename(&part, &cached_path).unwrap();
         let asset =
@@ -547,6 +562,32 @@ mod tests {
         fs::write(&cached_path, b"mo").unwrap();
         assert!(verify_transfer(&asset, &cached_path, false).is_err());
         assert!(cached_path.exists());
+        fs::write(&cached_path, bytes).unwrap();
+        let mut wrong_size = asset;
+        wrong_size["bytes"] = json!(bytes.len() + 1);
+        assert!(verify_transfer(&wrong_size, &cached_path, true).is_err());
+        assert!(!cached_path.exists());
+    }
+
+    #[test]
+    fn revisioned_pack_needs_its_receipt_and_both_pinned_sizes() {
+        let scratch = Scratch(std::env::temp_dir().join(format!("vis-asset-{}", nonce().unwrap())));
+        fs::create_dir(&scratch.0).unwrap();
+        let asset = json!({
+            "revision": "pinned", "requires": ["model.gguf", "mmproj.gguf"],
+            "sources": [{"files": [
+                {"path": "model.gguf", "bytes": 5}, {"path": "mmproj.gguf", "bytes": 6}
+            ]}]
+        });
+        fs::write(scratch.0.join("model.gguf"), b"model").unwrap();
+        fs::write(scratch.0.join("mmproj.gguf"), b"mmproj").unwrap();
+        assert!(!complete(&asset, &scratch.0));
+        fs::write(scratch.0.join(".vis-verified"), "wrong\n").unwrap();
+        assert!(!complete(&asset, &scratch.0));
+        fs::write(scratch.0.join(".vis-verified"), "pinned\n").unwrap();
+        assert!(complete(&asset, &scratch.0));
+        fs::write(scratch.0.join("mmproj.gguf"), b"short").unwrap();
+        assert!(!complete(&asset, &scratch.0));
     }
 
     fn mock_http(replies: Vec<String>) -> (u16, std::thread::JoinHandle<Vec<String>>) {
@@ -653,7 +694,7 @@ mod tests {
 
     #[test]
     fn native_tts_download_progress_counts_the_ready_runtime() {
-        let asset = json!({"id":"asset", "install-dir":"asset", "requires":["model.onnx"]});
+        let asset = json!({"id":"asset", "install-dir":"asset", "requires":["model.gguf"]});
         let store = Assets {
             root: std::env::temp_dir().join(format!("vis-asset-{}", nonce().unwrap())),
             manifest: Vec::new(),

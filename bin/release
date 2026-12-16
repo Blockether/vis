@@ -142,55 +142,6 @@ def stage_manual(source, root, pin):
         shutil.copyfile(path, output)
 
 
-def stage_inference(target, root, stub):
-    stage = ROOT / "bin/stage-inference"
-    if stub:
-        manifest = root / "inference/manifest.json"
-        manifest.parent.mkdir()
-        manifest.write_text(json.dumps({"target": target, "stub": True, "files": []}) + "\n")
-        return
-    if not stage.is_file():
-        raise ValueError("Missing bin/stage-inference. Use --inference-stub only for a local test.")
-    run(sys.executable, stage, target)
-    source = ROOT / "target/inference" / target / "inference"
-    if source.is_symlink() or not source.is_dir():
-        raise ValueError(f"Missing staged inference directory: {source}")
-    for path in bundle_files(source):
-        output = root / "inference" / path.relative_to(source)
-        output.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(path, output)
-    manifest_path = root / "inference/manifest.json"
-    manifest = json.loads(manifest_path.read_text())
-    check_inference(target, manifest_path.parent, manifest)
-
-
-def check_inference(target, folder, manifest):
-    files = manifest.get("files") if isinstance(manifest, dict) else None
-    if not isinstance(files, list) or not files or manifest.get("target") != target or manifest.get("stub"):
-        raise ValueError("The inference manifest must list the real sidecars for this target.")
-    staged = {path.relative_to(folder).as_posix(): path for path in bundle_files(folder)}
-    paths = set()
-    for entry in files:
-        name = entry.get("file") if isinstance(entry, dict) else None
-        if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9._-]+", name)
-                or name not in staged or name in paths or name == "manifest.json"):
-            raise ValueError(f"Invalid inference manifest path: {name}")
-        path = staged[name]
-        size = entry.get("bytes")
-        if type(size) is not int or size < 1 or path.stat().st_size != size or sha256(path) != entry.get("sha256"):
-            raise ValueError(f"Incorrect inference file size or SHA-256: {name}")
-        paths.add(name)
-    if paths | {"manifest.json"} != staged.keys():
-        raise ValueError("The inference manifest does not describe the complete sidecar tree.")
-    if target.endswith("-msvc"):
-        libraries = {"onnxruntime.dll", "onnxruntime_providers_shared.dll"}
-    else:
-        extension = "dylib" if target.endswith("-darwin") else "so"
-        libraries = {f"libonnxruntime.{extension}"}
-    if not (libraries | {"onnxruntime-LICENSE", "onnxruntime-ThirdPartyNotices.txt"}) <= paths:
-        raise ValueError("Stage ONNX Runtime and its licenses in the inference tree.")
-
-
 def check_glibc(root):
     for path in bundle_files(root):
         with path.open("rb") as stream:
@@ -237,14 +188,13 @@ def build(target, env):
     return Path(env["CARGO_TARGET_DIR"]) / target / "release" / ("vis-agent" + suffix)
 
 
-def finish_release(assets, out, *, stub):
+def finish_release(assets, out):
     sums = assets[0].with_name("SHA256SUMS")
     sums.write_bytes("".join(f"{sha256(path)}  {path.name}\n" for path in sorted(assets)).encode())
     for asset in assets:
         if asset.name.startswith("vis-agent-"):
             continue
-        if not stub:
-            run(sys.executable, ROOT / "bin/test-release", asset, "--verify-only")
+        run(sys.executable, ROOT / "bin/test-release", asset, "--verify-only")
     for asset in [*assets, sums]:
         asset.replace(out / asset.name)
 
@@ -268,10 +218,6 @@ def release_version(given, environ):
 
 def release(args):
     target = args.target
-    if args.inference_stub and os.getenv("GITHUB_ACTIONS") == "true":
-        raise ValueError("GitHub Actions cannot build an inference stub release.")
-    if not args.inference_stub and not (ROOT / "bin/stage-inference").is_file():
-        raise ValueError("Missing bin/stage-inference. Use --inference-stub only for a local test.")
     version = release_version(args.version, os.environ)
     if not VERSION.fullmatch(version):
         raise ValueError("Use a numeric Vis release version, with an optional pre-release suffix.")
@@ -280,7 +226,7 @@ def release(args):
     native = f"host: {target}" in rust.splitlines()
     if f"release: {toolchain}" not in rust.splitlines() or not (native or args.cross):
         raise ValueError(f"Use Rust {toolchain} on a native {target} host or supply --cross.")
-    if not args.inference_stub and run("git", "status", "--porcelain", capture_output=True):
+    if run("git", "status", "--porcelain", capture_output=True):
         raise ValueError("Build a release from a clean checkout.")
     epoch = int(run("git", "show", "-s", "--format=%ct", "HEAD", capture_output=True))
     commit = run("git", "rev-parse", "HEAD", capture_output=True).strip()
@@ -325,8 +271,7 @@ def release(args):
         stage_manual(manual, root, manual_id())
         if args.save_manual:
             shutil.copytree(root / "vis-docs", args.save_manual)
-        stage_inference(target, root, args.inference_stub)
-        write_manifest(root, target, edition, version, commit, runtimes, unavailable, args.inference_stub)
+        write_manifest(root, target, edition, version, commit, runtimes, unavailable)
         if "-linux-" in target:
             check_glibc(root)
         smoke_home = work / "smoke-home"
@@ -340,7 +285,7 @@ def release(args):
         asset = work / f"{edition}-{version}-{target}{extension}"
         pack(root, asset, epoch)
         print(f"{asset.name}: {asset.stat().st_size} bytes (executable: {size})", flush=True)
-        finish_release([asset, standalone], out, stub=args.inference_stub)
+        finish_release([asset, standalone], out)
 
 
 RUNTIME_LOCK = ROOT / "contract/engine/runtimes.lock"
@@ -478,11 +423,11 @@ def bundle_runtimes(target, work):
     return installed, unavailable
 
 
-def write_manifest(root, target, edition, version, commit, runtimes, unavailable, inference_stub):
+def write_manifest(root, target, edition, version, commit, runtimes, unavailable):
     files = [{"file": path.relative_to(root).as_posix(), "bytes": path.stat().st_size,
               "sha256": sha256(path)} for path in bundle_files(root)]
     data = {"target": target, "edition": edition, "version": version, "commit": commit,
-            "inference_stub": inference_stub, "runtimes": runtimes,
+            "inference_stub": False, "runtimes": runtimes,
             "unavailable_runtimes": unavailable, "files": files}
     (root / "manifest.json").write_bytes((json.dumps(data, indent=2) + "\n").encode())
 
@@ -601,7 +546,6 @@ def main():
     parser.add_argument("--agent", type=Path, help="vis-agent built for this commit and target")
     parser.add_argument("--tui", type=Path, default=os.getenv("VIS_RELEASE_TUI") or None,
                         help="vis-tui binary for this target; each native archive includes it")
-    parser.add_argument("--inference-stub", action="store_true", help="Local test only; omit model libraries.")
     try:
         args = parser.parse_args()
         if args.target is None:
