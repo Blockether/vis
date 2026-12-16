@@ -165,12 +165,9 @@ gh release create vX.Y.Z --draft --verify-tag
 
 ## TestFlight
 
-The product tag builds the desktop Companion installers. To ship that version to iOS testers, run this from the same commit on a Mac with the signing credentials:
+After `promote` updates the draft, the product tag sends Companion to all TestFlight groups and Google Play test tracks, not production. It attaches the signed `.ipa` and `.aab` to the draft. Manual runs of `release.yml` skip both stores.
 
-```sh
-cd apps/vis-companion
-npm run release:ios:store -- --audience all
-```
+Wait for both uploads before publishing the draft. Missing credentials, an Android freeze or a failed upload fail the workflow. Check each store before retrying. Do not upload the same build twice.
 
 The script takes the version from the workspace and the build number from Git. It uploads the signed app, sets What to Test, links the external groups, and submits for Beta App Review. In App Store Connect, check the version, build number, and internal and external testing states. Public testers get the build after Apple approves it.
 
