@@ -21,6 +21,11 @@ it('turns the composer marker of a sent picture into its chip in place', () => {
   expect(text.indexOf('Image #1')).toBeLessThan(text.indexOf('look at this'));
 });
 
+it.each(['nie no', ' nie no', ', tekst'])('separates the image chip from %s', (suffix) => {
+  const view = render(<UserMessage attachments={[shot]}>{`[IMAGE #1]${suffix}`}</UserMessage>);
+  expect(view.container.textContent).toContain(suffix.startsWith(',') ? 'Image #1, tekst' : 'Image #1 nie no');
+});
+
 it('keeps a marker that no sent picture backs as text', () => {
   const view = render(<UserMessage>{'Literal [IMAGE #4] here'}</UserMessage>);
   expect(view.getByText(/\[IMAGE #4\]/)).toBeInTheDocument();

@@ -11,6 +11,7 @@ import { createPortal } from 'react-dom';
 
 import { isMessageLink, messageLinkParts } from '../lib/message-links';
 import { SESSION_ID_MARKER_PREFIX } from '../lib/session-id';
+import { pastedPageTitle } from '../lib/page-titles';
 import { useOpenPath } from '../lib/open-path';
 import { linkedText } from './linked-text';
 import { ImageViewer } from './ImageViewer';
@@ -127,7 +128,10 @@ export function ComposerEditor({
           if (event.defaultPrevented) return;
           event.preventDefault();
           const text = event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
-          if (text) boxRef.current?.paste(text);
+          if (text) {
+            pastedPageTitle(text, event.clipboardData);
+            boxRef.current?.paste(text);
+          }
         }}
         onCopy={(event) => {
           onCopy(asEditor(event));

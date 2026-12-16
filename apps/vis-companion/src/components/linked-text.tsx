@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { usePageTitle } from "../lib/page-titles";
 import { BrandLogo } from "./BrandLogo";
 import { useOpenSession, useSessionLinkTitle } from "../lib/open-session";
 import { sessionDeepLink } from "../lib/router";
@@ -116,26 +117,15 @@ export function WebLink({
   title?: string;
   isShortened?: boolean;
 }) {
-  return webAnchor(href, label, title, isShortened);
-}
-
-/** The element of `WebLink`, a plain `a`, so `JustifiedProse` measures it as text. */
-function webAnchor(
-  href: string,
-  label: ReactNode,
-  title?: string,
-  isShortened = true,
-  key?: number,
-) {
+  const pageTitle = usePageTitle(href);
   const isGitHub = isGitHubUrl(href);
   // A long URL always gets a short label; the title keeps the whole URL.
   const repeats = typeof label === "string" && repeatsUrl(label, href);
   const short = repeats
-    ? ((isShortened ? forgeLabel(href) : null) ?? longUrlLabel(href))
+    ? (pageTitle ?? (isShortened ? forgeLabel(href) : null) ?? longUrlLabel(href))
     : null;
   return (
     <a
-      key={key}
       href={href}
       title={title ?? (short ? href : undefined)}
       className={TEXT_LINK}
@@ -161,7 +151,7 @@ function webAnchor(
 
 /**
  * Plain text with each bare URL as a link that opens outside the app (#446). The parts are
- * plain `a` elements, so `JustifiedProse` still measures the line. A `file:///` URL opens
+ * rendered from the original URLs. A `file:///` URL opens
  * the file preview of the app instead (#449).
  */
 export function linkedText(
@@ -179,6 +169,6 @@ export function linkedText(
         ? fileUrlLink(location.path, part.url, openPath, index, location.line)
         : part.url;
     }
-    return webAnchor(part.url, part.url, undefined, false, index);
+    return <WebLink key={index} href={part.url} label={part.url} isShortened={false} />;
   });
 }

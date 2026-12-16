@@ -6159,10 +6159,13 @@ function UserMessageParts({
   const hasInlineChip = shown.some((part) => part.type !== 'text');
   return (
     <div className="contents" onCopy={copyWithPastes}>
-      {shown.map((part) =>
+      {shown.map((part, index) =>
         part.type === 'text' ? (
           hasInlineChip || !part.text ? (
-            <span key={part.key}>{linkedText(part.text, openPath)}</span>
+            <span key={part.key}>
+              {index > 0 && shown[index - 1].type !== 'text' && /^[\p{L}\p{N}]/u.test(part.text) ? ' ' : null}
+              {linkedText(part.text, openPath)}
+            </span>
           ) : (
             <UserRequestText key={part.key} text={part.text} openPath={openPath} />
           )
