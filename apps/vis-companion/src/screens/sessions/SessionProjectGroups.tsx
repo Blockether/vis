@@ -17,6 +17,7 @@ import {
 } from 'react';
 
 import {
+  archiveRefusal,
   SessionRow,
   type SessionListActions,
   type SessionRowCommands,
@@ -1323,9 +1324,11 @@ export const ProjectGroup = memo(function ProjectGroup({
     () => new Set(shownGroups.filter((group) => group.archived_at != null).map((group) => group.id)),
     [shownGroups],
   );
+  const [pendingArchives, setPendingArchives] = useState<ReadonlySet<string>>(() => new Set());
   const paints = useCallback(
     (session: Session) => {
       if (searching) return true;
+      if (pendingArchives.has(session.id)) return false;
       const gid = typeof session.group_id === 'string' ? session.group_id : '';
       if (!gid) return sessionIsArchived(session) === isSessionRevealing;
       const archivedByGroup =
@@ -1334,7 +1337,7 @@ export const ProjectGroup = memo(function ProjectGroup({
           : archivedGroupIds.has(gid);
       return (sessionIsArchived(session) || archivedByGroup) === isGroupRevealing;
     },
-    [searching, groupArchive, archivedGroupIds, isGroupRevealing, isSessionRevealing],
+    [searching, pendingArchives, groupArchive, archivedGroupIds, isGroupRevealing, isSessionRevealing],
   );
   // Keep the gateway order as liveness and content recency change on this page.
   const rows = useMemo(() => {
@@ -2124,9 +2127,18 @@ export const ProjectGroup = memo(function ProjectGroup({
   // other rows go first; a refusal keeps the clicked row, its note and the refused rows.
   const putAway = rowActions.commands.archive;
   const putAwaySession = putAway ? async (session: Session, rowConn: GatewayConn, away: boolean) => {
-    const moved = await putAway(session, rowConn, away);
-    setRefiled((held) => new Map(held).set(moved.id, moved));
-    return moved;
+    setPendingArchives((ids) => new Set(ids).add(session.id));
+    try {
+      const moved = await putAway(session, rowConn, away);
+      setRefiled((held) => new Map(held).set(moved.id, moved));
+      return moved;
+    } finally {
+      setPendingArchives((ids) => {
+        const next = new Set(ids);
+        next.delete(session.id);
+        return next;
+      });
+    }
   } : undefined;
   const archiveSelected = putAwaySession ? async (session: Session, rowConn: GatewayConn, away: boolean) => {
     const held = latestSelectedIds.current;
@@ -2138,19 +2150,23 @@ export const ProjectGroup = memo(function ProjectGroup({
     // An archive changes the project's page and its count (#387). Read both again after the
     // batch, also after a refusal, so that the rows below move up without a poll.
     return (async () => {
-      let failed = 0;
-      for (const row of others) {
-        try {
-          await putAwaySession(row, rowConn, away);
-        } catch {
-          failed += 1;
-        }
-      }
+      setDropFailure(null);
+      const results = await Promise.allSettled(
+        [session, ...others].map((row) => putAwaySession(row, rowConn, away)),
+      );
+      const failed = results.filter((result) => result.status === 'rejected').length;
+      const first = results[0];
       if (failed > 0) {
         const verb = away ? 'archived' : 'unarchived';
-        throw new Error(`${failed} of ${others.length + 1} sessions could not be ${verb}.`);
+        const message = results.length === 1 && first.status === 'rejected'
+          ? archiveRefusal(first.reason, !away)
+          : `${failed} of ${results.length} sessions could not be ${verb}.`;
+        // The row that opened the menu may no longer be mounted.
+        if (!searching || first.status === 'fulfilled') setDropFailure(message);
+        throw new Error(message);
       }
-      return await putAwaySession(session, rowConn, away);
+      if (first.status === 'rejected') throw first.reason;
+      return first.value;
     })().finally(() => {
       setGroupsRead((read) => read + 1);
     });

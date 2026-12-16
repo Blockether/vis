@@ -1153,6 +1153,20 @@ describe('ProjectGroup groups', () => {
       expect(screen.queryByRole('checkbox')).toBeNull();
     });
 
+    it('hides a session before the archive reply and restores it on refusal', async () => {
+      let refuse!: (error: Error) => void;
+      const pending = new Promise<Session>((_, reject) => { refuse = reject; });
+      mount(undefined, undefined, '', ROWS, undefined, () => pending);
+      await enter();
+      fireEvent.click(checkbox(ROWS[0]));
+      const menu = await openActions(groupActions);
+      fireEvent.click(menu.getByRole('button', { name: 'Archive' }));
+      expect(surface(ROWS[0].id)).toBeNull();
+      await act(async () => refuse(new Error('offline')));
+      expect(surface(ROWS[0].id)).not.toBeNull();
+      expect(screen.getByText(/1 of 1 sessions could not be archived/)).toBeTruthy();
+    });
+
     it('archives the selected rows', async () => {
       const archive = vi.fn(async (row: Session) => ({ ...row, archived_at: PUT_AWAY }));
       mount(undefined, undefined, '', ROWS, undefined, archive);

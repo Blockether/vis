@@ -102,7 +102,7 @@ const STILL_WORKING = 'This session is still active. Archive it once its turn is
  * started a turn between the press and the PATCH is refused by the GATEWAY for the reason
  * the row refuses it itself, so both answers read the same.
  */
-function archiveRefusal(cause: unknown, wasAway: boolean): string {
+export function archiveRefusal(cause: unknown, wasAway: boolean): string {
   const busy =
     cause instanceof GatewayError &&
     cause.status === 409 &&
