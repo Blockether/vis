@@ -121,15 +121,20 @@ it('uses compact icons beside the file search field', () => {
   }
 });
 
-it('marks the file browser toggle while the tree is visible', async () => {
-  setup(true);
+it('keeps the tree open beside file tabs until manually collapsed', async () => {
+  const { onOpen } = setup(true);
   const toggle = screen.getByLabelText('Browse files');
-  fireEvent.click(toggle);
-  await screen.findByText('src');
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  fireEvent.click(await screen.findByText('README.md'));
+  expect(onOpen).toHaveBeenCalledWith('README.md');
+  expect(screen.getByText('src')).toBeVisible();
   expect(toggle).toHaveAttribute('aria-expanded', 'true');
   expect(toggle).toHaveClass('aria-expanded:bg-accent');
   fireEvent.click(toggle);
   expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByLabelText('Project files')).toBeNull();
+  fireEvent.click(toggle);
+  expect(screen.getByText('src')).toBeVisible();
 });
 
 it('toggles hidden paths by button and keyboard without losing the query', async () => {

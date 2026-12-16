@@ -84,7 +84,7 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
   const [hidden, setHidden] = useVisitState(key('hidden'), false);
   const [revision, setRevision] = useVisitState(key('revision'), 0);
   const [expanded, setExpanded] = useVisitState(key('expanded'), new Set<string>());
-  const [visible, setVisible] = useVisitState(key('visible'), false);
+  const [visible, setVisible] = useVisitState(key('visible'), true);
   const show = !hasFiles || visible || !!query;
   function toggleHidden() {
     setHidden((value) => !value);
@@ -144,7 +144,6 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
       <Button key={file.name} variant="plain" title={`${file.name} · ${file.size}`} className={rowClass}
         onClick={() => {
           onOpen(file.name);
-          setVisible(false);
           if (query) search('');
         }}>
         <FileTypeIcon path={file.name} className="size-4 shrink-0 text-dialog-hint" />
