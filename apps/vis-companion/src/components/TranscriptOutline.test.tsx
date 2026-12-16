@@ -88,7 +88,7 @@ describe('TranscriptOutline rail', () => {
     vi.spyOn(card, 'getBoundingClientRect').mockReturnValue(new DOMRect(600, 0, 288, 120));
     const first = screen.getByRole('button', { name: ENTRIES[0].label });
     const second = screen.getByRole('button', { name: ENTRIES[1].label });
-    expect(first).toHaveTextContent('01');
+    expect(first).toHaveTextContent('T1');
     fireEvent.pointerEnter(first, { pointerType: 'mouse' });
     act(() => vi.advanceTimersByTime(100));
     fireEvent.pointerLeave(first, { pointerType: 'mouse' });
@@ -96,7 +96,21 @@ describe('TranscriptOutline rail', () => {
     act(() => vi.advanceTimersByTime(100));
     expect(screen.queryByRole('tooltip')).toBeNull();
     act(() => vi.advanceTimersByTime(100));
-    expect(screen.getByRole('tooltip')).toHaveTextContent('02 / 2');
+    const tooltip = screen.getByRole('tooltip');
+    expect(tooltip).toHaveTextContent('T2 / 2');
+    expect(tooltip).not.toHaveTextContent('Done');
+    expect(screen.queryByRole('img', { name: 'Running' })).toBeNull();
+  });
+
+  it('marks a running turn with a dot instead of text', () => {
+    vi.useFakeTimers();
+    render(<Outline entries={[ENTRIES[0], { ...ENTRIES[1], status: 'running' }]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Jump to a message' }), { detail: 1 });
+    vi.spyOn(screen.getByRole('dialog'), 'getBoundingClientRect').mockReturnValue(new DOMRect(600, 0, 288, 120));
+    fireEvent.pointerEnter(screen.getByRole('button', { name: ENTRIES[1].label }), { pointerType: 'mouse' });
+    act(() => vi.advanceTimersByTime(200));
+    expect(screen.getByRole('tooltip')).not.toHaveTextContent('Running');
+    expect(screen.getByRole('img', { name: 'Running' })).toHaveClass('rounded-full', 'bg-accent');
   });
 
   it('brightens the dim rail on the first tap, and opens the card on the next', () => {

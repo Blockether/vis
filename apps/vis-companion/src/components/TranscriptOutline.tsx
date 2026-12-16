@@ -68,7 +68,7 @@ const TRANSCRIPT_OUTLINE_ROW_CLASS =
 const ROW_ESTIMATE = 44;
 const PREVIEW_DELAY_MS = 180;
 
-const turnNumber = (index: number) => String(index + 1).padStart(2, '0');
+const turnNumber = (index: number) => `T${index + 1}`;
 
 /** How long a mouse rests on the rail before the card opens, in milliseconds. */
 const HOVER_OPEN_MS = 120;
@@ -85,10 +85,9 @@ type Listing = 'reading' | 'failed' | readonly OutlineEntry[];
 /** How far a finger moves on the rail before a tap becomes a scrub, in pixels. */
 const SCRUB_SLOP = 8;
 
-/** The word for each state of an answer in the preview, and its color. */
-const STATUS_TEXT: Record<OutlineStatus, { label: string; tone: string }> = {
-  done: { label: 'Done', tone: 'text-ok' },
-  running: { label: 'Running', tone: 'text-accent-ink' },
+const STATUS_TEXT: Record<OutlineStatus, { label: string; tone: string } | null> = {
+  done: null,
+  running: null,
   queued: { label: 'Queued', tone: 'text-warn' },
   waiting: { label: 'Waiting', tone: 'text-warn' },
   cancelled: { label: 'Cancelled', tone: 'text-err' },
@@ -740,6 +739,9 @@ export function TranscriptOutline({
                 {turnNumber(preview.index)} / {count}
                 {preview.entry.isCouncil && ' · council'}
               </p>
+              {preview.entry.status === 'running' && (
+                <span role="img" aria-label="Running" className="size-2 shrink-0 self-center rounded-full bg-accent" />
+              )}
               {previewStatus && <p className={`shrink-0 font-bold ${previewStatus.tone}`}>{previewStatus.label}</p>}
             </div>
             <p className={`mt-1 ${preview.entry.isCouncilNote ? 'truncate' : 'line-clamp-3'} text-body font-semibold text-dialog-foreground`}>
