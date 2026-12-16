@@ -1,7 +1,7 @@
 import { useId, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
-type Choice = { id: string; label: string; hint?: string };
+type Choice = { id: string; label: string; icon?: ReactNode; hint?: string };
 
 export function Tabs({ label, choices, selected, onSelect, children, className, panelClassName, bar }: {
   label?: string;
@@ -31,6 +31,7 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
           title={choice.hint}
           className={cn(
             'app-focus-ring shrink-0 px-3 font-mono text-ui',
+            choice.icon && 'inline-flex items-center gap-1.5',
             bar
               ? index === selectedAt
                 ? 'bg-accent font-bold text-accent-foreground'
@@ -53,6 +54,7 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
             onSelect(choices[next].id);
           }}
         >
+          {choice.icon}
           {choice.label}
         </button>
       ))}

@@ -9,6 +9,10 @@ import {
   FileDiff,
   CodeXml,
   SquareTerminal,
+  FolderOpen,
+  GitPullRequest,
+  Radio,
+  Terminal,
   GitCommitHorizontal,
   GitBranch,
   List,
@@ -181,6 +185,12 @@ function Mark({
  * face is centred by its own box and must never be nudged.
  */
 export const MARK_NUDGE = 'translate-y-[2px]';
+
+const sidebarMarks = { files: FolderOpen, review: GitPullRequest, processes: Terminal, live: Radio };
+
+export function SidebarTabIcon({ tab }: { tab: keyof typeof sidebarMarks }) {
+  return <Mark icon={sidebarMarks[tab]} className="size-3.5" />;
+}
 
 /** The mark of an ATTACHMENT. */
 export function ClipIcon({ className }: { className?: string }) {

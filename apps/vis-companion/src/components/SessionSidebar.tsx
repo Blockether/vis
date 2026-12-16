@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import type { GatewayClient } from '../lib/gateway';
+import { SidebarTabIcon } from './icons';
 import { FileFinder } from './FileFinder';
 import { CloseButton } from './ui/button';
 import { sessionBarClass } from './SessionHeader';
@@ -21,10 +22,10 @@ type Props = {
 
 export function SessionSidebar({ client, sid, selected, onSelect, onOpen, onClose, files, review, processes, live }: Props) {
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
-  const choices = [{ id: 'files', label: 'Files' }];
-  if (review) choices.push({ id: 'review', label: 'Review' });
-  if (processes) choices.push({ id: 'processes', label: 'Processes' });
-  if (live) choices.push({ id: 'live', label: 'Live' });
+  const choices = [{ id: 'files', label: 'Files', icon: <SidebarTabIcon tab="files" /> }];
+  if (review) choices.push({ id: 'review', label: 'Review', icon: <SidebarTabIcon tab="review" /> });
+  if (processes) choices.push({ id: 'processes', label: 'Processes', icon: <SidebarTabIcon tab="processes" /> });
+  if (live) choices.push({ id: 'live', label: 'Live', icon: <SidebarTabIcon tab="live" /> });
   const active = choices.some((item) => item.id === selected) ? selected : 'files';
   return (
     <aside aria-label="Session sidebar" className="relative flex h-full min-h-0 min-w-0 flex-col bg-panel text-fg">
