@@ -145,6 +145,10 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.manual_run }}
           path: ${{ runner.temp }}/release-inputs/manual
+      - uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/runtime-builds
+          key: runtime-builds-${{ inputs.target }}-${{ hashFiles('bin/release', 'contract/engine/runtimes.lock') }}
       - name: Install native session build tools
         if: endsWith(inputs.target, '-pc-windows-msvc')
         shell: C:/msys64/usr/bin/bash.exe --noprofile --norc -eo pipefail {0}
@@ -153,6 +157,7 @@ jobs:
           pacman -Sy --needed --noconfirm make ${{ inputs.target == 'aarch64-pc-windows-msvc' && 'mingw-w64-clang-aarch64-clang' || 'mingw-w64-x86_64-gcc' }}
       - name: Build and verify release archives
         env:
+          VIS_RUNTIME_BUILD_CACHE: ${{ runner.temp }}/runtime-builds
           MANUAL_RUN: ${{ inputs.manual_run }}
         shell: bash
         run: |

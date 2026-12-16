@@ -25,6 +25,52 @@ class ReleaseTest(unittest.TestCase):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
         self.work = Path(work.name)
+        cache = patch.dict(os.environ, {"VIS_RUNTIME_BUILD_CACHE": str(self.work / "cache")})
+        cache.start()
+        self.addCleanup(cache.stop)
+
+    def test_runtime_cache_reuses_only_verified_copies_for_the_same_build(self):
+        prepare = RELEASE["prepare_runtime"]
+        calls = []
+
+        def build(args, **kwargs):
+            calls.append(args)
+            package = Path(args[-1])
+            package.mkdir()
+            (package / "vis-runtime.json").write_text('{"id":"example","version":"1"}')
+            (package / "engine").write_bytes(b"checked")
+
+        def stage(name, url="url", revision="pin", target="linux-x64"):
+            work = self.work.resolve() / name
+            work.mkdir()
+            def git(*args):
+                return revision if "rev-parse" in args else ""
+            with patch.dict(prepare.__globals__, {"runtime_git": git}), patch.object(subprocess, "run", build):
+                package, runtime, version = prepare(work, url, revision, target)
+            self.assertEqual((runtime, version), ("example", "1"))
+            engine = package / "engine"
+            self.assertEqual(engine.read_bytes(), b"checked")
+            return engine
+
+        first = stage("first")
+        first.write_bytes(b"modified")
+        with self.assertRaises(FileExistsError):
+            prepare(first.parent.parent, "url", "pin", "linux-x64")
+        self.assertEqual(first.read_bytes(), b"modified")
+        stage("again")
+        self.assertEqual(len(calls), 1)
+        cached, = (self.work / "cache").rglob("engine")
+        cached.write_bytes(b"damaged")
+        stage("repair")
+        stage("repaired")
+        self.assertEqual(len(calls), 2)
+        stage("new-pin", revision="new")
+        stage("new-target", target="linux-arm64")
+        stage("new-repo", url="another")
+        self.assertEqual(len(calls), 5)
+        with patch.dict(os.environ, {"VIS_RUNTIME_BUILD_CACHE": ""}):
+            stage("disabled")
+        self.assertEqual(len(calls), 6)
 
     def test_manual_requires_the_source_id_and_regular_files(self):
         manual = self.work / "manual"

@@ -184,6 +184,12 @@ For distribution, run `bin/sign-macos-release --notarize <zip>` on a signed ZIP.
 
 ## Runtime packages on a new home
 
+The packer and staging command reuse built packages from `~/.cache/vis/runtime-builds`.
+A change to the repository URL, pin, target or `bin/release` starts a new build.
+Each use checks a separate copy before packaging. Use a private, trusted directory:
+the digest catches damaged files, not a malicious cache writer. Set `VIS_RUNTIME_BUILD_CACHE`
+to change the directory or set it to an empty string to force a fresh build after toolchain changes.
+
 On macOS or Linux, stage packages in a fresh test home.
 
 ```sh

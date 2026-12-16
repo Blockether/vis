@@ -342,8 +342,70 @@ def package_command(source, target, stage, shell_path, windows=os.name == "nt"):
     return [BASH, shell_path(source / "build-package"), target, shell_path(stage)]
 
 
+def runtime_digest(package, key):
+    digest = hashlib.sha256(key.encode())
+    for path in sorted(package.rglob("*")):
+        mode = path.lstat().st_mode
+        content = sha256(path) if stat.S_ISREG(mode) else None
+        digest.update(json.dumps([path.relative_to(package).as_posix(), mode, content]).encode())
+    return digest.hexdigest()
+
+
+def runtime_cache(url, revision, target):
+    override = os.getenv("VIS_RUNTIME_BUILD_CACHE")
+    if override == "":
+        return None
+    root = Path(override) if override else Path.home() / ".cache/vis/runtime-builds"
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = root.lstat()
+    if not stat.S_ISDIR(info.st_mode) or (os.name != "nt" and (info.st_uid != os.getuid() or info.st_mode & 0o022)):
+        raise ValueError("Use a private runtime build cache directory.")
+    inputs = [url, revision, target, sha256(Path(__file__))]
+    return root.resolve() / hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
+
+
 def prepare_runtime(work, url, revision, target):
     stage = work / "package"
+    if stage.exists() or stage.is_symlink():
+        raise FileExistsError(stage)
+    entry = runtime_cache(url, revision, target)
+    if entry and entry.is_dir():
+        try:
+            source = entry / "package"
+            validate_runtime(source)
+            expected = (entry / "digest").read_text(encoding="ascii")
+            with tempfile.TemporaryDirectory(dir=work) as tmp:
+                copy = Path(tmp) / "package"
+                shutil.copytree(source, copy, symlinks=True)
+                _, runtime, version = validate_runtime(copy)
+                if runtime_digest(copy, entry.name) == expected:
+                    copy.rename(stage)
+                    return stage, runtime, version
+        except (OSError, ValueError, KeyError, TypeError):
+            pass  # An incomplete or invalid copy is never a release input.
+        with tempfile.TemporaryDirectory(dir=entry.parent) as stale:
+            try:
+                entry.rename(Path(stale) / "discard")
+            except FileNotFoundError:
+                pass  # Another builder already discarded this entry.
+
+    build_runtime(stage, url, revision, target)
+    result = validate_runtime(stage)
+    if entry:
+        # Publish only a complete entry. Staging and signing never edit the cache.
+        with tempfile.TemporaryDirectory(dir=entry.parent) as tmp:
+            pending = Path(tmp) / "pending"
+            shutil.copytree(stage, pending / "package")
+            (pending / "digest").write_text(runtime_digest(stage, entry.name), encoding="ascii")
+            try:
+                pending.rename(entry)
+            except OSError:
+                if not entry.is_dir():
+                    raise
+    return result
+
+
+def build_runtime(stage, url, revision, target):
     # Cargo must not find the gateway workspace above the runtime source.
     with tempfile.TemporaryDirectory(prefix="vis-runtime-source-") as temporary:
         source = Path(temporary).resolve()
@@ -364,6 +426,9 @@ def prepare_runtime(work, url, revision, target):
         sp.run(package_command(source, target, stage, shell_path), cwd=source, env=env, check=True)
         if runtime_git("git", "-C", source, "status", "--porcelain", "--untracked-files=no"):
             raise ValueError("The runtime build changed its tracked source.")
+
+
+def validate_runtime(stage):
     if not stage.is_dir() or stage.resolve() != stage:
         raise ValueError("Use a regular package directory.")
     descriptor_path = stage / "vis-runtime.json"
