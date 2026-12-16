@@ -65,7 +65,10 @@ const TRANSCRIPT_OUTLINE_ROW_CLASS =
   'flex w-full items-baseline gap-2 px-3 py-2.5 text-left text-ui transition-colors duration-150 focus-visible:bg-hover focus-visible:text-dialog-foreground focus-visible:outline-none motion-reduce:transition-none mouse:py-1.5';
 
 /** An estimate of the height of one row, used only until the open card is measured. */
-const ROW_ESTIMATE = 36;
+const ROW_ESTIMATE = 44;
+const PREVIEW_DELAY_MS = 180;
+
+const turnNumber = (index: number) => String(index + 1).padStart(2, '0');
 
 /** How long a mouse rests on the rail before the card opens, in milliseconds. */
 const HOVER_OPEN_MS = 120;
@@ -385,9 +388,9 @@ export function TranscriptOutline({
 
   const onLeave = (event: ReactPointerEvent) => {
     if (event.pointerType !== 'mouse') return;
+    cancelTimer();
     setPreview(null);
-    if (!isOpen) cancelTimer();
-    else if (!pressedRef.current) later(HOVER_CLOSE_MS, close);
+    if (isOpen && !pressedRef.current) later(HOVER_CLOSE_MS, close);
   };
 
   // The arrow keys move between the rows, as in a list.
@@ -647,7 +650,7 @@ export function TranscriptOutline({
             ref={cardRef}
             role="dialog"
             aria-label="Jump to a message"
-            className="fixed z-50 overflow-y-auto overscroll-contain border border-dialog-edge bg-panel py-1 shadow-float transition-opacity duration-150 starting:opacity-0 motion-reduce:transition-none"
+            className="fixed z-50 overflow-y-auto overscroll-contain border border-dialog-edge/40 bg-panel py-1 shadow-md transition-opacity duration-150 starting:opacity-0 motion-reduce:transition-none"
             style={{
               left: place.left,
               top: place.top,
@@ -686,22 +689,29 @@ export function TranscriptOutline({
                       }
                       className={cn(
                         TRANSCRIPT_OUTLINE_ROW_CLASS,
-                        isCurrent ? 'font-bold text-dialog-foreground' : 'text-dialog-hint mouse:hover:text-dialog-foreground',
+                        isCurrent ? 'bg-hover font-semibold text-dialog-foreground' : 'text-dialog-hint mouse:hover:bg-hover/60 mouse:hover:text-dialog-foreground',
                       )}
                       onClick={() => jump(entry.id, base + index)}
                       onPointerEnter={(event) => {
                         if (event.pointerType === 'mouse') {
-                          showRow(event.currentTarget, entry, base + index);
+                          const row = event.currentTarget;
+                          setPreview(null);
+                          later(PREVIEW_DELAY_MS, () => showRow(row, entry, base + index));
                         }
                       }}
+                      onPointerLeave={cancelTimer}
                       onFocus={(event) => {
                         // A press also focuses the row, but only a key shows its preview.
                         if (event.currentTarget.matches(':focus-visible')) {
+                          cancelTimer();
                           showRow(event.currentTarget, entry, base + index);
                         }
                       }}
                     >
-                      <span className="min-w-0 flex-1 truncate">{entry.label}</span>
+                      <span aria-hidden className="shrink-0 text-meta font-normal tabular-nums text-dialog-hint/70">
+                        {turnNumber(base + index)}
+                      </span>
+                      <span className="line-clamp-2 min-w-0 flex-1 [overflow-wrap:anywhere]">{entry.label}</span>
                       {entry.isCouncil && (
                         <span className="shrink-0 text-meta font-normal uppercase tracking-[0.08em] text-dialog-hint">
                           council
@@ -722,17 +732,17 @@ export function TranscriptOutline({
             ref={previewRef}
             id={previewId}
             role="tooltip"
-            className="pointer-events-none fixed z-50 border border-dialog-edge bg-panel px-3 py-2.5 shadow-float transition-opacity duration-150 starting:opacity-0 motion-reduce:transition-none"
+            className="pointer-events-none fixed z-50 border border-dialog-edge/40 bg-panel px-3 py-2.5 shadow-md transition-opacity duration-150 starting:opacity-0 motion-reduce:transition-none"
             style={{ left: previewPlace.left, top: previewPlace.top, width: previewPlace.width }}
           >
             <div className="flex items-baseline justify-between gap-3 text-meta uppercase tracking-[0.08em]">
               <p className="min-w-0 text-dialog-hint">
-                Message {preview.index + 1} of {count}
+                {turnNumber(preview.index)} / {count}
                 {preview.entry.isCouncil && ' · council'}
               </p>
               {previewStatus && <p className={`shrink-0 font-bold ${previewStatus.tone}`}>{previewStatus.label}</p>}
             </div>
-            <p className={`mt-1 ${preview.entry.isCouncilNote ? 'truncate' : 'line-clamp-3'} text-body font-bold text-dialog-foreground`}>
+            <p className={`mt-1 ${preview.entry.isCouncilNote ? 'truncate' : 'line-clamp-3'} text-body font-semibold text-dialog-foreground`}>
               {preview.entry.label}
             </p>
             {preview.entry.answer && (

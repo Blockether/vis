@@ -80,6 +80,25 @@ describe('TranscriptOutline rail', () => {
     expect(rail).toHaveClass('opacity-35');
   });
 
+  it('previews only the row the mouse rests on', () => {
+    vi.useFakeTimers();
+    render(<Outline />);
+    fireEvent.click(screen.getByRole('button', { name: 'Jump to a message' }), { detail: 1 });
+    const card = screen.getByRole('dialog');
+    vi.spyOn(card, 'getBoundingClientRect').mockReturnValue(new DOMRect(600, 0, 288, 120));
+    const first = screen.getByRole('button', { name: ENTRIES[0].label });
+    const second = screen.getByRole('button', { name: ENTRIES[1].label });
+    expect(first).toHaveTextContent('01');
+    fireEvent.pointerEnter(first, { pointerType: 'mouse' });
+    act(() => vi.advanceTimersByTime(100));
+    fireEvent.pointerLeave(first, { pointerType: 'mouse' });
+    fireEvent.pointerEnter(second, { pointerType: 'mouse' });
+    act(() => vi.advanceTimersByTime(100));
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    act(() => vi.advanceTimersByTime(100));
+    expect(screen.getByRole('tooltip')).toHaveTextContent('02 / 2');
+  });
+
   it('brightens the dim rail on the first tap, and opens the card on the next', () => {
     narrowScreen();
     render(<Outline />);
