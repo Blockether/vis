@@ -29,6 +29,25 @@ function show(client: GatewayClient, line?: number) {
   render(<FilePreview client={client} sid="session-1" path={PATH} line={line} onClose={vi.fn()} />);
 }
 
+it('accounts for the inset of the close mark at the right edge', async () => {
+  show(gateway());
+  await screen.findByText('twelve');
+  expect(screen.getByLabelText('Close app.ts').parentElement).toHaveClass('pl-3', 'pr-0');
+});
+
+it('switches the phone sheet between Markdown source and preview', async () => {
+  const path = 'CHANGELOG.md';
+  const client = gateway({ readPath: vi.fn().mockResolvedValue({
+    kind: 'text', path, line: 1, first_line: 1, lines: ['# Changes'], is_truncated: false, size_bytes: 9,
+  }) });
+  render(<FilePreview client={client} sid="session-1" path={path} onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole('radio', { name: 'Preview' }));
+  expect(await screen.findByRole('heading', { name: 'Changes' })).toBeVisible();
+  fireEvent.click(screen.getByRole('radio', { name: 'Source' }));
+  expect(screen.queryByRole('heading', { name: 'Changes' })).toBeNull();
+  expect(client.readPath).toHaveBeenCalledTimes(1);
+});
+
 it('reads the file where the session is being read, standing at the pressed line', async () => {
   const client = gateway();
   show(client, 12);

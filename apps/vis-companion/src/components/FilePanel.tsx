@@ -12,7 +12,7 @@ import type { GatewayClient } from "../lib/gateway";
 import { fileCommentsPrompt, type FileComment } from "../lib/file-comments";
 import type { OpenFile } from "../lib/open-files";
 import { homeifyPath } from "../lib/path";
-import { fileName, useSessionFile } from "../lib/session-file";
+import { fileName, useSessionFile, type SessionFileRead } from "../lib/session-file";
 import { FileBody, type LineComments } from "./FileView";
 import { FileTypeIcon } from "./icons";
 import { OpenInMenu } from "./OpenInMenu";
@@ -33,15 +33,13 @@ function splitPath(path: string): [string, string] {
  * The row above a file: its folder and name, the line, Preview and Open in. The side
  * panel and the phone sheet share it, so a file looks the same in both.
  */
-export function FilePathBar({
+function FilePathBar({
   client,
   sid,
   path,
   line,
   onFailure,
   onClose,
-  closeLabel,
-  tabbed = false,
   children,
 }: {
   client: GatewayClient;
@@ -51,20 +49,18 @@ export function FilePathBar({
   onFailure: (failure: string | null) => void;
   /** A close control at the end, for a sheet without its own band. */
   onClose?: () => void;
-  closeLabel?: string;
-  tabbed?: boolean;
   children?: ReactNode;
 }) {
   // The home folder shows as `~`, as in the TUI.
   const [folder, name] = splitPath(homeifyPath(path));
   return (
-    <div className="flex min-h-8 shrink-0 items-center gap-2 border-b border-edge pl-3 pr-2 font-mono text-chip mouse:min-h-7">
+    <div className={cn("flex min-h-8 shrink-0 items-center gap-2 border-b border-edge pl-3 font-mono text-chip mouse:min-h-7", onClose ? "pr-0" : "pr-2")}>
       <div className="flex min-w-0 flex-1 items-center gap-1">
         <p className="flex min-w-0 items-baseline" title={homeifyPath(path)}>
           <span className="min-w-0 truncate text-dialog-hint [direction:rtl]">
             <bdi>{folder}</bdi>
           </span>
-          {!tabbed && <span className="shrink-0 font-semibold text-white">{name}</span>}
+          {onClose && <span className="truncate font-semibold text-white">{name}</span>}
           {line !== undefined && (
             <span className="ml-2 shrink-0 tabular-nums text-accent-ink">
               L{line}
@@ -83,7 +79,7 @@ export function FilePathBar({
       {onClose && (
         <CloseButton
           size="sm"
-          aria-label={closeLabel ?? `Close ${name}`}
+          aria-label={`Close ${name}`}
           onClick={onClose}
         />
       )}
@@ -103,12 +99,30 @@ function OpenFileView({
   notes: LineComments;
 }) {
   const read = useSessionFile(client, sid, file.path, file.line);
+  return <SessionFileView client={client} sid={sid} file={file} read={read} notes={notes} />;
+}
+
+export function SessionFileView({
+  client,
+  sid,
+  file,
+  read,
+  notes,
+  onClose,
+}: {
+  client: GatewayClient;
+  sid: string;
+  file: OpenFile;
+  read: SessionFileRead;
+  notes?: LineComments;
+  onClose?: () => void;
+}) {
   const [preview, setPreview] = useState(false);
   const markdown = read.file?.kind === "text" && read.file.lines.length > 0 && isMarkdownMedia(undefined, file.path);
   return (
     <>
       <FilePathBar
-        tabbed
+        onClose={onClose}
         client={client}
         sid={sid}
         path={file.path}
@@ -116,7 +130,7 @@ function OpenFileView({
         onFailure={read.setFailure}
       >
         {markdown && (
-          <ToggleGroup type="single" variant="compact" aria-label="Markdown view"
+          <ToggleGroup type="single" variant="compact" className="shrink-0" aria-label="Markdown view"
             value={preview ? "preview" : "source"} onValueChange={(mode) => setPreview(mode === "preview")}>
             <ToggleGroupItem value="source">Source</ToggleGroupItem>
             <ToggleGroupItem value="preview">Preview</ToggleGroupItem>

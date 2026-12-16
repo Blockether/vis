@@ -1,8 +1,7 @@
 import type { GatewayClient } from '../lib/gateway';
 import { fileName, useSessionFile } from '../lib/session-file';
-import { FileBody } from './FileView';
 import { ImageViewer } from './ImageViewer';
-import { FilePathBar } from './FilePanel';
+import { SessionFileView } from './FilePanel';
 import { Dialog } from '@/components/ui/dialog';
 
 /**
@@ -57,18 +56,14 @@ export function FilePreview({
           onClose();
         }}
       >
-        <FilePathBar
+        <SessionFileView
+          key={`${path}:${line ?? ''}`}
           client={client}
           sid={sid}
-          path={path}
-          line={line}
-          onFailure={read.setFailure}
+          file={{ path, line }}
+          read={read}
           onClose={onClose}
-          closeLabel={`Close ${name}`}
         />
-        <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-code py-1 font-mono text-chip">
-          <FileBody client={client} path={path} line={line} read={read} />
-        </div>
       </section>
     </Dialog>
   );
