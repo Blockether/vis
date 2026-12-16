@@ -942,13 +942,9 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             }
             let mut queue = slot.queue.clone();
             queue.set_draining(this.0.draining.get());
-            let prediction = prediction_provider
-                .filter(|_| landing == Landing::Completed)
-                .and_then(|provider| {
-                    let prose = content.iter().rev().find(|part| part["type"] == "prose")?;
-                    let answer = prose["markdown"].as_str()?;
-                    Some((provider, answer.chars().take(3000).collect::<String>()))
-                });
+            let answer = content.iter().rev().find(|part| part["type"] == "prose")
+                .and_then(|part| part["markdown"].as_str())
+                .map(|text| text.chars().take(3000).collect::<String>());
             let effects = queue.settle(&id, landing, this.wall_ms(), count, content);
             if let Err(error) = this
                 .transition(&mut slot, queue, effects, &facts, state.clone())
@@ -959,14 +955,14 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 if let Some(observation) = slot.observations.get_mut(&id) {
                     observation.terminal_content = None;
                 }
-                if slot.queue.running().is_none() && let Some((provider, answer)) = prediction {
-                    this.predict(&sid, &id, provider, request.clone(), answer);
+                if slot.queue.running().is_none() && let (Some(provider), Some(answer)) = (prediction_provider, answer.as_ref()) {
+                    this.predict(&sid, &id, provider, request.clone(), answer.clone());
                 }
             }
             slot.finish_settlement();
             drop(slot);
             // Only a successful turn earns the cosmetic model call.
-            this.title_after_turn(&sid, request, model_turn && landing == Landing::Completed);
+            this.title_after_turn(&sid, request, answer.unwrap_or_default(), model_turn && landing == Landing::Completed);
             if let (Some(row), Some(gw)) = (child, this.gateway()) {
                 let status = match landing {
                     Landing::UserCancelled => "cancelled",

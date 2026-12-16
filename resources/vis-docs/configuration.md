@@ -1122,13 +1122,14 @@ save secrets in the account-only `~/.vis/state.yml`. Trajectories show `[REDACTE
 
 ## Session titling
 
-Vis names the session at the first message. One short model call improves it after the turn.
+Vis names the session at the first message. After the turn, a small chat model uses the request and the start of the reply to improve the title.
+If no supported small model is available or the pinned model is not one, Vis keeps the local title.
 
 ```yaml
 titling:
   mode: llm             # llm | first_sentence | first_words | disabled
-  provider: zai-coding-plan   # optional: pin the title call
-  model: glm-4.7
+  provider: github-copilot   # optional: pin the title call
+  model: gpt-6-luna
 ```
 
 ## Gateway pairing address

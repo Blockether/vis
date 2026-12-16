@@ -112,7 +112,7 @@ fn settings_and_routes_follow_the_titling_block() {
         id: id.into(),
         label: String::new(),
         base_url: None,
-        models: vec![model("big", 5.0), model("small", 1.0)],
+        models: vec![model("big", 0.0), model("gpt-6-luna", 1.0)],
         reachable: true,
         available: true,
         managed: false,
@@ -135,22 +135,23 @@ fn settings_and_routes_follow_the_titling_block() {
     };
     assert_eq!(
         title_route(&titler, &Settings::default()),
-        (Some(route("zai-coding-plan", "small")), true)
+        Some(route("zai-coding-plan", "gpt-6-luna"))
     );
     assert_eq!(
         title_route(&titler, &settings),
-        (Some(route("zai-coding-plan", "small")), false)
+        Some(route("zai-coding-plan", "gpt-6-luna"))
     );
     let pinned = Settings::of(&json!({"titling":{"provider":"openai","model":"big"}}));
-    assert_eq!(
-        title_route(&titler, &pinned),
-        (Some(route("openai", "big")), false)
-    );
+    assert_eq!(title_route(&titler, &pinned), None);
+    assert!(title_call(&titler, &pinned, "sid", "hello", None, "").is_none());
     let plain = Titler {
         provider: Rc::new(Silent),
         fleet: vec![provider("openai")],
     };
-    assert_eq!(title_route(&plain, &Settings::default()), (None, true));
+    assert_eq!(
+        title_route(&plain, &Settings::default()),
+        Some(route("openai", "gpt-6-luna"))
+    );
 }
 
 #[test]
@@ -197,11 +198,7 @@ fn the_title_model_is_the_cheapest_then_the_fastest() {
             reasoning_effort: None,
         }],
     };
-    let pick = |models| {
-        title_route(&titler(models), &Settings::default())
-            .0
-            .map(|r| r.model)
-    };
+    let pick = |models| title_route(&titler(models), &Settings::default()).map(|r| r.model);
     assert_eq!(
         pick(vec![
             model("free-unknown", None),
@@ -218,7 +215,15 @@ fn the_title_model_is_the_cheapest_then_the_fastest() {
             model("glm-5.2", Some(1.0))
         ])
         .as_deref(),
-        Some("glm-5.1")
+        None
+    );
+    assert_eq!(
+        pick(vec![
+            model("claude-opus-4.8", Some(0.0)),
+            model("gpt-6-luna", None)
+        ])
+        .as_deref(),
+        Some("gpt-6-luna")
     );
     assert_eq!(speed::rank("claude-opus-4.8"), 1);
     assert_eq!(speed::rank("gemini-9-flash"), 3);

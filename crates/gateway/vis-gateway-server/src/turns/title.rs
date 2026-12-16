@@ -53,7 +53,13 @@ impl NativeTurns {
 
     /// After a successful turn, ask a model for a better title. The turn does
     /// not wait for it.
-    pub(super) fn title_after_turn(&self, sid: &str, request: String, succeeded: bool) {
+    pub(super) fn title_after_turn(
+        &self,
+        sid: &str,
+        request: String,
+        reply: String,
+        succeeded: bool,
+    ) {
         let Some(gw) = self.gateway().filter(|_| succeeded) else {
             return;
         };
@@ -65,7 +71,7 @@ impl NativeTurns {
         let work = self
             .0
             .titling
-            .after_turn(gw, titler, sid.to_owned(), request);
+            .after_turn(gw, titler, sid.to_owned(), request, reply);
         self.0.tasks.borrow_mut().spawn_local(work);
     }
 }

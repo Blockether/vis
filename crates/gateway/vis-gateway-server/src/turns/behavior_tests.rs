@@ -291,7 +291,21 @@ impl Factories for Scripted {
     fn titler(&self) -> Option<Titler> {
         self.titles.then(|| Titler {
             provider: Rc::new(Model(self.script.clone())),
-            fleet: Vec::new(),
+            fleet: vec![vis_llm_providers::router::Provider {
+                id: "github-copilot".into(),
+                label: String::new(),
+                base_url: None,
+                models: vec![vis_llm_providers::catalog::Model {
+                    name: "gpt-6-luna".into(),
+                    ..Default::default()
+                }],
+                reachable: true,
+                available: true,
+                managed: false,
+                shared: None,
+                reasoning_level: None,
+                reasoning_effort: None,
+            }],
         })
     }
 }
@@ -1038,8 +1052,8 @@ fn a_model_title_replaces_the_local_title_once() {
     run(async {
         let home = Home::new();
         let script = Rc::new(Script::default());
-        script.reply("Hi there.");
-        script.reply("```json\n{\"title\": \"Title: Friendly greeting.\"}\n```");
+        script.reply("Zawieszony podgląd logów zadań w tle.");
+        script.reply("```json\n{\"title\": \"Title: Zawieszony podgląd logów.\"}\n```");
         script.reply("Again.");
         let h = Harness::start(
             &home,
@@ -1053,10 +1067,13 @@ fn a_model_title_replaces_the_local_title_once() {
         .await;
         let sid = h.session(None).await;
         let turn = h
-            .submit(&sid, json!({"request":"hello. More text here"}))
+            .submit(
+                &sid,
+                json!({"request":"[IMAGE #1] Reading the output… i nic"}),
+            )
             .await;
         let tid = turn["turn_id"].as_str().unwrap().to_owned();
-        h.until(async || title(&h, &sid).await == "Friendly greeting")
+        h.until(async || title(&h, &sid).await == "Zawieszony podgląd logów")
             .await;
         assert_eq!(status(&h, &sid, &tid).await, "completed");
         {
@@ -1073,9 +1090,15 @@ fn a_model_title_replaces_the_local_title_once() {
             };
             assert!(text(0, 0).starts_with("You generate short chat/session titles."));
             assert!(text(0, 1).contains("title: string,"));
+            assert!(text(1, 1).contains("Zawieszony podgląd logów"));
+            assert_eq!(ask.route.as_ref().unwrap().model, "gpt-6-luna");
+            assert_eq!(
+                ask.turn_features.as_ref().unwrap()["provider_fallback"],
+                false
+            );
             assert_eq!(
                 text(1, 0),
-                "Previous title: <none>\nLatest user request:\nhello. More text here"
+                "Previous title: <none>\nLatest user request:\nReading the output… i nic"
             );
         }
         // A model title is final: the next turn asks for no title.
@@ -1085,7 +1108,7 @@ fn a_model_title_replaces_the_local_title_once() {
             .await;
         tokio::time::sleep(Duration::from_millis(20)).await;
         assert_eq!(script.calls.borrow().len(), 3);
-        assert_eq!(title(&h, &sid).await, "Friendly greeting");
+        assert_eq!(title(&h, &sid).await, "Zawieszony podgląd logów");
         h.stop().await;
     });
 }
@@ -1109,9 +1132,11 @@ fn title_after_cancellation_keeps_the_opening_topic() {
         let sid = h.session(None).await;
         let opening = "The session froze";
         h.turns.title_at_start(&sid, opening, true).await;
-        h.turns.title_after_turn(&sid, opening.into(), false);
+        h.turns
+            .title_after_turn(&sid, opening.into(), String::new(), false);
         h.turns.title_at_start(&sid, "OPRAW!P", true).await;
-        h.turns.title_after_turn(&sid, "OPRAW!P".into(), true);
+        h.turns
+            .title_after_turn(&sid, "OPRAW!P".into(), String::new(), true);
         h.until(async || title(&h, &sid).await == "Frozen session")
             .await;
         {
