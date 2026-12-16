@@ -6958,9 +6958,10 @@ export class GatewayClient {
   }
 
   /** The tail of a Task's output, oldest first; null when the Task keeps no output. */
-  async taskLog(sid: string, id: string): Promise<readonly string[] | null> {
+  async taskLog(sid: string, id: string, signal?: AbortSignal): Promise<readonly string[] | null> {
     const { lines } = await this.request<{ lines: unknown }>(
       'GET', `/v1/sessions/${encodeURIComponent(sid)}/tasks/${encodeURIComponent(id)}/log`,
+      undefined, signal,
     );
     if (lines === null) return null;
     if (Array.isArray(lines) && lines.every((line): line is string => typeof line === 'string')) return lines;

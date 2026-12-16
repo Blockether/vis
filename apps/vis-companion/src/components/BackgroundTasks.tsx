@@ -302,7 +302,7 @@ function ListFooter({ confirming, canStopAll, scope, onAsk, onYes, onNo }: Foote
   );
 }
 
-function pollTaskOutput(read: () => Promise<readonly string[] | null>, ended: boolean,
+function pollTaskOutput(read: (signal: AbortSignal) => Promise<readonly string[] | null>, ended: boolean,
   show: (lines: readonly string[] | null) => void, showFailure: (failed: boolean) => void) {
   let live = true;
   let timer: number | undefined;
@@ -312,26 +312,33 @@ function pollTaskOutput(read: () => Promise<readonly string[] | null>, ended: bo
     if (!ended) timer = window.setTimeout(ask, delay);
   };
   const backOff = () => { delay = Math.min(delay * 2, 5_000); };
-  const ask = () => void read().then((next) => {
-    if (!live) return;
-    const unchanged = next === null ? previous === null :
-      previous?.length === next.length && previous.every((line, at) => line === next[at]);
-    if (unchanged) backOff();
-    else {
-      delay = OUTPUT_POLL_MS;
-      show(next);
-    }
-    previous = next;
-    showFailure(false);
-    schedule();
-  }, () => {
-    if (!live) return;
-    backOff();
-    showFailure(true);
-    schedule();
-  });
+  let controller: AbortController | undefined;
+  const ask = () => {
+    controller = new AbortController();
+    timer = window.setTimeout(() => controller?.abort(), 10_000);
+    void read(controller.signal).then((next) => {
+      window.clearTimeout(timer);
+      if (!live) return;
+      const unchanged = next === null ? previous === null :
+        previous?.length === next.length && previous.every((line, at) => line === next[at]);
+      if (unchanged) backOff();
+      else {
+        delay = OUTPUT_POLL_MS;
+        show(next);
+      }
+      previous = next;
+      showFailure(false);
+      schedule();
+    }, () => {
+      window.clearTimeout(timer);
+      if (!live) return;
+      backOff();
+      showFailure(true);
+      schedule();
+    });
+  };
   ask();
-  return () => { live = false; window.clearTimeout(timer); };
+  return () => { live = false; window.clearTimeout(timer); controller?.abort(); };
 }
 
 type OutputProps = {
@@ -348,7 +355,7 @@ function TaskOutput({ client, sid, task, ended, onOpenView }: OutputProps) {
   const [expanded, setExpanded] = useState(false);
   const viewport = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
-  useEffect(() => pollTaskOutput(() => client.taskLog(sid, task.id), ended, setLines, setFailed),
+  useEffect(() => pollTaskOutput((signal) => client.taskLog(sid, task.id, signal), ended, setLines, setFailed),
     [client, sid, task.id, ended]);
   useLayoutEffect(() => {
     const node = viewport.current;

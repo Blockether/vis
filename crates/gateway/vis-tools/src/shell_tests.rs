@@ -492,6 +492,32 @@ fn sdk_shell_start_reports_the_current_snapshot() {
 }
 
 #[test]
+fn shell_task_names_the_tool_without_exposing_its_arguments() {
+    use super::tests::TestFile;
+    use vis_gateway_core::services::{ShellCall, WorkCall};
+    let owner = caller("extension");
+    let clock = Time(Cell::new(0));
+    let processes = rig(&clock, Vec::new());
+    let file = TestFile(RefCell::new(Vec::new()), None);
+    let ids = Ids::default();
+    let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
+    let mut start = ShellStart::new(r#"exec >"$VIS_LANG_OUT" 2>"$VIS_LANG_ERR";"#);
+    start.args = vec!["/bin/cargo".into(), "test".into(), "--private".into()];
+    start.env = Some(
+        [
+            ("VIS_LANG_OUT".into(), Some("out".into())),
+            ("VIS_LANG_ERR".into(), Some("err".into())),
+        ]
+        .into(),
+    );
+    tools
+        .sdk_shell(&owner, ShellCall::Start(start), || false)
+        .unwrap();
+    let list = tools.managed_work(&owner.session, WorkCall::Tasks).unwrap();
+    assert_eq!(list["tasks"][0]["label"], "cargo");
+}
+
+#[test]
 fn shell_task_names_the_repl_without_exposing_its_arguments() {
     use super::tests::TestFile;
     use vis_gateway_core::services::{ShellCall, WorkCall};

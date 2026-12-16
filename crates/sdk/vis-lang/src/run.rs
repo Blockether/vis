@@ -14,8 +14,12 @@ use vis_extension::{CallContext, Error};
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[cfg(not(windows))]
-/// Bash: send both streams to files, then run the words that follow as one command.
-const BASH: &str = r#"exec >"$VIS_LANG_OUT" 2>"$VIS_LANG_ERR";"#;
+/// Mirror both streams to the task log. Pipelines wait for both copies before
+/// the worker reads the files. FD 3 routes stdout around the stderr pipe.
+const BASH: &str = r#"vis_run() {
+    { "$@" 2>&1 >&3 3>&- | tee "$VIS_LANG_ERR" >&2; exit "${PIPESTATUS[0]}"; } 3>&1 | tee "$VIS_LANG_OUT"
+    return "${PIPESTATUS[0]}"
+}; vis_run"#;
 
 #[cfg(windows)]
 /// PowerShell: the same, and exit 127 like Bash when the program is missing.

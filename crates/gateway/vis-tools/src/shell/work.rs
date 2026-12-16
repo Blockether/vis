@@ -20,6 +20,15 @@ fn task_label(task: &Task, max: usize) -> String {
         }
         .into();
     }
+    if request.env.contains_key("VIS_LANG_OUT")
+        && request.env.contains_key("VIS_LANG_ERR")
+        && let Some(program) = request
+            .args
+            .first()
+            .and_then(|path| path.rsplit(['/', '\\']).next())
+    {
+        return command_label(program, max);
+    }
     command_label(&request.command, max)
 }
 

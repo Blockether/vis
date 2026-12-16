@@ -141,10 +141,35 @@ async fn answer_run(
     if cfg!(windows) {
         assert!(body["command"].as_str().unwrap().contains("vis-run"));
     } else {
-        assert_eq!(
-            body["command"],
-            r#"exec >"$VIS_LANG_OUT" 2>"$VIS_LANG_ERR";"#
-        );
+        let script = format!(r#"{} "$@""#, body["command"].as_str().unwrap());
+        let output = std::process::Command::new("bash")
+            .args([
+                "-c",
+                &script,
+                "bash",
+                "bash",
+                "-c",
+                "echo out; echo err >&2; exit 7",
+            ])
+            .env(
+                "VIS_LANG_OUT",
+                body["env"]["VIS_LANG_OUT"].as_str().unwrap(),
+            )
+            .env(
+                "VIS_LANG_ERR",
+                body["env"]["VIS_LANG_ERR"].as_str().unwrap(),
+            )
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(7));
+        assert_eq!(output.stdout, b"out\n");
+        assert_eq!(output.stderr, b"err\n");
+        for (key, expected) in [("VIS_LANG_OUT", "out\n"), ("VIS_LANG_ERR", "err\n")] {
+            assert_eq!(
+                std::fs::read_to_string(body["env"][key].as_str().unwrap()).unwrap(),
+                expected
+            );
+        }
     }
     for (key, text) in [("VIS_LANG_OUT", out), ("VIS_LANG_ERR", err)] {
         let path = body["env"][key].as_str().expect(key);

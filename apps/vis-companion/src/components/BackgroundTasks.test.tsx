@@ -75,7 +75,7 @@ it('streams only the selected process and ignores late output after switching', 
   await mount([row('t1', 'Watch', { started_at: 20 }), row('t2', 'Build', { started_at: 10 })], { taskLog });
   expect(taskLog).not.toHaveBeenCalled();
   openPanel();
-  expect(taskLog.mock.calls).toEqual([[sid, 't1']]);
+  expect(taskLog.mock.calls).toEqual([[sid, 't1', expect.any(AbortSignal)]]);
   key('ArrowDown');
   expect(await screen.findByLabelText('Output of Build')).toHaveTextContent('ready');
   await act(async () => finish(['old log']));
@@ -340,7 +340,7 @@ it('opens output immediately and returns from the switcher with Escape', async (
   const taskLog = vi.fn(async () => ['building', 'done']);
   await mount([row('t1', 'make', { kind: 'shell' })], { taskLog });
   await act(async () => openPanel());
-  expect(taskLog).toHaveBeenCalledWith(sid, 't1');
+  expect(taskLog).toHaveBeenCalledWith(sid, 't1', expect.any(AbortSignal));
   expect(within(panel()).getByLabelText('Output of make')).toHaveTextContent('building done');
   key('Enter');
   expect(within(panel()).queryByLabelText('Output of make')).toBeNull();
@@ -410,6 +410,21 @@ it('does not bring back a Task that ends while a refusal refresh is in flight', 
   key('Escape');
   expect(screen.queryByRole('region', { name: 'Tasks' })).toBeNull();
   expect(screen.queryByText(/in background/)).toBeNull();
+});
+
+it('reports a stalled log read and recovers on retry', async () => {
+  vi.useFakeTimers();
+  const taskLog = vi.fn<GatewayClient['taskLog']>().mockResolvedValue(['ready'])
+    .mockImplementationOnce((_sid: string, _id: string, signal?: AbortSignal) => new Promise<never>((_, reject) => {
+      signal?.addEventListener('abort', () => reject(signal.reason));
+    }));
+  await mount([row('t1', 'make', { kind: 'shell' })], { taskLog });
+  await act(async () => openPanel());
+  await act(() => vi.advanceTimersByTimeAsync(10_000));
+  expect(panel()).toHaveTextContent('Could not read the output.');
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  expect(panel()).toHaveTextContent('ready');
+  expect(screen.queryByRole('alert')).toBeNull();
 });
 
 it('backs off unchanged output and stops polling after Escape', async () => {
