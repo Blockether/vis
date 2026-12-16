@@ -132,7 +132,8 @@ it('shows no sign-in for a key-in-URL server and hides the key', async () => {
   await waitFor(() => expect(client.mcpServers).toHaveBeenCalledOnce());
   fireEvent.click(screen.getByText('work'));
   expect(screen.queryByRole('region', { name: 'work details' })).toBeNull();
-  expect(screen.getByText('4 tools')).toBeVisible();
+  expect(screen.queryByText('4 tools')).toBeNull();
+  expect(screen.getByRole('group', { name: 'work' })).toHaveClass('py-2');
   expect(screen.queryByText('Sign-in')).toBeNull();
   expect(document.body).not.toHaveTextContent('kb-url-key');
   expect(document.body.innerHTML).not.toContain('kb-url-key');
@@ -152,7 +153,8 @@ it('scrolls the saved server into view without opening a details panel', async (
   fireEvent.change(screen.getByLabelText('Server name'), { target: { value: 'api' } });
   fireEvent.change(screen.getByLabelText('Streamable HTTP endpoint'), { target: { value: added.url } });
   fireEvent.click(screen.getByRole('button', { name: 'Save here' }));
-  expect(await screen.findByText('3 tools')).toBeVisible();
+  expect(await screen.findByText('api')).toBeVisible();
+  expect(screen.queryByText('3 tools')).toBeNull();
   expect(screen.queryByRole('region', { name: 'api details' })).toBeNull();
   await waitFor(() =>
     expect(scroll.mock.contexts).toContainEqual(document.querySelector('[data-mcp-server="api"]')),

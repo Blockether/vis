@@ -1750,7 +1750,7 @@ export function McpServersPanel({
                     role="group"
                     aria-label={server.name}
                     aria-description={state.label}
-                    className="flex min-w-0 flex-1 items-center gap-3"
+                    className="flex min-w-0 flex-1 items-center gap-3 py-2"
                   >
                     <span className="min-w-0 flex-1">
                       <span className="flex min-w-0 items-center gap-2">
@@ -1775,14 +1775,11 @@ export function McpServersPanel({
                         {server.transport === 'stdio' ? homeifyPath(server.command) : maskedQuery(server.url ?? '')}
                       </Text>
                     </span>
-                    <span
-                      className={`shrink-0 ${state.tone === 'text-ok' ? 'text-dialog-hint' : state.tone}`}
-                      title={state.label}
-                    >
-                      <Text variant="meta" ink="inherit">
-                        {server.enabled && !needsSignIn ? state.word : ''}
-                      </Text>
-                    </span>
+                    {server.enabled && !needsSignIn && state.word && (
+                      <span className={`shrink-0 ${state.tone}`} title={state.label}>
+                        <Text variant="meta" ink="inherit">{state.word}</Text>
+                      </span>
+                    )}
                   </div>
                 </div>
               </SwipeActions>
@@ -1838,7 +1835,6 @@ function mcpServerState(
   word: string;
   isSettling?: boolean;
 } {
-  const tools = `${server.tools} ${server.tools === 1 ? 'tool' : 'tools'}`;
   if (isSigningIn)
     return {
       tone: 'text-warn',
@@ -1853,7 +1849,7 @@ function mcpServerState(
       word: 'killed',
     };
   if (!server.enabled) return { tone: 'text-dialog-hint', label: 'Disabled', word: 'off' };
-  if (server.is_connected) return { tone: 'text-ok', label: 'Connected', word: tools };
+  if (server.is_connected) return { tone: 'text-ok', label: 'Connected', word: '' };
   if (needsOAuth(server))
     return {
       tone: 'text-warn',

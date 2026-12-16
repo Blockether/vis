@@ -131,7 +131,7 @@ it('keeps asking while the signed-in server is still connecting, until it lands'
     // Every answer that is still connecting buys exactly one more question.
     await settle(pollWindow);
     await settle(pollWindow);
-    expect(screen.getByText('3 tools')).toBeVisible();
+    expect(screen.getByRole('group', { name: 'work' })).toHaveAccessibleDescription('Connected');
     expect(gateway.mcpServers).toHaveBeenCalledTimes(4);
     // Settled rows stop the asking.
     await settle(4 * pollWindow);
