@@ -257,7 +257,7 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         id: "openai-codex",
-        label: "OpenAI Codex (ChatGPT OAuth)",
+        label: "OpenAI (Subscription)",
         rank: Some(3),
         base_url: "https://chatgpt.com/backend-api",
         style: ApiStyle::Responses,

@@ -231,23 +231,16 @@ export function ProviderLimitMeters({
   );
 }
 
-/**
- * THE FACE OF ONE PROVIDER ROW: its name, its rank, one line of detail, the most
- * urgent quota and the fold mark. Settings and the model picker show the same
- * face, so a provider looks the same on both screens.
- */
+/** Settings and the model picker share the name, quota and fold mark. */
 export function ProviderSummary({
   provider,
   detail,
   isAlarm = false,
   mark,
   isOpen,
-  isRankShown = true,
 }: {
   provider: RouterProvider;
-  detail: string;
-  /** The model picker shows no rank: a pick there is for one session only. */
-  isRankShown?: boolean;
+  detail?: string;
   /** A rejected or degraded account: the detail wraps, in the ink of its state. */
   isAlarm?: boolean;
   mark?: string | null;
@@ -258,27 +251,17 @@ export function ProviderSummary({
   return (
     <>
       <span className="min-w-0 flex-1">
-        <span className="flex min-w-0 items-center gap-2">
-          <Text variant="label" className="truncate">
-            {provider.label}
-          </Text>
-          {isRankShown && provider.is_default && (
-            <Text variant="meta" className="shrink-0">
-              (default)
-            </Text>
-          )}
-          {isRankShown && provider.is_fallback && (
-            <Text variant="meta" className="shrink-0">
-              (fallback)
-            </Text>
-          )}
-        </span>
-        <Text
-          variant="meta"
-          className={isAlarm ? `mt-0.5 block whitespace-normal ${alarm}` : 'mt-0.5 block truncate'}
-        >
-          {detail}
+        <Text variant="label" className="block truncate">
+          {provider.label}
         </Text>
+        {detail && (
+          <Text
+            variant="meta"
+            className={isAlarm ? `mt-0.5 block whitespace-normal ${alarm}` : 'mt-0.5 block truncate'}
+          >
+            {detail}
+          </Text>
+        )}
       </span>
       {mark && (
         <Text variant="meta" className="shrink-0 tabular-nums">
@@ -292,19 +275,6 @@ export function ProviderSummary({
   );
 }
 
-/**
- * A provider row's second line: the model it runs when it holds a rank, and how
- * this machine is signed in to it.
- */
-function providerRowLine(provider: RouterProvider): string {
-  const model = provider.is_default
-    ? provider.default_model
-    : provider.is_fallback
-      ? provider.fallback_model
-      : null;
-  const status = providerStatusLine(provider);
-  return model ? `${model} · ${status}` : status;
-}
 /**
  * A banner and WHOSE it is.
  *
@@ -1619,7 +1589,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
                 >
                   <ProviderSummary
                     provider={provider}
-                    detail={providerRowLine(provider)}
+                    detail={rejected ? providerStatusLine(provider) : undefined}
                     isAlarm={rejected}
                     mark={authed ? (mark ?? '') : null}
                     isOpen={authed ? isOpen : undefined}

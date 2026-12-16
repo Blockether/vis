@@ -488,6 +488,8 @@ describe('ProviderRows', () => {
     );
     expect(html).not.toContain('Make default');
     expect(html).not.toContain('Make fallback');
+    expect(html).not.toContain('(default)');
+    expect(html).not.toContain('gpt-5');
   });
 
   it('offers the account verbs in order', async () => {

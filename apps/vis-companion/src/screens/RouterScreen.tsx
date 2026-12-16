@@ -266,7 +266,6 @@ export function ProviderRouterDialog({
                       isAlarm={detail.isAlarm}
                       mark={providerQuotaMark(provider)}
                       isOpen={open}
-                      isRankShown={false}
                     />
                   </Item>
 
