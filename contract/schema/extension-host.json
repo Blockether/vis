@@ -69,6 +69,20 @@
       "owner": "session",
       "phase": "service"
     },
+    "language-affected": {
+      "payload": {"$ref": "#/$defs/language-affected_service/properties/payload"},
+      "result": {"$ref": "#/$defs/language-affected_service/properties/result"},
+      "owner": "call",
+      "phase": "service",
+      "description": "Changes against HEAD below the granted session root. Incomplete results require a broad check."
+    },
+    "language-build": {
+      "payload": {"$ref": "#/$defs/language-build_service/properties/payload"},
+      "result": {"$ref": "#/$defs/language-build_service/properties/result"},
+      "owner": "call",
+      "phase": "service",
+      "description": "Acquire a call-scoped build lease, release it or inspect aggregate queue counts."
+    },
     "vc-files": {
       "payload": {"$ref": "#/$defs/vc-files_service/properties/payload"},
       "result": {"$ref": "#/$defs/vc-files_service/properties/result"},
@@ -724,6 +738,24 @@
     "session-root_service": {
       "type": "object",
       "properties": {"payload": {"type": "null"}, "result": {"type": ["string", "null"]}},
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "language-affected_service": {
+      "type": "object",
+      "properties": {
+        "payload": {"type": "null"},
+        "result": {"type": "object", "properties": {"paths": {"type": "array", "items": {"type": "string"}, "maxItems": 4096}, "revision": {"type": "string"}, "complete": {"type": "boolean"}}, "required": ["paths", "revision", "complete"], "additionalProperties": false}
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "language-build_service": {
+      "type": "object",
+      "properties": {
+        "payload": {"enum": ["acquire", "interactive", "release", "status"]},
+        "result": {"anyOf": [{"type": "null"}, {"type": "object", "properties": {"active": {"type": "boolean"}, "waiting": {"type": "integer", "minimum": 0}, "workers": {"type": "integer", "minimum": 0}}, "additionalProperties": false, "required": ["active", "waiting", "workers"]}]}
+      },
       "additionalProperties": false,
       "required": ["payload", "result"]
     },

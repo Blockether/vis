@@ -9,6 +9,7 @@ mod gateway_stream;
 mod host_exec;
 mod input;
 mod interactive;
+mod language;
 mod relay;
 mod scratch;
 pub(super) mod settings;
@@ -87,6 +88,7 @@ impl CallProvider {
 }
 
 pub(super) struct Services {
+    language: Option<language::Worker>,
     store: NativeStore,
     owner: String,
     attachments: Option<AttachmentAccess>,
@@ -116,6 +118,8 @@ enum Service {
     Setting,
     SettingRoot,
     SessionRoot,
+    Affected,
+    Build,
     VcFiles,
     TempDir,
     StateDir,
@@ -150,6 +154,8 @@ impl Service {
             "setting" => Self::Setting,
             "setting-root" => Self::SettingRoot,
             "session-root" | "project-root" => Self::SessionRoot,
+            "language-affected" => Self::Affected,
+            "language-build" => Self::Build,
             "vc-files" => Self::VcFiles,
             "temp-dir" => Self::TempDir,
             "state-dir" => Self::StateDir,
@@ -227,6 +233,7 @@ impl Services {
         Self {
             store,
             owner,
+            language: None,
             attachments: None,
             interactive: None,
             automation_input: None,
@@ -365,6 +372,7 @@ impl HostCalls for Services {
                 .is_some_and(Bus::installed_services_enabled),
             Some(Service::Bus(bus::Door::ContextDetached)) => true,
             Some(Service::Bus(_)) => self.bus.is_some(),
+            Some(Service::Affected | Service::Build) => self.language.is_some(),
             Some(Service::ToolCall) => self.nested.is_some(),
             Some(Service::TempDir) => self.scratch.is_some(),
             Some(Service::StateDir) => self.state_directory.is_some(),
@@ -385,6 +393,9 @@ impl HostCalls for Services {
     }
 
     fn close_extension_call(&self, call: Option<&CallId>) {
+        if let Some(worker) = &self.language {
+            worker.close(call);
+        }
         if let Some(scratch) = &self.scratch {
             scratch.close(call);
         }
@@ -489,6 +500,14 @@ impl HostCalls for Services {
             return Ok(host_exec::call(self.host_exec.as_ref(), payload, &cancel));
         }
         let value = match service {
+            Service::Affected if payload.is_null() => {
+                self.language.as_ref().ok_or(HostFailure)?.changes()
+            }
+            Service::Build => self.language.as_ref().ok_or(HostFailure)?.build(
+                &request.active_block,
+                payload.as_str().ok_or(HostFailure)?,
+                &cancel,
+            )?,
             Service::HostEnv => {
                 let name = payload.as_str().ok_or(HostFailure)?;
                 if !self.host_env.iter().any(|allowed| allowed == name) {

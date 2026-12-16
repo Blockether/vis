@@ -13,6 +13,7 @@ use vis_gateway_core::{
 
 mod analysis;
 mod git;
+pub(crate) use git::language_changes;
 pub(crate) mod journal;
 
 pub(crate) struct Review {

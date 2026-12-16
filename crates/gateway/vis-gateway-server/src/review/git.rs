@@ -7,6 +7,8 @@ use std::{
 use serde_json::{Value, json};
 
 mod actions;
+mod affected;
+pub(crate) use affected::language_changes;
 mod compare;
 mod process;
 

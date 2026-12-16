@@ -169,6 +169,10 @@ impl<'a> Git<'a> {
         &self.1.config
     }
 
+    pub(super) fn top(self) -> &'a Path {
+        &self.1.top
+    }
+
     pub(super) fn directory(self) -> &'a Path {
         &self.1.directory
     }

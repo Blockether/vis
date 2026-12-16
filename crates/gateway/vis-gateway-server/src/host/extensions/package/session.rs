@@ -1420,6 +1420,7 @@ fn prepare(
         .with_caller(host)
         .with_interactive(interactive, automation_input)
         .with_bus(bus.clone())
+        .with_language(host, relay_root.as_deref(), &policy, discovered)
         .with_settings(settings)
         .with_scratch(run.clone(), scratch)
         .with_host_env(env)

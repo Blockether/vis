@@ -64,6 +64,51 @@ impl Drop for Repo {
     }
 }
 
+#[test]
+fn language_changes_respect_scope_and_keep_both_sides_of_moves() {
+    let repo = Repo::new();
+    let root = repo.0.join("project");
+    fs::create_dir(&root).unwrap();
+    repo.write("project/before.rs", "old");
+    repo.write("project/deleted.rs", "obsolete");
+    repo.write("outside.rs", "not shared");
+    repo.commit();
+    let clean = super::language_changes(&root);
+    assert_eq!(clean["complete"], true);
+    assert_eq!(clean["paths"], json!([]));
+    repo.git(&["mv", "project/before.rs", "project/after.rs"]);
+    fs::remove_file(root.join("deleted.rs")).unwrap();
+    repo.write("outside.rs", "edited");
+    repo.write("project/new name.rs", "untracked");
+    let changed = super::language_changes(&root);
+    assert_eq!(
+        changed["paths"],
+        json!(["after.rs", "before.rs", "deleted.rs", "new name.rs"])
+    );
+    assert_ne!(clean["revision"], changed["revision"]);
+    assert_eq!(changed, super::language_changes(&root));
+    repo.write("project/new name.rs", "changed again");
+    assert_ne!(
+        changed["revision"],
+        super::language_changes(&root)["revision"]
+    );
+    vis_testkit::assert_schema(
+        "extension-host",
+        "language-affected_service",
+        &json!({"payload":null,"result":changed}),
+    );
+}
+
+#[test]
+fn language_changes_widen_when_git_cannot_cover_the_tree() {
+    let repo = Repo::new();
+    repo.write(".gitmodules", "");
+    assert_eq!(
+        super::language_changes(&repo.0),
+        json!({"complete":false,"revision":"","paths":[]})
+    );
+}
+
 fn view(paths: &[&str]) -> Value {
     json!({"revision": "journal", "files": paths.iter().map(|path| json!({"path":path})).collect::<Vec<_>>()})
 }
