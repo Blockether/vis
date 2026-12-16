@@ -753,7 +753,7 @@ export function TranscriptOutline({
             {preview.entry.answer && (
               <div ref={answerRef} className="mt-2">
                 <JustifiedProse
-                  className={`line-clamp-6 text-body text-dialog-hint${answerCut ? ` ${CUT_ANSWER_FADE}` : ''}`}
+                  className={`line-clamp-6 text-justify text-body text-dialog-hint${answerCut ? ` ${CUT_ANSWER_FADE}` : ''}`}
                 >
                   {preview.entry.answer}
                 </JustifiedProse>
