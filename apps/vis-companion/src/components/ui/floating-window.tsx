@@ -155,12 +155,12 @@ export function FloatingWindow({
           floatingWindowVariants({ mode }),
         )}
       >
-        <div
+        <header
           data-slot="floating-window-bar"
           className={floatingWindowBarVariants({ mode })}
           onPointerDown={move}
         >
-          <Text variant="section" as="span" className="min-w-0 flex-1 truncate self-center pl-3">
+          <Text variant="section" ink="inherit" as="span" className="min-w-0 flex-1 truncate self-center pl-3">
             {title}
           </Text>
           {actions}
@@ -169,7 +169,7 @@ export function FloatingWindow({
             className="mr-1 self-center"
             onClick={onClose}
           />
-        </div>
+        </header>
         <div className="flex min-h-0 flex-1 flex-col">{children}</div>
         {mode === 'float' && (
           <div

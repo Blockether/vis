@@ -16,7 +16,7 @@ export const floatingWindowVariants = cva('flex min-h-0 flex-col bg-panel', {
 });
 
 export const floatingWindowBarVariants = cva(
-  'flex min-h-11 shrink-0 touch-none select-none items-stretch border-b border-edge-strong bg-dialog-title text-dialog-title-foreground outline-none mouse:min-h-9',
+  'flex min-h-11 shrink-0 touch-none select-none items-stretch border-b border-edge-strong bg-panel-2 text-dialog-foreground outline-none mouse:min-h-9',
   {
     variants: {
       mode: {

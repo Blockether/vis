@@ -134,6 +134,9 @@ describe('/prompt-audit', () => {
     const { dialog, submitTurn } = await openAudit({ promptAudit });
 
     expect(dialog).toBeVisible();
+    const bar = dialog.querySelector('[data-slot="floating-window-bar"]');
+    expect(bar).toHaveClass('bg-panel-2', 'text-dialog-foreground');
+    expect(bar?.firstElementChild).toHaveClass('text-inherit');
     expect(promptAudit).toHaveBeenCalledWith('s1');
     expect(submitTurn).not.toHaveBeenCalled();
     // Every part of the audited prompt is listed with its tokens.
