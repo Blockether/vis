@@ -146,11 +146,11 @@ jobs:
           run-id: ${{ inputs.manual_run }}
           path: ${{ runner.temp }}/release-inputs/manual
       - name: Install native session build tools
-        if: inputs.target == 'x86_64-pc-windows-msvc'
+        if: endsWith(inputs.target, '-pc-windows-msvc')
         shell: C:/msys64/usr/bin/bash.exe --noprofile --norc -eo pipefail {0}
         run: |
-          export PATH="/mingw64/bin:/usr/bin:$PATH"
-          pacman -Sy --needed --noconfirm make mingw-w64-x86_64-gcc
+          export PATH="/usr/bin:$PATH"
+          pacman -Sy --needed --noconfirm make ${{ inputs.target == 'aarch64-pc-windows-msvc' && 'mingw-w64-clang-aarch64-clang' || 'mingw-w64-x86_64-gcc' }}
       - name: Build and verify release archives
         env:
           MANUAL_RUN: ${{ inputs.manual_run }}
