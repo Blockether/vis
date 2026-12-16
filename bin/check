@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # --full adds the release build, size report and Windows checks.
 set -eu
 cd "$(dirname "$0")/.."
@@ -24,9 +24,13 @@ for arg in "$@"; do
         *) echo "Usage: bin/check [--workspace] [--full] [--native-only] [--strict] [--detach | --wait[=SECS]]" >&2; exit 2 ;;
     esac
 done
+scope=quick
+if [[ $workspace$full$native_only != 000 || -n ${CI:-} ]]; then
+    scope=workspace
+fi
 # A full disk fails builds halfway with unclear errors. Stop before they start.
 min_free=${VIS_CHECK_MIN_FREE_GB:-20}
-if [ -z "${CI:-}" ] && [ "$mode" != wait ]; then
+if [[ $scope == workspace && -z ${CI:-} && $mode != wait ]]; then
     free=$(df -Pk . | awk 'NR == 2 { print int($4 / 1048576) }')
     if [ "$free" -lt "$min_free" ]; then
         echo "bin/check: $free GB free, needs $min_free (VIS_CHECK_MIN_FREE_GB)" >&2
@@ -109,38 +113,30 @@ git ls-files -z | xargs -0 wc -c | awk '$2 != "total" && $1 > 1048576 { print "t
 git ls-files -s | awk '$1 == "100755" { print $4 }' | while read -r f; do
     [ "$(head -c 2 "$f")" = "#!" ] || { echo "tracked executable is not a script: $f"; exit 1; }
 done
-# Include local commits, the index, working edits and new files. A rename out of
-# Rust must report the old path too. Unknown paths or no base keep the workspace.
-scope=workspace
-if [ "$workspace$full$native_only" = 000 ] && [ -z "${CI:-}" ] && [ "$VIS_RELEASE_STD" = stable ] &&
-    base=$(git merge-base HEAD origin/main 2>/dev/null); then
-    staged=$(git diff --cached --name-only --no-renames "$base" --)
-    tracked=$(git diff --name-only --no-renames --)
+echo "bin/check: $scope"
+if [ "$scope" = quick ]; then
+    base=$(git merge-base HEAD origin/main 2>/dev/null || git rev-parse HEAD)
+    git diff --check "$base" --
+    for script in bin/* .githooks/*; do
+        [[ -f $script ]] || continue
+        case $(head -n 1 "$script") in
+            '#!/bin/sh'|'#!/bin/bash'|'#!/usr/bin/env bash') bash -n "$script" ;;
+        esac
+    done
+
+    # Include local commits, staged edits and untracked files, even in mixed changes.
+    changed=$(git diff --name-only --no-renames "$base" --)
     new=$(git ls-files --others --exclude-standard)
-    scope=empty
+    companion=0
+    checks=0
     while IFS= read -r path; do
         case "$path" in
-            '') continue ;;
-            apps/vis-companion/*) group=companion ;;
-            docs/*.md|README.md|AGENTS.md|SECURITY.md|PRIVACY.md) group=docs ;;
-            .gitignore|bin/check|bin/test-check|bin/wt|bin/wt-seed|bin/test-wt-seed|bin/xtask) group=checks ;;
-            *) scope=workspace; break ;;
+            apps/vis-companion/*) companion=1 ;;
+            .gitignore|bin/check|bin/test-check|bin/wt|bin/wt-seed|bin/test-wt-seed|bin/xtask) checks=1 ;;
         esac
-        case "$scope:$group" in
-            empty:*|docs:*) scope=$group ;;
-            *:docs|companion:companion|checks:checks) ;;
-            *) scope=workspace; break ;;
-        esac
-    done <<EOF
-$staged
-$tracked
-$new
-EOF
-    [ "$scope" != empty ] || scope=workspace
-fi
-echo "bin/check: $scope"
-case "$scope" in
-    companion)
+    done <<< "$changed
+$new"
+    if (( companion )); then
         (
             cd apps/vis-companion
             stamp=node_modules/.vis-ci
@@ -152,8 +148,8 @@ case "$scope" in
             fi
             npm run typecheck
         )
-        ;;
-    checks)
+    fi
+    if (( checks )); then
         bin/test-check
         bin/test-wt-seed
         if command -v shellcheck >/dev/null 2>&1; then
@@ -161,11 +157,7 @@ case "$scope" in
         else
             skip shellcheck "install shellcheck"
         fi
-        bin/xtask check
-        ;;
-    docs) bin/xtask check ;;
-esac
-if [ "$scope" != workspace ]; then
+    fi
     skip workspace "bin/check --workspace"
     skip release "bin/check --full"
     skip windows "bin/check --full"

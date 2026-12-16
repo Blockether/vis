@@ -43,7 +43,20 @@ frontend() {
     out=$(bin/check) || { echo "$out"; exit 1; }
     echo "$out" | grep -q '^npm run typecheck'
 }
-workspace
+quick() {
+    out=$(bin/check) || { echo "$out"; exit 1; }
+    echo "$out" | grep -q '^NOT RUN: workspace release windows'
+}
+quick
+touch README.md
+quick
+rm README.md
+printf '#!/bin/bash\nif true; then\n' >bin/broken
+if bin/check >.git/log.tmp 2>&1; then exit 1; fi
+grep -q 'bin/broken' .git/log.tmp
+rm bin/broken
+workspace --full
+workspace --native-only
 # Local build output must not turn a frontend check into a workspace build.
 for dir in target-s2 .worktree-docs-174 .wt .npm-cache; do
     mkdir "$dir"
@@ -66,10 +79,10 @@ git add .
 commit
 frontend
 touch other.rs
-workspace
+quick
 rm other.rs
 git mv core.rs apps/vis-companion/b.ts
-workspace
+quick
 
 # A second run uses the binary; dirty path dependencies invalidate it.
 unset CARGO_BUILD_TARGET CARGO_TARGET_DIR

@@ -51,7 +51,7 @@ Only what the code does not tell you. Each line: situation -> what to do.
   its outputs in the same commit. After a merge or rebase -> run `gen` again: generated files keep
   our side without a conflict (`.gitattributes`).
 - Before pushing, run the affected tests. Use the Rust REPL for quick probes. Full checks run in CI;
-  local `bin/check` is optional.
+  optional `bin/check` runs shell checks without compiling Rust. Use `--workspace` for Rust checks.
 - Lint count went down -> `bin/xtask lint-ratchet --lower` in the same commit.
 - `bin/check` ends with `NOT RUN: ...` -> name those checks; never report "all checks pass".
 - Check or hook fails -> fix the cause; never `--no-verify`. Fails in code you did not touch -> name the

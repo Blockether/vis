@@ -2,7 +2,9 @@
 
 The release profile uses `panic = "abort"`. A gateway panic stops the daemon and all its sessions.
 
-`bin/check` runs host checks and tests. When SDK inputs are staged, it uses the debug gateway built by the workspace tests. `bin/check --full` also builds and measures the release gateway, uses it for the SDK suite and checks Windows. A check whose tool or input is missing prints `not run: <check> (<how to get it>)`. The last line is `ALL CHECKS RAN` or `NOT RUN: <checks>`. `bin/check --strict` runs the full set and fails on `NOT RUN`. CI uses it.
+Local `bin/check` checks tracked files, whitespace and shell syntax without compiling Rust. It also runs the check scripts’ tests or the Companion typecheck when those files change.
+
+`bin/check --workspace` runs host checks and tests. When SDK inputs are staged, it uses the debug gateway built by the workspace tests. `bin/check --full` also builds and measures the release gateway, uses it for the SDK suite and checks Windows. A check whose tool or input is missing prints `not run: <check> (<how to get it>)`. The last line is `ALL CHECKS RAN` or `NOT RUN: <checks>`. `bin/check --strict` runs the full set and fails on `NOT RUN`. CI uses it.
 
 ## Lints
 
@@ -62,7 +64,7 @@ ast-grep test --skip-snapshot-tests   # each rule matches its examples
 ast-grep scan                         # fails on a finding
 ```
 
-CI runs both commands in `check`. `bin/check` runs them when `ast-grep` is on `PATH` (`brew install ast-grep` or `npm install -g @ast-grep/cli`).
+CI runs both commands in `check`. `bin/check --workspace` runs them when `ast-grep` is on `PATH` (`brew install ast-grep` or `npm install -g @ast-grep/cli`).
 
 Add rules only at zero findings. Clippy already tracks `unwrap`, `expect`, `panic` and `exit`. List exceptions in the rule's `ignores` and explain them in its `note`.
 
@@ -77,7 +79,7 @@ Add rules only at zero findings. Clippy already tracks `unwrap`, `expect`, `pani
 
 ## Dependencies
 
-CI runs these in `deps`. `bin/check` runs the first two when installed.
+CI runs these in `deps`. `bin/check --workspace` runs the first two when installed.
 
 | Check | Scope |
 | --- | --- |
