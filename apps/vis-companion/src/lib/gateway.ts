@@ -3946,15 +3946,9 @@ export class GatewayClient {
     return next;
   }
 
-  /**
-   * The default as last seen — same first-frame job as above. With `sid`, this
-   * session's own default comes first: a project `.vis/config.yml` overlay can set it.
-   */
+  // A new session may have a project route. Never flash the gateway route while it loads.
   cachedDefaultModel(sid?: string): ModelPref | null {
-    return (
-      (sid ? readSnapshot<ModelPref>(this.snapshotKey('model-default', sid)) : null) ??
-      readSnapshot<ModelPref>(this.snapshotKey('model-default'))
-    );
+    return readSnapshot<ModelPref>(this.snapshotKey('model-default', sid));
   }
 
   /**

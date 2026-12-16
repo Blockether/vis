@@ -531,6 +531,25 @@ describe('composer response controls', () => {
     },
   );
 
+  it('never flashes the gateway route while a new session resolves its own model', async () => {
+    const gateway = new GatewayClient({ url: 'http://fresh-model.example.com' });
+    const fleet = [routerProvider('openrouter')];
+    vi.spyOn(gateway, 'router').mockResolvedValue(fleet);
+    await gateway.defaultModel();
+    expect(gateway.cachedDefaultModel()?.provider).toBe('openrouter');
+    const codex = { provider: 'openai-codex', model: 'gpt-6-astra' };
+    renderSessionScreen({
+      fresh: true,
+      client: {
+        cachedDefaultModel: gateway.cachedDefaultModel.bind(gateway),
+        defaultModel: () => Promise.resolve(codex),
+      },
+    });
+    const chip = () => screen.getByRole('button', { name: 'Change provider and model' });
+    expect(chip()).not.toHaveTextContent('openrouter');
+    await waitFor(() => expect(chip()).toHaveTextContent('openai-codex/gpt-6-astra'));
+  });
+
   // User report, session af4557e1-f87e-4f62-8328-9fd831ed807a: the chip named sol while the
   // gateway sent the turn to claude, because sol had run out of quota.
   it('reads the default model again after the router read and when a turn starts', async () => {
