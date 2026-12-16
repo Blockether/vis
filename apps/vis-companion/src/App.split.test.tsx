@@ -68,6 +68,32 @@ describe('a desk keeps the list beside the conversation', () => {
     view.unmount();
   });
 
+  it('walks session visits in both directions and drops forward visits after a new choice', async () => {
+    const restoreDensity = onADesk();
+    window.location.hash = '';
+    const machines = fleet();
+    machines[0].sessions.push(listSession({ id: 'two', title: 'Alpha two', root: '/Users/dev/alpha' }));
+    const view = renderApp({ machines });
+    restore = () => { view.restore(); restoreDensity(); };
+    const list = within(await screen.findByRole('region', { name: 'Sessions' }));
+    fireEvent.click(await list.findByText('Alpha one'));
+    const back = screen.getByRole('button', { name: 'Previous session' });
+    const forward = screen.getByRole('button', { name: 'Next session' });
+    expect(back).toBeDisabled();
+    fireEvent.click(list.getByText('Alpha two'));
+    expect(forward).toBeDisabled();
+    fireEvent.click(back);
+    await waitFor(() => expect(window.location.hash).toContain('#/s/one'));
+    expect(back).toBeDisabled();
+    fireEvent.click(forward);
+    await waitFor(() => expect(window.location.hash).toContain('#/s/two'));
+    fireEvent.click(back);
+    expect(forward).toBeEnabled();
+    fireEvent.click(list.getByText('Alpha two'));
+    expect(forward).toBeDisabled();
+    view.unmount();
+  });
+
   // Regression, user report (paraphrased: there is no button to hide the sidebar):
   // the split had no way out, so a wide transcript was never readable wide.
   it('puts the sidebar away from the bar, hands the screen to what is open, and brings it back', async () => {

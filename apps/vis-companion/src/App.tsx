@@ -93,7 +93,7 @@ import { CommandSurface } from './components/CommandSurface';
 import { CommandProvider, CommandRegistry, CommandScope, useCommands, type CommandHandlers } from './lib/commands';
 import { SessionActive } from './lib/session-active';
 import { UsageBar } from './components/UsageBar';
-import { AppIcon, SearchIcon, SettingsIcon } from './components/icons';
+import { AppIcon, KeyArrowIcon, SearchIcon, SettingsIcon } from './components/icons';
 import { GlobalApps } from './components/GlobalApps';
 import { LiveVoiceDock } from './components/LiveVoiceDock';
 import { isLiveVoiceActive, isLiveVoiceOf, useLiveVoice } from './lib/live-voice-owner';
@@ -599,7 +599,7 @@ export function App({ launch = null }: AppProps = {}) {
   // between tapping a row and seeing the transcript. Nothing on this path reads
   // them back, so they are persisted underneath the navigation, not in front of
   // it.
-  const openGatewaySession = useCallback(
+  const activateSession = useCallback(
     (conn: GatewayConn, sid: string, fresh = false, talk?: string, from?: string, council = false) => {
       setActive(conn);
       setOpenTarget((current) => nextOpenTarget(current, { conn, sid, fresh, talk, from, council }));
@@ -607,6 +607,33 @@ export function App({ launch = null }: AppProps = {}) {
     },
     [],
   );
+
+  // Session switches replace the browser URL. Keep a separate cursor so browser
+  // Back still leaves the transcript, and never store credentials in the trail.
+  const [trail, setTrail] = useState<{ visits: { url: string; sid: string }[]; index: number }>({ visits: [], index: -1 });
+  const openGatewaySession = useCallback((...args: Parameters<typeof activateSession>) => {
+    const [{ url }, sid] = args;
+    setTrail((previous) => {
+      const current = previous.visits[previous.index];
+      if (current?.url === url && current.sid === sid) return previous;
+      const visits = previous.visits.slice(0, previous.index + 1).concat({ url, sid }).slice(-100);
+      return { visits, index: visits.length - 1 };
+    });
+    activateSession(...args);
+  }, [activateSession]);
+
+  function sessionStep(direction: -1 | 1) {
+    const { visits, index } = trail;
+    for (let i = index + direction; i >= 0 && i < visits.length; i += direction) {
+      const visit = visits[i];
+      const conn = conns.find((candidate) => candidate.url === visit.url);
+      if (!conn) continue;
+      return () => {
+        setTrail({ visits, index: i });
+        activateSession(conn, visit.sid);
+      };
+    }
+  }
 
   // Opening a session from the LIST is the moment a parked share gets its
   // destination: every door out of that screen — a row, a fresh session, a fork —
@@ -1559,6 +1586,8 @@ export function App({ launch = null }: AppProps = {}) {
         <Shell>
           {(isChromeVisible || isListStroke) && (
             <Header
+              previousSession={sessionStep(-1)}
+              nextSession={sessionStep(1)}
               sidebar={canSplit ? { isShown: isSidebarShown, onToggle: toggleSidebar } : undefined}
               // There is nothing to search until a session list stands behind the dialog.
               onSearch={sessionsMounted ? openSearch : null}
@@ -1749,6 +1778,8 @@ function ShellCommands({ handlers }: ShellCommandsProps) {
 }
 
 interface HeaderProps {
+  previousSession?: () => void;
+  nextSession?: () => void;
   sidebar?: { isShown: boolean; onToggle: () => void };
   /** Open the search dialog. `null` while there is no session list to search. */
   onSearch: (() => void) | null;
@@ -1784,7 +1815,7 @@ function SessionActions({ onSearch, onAppSettings }: { onSearch: () => void; onA
   );
 }
 
-export function Header({ sidebar, onSearch, globalApps }: HeaderProps) {
+export function Header({ sidebar, previousSession, nextSession, onSearch, globalApps }: HeaderProps) {
   // `/` opens the search from anywhere on the shell except a field, where it is a
   // character someone is typing. From a field, C-x s s opens it, as in the TUI
   // (`CommandSurface`). A chord with a modifier is never this key. Another dialog
@@ -1857,7 +1888,19 @@ export function Header({ sidebar, onSearch, globalApps }: HeaderProps) {
             {mark}
           </div>
         ))}
-        {sidebar && <SidebarToggle open={sidebar.isShown} onOpenChange={sidebar.onToggle} />}
+        {sidebar && (
+          <div className="flex items-center">
+            <SidebarToggle open={sidebar.isShown} onOpenChange={sidebar.onToggle} />
+            <Button size="icon" variant="ghost" aria-label="Previous session" title="Previous session"
+              disabled={!previousSession} onClick={previousSession}>
+              <KeyArrowIcon direction="left" className="size-4" />
+            </Button>
+            <Button size="icon" variant="ghost" aria-label="Next session" title="Next session"
+              disabled={!nextSession} onClick={nextSession}>
+              <KeyArrowIcon direction="right" className="size-4" />
+            </Button>
+          </div>
+        )}
         {/* Global destinations share the same labelled icon controls. The negative margin
             takes back the empty face beside the last 16px glyph, so it ends on the bar's
             inset exactly as the mark starts on it. */}
