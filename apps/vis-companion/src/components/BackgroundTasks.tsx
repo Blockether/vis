@@ -234,17 +234,19 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
         return (
           <div key={task.id} aria-current={selected || undefined}
             className={`flex min-h-12 shrink-0 items-center gap-2 border-b border-edge px-3 sm:px-4 ${choosing && selected ? 'bg-hover' : ''}`}>
-            <Button variant="plain" nativeClick title={name} aria-expanded={selected ? choosing : undefined}
+            <Button variant="plain" nativeClick title={name} aria-expanded={!choosing}
               className="flex min-w-0 flex-1 items-center gap-2 self-stretch text-left font-bold hover:text-accent-ink"
               onClick={() => {
                 setSelectedId(task.id);
                 setDetail(choosing ? null : 'list');
               }}>
-              <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${ended ? 'bg-muted' : stopping ? 'bg-warn' : 'bg-ok'}`} />
+              <ChevronIcon open={!choosing} className="size-3.5 shrink-0" />
               <span className="truncate">{name}</span>
-              {!choosing && <ChevronIcon open className="size-3.5" />}
             </Button>
-            <span className="whitespace-nowrap text-meta tabular-nums text-dialog-hint">{elapsed(task.started_at, endedAt ?? clock)}</span>
+            <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-meta tabular-nums text-dialog-hint">
+              <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${ended ? 'bg-muted' : stopping ? 'bg-warn' : 'bg-ok'}`} />
+              {elapsed(task.started_at, endedAt ?? clock)}
+            </span>
             {ended ? <span className="text-dialog-hint">ended</span> : (
               <Button variant="outline" size="sm" className="inline-flex shrink-0 items-center gap-1.5 border-err-ink/40 text-err-ink enabled:hover:bg-err-surface"
                 aria-label={`Stop ${name}`} aria-keyshortcuts={selected ? 'x' : undefined} disabled={stopping} onClick={() => void cancel(task)}>
@@ -255,7 +257,6 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
         );
       })}
       {error && <DropdownMenuNote><span role="alert">{error}</span></DropdownMenuNote>}
-      {choosing && <Button variant="ghost" size="sm" className="my-2 self-center" onClick={() => setDetail(null)}>Back to output</Button>}
       {(choosing || confirming) && showStopAll && (
         <ListFooter confirming={confirming} canStopAll={canStopAll} scope={scope}
           onAsk={() => setDetail('confirm')} onYes={stopAll} onNo={() => setDetail(null)} />

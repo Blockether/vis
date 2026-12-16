@@ -19,7 +19,7 @@ const row = (id: string, label: string, fields: Partial<BackgroundTask> = {}) =>
   ...fixture, id, label, name: `${id} tool`, state: 'running', started_at: Date.now(), ...fields,
 });
 const openPanel = () => fireEvent.click(screen.getByRole('button', { name: 'Processes' }));
-const chooseProcess = () => fireEvent.click(within(panel()).getByRole('button', { expanded: false }));
+const chooseProcess = () => fireEvent.click(within(panel()).getByRole('button', { expanded: true }));
 const panel = () => screen.getByRole('region', { name: 'Processes' });
 const key = (key: string, modifiers: KeyboardEventInit = {}) =>
   fireEvent.keyDown(document.activeElement ?? document.body, { key, ...modifiers });
@@ -306,6 +306,21 @@ it('explains why a background REPL has no terminal output', async () => {
   await act(async () => openPanel());
   expect(panel()).toHaveTextContent('Evaluation results appear in the conversation.');
   expect(panel()).not.toHaveTextContent('No output yet.');
+});
+
+it('keeps a leading chevron on every process and groups status with elapsed time', async () => {
+  await mount([row('t1', 'First'), row('t2', 'Second')]);
+  await act(async () => openPanel());
+  const expanded = within(panel()).getByRole('button', { expanded: true });
+  expect(expanded.firstElementChild?.tagName).toBe('svg');
+  fireEvent.click(expanded);
+  expect(screen.queryByText('Back to output')).toBeNull();
+  const rows = within(panel()).getAllByRole('button', { expanded: false });
+  expect(rows).toHaveLength(2);
+  for (const button of rows) {
+    expect(button.firstElementChild?.tagName).toBe('svg');
+    expect(button.nextElementSibling?.firstElementChild).toHaveClass('bg-ok');
+  }
 });
 
 it('opens output immediately and returns from the switcher with Escape', async () => {
