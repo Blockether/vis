@@ -12,16 +12,12 @@ impl Services {
     pub(super) async fn invoke(
         &self,
         call: Invoke,
+        scope: &EvalScope,
+        gw: &Rc<Gateway>,
         reply: &dyn Reply,
         cancel: &Cancellation,
     ) -> Answer {
-        let Invoke {
-            ticket,
-            id,
-            tool,
-            args,
-        } = call;
-        let (scope, gw) = self.authorize(ticket, &tool)?;
+        let Invoke { id, tool, args, .. } = call;
         scope.catalog.admit(&tool, &args)?;
         if !reply.live() || cancel.flag.is_cancelled() {
             return Err(stale());
@@ -41,8 +37,8 @@ impl Services {
                 .await;
         }
         let service = Request {
-            scope: &scope,
-            gw: &gw,
+            scope,
+            gw,
             id,
             cancel,
             reply,
@@ -140,7 +136,7 @@ impl Services {
             if data.len() <= CHUNK {
                 return Ok(Value::String(data));
             }
-            self.scope.get(request.scope.ticket)?;
+            self.scope.recheck(request.scope)?;
             let used: usize = reads.borrow().values().map(|(s, _)| s.len()).sum();
             if data.len().saturating_add(used) > CACHE_BYTES {
                 return Err(overloaded());
@@ -171,7 +167,7 @@ impl Services {
         } else {
             None
         };
-        self.scope.get(request.scope.ticket)?;
+        self.scope.recheck(request.scope)?;
         dispatch(
             request.gw,
             sid,
@@ -195,7 +191,7 @@ impl Services {
             _ if native_reads(tool) => None,
             _ => Some(self.file_writes.lock().await),
         };
-        self.scope.get(request.scope.ticket)?;
+        self.scope.recheck(request.scope)?;
         if request.cancel.flag.is_cancelled() {
             return Err(stale());
         }
@@ -333,7 +329,7 @@ impl Services {
         } else {
             Some(self.app_writes.lock().await)
         };
-        self.scope.get(request.scope.ticket)?;
+        self.scope.recheck(request.scope)?;
         let views = request.gw.views();
         let sid = &self.dispatch.sid;
         if tool == "session.app_open" {
@@ -345,9 +341,19 @@ impl Services {
         let body = Value::Object(args);
         require_shape("app_operation_request", &body)?;
         let result = views
-            .guest_app_operation(request.gw, sid, &self.view_owner, body, &|waiting| {
-                request.reply.waiting(waiting)
-            })
+            .guest_app_operation(
+                request.gw,
+                sid,
+                &self.view_owner,
+                body,
+                &|waiting| request.reply.waiting(waiting),
+                &|| {
+                    if request.cancel.flag.is_cancelled() || !request.reply.live() {
+                        return Err(stale());
+                    }
+                    self.scope.recheck(request.scope)
+                },
+            )
             .await?;
         let definition = if result.get("events").is_some() {
             "app_events_reply"

@@ -161,6 +161,14 @@ impl ScopeControl {
         self.current.replace(scope.map(Rc::new));
     }
 
+    fn recheck(&self, admitted: &EvalScope) -> Result<(), ApiError> {
+        let current = self.get(admitted.ticket)?;
+        if !std::ptr::eq(current.as_ref(), admitted) {
+            return Err(stale());
+        }
+        Ok(())
+    }
+
     fn get(&self, ticket: Ticket) -> Result<Rc<EvalScope>, ApiError> {
         let current = self.current.borrow().clone();
         current
@@ -256,13 +264,25 @@ impl Services {
         } = job;
         let ticket = call.ticket;
         let tool = call.tool.clone();
-        let result = self.invoke(call, reply.as_ref(), &admission.cancel).await;
+        let (scope, result) = match self.authorize(ticket, &tool) {
+            Ok((scope, gw)) => {
+                let result = self
+                    .invoke(call, &scope, &gw, reply.as_ref(), &admission.cancel)
+                    .await;
+                (Some(scope), result)
+            }
+            Err(error) => (None, Err(error)),
+        };
         reply.waiting(false);
         if reply.live() && !admission.cancel.flag.is_cancelled() {
             // Re-read authority after waits and before sending a result.
-            let result = match self.authorize(ticket, &tool) {
-                Ok(_) => result,
-                Err(error) => Err(error),
+            let result = match scope {
+                Some(scope) => self
+                    .scope
+                    .recheck(&scope)
+                    .and_then(|()| self.authorize(ticket, &tool))
+                    .and(result),
+                None => result,
             };
             if reply.live() && !admission.cancel.flag.is_cancelled() {
                 reply.finish(result);

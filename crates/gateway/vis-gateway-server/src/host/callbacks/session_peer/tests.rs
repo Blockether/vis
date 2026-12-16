@@ -87,6 +87,10 @@ impl Events for Views {
 }
 
 fn gateway() -> (Rc<Gateway>, Rc<ManualClock>, Rc<Views>) {
+    gateway_with_store(Rc::new(StoreStub))
+}
+
+fn gateway_with_store(store: Rc<dyn Store>) -> (Rc<Gateway>, Rc<ManualClock>, Rc<Views>) {
     let clock = Rc::new(ManualClock::new(1));
     let views = Rc::new(Views::default());
     let gateway = Gateway::with_services(
@@ -98,7 +102,7 @@ fn gateway() -> (Rc<Gateway>, Rc<ManualClock>, Rc<Views>) {
         },
         Readiness::Ready,
         Services {
-            store: Rc::new(StoreStub),
+            store,
             turns: Rc::new(ActiveTurn),
             events: views.clone(),
             ..Services::default()
@@ -302,6 +306,43 @@ async fn fake_peer_replies_out_of_order_and_rechecks_lost_grants() {
 }
 
 #[tokio::test]
+async fn replacing_eval_scope_does_not_adopt_an_in_flight_result() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (gw, _, _) = gateway();
+            let (release, held) = std::sync::mpsc::channel();
+            let (started, mut running) = mpsc::unbounded_channel();
+            let (bridge, scope, catalog) = setup(
+                &gw,
+                Arc::new(Echo {
+                    release: SyncMutex::new(held),
+                    started,
+                }),
+            );
+            let catalog = Rc::new(catalog);
+            let install = |block: &str| {
+                scope.set(Some(EvalScope {
+                    ticket: TICKET,
+                    block: CallId(block.into()),
+                    catalog: catalog.clone(),
+                    current: Rc::new(|| true),
+                }))
+            };
+            install("first");
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            send(&bridge, &tx, 1, "session.show", json!({"path":"slow"}));
+            assert_eq!(running.recv().await.as_deref(), Some("slow"));
+            install("second");
+            release.send(()).unwrap();
+            let (id, result) = finish(&mut rx).await;
+            assert_eq!((id, result.unwrap_err().status), (1, 409));
+            send(&bridge, &tx, 2, "session.show", json!({"path":"fast"}));
+            assert_eq!(finish(&mut rx).await.1.unwrap(), json!("fast"));
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn client_grant_revocation_rejects_later_calls_in_the_same_eval() {
     tokio::task::LocalSet::new().run_until(async {
         let (gw, _, _) = gateway();
@@ -430,7 +471,7 @@ async fn apps_are_generation_owned_and_media_uses_the_view_port() {
         let opened = finish(&mut rx).await.1.unwrap();
         let id = opened["view_id"].as_str().unwrap();
         let read = json!({"view_id":id,"operation":"events"});
-        assert_eq!(gw.views().guest_app_operation(&gw, "session", "other", read.clone(), &|_| {}).await.unwrap_err().status, 404);
+        assert_eq!(gw.views().guest_app_operation(&gw, "session", "other", read.clone(), &|_| {}, &|| Ok(())).await.unwrap_err().status, 404);
         send(&bridge, &tx, 2, "session.app_operation", read);
         let events = finish(&mut rx).await.1.unwrap();
         assert_eq!(events["events"], json!([]));
@@ -441,6 +482,62 @@ async fn apps_are_generation_owned_and_media_uses_the_view_port() {
         assert_eq!(finish(&mut rx).await.1.unwrap(), services::media_reply("media", &body).unwrap());
         send(&bridge, &tx, 4, "session.view_media", json!({"operation":"media","request":{"url":"https://example.com/image.png","path":"foo"}}));
         assert_eq!(finish(&mut rx).await.1.unwrap_err().status, 400);
+    }).await;
+}
+
+#[tokio::test]
+async fn a_revoked_callback_cannot_close_a_view_after_loading_it() {
+    use vis_gateway_core::views::ViewRecord;
+
+    #[derive(Default)]
+    struct ViewStore {
+        row: RefCell<Option<ViewRecord>>,
+        gate: RefCell<Option<tokio::sync::oneshot::Receiver<()>>>,
+        entered: Notify,
+    }
+
+    impl Store for ViewStore {
+        fn view_get(&self, _: Option<String>, _: String) -> StoreFuture<'_, Option<ViewRecord>> {
+            let gate = self.gate.borrow_mut().take();
+            Box::pin(async move {
+                if let Some(gate) = gate {
+                    self.entered.notify_one();
+                    gate.await.unwrap();
+                }
+                Ok(self.row.borrow().clone())
+            })
+        }
+
+        fn view_put(&self, row: ViewRecord) -> StoreFuture<'_, ()> {
+            self.row.replace(Some(row));
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    tokio::task::LocalSet::new().run_until(async {
+        let store = Rc::new(ViewStore::default());
+        let (original, _, _) = gateway_with_store(store.clone());
+        let opened = original.views().guest_app_open(&original, "session", "gen", json!({
+            "title":"App", "placement":"attachment", "nodes":[{"id":"label","type":"heading","text":"Hello"}]
+        })).await.unwrap();
+        let id = opened["view_id"].as_str().unwrap();
+        let (gw, _, views) = gateway_with_store(store.clone());
+        let active = Rc::new(Cell::new(true));
+        let (_, held) = std::sync::mpsc::channel();
+        let (started, _) = mpsc::unbounded_channel();
+        let bridge = worker(&gw, Arc::new(Echo { release: SyncMutex::new(held), started }), active.clone());
+        let (release, gate) = tokio::sync::oneshot::channel();
+        store.gate.replace(Some(gate));
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let close = json!({"view_id":id,"operation":"close"});
+        send(&bridge, &tx, 1, "session.app_operation", close.clone());
+        tokio::time::timeout(Duration::from_secs(2), store.entered.notified()).await.unwrap();
+        active.set(false);
+        release.send(()).unwrap();
+        assert_eq!(finish(&mut rx).await.1.unwrap_err().status, 409);
+        assert!(views.1.borrow().is_empty());
+        assert!(store.row.borrow().as_ref().unwrap().result.is_none());
+        assert_eq!(gw.views().guest_app_operation(&gw, "session", "gen", close, &|_| {}, &|| Ok(())).await.unwrap()["is_open"], false);
     }).await;
 }
 

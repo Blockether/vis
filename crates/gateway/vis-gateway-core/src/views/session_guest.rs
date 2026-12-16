@@ -36,10 +36,13 @@ impl ViewRegistry {
         generation_owner: &str,
         args: Value,
         waiting: &dyn Fn(bool),
+        recheck: &dyn Fn() -> Result<(), ApiError>,
     ) -> Result<Value, ApiError> {
         let invalid = || invalid_patch("Invalid session app operation.");
         let id = args.get("view_id").and_then(nonblank).ok_or_else(invalid)?;
         let entry = self.load_guest_app(gw, sid, generation_owner, id).await?;
+        // Loading a stored view can outlive the worker's eval scope.
+        recheck()?;
         let opts = args.get("options").unwrap_or(&Value::Null);
         let after = opts
             .get("after")
