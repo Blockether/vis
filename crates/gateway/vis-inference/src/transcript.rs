@@ -37,27 +37,6 @@ fn clean(words: Vec<Word>) -> Vec<Word> {
             words.push(word);
         }
     }
-    let mut i = 0;
-    while i < words.len() {
-        let limit = ((words.len() - i) / 2).min(4);
-        let repeat = (1..=limit).rev().find(|&n| {
-            words[i..i + n]
-                .iter()
-                .map(comparable)
-                .eq(words[i + n..i + n * 2].iter().map(comparable))
-        });
-        if let Some(n) = repeat {
-            words.drain(i + n..i + n * 2);
-            for word in &mut words[..i + n] {
-                let stripped = outer(&word.text);
-                if !stripped.trim().is_empty() && stripped.len() != word.text.len() {
-                    word.text = stripped.to_owned();
-                }
-            }
-        } else {
-            i += 1;
-        }
-    }
     words
 }
 
@@ -182,6 +161,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn boundary_preserves_repetition_and_earlier_punctuation() {
+        let text = "Słuchaj! To to to to jest mój dom. Bardzo bardzo lubię to.";
+        let row = render_timed(&[(0., 6., text.into())]);
+        assert_eq!(row["text"], text);
+    }
+
+    #[test]
     fn separate_windows_keep_words_and_repeated_speech_after_a_pause() {
         let row = render_timed(&[(1.0, 2.0, "Tak".into()), (8.0, 9.0, "Tak".into())]);
         assert_eq!(row["text"], "Tak Tak");
@@ -189,12 +175,12 @@ mod tests {
     }
 
     #[test]
-    fn timed_stutters_drop_and_sentences_split() {
+    fn timed_repetitions_stay_and_sentences_split() {
         let row = render_timed(&[(2.0, 4.0, "Um I I transcribe. Hello!".into())]);
-        assert_eq!(row["text"], "I transcribe. Hello!");
+        assert_eq!(row["text"], "I I transcribe. Hello!");
         let segments = row["segments"].as_array().unwrap();
         assert_eq!(segments.len(), 2);
-        assert_eq!(segments[0]["text"], "I transcribe.");
+        assert_eq!(segments[0]["text"], "I I transcribe.");
         assert!(segments[0]["start"].as_f64().unwrap() >= 2.0);
         assert!(segments[1]["end"].as_f64().unwrap() <= 4.0);
     }
@@ -202,6 +188,6 @@ mod tests {
     #[test]
     fn cleanup_drops_fillers() {
         let row = render_timed(&[(0.0, 3.0, "Um, you know, I mean, we we did it!".into())]);
-        assert_eq!(row["text"], "we did it!");
+        assert_eq!(row["text"], "we we did it!");
     }
 }

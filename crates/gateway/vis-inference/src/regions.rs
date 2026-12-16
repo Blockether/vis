@@ -8,6 +8,7 @@ const MS: usize = VAD_HOP / 10;
 #[derive(Default)]
 pub(crate) struct Regions {
     spans: Vec<Range<usize>>,
+    active: Vec<bool>,
     pub(crate) voiced: usize,
 }
 
@@ -35,8 +36,11 @@ impl Regions {
         // Keep short replies. Three positive frames in 50 ms reject isolated spikes.
         let mut spans = Vec::new();
         let mut voiced = 0_usize;
+        let mut active = Vec::with_capacity(scores.len());
         for (i, frame) in scores.windows(5).enumerate() {
-            if frame.iter().filter(|&&p| p >= 0.35).count() >= 3 {
+            let speech = frame.iter().filter(|&&p| p >= 0.35).count() >= 3;
+            active.push(speech);
+            if speech {
                 voiced = voiced.saturating_add(VAD_HOP);
                 let start = i.saturating_mul(VAD_HOP);
                 extend(
@@ -46,7 +50,24 @@ impl Regions {
                 );
             }
         }
-        Self { spans, voiced }
+        Self {
+            spans,
+            voiced,
+            active,
+        }
+    }
+
+    /// Each five-score vote is centered about three hops after its start.
+    pub(crate) fn active_at(&self, sample: usize) -> bool {
+        let center = (sample / VAD_HOP).saturating_sub(3);
+        self.active
+            .iter()
+            .enumerate()
+            .skip(center.saturating_sub(8))
+            .take_while(|(i, _)| *i <= center.saturating_add(8))
+            .filter(|(_, active)| **active)
+            .count()
+            >= 13
     }
 
     /// Cut only at VAD gaps, leaving enough context for each new decode.

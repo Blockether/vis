@@ -3,6 +3,8 @@
 //! One model serves both modes: files decode whole windows split at pauses; live audio decodes in 640 ms chunks
 //! for partial text, and the final text of an utterance decodes it again with full context.
 
+mod boundary;
+
 use std::{borrow::Cow, path::Path};
 
 use serde_json::Value;
@@ -235,6 +237,43 @@ fn retry_sparse(
     Ok(readings.join(" "))
 }
 
+fn decode_part(
+    part: &[f32],
+    split: bool,
+    context: Final<'_>,
+    transcribe: &mut impl FnMut(&[f32]) -> Result<String, vis_inference_c::Error>,
+) -> Result<String, String> {
+    let mut text = transcribe(part).map_err(failed)?;
+    // A tight cut can yield only blanks. Try one quiet margin on each side,
+    // but never send that padding to the transcript clock or the live stream.
+    let retry_limit = if split {
+        window_samples().saturating_sub(2 * MARGIN)
+    } else {
+        5000 * MS
+    };
+    let blank = text.trim().is_empty() && part.len() <= retry_limit;
+    let sparse = |samples, text: &str| {
+        samples > (1500 * MS).max(words(text).count().saturating_mul(450 * MS))
+    };
+    if blank || (split && sparse(part.len(), &text)) {
+        let regions = (context.speech)(part);
+        if blank && regions.voiced > 0 {
+            let mut padded = vec![0.; MARGIN];
+            padded.extend_from_slice(part);
+            padded.extend(std::iter::repeat_n(0., MARGIN));
+            text = transcribe(&padded).map_err(failed)?;
+        }
+        if split
+            && sparse(regions.voiced, &text)
+            && let Ok(candidate) = retry_sparse(part, &regions, transcribe)
+            && recovered(&text, &candidate)
+        {
+            text = candidate;
+        }
+    }
+    Ok(text)
+}
+
 /// Decodes whole windows split at pauses, reporting percent done.
 fn decode(
     pcm: &[f32],
@@ -252,45 +291,23 @@ fn decode(
         .map_err(failed)?;
         let split = parts.len() > 1;
         for part in parts {
+            let boundary = (part.start != 0).then_some((window, part.start));
             spans.push((
                 window.start.saturating_add(part.start)..window.start.saturating_add(part.end),
                 split,
+                boundary,
             ));
         }
     }
-    let mut chunks = Vec::with_capacity(spans.len());
-    for (index, (span, split)) in spans.iter().enumerate() {
+    let mut chunks: Vec<(_, _, String)> = Vec::with_capacity(spans.len());
+    for (index, (span, split, boundary)) in spans.iter().enumerate() {
         let part = &pcm[span.clone()];
-        let mut text = transcribe(part).map_err(failed)?;
-        // A tight cut can yield only blanks. Try one quiet margin on each side,
-        // but never send that padding to the transcript clock or the live stream.
-        let retry_limit = if *split {
-            window_samples().saturating_sub(2 * MARGIN)
-        } else {
-            5000 * MS
-        };
-        let blank = text.trim().is_empty() && part.len() <= retry_limit;
-        let sparse = |samples, text: &str| {
-            samples > (1500 * MS).max(words(text).count().saturating_mul(450 * MS))
-        };
-        if blank || (*split && sparse(part.len(), &text)) {
-            let regions = (context.speech)(part);
-            if blank && regions.voiced > 0 {
-                let mut padded = vec![0.; MARGIN];
-                padded.extend_from_slice(part);
-                padded.extend(std::iter::repeat_n(0., MARGIN));
-                text = transcribe(&padded).map_err(failed)?;
-            }
-            if *split
-                && sparse(regions.voiced, &text)
-                && let Ok(candidate) = retry_sparse(part, &regions, &mut transcribe)
-                && recovered(&text, &candidate)
-            {
-                text = candidate;
-            }
-        }
-        if let Cow::Owned(spelling) = context.lexicon.recognized(&text) {
-            text = spelling;
+        let mut text = decode_part(part, *split, context, &mut transcribe)?;
+        if let Some((window, cut)) = boundary
+            && let Some((_, _, left)) = chunks.last_mut()
+            && let Some(audio) = pcm.get((*window).clone())
+        {
+            boundary::repair(audio, *cut, left, &mut text, context, &mut transcribe);
         }
         chunks.push((seconds(span.start, RATE), seconds(span.end, RATE), text));
         let done = index
@@ -303,7 +320,12 @@ fn decode(
                 .min(99),
         );
     }
-    // Clean each window separately. Joining first removes words repeated across pauses.
+    // Match raw readings before applying learned spellings.
+    for (_, _, text) in &mut chunks {
+        if let Cow::Owned(spelling) = context.lexicon.recognized(text) {
+            *text = spelling;
+        }
+    }
     Ok(crate::transcript::render_timed(&chunks))
 }
 
@@ -628,6 +650,56 @@ mod tests {
             "First speaker",
             "Something else entirely without context"
         ));
+    }
+
+    #[test]
+    fn boundary_repairs_a_split_word_only_inside_one_speech_window() {
+        let pcm = vec![0.1; 30 * 16_000];
+        let whole = 0..pcm.len();
+        let parts = vis_inference_c::split(&pcm, 20.).unwrap();
+        for (windows, active, expected) in [
+            (
+                std::slice::from_ref(&whole),
+                true,
+                "Powiedziałem dziś dupa jeszcze raz.",
+            ),
+            (
+                std::slice::from_ref(&whole),
+                false,
+                "Powiedziałem dziś du pa jeszcze raz.",
+            ),
+            (
+                parts.as_slice(),
+                true,
+                "Powiedziałem dziś du pa jeszcze raz.",
+            ),
+        ] {
+            let mut replies = [
+                "Powiedziałem dziś du",
+                "pa jeszcze raz.",
+                "Powiedziałem dziś dupa jeszcze raz.",
+            ]
+            .into_iter();
+            let row = decode(
+                &pcm,
+                windows,
+                Final {
+                    speech: &|part| {
+                        if active && part.len() == 96_000 {
+                            crate::regions::Regions::from_scores(&[1.; 598])
+                        } else {
+                            Default::default()
+                        }
+                    },
+                    ..context()
+                },
+                |_| Ok(replies.next().unwrap().into()),
+                &mut |_| {},
+            )
+            .unwrap();
+            assert_eq!(row["text"], expected);
+            assert_eq!(replies.len(), usize::from(!active || windows.len() > 1));
+        }
     }
 
     #[test]
