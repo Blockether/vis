@@ -96,7 +96,7 @@ describe('where "New session" lives', () => {
 
     await startSession();
     const create = () => view.requests.find(
-      (request) => request.method === 'POST' && request.path === '/v1/sessions',
+      (request) => request.method === 'POST' && request.path === '/v1/sessions?include=model',
     );
     await waitFor(() => expect(create()?.machine).toBe(view.conns[0]?.url));
     expect(create()?.body).not.toHaveProperty('runtime_id');
@@ -119,7 +119,7 @@ describe('where "New session" lives', () => {
 
     // ...and SENDS the real one.
     const create = view.requests.find(
-      (request) => request.method === 'POST' && request.path === '/v1/sessions',
+      (request) => request.method === 'POST' && request.path === '/v1/sessions?include=model',
     );
     expect(create?.body).toEqual({
       channel: 'web',
@@ -141,7 +141,7 @@ describe('where "New session" lives', () => {
 
     const createKeys = () =>
       view.requests
-        .filter((request) => request.method === 'POST' && request.path === '/v1/sessions')
+        .filter((request) => request.method === 'POST' && request.path === '/v1/sessions?include=model')
         .map((request) => (request.body as { idempotency_key: string }).idempotency_key);
 
     view.requests.length = 0;
@@ -206,7 +206,7 @@ describe('where "New session" lives', () => {
 
     await waitFor(() =>
       expect(
-        view.requests.find((request) => request.method === 'POST' && request.path === '/v1/sessions')
+        view.requests.find((request) => request.method === 'POST' && request.path === '/v1/sessions?include=model')
           ?.body,
       ).toEqual({
         channel: 'web',
@@ -254,7 +254,7 @@ describe('where "New session" lives', () => {
       ).toEqual({ root: '/Users/dev' }),
     );
     expect(
-      view.requests.some((request) => request.method === 'POST' && request.path === '/v1/sessions'),
+      view.requests.some((request) => request.method === 'POST' && request.path.split('?')[0] === '/v1/sessions'),
     ).toBe(false);
     expect(opened).toEqual([]);
   });

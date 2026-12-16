@@ -504,7 +504,10 @@ export function renderSessionsScreen({
           machine.failCreates = (machine.failCreates ?? 0) - 1;
           throw new TypeError('Failed to fetch');
         }
-        return answer({ id: `created-${++created}`, channel: 'web', title: null });
+        return answer({
+          id: `created-${++created}`, channel: 'web', title: null,
+          ...(url.searchParams.get('include') === 'model' && { model_settings: { model: null, default: null } }),
+        });
       }
       if (held) await held;
       const reads = (listReads.get(machine) ?? 0) + 1;
