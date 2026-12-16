@@ -29,6 +29,28 @@ function setup(hasFiles = false) {
   return { onOpen, suggestFiles };
 }
 
+it('shows the last tree immediately on return while checking for changes', async () => {
+  const row = { name: 'before.ts', size: '', age: '', status: '' };
+  const suggestFiles = vi.fn(async () => [row]);
+  const visit = (sid: string) => render(
+    <FileFinder client={{ base: 'gateway', suggestFiles }} sid={sid} hasFiles={false} onOpen={vi.fn()} />,
+  );
+  const first = visit('a');
+  await screen.findByText('before.ts');
+  const tree = screen.getByLabelText('Project files');
+  tree.scrollTop = 90;
+  fireEvent.scroll(tree);
+  first.unmount();
+  const other = visit('b');
+  expect(screen.queryByText('before.ts')).toBeNull();
+  other.unmount();
+  suggestFiles.mockResolvedValue([{ ...row, name: 'after.ts' }]);
+  visit('a');
+  expect(screen.getByText('before.ts')).toBeVisible();
+  expect(screen.getByLabelText('Project files').scrollTop).toBe(90);
+  expect(await screen.findByText('after.ts')).toBeVisible();
+});
+
 it('groups paths under closed folders and opens the full nested path', async () => {
   const { onOpen } = setup();
   fireEvent.click(await screen.findByText('src'));

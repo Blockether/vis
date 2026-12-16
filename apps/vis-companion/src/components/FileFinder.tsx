@@ -1,5 +1,5 @@
 import { useVisitState } from '../lib/review-memory';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import type { GatewayClient } from '../lib/gateway';
 import type { FileSuggestion } from '../lib/types';
 import { ChevronIcon, CircleSlashIcon, CollapseAllIcon, ExpandAllIcon, FileTreeIcon, FileTypeIcon, HiddenFilesIcon, RefreshIcon } from './icons';
@@ -66,7 +66,7 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
   const key = (field: string) => client.base ? JSON.stringify([client.base, sid, 'finder', field]) : null;
   const [query, setQuery] = useVisitState(key('query'), '');
   const [hidden, setHidden] = useVisitState(key('hidden'), false);
-  const [revision, setRevision] = useState(0);
+  const [revision, setRevision] = useVisitState(key('revision'), 0);
   const [expanded, setExpanded] = useVisitState(key('expanded'), new Set<string>());
   const [visible, setVisible] = useVisitState(key('visible'), false);
   const show = !hasFiles || visible || !!query;
@@ -85,7 +85,14 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
   }, []);
-  const [result, setResult] = useState<{ rows: FileSuggestion[]; revision: number; error?: string }>();
+  const [result, setResult] = useVisitState<{ rows: FileSuggestion[]; revision: number; error?: string } | undefined>(
+    key('result'), undefined,
+  );
+  const tree = useRef<HTMLElement>(null);
+  const [position] = useVisitState(key('scroll'), () => ({ top: 0 }));
+  useLayoutEffect(() => {
+    if (show && tree.current) tree.current.scrollTop = position.top;
+  }, [show, position]);
   useEffect(() => {
     if (!show) return;
     const controller = new AbortController();
@@ -109,11 +116,12 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
       }
     }, query ? 120 : 0);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [client, sid, query, show, revision, hidden, expanded]);
+  }, [client, sid, query, show, revision, hidden, expanded, setResult]);
 
   const { root, paths } = useMemo(() => fileIndex(result?.rows ?? []), [result]);
   const collapse = expanded.size > 0;
   function search(value: string) {
+    position.top = 0;
     setQuery(value);
     setResult(undefined);
   }
@@ -182,7 +190,8 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
           {collapse ? <CollapseAllIcon className="size-4" /> : <ExpandAllIcon className="size-4" />}
         </Button>}
       </div>
-      {show && <nav aria-label="Project files" className={`min-h-0 overflow-y-auto overscroll-contain px-2 pb-2 text-ui ${hasFiles ? 'max-h-[45%]' : 'flex-1'}`}>
+      {show && <nav ref={tree} onScroll={(event) => { position.top = event.currentTarget.scrollTop; }}
+        aria-label="Project files" className={`min-h-0 overflow-y-auto overscroll-contain px-2 pb-2 text-ui ${hasFiles ? 'max-h-[45%]' : 'flex-1'}`}>
         {result?.error ? <p role="alert" className="p-2 text-err">{result.error}</p> : !result?.rows.length ? (
           <p className="p-2 text-dialog-hint">{result ? 'No matching files.' : 'Loading files…'}</p>
         ) : query ? result.rows.map(fileRow) : branch(root, '')}
