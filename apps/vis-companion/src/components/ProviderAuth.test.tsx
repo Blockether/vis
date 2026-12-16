@@ -451,12 +451,12 @@ describe('ProviderRows', () => {
         })}
       />,
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Default thinking' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Thinking level' }));
     const menu = within(await screen.findByRole('dialog', { name: 'Thinking on GITHUB-COPILOT' }));
     expect(menu.getByText('in use')).toBeVisible();
     fireEvent.click(menu.getByRole('button', { name: /quick/ }));
     expect(saved).toEqual([['github-copilot', 'reasoning_level', 'quick']]);
-    fireEvent.click(screen.getByRole('button', { name: 'Default thinking' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Thinking level' }));
     fireEvent.click(
       within(await screen.findByRole('dialog', { name: 'Thinking on GITHUB-COPILOT' })).getByRole(
         'button',
@@ -509,7 +509,7 @@ describe('ProviderRows', () => {
     const menu = within(await screen.findByRole('dialog', { name: 'GITHUB-COPILOT actions' }));
     expect(menu.getAllByRole('button').map((verb) => verb.textContent)).toEqual([
       'Refresh',
-      'Default thinking',
+      'Thinking level',
       'Remove',
     ]);
   });
@@ -524,7 +524,7 @@ describe('ProviderRows', () => {
       };
       render(<ProviderRows auth={state({ providers: [row] })} />);
       expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull();
-      expect(screen.getByRole('button', { name: 'Default thinking' })).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Thinking level' })).toBeVisible();
     },
   );
 

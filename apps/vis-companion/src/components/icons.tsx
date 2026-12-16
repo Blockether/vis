@@ -6,6 +6,8 @@
  * shared circular family. Terminal choice marks and the text spinner remain text.
  */
 import {
+  Brain,
+  Unplug,
   FileDiff,
   CodeXml,
   SquareTerminal,
@@ -397,6 +399,14 @@ export function PencilIcon({ className }: { className?: string }) {
 /** Keep only the part of a picture inside the frame. */
 export function TrimIcon({ className }: { className?: string }) {
   return <Mark icon={Crop} className={className} />;
+}
+
+export function ReconnectIcon({ className }: { className?: string }) {
+  return <Mark icon={Unplug} className={className} />;
+}
+
+export function ThinkingLevelIcon({ className }: { className?: string }) {
+  return <Mark icon={Brain} className={className} />;
 }
 
 /** Authorize access to an account. */

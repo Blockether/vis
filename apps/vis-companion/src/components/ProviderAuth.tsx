@@ -31,7 +31,8 @@ import {
   MinusIcon,
   PlusIcon,
   RefreshIcon,
-  ThinkingIcon,
+  ReconnectIcon,
+  ThinkingLevelIcon,
   TrashIcon,
 } from './icons';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuItem } from '@/components/ui/dropdown-menu';
@@ -1370,13 +1371,13 @@ function ProviderThinkingMenu({
   const { setting, choices, current } = providerThinkingChoices(provider, simplified);
   return (
     <DropdownMenu open onOpenChange={onDismiss}><DropdownMenuContent label={`Thinking on ${provider.label}`} at={at}>
-      <DropdownMenuLabel>{`Default thinking on ${provider.label}…`}</DropdownMenuLabel>
+      <DropdownMenuLabel>{`Thinking level on ${provider.label}…`}</DropdownMenuLabel>
       {choices.map((choice) => (
         <DropdownMenuItem
           key={choice}
           title={choice}
           badge={choice === current ? 'in use' : undefined}
-          icon={<ThinkingIcon className="size-4" />}
+          icon={<ThinkingLevelIcon className="size-4" />}
           onSelect={() => onSelect(setting, choice)}
         />
       ))}
@@ -1505,7 +1506,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
           actions.push({
             key: 'sign-in-again',
             label: 'Reconnect',
-            icon: <AccountKeyIcon className="size-4" />,
+            icon: <ReconnectIcon className="size-4" />,
             onSelect: () => {
               if (!pending) void auth.signIn(provider);
             },
@@ -1533,8 +1534,8 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
           actions.push({
             key: 'thinking',
             label: 'Thinking',
-            name: 'Default thinking',
-            icon: <ThinkingIcon className="size-4" />,
+            name: 'Thinking level',
+            icon: <ThinkingLevelIcon className="size-4" />,
             onSelect: (anchor) => openThinking(provider, anchor),
           });
         if (!provider.is_managed)
