@@ -119,6 +119,7 @@ export function highlightSegments(value: string, language: string): SyntaxSegmen
 /** The Prism language of a file, from the end of its name; '' when no grammar knows it. */
 export function languageOfPath(path: string): string {
   const name = path.slice(path.lastIndexOf('/') + 1).toLowerCase();
+  if (name === 'cargo.lock') return 'toml';
   if (name === 'dockerfile') return 'docker';
   const dot = name.lastIndexOf('.');
   if (dot <= 0) return '';

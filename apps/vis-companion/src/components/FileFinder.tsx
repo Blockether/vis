@@ -6,6 +6,7 @@ import { Button } from './ui/button';
 import { Input } from './ui/input';
 
 const TREE_LIMIT = 1000;
+const toggleClass = 'aria-expanded:bg-accent aria-expanded:text-accent-foreground aria-expanded:enabled:hover:text-accent-foreground';
 const rowClass = 'flex min-h-11 w-full items-center gap-1.5 rounded-md px-2 text-left hover:bg-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent mouse:min-h-7';
 
 interface Folder {
@@ -112,11 +113,12 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
         <Input type="search" aria-label="Find files" placeholder="Search files" value={query}
           onChange={(event) => search(event.target.value)} />
         {hasFiles && !query ? (
-          <Button variant="ghost" size="icon" aria-label="Browse files" aria-expanded={visible}
+          <Button variant="ghost" size="icon" aria-label="Browse files" aria-expanded={visible} className={toggleClass}
             onClick={() => setVisible(!visible)}>
             <FileTreeIcon className="size-4" />
           </Button>
         ) : <Button variant="ghost" size="icon" aria-label={collapse ? 'Collapse all folders' : 'Expand all folders'}
+          aria-expanded={!query && collapse} className={toggleClass}
           disabled={!!query || !paths.size} onClick={() => setExpanded(collapse ? new Set() : paths)}>
           {collapse ? <CollapseAllIcon className="size-4" /> : <ExpandAllIcon className="size-4" />}
         </Button>}

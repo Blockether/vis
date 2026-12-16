@@ -40,6 +40,7 @@ export function FilePathBar({
   onFailure,
   onClose,
   closeLabel,
+  tabbed = false,
 }: {
   client: GatewayClient;
   sid: string;
@@ -49,6 +50,7 @@ export function FilePathBar({
   /** A close control at the end, for a sheet without its own band. */
   onClose?: () => void;
   closeLabel?: string;
+  tabbed?: boolean;
 }) {
   // The home folder shows as `~`, as in the TUI. Copy keeps the full path.
   const [folder, name] = splitPath(homeifyPath(path));
@@ -60,7 +62,7 @@ export function FilePathBar({
           <span className="min-w-0 truncate text-dialog-hint [direction:rtl]">
             <bdi>{folder}</bdi>
           </span>
-          <span className="shrink-0 font-semibold text-white">{name}</span>
+          {!tabbed && <span className="shrink-0 font-semibold text-white">{name}</span>}
           {line !== undefined && (
             <span className="ml-2 shrink-0 tabular-nums text-accent-ink">
               L{line}
@@ -102,6 +104,7 @@ function OpenFileView({
   return (
     <>
       <FilePathBar
+        tabbed
         client={client}
         sid={sid}
         path={file.path}
@@ -168,7 +171,7 @@ export function FilePanel({
   return (
     <aside
       aria-label="Files"
-      className="flex h-full min-h-0 min-w-0 flex-col bg-panel"
+      className="flex h-full min-h-0 min-w-0 flex-col border-t border-edge-strong bg-panel"
     >
       {/* A low bar: the file gets the room. */}
       <div className="flex min-h-9 shrink-0 items-stretch border-b border-edge-strong pr-[max(0.25rem,env(safe-area-inset-right))] mouse:min-h-8">

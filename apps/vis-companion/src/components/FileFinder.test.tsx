@@ -5,13 +5,13 @@ import { FileFinder } from './FileFinder';
 
 afterEach(cleanup);
 
-function setup() {
+function setup(hasFiles = false) {
   const onOpen = vi.fn();
   const suggestFiles = vi.fn(async (_sid: string, query: string) =>
     (query ? ['src/lib/path.ts'] : ['README.md', 'src/lib/path.ts', 'src/app.ts'])
       .map((name) => ({ name, size: '1KB', status: 'clean', age: '1d' })),
   );
-  render(<FileFinder client={{ suggestFiles }} sid="s1" hasFiles={false} onOpen={onOpen} />);
+  render(<FileFinder client={{ suggestFiles }} sid="s1" hasFiles={hasFiles} onOpen={onOpen} />);
   return { onOpen, suggestFiles };
 }
 
@@ -36,11 +36,23 @@ it('keeps the expanded tree in place until the refreshed files arrive', async ()
   expect(file).not.toBeInTheDocument();
 });
 
+it('marks the file browser toggle while the tree is visible', async () => {
+  setup(true);
+  const toggle = screen.getByLabelText('Browse files');
+  fireEvent.click(toggle);
+  await screen.findByText('src');
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(toggle).toHaveClass('aria-expanded:bg-accent');
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+});
+
 it('expands, collapses and refreshes the indexed tree', async () => {
   const { suggestFiles } = setup();
   await screen.findByText('README.md');
   fireEvent.click(screen.getByLabelText('Expand all folders'));
   expect(screen.getByText('path.ts')).toBeVisible();
+  expect(screen.getByLabelText('Collapse all folders')).toHaveClass('aria-expanded:bg-accent');
   fireEvent.click(screen.getByLabelText('Collapse all folders'));
   expect(screen.queryByText('path.ts')).toBeNull();
   fireEvent.click(screen.getByLabelText('Refresh files'));
