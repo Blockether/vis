@@ -12,7 +12,6 @@ const androidAudioRoute = registerPlugin<AndroidAudioRoutePlugin>('AudioRoute');
 let androidBluetoothRoute: Promise<boolean> | null = null;
 
 async function claimAndroidBluetoothMicrophone(): Promise<boolean> {
-  if (Capacitor.getPlatform() !== 'android') return false;
   if (!androidBluetoothRoute) {
     androidBluetoothRoute = androidAudioRoute
       .startBluetoothMicrophone()
@@ -160,7 +159,8 @@ class DictationBuffer {
   private preview?: AbortController;
   private paused = false;
   private samples = 0;
-  private nextPreview = 3;
+  private nextPreview = 1;
+  private freshAudio = false;
   private readonly rate: number;
   private readonly send: NonNullable<WavRecordingOptions['onSegment']>;
   private readonly show?: WavRecordingOptions['onPreview'];
@@ -173,6 +173,7 @@ class DictationBuffer {
 
   push(frame: Int16Array) {
     this.frames.push(frame);
+    this.freshAudio ||= hasAudio([frame]);
     this.samples += frame.length;
     this.drain();
   }
@@ -181,7 +182,7 @@ class DictationBuffer {
     if (this.paused || this.pending) return;
     while (this.samples > 20 * this.rate) {
       this.preview?.abort();
-      this.nextPreview = 3;
+      this.nextPreview = 1;
       const count = dictationCut(this.frames, this.rate);
       let left = count;
       const phrase: Int16Array[] = [];
@@ -203,29 +204,37 @@ class DictationBuffer {
       this.consume(count);
     }
     if (!this.show || this.preview || this.samples < this.nextPreview * this.rate) return;
-    this.nextPreview = this.samples / this.rate + 4;
-    // Re-decode the unfinished phrase so later words can correct earlier ones.
-    if (!hasAudio(this.frames)) return;
+    if (!this.freshAudio) return;
+    this.freshAudio = false;
+    this.nextPreview = this.samples / this.rate + 0.75;
     this.preview = new AbortController();
     void this.show(encodePcmWav(this.frames, this.rate), this.preview.signal)
       .catch(() => { /* The final decode still owns all the audio. */ })
-      .finally(() => { this.preview = undefined; });
+      .finally(() => {
+        this.preview = undefined;
+        // Coalesce frames received during recognition into one fresh request.
+        this.drain();
+      });
   }
 
   private consume(count: number) {
     this.samples -= count;
     this.frames = afterSamples(this.frames, count);
+    this.freshAudio = hasAudio(this.frames);
+  }
+
+  stopPreview() {
+    this.paused = true;
+    this.preview?.abort();
   }
 
   cancel() {
-    this.paused = true;
-    this.preview?.abort();
+    this.stopPreview();
     this.controller.abort();
   }
 
   async finish(save?: (wav: Blob) => Promise<void>): Promise<Blob> {
-    this.paused = true;
-    this.preview?.abort();
+    this.stopPreview();
     if (this.pending) {
       await Promise.all([this.pending, save?.(encodePcmWav(this.frames, this.rate))]);
     }
@@ -336,7 +345,7 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
   // A2DP is playback-only. Android WebView does not promote a connected headset
   // to its HFP/SCO microphone for getUserMedia, so establish that native route
   // before WebView chooses an input device.
-  const heldAndroidRoute = await claimAndroidBluetoothMicrophone();
+  const heldAndroidRoute = Capacitor.getPlatform() === 'android' && await claimAndroidBluetoothMicrophone();
   const releaseAndroidRoute = async () => {
     if (heldAndroidRoute) await releaseAndroidBluetoothMicrophone();
   };
@@ -484,6 +493,7 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
 
   return {
     stop: async () => {
+      dictation?.stopPreview();
       // The tap can arrive before Web Audio delivers the buffer containing the last word.
       // A stalled microphone must not block transcription or hold the audio session.
       if (!closed && !interrupted && context.state === 'running') {

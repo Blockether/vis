@@ -1245,7 +1245,7 @@ export function SessionScreen({
   // at transition priority so the screen cannot block the next keyboard event.
   const [prompt, setPromptSnapshot] = useState(() => peekDraftMessage(draftMessageId).text);
   // The editor shows the hypothesis, but only confirmed words belong in storage.
-  const provisional = useRef<{ draft: string; shown: string } | null>(null);
+  const provisional = useRef<{ draft: string; shown: string; words: string } | null>(null);
   const confirmedText = useCallback((value: string) => {
     const preview = provisional.current;
     return preview?.shown === value ? preview.draft : value;
@@ -1652,6 +1652,11 @@ export function SessionScreen({
   const [voiceModeHolding, setVoiceModeHolding] = useState(false);
   const voiceModeHoldRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const voiceModeSwitchedRef = useRef(false);
+  const voicePressRef = useRef<((tap: boolean) => void) | null>(null);
+  const settleVoicePress = (tap: boolean) => {
+    voicePressRef.current?.(tap);
+    voicePressRef.current = null;
+  };
   const [pastes, setPastes] = useState<Map<number, ComposerPaste>>(
     () => new Map(peekDraftMessage(draftMessageId).pastes.map((paste) => [paste.id, paste])),
   );
@@ -1950,6 +1955,7 @@ export function SessionScreen({
     dropOverlayHandovers();
     const cachedTranscript = client.cachedTranscript(sid);
     voiceVisitRef.current++;
+    settleVoicePress(false);
     if (voiceAcquisitionRef.current) voiceAcquisitionRef.current.cancelled = true;
     voiceHandoffRef.current = null;
     if (recordingRef.current) trackDictationAudio(recordingRef.current.cancel());
@@ -3058,7 +3064,7 @@ export function SessionScreen({
     if (!editor || !voicePreview || voicePhase === 'idle') return;
     const draft = editor.value;
     const shown = withDictation(draft, voicePreview);
-    provisional.current = { draft, shown };
+    provisional.current = { draft, shown, words: voicePreview };
     editor.value = shown;
     revealComposerEnd();
     return () => {
@@ -3068,7 +3074,8 @@ export function SessionScreen({
   }, [voicePreview, voicePhase, prompt, revealComposerEnd]);
   const dictatedRef = useRef(false);
   const appendDictation = useCallback((words: string) => {
-    const text = words.trim();
+    // An empty final pass must not erase words already visible in the editor.
+    const text = words.trim() || provisional.current?.words;
     if (!text) return;
     setPrompt((current) => withDictation(current, text));
     dictatedRef.current = true;
@@ -3268,6 +3275,8 @@ export function SessionScreen({
     voiceMountedRef.current = true;
     return () => {
       voiceMountedRef.current = false;
+      settleVoicePress(false);
+      if (voiceModeHoldRef.current != null) clearTimeout(voiceModeHoldRef.current);
       voiceVisitRef.current++;
       if (voiceAcquisitionRef.current) voiceAcquisitionRef.current.cancelled = true;
       voiceHandoffRef.current = null;
@@ -4554,7 +4563,7 @@ export function SessionScreen({
     input.setSelectionRange(start, start);
   }
 
-  async function toggleVoice() {
+  async function toggleVoice(press?: Promise<boolean>) {
     if (liveVoiceActive || voiceAcquisitionRef.current || voiceHandoffRef.current) return;
     if (isVoiceElsewhere) {
       setComposerNotice('Hands-free voice is live in another session. End it before you use the microphone here.');
@@ -4573,7 +4582,7 @@ export function SessionScreen({
       return;
     }
 
-    // The microphone is acquired FIRST, inside the click's own user-gesture
+    // The microphone is acquired FIRST, inside the press's own user-gesture
     // window. iOS/WKWebView only honours getUserMedia + AudioContext.resume()
     // there; probing the model first put a network round trip in between, and
     // the context then came up suspended — onaudioprocess never fired, the WAV
@@ -4596,8 +4605,12 @@ export function SessionScreen({
       const engine = await chosenAsrEngine(capabilities);
       const transcript = await client.transcribeVoice(sid, wav, { signal, engine });
       if (stale()) throw new DOMException('Dictation ended', 'AbortError');
-      setVoicePreview(preview ? transcript.text.trim() : '');
-      if (!preview) appendDictation(transcript.text);
+      if (preview) {
+        if (transcript.text.trim()) setVoicePreview(transcript.text.trim());
+      } else {
+        appendDictation(transcript.text);
+        setVoicePreview('');
+      }
     };
     const acquire = async () => {
       recording = await startWavRecording({
@@ -4611,6 +4624,8 @@ export function SessionScreen({
           if (!operation.cancelled) void finishVoiceRef.current({ notice: reason });
         },
       });
+      // Capture locally from press, but only a tap may send audio to the gateway.
+      if (press && !(await press)) operation.cancelled = true;
       if (operation.cancelled) return;
       // A gateway we cannot REACH is not a reason to refuse dictation: capture,
       // resampling and WAV encoding are entirely local, and the result queues in
@@ -6517,7 +6532,7 @@ export function SessionScreen({
   const beginVoiceModeHold = (event: ReactPointerEvent<HTMLButtonElement>) => {
     // A right-click is the pointer's own switch (below); it must not also arm
     // the hold that a left press arms.
-    if (event.button !== 0) return;
+    if (event.button !== 0 || voicePressRef.current) return;
     voiceModeSwitchedRef.current = false;
     if (voiceModeHoldRef.current != null) {
       clearTimeout(voiceModeHoldRef.current);
@@ -6528,17 +6543,21 @@ export function SessionScreen({
       setVoiceModeHolding(false);
       return;
     }
+    const press = new Promise<boolean>((resolve) => { voicePressRef.current = resolve; });
+    void toggleVoice(press);
     setVoiceModeHolding(true);
     voiceModeHoldRef.current = setTimeout(() => {
       voiceModeHoldRef.current = null;
       setVoiceModeHolding(false);
       voiceModeSwitchedRef.current = true;
+      settleVoicePress(false);
       void switchVoiceMode();
     }, VOICE_MODE_HOLD_MS);
   };
 
   // A scroll, a drag off the button or a cancelled pointer is not a switch.
   const cancelVoiceModeHold = () => {
+    settleVoicePress(false);
     if (voiceModeHoldRef.current != null) {
       clearTimeout(voiceModeHoldRef.current);
       voiceModeHoldRef.current = null;
@@ -6553,7 +6572,14 @@ export function SessionScreen({
         holding={voiceModeHolding}
         onMouseDown={keepKeyboard}
         onPointerDown={beginVoiceModeHold}
-        onPointerUp={cancelVoiceModeHold}
+        onPointerUp={() => {
+          if (voicePressRef.current) {
+            settleVoicePress(true);
+            // The following click must not stop the recording we just started.
+            voiceModeSwitchedRef.current = true;
+          }
+          cancelVoiceModeHold();
+        }}
         onPointerLeave={cancelVoiceModeHold}
         onPointerCancel={cancelVoiceModeHold}
         onContextMenu={(event) => {
@@ -7042,16 +7068,10 @@ export function SessionScreen({
 
                 {(composerNotice ||
                   voiceStarting ||
-                  voicePhase === 'transcribing' ||
                   voiceModel?.status === 'downloading' ||
                   (voiceRequested && voiceModel?.status !== 'ready')) && (
                   <div className="pointer-events-none absolute bottom-full left-0 mb-3 flex max-w-full items-center gap-1.5 whitespace-pre-line border border-dialog-edge bg-panel px-2 py-1 font-mono text-chip text-dialog-hint shadow-float transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none">
-                    {voicePhase === 'transcribing' ? (
-                      <>
-                        <span className="size-1.5 animate-pulse bg-accent motion-reduce:animate-none" />{' '}
-                        {voiceProgressLabel(voiceProgress)}
-                      </>
-                    ) : composerNotice ? (
+                    {composerNotice ? (
                       composerNotice
                     ) : voiceStarting ? (
                       <>Starting microphone…</>

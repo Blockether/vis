@@ -123,14 +123,33 @@ function dictationAudio() {
   });
 }
 
+it('starts previewing at one second and catches up without waiting for another frame', async () => {
+  const feed = dictationAudio();
+  let done!: () => void;
+  const onPreview = vi.fn((_wav: Blob) => new Promise<void>((resolve) => { done = resolve; }));
+  const recording = await startWavRecording({ onSegment: async () => {}, onPreview });
+  feed(1);
+  expect(onPreview).toHaveBeenCalledTimes(1);
+  feed(0.75);
+  expect(onPreview).toHaveBeenCalledTimes(1);
+  done();
+  await vi.waitFor(() => expect(onPreview).toHaveBeenCalledTimes(2));
+  expect(onPreview.mock.calls[1][0].size).toBe(44 + 1.75 * 32000);
+  feed(0.5);
+  const tail = recording.stop();
+  feed(0.25);
+  expect((await tail).size).toBe(44 + 2.5 * 32000);
+  done();
+});
+
 it('previews speech across pauses but returns the whole utterance for final decoding', async () => {
   const feed = dictationAudio();
   const onSegment = vi.fn(async () => {});
   const onPreview = vi.fn(async (_wav: Blob) => {});
   const recording = await startWavRecording({ onSegment, onPreview });
-  feed(1.25);
-  feed(0.25, 0);
-  feed(2);
+  feed(0.75);
+  feed(0.125, 0);
+  feed(2.625);
   await vi.waitFor(() => expect(onPreview).toHaveBeenCalledTimes(1));
   expect(onSegment).not.toHaveBeenCalled();
   expect(onPreview.mock.calls[0][0].size).toBe(44 + 3.5 * 32000);

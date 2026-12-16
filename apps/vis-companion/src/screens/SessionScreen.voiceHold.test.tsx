@@ -64,6 +64,62 @@ describe('a press on the microphone during dictation', () => {
     voice.cancel.mockReset().mockResolvedValue(undefined);
   });
 
+  it('captures on press and does not stop again on the trailing click', async () => {
+    renderSessionScreen({ client: {
+      cachedCapabilities: () => capabilities,
+      capabilities: async () => capabilities,
+      voiceModel: async () => ({ status: 'ready' }),
+    } });
+    const mic = await screen.findByRole('button', { name: /^Dictate message/ });
+    const starts = vi.mocked(startWavRecording).mock.calls.length;
+    fireEvent(mic, new MouseEvent('pointerdown', { button: 0, bubbles: true }));
+    expect(startWavRecording).toHaveBeenCalledTimes(starts + 1);
+    fireEvent.pointerUp(mic);
+    await screen.findByRole('button', { name: 'Finish dictation' });
+    fireEvent.click(mic);
+    expect(voice.stop).not.toHaveBeenCalled();
+  });
+
+  it('keeps recognised speech if the final decode returns no words', async () => {
+    const { transcribeVoice, mic } = await startDictation();
+    const options = vi.mocked(startWavRecording).mock.calls.at(-1)?.[0];
+    await act(async () => options!.onPreview!(new Blob(['partial']), new AbortController().signal));
+    transcribeVoice.mockResolvedValueOnce({ text: '' });
+    fireEvent.click(mic);
+    await screen.findByRole('button', { name: /^Dictate message/ });
+    expect(editor().value).toBe('Spoken words');
+  });
+
+  it('starts capture on press and cancels a drag without transcribing', async () => {
+    const transcribeVoice = vi.fn();
+    renderSessionScreen({ client: {
+      cachedCapabilities: () => capabilities,
+      capabilities: async () => capabilities,
+      transcribeVoice,
+    } });
+    const mic = await screen.findByRole('button', { name: /^Dictate message/ });
+    const starts = vi.mocked(startWavRecording).mock.calls.length;
+    fireEvent(mic, new MouseEvent('pointerdown', { button: 0, bubbles: true }));
+    expect(startWavRecording).toHaveBeenCalledTimes(starts + 1);
+    fireEvent.pointerCancel(mic);
+    await waitFor(() => expect(voice.cancel).toHaveBeenCalledTimes(1));
+    expect(transcribeVoice).not.toHaveBeenCalled();
+  });
+
+  it('keeps the preview in place while finishing the unheard tail without a progress banner', async () => {
+    const { transcribeVoice, mic } = await startDictation();
+    const options = vi.mocked(startWavRecording).mock.calls.at(-1)?.[0];
+    await act(async () => options!.onPreview!(new Blob(['partial']), new AbortController().signal));
+    const final = deferred<{ text: string }>();
+    transcribeVoice.mockReturnValueOnce(final.promise);
+    fireEvent.click(mic);
+    await waitFor(() => expect(transcribeVoice).toHaveBeenCalledTimes(2));
+    expect(editor().value).toBe('Spoken words');
+    expect(screen.queryByText(/Transcribing|Sending recording/)).not.toBeInTheDocument();
+    await act(async () => final.resolve({ text: 'Spoken words and the last sentence.' }));
+    expect(editor().value).toBe('Spoken words and the last sentence.');
+  });
+
   it('replaces provisional words without persisting or appending them to the final draft', async () => {
     const { transcribeVoice, mic } = await startDictation();
     const options = vi.mocked(startWavRecording).mock.calls.at(-1)?.[0];
