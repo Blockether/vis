@@ -517,6 +517,21 @@ impl ModelDriver {
             })
             .collect()
     }
+    /// Match the selected model and transport before skipping local transcription.
+    pub fn accepts_audio(&self, route: &Route, mime: &str) -> bool {
+        let config = self.0.config.borrow();
+        let Some(def) = config.providers.iter().find(|p| p.id == route.provider) else {
+            return false;
+        };
+        let live = self.0.live.borrow();
+        let models = live.get(&def.id).map(Vec::as_slice).unwrap_or_default();
+        def.row(&self.0.catalog, models).models.iter().any(|model| {
+            model.name == route.model
+                && model.input_modalities.contains("audio")
+                && vis_llm_providers::codec::accepts_recording(def.style_for(model), &def.id, mime)
+        })
+    }
+
     pub fn live_models(&self, id: &str, models: Vec<Model>) {
         self.0.live.borrow_mut().insert(id.into(), models);
     }

@@ -530,6 +530,15 @@ impl Factories for NativeExecution {
             let limits = turn_limits(&self.configuration, facts).await;
             Ok(Execution {
                 extension_command: None,
+                accepts_audio: {
+                    let driver = provider.clone();
+                    let selected = route.clone();
+                    Box::new(move |mime| {
+                        selected
+                            .as_ref()
+                            .is_some_and(|route| driver.accepts_audio(route, mime))
+                    })
+                },
                 limits,
                 provider: Rc::new(provider.warming(warmer, crate::server::spawn_local)),
                 tools,

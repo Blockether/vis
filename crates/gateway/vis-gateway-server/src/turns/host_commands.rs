@@ -38,6 +38,7 @@ pub(super) fn execution() -> Execution {
     let ports = Rc::new(LocalOnly);
     Execution {
         extension_command: None,
+        accepts_audio: Box::new(|_| false),
         provider: ports.clone(),
         tools: ports,
         request: canonical::CanonicalRequest::default(),

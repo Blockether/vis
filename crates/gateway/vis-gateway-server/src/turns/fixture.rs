@@ -100,6 +100,7 @@ impl Factories for Fixture {
             };
             Ok(Execution {
                 extension_command: None,
+                accepts_audio: Box::new(|_| false),
                 provider: self.0.clone(),
                 tools: self.1.clone(),
                 route: Some(route.clone()),

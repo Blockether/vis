@@ -147,6 +147,7 @@ pub(crate) trait Factories {
 }
 pub(crate) use vis_engine::title::Titler;
 pub(crate) struct Execution {
+    pub accepts_audio: Box<dyn Fn(&str) -> bool>,
     pub(crate) extension_command: Option<host_commands::ExtensionCommand>,
     pub provider: Rc<dyn driver::Provider>,
     pub tools: Rc<dyn driver::Tools>,
@@ -566,7 +567,7 @@ impl NativeTurns {
         &self,
         facts: SessionFacts,
         state: Rc<Mutex<Session>>,
-        turn: Turn,
+        mut turn: Turn,
         run_id: String,
         mut execution: Execution,
         replay: Option<Vec<vis_engine::transcript::Step>>,
@@ -719,7 +720,8 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             }
             let mut attachment_descriptors = Vec::new();
             if let Some(user) = base.messages.last_mut() {
-                for row in &turn.input.attachments {
+                for row in &mut turn.input.attachments {
+                    mark_audio(row, &*execution.accepts_audio);
                     attach_input(user, row);
                     let descriptor = ["filename", "media_type", "reference", "kind", "size", "native_input"]
                         .into_iter()
@@ -760,6 +762,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 }
             };
             let policy = TurnPolicy {
+                accepts_audio: execution.accepts_audio,
                 turn_position: turn.position.unwrap_or(1),
                 measured: Cell::new(pressure::Measurement::load(measured, folds.as_ref().map(|f| f.revision()))),
                 failed_compaction: Cell::new(None),
@@ -1126,6 +1129,17 @@ pub(crate) fn mcp_owners(facts: &SessionFacts) -> Vec<SettingOwner> {
     owners.extend(facts.session.group_id.clone().map(SettingOwner::Group));
     owners.push(SettingOwner::Session(facts.session.id.clone()));
     owners
+}
+
+fn mark_audio(row: &mut serde_json::Map<String, Value>, accepts: &dyn Fn(&str) -> bool) {
+    if row.get("native_input").is_none()
+        && row
+            .get("media_type")
+            .and_then(Value::as_str)
+            .is_some_and(|mime| mime.starts_with("audio/") && accepts(mime))
+    {
+        row.insert("native_input".into(), true.into());
+    }
 }
 
 fn attach_input(user: &mut Message, row: &serde_json::Map<String, Value>) {
@@ -2340,6 +2354,7 @@ impl RuntimePrompt {
 }
 
 struct TurnPolicy {
+    accepts_audio: Box<dyn Fn(&str) -> bool>,
     turn_position: u64,
     /// Token count and the fold revision the provider actually saw.
     measured: Cell<pressure::Measurement>,
@@ -3078,6 +3093,7 @@ impl driver::Policy for TurnPolicy {
             let mut message = text_message(Role::User, row.input.request);
             let mut descriptors = Vec::new();
             for mut attachment in row.input.attachments {
+                mark_audio(&mut attachment, &*self.accepts_audio);
                 attach_input(&mut message, &attachment);
                 attachment.remove("base64");
                 descriptors.push(Value::Object(attachment));

@@ -49,6 +49,7 @@ pub(super) struct Step {
 #[derive(Default)]
 pub(super) struct Script {
     pub(super) inference: Option<Rc<dyn vis_gateway_core::ports::Inference>>,
+    pub(super) accepts_mp3: bool,
     pub(super) overflow_first: bool,
     pub(super) compact: Option<&'static str>,
     pub(super) summaries: RefCell<Vec<CallRequest>>,
@@ -244,6 +245,10 @@ impl Factories for Scripted {
         Box::pin(async move {
             Ok(Execution {
                 extension_command: None,
+                accepts_audio: {
+                    let mp3 = self.script.accepts_mp3;
+                    Box::new(move |mime| mp3 && mime == "audio/mpeg")
+                },
                 provider: Rc::new(Model(self.script.clone())),
                 tools: Rc::new(ScriptTools(self.script.tool_output.clone())),
                 request: CanonicalRequest {
@@ -549,6 +554,7 @@ fn ordinary_audio_reaches_the_model_and_the_saved_attachment() {
     run(async {
         let home = Home::new();
         let script = Rc::new(Script {
+            accepts_mp3: true,
             inference: Some(Rc::new(Speech)),
             ..Default::default()
         });
@@ -568,13 +574,15 @@ fn ordinary_audio_reaches_the_model_and_the_saved_attachment() {
             {"filename":"a.wav","media_type":"audio/wav","base64":"AQ=="},
             {"filename":"b.wav","media_type":"audio/wav","base64":"Ag=="},
             {"filename":"c.wav","media_type":"audio/wav","base64":"Aw=="},
-            {"filename":"d.wav","media_type":"audio/wav","base64":"BA==","native_input":true}
+            {"filename":"d.wav","media_type":"audio/wav","base64":"BA==","native_input":true},
+            {"filename":"intro.mp3","media_type":"audio/mpeg","base64":"BQ=="}
         ]})).await;
         let tid = result["turn_id"].as_str().unwrap();
         h.until(async || status(&h, &sid, tid).await == "completed")
             .await;
         let prompt = serde_json::to_string(&script.calls.borrow()[0].request.messages).unwrap();
         assert!(prompt.contains("recorded words"));
+        assert!(prompt.contains("BQ=="));
         assert!(prompt.contains("found no words"));
         assert!(prompt.contains("could NOT transcribe"));
         let (_, body) = h
@@ -1203,6 +1211,7 @@ fn send_now_keeps_the_message_and_image_in_the_active_turn() {
     run(async {
         let home = Home::new();
         let script = Rc::new(Script {
+            accepts_mp3: true,
             inference: Some(Rc::new(Speech)),
             tool_output: Some("read".into()),
             ..Default::default()
@@ -1226,7 +1235,8 @@ fn send_now_keeps_the_message_and_image_in_the_active_turn() {
         let queued = h.submit(&sid, json!({"request":"check [IMAGE #1]", "attachments":[
             {"filename":"shot.png","media_type":"image/png","base64":"iVBORw0KGgo=","reference":"[IMAGE #1]"},
             {"filename":"voice.wav","media_type":"audio/wav","base64":"AQID","native_input":true},
-            {"filename":"note.wav","media_type":"audio/wav","base64":"AQ=="}
+            {"filename":"note.wav","media_type":"audio/wav","base64":"AQ=="},
+            {"filename":"more.mp3","media_type":"audio/mpeg","base64":"Bg=="}
         ]})).await;
         let id = queued["turn_id"].as_str().unwrap();
         let (code, _) = h
@@ -1274,6 +1284,8 @@ fn send_now_keeps_the_message_and_image_in_the_active_turn() {
         assert_eq!(stored["attachments"][1]["queued_turn_id"], id);
         assert_eq!(stored["attachments"][2]["transcription"], "recorded words");
         assert!(sent.contains("recorded words"));
+        assert!(sent.contains("Bg=="));
+        assert!(stored["attachments"][3]["transcription"].is_null());
         let other = h.session(Some("Other")).await;
         for (session, turn) in [(&other, id), (&sid, first)] {
             let (_, result) = h

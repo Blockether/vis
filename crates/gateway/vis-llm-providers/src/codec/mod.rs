@@ -216,11 +216,7 @@ pub fn accepts_input(style: crate::presets::ApiStyle, role: Role, content: &Cont
 }
 
 /// The same gate drives the composer, routing and the wire encoder.
-pub(crate) fn accepts_recording(
-    style: crate::presets::ApiStyle,
-    provider: &str,
-    mime: &str,
-) -> bool {
+pub fn accepts_recording(style: crate::presets::ApiStyle, provider: &str, mime: &str) -> bool {
     use crate::presets::ApiStyle::*;
     match style {
         Chat => {
