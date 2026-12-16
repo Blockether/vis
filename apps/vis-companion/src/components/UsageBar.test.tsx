@@ -21,6 +21,12 @@ function setup() {
     })) } },
   };
   const router = vi.spyOn(client, 'router').mockResolvedValue([provider, {
+    ...provider, id: 'anthropic', label: 'Anthropic',
+    limits: { dynamic: { limits: [{ presentation: {
+      rank: 0, label: 'Weekly', value: '99% left',
+      summary_text: '', percent_left: 99, is_exhausted: false,
+    } }] } },
+  }, {
     ...provider, id: 'openrouter', label: 'OpenRouter',
     limits: { dynamic: { limits: [{ label: 'Credits', is_unlimited: true }] } },
   }]);
@@ -39,7 +45,8 @@ it('shows one compact row per provider with the reset for the lowest limit', asy
   const panel = within(screen.getByRole('dialog', { name: 'Usage' }));
   expect(panel.getByText('40%')).toBeTruthy();
   expect(panel.queryByLabelText('Refresh usage')).toBeNull();
-  expect(panel.getByText('5d 1h')).toBeTruthy();
+  expect(panel.getByText('40%').nextElementSibling).toBe(panel.getByText('5d 1h'));
+  expect(panel.getByText('99%').nextElementSibling?.textContent).toBe('');
   expect(panel.queryByRole('tablist')).toBeNull();
   expect(panel.queryByText('Usage')).toBeNull();
   expect(panel.queryByText('Credits')).toBeNull();

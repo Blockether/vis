@@ -120,11 +120,13 @@ export function UsageBar({ client, sessionId, onManage }: {
                     {provider.status?.account_type && <span className="font-normal text-muted"> · {provider.status.account_type}</span>}
                   </span>
                   {lowest && <>
-                    {reset && reset > now ? <span className="text-meta text-muted" title="Resets in">{resetIn(reset - now)}</span> : null}
                     <span className="h-1 w-9 bg-edge" aria-hidden="true">
                       <span className={`block h-full ${lowest.left <= 10 ? 'bg-warn' : 'bg-muted'}`} style={{ width: `${lowest.left}%` }} />
                     </span>
                     <span className="w-10 text-right tabular-nums" title={`${lowest.row.presentation?.label} left`}>{lowest.left}%</span>
+                    <span className="w-[7ch] shrink-0 whitespace-nowrap text-right text-meta text-muted" title={reset && reset > now ? 'Resets in' : undefined}>
+                      {reset && reset > now ? resetIn(reset - now) : null}
+                    </span>
                   </>}
                 </ButtonBase>
               );
