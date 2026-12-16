@@ -109,6 +109,24 @@ const review = {
 
 const sessionReview = async () => ({ revision: 'r', files: [], checkpoints: [] });
 
+it('keeps the phone sidebar open after the click that follows a tap', async () => {
+  renderSessionScreen({
+    session: sessionFixture({ id: 'phone-sidebar' }),
+    client: { sessionReview, suggestFiles: async () => [] },
+    subscriptions: { subscribeConnection: connected },
+  });
+  const toggle = await screen.findByRole('button', { name: 'Right sidebar' });
+  const close = { name: 'Close right sidebar' };
+  const touch = { pointerType: 'touch', button: 0, clientX: 0, clientY: 0 };
+  fireEvent.pointerDown(toggle, touch);
+  fireEvent.pointerUp(toggle, touch);
+  // The phone sheet puts its close button under the same fingertip.
+  fireEvent.click(screen.queryByRole('button', close) ?? toggle);
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  fireEvent.click(screen.getByRole('button', close));
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+});
+
 it('restores the sidebar tab and file tree only in their session', async () => {
   const visit = (id: string) => renderSessionScreen({
     session: sessionFixture({ id }),

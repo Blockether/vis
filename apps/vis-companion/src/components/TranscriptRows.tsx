@@ -13,7 +13,7 @@ import type { TranscriptTurn } from '../lib/types';
  * `-webkit-touch-callout`, so iOS gets its own bounce back and other hosts keep `contain`.
  */
 export const TRANSCRIPT_SCROLLER_CLASS =
-  '@container/transcript min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain supports-[-webkit-touch-callout:none]:overscroll-y-auto scroll-pb-8 [overflow-anchor:none]';
+  '@container/transcript min-h-0 flex-1 overflow-x-hidden overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden overscroll-contain supports-[-webkit-touch-callout:none]:overscroll-y-auto scroll-pb-8 [overflow-anchor:none]';
 
 /**
  * The reading column inside the scroller. `outline` keeps the gutter of the outline rail

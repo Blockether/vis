@@ -323,7 +323,7 @@ export function SessionHeader({
         </Button>
         {panel && (
           <Button size="icon" variant="ghost" className="-mr-2 mouse:-mr-1.5"
-            aria-label="Right sidebar" title="Right sidebar" aria-expanded={panel.isOpen} onClick={panel.onToggle}>
+            nativeClick aria-label="Right sidebar" title="Right sidebar" aria-expanded={panel.isOpen} onClick={panel.onToggle}>
             <LivePanelIcon className="size-4" />
           </Button>
         )}
