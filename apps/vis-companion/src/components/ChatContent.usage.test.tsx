@@ -66,7 +66,7 @@ describe('goal usage footer', () => {
         turn={{ ...goalTurn, meta_summary: meta, llm_actual: { provider: 'openai', model: 'gpt-actual' } }}
       />,
     );
-    expect(view.container.querySelector('footer')).toHaveClass('text-ui', 'mouse:text-meta');
+    expect(view.container.querySelector('footer')).toHaveClass('text-[9px]', 'mouse:text-meta');
     expect(view.container.querySelector('footer')).toHaveTextContent(
       'openai/gpt-actual · 100→20 ↺ 70 · 42.6 tok/s · ~$0.0123 · 1.2s',
     );
