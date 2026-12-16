@@ -108,15 +108,33 @@ describe("FilePanel", () => {
     expect(onSelect).toHaveBeenCalledWith(NOTES);
   });
 
-  it("keeps overflowing tabs scrollable without separate arrow buttons", () => {
-    show(gateway(), [{ path: APP }, { path: NOTES }], APP);
+  it("reveals the next clipped tab without switching files", () => {
+    const onSelect = vi.fn();
+    show(gateway(), [{ path: APP }, { path: NOTES }, { path: "third.ts" }], APP, { onSelect });
     const strip = screen.getByRole("tablist");
-    Object.defineProperties(strip, { clientWidth: { value: 200 }, scrollWidth: { value: 400 } });
-    strip.scrollLeft = 100;
+    expect(screen.queryByLabelText(/Scroll tabs/)).toBeNull();
+    Object.defineProperties(strip, { clientWidth: { value: 200, configurable: true }, scrollWidth: { value: 360 } });
+    strip.getBoundingClientRect = () => new DOMRect(0, 0, 200, 32);
+    Array.from(strip.children).forEach((tab, i) => {
+      tab.getBoundingClientRect = () => new DOMRect(120 * i - strip.scrollLeft, 0, 120, 32);
+    });
+    fireEvent.scroll(strip);
+    const left = screen.getByLabelText("Scroll tabs left");
+    const right = screen.getByLabelText("Scroll tabs right");
+    expect(left).toBeDisabled();
+    fireEvent.click(right);
+    expect(strip.scrollLeft).toBe(40);
+    fireEvent.scroll(strip);
+    fireEvent.click(left);
+    expect(strip.scrollLeft).toBe(0);
+    strip.scrollLeft = 160;
+    fireEvent.scroll(strip);
+    expect(right).toBeDisabled();
+    expect(onSelect).not.toHaveBeenCalled();
+    for (const arrow of [left, right]) Object.defineProperty(arrow, "offsetWidth", { value: 28 });
+    Object.defineProperty(strip, "clientWidth", { get: () => left.isConnected ? 310 : 366 });
     fireEvent.scroll(strip);
     expect(screen.queryByLabelText(/Scroll tabs/)).toBeNull();
-    expect(strip).toHaveClass("overflow-x-auto");
-    expect(screen.getByLabelText("List open files")).toBeVisible();
   });
 
   it("marks a line by clicking a syntax token", async () => {

@@ -199,6 +199,8 @@ export function FilePanel({
 }) {
   const [previewSlot, setPreviewSlot] = useState<HTMLDivElement | null>(null);
   const shown = files.find((file) => file.path === active) ?? files[0];
+  const leftArrow = useRef<HTMLButtonElement>(null);
+  const rightArrow = useRef<HTMLButtonElement>(null);
   const tabStrip = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ left: false, right: false });
   const overflow = edges.left || edges.right;
@@ -207,7 +209,8 @@ export function FilePanel({
     const strip = tabStrip.current;
     if (!strip) return;
     const { scrollLeft, scrollWidth, clientWidth } = strip;
-    const aligned = scrollWidth <= clientWidth;
+    const available = clientWidth + (leftArrow.current?.offsetWidth ?? 0) + (rightArrow.current?.offsetWidth ?? 0);
+    const aligned = scrollWidth <= available;
     const left = !aligned && scrollLeft > 0.5;
     const right = !aligned && scrollLeft + clientWidth < scrollWidth - 0.5;
     setEdges((old) => old.left === left && old.right === right ? old : { left, right });
@@ -215,6 +218,31 @@ export function FilePanel({
       thumb.current.style.width = `${100 * clientWidth / scrollWidth}%`;
       thumb.current.style.left = `${100 * scrollLeft / scrollWidth}%`;
     }
+  }
+  function tabArrow(back: boolean) {
+    if (!overflow) return null;
+    const label = back ? "Scroll tabs left" : "Scroll tabs right";
+    function scroll() {
+      const strip = tabStrip.current!;
+      const bounds = strip.getBoundingClientRect();
+      const tabs = Array.from(strip.children);
+      if (back) tabs.reverse();
+      for (const tab of tabs) {
+        const rect = tab.getBoundingClientRect();
+        const delta = back ? rect.left - bounds.left : rect.right - bounds.right;
+        if (back ? delta < -0.5 : delta > 0.5) {
+          strip.scrollLeft += delta;
+          break;
+        }
+      }
+    }
+    return (
+      <Button variant="plain" ref={back ? leftArrow : rightArrow} aria-label={label} title={label}
+        disabled={back ? !edges.left : !edges.right} onClick={scroll}
+        className="grid w-8 shrink-0 place-items-center text-dialog-hint hover:text-white disabled:opacity-30 mouse:w-7">
+        <ChevronIcon back={back} className="size-3.5" />
+      </Button>
+    );
   }
   const selectedTab = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -272,6 +300,7 @@ export function FilePanel({
     >
       {/* A low bar: the file gets the room. */}
       <div className="flex min-h-9 shrink-0 items-stretch border-b border-edge-strong pr-[max(0.25rem,env(safe-area-inset-right))] mouse:min-h-8">
+        {tabArrow(true)}
         <div className="relative min-w-0 flex-1">
           <div
             ref={tabStrip}
@@ -335,6 +364,7 @@ export function FilePanel({
           {edges.right && <div className="pointer-events-none absolute inset-y-0 right-0 w-5 bg-linear-to-l from-panel" />}
           {overflow && <div ref={thumb} className="pointer-events-none absolute bottom-0 h-0.5 rounded-full bg-dialog-hint/40" />}
         </div>
+        {tabArrow(false)}
         {files.length > 1 && (
           <DropdownMenu variant="band" label="List open files" align="end"
             className="w-8 shrink-0 border-x border-edge text-dialog-hint mouse:w-7"
