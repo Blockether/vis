@@ -5,11 +5,21 @@ use std::{
     fs::File,
     io::{self, Read},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Output, Stdio},
+    time::{Duration, Instant},
 };
 
 use super::{Blob, Change, Changes, Journal, MAX_BLOB, Snapshot, fs as safe};
+use tokio::process::Command;
 use vis_codec::etag::sha256_hex;
+
+const SCAN_LIMIT: Duration = Duration::from_secs(2);
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static BEFORE_SCAN: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
+}
 
 #[derive(Debug)]
 pub(super) struct Store {
@@ -93,7 +103,8 @@ impl Store {
             .env("GIT_OPTIONAL_LOCKS", "0")
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("LC_ALL", "C")
-            .stdin(Stdio::null());
+            .stdin(Stdio::null())
+            .kill_on_drop(true);
         for key in ["PATH", "HOME", "XDG_CONFIG_HOME"] {
             if let Some(value) = std::env::var_os(key) {
                 git.env(key, value);
@@ -109,12 +120,17 @@ impl Store {
         git
     }
 
-    fn git_paths(&self, path: &str) -> io::Result<Option<Vec<u8>>> {
-        let inside = match self
-            .git()
-            .args(["rev-parse", "--is-inside-work-tree"])
-            .output()
-        {
+    fn git_paths(&self, path: &str, deadline: Instant) -> io::Result<Option<Vec<u8>>> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let output = |args: &[&str]| -> io::Result<Output> {
+            safe::check_deadline(deadline)?;
+            runtime.block_on(async {
+                tokio::time::timeout_at(deadline.into(), self.git().args(args).output()).await?
+            })
+        };
+        let inside = match output(&["rev-parse", "--is-inside-work-tree"]) {
             Ok(output) => output.status.success() && output.stdout == b"true\n",
             Err(error) if missing(&error) => false,
             Err(error) => return Err(error),
@@ -122,18 +138,15 @@ impl Store {
         if !inside {
             return Ok(None);
         }
-        let output = self
-            .git()
-            .args([
-                "ls-files",
-                "--cached",
-                "--others",
-                "--exclude-standard",
-                "-z",
-                "--",
-                path,
-            ])
-            .output()?;
+        let output = output(&[
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "-z",
+            "--",
+            path,
+        ])?;
         if !output.status.success() {
             return Err(io::Error::other(
                 "Git could not list workspace files for Review.",
@@ -143,21 +156,30 @@ impl Store {
     }
 
     pub(super) fn snapshot(&self, cache: Option<&Snapshot>) -> Result<Snapshot, String> {
-        self.scan(cache).map_err(|error| error.to_string())
+        self.scan(cache, Instant::now() + SCAN_LIMIT)
+            .map_err(|error| error.to_string())
     }
 
-    fn scan(&self, cache: Option<&Snapshot>) -> io::Result<Snapshot> {
+    pub(super) fn scan(&self, cache: Option<&Snapshot>, deadline: Instant) -> io::Result<Snapshot> {
+        #[cfg(test)]
+        BEFORE_SCAN.with(|hook| {
+            if let Some(hook) = hook.take() {
+                hook();
+            }
+        });
+        safe::check_deadline(deadline)?;
         let mut out = Snapshot::new();
-        let Some(paths) = self.git_paths(".")? else {
-            self.walk(Path::new(""), &self.workspace, cache, &mut out)?;
+        let Some(paths) = self.git_paths(".", deadline)? else {
+            self.walk(Path::new(""), &self.workspace, cache, &mut out, deadline)?;
             return Ok(out);
         };
         for path in paths
             .split(|byte| *byte == 0)
             .filter_map(|path| std::str::from_utf8(path).ok())
         {
+            safe::check_deadline(deadline)?;
             if self.allowed(path) && !out.contains_key(path) {
-                self.capture(path, cache, &mut out)?;
+                self.capture(path, cache, &mut out, deadline)?;
             }
         }
         Ok(out)
@@ -169,15 +191,16 @@ impl Store {
         cache: Option<&Snapshot>,
     ) -> Result<Snapshot, String> {
         let capture = || {
+            let deadline = Instant::now() + SCAN_LIMIT;
             let mut out = Snapshot::new();
             if self.allowed(path)
-                && self.git_paths(path)?.is_none_or(|paths| {
+                && self.git_paths(path, deadline)?.is_none_or(|paths| {
                     paths
                         .split(|byte| *byte == 0)
                         .any(|name| name == path.as_bytes())
                 })
             {
-                self.capture(path, cache, &mut out)?;
+                self.capture(path, cache, &mut out, deadline)?;
             }
             Ok(out)
         };
@@ -190,8 +213,10 @@ impl Store {
         dir: &File,
         cache: Option<&Snapshot>,
         out: &mut Snapshot,
+        deadline: Instant,
     ) -> io::Result<()> {
-        for name in safe::names(dir)? {
+        for name in safe::names(dir, deadline)? {
+            safe::check_deadline(deadline)?;
             let Ok(name_str) = name.to_str() else {
                 continue;
             };
@@ -200,9 +225,9 @@ impl Store {
                 continue;
             };
             match safe::subdir(dir, &name) {
-                Ok(subdir) => self.walk(&relative, &subdir, cache, out)?,
+                Ok(subdir) => self.walk(&relative, &subdir, cache, out, deadline)?,
                 Err(error) if matches!(error.raw_os_error(), Some(libc::ENOTDIR | libc::ELOOP)) => {
-                    self.capture(path, cache, out)?;
+                    self.capture(path, cache, out, deadline)?;
                 }
                 Err(error) if missing(&error) => (),
                 Err(error) => return Err(error),
@@ -211,10 +236,21 @@ impl Store {
         Ok(())
     }
 
-    fn capture(&self, path: &str, cache: Option<&Snapshot>, out: &mut Snapshot) -> io::Result<()> {
+    fn capture(
+        &self,
+        path: &str,
+        cache: Option<&Snapshot>,
+        out: &mut Snapshot,
+        deadline: Instant,
+    ) -> io::Result<()> {
         let read = || {
             let (dir, name) = safe::parent(&self.workspace, path, false)?;
-            safe::read(&dir, &name, cache.and_then(|cache| cache.get(path)))
+            safe::read(
+                &dir,
+                &name,
+                cache.and_then(|cache| cache.get(path)),
+                Some(deadline),
+            )
         };
         match read() {
             Ok((blob, bytes)) => {
@@ -317,7 +353,7 @@ fn conflict() -> io::Error {
 }
 
 fn live(dir: &File, name: &CString) -> io::Result<Option<Blob>> {
-    match safe::read(dir, name, None) {
+    match safe::read(dir, name, None, None) {
         Ok((blob, _)) => Ok(Some(blob)),
         Err(error) if missing(&error) => Ok(None),
         Err(error) => Err(error),

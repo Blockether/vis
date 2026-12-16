@@ -12,6 +12,7 @@ use std::{
         },
     },
     path::{Component, Path},
+    time::Instant,
 };
 use vis_codec::etag::Sha256Hex;
 
@@ -116,6 +117,7 @@ pub(super) fn read(
     dir: &File,
     name: &CString,
     cache: Option<&Blob>,
+    deadline: Option<Instant>,
 ) -> io::Result<(Blob, Option<Vec<u8>>)> {
     let mut file = input(dir, name)?;
     let metadata = file.metadata()?;
@@ -127,6 +129,9 @@ pub(super) fn read(
     let mut data = Some(Vec::new());
     let mut buffer = [0; 16 * 1024];
     loop {
+        if let Some(deadline) = deadline {
+            check_deadline(deadline)?;
+        }
         let count = file.read(&mut buffer)?;
         if count == 0 {
             break;
@@ -215,7 +220,17 @@ pub(super) fn subdir(parent: &File, name: &CString) -> io::Result<File> {
     child(parent, name, DIR, 0)
 }
 
-pub(super) fn names(dir: &File) -> io::Result<Vec<CString>> {
+pub(super) fn check_deadline(deadline: Instant) -> io::Result<()> {
+    if Instant::now() >= deadline {
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "Review snapshot took too long. Use a narrower project folder.",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn names(dir: &File, deadline: Instant) -> io::Result<Vec<CString>> {
     use std::{ffi::CStr, os::fd::IntoRawFd};
 
     struct Stream(*mut libc::DIR);
@@ -238,6 +253,7 @@ pub(super) fn names(dir: &File) -> io::Result<Vec<CString>> {
     let stream = Stream(stream);
     let mut names = Vec::new();
     loop {
+        check_deadline(deadline)?;
         // SAFETY: The returned entry is valid until the next call; copy its name now.
         let entry = unsafe { libc::readdir(stream.0) };
         if entry.is_null() {
