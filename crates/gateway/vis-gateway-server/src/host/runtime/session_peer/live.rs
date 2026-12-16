@@ -341,7 +341,9 @@ impl Live {
         };
         let mut checkpoint =
             ledger::Generation::claim(&host.store, &host.home, identity, approved).await?;
-        peer.restore(&mut checkpoint).await?;
+        peer.restore(&mut checkpoint).await.map_err(|error| {
+            io::Error::new(error.kind(), format!("restore session checkpoint: {error}"))
+        })?;
         Ok(Self { peer, checkpoint })
     }
 

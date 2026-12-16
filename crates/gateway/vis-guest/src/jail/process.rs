@@ -112,7 +112,8 @@ impl Launcher {
         tool.environment.apply(&mut command);
         let mut input = serde_json::to_vec(tool.request).map_err(io::Error::other)?;
         input.push(b'\n');
-        let (mut child, streams) = self.start(command, &profile, false)?;
+        let mode = if self.confined { "confined worker" } else { "unconfined worker" };
+        let (mut child, streams) = self.start(command, &profile, false).map_err(stage(mode))?;
         let (bytes, status) = exchange_package(
             &mut child,
             streams,
@@ -214,11 +215,11 @@ fn start(
     terminal: bool,
 ) -> io::Result<(Child, Streams)> {
     #[cfg(target_os = "macos")]
-    let owner = owner_service()?;
+    let owner = owner_service().map_err(stage("create Seatbelt owner"))?;
     #[cfg(target_os = "macos")]
     let launch = LaunchPolicy {
         confined: true,
-        profile: Some(seatbelt::compile(profile, &owner, home, temp)?),
+        profile: Some(seatbelt::compile(profile, &owner, home, temp).map_err(stage("compile profile"))?),
         ..LaunchPolicy::default()
     };
     #[cfg(target_os = "linux")]
@@ -234,7 +235,7 @@ fn start(
     #[cfg(target_os = "macos")]
     let group = terminal;
     let (child, streams) = child_streams(
-        owned.jail.spawn(&command, launch, terminal)?,
+        owned.jail.spawn(&command, launch, terminal).map_err(stage("spawn jailed child"))?,
         group,
         #[cfg(target_os = "macos")]
         Some((Arc::clone(owned), owner)),
@@ -253,7 +254,7 @@ fn unconfined(owned: &Arc<Owned>, mut command: Command) -> io::Result<(Child, St
         command.env("PATH", path);
     }
     child_streams(
-        owned.jail.spawn(&command, LaunchPolicy::default(), false)?,
+        owned.jail.spawn(&command, LaunchPolicy::default(), false).map_err(stage("spawn unconfined child"))?,
         true,
         #[cfg(target_os = "macos")]
         None,
@@ -280,7 +281,7 @@ fn child_streams(
         status: None,
         #[cfg(target_os = "macos")]
         preserve: false,
-        stop: Stop::new()?,
+        stop: Stop::new().map_err(stage("create stop pipe"))?,
         pumps: Vec::new(),
         control: None,
     };
@@ -339,6 +340,10 @@ impl Launcher {
     }
 }
 
+fn stage(name: &'static str) -> impl FnOnce(io::Error) -> io::Error {
+    move |error| io::Error::new(error.kind(), format!("{name}: {error}"))
+}
+
 impl crate::native::Launcher for Launcher {
     fn spawn(
         &self,
@@ -346,16 +351,17 @@ impl crate::native::Launcher for Launcher {
         purpose: LaunchPurpose,
         stdio: LaunchStdio,
     ) -> io::Result<Box<dyn WorkerProcess>> {
-        let profile = self.policy.profile(&purpose)?;
+        let profile = self.policy.profile(&purpose).map_err(stage("build jail policy"))?;
         if purpose.run_dir().is_none() {
             return self.spawn_command(command, &profile, stdio, None);
         }
-        let (mut child, streams) = self.start(command, &profile, false)?;
+        let mode = if self.confined { "confined worker" } else { "unconfined worker" };
+        let (mut child, streams) = self.start(command, &profile, false).map_err(stage(mode))?;
         let write = streams.stdin.ok_or_else(|| io::Error::other("Missing child input"))?;
         let read = streams.stdout.ok_or_else(|| io::Error::other("Missing child output"))?;
         child.control = Some(ControlPipes::new(write, read));
         if let Some(stderr) = streams.stderr {
-            child.pumps.push(pump(stderr, stdio.stderr.into_iter().collect(), Arc::clone(&child.stop))?);
+            child.pumps.push(pump(stderr, stdio.stderr.into_iter().collect(), Arc::clone(&child.stop)).map_err(stage("start stderr pump"))?);
         }
         Ok(Box::new(child))
     }
@@ -733,7 +739,8 @@ impl WorkerProcess for Child {
     fn signal(&mut self, scope: StopScope, force: bool) -> io::Result<()> {
         self.capture_descendants(scope)?;
         let signal = if force { libc::SIGKILL } else { libc::SIGTERM };
-        let root = self.group_or_root_signal(signal, scope == StopScope::Tree);
+        let root = self.group_or_root_signal(signal, scope == StopScope::Tree)
+            .map_err(|error| io::Error::new(error.kind(), format!("stop worker pid={} signal={signal} scope={scope:?}: {error}", self.pid)));
         #[cfg(target_os = "macos")]
         if scope == StopScope::Tree
             && force
@@ -861,7 +868,7 @@ fn pump(
     mut sinks: Vec<File>,
     stop: Arc<Stop>,
 ) -> io::Result<JoinHandle<io::Result<()>>> {
-    nonblocking(&source)?;
+    nonblocking(&source).map_err(stage("set output pipe nonblocking"))?;
     let fd = source.as_raw_fd();
     thread::Builder::new()
         .name("vis-jail-output".into())

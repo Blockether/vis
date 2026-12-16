@@ -705,7 +705,12 @@ impl Session {
             && !(capture && matches!(error, SessionError::Peer(_)))
         {
             self.core.fail(error.to_string());
-            self.core.reap()?;
+            let operation = if capture { "capture" } else { "restore" };
+            if let Err(cleanup) = self.core.reap() {
+                return Err(SessionError::Lost(format!(
+                    "{operation} failed: {error}. Worker cleanup failed: {cleanup}"
+                )));
+            }
         }
         result
     }

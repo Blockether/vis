@@ -30,6 +30,15 @@ impl Process {
         stdio: LaunchStdio,
         deadline: Instant,
     ) -> Result<Self> {
+        // Keep arguments and environment out of diagnostics. Both can hold secrets.
+        let paths = match &purpose {
+            LaunchPurpose::Session { run_dir } => Some((
+                command.get_program().to_owned(),
+                command.get_current_dir().map(Path::to_owned),
+                run_dir.clone(),
+            )),
+            LaunchPurpose::Version | LaunchPurpose::Extension { .. } => None,
+        };
         let (send, receive) = mpsc::sync_channel(1);
         thread::Builder::new()
             .name("vis-runtime-spawn".into())
@@ -45,8 +54,21 @@ impl Process {
                 if send.send(result).is_ok() {
                     let _ = park_thread.recv();
                 }
-            })?;
-        receive.receive_by(deadline, "spawn")?.map_err(Error::Io)
+            })
+            .map_err(|e| io::Error::new(e.kind(), format!("create runtime spawn thread: {e}")))?;
+        receive.receive_by(deadline, "spawn")?.map_err(|error| {
+            let Some((program, cwd, run_dir)) = paths else {
+                return Error::Io(error);
+            };
+            Error::Io(io::Error::new(
+                error.kind(),
+                format!(
+                    "spawn session program={} cwd={cwd:?} run_dir={}: {error}",
+                    program.to_string_lossy().escape_debug(),
+                    run_dir.to_string_lossy().escape_debug()
+                ),
+            ))
+        })
     }
 
     pub(crate) fn take_control(&mut self) -> io::Result<ControlPipes> {

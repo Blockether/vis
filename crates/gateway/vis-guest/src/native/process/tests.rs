@@ -82,3 +82,40 @@ fn keep_the_spawning_thread_until_reaping_and_preserve_children_on_eof() {
     assert!(process.id().is_none());
     assert_eq!(*events.lock().unwrap(), ["capture", "eof"]);
 }
+
+#[cfg(unix)]
+#[test]
+fn denied_session_spawn_logs_paths_but_no_arguments_or_env() {
+    struct Denied;
+    impl Launcher for Denied {
+        fn spawn(
+            &self,
+            _: Command,
+            _: LaunchPurpose,
+            _: LaunchStdio,
+        ) -> io::Result<Box<dyn WorkerProcess>> {
+            Err(io::Error::from_raw_os_error(libc::EPERM))
+        }
+    }
+
+    let mut command = Command::new("/example/worker");
+    command
+        .current_dir("/project")
+        .arg("private-arg")
+        .env("KEY", "private-env");
+    let error = Process::spawn_package(
+        Arc::new(Denied),
+        command,
+        LaunchPurpose::Session {
+            run_dir: "/scratch".into(),
+        },
+        LaunchStdio::default(),
+        Instant::now() + Duration::from_secs(5),
+    )
+    .unwrap_err()
+    .to_string();
+    for field in ["/example/worker", "/project", "/scratch", "os error 1"] {
+        assert!(error.contains(field), "{error}");
+    }
+    assert!(!error.contains("private"));
+}

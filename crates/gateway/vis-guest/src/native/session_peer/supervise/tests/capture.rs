@@ -142,3 +142,23 @@ fn a_failed_host_sink_still_drains_and_settles_capture() {
     session.shutdown(deadline()).unwrap();
     fake.join().unwrap();
 }
+
+#[test]
+fn failed_restore_keeps_the_cause_when_cleanup_is_denied() {
+    let (session, fake) = make_bulk_session(|mut peer| {
+        let mut rest = Vec::new();
+        peer.read.read_to_end(&mut rest).unwrap();
+    });
+    lock(&session.core.retirement).result = Some(Err("EPERM".into()));
+    let cause = io::Error::other("invalid state definition");
+    let error = session
+        .bulk_result::<()>(Err(cause.into()), false)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("invalid state definition"), "{error}");
+    assert!(error.contains("EPERM"));
+    assert!(error.contains("restore"));
+    assert!(error.contains("cleanup"));
+    drop(session);
+    fake.join().unwrap();
+}

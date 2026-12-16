@@ -188,13 +188,17 @@ pub(crate) fn compile(
     if !profile.unix_connect.is_empty() {
         sb.push_str("(allow network-outbound (remote unix-socket");
         for socket in &profile.unix_connect {
-            let socket = socket.canonicalize()?;
+            let socket = socket
+                .canonicalize()
+                .map_err(|e| path_error("canonicalize socket", socket, &e))?;
             filters(&mut sb, "path", [text(&socket)?])?;
         }
         sb.push_str("))");
     }
     for dir in &profile.unix_socket_dirs {
-        let dir = dir.canonicalize()?;
+        let dir = dir
+            .canonicalize()
+            .map_err(|e| path_error("canonicalize socket directory", dir, &e))?;
         let escaped = quote(text(&dir)?)?;
         write!(sb, "(allow network-bind (local unix-socket (subpath {escaped})))(allow network-outbound (remote unix-socket (subpath {escaped})))").unwrap();
     }
@@ -256,6 +260,16 @@ fn ancestors(path: &Path, metadata: &mut BTreeSet<String>) -> io::Result<()> {
     Ok(())
 }
 
+fn path_error(operation: &str, path: &Path, error: &io::Error) -> io::Error {
+    io::Error::new(
+        error.kind(),
+        format!(
+            "Seatbelt {operation} {}: {error}",
+            path.to_string_lossy().escape_debug()
+        ),
+    )
+}
+
 fn grant_path(
     path: &Path,
     write: bool,
@@ -287,7 +301,10 @@ fn grant_path(
                 return Err(invalid("Cannot grant writes to a broken symbolic link"));
             }
             // Resolve an existing parent now. This rule allows only the missing leaf.
-            let parent = path.parent().ok_or(error)?.canonicalize()?;
+            let parent = path.parent().ok_or(error)?;
+            let parent = parent
+                .canonicalize()
+                .map_err(|e| path_error("canonicalize write parent", parent, &e))?;
             let leaf = parent.join(
                 path.file_name()
                     .ok_or_else(|| invalid("Jail grant has no final name"))?,
@@ -296,7 +313,14 @@ fn grant_path(
             leaves.insert(text(&leaf)?.to_owned());
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
+        Err(error) => {
+            let operation = if write {
+                "canonicalize write grant"
+            } else {
+                "canonicalize read grant"
+            };
+            return Err(path_error(operation, path, &error));
+        }
     }
     Ok(())
 }
@@ -308,6 +332,8 @@ fn deny<'a>(
 ) -> io::Result<()> {
     let mut targets = BTreeSet::new();
     for rule in rules {
+        let resolved = real_or_missing(rule.root())
+            .map_err(|e| path_error("resolve deny rule", rule.root(), &e))?;
         if rule.is_glob() {
             let tail = Path::new(rule.as_str())
                 .strip_prefix(rule.root())
@@ -315,8 +341,7 @@ fn deny<'a>(
             let tail = tail
                 .to_str()
                 .ok_or_else(|| invalid("Jail deny pattern is not UTF-8"))?;
-            let prefix = real_or_missing(rule.root())?;
-            for prefix in [rule.root(), &prefix] {
+            for prefix in [rule.root(), &resolved] {
                 let mut pattern =
                     format!("^{}/", regex_literal(text(prefix)?.trim_end_matches('/')));
                 pattern.push_str(&glob(tail));
@@ -327,9 +352,8 @@ fn deny<'a>(
                 targets.insert(format!("(regex #\"{}\")", pattern.replace('"', "\\\"")));
             }
         } else {
-            let target = real_or_missing(rule.root())?;
             targets.insert(format!("(subpath {})", quote(rule.as_str())?));
-            targets.insert(format!("(subpath {})", quote(text(&target)?)?));
+            targets.insert(format!("(subpath {})", quote(text(&resolved)?)?));
         }
     }
     if !targets.is_empty() {
@@ -449,6 +473,26 @@ fn network(sb: &mut String, profile: &Profile) -> io::Result<()> {
 mod tests {
     use super::{compile, glob};
     use vis_policy::Profile;
+
+    #[test]
+    fn grant_failure_names_operation_path_and_errno() {
+        let temp = tempfile::tempdir().unwrap();
+        let link = temp.path().join("loop\nname");
+        std::os::unix::fs::symlink(&link, &link).unwrap();
+        let error = super::grant_path(
+            &link,
+            false,
+            &mut Default::default(),
+            &mut Default::default(),
+            &mut Default::default(),
+        )
+        .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("canonicalize read grant"), "{message}");
+        assert!(message.contains(&link.to_string_lossy().escape_debug().to_string()));
+        assert!(!message.contains('\n'));
+        assert!(message.contains(&format!("os error {}", libc::ELOOP)));
+    }
 
     #[test]
     fn program_profiles_add_services_and_display_opens_every_service() {

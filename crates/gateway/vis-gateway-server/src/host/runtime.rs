@@ -1079,10 +1079,16 @@ impl LazyWorker {
                 return;
             };
             lazy.live.replace(None);
-            if let Ok(worker) = lazy.start(&files).await {
-                *slot = Some((worker, files));
+            match lazy.start(&files).await {
+                Ok(worker) => *slot = Some((worker, files)),
+                Err(error) => lazy.log_start_failure("prestart", &error),
             }
         }));
+    }
+
+    fn log_start_failure(&self, phase: &str, error: &io::Error) {
+        let session = &self.facts.session;
+        glog!(session = session.id; "Cannot start the confined worker: phase={phase} runtime={} root={:?} {error}", session.runtime_id, self.facts.root);
     }
 
     /// Put the values of the secret markers in the source of `call` back.
@@ -1123,7 +1129,7 @@ impl LazyWorker {
                 match self.start(&files).await {
                     Ok(worker) => *slot = Some((worker, files)),
                     Err(error) => {
-                        glog!(session = self.facts.session.id; "Cannot start the confined worker: {error}");
+                        self.log_start_failure("evaluate", &error);
                         return worker_start_failure(&error);
                     }
                 }
