@@ -24,6 +24,16 @@ pub async fn affected_since(cx: &CallContext, revision: &str) -> Result<Affected
     cx.host_call("language-affected", revision).await
 }
 
+/// Wait up to 30 seconds for a checkout change, or return the unchanged snapshot.
+/// The gateway wakes callers on a peer scan and also checks for external edits.
+pub async fn wait_for_changes(cx: &CallContext, revision: &str, wait_ms: u32) -> Result<Affected> {
+    cx.host_call(
+        "language-affected",
+        serde_json::json!({"since":revision,"wait_ms":wait_ms.min(30_000)}),
+    )
+    .await
+}
+
 /// Aggregate counts only. No session IDs, arguments or output cross the boundary.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct BuildStatus {

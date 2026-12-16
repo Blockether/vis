@@ -34,6 +34,8 @@ async fn coordinate(cx: &CallContext, _: Empty) -> Result<Value> {
     let changes = vis_lang::affected(cx).await?;
     let delta = vis_lang::affected_since(cx, &changes.revision).await?;
     assert!(delta.paths.is_empty());
+    let notice = vis_lang::wait_for_changes(cx, &changes.revision, 500).await?;
+    assert_eq!(notice.paths, ["new.rs"]);
     vis_lang::acquire_build(cx, true).await?;
     let status = vis_lang::build_status(cx).await?;
     vis_lang::release_build(cx).await?;
@@ -59,6 +61,11 @@ async fn language_services_use_the_bound_call() {
                     "language-affected",
                     json!("r"),
                     json!({"revision":"r","complete":true,"paths":[]}),
+                ),
+                (
+                    "language-affected",
+                    json!({"since":"r","wait_ms":500}),
+                    json!({"revision":"s","complete":true,"paths":["new.rs"]}),
                 ),
                 ("language-build", json!("interactive"), Value::Null),
                 ("language-build", json!("status"), status.clone()),

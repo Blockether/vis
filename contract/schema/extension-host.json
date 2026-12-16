@@ -74,7 +74,7 @@
       "result": {"$ref": "#/$defs/language-affected_service/properties/result"},
       "owner": "call",
       "phase": "service",
-      "description": "Changes against HEAD below the granted session root. Incomplete results require a broad check."
+      "description": "Null lists changes against HEAD. A revision lists changes since that snapshot. Pass since and wait_ms to wait for a change. Incomplete results require a broad check."
     },
     "language-build": {
       "payload": {"$ref": "#/$defs/language-build_service/properties/payload"},
@@ -744,7 +744,10 @@
     "language-affected_service": {
       "type": "object",
       "properties": {
-        "payload": {"type": "null"},
+        "payload": {"oneOf": [
+          {"type": ["null", "string"], "maxLength": 64},
+          {"type": "object", "properties": {"since": {"type": "string", "maxLength": 64}, "wait_ms": {"type": "integer", "minimum": 0, "maximum": 30000}}, "required": ["since", "wait_ms"], "additionalProperties": false}
+        ]},
         "result": {"type": "object", "properties": {"paths": {"type": "array", "items": {"type": "string"}, "maxItems": 4096}, "revision": {"type": "string"}, "complete": {"type": "boolean"}}, "required": ["paths", "revision", "complete"], "additionalProperties": false}
       },
       "additionalProperties": false,

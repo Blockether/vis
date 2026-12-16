@@ -34,6 +34,17 @@ use {
 };
 
 #[cfg(unix)]
+pub(super) fn fingerprint(
+    root: &Path,
+    path: &str,
+    deadline: std::time::Instant,
+) -> std::io::Result<String> {
+    let (parent, name) = fs::parent(&fs::root(root)?, path, false)?;
+    let (blob, _) = fs::read(&parent, &name, None, Some(deadline))?;
+    Ok(format!("{}:{}", blob.mode, blob.digest))
+}
+
+#[cfg(unix)]
 const MAX_BLOB: usize = 8 * 1024 * 1024;
 #[cfg(unix)]
 type Stamp = (u64, u64, u64, i64, i64, i64, i64);

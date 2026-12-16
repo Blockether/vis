@@ -23,6 +23,7 @@ pub(super) use relay::{Relay, WorkerPeer};
 pub(in crate::host) use relay::{release_session, reload};
 pub(in crate::host) use ui_media::reply as ui_media_fields;
 
+use crate::review::history;
 use crate::store::NativeStore;
 use serde_json::{Value, json};
 use std::{
@@ -500,9 +501,11 @@ impl HostCalls for Services {
             return Ok(host_exec::call(self.host_exec.as_ref(), payload, &cancel));
         }
         let value = match service {
-            Service::Affected if payload.is_null() => {
-                self.language.as_ref().ok_or(HostFailure)?.changes()
-            }
+            Service::Affected => self
+                .language
+                .as_ref()
+                .ok_or(HostFailure)?
+                .affected(&payload, &cancel)?,
             Service::Build => self.language.as_ref().ok_or(HostFailure)?.build(
                 &request.active_block,
                 payload.as_str().ok_or(HostFailure)?,

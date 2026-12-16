@@ -7,8 +7,9 @@ use std::{
 use serde_json::{Value, json};
 
 mod actions;
-mod affected;
-pub(crate) use affected::language_changes;
+pub(crate) mod affected;
+#[cfg(all(test, unix))]
+use affected::language_changes;
 mod compare;
 mod files;
 pub(crate) use files::file_badges;

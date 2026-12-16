@@ -87,6 +87,75 @@ impl Drop for Repo {
 }
 
 #[test]
+fn language_revision_detects_equal_length_edits_with_preserved_mtime() {
+    let repo = Repo::new();
+    repo.write("sample.py", "x=1");
+    repo.commit();
+    repo.write("sample.py", "x=2");
+    let path = repo.0.join("sample.py");
+    let time = fs::metadata(&path).unwrap().modified().unwrap();
+    let first = super::language_changes(&repo.0);
+    repo.write("sample.py", "x=3");
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+    let second = super::language_changes(&repo.0);
+    assert!(first["complete"] == true && second["complete"] == true);
+    assert_ne!(first["revision"], second["revision"]);
+}
+
+#[test]
+fn language_wait_detects_other_sessions_and_honors_cancel() {
+    use vis_guest::native::CallbackCancel;
+    let repo = Repo::new();
+    repo.write("a.py", "one");
+    repo.commit();
+    let journal = super::affected::Journal::default();
+    let initial = journal.changes(&repo.0, None);
+    let token = initial["revision"].as_str().unwrap();
+    let cancel = CallbackCancel::default();
+    std::thread::scope(|s| {
+        let pending = s.spawn(|| journal.wait(&repo.0, token, 5000, &cancel));
+        repo.write("a.py", "two");
+        journal.changes(&repo.0, None);
+        let changed = pending.join().unwrap().unwrap();
+        assert_eq!(changed["paths"], json!(["a.py"]));
+        vis_testkit::assert_schema(
+            "extension-host",
+            "language-affected_service",
+            &json!({"payload":{"since":token,"wait_ms":5000},"result":changed}),
+        );
+    });
+    cancel.cancel();
+    assert!(journal.wait(&repo.0, token, 5000, &cancel).is_none());
+}
+
+#[test]
+fn language_history_tracks_restores_commits_and_gaps() {
+    let repo = Repo::new();
+    let journal = super::affected::Journal::default();
+    let changes = |since| journal.changes(&repo.0, since);
+    repo.write("a.py", "one");
+    repo.commit();
+    repo.write("a.py", "two");
+    let dirty = changes(None);
+    let token = dirty["revision"].as_str().unwrap();
+    assert_eq!(changes(Some(token))["paths"], json!([]));
+    repo.git(&["restore", "a.py"]);
+    let restored = changes(Some(token));
+    assert_eq!(restored["paths"], json!(["a.py"]));
+    repo.git(&["mv", "a.py", "b.py"]);
+    repo.commit();
+    let moved = changes(restored["revision"].as_str());
+    assert_eq!(moved["paths"], json!(["a.py", "b.py"]));
+    assert_eq!(changes(Some("lost"))["complete"], false);
+    assert_eq!(changes(None)["paths"], json!([]));
+}
+
+#[test]
 fn language_changes_respect_scope_and_keep_both_sides_of_moves() {
     let repo = Repo::new();
     let root = repo.0.join("project");
