@@ -75,17 +75,23 @@ async fn staged_fallback_is_saved_only_for_new_extension_free_sessions() {
         extensions: Some(vec![]),
         ..Default::default()
     };
-    assert!(host.prepare_session(request()).await.is_err());
     let id = primary.descriptor().id.clone();
     let alternative = &portable.descriptor().id;
-    fs::write(
-        home.join("config.yml"),
-        format!("runtime_settings:\n  {id}:\n    fallback: {alternative}\n"),
-    )
-    .unwrap();
+    let default = host.prepare_session(NewSession::default()).await.unwrap();
+    assert_eq!(default.runtime_id.as_ref(), Some(alternative));
+    fs::create_dir_all(home.join("extensions")).unwrap();
+    fs::write(home.join("extensions/tool.py"), "").unwrap();
     let selected = host.prepare_session(request()).await.unwrap();
     assert_eq!(selected.runtime_id.as_ref(), Some(alternative));
     assert!(host.prepare_session(NewSession::default()).await.is_err());
+    assert!(
+        host.prepare_session(NewSession {
+            extensions: Some(vec!["tool".into()]),
+            ..Default::default()
+        })
+        .await
+        .is_err()
+    );
     assert!(
         host.prepare_session(NewSession {
             runtime_id: Some(id),

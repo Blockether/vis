@@ -116,8 +116,7 @@ fn bind_new(
                 .get("runtime_settings")
                 .and_then(|settings| settings.get(&d.id))
                 .and_then(|options| options.get("fallback"))
-                .and_then(Value::as_str)
-                == Some(PORTABLE)
+                .is_none_or(|value| value == PORTABLE)
             && matches!(setting(Kind::Python, raw), Ok(None))
             && alt.id == PORTABLE
             && alt.language == d.language
@@ -710,8 +709,9 @@ mod tests {
         let portable = Arc::new(package(PORTABLE, None));
         let raw = json!({"runtime_settings":{(SYSTEM):{"fallback":PORTABLE}}});
         let select = |config: &Value| bind_new(primary.clone(), config, Some(portable.clone()));
-        assert!(select(&json!({})).is_err());
+        assert!(Arc::ptr_eq(&select(&json!({})).unwrap(), &portable));
         assert!(bind_new(primary.clone(), &raw, None).is_err());
+        assert!(select(&json!({"runtime_settings":{(SYSTEM):{"fallback":false}}})).is_err());
         let mut explicit = raw.clone();
         explicit["runtime_settings"][SYSTEM]["interpreter"] = json!(scratch.0.join("missing"));
         assert!(select(&explicit).is_err());

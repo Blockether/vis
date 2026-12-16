@@ -145,6 +145,12 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.manual_run }}
           path: ${{ runner.temp }}/release-inputs/manual
+      - name: Install native session build tools
+        if: inputs.target == 'x86_64-pc-windows-msvc'
+        shell: C:/msys64/usr/bin/bash.exe --noprofile --norc -eo pipefail {0}
+        run: |
+          export PATH="/mingw64/bin:/usr/bin:$PATH"
+          pacman -Sy --needed --noconfirm make mingw-w64-x86_64-gcc
       - name: Build and verify release archives
         env:
           MANUAL_RUN: ${{ inputs.manual_run }}

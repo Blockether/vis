@@ -5,27 +5,22 @@ it checks the system interpreter in an isolated process. `vis-interpreter-probe`
 checks the implementation, version, paths and ABI. A project cannot choose the
 executable. An invalid machine override fails instead of selecting another engine.
 
-## Optional fallback
+## Automatic fallback
 
-The portable session package ships on macOS arm64 and Linux x64 and arm64.
-It is experimental. Use trusted blocks only. The package does not host extensions,
-and its JSON checkpoints cannot replace the system engine's checkpoints.
+The portable session package ships on macOS arm64, Linux x64 and arm64, and
+Windows x64. If the default system interpreter is unavailable, the gateway
+selects the installed portable package for new sessions without extensions.
+No setting is needed. The response and stored session keep the selected `runtime_id`.
+A launch error never triggers a retry. Existing sessions never switch engines.
 
-To try it, use a fresh Vis home and the two session packages in
-`contract/engine/runtimes.lock`. Read their IDs from `vis-runtime.json`.
-In the machine `config.yml`, replace both placeholders:
+An explicit `runtime_id`, client extensions, or named extensions prevent fallback.
+When `extensions` is omitted, the enabled extension directories must be empty or
+absent. Pass `extensions: []` to skip discovery. To disable fallback on a machine,
+set `runtime_settings.<system package ID>.fallback` to `false` in `config.yml`.
 
-```yaml
-runtime_settings:
-  <system package ID>:
-    fallback: <portable package ID>
-```
-
-Start a new session with the system package as the default. Pass `extensions: []`.
-Omit `runtime_id` and `client_extensions`. If the system interpreter is unavailable,
-the gateway saves the portable package ID in the new session. Check `runtime_id`
-in the response. A launch error never triggers a retry on another engine.
-Existing sessions keep their saved IDs.
+The portable package is experimental and does not host extensions. Use trusted
+blocks only. Both engines can exchange a subset of data-only checkpoints, not
+imports or helper definitions. A worker with live guest threads is retired.
 
 For exact IDs, build steps, limits and the compatibility checklist, see
 `examples/vis/requirements.md` in the portable runtime repository at the pinned commit.

@@ -321,15 +321,34 @@ impl Installed {
         rows.into_values().collect()
     }
 
-    fn session_fallback(&self, input: &NewSession) -> Option<Arc<Package>> {
-        if input.runtime_id.is_none()
-            && input.client_extensions.is_none()
-            && input.extensions.as_ref().is_some_and(Vec::is_empty)
-        {
-            self.package(interpreter::PORTABLE)
-        } else {
-            None
+    async fn session_fallback(
+        &self,
+        input: &NewSession,
+        sources: ConfigSources,
+    ) -> Option<Arc<Package>> {
+        if input.runtime_id.is_some() || input.client_extensions.is_some() {
+            return None;
         }
+        let portable = self.package(interpreter::PORTABLE)?;
+        if let Some(names) = &input.extensions {
+            return names.is_empty().then_some(portable);
+        }
+        // A missing extension list requests discovery. Never silently omit a package.
+        let state = self.home.clone();
+        let root = input.root.as_ref().map(PathBuf::from);
+        crate::host::spawn_blocking(move || {
+            let (home, user) = host_roots(&state).ok()?;
+            super::extensions::directories(&home, &user, root.as_deref())
+                .filter(|(scope, _)| discovery_enabled(scope, sources))
+                .all(|(_, dir)| match fs::read_dir(dir) {
+                    Ok(mut entries) => entries.next().is_none(),
+                    Err(error) => error.kind() == io::ErrorKind::NotFound,
+                })
+                .then_some(portable)
+        })
+        .await
+        .ok()
+        .flatten()
     }
 
     async fn bind_session_package(
@@ -379,7 +398,7 @@ impl Installed {
         let config = Config::read(self.configuration.files.clone(), paths, sources)
             .await
             .map_err(|error| config_read_error(&error))?;
-        let portable = self.session_fallback(&input);
+        let portable = self.session_fallback(&input, sources).await;
         let id = match input.runtime_id.take() {
             Some(id) => id,
             None => config.runtime().map_err(|_| config_error())?,
@@ -657,6 +676,14 @@ impl Installed {
                 folds,
             },
         )))
+    }
+}
+
+fn discovery_enabled(scope: &str, sources: ConfigSources) -> bool {
+    if scope == "global" {
+        sources.global
+    } else {
+        sources.project
     }
 }
 
