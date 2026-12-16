@@ -135,6 +135,8 @@ fn runtimes<'a>(g: &'a Gateway, _: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
 /// Authority for one direct block. Only request admission can produce it.
 /// The binding identifies a credential; it never contains the credential itself.
 pub struct VerifiedBlock {
+    instance: std::rc::Weak<()>,
+    live: std::rc::Weak<()>,
     gateway: String,
     subject: String,
     client: String,
@@ -144,6 +146,30 @@ pub struct VerifiedBlock {
 }
 
 impl VerifiedBlock {
+    /// Check the exact gateway instance and the scope of a still-running request.
+    pub fn check_scope(
+        &self,
+        gateway: &Gateway,
+        session: &str,
+        activation: &str,
+    ) -> Result<(), ApiError> {
+        if self
+            .instance
+            .ptr_eq(&std::rc::Rc::downgrade(&gateway.block_instance))
+            && self.live.strong_count() != 0
+            && self.session == session
+            && self.activation == activation
+        {
+            Ok(())
+        } else {
+            Err(ApiError::new(
+                403,
+                "permission-denied",
+                "The verified block scope is not current.",
+            ))
+        }
+    }
+
     pub fn gateway(&self) -> &str {
         &self.gateway
     }
@@ -226,7 +252,10 @@ fn run_block<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a,
         };
         let host = &g.services().sessions;
         let (result, is_error) = if let Some((gateway, subject, client, credential_id)) = actor {
+            let live = std::rc::Rc::new(());
             let authority = VerifiedBlock {
+                instance: std::rc::Rc::downgrade(&g.block_instance),
+                live: std::rc::Rc::downgrade(&live),
                 gateway,
                 subject,
                 client,
@@ -234,8 +263,11 @@ fn run_block<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a,
                 session: sid.clone(),
                 activation: activation.clone(),
             };
-            host.run_verified_block(authority, facts, code.to_owned())
-                .await?
+            let result = host
+                .run_verified_block(authority, facts, code.to_owned())
+                .await;
+            drop(live);
+            result?
         } else {
             host.run_block(facts, activation.clone(), code.to_owned())
                 .await?

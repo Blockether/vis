@@ -109,6 +109,7 @@ struct Source {
     pause_notice: Cell<bool>,
     published: Cell<usize>,
     block_scope: RefCell<Option<VerifiedBlock>>,
+    pause_block: Cell<bool>,
 }
 
 impl Source {
@@ -275,7 +276,12 @@ impl services::SessionHost for Source {
         assert_eq!(authority.session(), facts.session.id);
         assert_eq!(code, "pass");
         self.block_scope.replace(Some(authority));
-        Box::pin(async { Ok(("fixture block".into(), false)) })
+        Box::pin(async {
+            if self.pause_block.get() {
+                std::future::pending::<()>().await;
+            }
+            Ok(("fixture block".into(), false))
+        })
     }
 }
 
@@ -531,10 +537,58 @@ fn a_direct_block_carries_only_the_admitted_actor() {
         );
         assert!(!authority.activation().is_empty());
         assert_ne!(previous.as_deref(), Some(authority.activation()));
+        assert_eq!(
+            authority
+                .check_scope(&gw, sid, authority.activation())
+                .unwrap_err()
+                .status,
+            403
+        );
         previous = Some(authority.activation().to_owned());
     }
     let (gw, _) = fixture();
     assert_eq!(ready(gw.handle(block_request(A, "a"))).status, 403);
+}
+
+#[test]
+fn a_direct_block_authority_ends_when_its_request_is_dropped() {
+    let (gw, source) = fixture_with(true);
+    let (other, _) = fixture_with(true);
+    assert_eq!(gw.instance_id(), other.instance_id());
+    source.pause_block.set(true);
+    let authority = {
+        let mut pending = std::pin::pin!(gw.handle(block_request(A, "a")));
+        assert!(
+            pending
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+        let authority = source.block_scope.take().unwrap();
+        let activation = authority.activation();
+        assert!(authority.check_scope(&gw, A, activation).is_ok());
+        for (target, sid, block) in [
+            (&other, A, activation),
+            (&gw, B, activation),
+            (&gw, A, "other"),
+        ] {
+            assert_eq!(
+                authority
+                    .check_scope(target, sid, block)
+                    .unwrap_err()
+                    .status,
+                403
+            );
+        }
+        authority
+    };
+    assert_eq!(
+        authority
+            .check_scope(&gw, A, authority.activation())
+            .unwrap_err()
+            .status,
+        403
+    );
 }
 
 fn block_request(sid: &str, proof: &str) -> Request {

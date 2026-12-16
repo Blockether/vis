@@ -127,6 +127,7 @@ pub type Handler = for<'a> fn(
 
 #[derive(Debug)]
 pub struct Gateway {
+    block_instance: Rc<()>,
     #[cfg(test)]
     verify_actor: Option<admission_tests::Verifier>,
     config: Config,
@@ -186,6 +187,7 @@ impl Gateway {
         let started_at = ports.clock.monotonic_ms();
         let ticket_key = routes::tickets::key(&config.token, ports.random.as_ref());
         Self {
+            block_instance: Rc::new(()),
             #[cfg(test)]
             verify_actor: None,
             config,
