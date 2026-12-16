@@ -1,10 +1,5 @@
-/**
- * Whether the desk's sidebar is up. A preference, not a screen state: hiding the list
- * to read one transcript wide is a decision that should hold across sessions and
- * reloads, the way ChatGPT's does. `localStorage` because a React state initializer
- * cannot await (same reason as `project-fold.ts`); a browser without it simply starts
- * shown every time.
- */
+/** The desk preference seeds each session until the reader chooses its own layout. */
+import { useVisitState } from './review-memory';
 import { useCallback, useRef, useState } from 'react';
 
 const STORE_KEY = 'vis.sidebar';
@@ -26,17 +21,23 @@ export function writeSidebarShown(isShown: boolean): void {
   }
 }
 
-/** The sidebar's state and the one verb that flips it. */
-export function useSidebar(): [boolean, () => void] {
+export function useSidebar(pane?: string): [boolean, () => void, () => void] {
   const [isShown, setShown] = useState(readSidebarShown);
   const shown = useRef(isShown);
-  const toggle = useCallback(() => {
-    const next = !shown.current;
+  const [choice, setChoice] = useVisitState<boolean | null>(pane ? JSON.stringify(['rail', pane]) : null, null);
+  const setDefault = useCallback((next: boolean) => {
     shown.current = next;
     setShown(next);
     writeSidebarShown(next);
   }, []);
-  return [isShown, toggle];
+  const toggle = useCallback(() => {
+    if (pane) setChoice((previous) => !(previous ?? shown.current));
+    else setDefault(!shown.current);
+  }, [pane, setChoice, setDefault]);
+  const revealChooser = useCallback(() => {
+    if (!shown.current) setDefault(true);
+  }, [setDefault]);
+  return [choice ?? isShown, toggle, revealChooser];
 }
 
 /**

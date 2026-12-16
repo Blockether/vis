@@ -1,3 +1,4 @@
+import { useVisitState } from '../lib/review-memory';
 import { useEffect, useMemo, useState } from 'react';
 import type { GatewayClient } from '../lib/gateway';
 import type { FileSuggestion } from '../lib/types';
@@ -55,18 +56,19 @@ function fileIndex(rows: FileSuggestion[]) {
 }
 
 type Props = {
-  client: Pick<GatewayClient, 'suggestFiles'>;
+  client: Pick<GatewayClient, 'suggestFiles'> & { base?: string };
   sid: string;
   onOpen: (path: string) => void;
   hasFiles: boolean;
 };
 
 export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
-  const [query, setQuery] = useState('');
-  const [hidden, setHidden] = useState(false);
+  const key = (field: string) => client.base ? JSON.stringify([client.base, sid, 'finder', field]) : null;
+  const [query, setQuery] = useVisitState(key('query'), '');
+  const [hidden, setHidden] = useVisitState(key('hidden'), false);
   const [revision, setRevision] = useState(0);
-  const [expanded, setExpanded] = useState(new Set<string>());
-  const [visible, setVisible] = useState(false);
+  const [expanded, setExpanded] = useVisitState(key('expanded'), new Set<string>());
+  const [visible, setVisible] = useVisitState(key('visible'), false);
   const show = !hasFiles || visible || !!query;
   function toggleHidden() {
     setHidden((value) => !value);

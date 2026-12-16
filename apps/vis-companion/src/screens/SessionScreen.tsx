@@ -5602,8 +5602,9 @@ export function SessionScreen({
   );
   // A tablet or a desk docks the panel beside the transcript. A phone opens it as a sheet.
   const docksPanel = useMediaMatch('(min-width: 48rem)');
-  const [sideTab, setSideTab] = useState('files');
-  const [panelChoice, setPanelChoice] = useState<boolean | null>(null);
+  const panelKey = JSON.stringify([client.base, sid, 'sidebar']);
+  const [sideTab, setSideTab] = useVisitState(`${panelKey}:tab`, 'files');
+  const [panelChoice, setPanelChoice] = useVisitState<boolean | null>(`${panelKey}:open`, null);
   const [backgroundPanel, setBackgroundPanel] = useState<{ id: string; press: number }>();
   // The session apps of the header menu. The list follows settings, so a saved app
   // setting moves an opened app or takes it out.
@@ -5688,7 +5689,7 @@ export function SessionScreen({
     if (pickedApp?.slot === 'sidebar') setPickedAppId(null);
     setPanelChoice(!(isPanelOpen && selectedTab === 'review'));
     setSideTab('review');
-  }, [pickedApp?.slot, setPickedAppId, isPanelOpen, selectedTab]);
+  }, [pickedApp?.slot, setPickedAppId, isPanelOpen, selectedTab, setPanelChoice, setSideTab]);
   useEffect(() => {
     if (!reviewAvailable || !isActive) return;
     const onReviewKey = (event: KeyboardEvent) => {
@@ -5899,8 +5900,8 @@ export function SessionScreen({
   // further in, where it helps whoever is sitting at that machine.
   // A wide screen opens the file in a tab of the side panel, beside the transcript.
   const [previewed, setPreviewed] = useState<{ path: string; line?: number } | null>(null);
-  const [openFiles, setOpenFiles] = useState<OpenFile[]>([]);
-  const [activeFile, setActiveFile] = useState<string | null>(null);
+  const [openFiles, setOpenFiles] = useVisitState<OpenFile[]>(`${panelKey}:files`, []);
+  const [activeFile, setActiveFile] = useVisitState<string | null>(`${panelKey}:active`, null);
   const openPath = useCallback((path: string, line?: number) => {
     setError(null);
     if (!docksPanel) {
@@ -5912,7 +5913,7 @@ export function SessionScreen({
     setPanelChoice(true);
     setOpenFiles((files) => withOpenFile(files, { path, line }));
     setActiveFile(path);
-  }, [docksPanel, setPreviewed, setOpenFiles, setActiveFile, setPickedAppId]);
+  }, [docksPanel, setPreviewed, setOpenFiles, setActiveFile, setPickedAppId, setPanelChoice, setSideTab]);
   const closeFile = (path: string) => {
     setActiveFile(nextActiveFile(openFiles, path, activeFile));
     setOpenFiles(openFiles.filter((file) => file.path !== path));
@@ -7469,7 +7470,7 @@ export function SessionScreen({
                 target?.focus({ preventScroll: true });
               }
             }}>
-            {(processes) => isPanelOpen && (docksPanel ? <ResizablePanel>{rightPanel(processes)}</ResizablePanel> : (
+            {(processes) => isPanelOpen && (docksPanel ? <ResizablePanel panelKey={panelKey}>{rightPanel(processes)}</ResizablePanel> : (
               <div className="absolute inset-0 z-30 flex flex-col bg-panel">{rightPanel(processes)}</div>
             ))}
           </BackgroundTasks>

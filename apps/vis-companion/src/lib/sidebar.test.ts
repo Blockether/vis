@@ -25,6 +25,15 @@ describe('the sidebar preference', () => {
     }
   });
 
+  it('keeps the session list choice separate for each pane', () => {
+    const { result, rerender } = renderHook((pane: string) => useSidebar(pane), { initialProps: 'a' });
+    act(() => result.current[1]());
+    rerender('b');
+    expect(result.current[0]).toBe(true);
+    rerender('a');
+    expect(result.current[0]).toBe(false);
+  });
+
   it('survives a store holding something else entirely', () => {
     localStorage.setItem('vis.sidebar', 'not a state');
     expect(readSidebarShown()).toBe(true);

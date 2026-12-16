@@ -181,7 +181,7 @@ function panelMaxWidth(rowWidth: number): number {
  * The panel stays in its row, so it never hides the transcript or the session list.
  * A row that became narrower shows a narrower panel, and keeps the chosen width.
  */
-export function ResizablePanel({ children }: { children: ReactNode }) {
+export function ResizablePanel({ children, panelKey }: { children: ReactNode; panelKey?: string }) {
   const box = useRef<HTMLDivElement>(null);
   const [rowWidth, setRowWidth] = useState(0);
   useLayoutEffect(() => {
@@ -194,7 +194,7 @@ export function ResizablePanel({ children }: { children: ReactNode }) {
     return () => observer.disconnect();
   }, []);
   const bounds = { ...LIVE_PANEL_WIDTH, max: panelMaxWidth(rowWidth) };
-  const [chosen, choose] = useChosenWidth(WIDTH_KEY, bounds);
+  const [chosen, choose] = useChosenWidth(panelKey ? `${WIDTH_KEY}:${panelKey}` : WIDTH_KEY, bounds);
   const [initial] = useState(() => initialPanelWidth(window.innerWidth));
   const width = clampWidth(chosen ?? initial, bounds);
   return (

@@ -405,8 +405,6 @@ export function App({ launch = null }: AppProps = {}) {
   const [tab, setTab] = useState<Tab>('sessions');
   // Why a `vis-agent web` launch did not connect this browser, shown on Machines.
   const [launchNotice, setLaunchNotice] = useState<string | null>(null);
-  // Sharing must reveal the chooser even when the desktop sidebar was hidden.
-  const [isSidebarShown, toggleSidebar] = useSidebar();
   // The share still owed a session. The SHELL holds it because the list is the
   // chooser: until a composer takes it, every screen that could receive it has
   // to be able to say what is waiting.
@@ -424,6 +422,9 @@ export function App({ launch = null }: AppProps = {}) {
   }, []);
   const [searchLanding, setSearchLanding] = useState<{ pane: string; hit: TranscriptSearchTarget }>();
   const [openTarget, setOpenTarget] = useState<OpenTarget | null>(null);
+  const [isSidebarShown, toggleSidebar, revealChooser] = useSidebar(
+    openTarget ? paneKey(openTarget.conn, openTarget.sid) : undefined,
+  );
   // A Talk link waits here until the launch route is applied.
   const [talkIntent, setTalkIntent] = useState<TalkLink | null>(null);
   const [settingsDestination, setSettingsDestination] = useState<{
@@ -658,7 +659,7 @@ export function App({ launch = null }: AppProps = {}) {
     setSearching(false);
     setQuery('');
     setOffline(null);
-    if (!isSidebarShown) toggleSidebar();
+    revealChooser();
     const conn = active ?? (await getPrimaryConnection());
     if (!conn) {
       setTab('connect');
@@ -666,7 +667,7 @@ export function App({ launch = null }: AppProps = {}) {
     }
     setActive(conn);
     setTab('sessions');
-  }, [active, isSidebarShown, toggleSidebar]);
+  }, [active, revealChooser]);
 
   // Dropping the share: the staged copies go with it, or a shared memo stays on
   // the device as megabytes nobody asked us to keep.

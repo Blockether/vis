@@ -109,6 +109,26 @@ const review = {
 
 const sessionReview = async () => ({ revision: 'r', files: [], checkpoints: [] });
 
+it('restores the sidebar tab and file tree only in their session', async () => {
+  const visit = (id: string) => renderSessionScreen({
+    session: sessionFixture({ id }),
+    client: { sessionReview, suggestFiles: async () => [{ name: 'src/', size: '', age: '', status: '' }] },
+    subscriptions: { subscribeConnection: connected },
+  });
+  const first = visit('sidebar-a');
+  fireEvent.click(await screen.findByRole('button', { name: 'Right sidebar' }));
+  fireEvent.click(await screen.findByText('src'));
+  fireEvent.click(screen.getByRole('tab', { name: 'Review' }));
+  first.unmount();
+  const other = visit('sidebar-b');
+  expect(await screen.findByRole('button', { name: 'Right sidebar' })).toHaveAttribute('aria-expanded', 'false');
+  other.unmount();
+  visit('sidebar-a');
+  expect(await screen.findByRole('tab', { name: 'Review' })).toHaveAttribute('aria-selected', 'true');
+  fireEvent.click(screen.getByRole('tab', { name: 'Files' }));
+  expect(await screen.findByTitle('src/')).toHaveAttribute('aria-expanded', 'true');
+});
+
 it('toggles native review without a live app and switches to Files', async () => {
   const read = vi.fn(sessionReview);
   renderSessionScreen({
@@ -159,6 +179,7 @@ it('does not open a disconnected session app', async () => {
   const liveView = vi.fn(async (..._args: unknown[]) => lost);
   const liveViews = vi.fn(async () => [lost]);
   renderSessionScreen({
+    session: sessionFixture({ id: 'disconnected-app' }),
     client: { liveViews, liveView, sessionReview },
     subscriptions: { subscribeConnection: connected },
   });
