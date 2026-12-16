@@ -96,6 +96,30 @@ it('copies a sent message with both closed pastes in reading order without a sel
   }
 });
 
+it('puts copy after the turn stamp and fork action in both message headers', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+  const view = render(<>
+    <UserMessage position={28}>Question</UserMessage>
+    <AssistantMessage turn={{ turn_id: 't28', position: 28, content: [
+      { id: 'a', type: 'prose', markdown: '**Answer**' },
+      { id: 'b', type: 'conversation', text: 'Done.' },
+    ] }} onFork={vi.fn()} />
+  </>);
+  try {
+    for (const article of view.container.querySelectorAll('article[data-transcript-message]')) {
+      const header = article.firstElementChild as HTMLElement;
+      const copy = within(header).getByRole('button', { name: 'Copy message' });
+      expect(header.lastElementChild?.lastElementChild).toBe(copy);
+      fireEvent.click(copy);
+    }
+    await waitFor(() => expect(writeText.mock.calls).toEqual([['Question'], ['**Answer**\n\nDone.']]));
+  } finally {
+    view.unmount();
+    vi.unstubAllGlobals();
+  }
+});
+
 describe('code block copy controls', () => {
   it.each([
     ['bash', 'vis-agent python uv sync --project ./einmal --locked'],

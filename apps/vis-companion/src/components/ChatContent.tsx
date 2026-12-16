@@ -5488,6 +5488,20 @@ export const AssistantMessage = memo(function AssistantMessage({
     ? blocks.find((block) => isForkNotice(block) || isLeaderCancelNotice(block))
     : undefined;
   const shownBlocks = settleNotice ? blocks.filter((block) => block !== settleNotice) : blocks;
+  const copyText = fallback || shownBlocks.map((block) => {
+    switch (block.type) {
+      case 'prose':
+      case 'visual':
+        return block.markdown;
+      case 'conversation':
+      case 'speech':
+        return block.text;
+      case 'code':
+        return fenced(block.text ?? '', block.language ?? '');
+      default:
+        return '';
+    }
+  }).filter(Boolean).join('\n\n');
   const emptyStatus =
     !streaming &&
     !blocks.length &&
@@ -5551,6 +5565,7 @@ export const AssistantMessage = memo(function AssistantMessage({
               </Button>
             </span>
           )}
+          {copyText && <CopyButton value={copyText} label="Copy message" size="sm" />}
         </div>
       </div>
       <div className="min-w-0 [&>:first-child]:mt-0">
@@ -6571,18 +6586,19 @@ function UserMediaAttachments({
 function UserMessageHeading({ position, createdAt, parts }: {
   position?: number;
   createdAt?: number;
-  parts?: UserMessagePart[];
+  parts: UserMessagePart[];
 }) {
-  const copyText = parts?.some((part) => part.type === 'paste')
-    ? parts.map((part) => part.type === 'paste' ? part.content : part.type === 'image' ? part.summary : part.text).join('')
-    : undefined;
+  const copyText = parts.map((part) => {
+    if (part.type === 'paste') return part.content;
+    return part.type === 'image' ? part.summary : part.text;
+  }).join('');
   return (
     <div className="mb-2 flex min-h-11 flex-wrap items-center justify-between gap-2 font-mono text-meta font-bold text-you-role mouse:min-h-7">
-      <span className="flex items-center gap-2">
-        You
+      <span>You</span>
+      <div className="ml-auto flex items-center justify-end gap-x-[1ch]">
+        <TurnStamp compact={useMediaMatch(NARROW_SCREEN)} position={position} createdAt={createdAt} />
         {copyText && <CopyButton value={copyText} label="Copy message" size="sm" />}
-      </span>
-      <TurnStamp compact={useMediaMatch(NARROW_SCREEN)} position={position} createdAt={createdAt} />
+      </div>
     </div>
   );
 }
@@ -6625,7 +6641,7 @@ export const UserMessage = memo(function UserMessage(props: UserMessageProps) {
   if (parts.some((part) => part.type !== 'text')) return <RichUserMessage {...props} />;
   return (
     <article className="w-full pt-[1lh]" data-transcript-message data-search-side="request">
-      <UserMessageHeading position={position} createdAt={createdAt} />
+      <UserMessageHeading position={position} createdAt={createdAt} parts={parts} />
       <div
         className={`block whitespace-pre-wrap break-words text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
         data-search-text
