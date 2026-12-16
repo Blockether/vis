@@ -10,6 +10,7 @@ import type { LiveView } from '../lib/live-view';
 import { SessionSubscriptionHub } from '../lib/subscriptions';
 import type { SseEvent } from '../lib/types';
 import { holdRows } from '../lib/background-rows';
+import { useState } from 'react';
 import { BackgroundTasks } from './BackgroundTasks';
 import { CommandSurface } from './CommandSurface';
 
@@ -17,12 +18,12 @@ const sid = fixture.session_id;
 const row = (id: string, label: string, fields: Partial<BackgroundTask> = {}) => ({
   ...fixture, id, label, name: `${id} tool`, state: 'running', started_at: Date.now(), ...fields,
 });
-const chip = () => screen.getByRole('button', { name: /background tasks? —/ });
-const dialog = () => screen.getByRole('dialog', { name: 'Background tasks' });
+const openPanel = () => fireEvent.click(screen.getByRole('button', { name: 'Processes' }));
+const panel = () => screen.getByRole('region', { name: 'Processes' });
 const key = (key: string, modifiers: KeyboardEventInit = {}) =>
   fireEvent.keyDown(document.activeElement ?? document.body, { key, ...modifiers });
 const chord = (last: string) => { key('x', { ctrlKey: true }); key('b'); key(last); };
-const stop = (label: string) => within(dialog()).getByRole('button', { name: `Stop ${label}` });
+const stop = (label: string) => within(panel()).getByRole('button', { name: `Stop ${label}` });
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -45,11 +46,17 @@ async function mount(tasks: readonly BackgroundTask[], options: {
   const subscriptions = new SessionSubscriptionHub(client);
   const registry = new CommandRegistry();
   const onOpenView = vi.fn();
+  function Sidebar() {
+    const [open, setOpen] = useState(false);
+    return <BackgroundTasks client={client} subscriptions={subscriptions} sid={sid} enabled open={open}
+      views={options.views ?? []} onOpenView={onOpenView} onOpen={() => setOpen(true)} onClose={() => setOpen(false)}>
+      {(processes) => <><button onClick={() => setOpen(true)}>Processes</button>{open && processes}</>}
+    </BackgroundTasks>;
+  }
   const ui = render(
     <CommandProvider registry={registry}>
       <CommandSurface />
-      <BackgroundTasks client={client} subscriptions={subscriptions} sid={sid}
-        views={options.views ?? []} onOpenView={onOpenView} />
+      <Sidebar />
     </CommandProvider>,
   );
   cleanups.push(() => { ui.unmount(); subscriptions.dispose(); });
@@ -90,29 +97,37 @@ it('hides waited-for calls until they reach three seconds, including calls that 
   push({ type: 'task.ended', seq: 1, task: { ...quick, state: 'done' } });
   expect(screen.queryByText(/in background/)).toBeNull();
   act(() => vi.advanceTimersByTime(1));
-  fireEvent.click(chip());
-  expect(dialog()).toHaveTextContent('cargo test --workspace');
-  expect(dialog()).toHaveTextContent('3s');
-  expect(dialog()).not.toHaveTextContent('ls');
+  openPanel();
+  expect(panel()).toHaveTextContent('cargo test --workspace');
+  expect(panel()).toHaveTextContent('3s');
+  expect(panel()).not.toHaveTextContent('ls');
 });
 
 it('shows a detached Task immediately and leaves subagents in the agent dock', async () => {
   await mount([row('t1', 'linear.list_issues'), row('t2', 'Review', { kind: 'subagent' })]);
-  expect(chip()).toHaveTextContent('1 in background');
   chord('b');
-  expect(dialog()).toHaveTextContent('Background · 1');
-  expect(dialog()).toHaveTextContent('linear.list_issues');
-  expect(dialog()).not.toHaveTextContent('t1 tool');
-  expect(dialog()).not.toHaveTextContent('Review');
+  expect(panel()).toHaveTextContent('linear.list_issues');
+  expect(panel()).not.toHaveTextContent('t1 tool');
+  expect(panel()).not.toHaveTextContent('Review');
   chord('b');
-  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Processes' })).toBeNull();
 });
 
-it('does not show the chip or bind its commands for subagents alone', async () => {
+it('does not bind process commands for subagents alone', async () => {
   const { registry } = await mount([row('t1', 'Review', { kind: 'subagent' })]);
   expect(screen.queryByText(/in background/)).toBeNull();
   expect(registry.isAvailable('background-tasks')).toBe(false);
   expect(registry.isAvailable('background-stop-all')).toBe(false);
+});
+
+it('shows an empty state and leaves composer keystrokes alone', async () => {
+  const { push, cancelTask } = await mount([]);
+  openPanel();
+  expect(panel()).toHaveTextContent('No running processes.');
+  push({ type: 'task.started', seq: 1, task: row('t1', 'Tests') });
+  expect(stop('Tests')).toBeEnabled();
+  fireEvent.keyDown(document.body, { key: 'x' });
+  expect(cancelTask).not.toHaveBeenCalled();
 });
 
 it('stops only the selected Task with x and keeps it disabled until it ends', async () => {
@@ -121,7 +136,7 @@ it('stops only the selected Task with x and keeps it disabled until it ends', as
   let finish!: (outcome: { requested: true }) => void;
   const cancelTask = vi.fn(() => new Promise<{ requested: true }>((resolve) => { finish = resolve; }));
   const { push } = await mount([first, second], { cancelTask });
-  fireEvent.click(chip());
+  openPanel();
   key('ArrowDown');
   key('x');
   expect(cancelTask.mock.calls).toEqual([[sid, 't2']]);
@@ -130,8 +145,8 @@ it('stops only the selected Task with x and keeps it disabled until it ends', as
   await act(async () => finish({ requested: true }));
   expect(stop('List files')).toBeDisabled();
   push({ type: 'task.ended', seq: 2, task: { ...second, state: 'cancelled' } });
-  expect(within(dialog()).queryByRole('button', { name: 'Stop List files' })).toBeNull();
-  const selected = dialog().querySelector('[aria-current="true"]');
+  expect(within(panel()).queryByRole('button', { name: 'Stop List files' })).toBeNull();
+  const selected = panel().querySelector('[aria-current="true"]');
   expect(selected).toHaveTextContent('List files');
   expect(selected).toHaveTextContent('ended');
   expect(stop('Watch files')).toBeEnabled();
@@ -145,9 +160,9 @@ it('keeps ended rows in place and retains the selected Task across arrivals and 
   const second = row('t2', 'Second', { started_at: now - 4000 });
   const third = row('t3', 'Third', { started_at: now });
   const { cancelTask, onOpenView, push } = await mount([first, second], { views: [view] });
-  fireEvent.click(chip());
-  const rows = () => within(dialog()).getAllByText(/^(First|Second|Third)$/);
-  const selected = () => dialog().querySelector('[aria-current="true"]');
+  openPanel();
+  const rows = () => within(panel()).getAllByText(/^(First|Second|Third)$/);
+  const selected = () => panel().querySelector('[aria-current="true"]');
   const [, secondLabel] = rows();
   key('ArrowDown');
   expect(selected()).toContainElement(secondLabel);
@@ -155,9 +170,9 @@ it('keeps ended rows in place and retains the selected Task across arrivals and 
   expect(rows().map((node) => node.textContent)).toEqual(['First', 'Second']);
   expect(selected()).toContainElement(secondLabel);
   expect(stop('Second')).toBeEnabled();
-  expect(dialog()).toHaveTextContent('First2sended');
+  expect(panel()).toHaveTextContent('First2sended');
   act(() => vi.advanceTimersByTime(2000));
-  expect(dialog()).toHaveTextContent('First2sended');
+  expect(panel()).toHaveTextContent('First2sended');
   push({ type: 'task.started', seq: 2, task: third });
   expect(rows().map((node) => node.textContent)).toEqual(['Third', 'First', 'Second']);
   expect(selected()).toContainElement(secondLabel);
@@ -167,28 +182,25 @@ it('keeps ended rows in place and retains the selected Task across arrivals and 
   await act(async () => key('Enter'));
   expect(cancelTask).not.toHaveBeenCalled();
   expect(onOpenView).not.toHaveBeenCalled();
-  expect(dialog()).toHaveTextContent('This task keeps no output.');
+  expect(panel()).toHaveTextContent('This task keeps no output.');
   chord('s');
-  expect(within(dialog()).getByRole('alert')).toHaveTextContent('Stop 2 tasks?');
+  expect(within(panel()).getByRole('alert')).toHaveTextContent('Stop 2 tasks?');
   await act(async () => key('Enter'));
   expect(cancelTask).toHaveBeenCalledTimes(2);
   expect(cancelTask).toHaveBeenNthCalledWith(1, sid, 't3');
   expect(cancelTask).toHaveBeenNthCalledWith(2, sid, 't2');
   key('Escape');
-  fireEvent.click(chip());
+  openPanel();
   expect(rows().map((node) => node.textContent)).toEqual(['Third', 'Second']);
 });
 
 it('keeps the scroll offset from the bottom when a new Task makes the list taller than its panel', async () => {
   const { push } = await mount([row('t1', 'Watch files')]);
-  vi.spyOn(chip(), 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ y: window.innerHeight - 80 }));
-  fireEvent.click(chip());
-  const panel = dialog();
-  expect(panel.style.getPropertyValue('--menu-bottom')).not.toBe('');
-  const scroller = panel.firstElementChild!;
+  openPanel();
+  const scroller = panel();
   Object.defineProperties(scroller, {
     clientHeight: { get: () => 100 },
-    scrollHeight: { get: () => within(panel).queryByText('List files') ? 140 : 100 },
+    scrollHeight: { get: () => within(scroller).queryByText('List files') ? 140 : 100 },
     // jsdom has no scrollTo.
     scrollTo: { value: ({ top }: ScrollToOptions) => { scroller.scrollTop = top ?? 0; } },
   });
@@ -196,21 +208,23 @@ it('keeps the scroll offset from the bottom when a new Task makes the list talle
   expect(scroller.scrollTop).toBe(40);
 });
 
-it('selects a clicked row that has no view', async () => {
+it('opens output on click and returns to the selected row', async () => {
   await mount([row('t1', 'Watch files', { started_at: 20 }), row('t2', 'Tests', { started_at: 10 })]);
-  fireEvent.click(chip());
-  fireEvent.click(within(dialog()).getByRole('button', { name: 'Tests' }));
-  expect(dialog().querySelector('[aria-current="true"]')).toHaveTextContent('Tests');
+  openPanel();
+  fireEvent.click(within(panel()).getByRole('button', { name: 'Tests' }));
+  expect(await screen.findByText('This task keeps no output.')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  expect(panel().querySelector('[aria-current="true"]')).toHaveTextContent('Tests');
 });
 
 it('opens the selected Task view with Enter', async () => {
   const view = { id: 'output', title: 'Output', nodes: [], seq: 0 };
   const { onOpenView } = await mount([row('t1', 'Watch files', { started_at: 20 }), row('t2', 'Tests', { started_at: 10, view_ids: [view.id] })], { views: [view] });
-  fireEvent.click(chip());
+  openPanel();
   key('ArrowDown');
   key('Enter');
   expect(onOpenView).toHaveBeenCalledWith(view);
-  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Processes' })).toBeNull();
 });
 
 it('opens the confirmation with C-x b s and stops listed Tasks and running subagents with Enter', async () => {
@@ -220,27 +234,26 @@ it('opens the confirmation with C-x b s and stops listed Tasks and running subag
     row('t6', 'Other session', { session_id: 'other', kind: 'subagent' }),
   ]);
   chord('s');
-  expect(within(dialog()).getByRole('alert')).toHaveTextContent('Stop 2 tasks and 1 agent?');
+  expect(within(panel()).getByRole('alert')).toHaveTextContent('Stop 2 tasks and 1 agent?');
   expect(cancelTask).not.toHaveBeenCalled();
   await act(async () => key('Enter'));
   expect(cancelTask).toHaveBeenCalledTimes(3);
   for (const id of ['t1', 't2', 't3']) expect(cancelTask).toHaveBeenCalledWith(sid, id);
 });
 
-it('uses Escape to leave the confirmation first and the popover second', async () => {
+it('uses Escape to leave the confirmation first and the panel second', async () => {
   const { cancelTask } = await mount([row('t1', 'Watch files'), row('t2', 'Review', { kind: 'subagent' })]);
   chord('b');
   chord('s');
-  expect(within(dialog()).getByRole('alert')).toHaveTextContent('Stop 1 task and 1 agent?');
+  expect(within(panel()).getByRole('alert')).toHaveTextContent('Stop 1 task and 1 agent?');
   const below = vi.fn();
   window.addEventListener('keydown', below);
   try {
     key('Escape');
-    expect(within(dialog()).queryByRole('alert')).toBeNull();
+    expect(within(panel()).queryByRole('alert')).toBeNull();
     expect(cancelTask).not.toHaveBeenCalled();
     key('Escape');
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(chip()).toHaveFocus();
+    expect(screen.queryByRole('region', { name: 'Processes' })).toBeNull();
     expect(below).not.toHaveBeenCalled();
   } finally {
     window.removeEventListener('keydown', below);
@@ -249,41 +262,41 @@ it('uses Escape to leave the confirmation first and the popover second', async (
 
 it('shows stop all only for more than one row, also when subagents run', async () => {
   await mount([row('t1', 'Watch files')]);
-  fireEvent.click(chip());
-  expect(within(dialog()).queryByRole('button', { name: /stop all/ })).toBeNull();
+  openPanel();
+  expect(within(panel()).queryByRole('button', { name: /stop all/ })).toBeNull();
   key('Escape');
   cleanups.splice(0).forEach((cleanup) => cleanup());
   await mount([row('t1', 'Watch files'), row('t2', 'Review', { kind: 'subagent' })]);
-  fireEvent.click(chip());
-  expect(within(dialog()).queryByRole('button', { name: /stop all/ })).toBeNull();
+  openPanel();
+  expect(within(panel()).queryByRole('button', { name: /stop all/ })).toBeNull();
   key('Escape');
   cleanups.splice(0).forEach((cleanup) => cleanup());
   await mount([row('t1', 'Watch files'), row('t3', 'Build')]);
-  fireEvent.click(chip());
-  expect(within(dialog()).getByRole('button', { name: /stop all/ })).toBeEnabled();
+  openPanel();
+  expect(within(panel()).getByRole('button', { name: /stop all/ })).toBeEnabled();
 });
 
 it('shows the output of a Task without a view with Enter, and Escape goes back to the list', async () => {
   const taskLog = vi.fn(async () => ['building', 'done']);
   await mount([row('t1', 'make', { kind: 'shell' })], { taskLog });
-  fireEvent.click(chip());
+  openPanel();
   await act(async () => key('Enter'));
   expect(taskLog).toHaveBeenCalledWith(sid, 't1');
-  expect(within(dialog()).getByLabelText('Output of make')).toHaveTextContent('building done');
+  expect(within(panel()).getByLabelText('Output of make')).toHaveTextContent('building done');
   key('Escape');
-  expect(within(dialog()).queryByLabelText('Output of make')).toBeNull();
+  expect(within(panel()).queryByLabelText('Output of make')).toBeNull();
   expect(stop('make')).toBeInTheDocument();
   key('Escape');
-  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Processes' })).toBeNull();
 });
 
 it('does not stop work when Enter activates the No button', async () => {
   const { cancelTask } = await mount([row('t1', 'Watch files'), row('t2', 'List files')]);
-  fireEvent.click(chip());
-  fireEvent.click(within(dialog()).getByRole('button', { name: /stop all/ }));
-  within(dialog()).getByRole('button', { name: /no$/ }).focus();
+  openPanel();
+  fireEvent.click(within(panel()).getByRole('button', { name: /stop all/ }));
+  within(panel()).getByRole('button', { name: /no$/ }).focus();
   await userEvent.keyboard('{Enter}');
-  expect(within(dialog()).queryByRole('alert')).toBeNull();
+  expect(within(panel()).queryByRole('alert')).toBeNull();
   expect(cancelTask).not.toHaveBeenCalled();
 });
 
@@ -298,19 +311,19 @@ it.each(['already_ended', 'already_requested', 'request failure'] as const)(
       return { requested: false as const, reason };
     });
     const { registry } = await mount([task], { cancelTask, readTask });
-    fireEvent.click(chip());
+    openPanel();
     await act(async () => fireEvent.click(stop('Watch files')));
     if (reason === 'request failure') {
-      expect(within(dialog()).getByRole('alert')).toHaveTextContent('Could not cancel Watch files.');
+      expect(within(panel()).getByRole('alert')).toHaveTextContent('Could not cancel Watch files.');
       expect(readTask).not.toHaveBeenCalled();
     } else {
       expect(screen.queryByRole('alert')).toBeNull();
       expect(readTask).toHaveBeenCalledWith(sid, 't1');
       if (reason === 'already_ended') {
-        expect(dialog()).toHaveTextContent('ended');
+        expect(panel()).toHaveTextContent('ended');
         expect(registry.isAvailable('background-tasks')).toBe(true);
         key('Escape');
-        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(screen.queryByRole('region', { name: 'Processes' })).toBeNull();
         expect(registry.isAvailable('background-tasks')).toBe(false);
       } else {
         expect(stop('Watch files')).toBeDisabled();
@@ -325,16 +338,15 @@ it('does not bring back a Task that ends while a refusal refresh is in flight', 
   const readTask = vi.fn(() => new Promise<BackgroundTask>((resolve) => { finish = resolve; }));
   const cancelTask = vi.fn(async () => ({ requested: false as const, reason: 'already_requested' as const }));
   const { push } = await mount([task], { cancelTask, readTask });
-  fireEvent.click(chip());
+  openPanel();
   await act(async () => fireEvent.click(stop('Watch files')));
   expect(readTask).toHaveBeenCalledWith(sid, task.id);
   push({ type: 'task.ended', seq: 1, task: { ...task, state: 'cancelled' } });
   await act(async () => finish(task));
-  expect(dialog()).toHaveTextContent('ended');
-  expect(chip()).toHaveTextContent('0 in background');
-  expect(within(dialog()).queryByRole('button', { name: /stop all/ })).toBeNull();
+  expect(panel()).toHaveTextContent('ended');
+  expect(within(panel()).queryByRole('button', { name: /stop all/ })).toBeNull();
   key('Escape');
-  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Processes' })).toBeNull();
   expect(screen.queryByText(/in background/)).toBeNull();
 });
 
@@ -342,7 +354,7 @@ it('backs off unchanged output and stops polling after Escape', async () => {
   vi.useFakeTimers();
   const taskLog = vi.fn(async () => ['still building']);
   await mount([row('t1', 'make', { kind: 'shell' })], { taskLog });
-  fireEvent.click(chip());
+  openPanel();
   await act(async () => key('Enter'));
   expect(taskLog).toHaveBeenCalledOnce();
   await act(() => vi.advanceTimersByTimeAsync(7_000));

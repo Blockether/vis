@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import { FastIcon, ReasoningIcon, ThinkingIcon, VerbosityIcon } from './icons';
@@ -161,10 +161,8 @@ function ModelName({ value }: { value: string }) {
 /** Provider and response knobs that apply to the next submitted turn. */
 export function ComposerResponseControls({
   controls,
-  trailing,
 }: {
   controls: ComposerResponseControlsModel;
-  trailing?: ReactNode;
 }) {
   // The C-x m keys run the same controls as the chips.
   useCommands({
@@ -256,7 +254,6 @@ export function ComposerResponseControls({
         </>
       )}
 
-      {trailing && <div className="ml-auto flex shrink-0 items-center empty:hidden">{trailing}</div>}
     </div>
   );
 }

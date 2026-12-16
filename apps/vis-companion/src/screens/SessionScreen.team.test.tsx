@@ -78,22 +78,25 @@ describe('a subagent that did not start', () => {
 });
 
 // User report 2026-12-02: the footer of a subagent session listed the Bash tasks of the subagent.
-describe('the background chip', () => {
+describe('the Processes tab', () => {
   const rows = [
     { id: 't1', session_id: 's1', name: 't1 shell', label: 'npx vitest run', kind: 'shell', state: 'running', view_ids: [], detached: true },
   ];
-  const chip = { name: /background task/ };
+  const processes = { name: 'Processes' };
 
   it('lists the Tasks of a leader session', async () => {
     const session = sessionFixture();
     renderSessionScreen({ session, subscriptions: { tasks: () => rows } });
-    expect(await screen.findByRole('button', chip)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Right sidebar' }));
+    fireEvent.click(await screen.findByRole('tab', processes));
+    expect(screen.getByRole('tabpanel', processes)).toHaveTextContent('npx vitest run');
+    expect(screen.queryByText(/in background/i)).toBeNull();
   });
 
   it('does not show in a subagent session', async () => {
     const session = sessionFixture({ agent: { role: 'subagent', parent_id: 'lead', leader_id: 'lead' } });
     renderSessionScreen({ session, subscriptions: { tasks: () => rows } });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(screen.queryByRole('button', chip)).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Right sidebar' }));
+    expect(screen.queryByRole('tab', processes)).not.toBeInTheDocument();
   });
 });

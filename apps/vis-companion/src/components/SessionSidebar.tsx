@@ -16,13 +16,15 @@ type Props = {
   onClose: () => void;
   files: ReactNode;
   review: ReactNode;
+  processes: ReactNode;
   live: ReactNode;
 };
 
-export function SessionSidebar({ client, sid, selected, onSelect, onOpen, onClose, files, review, live }: Props) {
+export function SessionSidebar({ client, sid, selected, onSelect, onOpen, onClose, files, review, processes, live }: Props) {
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
   const choices = [{ id: 'files', label: 'Files' }];
   if (review) choices.push({ id: 'review', label: 'Review' });
+  if (processes) choices.push({ id: 'processes', label: 'Processes' });
   if (live) choices.push({ id: 'live', label: 'Live' });
   const active = choices.some((item) => item.id === selected) ? selected : 'files';
   return (
@@ -36,7 +38,7 @@ export function SessionSidebar({ client, sid, selected, onSelect, onOpen, onClos
           </div>
         ) }}
         panelClassName="flex min-h-0 flex-1 flex-col">
-        {active === 'live' ? live : active === 'review' ? <BandActionsContext value={actions}>{review}</BandActionsContext> : (
+        {active === 'processes' ? processes : active === 'live' ? live : active === 'review' ? <BandActionsContext value={actions}>{review}</BandActionsContext> : (
           <>
             <FileFinder key={sid} client={client} sid={sid} onOpen={onOpen} hasFiles={!!files} />
             {files && <div className="min-h-0 flex-1">{files}</div>}

@@ -1,15 +1,12 @@
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { holdRows, type HeldRow } from '../lib/background-rows';
 import { useClock } from '../lib/clock';
 import type { BackgroundTask, GatewayClient } from '../lib/gateway';
 import type { LiveView } from '../lib/live-view';
 import type { SessionSubscriptionHub } from '../lib/subscriptions';
-import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import { useCommands } from '../lib/commands';
 import { chordLabel, KEYMAP_VERBS } from '../lib/keymap';
-import { keepKeyboard } from '../lib/keyboard';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuNote } from '@/components/ui/dropdown-menu';
-import { MENU_WIDTH } from '@/components/ui/menu-sizes';
+import { DropdownMenuNote } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';
 import { Kbd } from '@/components/ui/kbd';
 import { cn } from '@/lib/utils';
@@ -18,24 +15,14 @@ import { cn } from '@/lib/utils';
 const BACKGROUND_TASK_NAME_CLASS =
   'block w-full truncate text-left font-bold focus-visible:outline-none';
 
-// Align the panel with the right edge of the composer.
-function place(chip: Element): MenuPosition | null {
-  const box = chip.getBoundingClientRect();
-  const right = chip.closest('[data-composer-controls]')?.getBoundingClientRect().right ?? box.right;
-  return menuPosition({ top: box.top, bottom: box.bottom, right }, MENU_WIDTH);
-}
-
 const TOGGLE = 'background-tasks';
 const STOP_ALL = 'background-stop-all';
-const toggleChord = chordLabel(KEYMAP_VERBS.find((verb) => verb.id === TOGGLE)!);
 const stopAllChord = chordLabel(KEYMAP_VERBS.find((verb) => verb.id === STOP_ALL)!);
 
 const keys = (enter: string): readonly [string, string][] => [['ArrowDown', 'select'], ['x', 'stop'], ['Enter', enter], ['Escape', 'hide']];
 
 // Read the output of an open Task this often.
 const OUTPUT_POLL_MS = 1000;
-
-
 
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -58,14 +45,20 @@ type BackgroundProps = {
   subscriptions: SessionSubscriptionHub;
   sid: string;
   views: readonly LiveView[];
+  enabled: boolean;
+  open: boolean;
+  onOpen: () => void;
+  onClose: () => void;
   onOpenView: (view: LiveView) => void;
 };
 
-export function BackgroundTasks(props: BackgroundProps) {
-  const { subscriptions, sid } = props;
+export function BackgroundTasks(props: BackgroundProps & { children: (panel: ReactNode) => ReactNode }) {
+  const { subscriptions, sid, enabled, open, onOpen, onClose } = props;
   const [now, setNow] = useState(() => Date.now());
-  const [menu, setMenu] = useState<MenuPosition | null>(null);
+  const [detail, setDetail] = useState<Detail>(null);
+  if ((!open || !enabled) && detail !== null) setDetail(null);
   const subscribe = useCallback((notify: () => void) => {
+    if (!enabled) return () => {};
     let previous = subscriptions.tasks(sid);
     return subscriptions.subscribeSession(sid, () => {
       const rows = subscriptions.tasks(sid);
@@ -74,8 +67,8 @@ export function BackgroundTasks(props: BackgroundProps) {
       setNow(Date.now());
       notify();
     });
-  }, [subscriptions, sid]);
-  const snapshot = useCallback(() => subscriptions.tasks(sid), [subscriptions, sid]);
+  }, [enabled, subscriptions, sid]);
+  const snapshot = useCallback(() => enabled ? subscriptions.tasks(sid) : undefined, [enabled, subscriptions, sid]);
   const all = useSyncExternalStore(subscribe, snapshot);
   const { tasks, agents, next } = useMemo(() => {
     const tasks: BackgroundTask[] = [];
@@ -100,89 +93,62 @@ export function BackgroundTasks(props: BackgroundProps) {
     return () => window.clearTimeout(timer);
   }, [next]);
 
-  if (!tasks.length && !menu) return null;
-  return <BackgroundPopover {...props} tasks={tasks} agents={agents} now={now} menu={menu} setMenu={setMenu} />;
+  useCommands({
+    [TOGGLE]: enabled && (open || tasks.length > 0) && (open ? onClose : onOpen),
+    [STOP_ALL]: enabled && (tasks.length > 0 || (open && agents.length > 0)) && (() => {
+      setDetail('confirm');
+      onOpen();
+    }),
+  });
+
+  return props.children(enabled ? (
+    <ProcessPanel {...props} tasks={tasks} agents={agents} now={now} detail={detail} setDetail={setDetail} />
+  ) : null);
 }
 
-function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, tasks, agents, now, menu, setMenu }: BackgroundProps & {
+type Detail = BackgroundTask | 'confirm' | null;
+
+function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, agents, now, detail, setDetail, onClose }: BackgroundProps & {
   tasks: readonly BackgroundTask[];
   agents: readonly BackgroundTask[];
   now: number;
-  menu: MenuPosition | null;
-  setMenu: (menu: MenuPosition | null) => void;
+  detail: Detail;
+  setDetail: (value: Detail) => void;
 }) {
+  const confirming = detail === 'confirm';
+  const output = confirming ? null : detail;
   const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
-  const [held, setHeld] = useState<readonly HeldRow[]>([]);
-  const [selectedId, setSelectedId] = useState<string>();
-  const [confirming, setConfirming] = useState(false);
-  const [output, setOutput] = useState<BackgroundTask | null>(null);
-  const chipId = useId();
+  const [held, setHeld] = useState(() => holdRows([], tasks, now));
+  const [selectedId, setSelectedId] = useState(held[0]?.task.id);
   const content = useRef<HTMLDivElement>(null);
-  const returnFocus = useRef<HTMLElement | null>(null);
   const scrollFromBottom = useRef<number | null>(null);
   const currentId = selectedId ?? held[0]?.task.id;
-  const isOpen = menu !== null;
-  const clock = useClock(isOpen);
-  const running = isOpen ? held.flatMap(({ task, endedAt }) => endedAt === undefined ? [task] : []) : tasks;
+  const clock = useClock(true);
+  const running = held.flatMap(({ task, endedAt }) => endedAt === undefined ? [task] : []);
   const canStopAll = running.length + agents.length > 0;
   // A row has its own stop: stop all is for more than one row, or for its question.
   const showStopAll = confirming || running.length > 1;
 
   useLayoutEffect(() => {
-    if (!menu) return;
-    const scroller = content.current?.parentElement;
+    const scroller = content.current;
     // When the panel reaches its height limit, keep the old rows in view.
-    if (menu.bottom !== undefined && scroller) {
+    if (scroller) {
       scrollFromBottom.current = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
     }
     setHeld((rows) => holdRows(rows, tasks, now));
-  }, [menu, tasks, now]);
+  }, [tasks, now]);
 
   useLayoutEffect(() => {
-    const scroller = content.current?.parentElement;
+    const scroller = content.current;
     const offset = scrollFromBottom.current;
-    if (offset !== null && scroller) scroller.scrollTo({ top: scroller.scrollHeight - scroller.clientHeight - offset });
+    if (offset !== null && scroller) scroller.scrollTo?.({ top: scroller.scrollHeight - scroller.clientHeight - offset });
     scrollFromBottom.current = null;
   }, [held]);
 
-  function open(confirm: boolean) {
-    const chip = document.getElementById(chipId);
-    if (!chip) return;
-    if (!isOpen) {
-      const focused = document.activeElement;
-      returnFocus.current = focused instanceof HTMLElement && focused !== document.body ? focused : chip;
-      const at = place(chip);
-      if (!at) return;
-      const openedAt = Date.now();
-      const rows = holdRows([], tasks, openedAt);
-      setHeld(rows);
-      setSelectedId(rows[0]?.task.id);
-      setMenu(at);
-    }
-    setOutput(null);
-    setConfirming(confirm);
-  }
-
-  function dismiss() {
-    if (content.current?.contains(document.activeElement)) {
-      const target = returnFocus.current?.isConnected ? returnFocus.current : document.getElementById(chipId);
-      target?.focus({ preventScroll: true });
-    }
-    setHeld([]);
-    setSelectedId(undefined);
-    setOutput(null);
-    setMenu(null);
-  }
-
-  useCommands({
-    [TOGGLE]: () => isOpen ? dismiss() : open(false),
-    [STOP_ALL]: canStopAll ? () => open(true) : undefined,
-  });
-
   useEffect(() => {
-    if (isOpen) content.current?.focus({ preventScroll: true });
-  }, [isOpen, confirming]);
+    content.current?.focus({ preventScroll: true });
+  }, [detail]);
 
   async function cancel(task: BackgroundTask) {
     if (pending.has(task.id) || task.cancel_reason) return;
@@ -200,20 +166,20 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
 
   function stopAll() {
     if (!canStopAll) return;
-    setConfirming(false);
+    setDetail(null);
     for (const task of [...running, ...agents]) void cancel(task);
   }
 
   useEffect(() => {
-    if (isOpen && !confirming) {
+    if (!confirming) {
       content.current?.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: 'nearest' });
     }
-  }, [isOpen, confirming, currentId]);
+  }, [confirming, currentId]);
 
   function openView(task: BackgroundTask) {
     const view = views.find((item) => task.view_ids.includes(item.id));
     if (!view) return;
-    dismiss();
+    onClose();
     onOpenView(view);
   }
 
@@ -224,20 +190,19 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
   const scope = `Stop ${count(running.length, 'task')}${agents.length ? ` and ${count(agents.length, 'agent')}` : ''}?`;
 
   useEffect(() => {
-    if (!isOpen) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
       const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest('[role="dialog"]') && !content.current?.contains(target)) return;
+      if (!content.current?.contains(target)) return;
       // Enter on a button activates that button, including the No button.
       if (event.key === 'Enter' && target?.closest('button') && content.current?.contains(target)) return;
       if (output) {
-        if (event.key === 'Escape') setOutput(null);
+        if (event.key === 'Escape') setDetail(null);
         else return;
       } else if (confirming) {
         if (event.key === 'Enter') {
           if (!event.repeat) stopAll();
-        } else if (event.key === 'Escape') setConfirming(false);
+        } else if (event.key === 'Escape') setDetail(null);
         else return;
       } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         const step = event.key === 'ArrowDown' ? 1 : -1;
@@ -247,9 +212,9 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
         const row = held.find(({ task }) => task.id === currentId);
         if (row && event.key === 'Enter') {
           if (row.endedAt === undefined && hasView(row.task)) openView(row.task);
-          else setOutput(row.task);
+          else setDetail(row.task);
         } else if (row && row.endedAt === undefined && !event.repeat) void cancel(row.task);
-      } else if (event.key === 'Escape') dismiss();
+      } else if (event.key === 'Escape') onClose();
       else return;
       event.preventDefault();
       event.stopPropagation();
@@ -258,48 +223,31 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
     return () => window.removeEventListener('keydown', onKey, true);
   });
 
-  const total = running.length;
   const current = held.find(({ task }) => task.id === currentId);
   return (
-    <>
-      <Button
-        variant="meta"
-        size="sm"
-        className="shrink-0"
-        id={chipId}
-        onMouseDown={keepKeyboard}
-        onClick={() => isOpen ? dismiss() : open(false)}
-        aria-haspopup="dialog"
-        aria-expanded={isOpen}
-        aria-label={`${count(total, 'background task')} — ${isOpen ? 'hide' : 'show'} (${toggleChord})`}
-        title={`Background tasks — ${toggleChord}`}
-      >
-        <span aria-hidden="true" className="size-1.5 shrink-0 animate-pulse bg-accent motion-reduce:animate-none" />
-        {total} in background
-      </Button>
-      {menu && (
-        <DropdownMenu open onOpenChange={dismiss}><DropdownMenuContent label="Background tasks" at={menu}>
-          <div ref={content} tabIndex={-1} data-command-popover className="select-none outline-none [overflow-anchor:none]">
-            <DropdownMenuLabel variant="accent">
-              <span className="flex justify-between gap-3"><span>Background · {total}</span><span>{toggleChord}</span></span>
-            </DropdownMenuLabel>
-            {output ? <TaskOutput client={client} sid={sid} task={output} ended={outputEnded} /> : (
-              <>
-                {held.map(({ task, endedAt }) => (
-                  <BackgroundRow key={task.id} task={task} time={elapsed(task.started_at, endedAt ?? clock)} isEnded={endedAt !== undefined}
-                    isCurrent={!confirming && task.id === currentId} isCancelling={pending.has(task.id) || !!task.cancel_reason}
-                    onSelect={() => endedAt === undefined && hasView(task) ? openView(task) : setSelectedId(task.id)}
-                    onStop={() => void cancel(task)} />
-                ))}
-              {error && <DropdownMenuNote><span role="alert">{error}</span></DropdownMenuNote>}
-                <ListFooter showStopAll={showStopAll} confirming={confirming} canStopAll={canStopAll} scope={scope}
-                  enter={enterAction(current, hasView)} onAsk={() => setConfirming(true)} onYes={stopAll} onNo={() => setConfirming(false)} />
-              </>
-            )}
-          </div>
-        </DropdownMenuContent></DropdownMenu>
+    <div ref={content} role="region" aria-label="Processes" tabIndex={-1}
+      className="min-h-0 flex-1 overflow-y-auto outline-none [overflow-anchor:none]">
+      {output ? <TaskOutput client={client} sid={sid} task={output} ended={outputEnded} onBack={() => setDetail(null)} /> : (
+        <>
+          {!held.length && <DropdownMenuNote>No running processes.</DropdownMenuNote>}
+          {held.map(({ task, endedAt }) => (
+            <BackgroundRow key={task.id} task={task} time={elapsed(task.started_at, endedAt ?? clock)} isEnded={endedAt !== undefined}
+              isCurrent={!confirming && task.id === currentId} isCancelling={pending.has(task.id) || !!task.cancel_reason}
+              onSelect={() => {
+                setSelectedId(task.id);
+                if (endedAt === undefined && hasView(task)) openView(task);
+                else setDetail(task);
+              }}
+              onStop={() => void cancel(task)} />
+          ))}
+          {error && <DropdownMenuNote><span role="alert">{error}</span></DropdownMenuNote>}
+          {(held.length > 0 || confirming) && (
+            <ListFooter showStopAll={showStopAll} confirming={confirming} canStopAll={canStopAll} scope={scope}
+              enter={enterAction(current, hasView)} onAsk={() => setDetail('confirm')} onYes={stopAll} onNo={() => setDetail(null)} />
+          )}
+        </>
       )}
-    </>
+    </div>
   );
 }
 
@@ -424,7 +372,7 @@ function pollTaskOutput(read: () => Promise<readonly string[] | null>, ended: bo
 }
 
 // Read output only while it is open. Quiet output gets a slower poll.
-function TaskOutput({ client, sid, task, ended }: { client: GatewayClient; sid: string; task: BackgroundTask; ended: boolean }) {
+function TaskOutput({ client, sid, task, ended, onBack }: { onBack: () => void; client: GatewayClient; sid: string; task: BackgroundTask; ended: boolean }) {
   const [lines, setLines] = useState<readonly string[] | null>();
   const [failed, setFailed] = useState(false);
   const end = useRef<HTMLSpanElement>(null);
@@ -436,7 +384,8 @@ function TaskOutput({ client, sid, task, ended }: { client: GatewayClient; sid: 
   const name = label(task);
   return (
     <>
-      <div className="border-b border-edge-strong px-3 py-2 font-mono text-ui font-bold text-white">
+      <div className="sticky top-0 flex items-center gap-2 border-b border-edge-strong bg-panel px-3 py-2 font-mono text-ui font-bold text-white">
+        <Button variant="ghost" size="inline" onClick={onBack}>Back</Button>
         <span className="block truncate" title={name}>{name}</span>
       </div>
       {failed && <DropdownMenuNote><span role="alert">Could not read the output.</span></DropdownMenuNote>}

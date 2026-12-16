@@ -7,6 +7,7 @@ import {
   useImperativeHandle,
   useMemo,
   useRef,
+  type ReactNode,
   useState,
   type ClipboardEvent as ReactClipboardEvent,
   type DragEvent as ReactDragEvent,
@@ -5625,27 +5626,6 @@ export function SessionScreen({
     } else if (isAppsRead) setRestoring(false);
   }, [isRestoring, isRestoreRefused, isAppsRead, setPickedAppId]);
   const pickedApp = isRestoreRefused ? null : pickedSessionApp(sessionAppViews, pickedAppId, docksPanel);
-  const backgroundChip = subscriptions && isActive && !artifactsOpen ? (
-    <BackgroundTasks
-      key={JSON.stringify([client.base, sid])}
-      client={client}
-      subscriptions={subscriptions}
-      sid={sid}
-      views={sessionLiveViews}
-      onOpenView={(view) => {
-        if (livePlacement(view) === 'panel') {
-          if (pickedApp?.slot === 'sidebar') setPickedAppId(null);
-          setSideTab('live');
-          setBackgroundPanel((held) => ({ id: view.id, press: (held?.press ?? 0) + 1 }));
-          setPanelChoice(true);
-        } else {
-          const target = surfaceRef.current?.querySelector<HTMLElement>(`[data-live-view-id="${CSS.escape(view.id)}"]`);
-          target?.scrollIntoView({ block: 'nearest' });
-          target?.focus({ preventScroll: true });
-        }
-      }}
-    />
-  ) : null;
   // A press opens only an app that can open. An open app stays open when it disconnects.
   const openApp = useCallback(
     (id: string) => {
@@ -6758,8 +6738,8 @@ export function SessionScreen({
     if (isLoaded) onParent?.(sid, parentId ?? null);
   }, [onParent, sid, parentId, isLoaded]);
 
-  const rightPanel = isPanelOpen && (
-    <SessionSidebar client={client} sid={sid} selected={selectedTab}
+  const rightPanel = (processes: ReactNode) => (
+    <SessionSidebar client={client} sid={sid} selected={selectedTab} processes={processes}
       onSelect={(id) => { setSideTab(id); setPanelChoice(true); }} onClose={() => setPanelChoice(false)}
       onOpen={openPath}
       files={openFiles.length > 0 && docksPanel ? (
@@ -7405,7 +7385,7 @@ export function SessionScreen({
               {/* The composer strip now belongs only to response controls. Cumulative
                 session usage lives behind the disclosure on the sessions list, where it
                 remains available without crowding the active session on a phone. */}
-              <ComposerResponseControls controls={responseControls} trailing={backgroundChip} />
+              <ComposerResponseControls controls={responseControls} />
               </>
             )}
             {isArchivedDialogOpen && !isSubagent && (
@@ -7421,9 +7401,30 @@ export function SessionScreen({
           {pickedApp?.slot === 'sidebar' && (
             <SessionAppSlot client={client} sid={sid} view={pickedApp.view} slot="sidebar" onClose={closeApp} />
           )}
-          {isPanelOpen && (docksPanel ? <ResizablePanel>{rightPanel}</ResizablePanel> : (
-            <div className="absolute inset-0 z-30 flex flex-col bg-panel">{rightPanel}</div>
-          ))}
+          <BackgroundTasks key={JSON.stringify([client.base, sid])} client={client} subscriptions={subscriptions}
+            sid={sid} views={sessionLiveViews} enabled={!!subscriptions && isActive && !artifactsOpen && !isSubagent}
+            open={isPanelOpen && selectedTab === 'processes'} onClose={() => setPanelChoice(false)}
+            onOpen={() => {
+              if (pickedApp?.slot === 'sidebar') setPickedAppId(null);
+              setSideTab('processes');
+              setPanelChoice(true);
+            }}
+            onOpenView={(view) => {
+              if (livePlacement(view) === 'panel') {
+                if (pickedApp?.slot === 'sidebar') setPickedAppId(null);
+                setSideTab('live');
+                setBackgroundPanel((held) => ({ id: view.id, press: (held?.press ?? 0) + 1 }));
+                setPanelChoice(true);
+              } else {
+                const target = surfaceRef.current?.querySelector<HTMLElement>(`[data-live-view-id="${CSS.escape(view.id)}"]`);
+                target?.scrollIntoView({ block: 'nearest' });
+                target?.focus({ preventScroll: true });
+              }
+            }}>
+            {(processes) => isPanelOpen && (docksPanel ? <ResizablePanel>{rightPanel(processes)}</ResizablePanel> : (
+              <div className="absolute inset-0 z-30 flex flex-col bg-panel">{rightPanel(processes)}</div>
+            ))}
+          </BackgroundTasks>
         </div>
       </SessionRootsContext.Provider>
       </AppRevealContext.Provider>
