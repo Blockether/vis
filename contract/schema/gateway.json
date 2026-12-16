@@ -6268,6 +6268,12 @@
               "description": "The file search text."
             },
             {
+              "name": "is_hidden",
+              "in": "query",
+              "schema": { "type": "boolean" },
+              "description": "Include indexed paths with dot-prefixed names. Off by default."
+            },
+            {
               "name": "limit",
               "in": "query",
               "schema": {

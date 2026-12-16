@@ -49,9 +49,9 @@ impl FileGrant {
         Ok(json!({"path":path,"is_open":true}))
     }
 
-    pub(super) fn suggest(&self, query: &str, limit: usize, now_ms: u64) -> Value {
+    pub(super) fn suggest(&self, query: &str, limit: usize, now_ms: u64, hidden: bool) -> Value {
         let settings = index::settings(&self.scope.root);
-        self.suggest_with(query, limit, now_ms, &settings)
+        self.suggest_with(query, limit, now_ms, hidden, &settings)
     }
 
     /// Fuzzy file names from the warm index of the session root. The index skips
@@ -62,6 +62,7 @@ impl FileGrant {
         query: &str,
         limit: usize,
         now_ms: u64,
+        hidden: bool,
         settings: &index::Settings,
     ) -> Value {
         let root = &self.scope.root;
@@ -75,7 +76,9 @@ impl FileGrant {
         Value::Array(
             found
                 .into_iter()
-                .filter(|file| !file.relative.split('/').any(|part| part.starts_with('.')))
+                .filter(|file| {
+                    hidden || !file.relative.split('/').any(|part| part.starts_with('.'))
+                })
                 .filter(|file| {
                     self.authorize(&root.join(&file.relative), Access::Read, None)
                         .is_ok()
@@ -159,7 +162,16 @@ mod tests {
             global: index::Global::File(fixture.global.clone()),
             ..index::Settings::default()
         };
-        let rows = grant.suggest_with("", 100, 0, &settings);
+        std::fs::create_dir(repo.join(".config")).unwrap();
+        std::fs::write(repo.join(".config/test.txt"), "test").unwrap();
+        let all = grant.suggest_with("", 100, 0, true, &settings);
+        assert!(
+            all.as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["name"] == ".config/test.txt")
+        );
+        let rows = grant.suggest_with("", 100, 0, false, &settings);
         let mut names: Vec<_> = rows
             .as_array()
             .unwrap()

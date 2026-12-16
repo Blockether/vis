@@ -169,9 +169,10 @@ impl FileGrant {
             FileCall::Openers => Ok(openers::list()),
             FileCall::Suggest {
                 query,
+                hidden,
                 limit,
                 now_ms,
-            } => Ok(self.suggest(&query, limit, now_ms)),
+            } => Ok(self.suggest(&query, limit, now_ms, hidden)),
             _ => Err(denied()),
         })
         .await
@@ -343,9 +344,10 @@ impl FileGrant {
             FileCall::Openers => Ok(openers::list()),
             FileCall::Suggest {
                 query,
+                hidden,
                 limit,
                 now_ms,
-            } => Ok(self.suggest(&query, limit, now_ms)),
+            } => Ok(self.suggest(&query, limit, now_ms, hidden)),
             FileCall::Sdk(call) => self.sdk(call),
             FileCall::Content => Err(invalid()),
         }

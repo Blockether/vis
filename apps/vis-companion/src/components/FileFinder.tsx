@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { GatewayClient } from '../lib/gateway';
 import type { FileSuggestion } from '../lib/types';
-import { ChevronIcon, CollapseAllIcon, ExpandAllIcon, FileTreeIcon, FileTypeIcon, RefreshIcon } from './icons';
+import { ChevronIcon, CollapseAllIcon, ExpandAllIcon, FileTreeIcon, FileTypeIcon, HiddenFilesIcon, RefreshIcon } from './icons';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 
@@ -41,24 +41,40 @@ type Props = {
 
 export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
   const [query, setQuery] = useState('');
+  const [hidden, setHidden] = useState(false);
   const [revision, setRevision] = useState(0);
   const [expanded, setExpanded] = useState(new Set<string>());
   const [visible, setVisible] = useState(false);
   const show = !hasFiles || visible || !!query;
+  function toggleHidden() {
+    setHidden((value) => !value);
+    setVisible(true);
+    setRevision((n) => n + 1);
+  }
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.repeat || event.altKey || !event.shiftKey || !(event.metaKey || event.ctrlKey)) return;
+      if (event.code !== 'Period' && event.key !== '.' && event.key !== '>') return;
+      event.preventDefault();
+      toggleHidden();
+    }
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, []);
   const [result, setResult] = useState<{ rows: FileSuggestion[]; revision: number; error?: string }>();
   useEffect(() => {
     if (!show) return;
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const rows = await client.suggestFiles(sid, query, controller.signal, query ? undefined : TREE_LIMIT);
+        const rows = await client.suggestFiles(sid, query, controller.signal, query ? undefined : TREE_LIMIT, hidden);
         if (!controller.signal.aborted) setResult({ rows, revision });
       } catch (cause) {
         if (!controller.signal.aborted) setResult({ rows: [], revision, error: cause instanceof Error ? cause.message : 'Cannot load files.' });
       }
     }, query ? 120 : 0);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [client, sid, query, show, revision]);
+  }, [client, sid, query, show, revision, hidden]);
 
   const { root, paths } = useMemo(() => fileIndex(result?.rows ?? []), [result]);
   const collapse = expanded.size > 0;
@@ -112,6 +128,12 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
         </Button>
         <Input type="search" aria-label="Find files" placeholder="Search files" value={query}
           onChange={(event) => search(event.target.value)} />
+        <Button variant="ghost" size="icon" aria-label="Show hidden files" aria-pressed={hidden}
+          aria-keyshortcuts="Meta+Shift+. Control+Shift+." title="Show hidden files (⌘⇧. / Ctrl+Shift+.)"
+          className="aria-pressed:bg-accent aria-pressed:text-accent-foreground aria-pressed:enabled:hover:text-accent-foreground"
+          onClick={toggleHidden}>
+          <HiddenFilesIcon shown={hidden} className="size-4" />
+        </Button>
         {hasFiles && !query ? (
           <Button variant="ghost" size="icon" aria-label="Browse files" aria-expanded={visible} className={toggleClass}
             onClick={() => setVisible(!visible)}>
@@ -127,7 +149,6 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
         {result?.error ? <p role="alert" className="p-2 text-err">{result.error}</p> : !result?.rows.length ? (
           <p className="p-2 text-dialog-hint">{result ? 'No matching files.' : 'Loading files…'}</p>
         ) : query ? result.rows.map(fileRow) : branch(root, '')}
-        {result?.rows.length === TREE_LIMIT && <p className="p-2 text-meta text-dialog-hint">Showing {TREE_LIMIT} files. Search to find more.</p>}
       </nav>}
     </>
   );

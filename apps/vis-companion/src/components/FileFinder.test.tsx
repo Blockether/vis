@@ -47,6 +47,22 @@ it('marks the file browser toggle while the tree is visible', async () => {
   expect(toggle).toHaveAttribute('aria-expanded', 'false');
 });
 
+it('toggles hidden paths by button and keyboard without losing the query', async () => {
+  const { suggestFiles } = setup();
+  await screen.findByText('src');
+  const toggle = screen.getByLabelText('Show hidden files');
+  expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  fireEvent.click(toggle);
+  await waitFor(() => expect(suggestFiles).toHaveBeenLastCalledWith('s1', '', expect.anything(), 1000, true));
+  const field = screen.getByLabelText('Find files');
+  fireEvent.change(field, { target: { value: 'path' } });
+  fireEvent.keyDown(field, { metaKey: true, shiftKey: true, code: 'Period' });
+  await waitFor(() => expect(suggestFiles).toHaveBeenLastCalledWith('s1', 'path', expect.anything(), undefined, false));
+  fireEvent.keyDown(field, { ctrlKey: true, shiftKey: true, key: '>' });
+  await waitFor(() => expect(suggestFiles).toHaveBeenLastCalledWith('s1', 'path', expect.anything(), undefined, true));
+  expect(toggle).toHaveAttribute('aria-pressed', 'true');
+});
+
 it('expands, collapses and refreshes the indexed tree', async () => {
   const { suggestFiles } = setup();
   await screen.findByText('README.md');

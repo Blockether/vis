@@ -598,6 +598,7 @@ pub enum FileCall {
     /// The openers installed on the gateway host.
     Openers,
     Suggest {
+        hidden: bool,
         query: String,
         limit: usize,
         now_ms: u64,

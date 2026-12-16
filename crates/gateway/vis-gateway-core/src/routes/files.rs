@@ -195,6 +195,7 @@ fn suggest<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
         }
         root_required(facts.root.is_some())?;
         let call = FileCall::Suggest {
+            hidden: req.query_str("is_hidden").as_deref() == Some("true"),
             query: req.query_str("q").unwrap_or_default(),
             limit: req.query::<i64>("limit").unwrap_or(20).clamp(1, 1000) as usize,
             now_ms: g.ports().clock.wall_ms(),

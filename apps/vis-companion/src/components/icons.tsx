@@ -116,6 +116,8 @@ import {
   Play,
   ListFilter,
   Plus,
+  Eye,
+  EyeOff,
   RefreshCw,
   Search,
   Settings,
@@ -477,6 +479,10 @@ export function LoadingIcon({ className }: { className?: string }) {
   return (
     <Mark icon={LoaderCircle} className={classes('animate-spin motion-reduce:animate-none', className)} />
   );
+}
+
+export function HiddenFilesIcon({ shown, className }: { shown: boolean; className?: string }) {
+  return <Mark icon={shown ? Eye : EyeOff} className={className} />;
 }
 
 /** Re-read a live collection. The same arrows turn while that read is in flight. */
