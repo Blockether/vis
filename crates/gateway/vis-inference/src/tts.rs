@@ -37,10 +37,10 @@ impl std::fmt::Debug for Model {
 
 impl Model {
     pub(crate) fn open(dir: &Path) -> Result<Self, String> {
-        let model = vis_inference_c::Model::open(&dir.join(FILE)).map_err(|err| err.to_string())?;
-        let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
-        model.set_threads(threads).map_err(|err| err.to_string())?;
-        Ok(Self(model))
+        // Supertonic sets up its own thread pool when the model loads.
+        vis_inference_c::Model::open(&dir.join(FILE))
+            .map(Self)
+            .map_err(|err| err.to_string())
     }
 
     fn speak_live(
@@ -180,6 +180,17 @@ impl crate::speech::Worker {
         )?;
         self.listen_back(&work.text, &pcm, RATE);
         Ok((RATE, crate::speech::wav(RATE, &pcm)?))
+    }
+
+    pub(crate) fn tts_sample(&self, id: &str) -> Result<Option<Audio>, String> {
+        if !VOICES.iter().any(|(voice, _)| *voice == id)
+            || !self.assets.installed(self.assets.entry(ASSET))
+        {
+            return Ok(None);
+        }
+        let model = self.tts_model()?;
+        let pcm = model.speak("This is how I sound at an ordinary pace.", "en", Some(id))?;
+        crate::speech::wav(RATE, &pcm).map(Some)
     }
 
     /// The preset voices as catalog rows.

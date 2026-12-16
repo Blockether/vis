@@ -519,6 +519,51 @@ mod tests {
         assert!(audio.iter().any(|sample| sample.abs() > 0.001));
     }
 
+    // Set VIS_INFERENCE_TEST_TTS_HOME to a Vis home with Supertonic installed.
+    #[test]
+    fn offline_supertonic_text_preview() {
+        let Some(home) = env_path("VIS_INFERENCE_TEST_TTS_HOME") else {
+            return;
+        };
+        let port = NativeInference::open(&home);
+        let (_, audio) = port
+            .work
+            .synthesize(
+                &SpeechWork {
+                    engine: tts::ENGINE.into(),
+                    voice: Some("F5".into()),
+                    text: "This is a local voice.".into(),
+                    seed: None,
+                    language: Some("en".into()),
+                },
+                |_| {},
+            )
+            .unwrap();
+        assert_supertonic_audio(&audio);
+    }
+
+    #[test]
+    fn offline_supertonic_voice_sample() {
+        let Some(home) = env_path("VIS_INFERENCE_TEST_TTS_HOME") else {
+            return;
+        };
+        let port = NativeInference::open(&home);
+        let audio = port
+            .work
+            .sample(tts::ENGINE, "F5")
+            .unwrap()
+            .expect("an installed preset has a sample");
+        assert_supertonic_audio(&audio);
+        assert!(port.work.sample(tts::ENGINE, "Q9").unwrap().is_none());
+    }
+
+    fn assert_supertonic_audio(audio: &Audio) {
+        assert_eq!(audio.media_type.as_deref(), Some("audio/wav"));
+        let (rate, pcm) = speech::mono(&audio.bytes).expect("valid PCM WAV");
+        assert_eq!(rate, tts::RATE);
+        assert!(pcm.iter().any(|sample| sample.abs() > 0.001));
+    }
+
     #[test]
     fn offline_batch_media() {
         if std::env::var("VIS_INFERENCE_TEST").as_deref() != Ok("1") {

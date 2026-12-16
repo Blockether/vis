@@ -250,6 +250,9 @@ impl Worker {
         if engine == crate::zonos::ENGINE {
             return self.zonos_sample(id);
         }
+        if engine == crate::tts::ENGINE {
+            return self.tts_sample(id);
+        }
         self.sample_path(id)
             .map(|path| {
                 fs::read(path)
