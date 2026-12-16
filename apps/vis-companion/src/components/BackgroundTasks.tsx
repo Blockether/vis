@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Kbd } from '@/components/ui/kbd';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
-import { ChevronIcon, FullScreenIcon, SidebarTabIcon, StopIcon } from './icons';
+import { ChevronIcon, FullScreenIcon, StopIcon } from './icons';
 
 const TOGGLE = 'background-tasks';
 const STOP_ALL = 'background-stop-all';
@@ -263,7 +263,6 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
       )}
       {!detail && current && (
         <TaskOutput key={current.task.id} client={client} sid={sid} task={current.task} ended={current.endedAt !== undefined}
-          position={`${held.indexOf(current) + 1} of ${held.length}`}
           onOpenView={current.endedAt === undefined && hasView(current.task) ? () => openView(current.task) : undefined} />
       )}
     </div>
@@ -340,11 +339,10 @@ type OutputProps = {
   sid: string;
   task: BackgroundTask;
   ended: boolean;
-  position: string;
   onOpenView?: () => void;
 };
 
-function TaskOutput({ client, sid, task, ended, position, onOpenView }: OutputProps) {
+function TaskOutput({ client, sid, task, ended, onOpenView }: OutputProps) {
   const [lines, setLines] = useState<readonly string[] | null>();
   const [failed, setFailed] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -374,11 +372,8 @@ function TaskOutput({ client, sid, task, ended, position, onOpenView }: OutputPr
           {lines?.length === 0 && (ended ? 'No output.' : repl ? 'Evaluation results appear in the conversation.' : 'No output yet.')}
         </div>
         {text && <pre aria-label={`Output of ${name}`} className="m-0 whitespace-pre-wrap break-all font-mono">{text}</pre>}
-        {!ended && !failed && lines != null && (!repl || text) && <span aria-hidden className="inline-block h-3.5 w-2 bg-accent align-middle" />}
       </div>
-      <div className="flex shrink-0 items-center gap-2 px-4 py-2 text-meta text-dialog-hint">
-        <SidebarTabIcon tab="processes" />
-        <span className="flex-1 truncate"><span className="capitalize">{task.kind}</span> · {position}</span>
+      <div className="flex shrink-0 items-center justify-end gap-2 px-4 py-2 text-meta text-dialog-hint">
         {onOpenView && <Button variant="ghost" size="sm" onClick={onOpenView}>Open view</Button>}
         <CopyButton label="Copy output" value={text} disabled={!text} size="sm" />
         {!expanded && (
@@ -391,7 +386,7 @@ function TaskOutput({ client, sid, task, ended, position, onOpenView }: OutputPr
   );
   if (!expanded) return output;
   return (
-    <Dialog variant="split" onOpenChange={setExpanded}>
+    <Dialog className="sm:p-0" paneClassName="sm:h-full sm:max-w-none" onOpenChange={setExpanded}>
       <DialogContent title={name} manageFocus closeLabel="Collapse output" onClose={() => setExpanded(false)}>
         {output}
       </DialogContent>

@@ -82,7 +82,13 @@ it('streams only the selected process and ignores late output after switching', 
   expect(panel()).not.toHaveTextContent('old log');
   expect(screen.getByRole('button', { name: 'Copy output' })).toBeEnabled();
   fireEvent.click(screen.getByRole('button', { name: 'Expand output' }));
-  expect(screen.getByRole('dialog')).toHaveTextContent('ready');
+  const dialog = screen.getByRole('dialog');
+  expect(dialog).toHaveTextContent('ready');
+  expect(dialog.parentElement).toHaveClass('sm:h-full', 'sm:max-w-none');
+  expect(dialog.closest('[data-slot="dialog"]')).toHaveClass('sm:p-0');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Collapse output' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(panel()).toHaveTextContent('ready');
   expect(taskLog).toHaveBeenCalledTimes(2);
 });
 
@@ -299,6 +305,13 @@ it('shows stop all only for more than one row, also when subagents run', async (
   openPanel();
   chooseProcess();
   expect(within(panel()).getByRole('button', { name: /stop all/ })).toBeEnabled();
+});
+
+it('shows neither a terminal cursor nor a process counter for a silent shell', async () => {
+  await mount([row('t1', 'exec', { kind: 'shell' })], { taskLog: async () => [] });
+  await act(async () => openPanel());
+  expect(panel()).not.toHaveTextContent('1 of 1');
+  expect(panel().querySelector('[aria-hidden].bg-accent')).toBeNull();
 });
 
 it('explains why a background REPL has no terminal output', async () => {
