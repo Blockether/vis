@@ -68,6 +68,34 @@ function show(
 }
 
 describe("FilePanel", () => {
+  it("scrolls the tab strip to reveal the whole selected file in either direction", () => {
+    const client = gateway();
+    const panel = (active: string) => (
+      <FilePanel client={client} sid="s1" files={[{ path: APP }, { path: NOTES }]} active={active}
+        onSelect={vi.fn()} onCloseFile={vi.fn()} onClose={vi.fn()} />
+    );
+    const view = render(panel(APP));
+    const strip = screen.getByRole("tablist");
+    const [first, last] = screen.getAllByRole("tab");
+    strip.getBoundingClientRect = () => new DOMRect(40, 0, 200, 32);
+    last.parentElement!.getBoundingClientRect = () => new DOMRect(200, 0, 120, 32);
+    view.rerender(panel(NOTES));
+    expect(strip.scrollLeft).toBe(80);
+    first.parentElement!.getBoundingClientRect = () => new DOMRect(-40, 0, 160, 32);
+    view.rerender(panel(APP));
+    expect(strip.scrollLeft).toBe(0);
+  });
+
+  it("scrolls overflowing tabs with a mouse wheel but leaves trackpad gestures alone", () => {
+    show(gateway(), [{ path: APP }, { path: NOTES }], APP);
+    const strip = screen.getByRole("tablist");
+    Object.defineProperties(strip, { clientWidth: { value: 200 }, scrollWidth: { value: 400 } });
+    fireEvent.wheel(strip, { deltaY: 60 });
+    expect(strip.scrollLeft).toBe(60);
+    fireEvent.wheel(strip, { deltaX: 35, deltaY: 5 });
+    expect(strip.scrollLeft).toBe(60);
+  });
+
   it("marks a line by clicking a syntax token", async () => {
     show(gateway(), [{ path: APP }], APP);
     fireEvent.click(await screen.findByText("const"));

@@ -7,7 +7,7 @@
  */
 
 import { createPortal } from "react-dom";
-import { useState, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import type { GatewayClient } from "../lib/gateway";
 import { fileCommentsPrompt, type FileComment } from "../lib/file-comments";
@@ -198,6 +198,40 @@ export function FilePanel({
 }) {
   const [previewSlot, setPreviewSlot] = useState<HTMLDivElement | null>(null);
   const shown = files.find((file) => file.path === active) ?? files[0];
+  const tabStrip = useRef<HTMLDivElement>(null);
+  const selectedTab = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const strip = tabStrip.current;
+    const tab = selectedTab.current;
+    if (!strip || !tab) return;
+    const reveal = () => {
+      const bounds = strip.getBoundingClientRect();
+      const rect = tab.getBoundingClientRect();
+      if (rect.left < bounds.left) strip.scrollLeft += rect.left - bounds.left;
+      else if (rect.right > bounds.right) strip.scrollLeft += rect.right - bounds.right;
+    };
+    reveal();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(reveal);
+    observer.observe(strip);
+    observer.observe(tab);
+    return () => observer.disconnect();
+  }, [shown?.path, files.length]);
+
+  useLayoutEffect(() => {
+    const strip = tabStrip.current;
+    if (!strip) return;
+    const wheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.shiftKey || event.deltaX || !event.deltaY) return;
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? strip.clientWidth : 1;
+      const before = strip.scrollLeft;
+      strip.scrollLeft += event.deltaY * unit;
+      if (strip.scrollLeft !== before) event.preventDefault();
+    };
+    strip.addEventListener("wheel", wheel, { passive: false });
+    return () => strip.removeEventListener("wheel", wheel);
+  }, []);
+
   const counts = new Map<string, number>();
   for (const comment of comments)
     counts.set(comment.path, (counts.get(comment.path) ?? 0) + 1);
@@ -221,6 +255,7 @@ export function FilePanel({
       {/* A low bar: the file gets the room. */}
       <div className="flex min-h-9 shrink-0 items-stretch border-b border-edge-strong pr-[max(0.25rem,env(safe-area-inset-right))] mouse:min-h-8">
         <div
+          ref={tabStrip}
           role="tablist"
           aria-label="Open files"
           className="flex min-w-0 flex-1 items-stretch overflow-x-auto"
@@ -232,6 +267,7 @@ export function FilePanel({
             return (
               <div
                 key={file.path}
+                ref={isSelected ? selectedTab : null}
                 className={cn(
                   "group flex max-w-56 shrink-0 items-center border-r border-edge",
                   isSelected
