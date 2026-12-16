@@ -19,6 +19,7 @@ from blockether.vis import (
     Council,
     Group,
     Session,
+    Shell,
     View,
     aio,
     brand,
@@ -35,7 +36,7 @@ from blockether.vis.errors import (
     TransportError,
     VisTimeout,
 )
-from blockether.vis.types import Event
+from blockether.vis.types import Event, JSONValue
 from jsonschema import Draft202012Validator
 from local_http import LocalHTTPServer
 from sdk_paths import CONTRACT
@@ -1511,6 +1512,63 @@ def test_dedicated_public_operations_replace_raw_call():
         assert client.routes.get_models() == {"models": []}
         assert client.routes.get_provider_status("example") == {"models": []}
         assert calls[-1][1] == "/v1/providers/example/status"
+
+
+def test_router_edit_returns_the_provider_fleet():
+    edit: JSONValue = {
+        "role": "thinking",
+        "provider": "p",
+        "setting": "reasoning_level",
+        "value": "high",
+    }
+    fleet = {"providers": [{"id": "p"}]}
+    with (
+        endpoint(lambda *_: (200, fleet), handshake=True) as (url, calls),
+        Client.gateway(url) as client,
+    ):
+        result = client.routes.patch_router(body=edit)
+        assert calls[-1][:2] == ("PATCH", "/v1/router")
+        sent = json.loads(calls[-1][3])
+        Draft202012Validator(definition("gateway", "router_edit")).validate(sent)
+        assert sent == edit
+        Draft202012Validator(definition("gateway", "router_fleet")).validate(result)
+        assert result == fleet
+
+
+def test_remote_shell_reads_log_pages_without_a_local_path():
+    def respond(method, path, body):
+        if path == "/v1/sessions/s/shell":
+            return 200, {"shell": [{"id": "build", "session_id": "s"}]}
+        return 200, {
+            "id": "build",
+            "offset": 2,
+            "next_offset": 4,
+            "is_eof": True,
+            "out": "abcd",
+        }
+
+    with (
+        endpoint(respond, handshake=True) as (url, calls),
+        Client.gateway(url) as client,
+    ):
+        with client.bind(session="s"):
+            (handle,) = Shell.list()
+            page = handle.logs(0, limit=2, stream="stderr", max_pages="all")
+        method, path, _, _ = calls[-1]
+        assert (method, urlsplit(path).path) == (
+            "GET",
+            "/v1/sessions/s/shell/build/log",
+        )
+        assert parse_qs(urlsplit(path).query) == {
+            "start": ["0"],
+            "limit": ["2"],
+            "stream": ["stderr"],
+            "max_pages": ["all"],
+        }
+        Draft202012Validator(definition("gateway", "shell_log_page")).validate(page)
+        assert page["out"] == "abcd"
+        assert page["next_offset"] == 4
+        assert "log_path" not in page
 
 
 def test_machine_order_preserves_request_and_response():

@@ -1,6 +1,6 @@
-"""Run the released SDK against a vis binary built with turn-fixture.
+"""Run the workspace SDK against a vis binary built with turn-fixture.
 
-Install vis-agent==0.9.2 in a disposable virtual environment. From the repository
+Install crates/gateway/vis-python-runtime/sdk in a disposable virtual environment. From the repository
 root run: python tests/sdk_smoke.py [path/to/vis]. The gateway needs a test
 provider configuration to create sessions, but this test never contacts it.
 """
@@ -21,7 +21,7 @@ from importlib.metadata import version
 from blockether.vis import Client, Session
 
 BIN = Path(sys.argv[1] if len(sys.argv) > 1 else 'target/debug/vis').resolve()
-assert version('vis-agent') == '0.9.2'
+assert version('vis-agent') == '0.10.0'
 
 def seed_offline_turn(db: Path, sid: str) -> str:
     # Fork requires stored history. Insert one settled fixture turn, never call a model.

@@ -14,7 +14,7 @@ import tarfile
 import tempfile
 import unittest
 import zipfile
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from unittest.mock import patch
 
 RELEASE = runpy.run_path(str(Path(__file__).with_name("release")))
@@ -57,7 +57,8 @@ class ReleaseTest(unittest.TestCase):
             self.assertEqual(runtime, "example")
             prepare(work, url, revision, "linux-x64")
 
-        with patch.dict(prepare.__globals__, {"ROOT": root}), patch.object(subprocess, "run", build):
+        with patch.dict(prepare.__globals__, {"ROOT": root}), patch.object(subprocess, "run", build), \
+             patch.dict(os.environ, {"VIS_CODE_PYTHONS": ""}):
             stage("first")
             stage("second")
             self.assertEqual(len(calls), 1)
@@ -66,6 +67,77 @@ class ReleaseTest(unittest.TestCase):
             (schema / "gateway.json").write_text("{}")
             stage("fourth")
             self.assertEqual(len(calls), 3)
+
+            with patch.dict(os.environ, {"VIS_CODE_PYTHONS": "extra-python"}):
+                stage("extra")
+                self.assertEqual(len(calls), 4)
+                with patch.object(subprocess, "run", side_effect=AssertionError("warm build")):
+                    stage("extra-again")
+            stage("original")
+            self.assertEqual(len(calls), 4)
+
+    def test_windows_dev_refresh_reuses_workspace_build(self):
+        root = self.work.resolve()
+        source = root / "crates/gateway/example"
+        source.mkdir(parents=True)
+        (source / "build-package").touch()
+        (source / "build-package.py").write_text("# native builder")
+        stage = RELEASE["stage_workspace"]
+        store = root / "runtimes"
+        (store / "external").mkdir(parents=True)
+        (store / "example/old").mkdir(parents=True)
+
+        def build(args, cwd, **kwargs):
+            self.assertEqual(Path(args[1]), source / "build-package.py")
+            package = Path(args[-1])
+            package.mkdir()
+            (package / "vis-runtime.json").write_text('{"id":"example","version":"2"}')
+
+        with patch.dict(stage.__globals__, {"ROOT": root}), patch.object(subprocess, "run", side_effect=build) as run:
+            stage("windows-arm64", store)
+            stage("windows-arm64", store)
+            self.assertEqual(run.call_count, 1)
+        self.assertTrue((store / "external").is_dir())
+        self.assertFalse((store / "example/old").exists())
+        self.assertTrue((store / "example/2/vis-runtime.json").is_file())
+
+    def test_workspace_revision_sorts_relative_posix_paths(self):
+        revision = RELEASE["workspace_revision"]
+        source = self.work / "runtime"
+        source.mkdir()
+        for name in ("LICENSE", "build-package", "Z"):
+            (source / name).write_text(name)
+
+        def windows_order(left, right):
+            return PureWindowsPath(left) < PureWindowsPath(right)
+
+        with patch.dict(revision.__globals__, {"ROOT": self.work}):
+            expected = revision(source)
+            with patch.object(Path, "__lt__", windows_order):
+                self.assertEqual(revision(source), expected)
+
+    def test_workspace_revision_ignores_only_local_bytecode(self):
+        revision = RELEASE["workspace_revision"]
+        root = self.work / "__pycache__" / "checkout"
+        source = root / "runtime"
+        cache = source / "package/__pycache__"
+        cache.mkdir(parents=True)
+        with patch.dict(revision.__globals__, {"ROOT": root}):
+            before = revision(source)
+            (cache / "generated").write_text("ignored")
+            self.assertEqual(revision(source), before)
+            (source / "build-package").write_text("build")
+            self.assertNotEqual(revision(source), before)
+
+    @unittest.skipIf(os.name == "nt", "Creating links can require Windows privileges.")
+    def test_workspace_revision_rejects_directory_links(self):
+        revision = RELEASE["workspace_revision"]
+        source = self.work / "runtime"
+        (source / "sdk").mkdir(parents=True)
+        (self.work / "external").mkdir()
+        (source / "sdk/src").symlink_to(self.work / "external", target_is_directory=True)
+        with patch.dict(revision.__globals__, {"ROOT": self.work}), self.assertRaises(ValueError):
+            revision(source)
 
     def test_runtime_cache_reuses_only_verified_copies_for_the_same_build(self):
         prepare = RELEASE["prepare_runtime"]

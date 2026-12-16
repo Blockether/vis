@@ -57,8 +57,8 @@ impl fmt::Display for Unavailable {
 
 impl std::error::Error for Unavailable {}
 
-type Selection = Result<Arc<SystemInterpreter>, String>;
-static CACHE: LazyLock<Mutex<BTreeMap<Key, Selection>>> = LazyLock::new(Mutex::default);
+type InterpreterCache = BTreeMap<Key, Arc<SystemInterpreter>>;
+static CACHE: LazyLock<Mutex<InterpreterCache>> = LazyLock::new(Mutex::default);
 
 fn setting(kind: Kind, raw: &Value) -> io::Result<Option<PathBuf>> {
     let key = match kind {
@@ -212,16 +212,16 @@ fn resolve(spec: &Interpreter, raw: &Value) -> io::Result<Arc<SystemInterpreter>
     if kind == Kind::Bb {
         return resolve_key(kind, &key).map_err(unavailable);
     }
-    CACHE
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .entry(key)
-        .or_insert_with_key(|key| resolve_key(kind, key))
-        .clone()
-        .map_err(unavailable)
+    let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(interpreter) = cache.get(&key) {
+        return Ok(Arc::clone(interpreter));
+    }
+    let interpreter = resolve_key(kind, &key).map_err(unavailable)?;
+    cache.insert(key, Arc::clone(&interpreter));
+    Ok(interpreter)
 }
 
-fn resolve_key(kind: Kind, key: &Key) -> Selection {
+fn resolve_key(kind: Kind, key: &Key) -> Result<Arc<SystemInterpreter>, String> {
     let candidates = candidates(key.configured.as_deref(), || search(kind));
     select(kind, key.minimum, candidates, |candidate| {
         probe(kind, candidate)
@@ -713,20 +713,22 @@ mod tests {
         assert!(bind_new(primary.clone(), &raw, None).is_err());
         assert!(select(&json!({"runtime_settings":{(SYSTEM):{"fallback":false}}})).is_err());
         let mut explicit = raw.clone();
-        explicit["runtime_settings"][SYSTEM]["interpreter"] = json!(scratch.0.join("missing"));
+        let exe = scratch.0.join("system");
+        explicit["runtime_settings"][SYSTEM]["interpreter"] = json!(exe);
         assert!(select(&explicit).is_err());
         assert!(Arc::ptr_eq(&select(&raw).unwrap(), &portable));
-        let exe = scratch.0.join("system");
+        // Install Python at the same path after the failed lookup.
         let probe = json!({
             "implementation":IMPLEMENTATION, "version":[999,0,1], "gil":true,
             "executable":exe, "prefix":scratch.0, "base_prefix":scratch.0
         });
         fs::write(&exe, format!("#!/bin/sh\ncat <<'EOF'\n{probe}\nEOF\n")).unwrap();
         fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
-        explicit["runtime_settings"][SYSTEM]["interpreter"] = json!(exe);
         let bound = select(&explicit).unwrap();
         assert_eq!(bound.descriptor().id, primary.descriptor().id);
         assert!(bound.interpreter().is_some());
+        fs::remove_file(exe).unwrap();
+        assert!(select(&explicit).unwrap().interpreter().is_some());
     }
 
     #[test]

@@ -97,6 +97,10 @@ vis-agent update dev --only gateway   # build the gateway, keep the terminal cli
 vis-agent update dev --only tui       # build the terminal client, keep the gateway
 ```
 
+A gateway build on macOS or Linux stages the core runtime from the same source and external
+runtimes from the lock file. Windows keeps the previous runtime packages. `--only tui` keeps
+the installed gateway, runtime packages, jail and manual.
+
 The kept part comes from the installed dev build. The update stops before it builds when the
 two parts could not talk to each other, and when the installed build does not say which
 protocol its part speaks. Build both once with `vis-agent update dev`. A release or a beta

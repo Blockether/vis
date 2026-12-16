@@ -321,15 +321,26 @@ def runtime_git(*args, cwd=None):
 def workspace_revision(source):
     """Hash package inputs by relative path, independent of the checkout and host."""
     digest = hashlib.sha256()
-    inputs = list(source.glob("*"))
+    inputs = {}
+
+    def collect(folder, recursive):
+        if folder.is_symlink():
+            raise ValueError(f"Use regular runtime sources: {folder}")
+        for path in folder.glob("*"):
+            if path.is_symlink():
+                raise ValueError(f"Use regular runtime sources: {path}")
+            if path.name == "__pycache__":
+                continue
+            if path.is_dir() and recursive:
+                collect(path, True)
+            elif path.is_file() and path.suffix != ".pyc":
+                inputs[path.relative_to(ROOT).as_posix()] = path
+
+    collect(source, False)
     for folder in (source / "scripts", source / "package", source / "resources", source / "sdk/src", ROOT / "contract/schema"):
-        inputs.extend(folder.rglob("*"))
-    for path in sorted(inputs):
-        if not path.is_file() or path.suffix == ".pyc" or "__pycache__" in path.parts:
-            continue
-        if path.is_symlink():
-            raise ValueError(f"Use regular runtime sources: {path}")
-        digest.update(json.dumps([path.relative_to(ROOT).as_posix(), sha256(path)]).encode())
+        collect(folder, True)
+    for name, path in sorted(inputs.items()):
+        digest.update(json.dumps([name, sha256(path)]).encode())
     return digest.hexdigest()
 
 
@@ -385,6 +396,9 @@ def runtime_cache(url, revision, target):
     if not stat.S_ISDIR(info.st_mode) or (os.name != "nt" and (info.st_uid != os.getuid() or info.st_mode & 0o022)):
         raise ValueError("Use a private runtime build cache directory.")
     inputs = [url, revision, target, sha256(Path(__file__))]
+    if not REPO.fullmatch(url):
+        # Key the requested interpreters without probing build tools on a cache hit.
+        inputs.extend([sys.implementation.cache_tag, os.getenv("PYTHON"), os.getenv("VIS_CODE_PYTHONS", "")])
     return root.resolve() / hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
 
 
@@ -432,7 +446,7 @@ def prepare_runtime(work, url, revision, target):
 def build_runtime(stage, url, revision, target):
     for source in workspace_runtimes():
         if source.relative_to(ROOT).as_posix() == url:
-            sp.run(package_command(source, target, stage, str), cwd=source, check=True)
+            sp.run(package_command(source, target, stage, str, windows=target.startswith("windows-")), cwd=source, check=True)
             if workspace_revision(source) != revision:
                 raise ValueError("Runtime sources changed during the build.")
             return
@@ -529,6 +543,23 @@ def write_manifest(root, target, edition, version, commit, runtimes, unavailable
     (root / "manifest.json").write_bytes((json.dumps(data, indent=2) + "\n").encode())
 
 
+def stage_workspace(target, store):
+    """Refresh only local packages in a disposable Windows dev bundle."""
+    if target not in ("windows-x64", "windows-arm64"):
+        raise ValueError("Expected a Windows dev target.")
+    store = store.resolve()
+    store.mkdir(parents=True, exist_ok=True)
+    for source in workspace_runtimes():
+        url = source.relative_to(ROOT).as_posix()
+        with tempfile.TemporaryDirectory(dir=store) as tmp:
+            package, runtime, version = prepare_runtime(Path(tmp), url, workspace_revision(source), target)
+            destination = store / runtime
+            if destination.exists():
+                shutil.rmtree(destination)
+            destination.mkdir()
+            package.rename(destination / version)
+
+
 def stage_runtimes(argv):
     parser = argparse.ArgumentParser(description="Stage workspace and pinned runtime packages.")
     parser.add_argument("home", type=Path, help="Use this Vis home; no default is used.")
@@ -606,6 +637,11 @@ def write_sums(folder, version):
 
 
 def main():
+    if sys.argv[1:2] == ["--stage-workspace"]:
+        if len(sys.argv) != 4:
+            sys.exit("usage: release --stage-workspace TARGET STORE")
+        stage_workspace(sys.argv[2], Path(sys.argv[3]))
+        return
     if sys.argv[1:2] == ["--stage-runtimes"]:
         stage_runtimes(sys.argv[2:])
         return

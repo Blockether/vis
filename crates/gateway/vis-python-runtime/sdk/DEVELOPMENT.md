@@ -7,8 +7,8 @@ From `crates/gateway/vis-python-runtime`, with a virtual environment active:
 1. Install the SDK and the test tools: `uv pip install ./sdk pytest ruff pyright`.
 2. Run `python -m pytest sdk/tests`.
 
-Maintain the view builders in `src/blockether/vis/_ui_generated.py`. Keep their test rows
-and source plans in `src/blockether/vis/_builders.json`.
+Maintain the view builders in `sdk/src/blockether/vis/_ui_generated.py`. Keep their test rows
+and source plans in `sdk/src/blockether/vis/_builders.json`.
 To regenerate the wire types, run `python sdk/tests/test_contracts.py` with the SDK installed.
 
 The wheel and tests use the contract from this checkout. Reinstall after contract changes.

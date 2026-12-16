@@ -52,6 +52,38 @@ fn installed_package(source: &Path, home: &Path) -> Arc<Package> {
     Arc::new(Package::read_at(&installed, target).unwrap())
 }
 
+#[test]
+#[cfg(unix)]
+#[ignore = "Needs the staged core session package"]
+fn staged_upgrade_keeps_previous_release() {
+    let source = PathBuf::from(env::var_os("VIS_TEST_SESSION_PACKAGE").unwrap());
+    let temp = Scratch(env::temp_dir().join(NativeRandom.uuid().unwrap()));
+    let bundle = temp.0.join("bundle");
+    let home = temp.0.join("home");
+    let current = installed_package(&source, &bundle);
+    let id = &current.descriptor().id;
+    let previous = installed_package(&source, &home);
+    let old = previous.root().with_file_name("0.6.31");
+    if previous.root() != old {
+        fs::rename(previous.root(), &old).unwrap();
+    }
+    let file = old.join("vis-runtime.json");
+    let mut descriptor: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    descriptor["version"] = json!("0.6.31");
+    fs::write(&file, descriptor.to_string()).unwrap();
+    fs::write(old.join("marker"), "previous").unwrap();
+    assert!(stage_bundled(&bundle, &home, id).unwrap());
+    assert!(!stage_bundled(&bundle, &home, id).unwrap());
+    let installed = Package::discover_at(&home, Target::host().unwrap()).unwrap();
+    assert_eq!(installed.len(), 1);
+    assert_eq!(
+        installed[0].descriptor().version,
+        current.descriptor().version
+    );
+    assert!(!installed[0].root().join("marker").exists());
+    assert_eq!(fs::read_to_string(old.join("marker")).unwrap(), "previous");
+}
+
 #[tokio::test]
 #[cfg(unix)]
 #[ignore = "Needs both staged session packages and jail resources"]

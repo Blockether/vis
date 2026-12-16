@@ -37,7 +37,6 @@ _COMMAND = "vis-agent"
 _NATIVE = "vis-agent-native"
 # A launcher with this file beside it always runs the native engine beside it.
 _PINNED = "vis-agent.pinned"
-_RELEASE = re.compile(r"^\d+\.\d+\.\d+$")
 _STABLE = re.compile(r"^v\d+\.\d+\.\d+$")
 _TAG = re.compile(r"^(v\d+\.\d+\.\d+|beta-[0-9a-f]{40})$")
 _OFF = {"1", "true", "yes", "on"}
@@ -83,9 +82,8 @@ def _editable(distribution: importlib.metadata.Distribution) -> bool:
 def _sdk_tag() -> str | None:
     """Return the release tag of this SDK, or None for a development build.
 
-    A release SDK `X.Y.Z` uses `vX.Y.Z`. A beta SDK `X.Y.Z.devN` uses the
-    `beta-<sha>` tag that its wheel build recorded. An editable checkout is a
-    development build.
+    SDK and engine versions are independent. Only a packaged engine tag
+    can identify the matching release. Editable checkouts use development mode.
     """
     try:
         distribution = importlib.metadata.distribution("vis-agent")
@@ -93,9 +91,6 @@ def _sdk_tag() -> str | None:
         return None
     if _editable(distribution):
         return None
-    version = distribution.version
-    if _RELEASE.match(version):
-        return f"v{version}"
     return _embedded_tag()
 
 

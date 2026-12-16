@@ -35,12 +35,81 @@ jobs:
       - run: ast-grep test --skip-snapshot-tests
       - run: ast-grep scan
       - run: bin/test-release
+  python-runtime:
+    name: ${{ matrix.platform }} / Python ${{ matrix.python }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.12', '3.13', '3.14']
+        platform: [linux-x64, linux-arm64, macos-arm64, windows-x64, windows-arm64]
+        include:
+          - { platform: linux-x64, os: ubuntu-24.04 }
+          - { platform: linux-arm64, os: ubuntu-24.04-arm }
+          - platform: macos-arm64
+            os: ${{ github.event.pull_request.head.repo.full_name != github.repository && github.event_name == 'pull_request' && 'macos-15' || fromJSON('["self-hosted","macOS","ARM64","vis-macos-arm64"]') }}
+          - { platform: windows-x64, os: windows-2025 }
+          - { platform: windows-arm64, os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: crates/gateway/vis-python-runtime
+    env:
+      VIS_PYTHON_SESSION_PACKAGE: target/session-package
+    steps:
+      - uses: actions/checkout@v6
+      - name: Give the job its own home on the local Mac
+        if: runner.environment == 'self-hosted'
+        run: |
+          home=$(mktemp -d "$RUNNER_TEMP/vis-python.XXXXXX")
+          echo "HOME=$home" >> "$GITHUB_ENV"
       - uses: astral-sh/setup-uv@v10.4.2
+        if: runner.environment == 'self-hosted'
         with:
           enable-cache: false
-      - name: Test the Python runtime
+      - uses: actions/setup-python@v6
+        if: runner.environment != 'self-hosted'
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Create the test environment
         run: |
-          VIS_CONTRACT_DIR="$PWD/contract" uv run --no-project --python 3.12 --with pytest --with jsonschema python -m pytest -q crates/gateway/vis-python-runtime/test
+          if [[ '${{ runner.environment }}' == self-hosted ]]; then
+            uv venv --managed-python --seed --python '${{ matrix.python }}' target/ci-venv
+          else
+            python -m venv target/ci-venv
+          fi
+          venv=target/ci-venv/bin/python
+          if [[ "$RUNNER_OS" == Windows ]]; then venv=target/ci-venv/Scripts/python.exe; fi
+          echo "VENV_PYTHON=$venv" >> "$GITHUB_ENV"
+          "$venv" -m pip install pytest ruff pyright==1.1.414
+      - name: Build the SDK wheel from the sdist and check both distributions
+        if: matrix.platform == 'linux-x64'
+        run: |
+          "$VENV_PYTHON" -m pip install build twine
+          "$VENV_PYTHON" -m build sdk --outdir target/sdk-dist
+          "$VENV_PYTHON" -m twine check --strict target/sdk-dist/*
+          "$VENV_PYTHON" -m pip install target/sdk-dist/*.whl
+      - name: Install the SDK from the checkout
+        if: matrix.platform != 'linux-x64'
+        run: '"$VENV_PYTHON" -m pip install ./sdk'
+      - name: Build the session package and check it against the workspace contract
+        run: |
+          # Staging must not need Git or a separate contract checkout.
+          PATH=/nonexistent "$VENV_PYTHON" -I build-package.py '${{ matrix.platform }}' "$VIS_PYTHON_SESSION_PACKAGE"
+          "$VENV_PYTHON" scripts/check-runtime-manifest.py "$VIS_PYTHON_SESSION_PACKAGE"
+          diff -r ../../../contract/schema "$VIS_PYTHON_SESSION_PACKAGE/extension/sdk/blockether/vis/_data/schema"
+      - name: Test the installed SDK and staged runtime
+        run: |
+          sdk_tests=(sdk/tests)
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            # The full SDK suite also tests POSIX launchers, signals and permissions.
+            sdk_tests=(sdk/tests/test_{client,async_client,contracts,extension_bindings,ui_builder_table}.py)
+          fi
+          "$VENV_PYTHON" -m pytest -q "${sdk_tests[@]}" test
+      - name: Check the SDK against the gateway and manual
+        if: matrix.platform == 'linux-x64'
+        run: '"$VENV_PYTHON" sdk/check_sdk.py'
   deps:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -226,6 +295,14 @@ jobs:
         run: |
           export VIS_JAIL_TEST_RESOURCES="$RUNNER_TEMP/vis-linux-jail"
           cargo test --locked -j2 -p vis-guest --features native --test real_jail -- --nocapture
+      - name: Check the installed runtime upgrade
+        run: |
+          store="$RUNNER_TEMP/vis-linux-jail/runtimes"
+          runtime=$(jq -r .runtime contract/engine/resources/META-INF/vis/distribution.json)
+          manifests=("$store/$runtime"/*/vis-runtime.json)
+          test -f "${manifests[0]}"
+          export VIS_TEST_SESSION_PACKAGE="${manifests[0]%/*}"
+          cargo test --locked -j2 -p vis-gateway-server --lib staged_upgrade_keeps_previous_release -- --ignored --test-threads=1
       - name: Build Vis
         run: |
           bin/build --release -p vis-gateway-server --bin vis

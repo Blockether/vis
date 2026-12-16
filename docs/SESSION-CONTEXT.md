@@ -293,12 +293,12 @@ these owners. Record the replacement and removal in the same change.
 | `vis-engine/src/transcript.rs`, `fold.rs`, `cache.rs` | One visible-state replay and checkpoint policy |
 | Gateway `turns.rs`, `turns/goals.rs`, `store/restart.rs` | One prepare/send path; replace shell draft/reset, budget text and goal snapshots; retain behavioral rules |
 | `vis-tools/src/shell/context.rs`, `native/session/shell_context.rs` | Sample facts and queue events; retire the separate model-visible sent baseline |
-| Runtime repos, Rust SDK, TUI, Companion, manual | Consume shared fixtures and the new wire; no local diff or alternate path spelling |
+| Runtime packages, Rust SDK, TUI, Companion, manual | Consume shared fixtures and the new wire; no local diff or alternate path spelling |
 
 Build in dependency order: fixtures and failing regressions, canonical state,
-shell ID service, projections, diff, replay, consumers, then cutover. Test both
-runtime commits together with Vis before updating pins. Push siblings first,
-pin exact commits, regenerate with `cargo run --bin vis-gen`, ship one coordinated change.
+shell ID service, projections, diff, replay, consumers, then cutover. Test the core
+runtime and external packages together with Vis. Push external changes first,
+pin their exact commits, regenerate with `cargo run --bin vis-gen` and ship one coordinated change.
 Do not ship intermediate dual paths. Keep the comparison harness test-only.
 Rollback the matched set, not one reader. Document user migration and any
 non-recoverable old cache entries. Never delete user logs as a migration step.

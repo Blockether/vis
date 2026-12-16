@@ -18,14 +18,14 @@ It copies the stylesheet, font and highlighter byte-for-byte. [Documentation sty
 
 | Part | Behavior |
 | --- | --- |
-| Runtime manuals | `bin/test-env stage` stages packages from `contract/engine/runtimes.lock`. The renderer checks and lists their pages under **Runtime manuals**. Without staged packages, it omits them and skips their tests. |
+| Runtime manuals | `bin/test-env stage` stages the core runtime from this checkout and external packages from `contract/engine/runtimes.lock`. The renderer checks and lists their pages under **Runtime manuals**. Without staged packages, it omits them and skips their tests. |
 | Theme | Owns button type and states, docs shortcuts and store links. `web/style.css` adds catalog layout. CSP blocks inline CSS and scripts. |
 | Catalog renderer | Worker and browser share `web/render.js`. Docs links stay on this origin. The catalog link is public-site-only. Local/live rendering still works and `doc()` and embedded docs omit the catalog link. |
 | Header search | The renderer writes one row per section to `assets/search.json` with anchors for both outputs. `assets/search.js` filters that same-origin static file in the browser, without Worker code, D1 or a third party. |
 
 ## Python SDK API reference
 
-`npm run build` uses pdoc from the pinned SDK's `docs` extra, a build dependency.
+`npm run build` uses pdoc pinned by the local SDK's `docs` extra. Run `bin/sdk-source` from the repo root to find the SDK.
 The HTML and search index follow `main` and may include APIs ahead of PyPI.
 [API reference](https://vis.blockether.com/python-sdk-api/) · [pdoc](https://pdoc.dev/)
 

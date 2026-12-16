@@ -469,6 +469,36 @@ fn has_local_runtimes(source: &Path) -> bool {
     })
 }
 
+/// `--stage-runtimes` needs Unix file locks. Stage the workspace packages
+/// through the same cache as releases and keep the copied external packages.
+fn stage_windows_runtimes(ctx: &Ctx, source: &Path, runtimes: &Path) -> io::Result<()> {
+    ctx.warn("the dev build keeps the previous bundle's external runtimes on Windows");
+    if !has_local_runtimes(source) {
+        return Ok(());
+    }
+    let platform = match std::env::consts::ARCH {
+        "x86_64" => "windows-x64",
+        "aarch64" => "windows-arm64",
+        _ => return Err(fail1("unsupported Windows runtime architecture")),
+    };
+    let interpreter = ["python3", "python", "py"]
+        .into_iter()
+        .find(|name| output(Command::new(name).args(["-I", "--version"])).is_some())
+        .ok_or_else(|| fail1("Install Python 3 to build workspace runtimes."))?;
+    ctx.say("staging workspace runtimes");
+    let mut command = Command::new(interpreter);
+    command
+        .current_dir(source)
+        .args(["-I", "-B", "bin/release", "--stage-workspace", platform])
+        .arg(runtimes);
+    run(ctx, &mut command, "the workspace runtime packages")?;
+    let marker = runtimes.join(RUNTIME_PINS);
+    if marker.is_file() {
+        fs::remove_file(marker)?;
+    }
+    Ok(())
+}
+
 /// Let bin/release check its per-package cache when the lock cannot describe
 /// all inputs. A failure stops the update before selecting the new bundle.
 fn stage_runtimes(ctx: &Ctx, source: &Path, bundle: &Path) -> io::Result<()> {
@@ -483,8 +513,7 @@ fn stage_runtimes(ctx: &Ctx, source: &Path, bundle: &Path) -> io::Result<()> {
         return Ok(());
     }
     if cfg!(windows) {
-        ctx.warn("the dev build keeps the runtime packages of the previous bundle on Windows");
-        return Ok(());
+        return stage_windows_runtimes(ctx, source, &runtimes);
     }
     ctx.say("staging the runtime packages");
     let home = bundle.join("runtimes.new");
@@ -633,6 +662,46 @@ fn copy_resources(ctx: &Ctx, bundle: &Path) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod windows_runtime_tests {
+    use super::*;
+
+    #[test]
+    fn windows_runs_the_workspace_stager_and_clears_the_pin_marker() {
+        let dir = std::env::temp_dir().join(format!("vis-dev-windows-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let ctx = Ctx {
+            env: crate::paths::Env::fixed(&[]),
+            layout: crate::paths::Layout::at(dir.join("home")),
+            edition: "vis",
+        };
+        let source = dir.join("source");
+        let local = source.join("crates/gateway/example");
+        let runtimes = dir.join("bundle/runtimes");
+        fs::create_dir_all(local.join("sdk/src")).unwrap();
+        fs::create_dir_all(runtimes.join("example/1.0.0")).unwrap();
+        fs::create_dir_all(runtimes.join("other/1.0.0")).unwrap();
+        fs::write(runtimes.join(RUNTIME_PINS), "old pins").unwrap();
+        fs::write(local.join("build-package"), "").unwrap();
+        fs::create_dir(source.join("bin")).unwrap();
+        fs::write(
+            source.join("bin/release"),
+            r#"import sys
+from pathlib import Path
+assert sys.argv[1] == '--stage-workspace'
+assert sys.argv[2] in ('windows-arm64', 'windows-x64')
+(Path(sys.argv[3]) / 'staged').touch()
+"#,
+        )
+        .unwrap();
+        stage_windows_runtimes(&ctx, &source, &runtimes).unwrap();
+        assert!(runtimes.join("staged").exists());
+        assert!(runtimes.join("other/1.0.0").is_dir());
+        assert!(!runtimes.join(RUNTIME_PINS).exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg(all(test, unix))]

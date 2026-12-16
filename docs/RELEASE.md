@@ -53,14 +53,14 @@ vis-agent-native.build            # <version> <full commit> <track> <UTC ISO ins
 vis-tui                           # terminal client (apps/vis-tui); vis-tui.exe on Windows
 LICENSE
 manifest.json                    # target, edition, source commit, runtime pins, file digests
-runtimes/<id>/<version>/         # packages built from the runtime lock
+runtimes/<id>/<version>/         # core and external runtime packages
 vis-jail/prebuilds/<platform>/    # pinned release, with digest files and licenses
 vis-docs/                        # optional pinned manual
 ```
 
 | Sidecar | Details |
 | --- | --- |
-| Manual | Stage at `target/manual/$(bin/manual-id)` or use `bin/release <target> --manual-dir <directory>`. The stage includes validated manuals from locked runtime packages. Vis serves `/docs` without changing the executable. The packer checks the pin and rejects symlinks. |
+| Manual | Stage at `target/manual/$(bin/manual-id)` or use `bin/release <target> --manual-dir <directory>`. The stage includes validated manuals from staged runtime packages. Vis serves `/docs` without changing the executable. The packer checks the pin and rejects symlinks. |
 | Jail | Linux includes bubblewrap and libcap licenses and source archives. Windows x64 and arm64 include v0.2.1 `visjail.dll` and `visjail-ui.exe` for guarded copy-in. Session and extension worker transport needs Unix, so Windows omits the locked default session package. Linux and macOS load jail files beside the active executable. Native loaders check their pins. `SHA256SUMS` covers delivery. |
 | Version | `vis-agent version` prints `vis-agent <version>`, matching `protocol.version` in `GET /healthz`. `/v1/health` is undefined. `protocol.build` is the first 12 hex digits of the Git commit. The stamp uses the full commit and track `release` for stable or `beta` for prerelease. |
 
@@ -185,7 +185,9 @@ For distribution, run `bin/sign-macos-release --notarize <zip>` on a signed ZIP.
 ## Runtime packages on a new home
 
 The packer and staging command reuse built packages from `~/.cache/vis/runtime-builds`.
-A change to the repository URL, pin, target or `bin/release` starts a new build.
+A change to the target or `bin/release` starts a new build. External packages also track
+the repository URL and pin. The core package tracks its source digest, the build
+interpreter's cache tag and the interpreter settings used to compile bytecode.
 Each use checks a separate copy before packaging. Use a private, trusted directory:
 the digest catches damaged files, not a malicious cache writer. Set `VIS_RUNTIME_BUILD_CACHE`
 to change the directory or set it to an empty string to force a fresh build after toolchain changes.

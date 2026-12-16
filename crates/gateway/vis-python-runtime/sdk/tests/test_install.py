@@ -54,10 +54,14 @@ def isolated(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(platform, "machine", lambda: "x86_64")
-    # A beta wheel records its own tag. The tests must not read it.
+    # Keep the test independent of the installed wheel.
     package = tmp_path / "package"
     package.mkdir()
-    monkeypatch.setattr(importlib.resources, "files", lambda _: package)
+    (package / "release-tag").write_text(TAG)
+    files = importlib.resources.files
+    monkeypatch.setattr(
+        importlib.resources, "files", lambda name: package if name == "blockether.vis" else files(name)
+    )
     return tmp_path
 
 
@@ -227,6 +231,7 @@ def test_development_build_uses_any_installed_command(isolated, monkeypatch):
     monkeypatch.setattr(
         importlib.metadata, "distribution", lambda _: _Distribution("9.9.9.dev0")
     )
+    (isolated / "package" / "release-tag").unlink()
     command = _installed_vis(isolated, f"9.9.8 {SHA} release now", track="dev")
     requested = _serve(monkeypatch)
     assert command_for(isolated, monkeypatch) == command
@@ -245,21 +250,21 @@ class _Distribution:
 @pytest.mark.parametrize(
     ("version", "direct_url", "embedded", "expected"),
     [
-        ("0.2.46", None, None, "v0.2.46"),
+        ("0.10.0", None, "v1.9.0", "v1.9.0"),
+        ("0.10.0", None, None, None),
         ("0.2.47.dev12", None, f"beta-{SHA}", f"beta-{SHA}"),
         ("0.2.47.dev12", None, None, None),
         ("0.2.46", {"dir_info": {"editable": True}}, None, None),
     ],
-    ids=["release", "beta", "unrecorded-dev", "editable"],
+    ids=["release", "untagged", "beta", "unrecorded-dev", "editable"],
 )
 def test_sdk_tag(isolated, monkeypatch, version, direct_url, embedded, expected):
     monkeypatch.setattr(
         importlib.metadata, "distribution", lambda _: _Distribution(version, direct_url)
     )
+    (isolated / "package" / "release-tag").unlink()
     if embedded:
-        tag = isolated / "release-tag"
-        tag.write_text(embedded)
-        monkeypatch.setattr(importlib.resources, "files", lambda _: isolated)
+        (isolated / "package" / "release-tag").write_text(embedded)
 
     requested = _serve(monkeypatch, missing=("SHA256SUMS",))
     command = _installed_vis(isolated, f"{version} {SHA} release now", track="release")

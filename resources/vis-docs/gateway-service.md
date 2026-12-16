@@ -98,7 +98,7 @@ ssh -N -L 7891:127.0.0.1:7890 visgw@gateway.example.com
 ```
 
 Keep the tunnel open and authenticate the SDK at `http://127.0.0.1:7891`. For HTTPS,
-give the Python SDK an origin like `https://gateway.example.com` without a path prefix.
+give it an origin like `https://gateway.example.com` without a path prefix.
 Forward authorization headers and stream SSE without buffering or short idle timeouts.
 
 Use your program's secret settings for the token. Show pairing links and QR codes only
@@ -268,13 +268,18 @@ extension workers), `extension_workers` (each extension counts once, also in a s
 
 ### Runtime interpreters
 
-Install interpreters on the gateway machine. The runtime packages do not include them. Make sure
-that the service account can find and run the interpreter.
+For the runtimes below, install the interpreter on the gateway machine. Make sure the service
+account can find and run it.
 
 | Runtime | Interpreter | Session support |
 | --- | --- | --- |
 | Python | System interpreter, 3.12 or later | macOS, Linux, and Windows |
 | Babashka | `bb` 1.12.214 or later | macOS, Linux, and Windows (x64 `bb.exe` on Arm) |
+
+If the default interpreter is unavailable, Vis can use the bundled MicroPython runtime for
+new sessions without extensions. This experimental runtime supports only a subset of the
+language. Use it only for trusted blocks. An explicit runtime or interpreter path prevents
+fallback. Existing sessions never switch runtimes.
 
 ### Tokens and HTTP 401
 

@@ -648,7 +648,11 @@ for all users (Program Files) and set its path if Vis still finds the per-user c
 is optional, you can turn it off instead. Vis skips older versions. On a miss, the error lists the
 candidates it found.
 Run `vis-agent doctor` with the Python runtime selected to see the interpreter. Restart the gateway
-after installing or replacing Python so it runs the check again.
+after replacing an interpreter it already found.
+
+If no interpreter is available, new sessions without extensions can use the
+[bundled runtime](gateway-service.md#runtime-interpreters). Set `runtime_settings.python.fallback`
+to `false` in `~/.vis/config.yml` to disable this fallback.
 
 ## Babashka interpreter
 

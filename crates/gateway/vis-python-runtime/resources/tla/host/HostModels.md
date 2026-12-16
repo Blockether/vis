@@ -1,6 +1,6 @@
 # Host models with the Python identity
 
-The Vis repository keeps the models of the host: worker lifecycle, grant epochs,
+A historical Vis commit holds the host models: worker lifecycle, grant epochs,
 snapshot persistence, block execution, runtime activation and runtime selection.
 Those models name two abstract runtime slots, A and B, and no concrete runtime.
 This directory binds slot A to this runtime and checks the same models here.
@@ -8,8 +8,10 @@ This directory binds slot A to this runtime and checks the same models here.
 - `GuestRuntimeIdentity.tla` is the binding. It is the only module of that name
   on the module path, because the lock does not list the neutral one of Vis.
 - `host-models.lock` pins the Vis commit and the SHA-256 of each model file.
-  `scripts/check-tla` downloads the files to `~/.cache/vis-tla/host-models/<commit>/`
-  and refuses a file with a different digest.
+  From `crates/gateway/vis-python-runtime`, run `scripts/check-tla --only host/`.
+  The checker reads local Git history and caches the files under
+  `~/.cache/vis-tla/host-models/<commit>/`. It verifies each digest. In a shallow
+  checkout, set `VIS_TLA_HOST_MODELS` to a local copy of the pinned model directory.
 - Each `Host<Model>.tla` extends one pinned model. Each config is the Vis config
   for this slot. A config changes only together with the lock.
 
@@ -42,7 +44,8 @@ different count after a new lock means that the config and the model differ.
 
 ## Take a newer Vis commit
 
-    VIS_TLA_HOST_MODELS=<vis>/resources/tla/runtime scripts/check-tla --relock <commit> --only host/
+Choose a commit that contains `resources/tla/runtime` and copy any changed configs here.
+Set `commit` to the full commit ID and `model_dir` to a copy of that directory. The following
+command rewrites the lock with the commit and the digests of the local files:
 
-Copy each changed Vis config to its file here, then run the command. Use a commit
-that is on the Vis `main` branch: the check without `VIS_TLA_HOST_MODELS` downloads it.
+    VIS_TLA_HOST_MODELS="$model_dir" scripts/check-tla --relock "$commit" --only host/

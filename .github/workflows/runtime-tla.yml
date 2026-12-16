@@ -1,0 +1,35 @@
+name: Runtime TLA+ models
+on:
+  push:
+    branches: [main]
+    paths:
+      - crates/gateway/vis-python-runtime/resources/tla/**
+      - crates/gateway/vis-python-runtime/scripts/check-tla
+      - .github/workflows/runtime-tla.yml
+  pull_request:
+    paths:
+      - crates/gateway/vis-python-runtime/resources/tla/**
+      - crates/gateway/vis-python-runtime/scripts/check-tla
+      - .github/workflows/runtime-tla.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Fetch the pinned host models and check the runtime models
+        working-directory: crates/gateway/vis-python-runtime
+        run: |
+          revision=$(awk '/^https:/ {print $2}' resources/tla/host/host-models.lock)
+          git fetch --no-tags --depth=1 origin "$revision"
+          url=$(awk '$1 == "manylinux_2_35_x86_64" {print $2}' resources/tla/everystate.lock)
+          export VIS_TLA_WHEEL="$RUNNER_TEMP/${url##*/}"
+          curl -fsSL --retry 3 -o "$VIS_TLA_WHEEL" "$url"
+          # The checker verifies the wheel and each host model against the locks.
+          python scripts/check-tla

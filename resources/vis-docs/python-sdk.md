@@ -16,8 +16,10 @@ Use Python 3.12 or newer on Linux or macOS.
 ```bash
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install --upgrade 'vis-agent>=0.8.0'
+python -m pip install --upgrade 'vis-agent>=0.10.0'
 ```
+
+To test a source build, run `uv pip install "$(bin/sdk-source)"` from the Vis checkout instead.
 
 Gateway clients need only the package. Configure a [provider and model](configuration.md) before
 paid model calls and an [access policy](jail.md) before file reads.
