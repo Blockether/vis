@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { GatewayClient, GatewayError } from '../../lib/gateway';
 import type { GatewayConn, PushDevice, PushStatus } from '../../lib/types';
@@ -60,16 +60,18 @@ import { SettingsPanel } from './SettingsLayout';
 export function NotificationsPanel({
   client,
   gateway,
+  children,
 }: {
+  children?: ReactNode;
   client: GatewayClient;
   gateway: GatewayConn;
 }) {
-  if (isDesktopNotificationsPlatform()) return <DesktopNotificationsPanel gateway={gateway} />;
-  if (isWebNotificationsPlatform()) return <WebNotificationsPanel gateway={gateway} />;
-  return <NativeNotificationsPanel client={client} gateway={gateway} />;
+  if (isDesktopNotificationsPlatform()) return <DesktopNotificationsPanel gateway={gateway}>{children}</DesktopNotificationsPanel>;
+  if (isWebNotificationsPlatform()) return <WebNotificationsPanel gateway={gateway}>{children}</WebNotificationsPanel>;
+  return <NativeNotificationsPanel client={client} gateway={gateway}>{children}</NativeNotificationsPanel>;
 }
 
-function WebNotificationsPanel({ gateway }: { gateway: GatewayConn }) {
+function WebNotificationsPanel({ gateway, children }: { gateway: GatewayConn; children?: ReactNode }) {
   const [perm, setPerm] = useState<PushPermission>(webPushPermission);
   const [subscription, setSubscription] = useState<PushSubscription | null>(null);
   const [notify, setNotify] = useState(false);
@@ -193,6 +195,7 @@ function WebNotificationsPanel({ gateway }: { gateway: GatewayConn }) {
           )}
         </div>
       )}
+      {children}
     </SettingsPanel>
   );
 }
@@ -202,7 +205,7 @@ function WebNotificationsPanel({ gateway }: { gateway: GatewayConn }) {
  * local: it tells the sessions list to raise a system alert when this machine answers or asks a
  * question, and it only means anything while the app is open.
  */
-export function DesktopNotificationsPanel({ gateway }: { gateway: GatewayConn }) {
+export function DesktopNotificationsPanel({ gateway, children }: { gateway: GatewayConn; children?: ReactNode }) {
   const [perm, setPerm] = useState<PushPermission>('prompt');
   const [notify, setNotify] = useState(false);
   // Nothing may be reported until the host has answered: "Not connected" rendered before the
@@ -296,6 +299,7 @@ export function DesktopNotificationsPanel({ gateway }: { gateway: GatewayConn })
           )}
         </div>
       )}
+      {children}
     </SettingsPanel>
   );
 }
@@ -303,7 +307,9 @@ export function DesktopNotificationsPanel({ gateway }: { gateway: GatewayConn })
 export function NativeNotificationsPanel({
   client,
   gateway,
+  children,
 }: {
+  children?: ReactNode;
   client: GatewayClient;
   gateway: GatewayConn;
 }) {
@@ -481,7 +487,7 @@ export function NativeNotificationsPanel({
   const shown = live ?? remembered;
 
   // Gateway too old to know about push at all: render nothing.
-  if (unsupported) return null;
+  if (unsupported) return children ? <SettingsPanel title="Notifications">{children}</SettingsPanel> : null;
 
   const machine = gateway.label ?? gatewayHost(gateway.url);
   const checking = shown === null;
@@ -551,6 +557,7 @@ export function NativeNotificationsPanel({
           </Button>
         </div>
       )}
+      {children}
     </SettingsPanel>
   );
 }

@@ -963,6 +963,21 @@ export interface AuthVerdict {
 /** App-local appearance choice: `auto`, or the id of one shipped palette (`themes.generated.ts`). */
 export type ThemePref = string;
 
+export type DecisionResidency = 'cold' | 'loading' | 'ready';
+
+export interface DecisionModel {
+  model_ref: string;
+  revision: string;
+  installed: boolean;
+  residency: DecisionResidency;
+  variants: { int8: { installed: boolean; residency: DecisionResidency } };
+}
+
+export interface DecisionAnswer {
+  model: string;
+  answers: Record<string, unknown>;
+}
+
 export interface VoiceModelState {
   status: 'ready' | 'downloading' | 'failed' | 'absent' | 'unavailable';
   progress?: number;

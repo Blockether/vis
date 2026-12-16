@@ -25,13 +25,13 @@ mod pressure;
 mod readings;
 mod resident;
 mod zonos;
-pub use resident::Limits as SpeechLimits;
+pub use resident::{Limits as SpeechLimits, ModelIdle};
 mod regions;
 mod speech;
 mod transcript;
 mod tts;
 mod vad;
-pub use vad::SpeechDetector;
+pub use speech::SpeechDetector;
 mod voice;
 
 use jobs::Jobs;
@@ -39,7 +39,8 @@ use serde_json::{Value, json};
 use std::{
     io,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
+    time::Instant,
 };
 use vis_gateway_core::{
     ApiError,
@@ -54,6 +55,7 @@ use vis_gateway_core::{
 pub struct NativeInference {
     work: Arc<speech::Worker>,
     decisions: Arc<decision::Store>,
+    idle: Arc<Mutex<ModelIdle>>,
     jobs: Arc<Jobs>,
 }
 
@@ -113,40 +115,61 @@ impl NativeInference {
         Ok((updates, completion))
     }
 
-    /// Apply the voice settings: idle unload, memory limit and preload.
-    pub fn set_speech_limits(&self, limits: SpeechLimits, preload: bool) {
-        self.work.set_limits(limits);
+    /// Apply the model timeouts and speech memory policy on the next sweep.
+    pub fn set_model_limits(&self, idle: ModelIdle, speech: SpeechLimits, preload: bool) {
+        if let Ok(mut current) = self.idle.lock() {
+            *current = idle;
+        }
+        self.work.set_limits(speech);
         if preload {
             self.work.preload_recognizer();
         }
-        self.work.sweep();
     }
 
     /// Opening a port does not download weights or start a model.
     pub fn open(home: &Path) -> Self {
         let work = Arc::new(speech::Worker::new(home));
-        sweep_idle_models(Arc::downgrade(&work));
+        let decisions = Arc::new(decision::Store::new(home));
+        let idle = Arc::new(Mutex::new(ModelIdle::default()));
+        sweep_idle_models(
+            Arc::downgrade(&work),
+            Arc::downgrade(&decisions),
+            Arc::clone(&idle),
+        );
         Self {
             work,
-            decisions: Arc::new(decision::Store::new(home)),
+            decisions,
+            idle,
             jobs: Arc::new(Jobs::default()),
         }
     }
 }
 
-/// Unload idle speech models until the worker is gone.
-fn sweep_idle_models(worker: std::sync::Weak<speech::Worker>) {
+/// Unload idle models until the inference workers are gone.
+fn sweep_idle_models(
+    worker: std::sync::Weak<speech::Worker>,
+    decisions: std::sync::Weak<decision::Store>,
+    idle: Arc<Mutex<ModelIdle>>,
+) {
     // Check often: memory pressure must unload a model before the system swaps.
     let every = std::time::Duration::from_secs(5);
     let _ = std::thread::Builder::new()
-        .name("vis-speech-idle".into())
+        .name("vis-model-idle".into())
         .spawn(move || {
             loop {
                 std::thread::sleep(every);
                 let Some(worker) = worker.upgrade() else {
                     return;
                 };
-                worker.sweep();
+                let settings = idle
+                    .lock()
+                    .map(|settings| settings.clone())
+                    .unwrap_or_default();
+                let now = Instant::now();
+                worker.sweep(now, &settings);
+                if let Some(decisions) = decisions.upgrade() {
+                    decisions.sweep(now, |id| settings.for_model(id));
+                }
             }
         });
 }
@@ -278,6 +301,15 @@ impl Inference for NativeInference {
         let decisions = self.decisions.clone();
         Box::pin(async move {
             tokio::task::spawn_blocking(move || decisions.predict(request))
+                .await
+                .map_err(|_| vis_gateway_core::ports::DecisionRefusal::CapacityExceeded)?
+        })
+    }
+
+    fn load_decision(&self, model: String) -> vis_gateway_core::ports::DecisionFuture<'_, ()> {
+        let decisions = self.decisions.clone();
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || decisions.load(&model))
                 .await
                 .map_err(|_| vis_gateway_core::ports::DecisionRefusal::CapacityExceeded)?
         })

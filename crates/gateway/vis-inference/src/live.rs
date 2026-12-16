@@ -1,4 +1,7 @@
-use std::sync::Mutex;
+use std::{
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 
 use serde_json::Value;
 use vis_gateway_core::ports::{LiveReadiness, LiveUpdate, LiveWork};
@@ -21,6 +24,7 @@ impl std::fmt::Debug for Decoder {
 #[derive(Default)]
 struct State {
     model: Option<asr::Model>,
+    used: Option<Instant>,
     active: Option<(String, asr::Stream)>,
 }
 
@@ -51,7 +55,7 @@ impl Worker {
         {
             return;
         }
-        let Ok(state) = self.asr.state.try_lock() else {
+        let Ok(mut state) = self.asr.state.try_lock() else {
             return;
         };
         if state.active.is_some() {
@@ -60,6 +64,7 @@ impl Worker {
         let Some(model) = &state.model else { return };
         let pcm = asr::resample_borrowed(samples, rate, asr::RATE);
         let raw = model.raw(&pcm);
+        state.used = Some(Instant::now());
         drop(state);
         if let Some(raw) = raw
             && let Ok(mut readings) = self.lexicon.readings.lock()
@@ -73,7 +78,20 @@ impl Decoder {
     pub(crate) fn prepare(&self, assets: &Assets) -> Result<(), String> {
         let mut state = self.state.lock().map_err(|_| "The ASR worker failed")?;
         state.model(assets)?;
+        state.used = Some(Instant::now());
         Ok(())
+    }
+
+    pub(crate) fn sweep(&self, now: Instant, limit: Option<Duration>, pressure: bool) {
+        if let Ok(mut state) = self.state.try_lock()
+            && state.active.is_none()
+            && state
+                .used
+                .is_some_and(|used| crate::resident::expired(now, used, limit, pressure))
+        {
+            state.model = None;
+            state.used = None;
+        }
     }
 
     pub(crate) fn batch(
@@ -87,7 +105,7 @@ impl Decoder {
         if state.active.is_some() {
             return Err("Local ASR stream is busy".into());
         }
-        state.model(&worker.assets)?.batch(
+        let result = state.model(&worker.assets)?.batch(
             pcm,
             windows,
             asr::Final {
@@ -95,7 +113,9 @@ impl Decoder {
                 speech: &|part| worker.has_speech(part),
             },
             progress,
-        )
+        );
+        state.used = Some(Instant::now());
+        result
     }
 
     fn run(&self, worker: &Worker, id: String, work: LiveWork) -> Result<Vec<LiveUpdate>, String> {
@@ -104,8 +124,9 @@ impl Decoder {
             if state.active.is_some() {
                 return Err("Local ASR stream is busy".into());
             }
-            let stream = state.model(&worker.assets)?.start(language.as_deref())?;
-            state.active = Some((id, stream));
+            let stream = state.model(&worker.assets)?.start(language.as_deref());
+            state.used = Some(Instant::now());
+            state.active = Some((id, stream?));
             return Ok(vec![LiveUpdate::Opened]);
         }
         if state.active.as_ref().is_none_or(|(owner, _)| owner != &id) {
@@ -116,7 +137,7 @@ impl Decoder {
             };
         }
         let (_, mut stream) = state.active.take().expect("checked stream owner");
-        match work {
+        let result = match work {
             LiveWork::FeedAsr { offset, pcm } => {
                 if (offset as usize).saturating_add(pcm.len()) > MAX_SAMPLES {
                     Err("Invalid speech offset or sample limit".into())
@@ -146,7 +167,9 @@ impl Decoder {
                 }),
             LiveWork::Abort => Ok(vec![LiveUpdate::Aborted]),
             _ => Err("Unsupported speech operation".into()),
-        }
+        };
+        state.used = Some(Instant::now());
+        result
     }
 }
 

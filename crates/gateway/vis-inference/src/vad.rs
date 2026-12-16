@@ -12,7 +12,7 @@ pub(crate) fn open(dir: &Path) -> Result<vis_inference_c::Vad, String> {
 }
 
 /// Speech probability of live audio. Each push returns one value for each 10 ms the model completed.
-pub struct SpeechDetector {
+pub(crate) struct SpeechDetector {
     stream: vis_inference_c::VadStream,
     resampler: Resampler,
 }
@@ -32,7 +32,7 @@ impl SpeechDetector {
     }
 
     /// Feeds audio at the voice wire rate.
-    pub fn push(&mut self, pcm: &[i16]) -> Result<Vec<f32>, String> {
+    pub(crate) fn push(&mut self, pcm: &[i16]) -> Result<Vec<f32>, String> {
         let pcm = pcm
             .iter()
             .map(|&n| f32::from(n) / 32768.0)
@@ -42,7 +42,7 @@ impl SpeechDetector {
     }
 
     /// Forgets the audio before a gap, such as a mute.
-    pub fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         self.stream.reset();
         self.resampler = Resampler::new(LIVE_RATE, RATE);
     }

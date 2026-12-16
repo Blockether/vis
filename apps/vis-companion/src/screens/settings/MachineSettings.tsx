@@ -55,6 +55,7 @@ import {
 } from '../../components/ProviderAuth';
 import { NotificationsPanel } from './NotificationSettings';
 import { SpeechEnginesPanel, type SaveSpeechPrefs } from './SpeechSettings';
+import { DecisionModelsPanel, matchesEngineModel } from './DecisionModelsPanel';
 import { FormLabel, SettingsLoading, SettingsPanel, SettingsSection } from './SettingsLayout';
 import { ExtensionsPanel, isExtensionGroup, type SettingHead } from './ExtensionSettings';
 import { ownsLegend, SettingField, SettingMachine, SettingState, SettingTag } from './SettingField';
@@ -598,9 +599,30 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
   const needle = search.toLowerCase().trim();
   const hit = (...texts: string[]) => !needle || texts.join(' ').toLowerCase().includes(needle);
   // A search keeps the rows that match by name or description, and a whole group that matches by title.
-  const shown = settingsSections(groups)
+  const catalog = settingsSections(groups);
+  const soundRows = catalog
+    .filter((group) => group.id === 'general' || group.id === 'sounds')
+    .flatMap((group) => group.toggles)
+    .filter((row) => row.id === 'sounds' || row.id === 'sound_presets');
+  const sounds = hit('Notifications') ? soundRows : filterSettings(soundRows, (row) => hit(row.label, row.description ?? ''));
+  const speechRows = catalog.flatMap((group) => group.toggles)
+    .filter((row) => row.id === 'speech_model_memory' || row.id === 'speech_preload_model');
+  const showSpeechGroup = hit('Engines') || hit('Speech engines', 'voice', 'ASR', 'TTS');
+  const speechOptions = showSpeechGroup ? speechRows : filterSettings(speechRows, (row) => hit(row.label, row.description ?? ''));
+  // The timeout ID carries the model ref, so search can keep a machine before reading residency.
+  const idlePrefix = 'engine_idle_';
+  const engineModelMatches = (row: Toggle) => row.id.startsWith(idlePrefix) &&
+    matchesEngineModel(row.id.slice(idlePrefix.length), needle);
+  const engineGroup = catalog.find((group) => group.id === 'engines');
+  const engineOptions = engineGroup?.toggles.filter((row) => !speechRows.includes(row)) ?? [];
+  const engineRows = hit('Engines') || hit('Idle timeout per model') ? engineOptions :
+    filterSettings(engineOptions, (row) => hit(row.label, row.description ?? '', row.id) || engineModelMatches(row));
+  const showDecisionGroup = hit('Engines') || hit('Decision models', 'System One', 'SystemOne');
+  const isDecisionShown = showDecisionGroup || engineOptions.some(engineModelMatches);
+  const decisionSearch = showDecisionGroup ? '' : needle;
+  const shown = catalog
     .map((group) => {
-      const rows = group.toggles;
+      const rows = group.toggles.filter((row) => !soundRows.includes(row) && !speechRows.includes(row));
       const toggles = hit(group.title)
         ? rows
         : filterSettings(rows, (toggle) => hit(toggle.label, toggle.description ?? ''));
@@ -614,11 +636,12 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
   // Older gateways still send Voice as its own section; its rows stand in General.
   const voice = section('voice');
   const tools = section('tools');
-  const sectionIds = ['general', 'providers', 'voice', 'tools'];
+  const sectionIds = ['general', 'engines', 'providers', 'voice', 'tools'];
   // Panels without setting rows stand in a search only when their own name matches.
   const extensions = shown.filter(isExtensionGroup);
-  const isNotificationsShown = hit('Notifications');
-  const isSpeechShown = hit('Speech engines', 'voice');
+  const isNotificationsShown = hit('Notifications') || sounds.length > 0;
+  const isSpeechShown = showSpeechGroup || speechOptions.length > 0;
+  const isEnginesShown = isSpeechShown || isDecisionShown || engineRows.length > 0;
   const isProvidersShown = hit(providers?.title ?? 'Providers') || Boolean(providers?.toggles.length);
   const isMcpShown = hit('MCP servers');
   const isExtensionsShown = hit('Extensions') || extensions.length > 0;
@@ -626,17 +649,17 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
   const generalRows = general?.toggles.filter((toggle) => !toggle.is_experimental) ?? [];
   const experimentalRows = general?.toggles.filter((toggle) => toggle.is_experimental) ?? [];
   const isGeneralShown =
-    generalRows.length > 0 || experimentalRows.length > 0 || Boolean(voice) || isNotificationsShown || isSpeechShown;
+    generalRows.length > 0 || experimentalRows.length > 0 || Boolean(voice) || isNotificationsShown;
   const isToolsShown = Boolean(tools) || isMcpShown || isExtensionsShown;
   const otherGroups = shown.filter(
     (group) => group.toggles.length > 0 && !isExtensionGroup(group) && !sectionIds.includes(group.id),
   );
   const isEmpty =
-    Boolean(needle) && !isGeneralShown && !isProvidersShown && otherGroups.length === 0 && !isToolsShown && !isAutomationsShown;
+    Boolean(needle) && !isGeneralShown && !isEnginesShown && !isProvidersShown && otherGroups.length === 0 && !isToolsShown && !isAutomationsShown;
   return {
     needle, hit, general, providers, voice, tools, extensions, otherGroups, generalRows, experimentalRows,
-    isNotificationsShown, isSpeechShown, isProvidersShown, isMcpShown, isExtensionsShown, isAutomationsShown,
-    isGeneralShown, isToolsShown, isEmpty,
+    sounds, isNotificationsShown, isSpeechShown, isProvidersShown, isMcpShown, isExtensionsShown, isAutomationsShown,
+    isGeneralShown, isToolsShown, isEmpty, speechOptions, engineRows, isEnginesShown, isDecisionShown, decisionSearch,
   };
 }
 
@@ -828,8 +851,8 @@ export function MachineSettings({
   const isReady = failure === null && groups !== null;
   const {
     needle, hit, general, providers, voice, tools, extensions, otherGroups, generalRows, experimentalRows,
-    isNotificationsShown, isSpeechShown, isProvidersShown, isMcpShown, isExtensionsShown, isAutomationsShown,
-    isGeneralShown, isToolsShown, isEmpty,
+    sounds, isNotificationsShown, isSpeechShown, isProvidersShown, isMcpShown, isExtensionsShown, isAutomationsShown,
+    isGeneralShown, isToolsShown, isEmpty, speechOptions, engineRows, isEnginesShown, isDecisionShown, decisionSearch,
   } = searchMachine(groups ?? [], search);
   // The sections mount only once this machine has answered with its catalog. On a phone the
   // sheet is as tall as its content, so a full stack of sections that a refusal then replaces
@@ -862,14 +885,36 @@ export function MachineSettings({
           <SettingsSection title={general?.title ?? 'General'}>
             {rowList(generalRows)}
             {voice && settingRows(voice)}
-            {isNotificationsShown && <NotificationsPanel client={client} gateway={gateway} />}
-            {isSpeechShown && <SpeechEnginesPanel client={client} prefs={speechPrefs} onChange={onSpeechChange} />}
+            {isNotificationsShown && (
+              <NotificationsPanel client={client} gateway={gateway}>
+                {rowList(sounds)}
+              </NotificationsPanel>
+            )}
             {experimentalRows.length > 0 && (
               <SettingsPanel title="Experimental" isFoldable>
                 {rowList(experimentalRows)}
               </SettingsPanel>
             )}
           </SettingsSection>
+          )}
+          {isEnginesShown && (
+            <SettingsSection title="Engines">
+              {isSpeechShown && (
+                <SpeechEnginesPanel client={client} prefs={speechPrefs} onChange={onSpeechChange}>
+                  {rowList(speechOptions)}
+                </SpeechEnginesPanel>
+              )}
+              {isDecisionShown && <DecisionModelsPanel client={client} search={decisionSearch} />}
+              {engineRows.length > 0 && (
+                <SettingsPanel title="Idle timeout per model">
+                  <div className="divide-y divide-edge">
+                    {engineRows.map((row) => (
+                      <div key={row.id} data-engine-setting={row.id}>{settingRow(row)}</div>
+                    ))}
+                  </div>
+                </SettingsPanel>
+              )}
+            </SettingsSection>
           )}
           {/* Only a route from the model picker opens the band; else the bands context decides. */}
           {isProvidersShown && (

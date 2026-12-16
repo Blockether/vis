@@ -26,6 +26,7 @@ let row: Toggle = unset;
 beforeEach(() => {
   row = unset;
   vi.spyOn(GatewayClient.prototype, 'cachedSettings').mockReturnValue(null);
+  vi.spyOn(GatewayClient.prototype, 'decisionModels').mockResolvedValue({ models: [] });
   vi.spyOn(GatewayClient.prototype, 'settings').mockImplementation(async () => ({
     revision: 'secret-1',
     groups: [{ id: 'extension:graphify', title: 'graphify', toggles: [row] }],

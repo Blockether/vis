@@ -269,10 +269,82 @@
     ]
   },
   {
-    "id": "speech_model_idle_unload",
-    "label": "Unload idle voice models",
-    "description": "Unload a voice model that nothing used for this time. The next use loads it again.",
-    "group": "voice",
+    "id": "engine_idle_gigaam_multilingual_v2_q8",
+    "label": "GigaAM idle timeout",
+    "description": "Unload this model after this much time without use. The next use loads it again.",
+    "group": "engines",
+    "scopes": [
+      "global"
+    ],
+    "type": "enum",
+    "default": "1 hour",
+    "choices": [
+      "1 minute",
+      "5 minutes",
+      "15 minutes",
+      "1 hour",
+      "never"
+    ]
+  },
+  {
+    "id": "engine_idle_fireredvad_stream_q8",
+    "label": "FireRedVAD idle timeout",
+    "description": "Unload this model after this much time without use. The next use loads it again.",
+    "group": "engines",
+    "scopes": [
+      "global"
+    ],
+    "type": "enum",
+    "default": "1 hour",
+    "choices": [
+      "1 minute",
+      "5 minutes",
+      "15 minutes",
+      "1 hour",
+      "never"
+    ]
+  },
+  {
+    "id": "engine_idle_supertonic_3",
+    "label": "Supertonic 3 idle timeout",
+    "description": "Unload this model after this much time without use. The next use loads it again.",
+    "group": "engines",
+    "scopes": [
+      "global"
+    ],
+    "type": "enum",
+    "default": "1 hour",
+    "choices": [
+      "1 minute",
+      "5 minutes",
+      "15 minutes",
+      "1 hour",
+      "never"
+    ]
+  },
+  {
+    "id": "engine_idle_zonos3_mini",
+    "label": "ZONOS3 Mini idle timeout",
+    "description": "Unload this model after this much time without use. The next use loads it again.",
+    "group": "engines",
+    "scopes": [
+      "global"
+    ],
+    "type": "enum",
+    "default": "1 hour",
+    "choices": [
+      "1 minute",
+      "5 minutes",
+      "15 minutes",
+      "1 hour",
+      "never"
+    ]
+  },
+  {
+    "id": "engine_idle_d3_edge",
+    "label": "D3 Edge idle timeout",
+    "description": "Unload this model after this much time without use. The next use loads it again.",
+    "group": "engines",
     "scopes": [
       "global"
     ],

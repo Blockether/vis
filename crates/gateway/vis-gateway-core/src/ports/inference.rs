@@ -340,6 +340,14 @@ pub trait Inference {
         unavailable()
     }
 
+    /// Install a pinned model if needed and make it ready for inference.
+    fn load_decision(&self, _model: String) -> DecisionFuture<'_, ()> {
+        Box::pin(async {
+            Err(DecisionRefusal::Unavailable(
+                "Decision model runtime is not available".into(),
+            ))
+        })
+    }
     fn decision_residency(
         &self,
         _model: String,

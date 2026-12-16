@@ -16,7 +16,7 @@ fn default_settings_nest_their_toggles_and_answer_in_batches() {
         },
         Default::default(),
     );
-    let get = |path| {
+    let get = |path: &str| {
         let mut req = Request::new("GET", path);
         req.headers.insert("x-vis-protocol", "25");
         req.headers.insert("x-vis-min-gateway-protocol", "25");
@@ -54,15 +54,36 @@ fn default_settings_nest_their_toggles_and_answer_in_batches() {
     }
     let toggle = |id: &str| *toggles.iter().find(|t| t["id"] == id).unwrap();
     assert!(toggles.iter().all(|row| row["id"] != "agent_name"));
-    // An idle voice model stays loaded for 1 hour by default.
-    let idle = toggle("speech_model_idle_unload");
-    assert_eq!(idle["value"], "1 hour", "{idle}");
     assert!(
-        idle["choices"]
-            .as_array()
-            .unwrap()
-            .contains(&serde_json::json!("1 hour"))
+        toggles
+            .iter()
+            .all(|row| row["id"] != "speech_model_idle_unload")
     );
+    let engines = settings["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|group| group["id"] == "engines")
+        .unwrap();
+    let idle_ids = [
+        "engine_idle_gigaam_multilingual_v2_q8",
+        "engine_idle_fireredvad_stream_q8",
+        "engine_idle_supertonic_3",
+        "engine_idle_zonos3_mini",
+        "engine_idle_d3_edge",
+    ];
+    let batch_idle = get(&format!("/v1/settings?global_ids={}", idle_ids.join(",")));
+    for id in idle_ids {
+        let idle = toggle(id);
+        assert!(engines["toggles"].as_array().unwrap().contains(idle));
+        assert_eq!(idle["type"], "enum", "{idle}");
+        assert_eq!(idle["value"], "1 hour", "{idle}");
+        assert_eq!(
+            idle["choices"],
+            serde_json::json!(["1 minute", "5 minutes", "15 minutes", "1 hour", "never"]),
+        );
+        assert_eq!(&batch_idle["items"][id]["setting"], idle);
+    }
     let subagents = toggle("subagent_models");
     assert_eq!(
         subagents["value"],

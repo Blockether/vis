@@ -15,6 +15,10 @@ vis decisions models status
 
 Vis verifies the file against the pinned digest and stores it under `<vis-home>/models/decisions`. Set `VIS_DECISION_MODELS_DIR` for both the download and the gateway to use another directory. `GET /v1/decisions/models` reports installation and load state.
 
+In Companion, open **Settings** → **Engines** → **Decision models**. Choose **Download and load** for `d3-edge`. **Test** sends a sample intent request to System One. To do the same preparation from a client, send `POST /v1/decisions/models/d3-edge/load` without a body.
+
+**D3 Edge idle timeout** defaults to one hour. Set it separately from speech models. After the timeout, the gateway releases memory but keeps the verified weights on disk. The next request loads them again.
+
 ## Call a task
 
 Send this JSON to `POST /v1/systemone` on the gateway:

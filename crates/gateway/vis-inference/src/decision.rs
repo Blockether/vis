@@ -4,14 +4,21 @@ use std::{
     fmt,
     path::{Path, PathBuf},
     sync::Mutex,
+    time::{Duration, Instant},
 };
 use vis_gateway_core::ports::{
     DecisionRefusal, LocalDecision, Precision, Residency, ResidencyState,
 };
 
+struct Loaded {
+    id: &'static str,
+    runner: Runner,
+    used: Instant,
+}
+
 pub(crate) struct Store {
     root: PathBuf,
-    resident: Mutex<Option<(&'static str, Runner)>>,
+    resident: Mutex<Option<Loaded>>,
     state: Mutex<Option<(&'static str, ResidencyState)>>,
 }
 
@@ -85,6 +92,40 @@ impl Store {
                 "answers": {}, "usage": {"input_tokens": 0, "output_tokens": 0}
             }));
         }
+        self.with_runner(model, |runner| runner.predict(&work))
+    }
+
+    pub(crate) fn load(&self, id: &str) -> Result<(), DecisionRefusal> {
+        let model = catalog::decision(id).ok_or(DecisionRefusal::UnknownModel)?;
+        let path = self.path(model);
+        if !assets::complete(model, &path) {
+            assets::install(model, &path, |_, _| {}).map_err(|_| {
+                DecisionRefusal::Unavailable(format!(
+                    "Could not download or verify {id}. Check the network and free disk space."
+                ))
+            })?;
+        }
+        self.with_runner(model, |_| Ok(()))
+    }
+
+    pub(crate) fn sweep(&self, now: Instant, idle: impl Fn(&str) -> Option<Duration>) {
+        // Never block a sweep on an active prediction or unload its model.
+        let Ok(mut resident) = self.resident.try_lock() else {
+            return;
+        };
+        if resident.as_ref().is_some_and(|loaded| {
+            idle(loaded.id).is_some_and(|limit| now.saturating_duration_since(loaded.used) >= limit)
+        }) {
+            *resident = None;
+            self.set_state(None);
+        }
+    }
+
+    fn with_runner<T>(
+        &self,
+        model: &'static Value,
+        run: impl FnOnce(&mut Runner) -> Result<T, DecisionRefusal>,
+    ) -> Result<T, DecisionRefusal> {
         let id = assets::field(model, "id");
         let mut resident = self.resident.lock().unwrap_or_else(|poisoned| {
             let mut resident = poisoned.into_inner();
@@ -93,19 +134,21 @@ impl Store {
             self.resident.clear_poison();
             resident
         });
-        if resident.as_ref().is_none_or(|(key, _)| *key != id) {
+        if resident.as_ref().is_none_or(|loaded| loaded.id != id) {
             self.set_state(Some((id, ResidencyState::Loading)));
             // Drop the former model before allocating the next one.
             *resident = None;
-            let runner = Runner::open(&path);
+            let runner = Runner::open(&self.path(model));
             self.set_state(runner.as_ref().ok().map(|_| (id, ResidencyState::Ready)));
-            *resident = Some((id, runner?));
+            *resident = Some(Loaded {
+                id,
+                runner: runner?,
+                used: Instant::now(),
+            });
         }
-        let result = resident
-            .as_mut()
-            .expect("model was opened")
-            .1
-            .predict(&work);
+        let loaded = resident.as_mut().expect("model was opened");
+        let result = run(&mut loaded.runner);
+        loaded.used = Instant::now();
         if matches!(
             result,
             Err(DecisionRefusal::Unavailable(_) | DecisionRefusal::InvalidBundle)

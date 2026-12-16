@@ -19,8 +19,8 @@ function settingsWith(enabled: boolean, toggle: Toggle = row) {
   return {
     revision: 'presets-1',
     groups: [{
-      id: 'sounds',
-      title: 'Sounds',
+      id: 'general',
+      title: 'General',
       toggles: [{ id: 'sounds', label: 'Sounds', type: 'boolean' as const, enabled, children: [toggle] }],
     }],
   };
@@ -30,6 +30,7 @@ beforeEach(() => {
   calls = [];
   refusal = null;
   vi.spyOn(GatewayClient.prototype, 'cachedSettings').mockReturnValue(null);
+  vi.spyOn(GatewayClient.prototype, 'decisionModels').mockResolvedValue({ models: [] });
   vi.spyOn(GatewayClient.prototype, 'settings').mockResolvedValue(settingsWith(true));
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const path = new URL(url).pathname;
@@ -54,6 +55,13 @@ async function open() {
   );
   return await screen.findByRole('combobox', { name: row.label });
 }
+it('keeps the gateway sound switch and its preset together under Notifications', async () => {
+  const preset = await open();
+  const panel = screen.getByRole('heading', { name: 'Notifications' }).closest('section')!;
+  expect(panel).toContainElement(preset);
+  expect(within(panel).getByRole('switch', { name: 'Sounds: on' })).toBeVisible();
+});
+
 const writes = () => calls.filter((call) => call.path === '/v1/settings' && call.method === 'POST');
 const user = () => userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
 

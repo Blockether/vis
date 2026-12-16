@@ -730,9 +730,6 @@ impl Resolved {
                 continue;
             }
             let extension = is_extension(row);
-            if spec.group.as_deref() == Some("engines") && !extension {
-                continue;
-            }
             let decided = if spec.allows(scope) {
                 None
             } else {

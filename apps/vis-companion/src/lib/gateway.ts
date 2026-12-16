@@ -51,6 +51,8 @@ import { randomUuid } from './uuid';
 import type {
   ArchiveView,
   CouncilRequest,
+  DecisionAnswer,
+  DecisionModel,
   RequestKind,
   AttachmentLink,
   AuthFlow,
@@ -2353,6 +2355,25 @@ export class GatewayClient {
     urgent = false,
   ): Promise<T> {
     return (await this.requestFull<T>(method, path, body, signal, undefined, urgent)).data as T;
+  }
+
+  decisionModels(signal?: AbortSignal): Promise<{ models: DecisionModel[] }> {
+    return this.request('GET', '/v1/decisions/models', undefined, signal);
+  }
+
+  /** A cold install downloads the weights before this request can answer. */
+  async loadDecisionModel(modelRef: string): Promise<DecisionModel> {
+    const path = `/v1/decisions/models/${encodeURIComponent(modelRef)}/load`;
+    const { data } = await this.requestFull<DecisionModel>(
+      'POST', path, undefined, undefined, undefined, false, 0, undefined, 30 * 60_000,
+    );
+    return data as DecisionModel;
+  }
+
+  testDecisionModel(modelRef: string): Promise<DecisionAnswer> {
+    return this.request('POST', '/v1/systemone', {
+      model: modelRef, task: 'intent', state: 'What time is it?',
+    });
   }
 
   liveVoiceCapabilities(signal?: AbortSignal): Promise<LiveVoiceCapabilities> {

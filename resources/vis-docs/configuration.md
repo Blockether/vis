@@ -1002,7 +1002,8 @@ toggles:
 
 | Section | Settings |
 | --- | --- |
-| **General** | Apps, sounds, voice, notifications, experiments |
+| **General** | Apps, notifications and sounds, audio attachments, experiments |
+| **Engines** | Speech engines, decision models and idle timeouts per model |
 | **Providers** | Accounts, subagent models, and model request options, including fallback |
 | **Permissions** | Files, network, process access, and sandbox tools |
 | **Tools** | MCP servers and extensions |

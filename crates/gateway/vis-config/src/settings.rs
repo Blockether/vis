@@ -725,7 +725,11 @@ pub fn global_value(config: &Config, id: &str) -> Option<Value> {
     let spec = builtins().iter().find(|spec| spec.id == id)?;
     [Tier::State, Tier::GlobalYaml]
         .into_iter()
-        .find_map(|tier| config.layer(tier).get(id).and_then(|v| spec.coerce(v)))
+        .find_map(|tier| {
+            config.layer(tier)["toggles"]
+                .get(id)
+                .and_then(|v| spec.coerce(v))
+        })
         .or_else(|| Some(spec.default.clone()))
 }
 

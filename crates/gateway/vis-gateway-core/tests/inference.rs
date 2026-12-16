@@ -675,6 +675,11 @@ impl Inference for Models {
     fn forget_voice(&self, _: String, id: String) -> ApiFuture<'_, bool> {
         Box::pin(async move { Ok(id == "pocket") })
     }
+    fn load_decision(&self, model: String) -> DecisionFuture<'_, ()> {
+        assert_eq!(model, "d3-edge");
+        self.record("load");
+        Box::pin(async { Ok(()) })
+    }
     fn decision_residency(&self, _: String, _: Precision) -> ApiFuture<'_, Residency> {
         Box::pin(async {
             Ok(Residency {
@@ -1071,6 +1076,32 @@ fn live_host_can_claim_a_scoped_ticket_before_bearer_auth() {
     check(&g, auth(request("GET", &path)), 200, "voice_live_snapshot");
     check(&g, auth(request("DELETE", &path)), 200, "voice_live_closed");
     refusal(&g, auth(request("GET", &path)), 404, "voice-not-found");
+}
+
+#[test]
+fn load_accepts_only_catalog_models() {
+    let models = Rc::new(Models::default());
+    let g = gateway(
+        Services {
+            inference: Some(models.clone()),
+            ..Default::default()
+        },
+        false,
+    )
+    .0;
+    decision(
+        &g,
+        request("POST", "/v1/decisions/models/other/load"),
+        404,
+        "unknown-model",
+    );
+    check(
+        &g,
+        request("POST", "/v1/decisions/models/d3-edge/load"),
+        200,
+        "decision_model",
+    );
+    assert_eq!(models.seen.borrow().as_slice(), ["load"]);
 }
 
 #[test]

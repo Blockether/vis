@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/decisions/models", models),
     (Method::Get, "/v1/decisions/models/:model-ref", model),
+    (Method::Post, "/v1/decisions/models/:model-ref/load", load),
     (Method::Post, "/v1/systemone", decide),
 ];
 
@@ -66,6 +67,21 @@ fn model<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Res
             .iter()
             .find(|row| row.0 == name)
             .ok_or(Refusal::UnknownModel)?;
+        Ok(Response::json(200, &local_row(g, name, revision).await?))
+    })
+}
+
+fn load<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let name = path_id(p, "model-ref");
+        let (name, revision) = PINNED
+            .iter()
+            .find(|row| row.0 == name)
+            .ok_or(Refusal::UnknownModel)?;
+        let local = g.services().inference.as_deref().ok_or_else(|| {
+            Refusal::Unavailable("Decision model runtime is not available".into())
+        })?;
+        local.load_decision((*name).into()).await?;
         Ok(Response::json(200, &local_row(g, name, revision).await?))
     })
 }

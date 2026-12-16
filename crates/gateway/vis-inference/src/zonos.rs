@@ -164,10 +164,13 @@ impl Worker {
         let mut slot = self.zonos.lock().map_err(|_| "The speech worker failed")?;
         if slot.is_none() {
             let dir = self.assets.dir(self.assets.entry(ASSET));
-            *slot = Some(vis_inference_c::Zonos::open(&dir).map_err(|err| err.to_string())?);
+            let model = vis_inference_c::Zonos::open(&dir).map_err(|err| err.to_string())?;
+            *slot = Some((model, std::time::Instant::now()));
         }
-        let model = slot.as_ref().ok_or("The speech worker failed")?;
-        run(model)
+        let (model, used) = slot.as_mut().ok_or("The speech worker failed")?;
+        let result = run(model);
+        *used = std::time::Instant::now();
+        result
     }
 
     pub(crate) fn zonos_speak(&self, id: &str, text: &str, seed: u32) -> Result<Vec<f32>, String> {

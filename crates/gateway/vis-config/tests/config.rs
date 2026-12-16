@@ -31,6 +31,26 @@ fn setup(entries: &[(&str, &str)]) -> (Rc<MemoryConfigFiles>, ConfigPaths) {
 }
 
 #[test]
+fn model_idle_reads_the_saved_toggle_before_the_global_default() {
+    use vis_config::settings::global_value;
+    let (host, paths) = setup(&[
+        (
+            "/home/.vis/config.yml",
+            "toggles: {engine_idle_d3_edge: never}",
+        ),
+        (
+            "/home/.vis/state.yml",
+            "toggles: {engine_idle_d3_edge: 1 minute}",
+        ),
+    ]);
+    let config = now(Config::read(host, paths, ConfigSources::default())).unwrap();
+    assert_eq!(
+        global_value(&config, "engine_idle_d3_edge"),
+        Some(json!("1 minute"))
+    );
+}
+
+#[test]
 fn merges_four_tiers_and_ignores_routing_in_the_committed_project() {
     let (host, paths) = setup(&[
         (

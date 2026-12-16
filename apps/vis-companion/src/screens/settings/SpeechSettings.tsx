@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { GatewayClient, GatewayError } from '../../lib/gateway';
 import type {
@@ -869,10 +869,12 @@ export function SpeechEnginesPanel({
   client,
   prefs,
   onChange,
+  children,
 }: {
   client: GatewayClient;
   prefs: SpeechPrefs;
   onChange: SaveSpeechPrefs;
+  children?: ReactNode;
 }) {
   const [capabilities, setCapabilities] = useState<GatewayCapabilities | null>(() =>
     client.cachedCapabilities(),
@@ -1134,6 +1136,7 @@ export function SpeechEnginesPanel({
   return (
     <SettingsPanel title="Speech engines" isFoldable>
       <div className="divide-y divide-edge">
+        {children}
         {err && (
           <div className="p-3 sm:p-4">
             <Alert variant="destructive">{err}</Alert>

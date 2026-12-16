@@ -8089,6 +8089,26 @@
       "audience": "sdk",
       "operations": {
         "post": {
+          "request": "none",
+          "response": "json",
+          "response_schema": "decision_model",
+          "tag": "mutation",
+          "summary": "Load a decision model",
+          "description": "Downloads the pinned model if missing, verifies the files and loads it for System One.",
+          "section": "Decisions",
+          "statuses": {
+            "200": { "description": "The loaded model." },
+            "404": { "description": "The model is not in the catalog." },
+            "503": { "description": "The model could not be downloaded or loaded." }
+          }
+        }
+      },
+      "path": "/v1/decisions/models/:model-ref/load"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
           "request": "json",
           "response": "json",
           "response_schema": "decision_answer",

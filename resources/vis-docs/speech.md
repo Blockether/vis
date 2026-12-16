@@ -6,7 +6,7 @@ Use the [Speech API](speech-api.md) or `speech` in an [extension](extension-api.
 ## Speech engines
 
 Before downloading Supertonic (137 MB), read the [OpenRAIL-M license](https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE), including Attachment A. If you agree, run `vis speech models download --supertonic --accept-license`. Disclose that the audio is synthetic. Do not impersonate people without consent or give medical advice. Set defaults in
-Companion under [**General**](configuration.md#machine-settings).
+Companion under [**Engines**](configuration.md#machine-settings).
 
 | Engine | Use | Voices |
 |---|---|---|
@@ -16,16 +16,20 @@ Companion under [**General**](configuration.md#machine-settings).
 
 ## Memory use
 
-Set these under **General** or in `config.yml`. Changes apply within 30 seconds.
+Set these under **Engines** or in `config.yml`. Changes apply within 30 seconds.
 
 | Setting | Default | Effect |
 |---|---|---|
 | **Voice model memory limit** | 4 GB | Unloads the least recently used model above the limit. Counts model files only. Total memory use is higher. |
-| **Unload idle voice models** | 1 hour | Unloads an idle model. The next request reloads it, in under a second for GigaAM. |
+| **Idle timeout** per model | 1 hour | Unloads only that model. The next request reloads it, in under a second for GigaAM. |
 | **Preload the voice model** | Off | Loads transcription at startup and keeps it loaded while idle. |
 
 ```yaml
-speech_model_idle_unload: 1 hour   # 1 minute, 5 minutes, 15 minutes, 1 hour or never
+# Choose 1 minute, 5 minutes, 15 minutes, 1 hour or never for each model.
+engine_idle_gigaam_multilingual_v2_q8: 1 hour
+engine_idle_fireredvad_stream_q8: 5 minutes
+engine_idle_supertonic_3: 15 minutes
+engine_idle_zonos3_mini: 1 hour
 speech_model_memory: 4 GB          # 2 GB, 4 GB, 8 GB, 16 GB or no limit
 speech_preload_model: false
 ```

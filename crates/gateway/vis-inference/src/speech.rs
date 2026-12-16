@@ -1,10 +1,11 @@
 use crate::assets::Assets;
-use crate::resident::{Limits, Resident};
+use crate::resident::{Limits, ModelIdle, Resident, expired};
 use serde_json::{Value, json};
 use std::{
     fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
+    time::Instant,
 };
 use vis_gateway_core::ports::{Audio, SpeechWork};
 
@@ -21,6 +22,41 @@ pub(crate) fn model_bytes(dir: &Path) -> u64 {
 }
 
 #[derive(Debug)]
+struct VadWeights {
+    model: vis_inference_c::Vad,
+    used: Mutex<Instant>,
+}
+
+/// Pin the shared weights for a batch detection or a live detector's lifetime.
+#[derive(Debug)]
+struct VadUse(Arc<VadWeights>);
+
+impl Drop for VadUse {
+    fn drop(&mut self) {
+        if let Ok(mut used) = self.0.used.lock() {
+            *used = Instant::now();
+        }
+    }
+}
+
+/// Speech probability detector for a live audio stream.
+#[derive(Debug)]
+pub struct SpeechDetector {
+    stream: crate::vad::SpeechDetector,
+    _weights: VadUse,
+}
+
+impl SpeechDetector {
+    pub fn push(&mut self, pcm: &[i16]) -> Result<Vec<f32>, String> {
+        self.stream.push(pcm)
+    }
+
+    pub fn reset(&mut self) {
+        self.stream.reset();
+    }
+}
+
+#[derive(Debug)]
 pub(crate) struct Worker {
     pub(crate) assets: Arc<Assets>,
     /// Loaded Supertonic models, unloaded when idle or under memory pressure.
@@ -31,9 +67,9 @@ pub(crate) struct Worker {
     pub(crate) lexicon: crate::lexicon::Lexicon,
     pub(crate) asr: crate::live::Decoder,
     pub(crate) voices: crate::voice::Voices,
-    pub(crate) zonos: Mutex<Option<vis_inference_c::Zonos>>,
+    pub(crate) zonos: Mutex<Option<(vis_inference_c::Zonos, Instant)>>,
     /// FireRedVAD weights, shared by the detectors of recordings and live sessions.
-    vad: Mutex<Option<vis_inference_c::Vad>>,
+    vad: Mutex<Option<Arc<VadWeights>>>,
 }
 
 impl Worker {
@@ -67,7 +103,7 @@ impl Worker {
             return Err("Audio is too short to transcribe (minimum 1 second)".into());
         }
         let pcm = crate::asr::resample(pcm, rate);
-        let regions = crate::regions::Regions::detect(&self.vad_model()?, &pcm)?;
+        let regions = crate::regions::Regions::detect(&self.vad_model()?.0.model, &pcm)?;
         let windows = regions.windows(pcm.len(), preserve_audio);
         let mut row = self.asr.batch(self, &pcm, &windows, &mut progress)?;
         row.as_object_mut()
@@ -109,12 +145,29 @@ impl Worker {
         }
     }
 
-    /// Drop the speech models that are idle for the limit, or every model that
-    /// is not in use under memory pressure.
-    pub(crate) fn sweep(&self) {
+    /// Unload idle models without interrupting batch work or live streams.
+    pub(crate) fn sweep(&self, now: Instant, idle: &ModelIdle) {
         let pressure = crate::pressure::now();
-        self.models
-            .sweep(std::time::Instant::now(), self.limits(), pressure);
+        self.models.sweep(now, |id| idle.for_model(id), pressure);
+        self.asr
+            .sweep(now, idle.for_model(crate::asr::ASSET), pressure);
+        if let Ok(mut slot) = self.zonos.try_lock()
+            && slot.as_ref().is_some_and(|(_, used)| {
+                expired(now, *used, idle.for_model(crate::zonos::ASSET), pressure)
+            })
+        {
+            *slot = None;
+        }
+        if let Ok(mut slot) = self.vad.try_lock()
+            && slot.as_ref().is_some_and(|weights| {
+                Arc::strong_count(weights) == 1
+                    && weights.used.lock().is_ok_and(|used| {
+                        expired(now, *used, idle.for_model(crate::vad::ASSET), pressure)
+                    })
+            })
+        {
+            *slot = None;
+        }
     }
 
     /// The `speech_models` value of `/healthz`.
@@ -125,7 +178,6 @@ impl Worker {
             "models": models,
             "bytes": bytes,
             "limit_bytes": limits.memory.unwrap_or(0),
-            "idle_unload_seconds": limits.idle.map_or(0, |idle| idle.as_secs()),
         })
     }
 
@@ -158,28 +210,35 @@ impl Worker {
     }
 
     /// Loads the detector weights on the first call.
-    pub(crate) fn speech_detector(&self) -> Result<crate::SpeechDetector, String> {
-        crate::SpeechDetector::new(&self.vad_model()?)
+    pub(crate) fn speech_detector(&self) -> Result<SpeechDetector, String> {
+        let weights = self.vad_model()?;
+        Ok(SpeechDetector {
+            stream: crate::vad::SpeechDetector::new(&weights.0.model)?,
+            _weights: weights,
+        })
     }
 
     pub(crate) fn has_speech(&self, pcm: &[f32]) -> bool {
         self.vad_model()
-            .and_then(|vad| crate::regions::Regions::detect(&vad, pcm))
+            .and_then(|vad| crate::regions::Regions::detect(&vad.0.model, pcm))
             .is_ok_and(|regions| regions.has_speech())
     }
 
-    fn vad_model(&self) -> Result<vis_inference_c::Vad, String> {
-        let mut model = self.vad.lock().map_err(|_| "The speech detector failed")?;
-        if let Some(model) = model.as_ref() {
-            return Ok(model.clone());
+    fn vad_model(&self) -> Result<VadUse, String> {
+        let mut slot = self.vad.lock().map_err(|_| "The speech detector failed")?;
+        if let Some(weights) = slot.as_ref() {
+            return Ok(VadUse(Arc::clone(weights)));
         }
         let asset = self.assets.entry(crate::vad::ASSET);
         if !self.assets.installed(asset) {
             return Err("The FireRedVAD speech detector is not installed".into());
         }
-        let opened = crate::vad::open(&self.assets.dir(asset))?;
-        *model = Some(opened.clone());
-        Ok(opened)
+        let weights = Arc::new(VadWeights {
+            model: crate::vad::open(&self.assets.dir(asset))?,
+            used: Mutex::new(Instant::now()),
+        });
+        *slot = Some(Arc::clone(&weights));
+        Ok(VadUse(weights))
     }
 
     /// An imported clip plays as its own sample.

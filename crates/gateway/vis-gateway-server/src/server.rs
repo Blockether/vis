@@ -597,14 +597,14 @@ impl PidCache {
     }
 }
 
-/// Apply the voice model settings from `config.yml` and `state.yml` while the
-/// inference port lives. A changed setting applies within the period.
-async fn speech_settings(
+/// Refresh the local model settings from `config.yml` and `state.yml`.
+async fn model_settings(
     port: std::rc::Weak<vis_inference::NativeInference>,
     files: Rc<dyn vis_config::ConfigFiles>,
     paths: vis_config::ConfigPaths,
 ) {
-    use vis_config::settings::global_value;
+    use vis_config::settings::{builtins, global_value};
+    let mut preload_enabled = false;
     loop {
         let Some(live) = port.upgrade() else {
             return;
@@ -612,12 +612,18 @@ async fn speech_settings(
         let read = vis_config::Config::read(files.clone(), paths.clone(), Default::default()).await;
         if let Ok(config) = read {
             let text = |id| global_value(&config, id).and_then(|v| v.as_str().map(str::to_owned));
-            let limits = vis_inference::SpeechLimits::from_settings(
-                text("speech_model_idle_unload").as_deref(),
-                text("speech_model_memory").as_deref(),
+            let idle = vis_inference::ModelIdle::from_settings(
+                builtins().iter()
+                    .map(|spec| spec.id.as_str())
+                    .filter(|id| id.starts_with("engine_idle_"))
+                    .filter_map(|id| text(id).map(|value| (id, value))),
             );
+            let limits =
+                vis_inference::SpeechLimits::from_settings(text("speech_model_memory").as_deref());
             let preload = global_value(&config, "speech_preload_model") == Some(Value::Bool(true));
-            live.set_speech_limits(limits, preload);
+            // Preload once on start or enable. Polling must not keep an idle model alive.
+            live.set_model_limits(idle, limits, preload && !preload_enabled);
+            preload_enabled = preload;
         }
         drop(live);
         tokio::time::sleep(Duration::from_secs(30)).await;
@@ -667,7 +673,7 @@ pub(crate) async fn build_gateway(
         (services, turns)
     };
     let inference = Rc::new(vis_inference::NativeInference::open(home));
-    spawn_local(Box::pin(speech_settings(
+    spawn_local(Box::pin(model_settings(
         Rc::downgrade(&inference),
         services.configuration.files.clone(),
         services.configuration.paths.clone(),

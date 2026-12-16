@@ -495,7 +495,7 @@ impl Gateway {
             "clients": leases.len() + sse, "client_leases": leases.len(), "sse_clients": sse,
             "client_registrations_total": leases.registrations, "client_releases_total": leases.releases,
             "client_replacements_total": leases.replacements, "client_leases_reaped_total": leases.reaped,
-            "running_turns": self.services.turns.status_running_count(), "speech_models": {"models": [], "bytes": 0, "limit_bytes": 4294967296u64, "idle_unload_seconds": 300}
+            "running_turns": self.services.turns.status_running_count(), "speech_models": {"models": [], "bytes": 0, "limit_bytes": 4294967296u64}
         });
         if let Some(models) = self
             .services

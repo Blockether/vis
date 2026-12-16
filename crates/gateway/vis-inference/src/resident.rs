@@ -14,36 +14,55 @@ use std::{
 /// the next request of a session would load it again.
 const PRESSURE_GRACE: Duration = Duration::from_secs(60);
 
-/// The limits from the voice settings.
+const DEFAULT_IDLE: Duration = Duration::from_secs(3600);
+
+/// The idle unload choices for each model, keyed by its settings ID.
+#[derive(Clone, Debug, Default)]
+pub struct ModelIdle(std::collections::BTreeMap<String, Option<Duration>>);
+
+impl ModelIdle {
+    pub fn from_settings<'a>(rows: impl IntoIterator<Item = (&'a str, String)>) -> Self {
+        Self(
+            rows.into_iter()
+                .map(|(id, choice)| {
+                    let idle = match choice.as_str() {
+                        "1 minute" => Some(Duration::from_secs(60)),
+                        "5 minutes" => Some(Duration::from_secs(300)),
+                        "15 minutes" => Some(Duration::from_secs(900)),
+                        "never" => None,
+                        _ => Some(DEFAULT_IDLE),
+                    };
+                    (id.to_owned(), idle)
+                })
+                .collect(),
+        )
+    }
+
+    pub(crate) fn for_model(&self, id: &str) -> Option<Duration> {
+        let key = format!("engine_idle_{}", id.to_ascii_lowercase().replace('-', "_"));
+        self.0.get(&key).copied().unwrap_or(Some(DEFAULT_IDLE))
+    }
+}
+
+/// Unload the least recently used speech models above the memory limit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Limits {
-    /// Unload a model after this idle time. `None` keeps it.
-    pub idle: Option<Duration>,
-    /// Unload the least recently used models above this many bytes. `None` has no limit.
+    /// `None` has no limit.
     pub memory: Option<u64>,
 }
 
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            idle: Some(Duration::from_secs(3600)),
             memory: Some(4 << 30),
         }
     }
 }
 
 impl Limits {
-    /// Read the `speech_model_idle_unload` and `speech_model_memory` choices.
-    pub fn from_settings(idle: Option<&str>, memory: Option<&str>) -> Self {
+    /// Read the `speech_model_memory` choice.
+    pub fn from_settings(memory: Option<&str>) -> Self {
         let default = Self::default();
-        let idle = match idle {
-            Some("1 minute") => Some(Duration::from_secs(60)),
-            Some("5 minutes") => Some(Duration::from_secs(300)),
-            Some("15 minutes") => Some(Duration::from_secs(900)),
-            Some("1 hour") => Some(Duration::from_secs(3600)),
-            Some("never") => None,
-            _ => default.idle,
-        };
         let memory = match memory {
             Some("no limit") => None,
             Some(text) => text
@@ -53,8 +72,19 @@ impl Limits {
                 .or(default.memory),
             None => default.memory,
         };
-        Self { idle, memory }
+        Self { memory }
     }
+}
+
+/// `never` disables idle eviction, not eviction under memory pressure.
+pub(crate) fn expired(
+    now: Instant,
+    used: Instant,
+    limit: Option<Duration>,
+    pressure: bool,
+) -> bool {
+    let idle = now.saturating_duration_since(used);
+    (pressure && idle >= PRESSURE_GRACE) || limit.is_some_and(|limit| idle >= limit)
 }
 
 #[derive(Debug)]
@@ -100,19 +130,28 @@ impl<T> Resident<T> {
                 insert(&mut slots, key, model, bytes, limits)
             }
         };
-        let mut model = model.lock().map_err(|_| "The speech worker failed")?;
-        work(&mut model)
+        let result = {
+            let mut model = model.lock().map_err(|_| "The speech worker failed")?;
+            work(&mut model)
+        };
+        if let Ok(mut slots) = self.slots.lock()
+            && let Some(slot) = slots.iter_mut().find(|slot| slot.key == key)
+        {
+            slot.used = Instant::now();
+        }
+        result
     }
 
-    /// Drop each model that is not in use and that is idle for the limit.
-    /// Under memory pressure, also drop each model idle for `PRESSURE_GRACE`.
-    pub(crate) fn sweep(&self, now: Instant, limits: Limits, pressure: bool) {
-        if let Ok(mut slots) = self.slots.lock() {
-            slots.retain(|slot| {
-                let idle = now.saturating_duration_since(slot.used);
-                let pressed = pressure && idle >= PRESSURE_GRACE;
-                in_use(slot) || !pressed && limits.idle.is_none_or(|limit| idle < limit)
-            });
+    /// Drop each unused model once its own idle limit has passed.
+    pub(crate) fn sweep(
+        &self,
+        now: Instant,
+        idle: impl Fn(&str) -> Option<Duration>,
+        pressure: bool,
+    ) {
+        if let Ok(mut slots) = self.slots.try_lock() {
+            slots
+                .retain(|slot| in_use(slot) || !expired(now, slot.used, idle(&slot.key), pressure));
         }
     }
 
@@ -177,16 +216,13 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    const HOUR: Limits = Limits {
-        idle: Some(Duration::from_secs(3600)),
-        memory: None,
-    };
+    const NO_MEMORY_LIMIT: Limits = Limits { memory: None };
 
     fn count(resident: &Resident<u64>, key: &str, loads: &AtomicUsize) -> u64 {
         resident
             .with(
                 key,
-                HOUR,
+                NO_MEMORY_LIMIT,
                 || {
                     loads.fetch_add(1, Ordering::SeqCst);
                     Ok((0, 1))
@@ -204,7 +240,11 @@ mod tests {
         let resident = Resident::default();
         let loads = AtomicUsize::new(0);
         assert_eq!(count(&resident, "asr", &loads), 1);
-        resident.sweep(Instant::now() + Duration::from_secs(3599), HOUR, false);
+        resident.sweep(
+            Instant::now() + Duration::from_secs(3599),
+            |_| Some(DEFAULT_IDLE),
+            false,
+        );
         assert_eq!(count(&resident, "asr", &loads), 2);
         assert_eq!(loads.load(Ordering::SeqCst), 1);
     }
@@ -218,19 +258,19 @@ mod tests {
         resident
             .with(
                 "asr",
-                HOUR,
+                NO_MEMORY_LIMIT,
                 || Ok((0, 1)),
                 |_| {
                     // A sweep during the request keeps the model of the request.
-                    resident.sweep(later, HOUR, true);
+                    resident.sweep(later, |_| Some(DEFAULT_IDLE), true);
                     Ok(())
                 },
             )
             .unwrap();
         assert_eq!(resident.report().0, ["asr"]);
-        resident.sweep(Instant::now(), HOUR, false);
+        resident.sweep(Instant::now(), |_| Some(DEFAULT_IDLE), false);
         assert_eq!(resident.report().0, ["asr"], "a recent model stays");
-        resident.sweep(later, HOUR, false);
+        resident.sweep(later, |_| Some(DEFAULT_IDLE), false);
         assert!(resident.report().0.is_empty());
         count(&resident, "asr", &loads);
         assert_eq!(
@@ -241,18 +281,32 @@ mod tests {
     }
 
     #[test]
+    fn each_model_uses_its_own_idle_timeout() {
+        let resident = Resident::default();
+        let loads = AtomicUsize::new(0);
+        count(&resident, "supertonic-3", &loads);
+        count(&resident, "zonos3-mini", &loads);
+        let idle = ModelIdle::from_settings([
+            ("engine_idle_supertonic_3", "1 minute".into()),
+            ("engine_idle_zonos3_mini", "15 minutes".into()),
+        ]);
+        let timeout = |id: &str| idle.for_model(id);
+        let now = Instant::now();
+        resident.sweep(now + Duration::from_secs(120), timeout, false);
+        assert_eq!(resident.report().0, ["zonos3-mini"]);
+        resident.sweep(now + Duration::from_secs(900), timeout, false);
+        assert!(resident.report().0.is_empty());
+    }
+
+    #[test]
     fn never_keeps_an_idle_model_and_pressure_unloads_it() {
         let resident = Resident::default();
         let loads = AtomicUsize::new(0);
         count(&resident, "asr", &loads);
-        let never = Limits {
-            idle: None,
-            memory: None,
-        };
         let far = Instant::now() + Duration::from_secs(86_400 * 30);
-        resident.sweep(far, never, false);
+        resident.sweep(far, |_| None, false);
         assert_eq!(resident.report().0, ["asr"]);
-        resident.sweep(Instant::now() + PRESSURE_GRACE, never, true);
+        resident.sweep(Instant::now() + PRESSURE_GRACE, |_| None, true);
         assert!(
             resident.report().0.is_empty(),
             "memory pressure unloads a model idle for the grace"
@@ -264,7 +318,11 @@ mod tests {
         let resident = Resident::default();
         let loads = AtomicUsize::new(0);
         count(&resident, "asr", &loads);
-        resident.sweep(Instant::now() + Duration::from_secs(5), HOUR, true);
+        resident.sweep(
+            Instant::now() + Duration::from_secs(5),
+            |_| Some(DEFAULT_IDLE),
+            true,
+        );
         count(&resident, "asr", &loads);
         assert_eq!(
             loads.load(Ordering::SeqCst),
@@ -276,10 +334,7 @@ mod tests {
     #[test]
     fn the_memory_limit_unloads_the_least_recently_used_model() {
         let resident: Resident<()> = Resident::default();
-        let limits = Limits {
-            idle: None,
-            memory: Some(3),
-        };
+        let limits = Limits { memory: Some(3) };
         for key in ["a", "b", "c"] {
             resident
                 .with(key, limits, || Ok(((), 2)), |()| Ok(()))
@@ -301,7 +356,7 @@ mod tests {
                         resident
                             .with(
                                 "asr",
-                                HOUR,
+                                NO_MEMORY_LIMIT,
                                 || {
                                     loads.fetch_add(1, Ordering::SeqCst);
                                     std::thread::sleep(Duration::from_millis(5));
@@ -322,7 +377,7 @@ mod tests {
         }
         assert_eq!(loads.load(Ordering::SeqCst), 1);
         let total = resident
-            .with("asr", HOUR, || Ok((0, 1)), |count| Ok(*count))
+            .with("asr", NO_MEMORY_LIMIT, || Ok((0, 1)), |count| Ok(*count))
             .unwrap();
         assert_eq!(total, 400);
     }
@@ -331,7 +386,12 @@ mod tests {
     fn a_failed_load_keeps_no_slot() {
         let resident: Resident<()> = Resident::default();
         let error = resident
-            .with("asr", HOUR, || Err("missing".into()), |()| Ok(()))
+            .with(
+                "asr",
+                NO_MEMORY_LIMIT,
+                || Err("missing".into()),
+                |()| Ok(()),
+            )
             .unwrap_err();
         assert_eq!(error, "missing");
         assert!(resident.report().0.is_empty());
@@ -339,15 +399,15 @@ mod tests {
 
     #[test]
     fn reads_the_setting_choices() {
-        let limits = Limits::from_settings(Some("never"), Some("2 GB"));
-        assert_eq!(limits.idle, None);
-        assert_eq!(limits.memory, Some(2 << 30));
-        assert_eq!(Limits::from_settings(None, Some("no limit")).memory, None);
-        assert_eq!(Limits::from_settings(None, None), Limits::default());
-        assert_eq!(
-            Limits::default().idle,
-            Some(Duration::from_secs(3600)),
-            "the default keeps a model for one hour"
-        );
+        assert_eq!(Limits::from_settings(Some("2 GB")).memory, Some(2 << 30));
+        assert_eq!(Limits::from_settings(Some("no limit")).memory, None);
+        assert_eq!(Limits::from_settings(None), Limits::default());
+        let idle = ModelIdle::from_settings([
+            ("engine_idle_d3_edge", "1 minute".into()),
+            ("engine_idle_zonos3_mini", "never".into()),
+        ]);
+        assert_eq!(idle.for_model("D3-Edge"), Some(Duration::from_secs(60)));
+        assert_eq!(idle.for_model("zonos3-mini"), None);
+        assert_eq!(idle.for_model("supertonic-3"), Some(DEFAULT_IDLE));
     }
 }
