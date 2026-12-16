@@ -54,7 +54,11 @@ function FilePathBar({
   // The home folder shows as `~`, as in the TUI.
   const [folder, name] = splitPath(homeifyPath(path));
   return (
-    <div className={cn("flex min-h-8 shrink-0 items-center gap-2 border-b border-edge pl-3 font-mono text-chip mouse:min-h-7", onClose ? "pr-0" : "pr-2")}>
+    <div className={cn(
+      "flex min-h-8 shrink-0 items-center gap-2 border-b border-edge font-mono text-chip mouse:min-h-7",
+      onClose && children ? "pl-0" : "pl-3",
+      onClose ? "pr-0" : "pr-2",
+    )}>
       <div className="flex min-w-0 flex-1 items-center gap-1">
         {children}
         <p className="flex min-w-0 items-baseline" title={homeifyPath(path)}>
