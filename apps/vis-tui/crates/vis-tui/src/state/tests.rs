@@ -3,6 +3,25 @@ use crate::workspace;
 use super::*;
 use serde_json::json;
 
+#[test]
+fn next_prompt_is_scoped_to_the_last_completed_turn() {
+    let mut app = open();
+    push(&mut app, json!({"type":"turn.started","turn_id":"t"}), 10);
+    push(
+        &mut app,
+        json!({"type":"turn.completed","turn_id":"t","content":[]}),
+        11,
+    );
+    let hint = |id| json!({"type":"session.prompt_suggested","turn_id":id,"text":"Test it"});
+    push(&mut app, hint("old"), 12);
+    assert!(session(&app).prediction.is_none());
+    push(&mut app, hint("t"), 13);
+    assert_eq!(session(&app).prediction.as_deref(), Some("Test it"));
+    push(&mut app, json!({"type":"turn.started","turn_id":"u"}), 14);
+    push(&mut app, hint("t"), 15);
+    assert!(session(&app).prediction.is_none());
+}
+
 fn row(id: &str) -> Session {
     Session {
         id: id.into(),

@@ -41,6 +41,7 @@ pub struct ComposerState {
     pub attachment_focus: Option<usize>,
     pub attachment_index: usize,
     pub turn_running: bool,
+    pub prediction: Option<String>,
     prefix: Option<Option<Group>>,
     pub selected_suggestion: usize,
     pub commands: Vec<Value>,
@@ -92,6 +93,15 @@ pub enum ComposerEffect {
 }
 
 impl ComposerState {
+    pub fn hint(&self) -> Option<&str> {
+        self.prediction.as_deref().filter(|_| {
+            !self.turn_running
+                && self.editor.is_empty()
+                && self.attachments.is_empty()
+                && self.prefix.is_none()
+        })
+    }
+
     pub fn keymap(&self) -> &Keymap {
         self.keymap.as_ref().unwrap_or(&keymap::BUILTIN)
     }
@@ -404,6 +414,14 @@ fn key_event(state: &mut ComposerState, key: KeyEvent, effects: &mut Vec<Compose
     let alt = key.modifiers.contains(KeyModifiers::ALT);
     let shift = key.modifiers.contains(KeyModifiers::SHIFT);
     let abort = key.code == K::Esc || matches!(key.code,K::Char('g'|'G') if ctrl && !alt);
+    if key.code == K::Tab
+        && key.modifiers.is_empty()
+        && state.hint().is_some()
+        && let Some(text) = state.prediction.take()
+    {
+        state.insert(&text);
+        return;
+    }
     if let Some(group) = state.prefix.take() {
         if !abort {
             prefix_key(state, group.as_ref(), key.code, effects);

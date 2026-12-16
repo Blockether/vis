@@ -136,6 +136,7 @@ impl Prompt {
                 self.editor.editor.set_caret(cursor, false);
             }
         }
+        self.editor.prediction = session.and_then(|s| s.prediction.clone());
         self.editor.turn_running = session.is_some_and(|s| s.active_turn.is_some());
         let bindings = session.map_or(&[][..], |s| s.keybindings.as_slice());
         if self.keybindings != bindings {
@@ -317,6 +318,16 @@ mod tests {
 
     fn press(prompt: &mut Prompt, code: KeyCode, modifiers: KeyModifiers) -> Input {
         prompt.input(Event::Key(KeyEvent::new(code, modifiers)), 1)
+    }
+
+    #[test]
+    fn next_prompt_tab_only_inserts_on_empty_input() {
+        let mut prompt = Prompt::default();
+        prompt.editor.prediction = Some("Dodaj testy".into());
+        press(&mut prompt, KeyCode::Tab, KeyModifiers::NONE);
+        assert_eq!(prompt.editor.editor.text(), "Dodaj testy");
+        prompt.editor.prediction = Some("Other".into());
+        assert!(prompt.editor.hint().is_none());
     }
 
     #[test]

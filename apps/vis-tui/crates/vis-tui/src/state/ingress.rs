@@ -47,6 +47,10 @@ pub enum EventAction {
         data: Value,
     },
     View(ViewMsg),
+    PromptSuggested {
+        turn_id: String,
+        text: String,
+    },
     Title {
         id: String,
         title: Option<String>,
@@ -175,6 +179,10 @@ fn action(raw: &Value, now_ms: u64) -> EventAction {
             .map_or(EventAction::Unknown, |turn_id| {
                 EventAction::AttachmentWords { turn_id }
             }),
+        "session.prompt_suggested" => EventAction::PromptSuggested {
+            turn_id: turn_id.unwrap_or_default(),
+            text: string(&raw["text"]).unwrap_or_default(),
+        },
         "session.title_updated" => EventAction::Title {
             id: string(&raw["titled_session_id"])
                 .or_else(|| string(&raw["session_id"]))

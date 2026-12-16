@@ -193,6 +193,16 @@ pub fn render(area: Rect, buffer: &mut Buffer, state: &ComposerState, palette: &
             }
         }
     }
+    if text_rows > 0
+        && let Some(text) = state.hint()
+    {
+        p.put(
+            pad,
+            1,
+            &truncate_columns(&format!("Tab → {text}"), inner),
+            p.style("border-fg", "box-bg"),
+        );
+    }
     if scroll == 0 && !marker.is_empty() && text_rows > 0 {
         let row = layout.rows[0].text;
         let lead = width(&row[..row.len() - row.trim_start().len()]);

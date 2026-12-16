@@ -181,6 +181,8 @@ pub struct SessionState {
     pub cursor: i64,
     pub(super) replay_floor: Option<ReplayFloor>,
     pub draft: Draft,
+    prediction_turn: Option<String>,
+    pub prediction: Option<String>,
     pub history: History,
     pub queue: QueueState,
     pub active_turn: Option<ActiveTurn>,
@@ -263,6 +265,8 @@ impl SessionState {
             cursor: -1,
             replay_floor: None,
             draft: Draft::default(),
+            prediction_turn: None,
+            prediction: None,
             history: History::default(),
             queue: QueueState::default(),
             active_turn: None,
@@ -604,6 +608,8 @@ impl SessionState {
                 }
             }
             SessionMsg::SetDraft(draft) => {
+                self.prediction = None;
+                self.prediction_turn = None;
                 self.draft = draft;
                 self.history.finish_recall();
             }
@@ -1189,6 +1195,8 @@ impl SessionState {
             EventAction::Detail(data) => self.detail(&data),
             EventAction::Elided(data) => self.elided(&data, out),
             EventAction::TurnStarted(data) => {
+                self.prediction = None;
+                self.prediction_turn = None;
                 self.prove_turn(&data, TurnStatus::Running, false);
                 if self.active_turn.as_ref().and_then(|a| a.turn.id.as_deref())
                     != data["turn_id"].as_str()
@@ -1202,10 +1210,26 @@ impl SessionState {
                 self.start(Turn::from_wire(&data, TurnStatus::Running), now, out)
             }
             EventAction::TurnTerminal { data, status } => {
+                self.prediction = None;
+                self.prediction_turn = data["turn_id"]
+                    .as_str()
+                    .filter(|_| status == TurnStatus::Completed)
+                    .map(str::to_owned);
                 self.prove_turn(&data, status, data["content"].is_array());
                 self.terminal(Turn::from_wire(&data, status), now, out)
             }
+            EventAction::PromptSuggested { turn_id, text } => {
+                if self.prediction_turn.as_ref() == Some(&turn_id)
+                    && self.draft.text.is_empty()
+                    && self.draft.attachments.is_empty()
+                    && self.queue.rows.is_empty()
+                {
+                    self.prediction = Some(text);
+                }
+            }
             EventAction::Queued(data) => {
+                self.prediction = None;
+                self.prediction_turn = None;
                 self.prove_turn(&data, TurnStatus::Queued, false);
                 self.queued(&data, out);
             }

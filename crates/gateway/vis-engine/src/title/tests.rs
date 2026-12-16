@@ -1,6 +1,22 @@
 use super::*;
 
 #[test]
+fn next_prompt_is_short_optional_and_not_a_command() {
+    for model in ["gpt-6-luna", "claude-haiku-5-5", "deepseek-v4-flash"] {
+        assert!(small_model(model));
+    }
+    assert!(!small_model("claude-opus-5-5"));
+    assert_eq!(
+        suggestion(r#"{"text":" Dodaj testy "}"#).as_deref(),
+        Some("Dodaj testy")
+    );
+    for text in ["", " /quit", "!echo", "a\nb", &"a".repeat(161)] {
+        assert_eq!(suggestion(&json!({"text":text}).to_string()), None);
+    }
+    assert_eq!(suggestion(r#"{"text":null}"#), None);
+}
+
+#[test]
 fn sanitize_keeps_the_first_real_line() {
     for (raw, want) in [
         ("```text\nRust gateway port\n```", Some("Rust gateway port")),

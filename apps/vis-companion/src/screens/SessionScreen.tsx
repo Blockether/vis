@@ -1245,6 +1245,8 @@ export function SessionScreen({
   const imageCounterRef = useRef(peekDraftMessage(draftMessageId).imageCounter ?? 0);
   // This snapshot drives suggestions, not the native editor. Typing updates it
   // at transition priority so the screen cannot block the next keyboard event.
+  const predictionTurn = useRef<string | null>(null);
+  const [prediction, setPrediction] = useState('');
   const [prompt, setPromptSnapshot] = useState(() => peekDraftMessage(draftMessageId).text);
   // The editor shows the hypothesis, but only confirmed words belong in storage.
   const provisional = useRef<{ draft: string; shown: string } | null>(null);
@@ -1271,6 +1273,7 @@ export function SessionScreen({
         setAttachmentsSnapshot(detached);
         if (!detached.some((attachment) => attachment.reference)) imageCounterRef.current = 0;
       }
+      if (next) setPrediction('');
       setPromptSnapshot(next);
     },
     [confirmedText, draftMessageId],
@@ -3554,6 +3557,13 @@ export function SessionScreen({
       // TUI consumes). Not running-turn events, so handle them outside the reducer.
       for (const event of batch) {
         const tid = eventString(event, 'turn_id');
+        if (event.type === 'turn.started' || event.type === 'turn.queued' || TURN_TERMINAL_EVENT_TYPES.has(event.type)) {
+          predictionTurn.current = event.type === 'turn.completed' ? tid : null;
+          setPrediction('');
+        }
+        if (event.type === 'session.prompt_suggested' && tid && tid === predictionTurn.current && !composerRef.current?.value) {
+          setPrediction(eventString(event, 'text'));
+        }
         switch (event.type) {
           case 'turn.queued': {
             const row = queuedTurnFromWire(event as unknown as Record<string, unknown>);
@@ -4178,6 +4188,8 @@ export function SessionScreen({
   // Seed only on a session change. A deferred typing snapshot must never write
   // back over newer native text, marked text or an unreported iOS correction.
   useLayoutEffect(() => {
+    predictionTurn.current = null;
+    setPrediction('');
     setPrompt(peekDraftMessage(draftMessageId).text);
   }, [draftMessageId, setPrompt]);
 
@@ -6779,6 +6791,14 @@ export function SessionScreen({
       ) : null}
     />
   );
+  const showPrediction = !!prediction && !prompt && !running && !queued.length && !attachments.length &&
+    voicePhase === 'idle' && !isArchived;
+  function acceptPrediction() {
+    if (!showPrediction || composerRef.current?.value) return;
+    setPrompt(prediction);
+    composerRef.current?.focus();
+  }
+
   const screen = (
     <AttachImageContext.Provider value={attachCapturedImage}>
       <SessionAppViewsContext.Provider value={sessionAppViews}>
@@ -7128,6 +7148,11 @@ export function SessionScreen({
                   </div>
                 )}
 
+                {showPrediction && (
+                  <Button type="button" className="max-w-full truncate" onClick={acceptPrediction}>
+                    {prediction}
+                  </Button>
+                )}
                 {/* ONE pitch for the whole strip: 32px boxes 4px apart, which is exactly
                   the invisible touch reach every ComposerButton carries, so the controls
                   sit close together and no two targets overlap. */}
@@ -7202,6 +7227,7 @@ export function SessionScreen({
                       }
                       recordComposerDraft(text);
                       startTransition(() => {
+                        if (text) setPrediction('');
                         setPromptSnapshot(text);
                         setCaret(position);
                         setSlashIndex(0);
@@ -7212,6 +7238,11 @@ export function SessionScreen({
                     }}
                     onKeyDown={(event) => {
                       if (event.defaultPrevented) return;
+                      if (showPrediction && event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
+                        event.preventDefault();
+                        acceptPrediction();
+                        return;
+                      }
                       // Asked per keystroke, so a keyboard folded onto a tablet
                       // mid-session changes the answer without a remount.
                       const enterSends = isEnterSendKeyboard();

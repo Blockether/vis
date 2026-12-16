@@ -6,12 +6,29 @@ import { describe, expect, it, vi } from 'vitest';
 import * as sessionHeader from '../components/SessionHeader';
 import { draftMessageKey, peekDraftMessage } from '../lib/draft-messages';
 import type { ComposerEditorElement } from '../components/ComposerEditor';
-import { editNatively, renderSessionScreen, sessionFixture } from './session-screen-harness';
+import { editNatively, renderSessionScreen, sessionFixture, subscriptionHub } from './session-screen-harness';
 
 // Regression: typing lag was reported with both English and Polish keyboards.
 // Native edits must not also rebuild the box on every input: the screen reads the
 // text the browser typed and leaves the box's own text node alone.
 describe('native composer input', () => {
+  it.each(['Tab', 'click'])('inserts a suggestion only on %s', async (method) => {
+    const hub = subscriptionHub();
+    renderSessionScreen({ subscriptions: hub });
+    const composer = screen.getByLabelText('Message Vis') as ComposerEditorElement;
+    act(() => {
+      hub.emit({ type: 'turn.completed', turn_id: 't', seq: 1 });
+      hub.emit({ type: 'session.prompt_suggested', turn_id: 't', text: 'Dodaj testy', seq: 2 });
+    });
+    const hint = await screen.findByRole('button', { name: 'Dodaj testy' });
+    expect(composer.value).toBe('');
+    if (method === 'Tab') fireEvent.keyDown(composer, { key: 'Tab' });
+    else fireEvent.click(hint);
+    expect(composer.value).toBe('Dodaj testy');
+    expect(hint).not.toBeInTheDocument();
+    editNatively(composer, '');
+  });
+
   it.each(['The keyboard is still slow', 'Klawiatura nadal się zacina'])(
     'does not rebuild the box while typing %s',
     (text) => {

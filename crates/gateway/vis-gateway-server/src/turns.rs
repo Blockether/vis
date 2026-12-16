@@ -818,6 +818,11 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             let model_turn = turn.council_entry_id.is_none()
                 && execution.route.is_some()
                 && !queue::command_request(&turn.input.request);
+            let prediction_provider = execution
+                .route
+                .as_ref()
+                .filter(|_| model_turn && child.is_none() && replay.is_none())
+                .map(|route| route.provider.clone());
             let request = turn.input.request.clone();
             this.title_at_start(
                 &sid,
@@ -936,14 +941,26 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             }
             let mut queue = slot.queue.clone();
             queue.set_draining(this.0.draining.get());
+            let prediction = prediction_provider
+                .filter(|_| landing == Landing::Completed)
+                .and_then(|provider| {
+                    let prose = content.iter().rev().find(|part| part["type"] == "prose")?;
+                    let answer = prose["markdown"].as_str()?;
+                    Some((provider, answer.chars().take(3000).collect::<String>()))
+                });
             let effects = queue.settle(&id, landing, this.wall_ms(), count, content);
             if let Err(error) = this
                 .transition(&mut slot, queue, effects, &facts, state.clone())
                 .await
             {
                 glog!(session = sid; "Queue transition failed: {error:?}");
-            } else if let Some(observation) = slot.observations.get_mut(&id) {
-                observation.terminal_content = None;
+            } else {
+                if let Some(observation) = slot.observations.get_mut(&id) {
+                    observation.terminal_content = None;
+                }
+                if slot.queue.running().is_none() && let Some((provider, answer)) = prediction {
+                    this.predict(&sid, &id, provider, request.clone(), answer);
+                }
             }
             slot.finish_settlement();
             drop(slot);

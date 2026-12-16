@@ -13,6 +13,44 @@ impl NativeTurns {
         }
     }
 
+    pub(super) fn predict(
+        &self,
+        sid: &str,
+        tid: &str,
+        provider: String,
+        request: String,
+        answer: String,
+    ) {
+        let (Some(gw), Some(mut titler)) = (self.gateway(), self.0.factories.titler()) else {
+            return;
+        };
+        titler.provider = super::guard::guarded(titler.provider, Rc::downgrade(&gw), sid);
+        let events = self.0.events.clone();
+        let sid = sid.to_owned();
+        let tid = tid.to_owned();
+        self.0.tasks.borrow_mut().spawn_local(async move {
+            let work =
+                vis_engine::title::next_prompt(&gw, &titler, &provider, &tid, &request, &answer);
+            if let Ok(Some(text)) =
+                tokio::time::timeout(std::time::Duration::from_secs(8), work).await
+            {
+                let fields = vis_events::Fields::from_iter([
+                    ("turn_id".into(), tid.into()),
+                    ("text".into(), text.into()),
+                ]);
+                let _ = events
+                    .publish(
+                        &sid,
+                        vis_events::Kind::SessionPromptSuggested,
+                        fields,
+                        false,
+                        false,
+                    )
+                    .await;
+            }
+        });
+    }
+
     /// After a successful turn, ask a model for a better title. The turn does
     /// not wait for it.
     pub(super) fn title_after_turn(&self, sid: &str, request: String, succeeded: bool) {
