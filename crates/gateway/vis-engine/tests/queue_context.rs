@@ -41,6 +41,37 @@ fn wire_event(event: &Event) {
     );
 }
 
+#[test]
+fn live_voice_marks_only_spoken_messages_at_admission() {
+    let mut q = SessionQueue::new("s".into());
+    q.submit(admission("r", "work", "r")).unwrap();
+    for (id, text, expected) in [
+        ("a", "check logs", "next_iteration"),
+        ("b", "/command", "turn_end"),
+        ("c", "check tests", "next_iteration"),
+    ] {
+        let mut spoken = admission(id, text, id);
+        spoken.input.turn_features = Some(
+            serde_json::from_value(json!({
+                "voice_projection": true, "voice_segments": true
+            }))
+            .unwrap(),
+        );
+        let accepted = q.submit(spoken).unwrap();
+        let event = &accepted.effects.events[0];
+        assert_eq!(event.kind, "turn.queued");
+        assert_eq!(event.payload["deliver"], expected);
+        wire_event(event);
+    }
+    let (sent, _) = q.take_marked("r", 1, 43);
+    assert_eq!(
+        sent.iter()
+            .map(|row| row.turn_id.as_str())
+            .collect::<Vec<_>>(),
+        ["a", "c"]
+    );
+}
+
 // Queued send-now is one ordered iteration input.
 #[test]
 fn queue_marks_moves_and_holds_a_sent_receipt() {

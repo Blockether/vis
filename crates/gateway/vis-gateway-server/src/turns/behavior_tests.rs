@@ -502,10 +502,10 @@ fn livevoice_guidance_reaches_the_model_only_on_voice_turns() {
             let calls = script.calls.borrow();
             let voice = serde_json::to_string(&calls[0].request.messages).unwrap();
             let text = serde_json::to_string(&calls[1].request.messages).unwrap();
+            assert!(!voice.contains("wait for explicit confirmation"));
             for rule in [
                 "Keep spoken replies to one or two short sentences",
                 "Speech transcripts can be wrong or cut off",
-                "wait for explicit confirmation before acting on it",
             ] {
                 assert!(voice.contains(rule), "Missing Livevoice rule: {rule}");
                 assert!(
@@ -1025,6 +1025,49 @@ fn a_given_title_and_a_disabled_mode_keep_the_session_name() {
         assert_eq!(title(&h, &named).await, "Mine");
         assert_eq!(title(&h, &open).await, Value::Null);
         assert_eq!(script.calls.borrow().len(), 2);
+        h.stop().await;
+    });
+}
+
+#[test]
+fn livevoice_steers_a_running_text_turn() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script {
+            tool_output: Some("read".into()),
+            ..Default::default()
+        });
+        script.hold("First.");
+        script.reply("Done.");
+        let h = Harness::start(
+            &home,
+            "vis.db",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            "{}",
+        )
+        .await;
+        let sid = h.session(Some("Queue")).await;
+        let first = h.submit(&sid, json!({"request":"work"})).await;
+        let first = first["turn_id"].as_str().unwrap();
+        h.until(async || script.calls.borrow().len() == 1).await;
+        let queued = h.submit(&sid, json!({"request":"check the logs", "turn_features":{"voice_projection":true,"voice_segments":true}})).await;
+        let id = queued["turn_id"].as_str().unwrap();
+        script.release.notify_one();
+        h.until(async || status(&h, &sid, first).await == "completed")
+            .await;
+        let (_, row) = h
+            .call(
+                "GET",
+                &format!("/v1/sessions/{sid}/turns/{first}?include=trace"),
+                Value::Null,
+            )
+            .await;
+        let messages = &row["trace"]["iterations"][1]["user_input"];
+        assert_eq!(messages[0]["queued_turn_id"], id);
+        assert_eq!(messages[0]["request"], "check the logs");
         h.stop().await;
     });
 }

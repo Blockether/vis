@@ -27,7 +27,7 @@ use vis_gateway_core::{
 };
 
 use super::NativeRandom;
-use crate::{store::NativeStore, turns::NativeTurns};
+use crate::store::NativeStore;
 
 const LEASE: Duration = Duration::from_secs(15);
 const RETENTION: Duration = Duration::from_secs(300);
@@ -92,17 +92,11 @@ impl Lease {
     }
 }
 
-#[derive(Clone)]
-struct Host {
-    port: Rc<vis_inference::NativeInference>,
-    turns: NativeTurns,
-}
-
 #[derive(Default)]
 pub(crate) struct Registry {
     sessions: RefCell<BTreeMap<String, Rc<Lease>>>,
     media: RefCell<JoinSet<()>>,
-    host: RefCell<Option<Host>>,
+    port: RefCell<Option<Rc<vis_inference::NativeInference>>>,
     store: OnceCell<Rc<NativeStore>>,
 }
 
@@ -111,8 +105,8 @@ impl Registry {
         assert!(self.store.set(store).is_ok(), "bind the voice store once");
     }
 
-    pub(super) fn bind(&self, port: Rc<vis_inference::NativeInference>, turns: NativeTurns) {
-        self.host.replace(Some(Host { port, turns }));
+    pub(super) fn bind(&self, port: Rc<vis_inference::NativeInference>) {
+        self.port.replace(Some(port));
     }
 
     fn prune(&self) {
@@ -155,7 +149,7 @@ impl Registry {
         let Some(lease) = self.get(&request.sid, &request.id) else {
             return;
         };
-        let Some(Host { port, turns }) = self.host.borrow().clone() else {
+        let Some(port) = self.port.borrow().clone() else {
             return;
         };
         let Some(store) = self.store.get().cloned() else {
@@ -167,7 +161,7 @@ impl Registry {
         self.media.borrow_mut().spawn_local(async move {
             let guard = Attachment(lease.clone());
             if let Ok(Ok(socket)) = tokio::time::timeout(LEASE, request.transport).await {
-                media::run(TokioIo::new(socket), lease, port, gateway, turns, store).await;
+                media::run(TokioIo::new(socket), lease, port, gateway, store).await;
             }
             drop(guard);
         });

@@ -7,7 +7,7 @@ use super::{
     Lease,
     socket::{self, Frames, Message},
 };
-use crate::{store::NativeStore, turns::NativeTurns};
+use crate::store::NativeStore;
 use endpoint::{Endpoint, Event};
 use output::Output;
 pub(crate) use output::speech_text;
@@ -106,7 +106,6 @@ impl Input {
 struct Media {
     lease: Rc<Lease>,
     gateway: Rc<Gateway>,
-    host_turns: NativeTurns,
     store: Rc<NativeStore>,
     input: Input,
     output: Output,
@@ -469,14 +468,6 @@ impl Media {
                 } else {
                     "running"
                 };
-                if status == "queued"
-                    && let Some((active, _)) =
-                        self.turns.iter().find(|(_, task)| task.status == "running")
-                {
-                    self.host_turns
-                        .steer_voice(&self.lease.sid, active, turn, &key)
-                        .await;
-                }
                 receipt["turn_id"] = json!(turn);
                 receipt["status"] = json!(status);
                 self.turns.insert(
@@ -829,7 +820,6 @@ pub(super) async fn run(
     lease: Rc<Lease>,
     port: Rc<vis_inference::NativeInference>,
     gateway: Rc<Gateway>,
-    host_turns: NativeTurns,
     store: Rc<NativeStore>,
 ) {
     if !gateway
@@ -859,7 +849,6 @@ pub(super) async fn run(
     let mut media = Media {
         lease: lease.clone(),
         gateway,
-        host_turns,
         store,
         input: Input::new(inputs, &lease.limits),
         output: Output::new(lease.language.clone()),

@@ -687,10 +687,7 @@ impl NativeTurns {
             {
                 glog!(session = sid; "Council delivery write failed: {error:?}");
             }
-            let voice = turn.input.turn_features.as_ref().is_some_and(|features| {
-                features.get("voice_projection") == Some(&Value::Bool(true))
-                    && features.get("voice_segments") == Some(&Value::Bool(true))
-            });
+            let voice = turn.input.live_voice();
             if let Some(prior) = &mut prior {
                 prior.start = base.messages.len() - prior.count;
             }

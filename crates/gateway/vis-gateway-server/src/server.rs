@@ -681,7 +681,7 @@ pub(crate) async fn build_gateway(
     )));
     let voice_media = voice.map(|voice| {
         voice.bind_store(store.clone());
-        voice.bind(inference.clone(), turns.clone());
+        voice.bind(inference.clone());
         voice as Rc<dyn vis_gateway_core::services::VoiceMedia>
     });
     let gateway = Rc::new(Gateway::with_services(

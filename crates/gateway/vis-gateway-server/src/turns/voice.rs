@@ -1,46 +1,11 @@
 //! A voice reply is a sequence of typed screen and speech records.
 
 use serde_json::{Value, json};
-use vis_engine::queue::{Deliver, QueueEdit};
 use vis_llm_providers::canonical::{Content, FinalResponse};
-
-impl super::NativeTurns {
-    /// Mark only this voice input, and only while its owned turn still runs.
-    pub(crate) async fn steer_voice(&self, sid: &str, active: &str, queued: &str, key: &str) {
-        let state = self.session(sid);
-        let mut slot = state.lock().await;
-        let mut queue = slot.queue.clone();
-        if queue.running() != Some(active)
-            || !queue
-                .get(queued)
-                .is_some_and(|turn| turn.input.idempotency_key.as_deref() == Some(key))
-        {
-            return;
-        }
-        let edit = QueueEdit {
-            deliver: Some(Deliver::NextIteration),
-            ..Default::default()
-        };
-        let Ok(events) = queue.edit(queued, edit, self.wall_ms()) else {
-            return;
-        };
-        if self
-            .commit_queue(sid, &queue, None, Vec::new())
-            .await
-            .is_ok()
-        {
-            slot.queue = queue;
-            let _ = self.effects(sid, events).await;
-        }
-    }
-}
 
 pub(super) const PROMPT: &str = "This is a hands-free conversation with a screen. Output JSON lines, not ordinary prose. \
 Keep spoken replies to one or two short sentences. Use the screen for detail only when needed. \
 Speech transcripts can be wrong or cut off. Do not guess missing words or treat a fragment as agreement. \
-If the transcript sounds like a decision or a change of direction, briefly repeat what you heard and wait for explicit confirmation before acting on it. \
-If you cannot tell what the user meant, ask one focused question instead. \
-When asking for confirmation or clarification, give only that question: do not call tools for the proposed action or draft a plan. \
 Use one complete object per line, with no ID or code fence. End each record with a newline. \
 For conversation use {\"type\":\"conversation\",\"text\":\"Your words\",\"phase\":\"answer\"}. \
 The same text is displayed and spoken. It must be plain text, at most 400 characters. Do not include code, links, Markdown, secrets or reasoning. \

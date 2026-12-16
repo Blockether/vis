@@ -58,6 +58,15 @@ pub struct Submission {
     pub turn_root: Option<String>,
 }
 
+impl Submission {
+    pub fn live_voice(&self) -> bool {
+        self.turn_features.as_ref().is_some_and(|features| {
+            features.get("voice_projection") == Some(&Value::Bool(true))
+                && features.get("voice_segments") == Some(&Value::Bool(true))
+        })
+    }
+}
+
 /// The host checks archive status and resolves uploads and comments before admission.
 /// Pass resolved comment text here; the host clears the drafts after acceptance.
 pub fn validate_submission(
@@ -834,6 +843,12 @@ impl SessionQueue {
             input.model = pick.model;
         }
         let queued = self.running.is_some() || self.draining;
+        let deliver =
+            if self.running.is_some() && input.live_voice() && !command_request(&input.request) {
+                Deliver::NextIteration
+            } else {
+                Deliver::TurnEnd
+            };
         let turn = Turn {
             turn_id: turn_id.clone(),
             session_id: self.session_id.clone(),
@@ -860,7 +875,7 @@ impl SessionQueue {
             iteration: None,
             sent_at: None,
             content: None,
-            deliver: queued.then_some(Deliver::TurnEnd),
+            deliver: queued.then_some(deliver),
             epoch: self.epoch,
             presentation: Presentation {
                 request: input.request.clone(),
@@ -880,7 +895,7 @@ impl SessionQueue {
             self.queue.push_back(turn_id.clone());
             let mut payload = presentation_json(&turn.presentation);
             payload["turn_id"] = json!(turn_id);
-            payload["deliver"] = json!(Deliver::TurnEnd);
+            payload["deliver"] = json!(deliver);
             effects.events.push(Event::new("turn.queued", payload));
         } else {
             if self.paused.take().is_some() {
