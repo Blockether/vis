@@ -245,11 +245,6 @@ export function pickedOrFirst(picked: string | undefined, all: readonly string[]
   return picked && all.includes(picked) ? picked : (all[0] ?? '');
 }
 
-/** The auditor session: the one this popup made, else the one the audit names. */
-export function auditorRoom(made: string | null, state: PromptAuditState | null): string | null {
-  return made ?? state?.auditor?.session_id ?? null;
-}
-
 /** What the popup says after the gateway queued the changes. */
 export function sentNotice(count: number): string {
   return count === 1 ? 'Sent 1 change to the session.' : `Sent ${count} changes to the session.`;

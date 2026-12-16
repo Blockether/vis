@@ -4,7 +4,6 @@ import type { GatewayClient } from '../lib/gateway';
 import {
   attemptStep,
   auditedLabel,
-  auditorRoom,
   day,
   audiencesOf,
   decisionsAbout,
@@ -33,7 +32,6 @@ import {
   type PromptAuditVerdict,
 } from '../lib/prompt-audit';
 import { cn } from '../lib/utils';
-import { PromptAuditChat } from './PromptAuditChat';
 import { Button } from './ui/button';
 import { Checkbox } from './ui/checkbox';
 import { FloatingWindow } from './ui/floating-window';
@@ -56,7 +54,7 @@ const STATUS_INK: Record<PromptAuditStatus, string> = {
   same: 'text-dialog-hint',
 };
 
-type Tab = 'prompt' | 'ledger' | 'auditor';
+type Tab = 'prompt' | 'ledger';
 type Scope = { runtime?: string; audience?: string };
 
 /** The label without the role that the gateway appends to a part that only one role gets. */
@@ -64,12 +62,6 @@ function partLabel(part: PromptAuditPart): string {
   return part.label.replace(/ \((leader|subagent)\)$/, '');
 }
 
-/**
- * The prompt audit as a popup over the session: every part of each system prompt with its
- * owner and tokens, the decisions about it, and the auditor that a person talks to before
- * sending the changes on. The gateway owns the state (routes 1 to 6); this file only paints
- * it and asks for the next step.
- */
 export function PromptAudit({
   client,
   sid,
@@ -99,22 +91,12 @@ function PromptAuditBody({ client, sid }: { client: GatewayClient; sid: string }
   const [chosen, setChosen] = useState<readonly string[]>([]);
   const [confirmsAccept, setConfirmsAccept] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [ask, setAsk] = useState<{ key: string; text: string } | null>(null);
-  const [auditor, setAuditor] = useState<string | null>(null);
 
   const load = useCallback(() => readAudit(client, sid, setState, setError), [client, sid]);
 
   useEffect(() => {
     void load();
   }, [load]);
-
-  // The auditor session is made once, when the pane first opens; the audit state then names
-  // the same session, so a second visit makes nothing.
-  const room = auditorRoom(auditor, state);
-  useEffect(() => {
-    if (tab !== 'auditor' || room) return;
-    void askForAuditor(client, sid, setAuditor, setError);
-  }, [tab, room, client, sid]);
 
   const variants = state?.variants ?? [];
   const runtimes = runtimesOf(variants);
@@ -190,7 +172,6 @@ function PromptAuditBody({ client, sid }: { client: GatewayClient; sid: string }
         choices={[
           { id: 'prompt', label: 'Prompt' },
           { id: 'ledger', label: `Ledger (${waiting.length})` },
-          { id: 'auditor', label: 'Auditor' },
         ]}
         selected={tab}
         onSelect={(id) => setTab(id as Tab)}
@@ -209,10 +190,6 @@ function PromptAuditBody({ client, sid }: { client: GatewayClient; sid: string }
             onNote={(key, value) => setNotes((held) => ({ ...held, [key]: value }))}
             busy={busy}
             onDecide={decide}
-            onAsk={(part) => {
-              setAsk({ key: part.key, text: part.content });
-              setTab('auditor');
-            }}
           />
         )}
         {tab === 'ledger' && (
@@ -229,14 +206,6 @@ function PromptAuditBody({ client, sid }: { client: GatewayClient; sid: string }
             onClose={close}
           />
         )}
-        {tab === 'auditor' &&
-          (room ? (
-            <PromptAuditChat client={client} room={room} root={state?.root} ask={ask} />
-          ) : (
-            <Text variant="description" as="p" className="px-3 py-3">
-              Opening the auditor...
-            </Text>
-          ))}
       </Tabs>
       <PromptFooter
         waiting={waiting.length}
@@ -263,17 +232,6 @@ async function readAudit(
 ): Promise<void> {
   const answer = await attemptStep(async () => setState(await client.promptAudit(sid)));
   setError(answer ? `Could not read the audit: ${answer}` : null);
-}
-
-/** Ask for the auditor session of this audit (route 5). */
-async function askForAuditor(
-  client: GatewayClient,
-  sid: string,
-  setAuditor: (id: string) => void,
-  setError: (error: string) => void,
-): Promise<void> {
-  const answer = await attemptStep(async () => setAuditor((await client.promptAuditAuditor(sid)).session_id));
-  if (answer) setError(`Could not open the auditor: ${answer}`);
 }
 
 /** What the last step said: the error that it hit, or the note that it passed. */
@@ -373,7 +331,6 @@ function PromptParts({
   onNote,
   busy,
   onDecide,
-  onAsk,
 }: {
   variant?: PromptAuditVariant;
   filter: PromptAuditFilter;
@@ -387,7 +344,6 @@ function PromptParts({
   onNote: (key: string, value: string) => void;
   busy: boolean;
   onDecide: (part: PromptAuditPart, verdict: PromptAuditVerdict) => void;
-  onAsk: (part: PromptAuditPart) => void;
 }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -451,7 +407,6 @@ function PromptParts({
                     busy={busy}
                     decisions={decisionsAbout(decisions, part.key, variant?.variant ?? '')}
                     onDecide={onDecide}
-                    onAsk={onAsk}
                   />
                 )}
               </div>
@@ -476,7 +431,6 @@ function PromptPartDetail({
   busy,
   decisions,
   onDecide,
-  onAsk,
 }: {
   part: PromptAuditPart;
   note: string;
@@ -484,7 +438,6 @@ function PromptPartDetail({
   busy: boolean;
   decisions: PromptAuditDecision[];
   onDecide: (part: PromptAuditPart, verdict: PromptAuditVerdict) => void;
-  onAsk: (part: PromptAuditPart) => void;
 }) {
   return (
     <div className="border-t border-edge bg-box px-3 py-2">
@@ -525,17 +478,16 @@ function PromptPartDetail({
           ))}
         </div>
       </div>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <Button variant="meta" onClick={() => onAsk(part)}>
-          Ask the auditor
-        </Button>
-        {decisions.map((decision) => (
-          <Text key={decision.id} variant="meta" as="span">
-            {VERDICT_WORD[decision.verdict]}: {decision.note || 'no note'}
-            {decision.stale ? ' · text changed since' : ''}
-          </Text>
-        ))}
-      </div>
+      {decisions.length > 0 && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          {decisions.map((decision) => (
+            <Text key={decision.id} variant="meta" as="span">
+              {VERDICT_WORD[decision.verdict]}: {decision.note || 'no note'}
+              {decision.stale ? ' · text changed since' : ''}
+            </Text>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

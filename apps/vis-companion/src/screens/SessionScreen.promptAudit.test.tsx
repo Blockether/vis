@@ -268,17 +268,10 @@ describe('/prompt-audit', () => {
     expect(mark.className).toContain('after:content-none');
   });
 
-  it('makes the auditor session once for the whole popup', async () => {
-    const promptAuditAuditor = vi.fn(async () => ({ session_id: 'auditor-1' }));
-    await openAudit({ promptAudit: async () => audit(), promptAuditAuditor });
-
-    fireEvent.click(await screen.findByRole('tab', { name: 'Auditor' }));
-    expect(await screen.findByLabelText('Message the auditor')).toBeVisible();
-
-    fireEvent.click(screen.getByRole('tab', { name: 'Prompt' }));
-    fireEvent.click(screen.getByRole('tab', { name: 'Auditor' }));
-    await screen.findByLabelText('Message the auditor');
-
-    expect(promptAuditAuditor).toHaveBeenCalledTimes(1);
+  it('keeps prompt review in the session without an auditor chat', async () => {
+    await openAudit({ promptAudit: async () => audit() });
+    fireEvent.click(await screen.findByText('Rules'));
+    expect(screen.queryByRole('tab', { name: 'Auditor' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Ask the auditor' })).toBeNull();
   });
 });
