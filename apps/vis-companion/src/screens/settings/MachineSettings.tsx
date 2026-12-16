@@ -867,6 +867,8 @@ export function MachineSettings({
   // sheet is as tall as its content, so a full stack of sections that a refusal then replaces
   // with one banner made the sheet jump to full height and back.
   const isNoMatch = isReady && isEmpty;
+  const [routeId, setRouteId] = useState('model_routing');
+  const route = modelRows.find((row) => row.id === routeId) ?? modelRows[0];
 
   return (
     // Groups run FULL BLEED and are divided by one rule, so the dialog's own frame is
@@ -936,7 +938,13 @@ export function MachineSettings({
               machine={gateway.id ?? gateway.url}
               contextSessionId={contextSessionId}
               focusProviderId={focusProviderId}
-              routing={rowList(modelRows.map((row) => ({ ...row, label: routingLabel(row) })))}
+              routing={route && (
+                <Tabs label="Routing" selected={route.id} onSelect={setRouteId}
+                  choices={modelRows.map((row) => ({ id: row.id, label: routingLabel(row) }))}
+                  className="space-y-0" bar={{ className: 'flex min-h-9 items-stretch border-b border-edge-strong' }}>
+                  {settingRow({ ...route, label: routingLabel(route) })}
+                </Tabs>
+              )}
               behavior={providers && settingRows(providers)}
             />
           )}
@@ -1934,8 +1942,8 @@ function ModelsPanel({
   const [tab, setTab] = useState('providers');
   const choices = [];
   if (showAccounts) choices.push({ id: 'providers', label: 'Providers' });
-  if (routing) choices.push({ id: 'routing', label: 'Routing' });
   if (behavior) choices.push({ id: 'behavior', label: 'Behavior' });
+  if (routing) choices.push({ id: 'routing', label: 'Routing' });
   const active = choices.some(({ id }) => id === tab) ? tab : choices[0]?.id;
   const accounts = (
     <div className="divide-y divide-edge">

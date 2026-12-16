@@ -17,7 +17,6 @@ import type { SettingValue, Toggle } from '../../lib/types';
 import presetsJson from '../../../../../contract/engine/model-presets.json';
 import { ProviderRouterDialog } from '../RouterScreen';
 import { ModelPriorityEditor, profiles } from './ModelPriorityEditor';
-import { SettingsPanel } from './SettingsLayout';
 import { SettingMachine, SettingTag } from './SettingField';
 
 /** The presets every gateway offers, from `contract/engine/model-presets.json`. */
@@ -72,7 +71,7 @@ export function ModelsField({
       )}
     </>
   );
-  if (asPanel) return <SettingsPanel title={toggle.label} isFoldable>{content}</SettingsPanel>;
+  if (asPanel) return content;
   return (
     <div className="min-w-0">
       <Item aria-expanded={expanded} aria-controls={body} onClick={() => setExpanded(!expanded)}>
