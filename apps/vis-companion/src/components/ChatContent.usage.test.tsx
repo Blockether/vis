@@ -19,6 +19,16 @@ const goalTurn: TranscriptTurn = {
 };
 
 describe('goal usage footer', () => {
+  it('shows the measured generation rate before cost on a completed reply', () => {
+    const view = render(<AssistantMessage turn={{ ...goalTurn, request: 'Hello', tokens_per_second: 42.56 }} />);
+    expect(view.container.querySelector('footer')).toHaveTextContent('100→20 ↺ 70 · 42.6 tok/s · ~$0.0123');
+  });
+
+  it.each([undefined, 0, -1, Infinity])('omits unavailable generation rate %s', (tokens_per_second) => {
+    const view = render(<AssistantMessage turn={{ ...goalTurn, tokens_per_second }} />);
+    expect(view.container.querySelector('footer')).not.toHaveTextContent('tok/s');
+  });
+
   // Regression: /goal invokes the model loop, not a command-only response.
   it.each(['/goal Verify the usage footer', '/goal --resume', '  /goal Verify the usage footer'])(
     'shows provider, model, tokens and cost after %j completes',

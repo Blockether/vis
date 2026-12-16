@@ -57,7 +57,9 @@ describe('Council reply', () => {
       );
       expect(session).not.toHaveBeenCalled();
       expect(screen.getByRole('button', { name: 'in reply to' })).toHaveTextContent('↩');
-      expect(screen.getByRole('button', { name: 'Fork from this turn' })).toHaveTextContent(/^$/);
+      const fork = screen.getByRole('button', { name: 'Fork from this turn' });
+      expect(fork).toHaveTextContent(/^$/);
+      expect(fork).toHaveClass('max-sm:min-w-8', 'max-sm:justify-end', 'max-sm:pr-0');
       expect(screen.getByRole('article')).toHaveTextContent('08:41 · T15');
       fireEvent.click(screen.getByText('08:41'));
       expect(screen.getByRole('dialog')).toHaveTextContent('16/12/2026, 08:41:04');

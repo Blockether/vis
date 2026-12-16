@@ -1812,6 +1812,7 @@ export interface TranscriptTurn {
     output?: number;
     reasoning?: number;
   };
+  tokens_per_second?: number;
   meta_summary?: string;
   meta_fallback_note?: string;
   llm_selected?: { provider?: string; model?: string };

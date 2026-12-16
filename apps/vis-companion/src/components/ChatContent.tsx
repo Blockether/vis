@@ -1232,9 +1232,11 @@ function turnMetaSummary(turn: TranscriptTurn): string | null {
     });
   const usage = turnUsage(turn);
   const tokens = formatTokens(usage);
+  const rate = turn.tokens_per_second;
+  const speed = rate != null && Number.isFinite(rate) && rate > 0 ? `${rate.toFixed(1)} tok/s` : null;
   const price = formatCost(usage.cost);
   const duration = formatDuration(turn.duration_ms);
-  const parts = [model, tokens, price, duration].filter((part): part is string => Boolean(part));
+  const parts = [model, tokens, speed, price, duration].filter((part): part is string => Boolean(part));
   return parts.length ? parts.join(META_SEPARATOR) : null;
 }
 
@@ -5540,7 +5542,7 @@ export const AssistantMessage = memo(function AssistantMessage({
                 size="inline"
                 onClick={onFork}
                 disabled={isForking}
-                className="max-sm:min-h-11 max-sm:min-w-8"
+                className="max-sm:-ml-5 max-sm:min-h-11 max-sm:min-w-8 max-sm:justify-end max-sm:pr-0"
                 aria-label="Fork from this turn"
               >
                 <span className="fork-mark size-3" aria-hidden />
@@ -5603,7 +5605,7 @@ export const AssistantMessage = memo(function AssistantMessage({
         ) : null}
         {meta && (
           <footer className="mt-5 min-w-0 text-right font-mono text-chip text-footer-muted mouse:text-meta">
-            <div className="overflow-hidden text-ellipsis whitespace-nowrap" title={meta}>
+            <div className="wrap-anywhere sm:overflow-hidden sm:text-ellipsis sm:whitespace-nowrap" title={meta}>
               {meta}
             </div>
             {fallbackNote && (
