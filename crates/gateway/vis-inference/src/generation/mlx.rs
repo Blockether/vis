@@ -1,0 +1,367 @@
+//! One local MLX process per resident model. Never search PATH or pass prompts in argv.
+use serde_json::Value;
+use std::{path::Path, sync::atomic::AtomicBool};
+use vis_gateway_core::ports::LocalGeneration;
+
+const UNAVAILABLE: &str = "MLX requires vis-mlx and Metal on Apple Silicon";
+
+#[derive(Debug)]
+pub(super) struct Worker {
+    #[cfg(unix)]
+    child: std::process::Child,
+    #[cfg(unix)]
+    socket: UnixStream,
+}
+
+pub(super) fn probe() -> Result<Vec<String>, String> {
+    #[cfg(unix)]
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        return Worker::start(Path::new("--probe"))?.devices();
+    }
+    Err(UNAVAILABLE.into())
+}
+
+impl Worker {
+    pub(super) fn open(dir: &Path) -> Result<Self, String> {
+        if !dir.is_absolute() || !dir.is_dir() {
+            return Err("Invalid MLX model directory".into());
+        }
+        #[cfg(unix)]
+        if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            return Self::start(dir);
+        }
+        Err(UNAVAILABLE.into())
+    }
+
+    #[cfg(not(unix))]
+    pub(super) fn generate(
+        &mut self,
+        input: &LocalGeneration,
+        raw: bool,
+        cancel: &AtomicBool,
+    ) -> Result<Value, String> {
+        let _ = (input, raw, cancel);
+        Err(UNAVAILABLE.into())
+    }
+}
+
+#[cfg(unix)]
+use serde_json::json;
+#[cfg(unix)]
+use std::{
+    io::{self, Read, Write},
+    net::Shutdown,
+    os::{fd::OwnedFd, unix::net::UnixStream},
+    process::{Command, Stdio},
+    sync::atomic::Ordering,
+    thread,
+    time::{Duration, Instant},
+};
+
+#[cfg(unix)]
+const FAILED: &str = "MLX helper failed";
+#[cfg(unix)]
+const INVALID: &str = "Invalid MLX response";
+#[cfg(unix)]
+const POLL: Duration = Duration::from_millis(10);
+#[cfg(unix)]
+const MAX_LINE: usize = 1024 * 1024;
+
+#[cfg(unix)]
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+#[cfg(unix)]
+impl Worker {
+    fn start(arg: &Path) -> Result<Self, String> {
+        let exe = std::env::current_exe().map_err(|_| UNAVAILABLE)?;
+        let mut command = Command::new(exe.with_file_name("inference").join("vis-mlx"));
+        command.env_clear().env("HF_HUB_OFFLINE", "1").arg(arg);
+        Self::spawn(command).map_err(|_| UNAVAILABLE.into())
+    }
+
+    fn spawn(mut command: Command) -> io::Result<Self> {
+        // Only our endpoint is nonblocking. A full input buffer must not defeat cancellation.
+        let (socket, peer) = UnixStream::pair()?;
+        socket.set_nonblocking(true)?;
+        let child = command
+            .stdin(OwnedFd::from(peer.try_clone()?))
+            .stdout(OwnedFd::from(peer))
+            .stderr(Stdio::null())
+            .spawn()?;
+        Ok(Self { child, socket })
+    }
+
+    fn stop(&mut self) {
+        drop(self.child.kill());
+        drop(self.child.wait());
+    }
+
+    fn devices(&mut self) -> Result<Vec<String>, String> {
+        self.socket.shutdown(Shutdown::Write).map_err(|_| FAILED)?;
+        let reply = self.exchange(&[], &AtomicBool::new(false), Duration::from_secs(5))?;
+        if reply != json!({"devices":["metal"]}) {
+            return Err(UNAVAILABLE.into());
+        }
+        Ok(vec!["metal".into()])
+    }
+
+    pub(super) fn generate(
+        &mut self,
+        input: &LocalGeneration,
+        raw: bool,
+        cancel: &AtomicBool,
+    ) -> Result<Value, String> {
+        if !input.media.is_empty()
+            || input.audio
+            || input.prompt.len() > 65536
+            || input.prompt.trim().is_empty()
+            || input.prompt.contains('\0')
+            || !(1..=2048).contains(&input.max_tokens)
+            || !(0.0..=2.0).contains(&input.temperature)
+        {
+            return Err("Invalid MLX text request".into());
+        }
+        let mut line = json!({
+            "prompt": input.prompt,
+            "max_tokens": input.max_tokens,
+            "temperature": input.temperature,
+            "raw": raw,
+        })
+        .to_string()
+        .into_bytes();
+        line.push(b'\n');
+        let result = self
+            .exchange(&line, cancel, Duration::from_secs(300))
+            .and_then(|reply| validate(reply, input.max_tokens));
+        if result.is_err() {
+            // A late response must never become the next request's answer.
+            self.stop();
+        }
+        result
+    }
+
+    fn exchange(
+        &mut self,
+        mut request: &[u8],
+        cancel: &AtomicBool,
+        timeout: Duration,
+    ) -> Result<Value, String> {
+        let probe = request.is_empty();
+        let limit = if probe { 1024 } else { MAX_LINE };
+        let deadline = Instant::now().checked_add(timeout).ok_or(FAILED)?;
+        let mut line = Vec::new();
+        let mut buf = [0; 8192];
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Generation cancelled".into());
+            }
+            if Instant::now() >= deadline {
+                return Err("MLX helper timed out".into());
+            }
+            let reading = request.is_empty();
+            // Reject any output queued before this request, including stale extra lines.
+            let io = match self.socket.read(&mut buf) {
+                Ok(_) if !reading => return Err(FAILED.into()),
+                Err(e) if !reading && e.kind() == io::ErrorKind::WouldBlock => {
+                    self.socket.write(request)
+                }
+                result => result,
+            };
+            let complete = match io {
+                Ok(0) if probe => match self.child.try_wait().map_err(|_| FAILED)? {
+                    Some(status) if status.success() => break,
+                    Some(_) => return Err(FAILED.into()),
+                    None => {
+                        thread::sleep(POLL);
+                        false
+                    }
+                },
+                Ok(0) => return Err(FAILED.into()),
+                Ok(n) if !reading => {
+                    request = request.get(n..).ok_or(FAILED)?;
+                    false
+                }
+                Ok(n) if line.len().saturating_add(n) > limit => return Err(INVALID.into()),
+                Ok(n) => {
+                    let chunk = buf.get(..n).ok_or(FAILED)?;
+                    line.extend_from_slice(chunk);
+                    !probe && chunk.contains(&b'\n')
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    thread::sleep(POLL);
+                    false
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => false,
+                Err(_) => return Err(FAILED.into()),
+            };
+            if complete {
+                break;
+            }
+        }
+        let body = line.strip_suffix(b"\n").ok_or(INVALID)?;
+        if body.contains(&b'\n') {
+            return Err(INVALID.into());
+        }
+        serde_json::from_slice(body).map_err(|_| INVALID.into())
+    }
+}
+
+#[cfg(unix)]
+fn validate(reply: Value, max_tokens: i32) -> Result<Value, String> {
+    if reply.get("error").is_some_and(Value::is_string) {
+        // The helper may include a local path or prompt in its diagnostic.
+        return Err("MLX generation failed".into());
+    }
+    if reply.as_object().is_some_and(|o| o.len() == 3)
+        && reply
+            .get("text")
+            .and_then(Value::as_str)
+            .is_some_and(|text| text.len() <= 256 * 1024)
+        && matches!(
+            reply.get("prompt_tokens").and_then(Value::as_i64),
+            Some(1..=131072)
+        )
+        && reply
+            .get("generated_tokens")
+            .and_then(Value::as_i64)
+            .is_some_and(|n| (0..=i64::from(max_tokens)).contains(&n))
+    {
+        Ok(reply)
+    } else {
+        Err(INVALID.into())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn mock(program: &str) -> Worker {
+        let mut command = Command::new("/usr/bin/awk");
+        command.arg(program);
+        Worker::spawn(command).unwrap()
+    }
+
+    fn input() -> LocalGeneration {
+        LocalGeneration {
+            model: "local".into(),
+            prompt: "one\ntwo".into(),
+            max_tokens: 4,
+            temperature: 0.0,
+            media: vec![],
+            audio: false,
+        }
+    }
+
+    #[test]
+    fn probe_requires_success_and_metal() {
+        let valid = r#"BEGIN { print "{\"devices\":[\"metal\"]}"; exit "#;
+        assert_eq!(mock(&format!("{valid}0 }}")).devices().unwrap(), ["metal"]);
+        assert!(mock(&format!("{valid}1 }}")).devices().is_err());
+        assert!(
+            mock(r#"BEGIN { print "{\"devices\":[]}" }"#)
+                .devices()
+                .is_err()
+        );
+        assert!(Worker::open(Path::new("--probe")).is_err());
+    }
+
+    #[test]
+    fn one_line_per_request_and_reuse() {
+        let mut process = mock(
+            r#"{ print "{\"text\":\"" NR "\",\"prompt_tokens\":3,\"generated_tokens\":1}"; fflush() }"#,
+        );
+        for i in ["1", "2"] {
+            let reply = process
+                .generate(&input(), true, &AtomicBool::new(false))
+                .unwrap();
+            assert_eq!(reply["text"], i);
+        }
+    }
+
+    #[test]
+    fn rejects_malformed_oversized_and_private_errors() {
+        for program in [
+            r#"{ print "invalid"; exit }"#,
+            r#"{ print "{\"error\":\"private\"}"; exit }"#,
+            r#"{ for(i=0;i<20000;i++) printf "%064d", i; exit }"#,
+        ] {
+            let mut process = mock(program);
+            let err = process
+                .generate(&input(), false, &AtomicBool::new(false))
+                .unwrap_err();
+            assert!(!err.contains("private"));
+            assert!(process.child.try_wait().unwrap().is_some());
+        }
+        assert!(
+            validate(
+                json!({"text":"", "prompt_tokens":3, "generated_tokens":5}),
+                4
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_requests_before_io() {
+        let mut process = mock("{ exit }");
+        for request in [
+            LocalGeneration {
+                audio: true,
+                ..input()
+            },
+            LocalGeneration {
+                temperature: f32::NAN,
+                ..input()
+            },
+            LocalGeneration {
+                max_tokens: 2049,
+                ..input()
+            },
+            LocalGeneration {
+                prompt: "x".repeat(65537),
+                ..input()
+            },
+        ] {
+            assert_eq!(
+                process
+                    .generate(&request, false, &AtomicBool::new(false))
+                    .unwrap_err(),
+                "Invalid MLX text request"
+            );
+        }
+    }
+
+    #[test]
+    fn deadline_and_cancel_bound_blocked_io() {
+        let mut command = Command::new("/bin/sleep");
+        command.arg("10");
+        let mut process = Worker::spawn(command).unwrap();
+        let cancel = AtomicBool::new(false);
+        assert_eq!(
+            process
+                .exchange(b"x", &cancel, Duration::from_millis(30))
+                .unwrap_err(),
+            "MLX helper timed out"
+        );
+        thread::scope(|s| {
+            s.spawn(|| {
+                thread::sleep(Duration::from_millis(30));
+                cancel.store(true, Ordering::Relaxed);
+            });
+            let request = LocalGeneration {
+                prompt: "\x01".repeat(65536),
+                ..input()
+            };
+            assert_eq!(
+                process.generate(&request, false, &cancel).unwrap_err(),
+                "Generation cancelled"
+            );
+        });
+        assert!(process.child.try_wait().unwrap().is_some());
+    }
+}

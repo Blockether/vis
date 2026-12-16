@@ -243,30 +243,53 @@ static int load_ggml_libexec(d1_symbol symbol, register_fn reg) {
 }
 #endif
 
-static int init_ggml(d1_lib llama, const char *dir) {
+static d1_lib loaded_llama;
+static __typeof__(&ggml_backend_dev_count) dev_count;
+static __typeof__(&ggml_backend_dev_get) dev_get;
+static __typeof__(&ggml_backend_dev_backend_reg) dev_reg;
+static __typeof__(&ggml_backend_reg_name) reg_name;
+
+const char *d1_device(size_t index) {
+    if (index >= dev_count()) return NULL;
+    ggml_backend_dev_t dev = dev_get(index);
+    ggml_backend_reg_t backend = dev ? dev_reg(dev) : NULL;
+    return backend ? reg_name(backend) : NULL;
+}
+
+static int init_ggml(d1_lib llama, const char *dir, bool *gpu) {
 #ifdef _WIN32
     (void)llama;
     d1_lib ggml = open_from(dir, "ggml.dll");
     if (!ggml) return 0;
+    d1_lib base = open_from(dir, "ggml-base.dll");
 #else
     // Resolve ggml from llama's dependencies, not the process-wide namespace.
-    d1_lib ggml = llama;
+    d1_lib ggml = llama, base = llama;
 #endif
     __typeof__(&ggml_backend_reg_count) count;
+    __typeof__(&ggml_backend_dev_by_type) by_type;
+    RESOLVE(ggml, by_type, "ggml_backend_dev_by_type");
+    RESOLVE(ggml, dev_count, "ggml_backend_dev_count");
+    RESOLVE(ggml, dev_get, "ggml_backend_dev_get");
+    RESOLVE(base ? base : ggml, dev_reg, "ggml_backend_dev_backend_reg");
+    RESOLVE(base ? base : ggml, reg_name, "ggml_backend_reg_name");
     register_fn reg;
     RESOLVE(ggml, count, "ggml_backend_reg_count");
     RESOLVE(ggml, reg, "ggml_backend_register");
     // Prevent llama_backend_init from falling back to ggml's CWD plugin search.
-    int ok = count && count() > 0;
-    if (!ok && count && reg) {
+    int ok = count && by_type && dev_count && dev_get && dev_reg && reg_name;
+    if (ok && !by_type(GGML_BACKEND_DEVICE_TYPE_CPU) && reg) {
         ok = load_plugins(dir, reg);
 #ifdef __APPLE__
         if (!ok) ok = load_ggml_libexec(lib_symbol(ggml, "ggml_backend_reg_count"), reg);
 #endif
-        ok = ok && count() > 0;
     }
+    // A GPU or BLAS registry alone is not enough for llama.cpp.
+    ok = ok && count() > 0 && by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
+    *gpu = ok && (by_type(GGML_BACKEND_DEVICE_TYPE_GPU) || by_type(GGML_BACKEND_DEVICE_TYPE_IGPU));
 #ifdef _WIN32
-    lib_close(ggml);
+    if (!ok && base) lib_close(base);
+    if (!ok) lib_close(ggml);
 #endif
     return ok;
 }
@@ -277,57 +300,84 @@ static void quiet_log(enum ggml_log_level level, const char *text, void *data) {
     (void)data;
 }
 
-int d1_load_api(const char *libdir) {
-    static int loaded;
+int d1_load_api(const char *libdir, bool generate) {
+    static bool loaded, generation;
     if (!libdir || !path_absolute(libdir)) return -1;
-    if (loaded) return 0;
+    if (loaded) return generate && !generation ? -1 : 0;
 
     d1_lib llama = open_from(libdir, D1_LLAMA);
     if (!llama) return -1;
-    d1_lib mtmd = NULL;
-
     __typeof__(&llama_version) version_fn;
     RESOLVE(llama, version_fn, "llama_version");
     const char *version = version_fn ? version_fn() : NULL;
     // The pinned headers describe the 1.1.1 ABI. Check before any by-value calls.
     if (!version || strcmp(version, "1.1.1") != 0) goto fail;
 
-    mtmd = open_from(libdir, D1_MTMD);
-    if (!mtmd) goto fail;
-
-    struct d1_api api;
-    // dlsym and GetProcAddress return the address of the named function.
-    // Copy the pointer representation to preserve its declared calling convention.
-#define LOAD(lib, name) do { \
-        RESOLVE(lib, api.name, #name); \
-        if (!api.name) goto fail; \
-    } while (0);
-#define LOAD_LLAMA(name) LOAD(llama, name)
-#define LOAD_MTMD(name) LOAD(mtmd, name)
-    D1_LLAMA_API(LOAD_LLAMA)
-    D1_MTMD_API(LOAD_MTMD)
-#undef LOAD_MTMD
-#undef LOAD_LLAMA
+    struct d1_api api = {0};
+#define LOAD(name) RESOLVE(llama, api.name, #name);
+    D1_LLAMA_API(LOAD)
+    GENERATE_API(LOAD)
 #undef LOAD
+#define REQUIRE(name) if (!api.name) goto fail;
+    D1_LLAMA_API(REQUIRE)
+#undef REQUIRE
+#define AVAILABLE(name) && api.name
+    generation = true GENERATE_API(AVAILABLE);
+#undef AVAILABLE
+    if (generate && !generation) goto fail;
 
     ggml_log_callback previous_log;
     void *previous_data;
     api.llama_log_get(&previous_log, &previous_data);
-    // These also set the ggml and MTMD library log callbacks, respectively.
     api.llama_log_set(quiet_log, NULL);
-    if (!init_ggml(llama, libdir)) {
+    if (!init_ggml(llama, libdir, &api.gpu)) {
         api.llama_log_set(previous_log, previous_data);
         goto fail;
     }
-    api.mtmd_helper_log_set(quiet_log, NULL);
     api.llama_backend_init();
+    loaded_llama = llama;
     d1_api = api;
-    loaded = 1;
+    loaded = true;
     // Successful handles are kept open for the process lifetime.
     return 0;
 
 fail:
-    if (mtmd) lib_close(mtmd);
     lib_close(llama);
     return -1;
+}
+
+// Only publish media slots, never overwrite a live text model's function pointers.
+bool d1_load_media(const char *libdir, bool generate) {
+    static bool loaded, generation;
+    if (!libdir || !path_absolute(libdir)) return false;
+    if (loaded) return !generate || generation;
+    d1_lib mtmd = open_from(libdir, D1_MTMD);
+    if (!mtmd) return false;
+#ifndef _WIN32
+    // Passing a context between different copies of libllama is unsafe.
+    if (lib_symbol(mtmd, "llama_version") != lib_symbol(loaded_llama, "llama_version")) goto fail;
+#endif
+    struct d1_api api = {0};
+#define LOAD(name) RESOLVE(mtmd, api.name, #name);
+    D1_MTMD_API(LOAD)
+    GENERATE_MTMD_API(LOAD)
+#undef LOAD
+#define REQUIRE(name) if (!api.name) goto fail;
+    D1_MTMD_API(REQUIRE)
+#undef REQUIRE
+#define AVAILABLE(name) && api.name
+    generation = true GENERATE_MTMD_API(AVAILABLE);
+#undef AVAILABLE
+    if (generate && !generation) goto fail;
+    api.mtmd_helper_log_set(quiet_log, NULL);
+#define PUBLISH(name) d1_api.name = api.name;
+    D1_MTMD_API(PUBLISH)
+    GENERATE_MTMD_API(PUBLISH)
+#undef PUBLISH
+    loaded = true;
+    return true;
+
+fail:
+    lib_close(mtmd);
+    return false;
 }

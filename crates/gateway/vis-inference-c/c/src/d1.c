@@ -39,14 +39,16 @@ static size_t max_size(size_t a, size_t b) {
     return a > b ? a : b;
 }
 
-static d1_model *open_model(const char *model, const char *projector, int omni, bool generate) {
+static d1_model *try_model(const char *model, const char *projector, int omni, bool generate, bool gpu) {
     if (!model || !*model) return NULL;
     d1_model *d1 = calloc(1, sizeof(*d1));
     if (!d1) return NULL;
     d1->omni = omni != 0;
 
     struct llama_model_params model_params = LL(llama_model_default_params)();
-    model_params.n_gpu_layers = -1;
+    ggml_backend_dev_t cpu_only[] = {NULL};
+    if (!gpu) model_params.devices = cpu_only;
+    model_params.n_gpu_layers = gpu ? -1 : 0;
     d1->model = LL(llama_model_load_from_file)(model, model_params);
     if (!d1->model) goto fail;
     d1->vocab = LL(llama_model_get_vocab)(d1->model);
@@ -63,6 +65,10 @@ static d1_model *open_model(const char *model, const char *projector, int omni, 
     params.n_batch = d1->omni ? D1_CONTEXT : 2048;
     params.n_ubatch = d1->omni ? D1_CONTEXT : 512;
     params.n_seq_max = generate ? 1 : (d1->omni ? D1_WIDTH : D1_WIDTH + 1);
+    if (!gpu) {
+        params.offload_kqv = false;
+        params.op_offload = false;
+    }
     params.kv_unified = true;
     params.embeddings = d1->omni;
     params.pooling_type = LLAMA_POOLING_TYPE_NONE;
@@ -76,6 +82,7 @@ static d1_model *open_model(const char *model, const char *projector, int omni, 
 
     if (projector && *projector) {
         struct mtmd_context_params mtmd_params = LL(mtmd_context_params_default)();
+        if (!gpu) mtmd_params.use_gpu = false;
         mtmd_params.print_timings = false;
         mtmd_params.n_threads = params.n_threads_batch;
         d1->projector = LL(mtmd_init_from_file)(projector, d1->model, mtmd_params);
@@ -86,6 +93,14 @@ static d1_model *open_model(const char *model, const char *projector, int omni, 
 fail:
     d1_close(d1);
     return NULL;
+}
+
+static d1_model *open_model(const char *model, const char *projector, int omni, bool generate) {
+    if (d1_api.gpu) {
+        d1_model *accelerated = try_model(model, projector, omni, generate, true);
+        if (accelerated) return accelerated;
+    }
+    return try_model(model, projector, omni, generate, false);
 }
 
 d1_model *d1_open(const char *model, const char *projector, int omni) {

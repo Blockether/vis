@@ -53,6 +53,7 @@ import type {
   CouncilRequest,
   DecisionAnswer,
   DecisionModel,
+  GenerationCatalog,
   RequestKind,
   AttachmentLink,
   AuthFlow,
@@ -2363,7 +2364,7 @@ export class GatewayClient {
     return (await this.requestFull<T>(method, path, body, signal, undefined, urgent)).data as T;
   }
 
-  generationModels(signal?: AbortSignal): Promise<{ models: { id: string; projector: boolean }[] }> {
+  generationModels(signal?: AbortSignal): Promise<GenerationCatalog> {
     return this.request('GET', '/v1/generate/models', undefined, signal);
   }
 

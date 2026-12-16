@@ -90,19 +90,21 @@ fn pointers(items: &[CString]) -> Vec<*const c_char> {
 }
 impl Model {
     pub fn open(lib: &Path, model: &Path) -> Result<Self, Error> {
-        static READY: OnceLock<bool> = OnceLock::new();
+        static LOADED: OnceLock<CString> = OnceLock::new();
         if !lib.is_absolute() {
             return Err(Error::Library);
         }
-        let dir = path(lib)?;
-        if !READY.get_or_init(|| {
-            let Ok(_guard) = crate::LLAMA_INIT.lock() else {
-                return false;
-            };
-            // SAFETY: this loader runs once, before any of its models, with a live C string.
-            unsafe { d3_load_api(dir.as_ptr()) == 0 }
-        }) {
-            return Err(Error::Library);
+        let dir = path(&lib.canonicalize().map_err(|_| Error::Library)?)?;
+        {
+            let _guard = crate::LLAMA_INIT.lock().map_err(|_| Error::Library)?;
+            if LOADED.get().is_some_and(|loaded| loaded != &dir) {
+                return Err(Error::Library);
+            }
+            // SAFETY: initialization is serialized; the C loader caches only success.
+            if unsafe { d3_load_api(dir.as_ptr()) } != 0 {
+                return Err(Error::Library);
+            }
+            LOADED.get_or_init(|| dir);
         }
         let model = path(model)?;
         // SAFETY: the loader is ready and the path lives through the call.

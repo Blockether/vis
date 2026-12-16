@@ -1,25 +1,9 @@
 //! In-process D3 Edge decisions.
-use crate::{edge_prompt::render, env_path};
+use crate::edge_prompt::render;
 use serde_json::{Map, Value, json};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use vis_gateway_core::ports::{DecisionRefusal, LocalDecision, QuestionKind};
 use vis_inference_c::d3::{self, Kind, Model, Question};
-fn library_dir() -> Result<PathBuf, DecisionRefusal> {
-    if let Some(dir) = env_path("VIS_D3_LIB_DIR") {
-        return Ok(dir);
-    }
-    let exe = std::env::current_exe().map_err(|_| DecisionRefusal::InvalidBundle)?;
-    let dir = exe.with_file_name("inference");
-    #[cfg(target_os = "macos")]
-    if !dir.is_dir() {
-        return Ok(PathBuf::from(if cfg!(target_arch = "aarch64") {
-            "/opt/homebrew/opt/llama.cpp/lib"
-        } else {
-            "/usr/local/opt/llama.cpp/lib"
-        }));
-    }
-    Ok(dir)
-}
 fn refusal(error: d3::Error) -> DecisionRefusal {
     match error {
         d3::Error::Library => {
@@ -47,7 +31,8 @@ impl Runner {
         if !model.is_file() {
             return Err(DecisionRefusal::ModelNotInstalled);
         }
-        let model = Model::open(&library_dir()?, &model).map_err(refusal)?;
+        let model =
+            Model::open(&crate::llama::library_dir("VIS_D3_LIB_DIR")?, &model).map_err(refusal)?;
         Ok(Self { model })
     }
     pub(crate) fn predict(

@@ -964,6 +964,19 @@ export interface AuthVerdict {
 /** App-local appearance choice: `auto`, or the id of one shipped palette (`themes.generated.ts`). */
 export type ThemePref = string;
 
+type GenerationBackend = 'llama.cpp' | 'mlx';
+
+export interface GenerationCatalog {
+  models: { id: string; projector: boolean; backend: GenerationBackend; available: boolean }[];
+  backends: {
+    id: GenerationBackend;
+    available: boolean;
+    media: boolean;
+    devices: string[];
+    reason: string | null;
+  }[];
+}
+
 export type DecisionResidency = 'cold' | 'loading' | 'ready';
 
 export interface DecisionModel {

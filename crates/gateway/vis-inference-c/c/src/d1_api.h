@@ -38,6 +38,9 @@
     X(llama_batch_ext_set_pos) \
     X(llama_process) \
     X(llama_get_embeddings_ith) \
+    X(llama_get_logits_ith)
+
+#define GENERATE_API(X) \
     X(llama_model_n_ctx_train) \
     X(llama_model_chat_template) \
     X(llama_chat_apply_template) \
@@ -50,16 +53,13 @@
     X(llama_sampler_init_dist) \
     X(llama_sampler_init_greedy) \
     X(llama_sampler_sample) \
-    X(llama_sampler_free) \
-    X(llama_get_logits_ith)
+    X(llama_sampler_free)
 
 #define D1_MTMD_API(X) \
     X(mtmd_context_params_default) \
     X(mtmd_helper_log_set) \
     X(mtmd_init_from_file) \
     X(mtmd_free) \
-    X(mtmd_support_audio) \
-    X(mtmd_support_vision) \
     X(mtmd_get_marker) \
     X(mtmd_helper_init_opt_default) \
     X(mtmd_helper_bitmap_init_from_buf) \
@@ -74,17 +74,23 @@
     X(mtmd_input_chunk_get_tokens_text) \
     X(mtmd_input_chunk_get_n_tokens) \
     X(mtmd_helper_get_n_tokens) \
-    X(mtmd_helper_get_n_pos) \
     X(mtmd_tokenize) \
     X(mtmd_encode_chunk) \
     X(mtmd_get_output_embd) \
-    X(mtmd_helper_eval_chunks) \
     X(mtmd_helper_eval_chunk_single)
+
+#define GENERATE_MTMD_API(X) \
+    X(mtmd_support_audio) \
+    X(mtmd_support_vision) \
+    X(mtmd_helper_eval_chunks)
 
 struct d1_api {
 #define D1_SLOT(name) __typeof__(&name) name;
     D1_LLAMA_API(D1_SLOT)
+    GENERATE_API(D1_SLOT)
     D1_MTMD_API(D1_SLOT)
+    GENERATE_MTMD_API(D1_SLOT)
+    bool gpu;
 #undef D1_SLOT
 };
 
@@ -93,6 +99,8 @@ extern struct d1_api d1_api;
 
 // Rust serializes initialization and publishes the loaded table before use.
 // libdir is a trusted absolute directory (UTF-8 on Windows).
-int d1_load_api(const char *libdir);
+int d1_load_api(const char *libdir, bool generate);
+bool d1_load_media(const char *libdir, bool generate);
+const char *d1_device(size_t index);
 
 #endif

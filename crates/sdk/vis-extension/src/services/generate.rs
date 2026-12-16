@@ -5,11 +5,40 @@ use crate::{CallContext, Error, Result, base64};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// One local model and whether it has a media projector.
+/// Engine used to run a local generation model.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum GenerationBackendId {
+    #[serde(rename = "llama.cpp")]
+    LlamaCpp,
+    #[serde(rename = "mlx")]
+    Mlx,
+}
+
+/// Local engine readiness and detected devices.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct GenerationBackend {
+    pub id: GenerationBackendId,
+    pub available: bool,
+    pub media: bool,
+    pub devices: Vec<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub reason: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GenerationCatalog {
+    models: Vec<GenerationModel>,
+    backends: Vec<GenerationBackend>,
+}
+
+/// One installed model and its backend.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct GenerationModel {
     pub id: String,
     pub projector: bool,
+    pub backend: GenerationBackendId,
+    /// The backend is ready. This does not test the model weights.
+    pub available: bool,
 }
 
 /// Generated text and the number of input and output tokens.
@@ -127,15 +156,19 @@ impl CallContext {
         serde_json::from_value(reply).map_err(|_| Error::InvalidResult)
     }
 
-    /// List local models available for generation.
-    pub async fn generation_models(&self) -> Result<Vec<GenerationModel>> {
-        #[derive(Deserialize)]
-        struct Models {
-            models: Vec<GenerationModel>,
-        }
+    async fn generation_catalog(&self) -> Result<GenerationCatalog> {
         let reply = request(self, "GET", "/v1/generate/models".into(), None, None).await?;
-        let list: Models = serde_json::from_value(reply).map_err(|_| Error::InvalidResult)?;
-        Ok(list.models)
+        serde_json::from_value(reply).map_err(|_| Error::InvalidResult)
+    }
+
+    /// List installed models, including those whose backend is unavailable.
+    pub async fn generation_models(&self) -> Result<Vec<GenerationModel>> {
+        Ok(self.generation_catalog().await?.models)
+    }
+
+    /// List local generation backends and their detected devices.
+    pub async fn generation_backends(&self) -> Result<Vec<GenerationBackend>> {
+        Ok(self.generation_catalog().await?.backends)
     }
 }
 

@@ -1,6 +1,72 @@
 use super::*;
 use std::path::PathBuf;
 
+#[cfg(unix)]
+#[test]
+#[ignore = "needs VIS_INFER_LLAMA_LIB_DIR and VIS_TEST_GGUF; run in isolation"]
+fn text_generation_without_mtmd() {
+    use d1::generate::{Generator, Prompt};
+    use std::{fs, os::unix::fs::symlink, sync::atomic::AtomicBool};
+    let lib = PathBuf::from(std::env::var_os("VIS_INFER_LLAMA_LIB_DIR").unwrap());
+    let model = PathBuf::from(std::env::var_os("VIS_TEST_GGUF").unwrap());
+    let dir = std::env::temp_dir().join(format!("text-only-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    assert!(matches!(d1::generate::probe(&dir), Err(d1::Error::Library)));
+    for entry in fs::read_dir(&lib).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name();
+        if name.to_string_lossy().starts_with("libllama.")
+            || name.to_string_lossy().starts_with("libggml")
+        {
+            symlink(entry.path(), dir.join(name)).unwrap();
+        }
+    }
+    let caps = d1::generate::probe(&dir).unwrap();
+    eprintln!("{caps:?}");
+    assert!(
+        !caps.media && caps.devices.iter().any(|d| d == "cpu"),
+        "{caps:?}"
+    );
+    assert!(matches!(
+        Generator::open(&dir, &model, Some(&model)),
+        Err(d1::Error::Library)
+    ));
+    assert!(matches!(
+        d1::Model::open(&dir, &model, &model, true),
+        Err(d1::Error::Library)
+    ));
+    let mut generator = Generator::open(&dir, &model, None).unwrap();
+    let prompt = Prompt {
+        text: "The capital of France is",
+        media: &[],
+        audio: false,
+        raw: true,
+        max_tokens: 4,
+        temperature: 0.0,
+    };
+    let state = AtomicBool::new(false);
+    let reply = generator.generate(prompt, &state).unwrap();
+    assert!(reply.generated_tokens > 0 && !reply.text.is_empty());
+    assert!(matches!(
+        generator.generate(
+            Prompt {
+                media: &[vec![1]],
+                ..prompt
+            },
+            &state
+        ),
+        Err(d1::Error::Invalid)
+    ));
+    // Adding mtmd later must not invalidate an open text model.
+    let mtmd = format!("libmtmd{}", std::env::consts::DLL_SUFFIX);
+    if lib.join(&mtmd).exists() {
+        symlink(lib.join(&mtmd), dir.join(mtmd)).unwrap();
+        assert!(d1::generate::probe(&dir).unwrap().media);
+        assert_eq!(generator.generate(prompt, &state).unwrap().text, reply.text);
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn offline_decision_loaders_can_share_libllama() {
     let Some(lib) = std::env::var_os("VIS_INFER_LLAMA_LIB_DIR").map(PathBuf::from) else {
@@ -8,6 +74,11 @@ fn offline_decision_loaders_can_share_libllama() {
     };
     let model = std::env::temp_dir().join(format!("missing-decision-{}.gguf", std::process::id()));
     assert!(!model.exists());
+    // A missing library must not poison a later retry in the same process.
+    assert!(matches!(
+        d3::Model::open(&model, &model),
+        Err(d3::Error::Library)
+    ));
     // Both loaders must reach the model open, not fail at library or symbol resolution.
     let edge = d3::Model::open(&lib, &model);
     assert!(matches!(edge, Err(d3::Error::Model)), "{edge:?}");

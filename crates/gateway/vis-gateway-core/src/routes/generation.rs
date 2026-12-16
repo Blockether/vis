@@ -1,4 +1,6 @@
 //! Text generation with installed local models.
+mod limits;
+
 use super::inference_media::{self, MAX_BODY};
 use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
@@ -62,8 +64,16 @@ fn input(bytes: &[u8]) -> Option<LocalGeneration> {
     }
     let (media, audio) = match (fields.get("images"), fields.get("audio")) {
         (Some(_), Some(_)) => return None,
-        (None, Some(item)) => (vec![inference_media::wav(item)?], true),
-        (images, None) => (inference_media::images(images)?, false),
+        (None, Some(item)) => {
+            let wav = inference_media::wav(item)?;
+            limits::wav(&wav)?;
+            (vec![wav], true)
+        }
+        (images, None) => {
+            let images = inference_media::images(images)?;
+            limits::images(&images)?;
+            (images, false)
+        }
     };
     Some(LocalGeneration {
         model: model.into(),

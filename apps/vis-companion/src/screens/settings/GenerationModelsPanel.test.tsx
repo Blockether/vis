@@ -1,23 +1,61 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { GenerationCatalog } from '../../lib/types';
+import { searchMachine } from './MachineSettings';
 import { GenerationModelsPanel } from './GenerationModelsPanel';
 import { SettingsSection } from './SettingsLayout';
 
 afterEach(cleanup);
 
-it('refreshes the local GGUF catalog and identifies media projectors', async () => {
-  const generationModels = vi.fn().mockResolvedValueOnce({ models: [] }).mockResolvedValue({ models: [
-    { id: 'humanizer', projector: false }, { id: 'vision', projector: true },
-  ] });
+const llama: GenerationCatalog['backends'][number] = { id: 'llama.cpp', available: true, media: true, devices: ['cpu', 'metal'], reason: null };
+const vision = { id: 'vision', backend: 'llama.cpp', projector: true, available: true } as const;
+
+function openPanel(generationModels: () => Promise<GenerationCatalog>) {
   render(<SettingsSection title="Engines" defaultOpen>
     <GenerationModelsPanel client={{ generationModels }} />
   </SettingsSection>);
   fireEvent.click(screen.getByRole('button', { name: 'Show Generation models' }));
-  expect(await screen.findByText('models/generation/<id>/model.gguf')).toBeVisible();
+}
+
+it('refreshes an empty catalog and shows detected devices and media support', async () => {
+  openPanel(vi.fn().mockResolvedValueOnce({ models: [], backends: [] }).mockResolvedValue({
+    backends: [llama], models: [{ ...vision, id: 'humanizer', projector: false }, vision],
+  }));
+  expect(await screen.findByText('No generation models found.')).toBeVisible();
+  expect(screen.getByText('No generation backends detected.')).toBeVisible();
+  expect(screen.getByText('models/generation/<id>/model.gguf')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
   expect(await screen.findByText('humanizer')).toBeVisible();
   expect(screen.getByText('GGUF · text only')).toBeVisible();
   expect(screen.getByText('vision')).toBeVisible();
   expect(screen.getByText('GGUF with media projector')).toBeVisible();
+  expect(screen.getByText('Devices: cpu, metal')).toBeVisible();
+});
+
+it('keeps GGUF text available without media and explains unavailable MLX', async () => {
+  openPanel(async () => ({
+    backends: [
+      { ...llama, media: false, devices: ['cpu'] },
+      { id: 'mlx', available: false, media: false, devices: [], reason: 'Missing MLX runtime' },
+    ],
+    models: [vision, { id: 'apple', backend: 'mlx', projector: false, available: false }],
+  }));
+  expect(await screen.findByText('llama.cpp · ready')).toBeVisible();
+  expect(screen.getByText(/libmtmd/)).toBeVisible();
+  expect(screen.getByText('GGUF · projector present, media unavailable')).toBeVisible();
+  expect(screen.getByText('Missing MLX runtime')).toBeVisible();
+  expect(screen.getByText('MLX safetensors · backend unavailable')).toBeVisible();
+  expect(screen.getByText('tokenizer.json')).toBeVisible();
+  expect(screen.getByText('tokenizer_config.json')).toBeVisible();
+  expect(searchMachine([], 'mlx').isGenerationShown).toBe(true);
+});
+
+it('retries a failed request and explains a missing llama.cpp backend', async () => {
+  openPanel(vi.fn().mockRejectedValueOnce(new Error()).mockResolvedValue({
+    models: [], backends: [{ ...llama, available: false, media: false, devices: [] }],
+  }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+  expect(await screen.findByText(/libllama/)).toBeVisible();
+  expect(screen.queryByText(/Could not list/)).toBeNull();
 });

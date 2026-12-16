@@ -663,7 +663,10 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
   const extensions = (hit('Extensions') ? groups : shown).filter(isExtensionGroup);
   const isNotificationsShown = hit('Notifications') || sounds.length > 0;
   const isSpeechShown = showSpeechGroup || speechOptions.length > 0;
-  const isGenerationShown = hit('Engines', 'Generation models', 'GGUF', 'multimodal');
+  const isGenerationShown = hit(
+    'Engines', 'Generation models', 'GGUF', 'multimodal', 'llama.cpp', 'libmtmd',
+    'MLX', 'safetensors', 'Metal', 'CUDA', 'CPU', 'backends',
+  );
   const isEnginesShown = isSpeechShown || isGenerationShown || isDecisionShown || engineRows.length > 0;
   const isProvidersShown = hit(MODELS_TITLE, 'Providers') || Boolean(providers?.toggles.length) || modelRows.length > 0;
   const isMcpShown = hit('MCP servers');

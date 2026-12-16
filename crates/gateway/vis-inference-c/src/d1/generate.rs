@@ -1,7 +1,7 @@
 //! Local GGUF generation. Each call starts with an empty KV cache.
 use super::{Error, Media, Model, path};
 use std::{
-    ffi::{CString, c_char, c_int, c_void},
+    ffi::{CStr, CString, c_char, c_int, c_void},
     path::Path,
     ptr::NonNull,
     sync::atomic::{AtomicBool, Ordering},
@@ -25,6 +25,7 @@ struct Request {
     state: *const AtomicBool,
 }
 unsafe extern "C" {
+    fn d1_device(index: usize) -> *const c_char;
     fn vis_generate_open(model: *const c_char, projector: *const c_char) -> *mut c_void;
     fn vis_generate(model: *mut c_void, request: *mut Request) -> c_int;
 }
@@ -49,9 +50,43 @@ pub struct Completion {
     pub prompt_tokens: i32,
     pub generated_tokens: i32,
 }
+#[derive(Debug, Clone)]
+pub struct Capabilities {
+    pub devices: Vec<String>,
+    pub media: bool,
+}
+
+/// Check generation symbols and registered GGML devices without loading weights.
+pub fn probe(lib: &Path) -> Result<Capabilities, Error> {
+    let media = Model::initialize(lib, true, true)?;
+    let mut devices = Vec::new();
+    for index in 0.. {
+        // SAFETY: GGML is initialized and bounds-checks the device index.
+        let name = unsafe { d1_device(index) };
+        if name.is_null() {
+            break;
+        }
+        // SAFETY: registered backend names are static NUL-terminated strings.
+        let mut name = unsafe { CStr::from_ptr(name) }
+            .to_string_lossy()
+            .to_ascii_lowercase();
+        // GGML's Metal registry uses the short name MTL.
+        if name == "mtl" {
+            name = "metal".into();
+        }
+        if !devices.contains(&name) {
+            devices.push(name);
+        }
+    }
+    Ok(Capabilities { devices, media })
+}
+
 impl Generator {
     pub fn open(lib: &Path, model: &Path, projector: Option<&Path>) -> Result<Self, Error> {
-        Model::initialize(lib)?;
+        let media = Model::initialize(lib, true, projector.is_some())?;
+        if projector.is_some() && !media {
+            return Err(Error::Library);
+        }
         let model = path(model)?;
         let projector = projector.map(path).transpose()?;
         let project = projector.as_ref().map_or(std::ptr::null(), |p| p.as_ptr());

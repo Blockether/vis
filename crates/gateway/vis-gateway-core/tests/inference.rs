@@ -467,19 +467,51 @@ fn live_missing_assets_preserve_protocol_auth_lease_and_readiness_order() {
     );
 }
 
+fn generation_wav(rate: u32, channels: u16, frames: u32) -> Vec<u8> {
+    let size = frames * u32::from(channels);
+    let mut wav = b"RIFF".to_vec();
+    wav.extend((36 + size).to_le_bytes());
+    wav.extend(b"WAVEfmt \x10\0\0\0\x01\0");
+    wav.extend(channels.to_le_bytes());
+    wav.extend(rate.to_le_bytes());
+    wav.extend((rate * u32::from(channels)).to_le_bytes());
+    wav.extend(channels.to_le_bytes());
+    wav.extend(b"\x08\0data");
+    wav.extend(size.to_le_bytes());
+    wav.resize(44 + usize::try_from(size).unwrap(), 128);
+    wav
+}
+
 #[test]
 fn generation_dispatches_validated_requests_and_lists_models() {
     #[derive(Default)]
     struct Generator(RefCell<Vec<LocalGeneration>>);
     impl Inference for Generator {
         fn generation_models(&self) -> ApiFuture<'_, Value> {
-            Box::pin(async { Ok(json!({"models":[{"id":"test_1-a","projector":true}]})) })
+            Box::pin(async {
+                Ok(json!({
+                    "models":[
+                        {"id":"test_1-a","projector":true,"backend":"llama.cpp","available":true},
+                        {"id":"other","projector":false,"backend":"mlx","available":false}
+                    ],
+                    "backends":[
+                        {"id":"llama.cpp","available":true,"media":false,"devices":["cpu"],"reason":null},
+                        {"id":"mlx","available":false,"media":false,"devices":[],"reason":"Not installed"}
+                    ]
+                }))
+            })
         }
         fn generate(&self, input: LocalGeneration) -> ApiFuture<'_, Value> {
             self.0.borrow_mut().push(input);
             Box::pin(async { Ok(json!({"text":"hello","prompt_tokens":12,"generated_tokens":1})) })
         }
     }
+    refusal(
+        &gateway(Services::default(), false).0,
+        request("GET", "/v1/generate/models"),
+        503,
+        "engine-unavailable",
+    );
     let generator = Rc::new(Generator::default());
     let g = gateway(
         Services {
@@ -496,15 +528,29 @@ fn generation_dispatches_validated_requests_and_lists_models() {
         "generation_models",
     );
     assert_eq!(catalog["models"][0]["id"], "test_1-a");
+    assert_eq!(catalog["models"][1]["available"], false);
+    assert_eq!(catalog["backends"][1]["reason"], "Not installed");
     let post = |v: &Value| body(request("POST", "/v1/generate"), v);
-    let png = "data:image/png;base64,iVBORw0KGgo=";
-    let wav = "data:audio/wav;base64,UklGRgAAAABXQVZF";
+    use vis_codec::base64::{base64_decode, base64_encode};
+    let url = |mime: &str, bytes: &[u8]| format!("data:{mime};base64,{}", base64_encode(bytes));
+    let png_bytes = base64_decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR42mNgAAAAAgAB5Sfe/AAAAABJRU5ErkJggg==").unwrap();
+    let jpeg_bytes = base64_decode("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACP/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AP7//2Q==").unwrap();
+    let wav_bytes = generation_wav(16000, 1, 16);
+    let png = url("image/png", &png_bytes);
+    let jpeg = url("image/jpeg", &jpeg_bytes);
+    let wav = url("audio/wav", &wav_bytes);
+    let mut large = png_bytes.clone();
+    large[16..24].copy_from_slice(&[0, 0, 16, 0, 0, 0, 16, 0]); // 4096 × 4096
+    let mut wide = jpeg_bytes.clone();
+    wide[96..98].copy_from_slice(&8193_u16.to_be_bytes());
     let base = json!({"model":"test_1-a","prompt":"Hi"});
     for patch in [
         json!({"model":"../bad"}),
         json!({"model":"é"}),
         json!({"model":"a".repeat(65)}),
         json!({"path":"foo"}),
+        json!({"backend":"mlx"}),
+        json!({"device":"metal"}),
         json!({"prompt":" "}),
         json!({"prompt":"a\0"}),
         json!({"prompt":"é".repeat(32769)}),
@@ -514,6 +560,14 @@ fn generation_dispatches_validated_requests_and_lists_models() {
         json!({"temperature":-1}),
         json!({"temperature":2.1}),
         json!({"images":[png,png,png,png,png]}),
+        json!({"images":["data:image/png;base64,iVBORw0KGgo="]}),
+        json!({"images":["data:image/jpeg;base64,/9j/"]}),
+        json!({"images":[url("image/png", &large), jpeg]}),
+        json!({"images":[url("image/jpeg", &wide)]}),
+        json!({"audio":"data:audio/wav;base64,UklGRgAAAABXQVZF"}),
+        json!({"audio":url("audio/wav", &generation_wav(16000, 3, 2))}),
+        json!({"audio":url("audio/wav", &generation_wav(8000, 1, 480002))}),
+        json!({"audio":url("audio/wav", &generation_wav(96000, 1, 2880002))}),
         json!({"images":[wav]}),
         json!({"audio":png}),
         json!({"audio":wav,"images":[png]}),
@@ -533,7 +587,7 @@ fn generation_dispatches_validated_requests_and_lists_models() {
     assert!(generator.0.borrow().is_empty());
     for row in [
         base,
-        json!({"model":"test_1-a","prompt":"Hi","images":[png,"data:image/jpeg;base64,/9j/"],"temperature":2,"max_tokens":2048}),
+        json!({"model":"test_1-a","prompt":"Hi","images":[png,jpeg],"temperature":2,"max_tokens":2048}),
         json!({"model":"test_1-a","prompt":"Hi","audio":wav}),
     ] {
         assert_schema("gateway", "generation_request", &row);
@@ -548,15 +602,12 @@ fn generation_dispatches_validated_requests_and_lists_models() {
         if row.get("images").is_some() {
             assert_eq!(input.max_tokens, 2048);
             assert_eq!(input.temperature.to_bits(), 2.0_f32.to_bits());
-            assert_eq!(
-                input.media,
-                vec![b"\x89PNG\r\n\x1a\n".to_vec(), b"\xff\xd8\xff".to_vec()]
-            );
+            assert_eq!(input.media, [png_bytes.clone(), jpeg_bytes.clone()]);
         } else {
             assert_eq!(input.max_tokens, 256);
             assert_eq!(input.temperature.to_bits(), 0.0_f32.to_bits());
             if input.audio {
-                assert_eq!(input.media, [b"RIFF\0\0\0\0WAVE".to_vec()]);
+                assert_eq!(input.media, std::slice::from_ref(&wav_bytes));
             } else {
                 assert!(input.media.is_empty());
             }

@@ -23,6 +23,7 @@ mod liquid;
 mod liquid_prompt;
 mod live;
 mod live_language;
+mod llama;
 pub use live_language::LiveLanguage;
 mod pressure;
 mod readings;
@@ -309,12 +310,7 @@ impl Inference for NativeInference {
         Box::pin(self.generation.clone().run(input))
     }
     fn generation_models(&self) -> ApiFuture<'_, Value> {
-        let store = self.generation.clone();
-        Box::pin(async move {
-            tokio::task::spawn_blocking(move || store.list())
-                .await
-                .map_err(|_| failure("Generation catalog worker failed"))?
-        })
+        Box::pin(self.generation.clone().list())
     }
 
     fn decide(

@@ -2,21 +2,41 @@ import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 import type { GatewayClient } from '../../lib/gateway';
+import type { GenerationCatalog } from '../../lib/types';
 import { SettingsPanel } from './SettingsLayout';
 import { SettingsItemList } from './SettingsSection';
 
 type Client = Pick<GatewayClient, 'generationModels'>;
 
+function backendHint({ id, available, media }: GenerationCatalog['backends'][number]) {
+  if (id === 'mlx') return available ? 'Text only.' : 'Set up the MLX runtime on an Apple Silicon Mac.';
+  if (!available) return 'Install matching libllama and GGML libraries on the gateway.';
+  return media ? 'Text and media.' : 'Text only. Add matching libmtmd for media.';
+}
+
+function modelLabel(model: GenerationCatalog['models'][number], catalog: GenerationCatalog) {
+  const mlx = model.backend === 'mlx';
+  if (!model.available) return `${mlx ? 'MLX safetensors' : 'GGUF'} · backend unavailable`;
+  if (mlx) return 'MLX safetensors · text only';
+  if (!model.projector) return 'GGUF · text only';
+  return catalog.backends.some((backend) => backend.id === model.backend && backend.media)
+    ? 'GGUF with media projector' : 'GGUF · projector present, media unavailable';
+}
+
 export function GenerationModelsPanel({ client }: { client: Client }) {
-  const [catalog, setCatalog] = useState<Awaited<ReturnType<Client['generationModels']>> | null>(null);
+  const [catalog, setCatalog] = useState<GenerationCatalog | null>(null);
   const [failed, setFailed] = useState(false);
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
+    setFailed(false);
+    setCatalog(null);
     async function read() {
       try {
         const result = await client.generationModels(controller.signal);
-        if (!controller.signal.aborted) setCatalog(result);
+        if (controller.signal.aborted) return;
+        if (Array.isArray(result.backends) && Array.isArray(result.models)) setCatalog(result);
+        else setFailed(true);
       } catch {
         if (!controller.signal.aborted) setFailed(true);
       }
@@ -28,23 +48,40 @@ export function GenerationModelsPanel({ client }: { client: Client }) {
   return (
     <SettingsPanel title="Generation models" isFoldable>
       <SettingsItemList>
-        {catalog?.models.map(({ id, projector }) => (
-          <div key={id} className="flex flex-wrap justify-between gap-2 px-3 py-2 sm:px-4">
-            <span className="break-all">{id}</span>
-            <Text variant="description">{projector ? 'GGUF with media projector' : 'GGUF · text only'}</Text>
+        {catalog?.backends.length === 0 && (
+          <Text as="p" variant="description" className="px-3 py-2 sm:px-4">No generation backends detected.</Text>
+        )}
+        {catalog?.backends.map((backend) => (
+          <div key={backend.id} className="space-y-1 px-3 py-2 [overflow-wrap:anywhere] sm:px-4">
+            <div className="flex flex-wrap justify-between gap-2">
+              <span>{backend.id === 'mlx' ? 'MLX' : backend.id} · {backend.available ? 'ready' : 'unavailable'}</span>
+              <Text variant="description">Devices: {backend.devices.join(', ') || 'none detected'}</Text>
+            </div>
+            {backend.reason && <Text as="p" variant="description">{backend.reason}</Text>}
+            <Text as="p" variant="description">{backendHint(backend)}</Text>
+          </div>
+        ))}
+        {catalog?.models.length === 0 && (
+          <Text as="p" variant="description" className="px-3 py-2 sm:px-4">No generation models found.</Text>
+        )}
+        {catalog?.models.map((model) => (
+          <div key={`model:${model.id}`} className="flex flex-wrap justify-between gap-2 px-3 py-2 sm:px-4">
+            <span className="break-all">{model.id}</span>
+            <Text variant="description">{modelLabel(model, catalog)}</Text>
           </div>
         ))}
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-4">
-          <Text as="p" variant="description" role="status">
+          <Text as="p" variant="description" role="status" className="[overflow-wrap:anywhere]">
             {failed ? 'Could not list generation models.' : !catalog ? 'Checking generation models…' : (
-              <>In the gateway home, add <code>models/generation/&lt;id&gt;/model.gguf</code>. For media, put the matching <code>mmproj.gguf</code> beside it.</>
+              <>
+                Ready means the backend is available. This check does not test model weights.<br />
+                In the gateway home, use one folder per model:<br />
+                llama.cpp: add <code>models/generation/&lt;id&gt;/model.gguf</code>. For media, add the matching <code>mmproj.gguf</code> beside it.<br />
+                MLX (Apple Silicon, text only): put <code>config.json</code>, <code>tokenizer.json</code>, <code>tokenizer_config.json</code> and the <code>*.safetensors</code> weights in <code>models/generation/&lt;id&gt;/</code>.
+              </>
             )}
           </Text>
-          <Button size="panel" variant="outline" disabled={!catalog && !failed} onClick={() => {
-            setFailed(false);
-            setCatalog(null);
-            setRefresh((n) => n + 1);
-          }}>{failed ? 'Retry' : 'Refresh'}</Button>
+          <Button size="panel" variant="outline" disabled={!catalog && !failed} onClick={() => setRefresh((n) => n + 1)}>{failed ? 'Retry' : 'Refresh'}</Button>
         </div>
       </SettingsItemList>
     </SettingsPanel>

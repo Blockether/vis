@@ -417,11 +417,19 @@ async fn infer_switches_models_and_media_per_call() {
 
 #[tool]
 async fn generate_inputs(cx: &CallContext, _: Empty) -> Result<Value> {
-    use vis_extension::services::Generate;
+    use vis_extension::services::{Generate, GenerationBackendId};
+    let backends = cx.generation_backends().await?;
+    assert_eq!(backends[0].id, GenerationBackendId::LlamaCpp);
+    assert!(backends[0].available && backends[0].media);
+    assert_eq!(backends[0].devices, ["cpu"]);
+    assert!(backends[0].reason.is_none());
+    assert_eq!(backends[1].id, GenerationBackendId::Mlx);
+    assert!(!backends[1].available);
+    assert_eq!(backends[1].reason.as_deref(), Some("Not installed"));
     let models = cx.generation_models().await?;
     let model = models
         .iter()
-        .find(|m| m.projector)
+        .find(|m| m.available && m.projector && m.backend == backends[0].id)
         .ok_or(Error::InvalidResult)?;
     let prompt = Generate::new(&model.id).prompt("describe");
     cx.generate(
@@ -451,8 +459,11 @@ async fn generate_lists_models_and_keeps_media_and_sampling_per_call() {
         host.bind(json!({"tools":[{"id":"generate_inputs"}]})).await.expect("bind");
         let call = host.call("one","generate_inputs",json!({})).await.expect("call");
         let generation = "eyJ0ZXh0IjoiZG9uZSIsInByb21wdF90b2tlbnMiOjMsImdlbmVyYXRlZF90b2tlbnMiOjF9";
+        let catalog = "eyJtb2RlbHMiOlt7ImlkIjoib21uaSIsInByb2plY3RvciI6dHJ1ZSwiYmFja2VuZCI6ImxsYW1hLmNwcCIsImF2YWlsYWJsZSI6dHJ1ZX1dLCJiYWNrZW5kcyI6W3siaWQiOiJsbGFtYS5jcHAiLCJhdmFpbGFibGUiOnRydWUsIm1lZGlhIjp0cnVlLCJkZXZpY2VzIjpbImNwdSJdLCJyZWFzb24iOm51bGx9LHsiaWQiOiJtbHgiLCJhdmFpbGFibGUiOmZhbHNlLCJtZWRpYSI6ZmFsc2UsImRldmljZXMiOltdLCJyZWFzb24iOiJOb3QgaW5zdGFsbGVkIn1dfQ==";
+        let list = json!({"method":"GET","route":"/v1/generate/models"});
         for (expected, content) in [
-            (json!({"method":"GET","route":"/v1/generate/models"}), "eyJtb2RlbHMiOlt7ImlkIjoib21uaSIsInByb2plY3RvciI6dHJ1ZX1dfQ=="),
+            (list.clone(), catalog),
+            (list, catalog),
             (json!({"method":"POST","route":"/v1/generate","body":{"model":"omni","prompt":"describe","max_tokens":512,"temperature":0.7,"images":["data:image/png;base64,YWJj","data:image/jpeg;base64,eHl6"]}}), generation),
             (json!({"method":"POST","route":"/v1/generate","body":{"model":"omni","prompt":"describe","audio":"data:audio/wav;base64,UklGRg=="}}), generation),
             (json!({"method":"POST","route":"/v1/generate","body":{"model":"humanizer","prompt":"rewrite"}}), generation),

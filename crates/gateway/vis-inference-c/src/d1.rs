@@ -29,7 +29,8 @@ struct Request {
     temperature: f32,
 }
 unsafe extern "C" {
-    fn d1_load_api(dir: *const c_char) -> c_int;
+    fn d1_load_api(dir: *const c_char, generate: bool) -> c_int;
+    fn d1_load_media(dir: *const c_char, generate: bool) -> bool;
     fn d1_open(model: *const c_char, projector: *const c_char, omni: c_int) -> *mut c_void;
     fn d1_close(model: *mut c_void);
     fn d1_eval(
@@ -96,25 +97,29 @@ fn pointers(items: &[CString]) -> Vec<*const c_char> {
     items.iter().map(|s| s.as_ptr()).collect()
 }
 impl Model {
-    fn initialize(lib: &Path) -> Result<(), Error> {
-        static READY: OnceLock<bool> = OnceLock::new();
+    fn initialize(lib: &Path, generate: bool, media: bool) -> Result<bool, Error> {
+        static LOADED: OnceLock<CString> = OnceLock::new();
         if !lib.is_absolute() {
             return Err(Error::Library);
         }
-        let dir = path(lib)?;
-        if !READY.get_or_init(|| {
-            let Ok(_guard) = crate::LLAMA_INIT.lock() else {
-                return false;
-            };
-            // SAFETY: this loader runs once, before any of its models, with a live C string.
-            unsafe { d1_load_api(dir.as_ptr()) == 0 }
-        }) {
+        let dir = path(&lib.canonicalize().map_err(|_| Error::Library)?)?;
+        let _guard = crate::LLAMA_INIT.lock().map_err(|_| Error::Library)?;
+        // Never mix a new directory's projector library with a live llama ABI.
+        if LOADED.get().is_some_and(|loaded| loaded != &dir) {
             return Err(Error::Library);
         }
-        Ok(())
+        // SAFETY: both loaders are serialized and publish disjoint slots once.
+        if unsafe { d1_load_api(dir.as_ptr(), generate) } != 0 {
+            return Err(Error::Library);
+        }
+        let dir = LOADED.get_or_init(|| dir);
+        // SAFETY: the lock is held and the absolute directory remains live.
+        Ok(media && unsafe { d1_load_media(dir.as_ptr(), generate) })
     }
     pub fn open(lib: &Path, model: &Path, projector: &Path, omni: bool) -> Result<Self, Error> {
-        Self::initialize(lib)?;
+        if !Self::initialize(lib, false, true)? {
+            return Err(Error::Library);
+        }
         let model = path(model)?;
         let projector = path(projector)?;
         // SAFETY: the loader is ready and both paths live through the call.

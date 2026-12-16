@@ -8066,11 +8066,11 @@
           "response_schema": "generation_models",
           "tag": "observation",
           "summary": "List generation models",
-          "description": "List installed local models and whether each has a projector. Starts no download.",
+          "description": "List installed models, backend readiness and detected devices. Does not download or test weights.",
           "section": "Generation",
           "statuses": {
             "200": {
-              "description": "Installed models."
+              "description": "Installed models and generation backends."
             },
             "503": {
               "schema": "error_response",
@@ -10622,6 +10622,13 @@
       ],
       "default": "int8"
     },
+    "generation_backend_id": {
+      "type": "string",
+      "enum": [
+        "llama.cpp",
+        "mlx"
+      ]
+    },
     "generation_model_id": {
       "type": "string",
       "pattern": "^[a-zA-Z0-9_-]{1,64}$"
@@ -10639,18 +10646,66 @@
               },
               "projector": {
                 "type": "boolean"
+              },
+              "backend": {
+                "$ref": "#/$defs/generation_backend_id"
+              },
+              "available": {
+                "type": "boolean",
+                "description": "The backend is ready. This does not test the model weights."
               }
             },
             "required": [
               "id",
-              "projector"
+              "projector",
+              "backend",
+              "available"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "backends": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/generation_backend_id"
+              },
+              "available": {
+                "type": "boolean"
+              },
+              "media": {
+                "type": "boolean"
+              },
+              "devices": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_-]*$"
+                }
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "available",
+              "media",
+              "devices",
+              "reason"
             ],
             "additionalProperties": false
           }
         }
       },
       "required": [
-        "models"
+        "models",
+        "backends"
       ],
       "additionalProperties": false
     },
