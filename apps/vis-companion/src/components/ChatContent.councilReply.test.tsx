@@ -19,6 +19,15 @@ const turn = {
 } as unknown as TranscriptTurn;
 
 describe('Council reply', () => {
+  it('justifies each authored Council line independently', () => {
+    const council = { ...turn.council!, content: 'First line.\nSecond line.' };
+    render(<AssistantMessage turn={{ ...turn, council }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Anti injection' }));
+    const lines = screen.getByRole('dialog').querySelectorAll('[data-council-body] p');
+    expect([...lines].map((line) => line.textContent)).toEqual(['First line.', 'Second line.']);
+    for (const line of lines) expect(line).toHaveClass('text-justify');
+  });
+
   // User report 2026-12-12: a Council message took its own row above the reply that
   // already named its sender. The sender is now a chip that opens the message.
   it('draws no row for the Council message', () => {

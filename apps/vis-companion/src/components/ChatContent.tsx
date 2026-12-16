@@ -176,10 +176,10 @@ import { cn } from '@/lib/utils';
 
 // Inline code flows with the line. A value longer than the column continues on the next
 // line, and the tint follows each fragment, so no box grows to the full column width.
-// It breaks at any character (`break-all`), so the prose line beside it fills the column.
+// Move a short identifier to the next line before breaking inside it.
 // It never gets a hyphen that the author did not write.
 const INLINE_CODE_CLASS =
-  'mx-px box-decoration-clone hyphens-manual rounded-none bg-result-path px-0.5 py-px font-mono font-medium text-result-path-foreground break-all';
+  'mx-px box-decoration-clone hyphens-manual rounded-none bg-result-path px-0.5 py-px font-mono font-medium text-result-path-foreground wrap-break-word';
 // Transcript nodes the stream appends rise + fade in instead of popping into
 // place. A keyframe animation (see `--animate-transcript-*` in index.css) plays
 // exactly once — on the element's first paint after insertion — so a re-render
@@ -992,7 +992,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
         {/* The table sits on the SAME step as the surrounding prose — hardcoding
             `text-ui` made a tool result's table one step BIGGER than the compact
             code blocks (`text-meta`) in the very same card.
-            A CELL IS NOT RUNNING PROSE. Inline `code` and links carry `break-all`,
+            A CELL IS NOT RUNNING PROSE. Links can carry `break-all`,
             which gives the auto layout a one-character column it is free to starve.
             the auto layout is free to starve. Measured at 390px: the file column got
             58px of a 366px bubble and painted `manifest.json` down six lines, while

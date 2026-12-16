@@ -428,6 +428,19 @@ describe('justified prose', () => {
 });
 
 describe('request and Markdown prose', () => {
+  it('justifies requests and answers on phones and caps gaps per line', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(width < 40rem)', addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    }));
+    const view = render(<><UserMessage>{paragraph}</UserMessage><Markdown>{coded}</Markdown></>);
+    await settle();
+    const [request, answer] = view.getAllByRole('paragraph');
+    expect(request).toHaveClass('text-justify');
+    expect(answer).toHaveClass('text-justify');
+    expect(endings(answer)).toEqual(['start', 'justify', 'justify', 'start']);
+    expect(answer.querySelector('code')).toHaveClass('wrap-break-word');
+  });
+
   it('keeps tabs and indented commands left-aligned', async () => {
     const text = `${paragraph}
   git  status

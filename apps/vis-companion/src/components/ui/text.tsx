@@ -36,4 +36,4 @@ export const LIST_EDGE = 'pl-3 sm:pl-4';
  * justification aligns it. Hyphenation and balanced wrapping fit narrow screens.
  * `JustifiedProse` aligns a line to the left when its word gaps would be too wide.
  */
-export const PROSE = 'hyphens-auto [hyphenate-limit-chars:6_3_3] text-start sm:text-justify text-pretty';
+export const PROSE = 'hyphens-auto [hyphenate-limit-chars:6_3_3] text-justify text-pretty';

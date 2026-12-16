@@ -9,8 +9,6 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { useMediaMatch } from '../lib/fit-rows';
-import { NARROW_SCREEN } from '../lib/transcript-outline';
 import { flushSync } from 'react-dom';
 
 type InlineProps = { children?: ReactNode; node?: { tagName?: string } };
@@ -755,8 +753,7 @@ export function JustifiedProse({
   enabled?: boolean;
 }) {
   const ref = useRef<HTMLParagraphElement & HTMLLIElement & HTMLSpanElement>(null);
-  const narrow = useMediaMatch(NARROW_SCREEN);
-  const content = useMemo(() => (enabled && !narrow ? inlineContent(children) : null), [children, enabled, narrow]);
+  const content = useMemo(() => (enabled ? inlineContent(children) : null), [children, enabled]);
   const signature = content?.signature ?? null;
   const [composition, setComposition] = useState<Composition | null>(null);
 
