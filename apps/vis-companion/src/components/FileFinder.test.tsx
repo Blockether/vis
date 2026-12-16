@@ -7,8 +7,9 @@ afterEach(cleanup);
 
 function setup(hasFiles = false) {
   const onOpen = vi.fn();
-  const suggestFiles = vi.fn(async (_sid: string, query: string) =>
-    (query ? ['src/lib/path.ts'] : ['README.md', 'src/lib/path.ts', 'src/app.ts'])
+  const suggestFiles = vi.fn(async (_sid: string, query: string, _signal?: AbortSignal, _limit?: number, hidden = false, folder?: string) =>
+    (query ? ['src/lib/path.ts'] : folder === 'src/' ? ['src/lib/', 'src/app.ts']
+      : folder === 'src/lib/' ? ['src/lib/path.ts'] : ['README.md', 'src/', 'scripts/', ...(hidden ? ['.github/', '.gitignore'] : [])])
       .map((name) => ({ name, size: '1KB', status: 'clean', age: '1d' })),
   );
   render(<FileFinder client={{ suggestFiles }} sid="s1" hasFiles={hasFiles} onOpen={onOpen} />);
@@ -19,16 +20,16 @@ it('groups paths under closed folders and opens the full nested path', async () 
   const { onOpen } = setup();
   fireEvent.click(await screen.findByText('src'));
   expect(screen.queryByText('path.ts')).toBeNull();
-  fireEvent.click(screen.getByText('lib'));
-  fireEvent.click(screen.getByText('path.ts'));
+  fireEvent.click(await screen.findByText('lib'));
+  fireEvent.click(await screen.findByText('path.ts'));
   expect(onOpen).toHaveBeenCalledWith('src/lib/path.ts');
 });
 
 it('keeps the expanded tree in place until the refreshed files arrive', async () => {
   const { suggestFiles } = setup();
   fireEvent.click(await screen.findByText('src'));
-  const file = screen.getByText('app.ts');
-  suggestFiles.mockResolvedValueOnce([{ name: 'src/new.ts', size: '1KB', status: 'clean', age: 'now' }]);
+  const file = await screen.findByText('app.ts');
+  suggestFiles.mockResolvedValueOnce([{ name: 'src/', size: '', status: '', age: '' }]).mockResolvedValueOnce([{ name: 'src/new.ts', size: '1KB', status: 'clean', age: 'now' }]);
   fireEvent.click(screen.getByLabelText('Refresh files'));
   expect(screen.queryByText('Loading files…')).toBeNull();
   expect(file).toBeVisible();
@@ -53,7 +54,13 @@ it('toggles hidden paths by button and keyboard without losing the query', async
   const toggle = screen.getByLabelText('Show hidden files');
   expect(toggle).toHaveAttribute('aria-pressed', 'false');
   fireEvent.click(toggle);
-  await waitFor(() => expect(suggestFiles).toHaveBeenLastCalledWith('s1', '', expect.anything(), 1000, true));
+  await waitFor(() => expect(suggestFiles).toHaveBeenLastCalledWith('s1', '', expect.anything(), 1000, true, '.'));
+  expect(await screen.findByText('.github')).toBeVisible();
+  expect(screen.getByText('.gitignore')).toBeVisible();
+  fireEvent.click(toggle);
+  await waitFor(() => expect(screen.queryByText('.github')).toBeNull());
+  expect(screen.getByText('scripts')).toBeVisible();
+  fireEvent.click(toggle);
   const field = screen.getByLabelText('Find files');
   fireEvent.change(field, { target: { value: 'path' } });
   fireEvent.keyDown(field, { metaKey: true, shiftKey: true, code: 'Period' });
@@ -66,13 +73,13 @@ it('toggles hidden paths by button and keyboard without losing the query', async
 it('expands, collapses and refreshes the indexed tree', async () => {
   const { suggestFiles } = setup();
   await screen.findByText('README.md');
-  fireEvent.click(screen.getByLabelText('Expand all folders'));
-  expect(screen.getByText('path.ts')).toBeVisible();
+  fireEvent.click(screen.getByLabelText('Expand visible folders'));
+  expect(await screen.findByText('app.ts')).toBeVisible();
   expect(screen.getByLabelText('Collapse all folders')).toHaveClass('aria-expanded:bg-accent');
   fireEvent.click(screen.getByLabelText('Collapse all folders'));
   expect(screen.queryByText('path.ts')).toBeNull();
   fireEvent.click(screen.getByLabelText('Refresh files'));
-  await waitFor(() => expect(suggestFiles).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(suggestFiles).toHaveBeenCalledTimes(4));
 });
 
 it('shows ranked search hits with their parent path even inside closed folders', async () => {

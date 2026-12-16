@@ -4263,10 +4263,10 @@ export class GatewayClient {
   // GET /v1/sessions/:sid/suggest?kind=file&q= — the SHARED fuzzy file index
   // (fff) behind the TUI `@` picker and the grep tool. Returns ranked
   // relative paths with size/age/git-status meta.
-  async suggestFiles(sid: string, query: string, signal?: AbortSignal, limit?: number, hidden = false): Promise<FileSuggestion[]> {
+  async suggestFiles(sid: string, query: string, signal?: AbortSignal, limit?: number, hidden = false, folder?: string): Promise<FileSuggestion[]> {
     const rows = await this.request<FileSuggestion[]>(
       'GET',
-      `/v1/sessions/${encodeURIComponent(sid)}/suggest?kind=file&q=${encodeURIComponent(query)}${limit ? `&limit=${limit}` : ''}${hidden ? '&is_hidden=true' : ''}`,
+      `/v1/sessions/${encodeURIComponent(sid)}/suggest?kind=file&q=${encodeURIComponent(query)}${limit ? `&limit=${limit}` : ''}${hidden ? '&is_hidden=true' : ''}${folder ? `&folder=${encodeURIComponent(folder)}` : ''}`,
       undefined,
       signal,
     );

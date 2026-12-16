@@ -17,6 +17,7 @@ import { FileBody, type LineComments } from "./FileView";
 import { FileTypeIcon } from "./icons";
 import { OpenInMenu } from "./OpenInMenu";
 import { Button, CloseButton } from "@/components/ui/button";
+import { ToggleGroup, ToggleGroupItem } from "./ui/toggle-group";
 import { isMarkdownMedia } from "../lib/artifacts";
 import { cn } from "@/lib/utils";
 
@@ -115,12 +116,14 @@ function OpenFileView({
         onFailure={read.setFailure}
       >
         {markdown && (
-          <Button variant="outline" size="inline" onClick={() => setPreview(!preview)}>
-            {preview ? "Source" : "Preview"}
-          </Button>
+          <ToggleGroup type="single" aria-label="Markdown view" className="shrink-0 flex-nowrap"
+            value={preview ? "preview" : "source"} onValueChange={(mode) => setPreview(mode === "preview")}>
+            <ToggleGroupItem value="source" className="mouse:h-6 text-meta">Source</ToggleGroupItem>
+            <ToggleGroupItem value="preview" className="mouse:h-6 text-meta">Preview</ToggleGroupItem>
+          </ToggleGroup>
         )}
       </FilePathBar>
-      <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-code py-1 font-mono text-chip">
+      <div className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", preview ? "bg-panel" : "bg-code py-1 font-mono text-chip")}>
         <FileBody
           client={client}
           path={file.path}

@@ -27,7 +27,7 @@ function fileIndex(rows: FileSuggestion[]) {
       folder.folders.set(name, child);
       folder = child;
     }
-    folder.files.push(file);
+    if (!file.name.endsWith('/')) folder.files.push(file);
   }
   return { root, paths };
 }
@@ -67,14 +67,25 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const rows = await client.suggestFiles(sid, query, controller.signal, query ? undefined : TREE_LIMIT, hidden);
+        const rows = query
+          ? await client.suggestFiles(sid, query, controller.signal, undefined, hidden)
+          : await client.suggestFiles(sid, '', controller.signal, TREE_LIMIT, hidden, '.');
+        if (!query) {
+          // Only descend into expanded folders still present after refresh.
+          for (const row of rows) {
+            if (controller.signal.aborted) return;
+            if (!row.name.endsWith('/') || !expanded.has(row.name)) continue;
+            const children = await client.suggestFiles(sid, '', controller.signal, TREE_LIMIT, hidden, row.name);
+            rows.push(...children.filter((child) => child.name.startsWith(row.name) && child.name !== row.name));
+          }
+        }
         if (!controller.signal.aborted) setResult({ rows, revision });
       } catch (cause) {
         if (!controller.signal.aborted) setResult({ rows: [], revision, error: cause instanceof Error ? cause.message : 'Cannot load files.' });
       }
     }, query ? 120 : 0);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [client, sid, query, show, revision, hidden]);
+  }, [client, sid, query, show, revision, hidden, expanded]);
 
   const { root, paths } = useMemo(() => fileIndex(result?.rows ?? []), [result]);
   const collapse = expanded.size > 0;
@@ -139,7 +150,7 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
             onClick={() => setVisible(!visible)}>
             <FileTreeIcon className="size-4" />
           </Button>
-        ) : <Button variant="ghost" size="icon" aria-label={collapse ? 'Collapse all folders' : 'Expand all folders'}
+        ) : <Button variant="ghost" size="icon" aria-label={collapse ? 'Collapse all folders' : 'Expand visible folders'}
           aria-expanded={!query && collapse} className={toggleClass}
           disabled={!!query || !paths.size} onClick={() => setExpanded(collapse ? new Set() : paths)}>
           {collapse ? <CollapseAllIcon className="size-4" /> : <ExpandAllIcon className="size-4" />}

@@ -168,6 +168,13 @@ impl FileGrant {
             }
             FileCall::Openers => Ok(openers::list()),
             FileCall::Suggest {
+                folder: Some(folder),
+                hidden,
+                limit,
+                ..
+            } => self.folder_rows(&folder, hidden, limit),
+            FileCall::Suggest {
+                folder: None,
                 query,
                 hidden,
                 limit,
@@ -343,6 +350,13 @@ impl FileGrant {
             }
             FileCall::Openers => Ok(openers::list()),
             FileCall::Suggest {
+                folder: Some(folder),
+                hidden,
+                limit,
+                ..
+            } => self.folder_rows(&folder, hidden, limit),
+            FileCall::Suggest {
+                folder: None,
                 query,
                 hidden,
                 limit,

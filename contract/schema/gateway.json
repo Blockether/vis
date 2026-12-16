@@ -6268,6 +6268,12 @@
               "description": "The file search text."
             },
             {
+              "name": "folder",
+              "in": "query",
+              "schema": { "type": "string" },
+              "description": "List direct entries in this session-relative folder instead of searching. Use . for the root. Directory names end in /."
+            },
+            {
               "name": "is_hidden",
               "in": "query",
               "schema": { "type": "boolean" },

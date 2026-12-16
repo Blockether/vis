@@ -49,6 +49,50 @@ impl FileGrant {
         Ok(json!({"path":path,"is_open":true}))
     }
 
+    pub(super) fn folder_rows(&self, folder: &str, hidden: bool, limit: usize) -> FileResult {
+        let path = self.path(folder, Access::Read, true)?;
+        let dir = directory(&path).map_err(sys)?;
+        self.authorize(&path, Access::Read, Some(&fs::fstat(&dir).map_err(sys)?))?;
+        let mut names = entries(&dir)?;
+        names.sort();
+        let mut rows = Vec::new();
+        for name in names {
+            let Some(label) = name.to_str() else { continue };
+            if !hidden && label.starts_with('.') {
+                continue;
+            }
+            let Ok(stat) = checked_stat(&dir, &name) else {
+                continue;
+            };
+            let child = path.join(&name);
+            if self.authorize(&child, Access::Read, Some(&stat)).is_err() {
+                continue;
+            }
+            let mut relative = child
+                .strip_prefix(&self.scope.root)
+                .map_err(|_| denied())?
+                .to_string_lossy()
+                .into_owned();
+            #[cfg(windows)]
+            {
+                relative = relative.replace('\\', "/");
+            }
+            let bytes = match kind(&stat) {
+                FileType::Directory => {
+                    relative.push('/');
+                    String::new()
+                }
+                FileType::RegularFile => size(stat.st_size as u64),
+                _ => continue,
+            };
+            rows.push(json!({"name":relative, "size":bytes, "age":"", "status":""}));
+            if rows.len() == limit {
+                break;
+            }
+        }
+        Ok(Value::Array(rows))
+    }
+
     pub(super) fn suggest(&self, query: &str, limit: usize, now_ms: u64, hidden: bool) -> Value {
         let settings = index::settings(&self.scope.root);
         self.suggest_with(query, limit, now_ms, hidden, &settings)
@@ -164,6 +208,7 @@ mod tests {
         };
         std::fs::create_dir(repo.join(".config")).unwrap();
         std::fs::write(repo.join(".config/test.txt"), "test").unwrap();
+        std::fs::create_dir(repo.join(".empty")).unwrap();
         let all = grant.suggest_with("", 100, 0, true, &settings);
         assert!(
             all.as_array()
@@ -171,6 +216,28 @@ mod tests {
                 .iter()
                 .any(|row| row["name"] == ".config/test.txt")
         );
+        let listing = grant.folder_rows(".", true, 100).unwrap();
+        assert!(
+            listing
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["name"] == ".empty/")
+        );
+        assert!(
+            !grant
+                .folder_rows(".", false, 100)
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["name"] == ".empty/")
+        );
+        assert_eq!(
+            grant.folder_rows(".config", true, 100).unwrap()[0]["name"],
+            ".config/test.txt"
+        );
+        assert!(grant.folder_rows("..", true, 100).is_err());
         let rows = grant.suggest_with("", 100, 0, false, &settings);
         let mut names: Vec<_> = rows
             .as_array()

@@ -79,9 +79,10 @@ describe("FilePanel", () => {
     show(gateway(), [{ path: NOTES }], NOTES);
     fireEvent.click(await screen.findByLabelText("Mark line 1"));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Draft" } });
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Preview" }));
+    expect(screen.getByRole("radio", { name: "Preview" })).toBeChecked();
     expect(await screen.findByRole("heading", { name: "Notes" })).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Source" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Source" }));
     expect(screen.getByRole("textbox")).toHaveValue("Draft");
   });
 
