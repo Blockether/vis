@@ -39,14 +39,18 @@ pub(super) const ROUTES: super::Area = &[
 
 /// The setting of an audited session that names its auditor.
 const AUDITOR: &str = "prompt_audit_auditor";
-const OPENED: &str = "prompt_audit_opened";
 
-pub(crate) async fn visible(g: &Gateway, sid: &str) -> bool {
-    g.services()
-        .store
-        .settings_read(SettingOwner::Session(sid.to_owned()))
-        .await
-        .is_ok_and(|settings| settings.contains_key(OPENED) || settings.contains_key(AUDITOR))
+/// The audit is a developer tool: a release gateway does not serve it.
+fn dev(g: &Gateway) -> Result<(), ApiError> {
+    if g.config.kind == crate::BuildKind::Dev {
+        Ok(())
+    } else {
+        Err(ApiError::new(
+            404,
+            "not-found",
+            "the prompt audit needs a developer build",
+        ))
+    }
 }
 
 /// The audit of one session: its facts, its ledger, its auditor and the parts of
@@ -153,6 +157,7 @@ fn decide<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
 
 fn resolve<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
+        dev(g)?;
         let id = path_id(p.clone(), "id");
         let audit = load(g, req, &path_id(p, "sid")).await?;
         let b = req.body_json().await?;
@@ -198,6 +203,7 @@ fn accept<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
 
 fn auditor<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
+        dev(g)?;
         let id = path_id(p, "sid");
         let session = sessions::lookup(g, &id)
             .await?
@@ -311,12 +317,13 @@ fn send<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
 
 /// Load the audit of a session: its ledger and every variant of its prompt.
 async fn load(g: &Gateway, req: &Request, id: &str) -> Result<Audit, ApiError> {
+    dev(g)?;
     let facts = sessions::lookup(g, id)
         .await?
         .ok_or_else(|| not_found("session", id))?;
     let ledger = g.services().audit.audit_read(facts.clone()).await?;
     let owner = SettingOwner::Session(facts.session.id.clone());
-    let settings = g.services().store.settings_read(owner.clone()).await?;
+    let settings = g.services().store.settings_read(owner).await?;
     let auditor = settings
         .get(AUDITOR)
         .and_then(Value::as_str)
@@ -324,13 +331,6 @@ async fn load(g: &Gateway, req: &Request, id: &str) -> Result<Audit, ApiError> {
     caller(req, &facts, auditor.as_deref())?;
     let base = baseline(&ledger);
     let variants = variants(g, &facts, &base).await?;
-    if !settings.contains_key(OPENED) {
-        let changes = BTreeMap::from([(OPENED.to_owned(), Some(json!(true)))]);
-        g.services()
-            .store
-            .settings_write(owner, settings, changes)
-            .await?;
-    }
     Ok(Audit {
         facts,
         ledger,
@@ -774,8 +774,19 @@ mod tests {
     }
 
     fn gateway(world: &Rc<World>) -> Gateway {
+        gateway_with(world, true)
+    }
+
+    fn gateway_with(world: &Rc<World>, dev: bool) -> Gateway {
         Gateway::with_services(
-            Config::default(),
+            Config {
+                kind: if dev {
+                    crate::BuildKind::Dev
+                } else {
+                    crate::BuildKind::Release
+                },
+                ..Config::default()
+            },
             Ports {
                 clock: Rc::new(ManualClock::new(1_000)),
                 random: Rc::new(CountedIds::default()),
@@ -1001,28 +1012,29 @@ mod tests {
     }
 
     #[test]
-    fn only_the_session_that_opened_the_audit_lists_it() {
+    fn only_a_developer_build_serves_the_audit_of_any_session() {
         let world = World::with_rules("rules");
-        let g = gateway(&world);
-        let listed = |id| {
-            let catalog = crate::testing::ready(crate::turns::slashes::catalog(
-                &g,
-                &facts(id),
-                crate::extensions::Channel::Web,
-            ))
-            .unwrap();
-            catalog["commands"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|row| row["name"] == "/prompt-audit")
-        };
-        assert!(!listed(LEADER));
         let path = format!("/v1/sessions/{LEADER}/prompt-audit");
+        let release = gateway_with(&world, false);
+        let (status, _) = crate::testing::ready(call(&release, "GET", &path, None, None)).unwrap();
+        assert_eq!(status, 404);
+        let g = gateway(&world);
         let (status, _) = crate::testing::ready(call(&g, "GET", &path, None, None)).unwrap();
         assert_eq!(status, 200);
-        assert!(listed(LEADER));
-        assert!(!listed(OTHER));
+    }
+
+    #[test]
+    fn no_session_lists_the_audit_command() {
+        let world = World::with_rules("rules");
+        let g = gateway(&world);
+        let catalog = crate::testing::ready(crate::turns::slashes::catalog(
+            &g,
+            &facts(LEADER),
+            crate::extensions::Channel::Web,
+        ))
+        .unwrap();
+        let commands = catalog["commands"].as_array().unwrap();
+        assert!(!commands.iter().any(|row| row["name"] == "/prompt-audit"));
     }
 
     #[test]

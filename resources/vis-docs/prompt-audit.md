@@ -10,7 +10,7 @@ The prompt audit shows every part of the system prompt, who owns it, and how man
 
 ## Open the audit
 
-Type `/prompt-audit` in the web Companion. After the audit opens, only that session suggests the command and shows **Prompt audit** in its session menu. It needs the web build that the gateway serves: `npm run build:web` writes `apps/vis-companion/dist-web`, while a plain `npm run build` shows the pairing screen. [Install or serve a web build](distributions.md)
+A developer build of the gateway, one built without a release tag, serves the audit. In the Companion, open **Prompt audit** from the menu of any session. There is no slash command. A release gateway hides the item and answers 404. The audit in the browser needs the web build that the gateway serves: `npm run build:web` writes `apps/vis-companion/dist-web`, while a plain `npm run build` shows the pairing screen. [Install or serve a web build](distributions.md)
 
 The panel lists one variant per runtime, as leader and as subagent.
 
@@ -55,7 +55,7 @@ Ask it what a part does, whether two parts overlap, or which part to cut. It rec
 
 ## HTTP
 
-All six calls go under `/v1/sessions/:sid/prompt-audit`.
+All six calls go under `/v1/sessions/:sid/prompt-audit`. A release gateway answers 404 to each. `/healthz` reports `protocol.dev`.
 
 | Call | Body | Answer |
 |---|---|---|

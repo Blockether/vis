@@ -85,19 +85,21 @@ function audit(overrides: Partial<PromptAuditState> = {}): PromptAuditState {
   };
 }
 
-/** Type a slash command and send it from the composer. */
-async function runCommand(command: string) {
-  const composer = await screen.findByLabelText('Message Vis');
-  fireEvent.change(composer, { target: { value: command } });
-  fireEvent.keyDown(composer, { key: 'Enter' });
+/** A gateway built without a release tag. */
+const devHealth = async () => ({ status: 'ok', protocol: { protocol: 25, dev: true } });
+
+/** Open Prompt audit from the session actions. */
+async function chooseAudit() {
+  fireEvent.click(await screen.findByRole('button', { name: /^Session actions/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Prompt audit' }));
 }
 
 /** The popup, once the screen opened it. */
 async function openAudit(client: Record<string, unknown>) {
   pointer('fine');
   const submitTurn = vi.fn(() => Promise.resolve(null));
-  renderSessionScreen({ client: { ...client, submitTurn } });
-  await runCommand('/prompt-audit');
+  renderSessionScreen({ client: { health: devHealth, ...client, submitTurn } });
+  await chooseAudit();
   const dialog = await screen.findByRole('dialog', { name: /prompt audit/i });
   return { dialog, submitTurn };
 }
@@ -106,27 +108,24 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('/prompt-audit', () => {
-  it('adds Prompt audit to session actions only after this session opens it', async () => {
+describe('Prompt audit', () => {
+  it('offers Prompt audit in every session of a developer gateway, with no command', async () => {
     pointer('fine');
-    let opened = false;
-    const slashes = vi.fn(async () => opened ? [{ name: '/prompt-audit', doc: 'Open audit' }] : []);
-    const promptAudit = vi.fn(async () => {
-      opened = true;
-      return audit();
-    });
-    renderSessionScreen({ client: { slashes, promptAudit } });
-    const actions = await screen.findByRole('button', { name: /^Session actions/ });
-    fireEvent.click(actions);
-    expect(screen.queryByRole('button', { name: 'Prompt audit' })).toBeNull();
-    fireEvent.keyDown(document, { key: 'Escape' });
-    await runCommand('/prompt-audit');
-    await screen.findByText('Rules');
-    fireEvent.keyDown(document, { key: 'Escape' });
-    fireEvent.click(actions);
-    fireEvent.click(await screen.findByRole('button', { name: 'Prompt audit' }));
+    const slashes = vi.fn(async () => []);
+    const promptAudit = vi.fn(async () => audit());
+    renderSessionScreen({ client: { health: devHealth, slashes, promptAudit } });
+    await chooseAudit();
     expect(await screen.findByText('Rules')).toBeVisible();
-    expect(promptAudit).toHaveBeenCalledTimes(2);
+    expect(promptAudit).toHaveBeenCalledWith('s1');
+  });
+
+  it('hides Prompt audit on a release gateway', async () => {
+    pointer('fine');
+    const health = async () => ({ status: 'ok', protocol: { protocol: 25, dev: false } });
+    renderSessionScreen({ client: { health, promptAudit: async () => audit() } });
+    fireEvent.click(await screen.findByRole('button', { name: /^Session actions/ }));
+    await screen.findByRole('button', { name: 'Settings' });
+    expect(screen.queryByRole('button', { name: 'Prompt audit' })).toBeNull();
   });
 
   it('opens the popup and sends no turn', async () => {

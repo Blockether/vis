@@ -60,14 +60,6 @@ pub async fn catalog(
         ] {
             commands.push(json!({"name":name,"doc":doc}));
         }
-        if crate::routes::prompt_audit::visible(g, &facts.session.id).await {
-            let (name, doc) = (
-                "/prompt-audit",
-                "Open the prompt audit: each system prompt part with its owner and tokens. \
-                 Decide, talk to the auditor, send changes to the agent.",
-            );
-            commands.push(json!({"name":name,"doc":doc}));
-        }
     }
     if g.services().turns.host_commands() {
         commands.extend([

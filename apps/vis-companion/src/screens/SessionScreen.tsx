@@ -1465,6 +1465,15 @@ export function SessionScreen({
   );
   const [artifactsOpen, setArtifactsOpen] = useState(false);
   const [promptAuditSid, setPromptAuditSid] = useState<string | null>(null);
+  // The prompt audit is a developer tool: only a gateway built without a release tag serves it.
+  const [devGateway, setDevGateway] = useState(false);
+  useEffect(() => {
+    const ctrl = new AbortController();
+    client.health(ctrl.signal, 60_000)
+      .then((health) => { if (!ctrl.signal.aborted) setDevGateway(health?.protocol?.dev === true); })
+      .catch(() => {});
+    return () => ctrl.abort();
+  }, [client]);
   const [linkedAttachmentId, setLinkedAttachmentId] = useState<string | null>(null);
   const [artifactLookup, setArtifactLookup] = useState<{ name: string; fallback?: () => void } | null>(null);
   // Read the full index only for the gallery or an unresolved file link.
@@ -4694,15 +4703,6 @@ export function SessionScreen({
     const submitEnded = (id: string) => endedTurnIdsRef.current.has(id) ||
       cachedTerminalTurn(client.base, sid, id) || settledTurnRow(turnsRef.current, id);
 
-    if (command === '/prompt-audit') {
-      // The audit is a popup over this session, so the turn is never sent.
-      setPrompt('');
-      setSlashDismissed(false);
-      setError(null);
-      setPromptAuditSid(sid);
-      return;
-    }
-
     if (command === '/sessions') {
       setPrompt('');
       onBack();
@@ -5196,7 +5196,7 @@ export function SessionScreen({
   const selectedSlash = slashMatches[Math.min(slashIndex, Math.max(0, slashMatches.length - 1))];
 
   function completeSlash(command: SlashCommand) {
-    const noArgs = new Set(['/help', '/sessions', '/prompt-audit']);
+    const noArgs = new Set(['/help', '/sessions']);
     const completed = command.name + (noArgs.has(command.name) ? '' : ' ');
     setPrompt(completed);
     setSlashIndex(0);
@@ -6620,9 +6620,7 @@ export function SessionScreen({
     returnTo: onReturn,
     exportSession: canExport ? askExport : undefined,
     onMenuOpen: () => { refreshSlashCommands(); void refreshAppLaunchers(); },
-    promptAudit: slashCommands.some((command) => command.name === '/prompt-audit')
-      ? () => setPromptAuditSid(sid)
-      : undefined,
+    promptAudit: devGateway ? () => setPromptAuditSid(sid) : undefined,
     settings: () => setSettingsOpen(true),
     toggleArtifacts: () => {
       setLinkedAttachmentId(null);

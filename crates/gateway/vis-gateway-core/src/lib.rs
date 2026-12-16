@@ -54,6 +54,14 @@ use vis_contract::{
 pub const DEFAULT_HOST: &str = "127.0.0.1";
 pub const DEFAULT_PORT: u16 = 7890;
 
+/// Whether the gateway binary carries a release tag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuildKind {
+    Release,
+    /// A build without a release tag. It serves developer tools such as the prompt audit.
+    Dev,
+}
+
 pub struct Config {
     pub host: String,
     pub port: u16,
@@ -64,6 +72,7 @@ pub struct Config {
     pub pid: Option<u32>,
     pub version: Option<String>,
     pub build: Option<String>,
+    pub kind: BuildKind,
     pub machine_name: Option<String>,
     /// A host can supply addresses in discovery order.
     pub addresses: Vec<String>,
@@ -81,6 +90,7 @@ impl Default for Config {
             pid: None,
             version: None,
             build: None,
+            kind: BuildKind::Release,
             machine_name: None,
             addresses: Vec::new(),
         }
@@ -244,7 +254,11 @@ impl Gateway {
     }
 
     pub fn protocol(&self) -> Value {
-        protocol::handshake(self.config.version.as_deref(), self.config.build.as_deref())
+        protocol::handshake(
+            self.config.version.as_deref(),
+            self.config.build.as_deref(),
+            self.config.kind == BuildKind::Dev,
+        )
     }
 
     pub fn verdict<'a>(&'a self, request: &'a Request) -> Verdict<'a> {

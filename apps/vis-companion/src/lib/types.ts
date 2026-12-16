@@ -1166,6 +1166,8 @@ export interface GatewayProtocol {
   min_client?: number;
   min_gateway?: number;
   version?: string;
+  /** A build without a release tag. It serves developer tools such as the prompt audit. */
+  dev?: boolean;
 }
 
 export interface GatewayHealth {

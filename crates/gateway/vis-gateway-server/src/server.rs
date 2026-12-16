@@ -33,7 +33,7 @@ use tokio::{
     task::JoinSet,
 };
 use vis_gateway_core::{
-    Body, Config, DEFAULT_HOST, Gateway, Peer, Ports, Request, Response,
+    Body, BuildKind, Config, DEFAULT_HOST, Gateway, Peer, Ports, Request, Response,
     ports::{Clock, LocalBoxFuture, Random, Readiness, Spawner},
     services::{ApiFuture, Services, SessionHost},
 };
@@ -770,6 +770,11 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
         pid: Some(std::process::id()),
         version: Some(release_version().into()),
         build: build_id(),
+        kind: if crate::release_tag().is_some() {
+            BuildKind::Release
+        } else {
+            BuildKind::Dev
+        },
         machine_name: None,
         addresses,
     };

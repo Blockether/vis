@@ -4,8 +4,8 @@ use crate::{
 };
 use serde_json::{Value, json};
 
-pub(crate) fn handshake(version: Option<&str>, build: Option<&str>) -> Value {
-    json!({"protocol": PROTOCOL, "min_client": MIN_CLIENT, "min_gateway": MIN_GATEWAY, "version": version, "build": build})
+pub(crate) fn handshake(version: Option<&str>, build: Option<&str>, dev: bool) -> Value {
+    json!({"protocol": PROTOCOL, "min_client": MIN_CLIENT, "min_gateway": MIN_GATEWAY, "version": version, "build": build, "dev": dev})
 }
 
 #[derive(Debug)]

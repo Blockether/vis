@@ -12812,6 +12812,10 @@
             "string",
             "null"
           ]
+        },
+        "dev": {
+          "type": "boolean",
+          "description": "The gateway is a build without a release tag. It serves developer tools such as the prompt audit."
         }
       },
       "required": [
@@ -12819,7 +12823,8 @@
         "min_client",
         "min_gateway",
         "version",
-        "build"
+        "build",
+        "dev"
       ]
     },
     "gateway_metrics": {
@@ -22103,10 +22108,15 @@
         },
         "version": {
           "type": "string"
+        },
+        "dev": {
+          "type": "boolean",
+          "description": "The gateway is a build without a release tag. It serves developer tools such as the prompt audit."
         }
       },
       "required": [
         "build",
+        "dev",
         "min_client",
         "min_gateway",
         "protocol",
