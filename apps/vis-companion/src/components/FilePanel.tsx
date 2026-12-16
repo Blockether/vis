@@ -116,10 +116,10 @@ function OpenFileView({
         onFailure={read.setFailure}
       >
         {markdown && (
-          <ToggleGroup type="single" aria-label="Markdown view" className="shrink-0 flex-nowrap"
+          <ToggleGroup type="single" variant="pill" aria-label="Markdown view"
             value={preview ? "preview" : "source"} onValueChange={(mode) => setPreview(mode === "preview")}>
-            <ToggleGroupItem value="source" className="mouse:h-6 text-meta">Source</ToggleGroupItem>
-            <ToggleGroupItem value="preview" className="mouse:h-6 text-meta">Preview</ToggleGroupItem>
+            <ToggleGroupItem value="source">Source</ToggleGroupItem>
+            <ToggleGroupItem value="preview">Preview</ToggleGroupItem>
           </ToggleGroup>
         )}
       </FilePathBar>

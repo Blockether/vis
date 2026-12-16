@@ -77,6 +77,8 @@ describe("FilePanel", () => {
 
   it("renders Markdown and keeps a pending line comment when returning to source", async () => {
     show(gateway(), [{ path: NOTES }], NOTES);
+    const modes = await screen.findByRole("radiogroup", { name: "Markdown view" });
+    expect(modes).toHaveClass("rounded-full", "border", "divide-x", "mouse:h-5");
     fireEvent.click(await screen.findByLabelText("Mark line 1"));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Draft" } });
     fireEvent.click(screen.getByRole("radio", { name: "Preview" }));

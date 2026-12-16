@@ -1,6 +1,6 @@
 import { createContext } from 'react';
 
-export type ToggleGroupVariant = 'default' | 'segments';
+export type ToggleGroupVariant = 'default' | 'segments' | 'pill';
 
 export const ToggleGroupContext = createContext<{
   type: 'single' | 'multiple';

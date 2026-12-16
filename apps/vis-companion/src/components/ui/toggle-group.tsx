@@ -43,7 +43,7 @@ function moveFocus(event: KeyboardEvent<HTMLDivElement>) {
 }
 
 /**
- * Both layouts share their frame lines. Default groups move focus with arrow keys.
+ * Default and pill groups move focus with arrow keys.
  * The segments layout keeps each cell in the tab order.
  */
 export const ToggleGroup = forwardRef<HTMLDivElement, ToggleGroupProps>(function ToggleGroup({
@@ -97,7 +97,7 @@ export const ToggleGroup = forwardRef<HTMLDivElement, ToggleGroupProps>(function
         className={cn(toggleGroupVariants({ variant }), className)}
         onKeyDown={(event) => {
           onKeyDown?.(event);
-          if (!event.defaultPrevented && !disabled && variant === 'default') moveFocus(event);
+          if (!event.defaultPrevented && !disabled && variant !== 'segments') moveFocus(event);
         }}
         {...props}
       >
@@ -121,7 +121,7 @@ export const ToggleGroupItem = forwardRef<HTMLButtonElement, ToggleGroupItemProp
   if (!group) throw new Error('ToggleGroupItem requires a ToggleGroup.');
   const pressed = group.values.has(value);
   const single = group.type === 'single';
-  const roving = single && group.variant === 'default';
+  const roving = single && group.variant !== 'segments';
   const isDisabled = disabled || group.disabled;
   const Component = asChild ? Slot : 'button';
   return (
