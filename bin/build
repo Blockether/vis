@@ -4,7 +4,6 @@ set -eu
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 
-if [ -n "${VIS_BUILD_JOBS:-}" ]; then export CARGO_BUILD_JOBS="$VIS_BUILD_JOBS"; fi
 mac_outline=-Cllvm-args=-machine-outliner-reruns=4
 
 # Keep the old source names in release panic messages, not in compiler diagnostics.
@@ -96,7 +95,7 @@ case "$std" in
                     fi ;;
             esac
         fi
-        exec cargo build "$@" ;;
+        exec cargo build ${VIS_BUILD_JOBS:+"-j$VIS_BUILD_JOBS"} "$@" ;;
     small)
         if [ "$profile" != release ] || [ -z "$target" ]; then
             echo 'build: VIS_RELEASE_STD=small needs --release and an explicit --target' >&2
@@ -126,6 +125,6 @@ case "$std" in
         fi
         export VIS_SMALL_STD=1
         echo 'build: cargo nightly with a size-optimized standard library' >&2
-        exec cargo "+$nightly" build \
+        exec cargo "+$nightly" build ${VIS_BUILD_JOBS:+"-j$VIS_BUILD_JOBS"} \
             -Zbuild-std=std,panic_abort -Zbuild-std-features=optimize_for_size "$@" ;;
 esac

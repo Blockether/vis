@@ -613,7 +613,8 @@ async fn model_settings(
         if let Ok(config) = read {
             let text = |id| global_value(&config, id).and_then(|v| v.as_str().map(str::to_owned));
             let idle = vis_inference::ModelIdle::from_settings(
-                builtins().iter()
+                builtins()
+                    .iter()
                     .map(|spec| spec.id.as_str())
                     .filter(|id| id.starts_with("engine_idle_"))
                     .filter_map(|id| text(id).map(|value| (id, value))),

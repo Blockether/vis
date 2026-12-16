@@ -33,6 +33,11 @@ printf '%s\n' 'host: aarch64-apple-darwin'
 EOF
 chmod +x "$TMP/cargo" "$TMP/rustc" "$TMP/rustup"
 cd "$ROOT"
+step='debug build uses Cargo defaults'
+VIS_BUILD_JOBS= bin/build -p vis-gateway-server
+printf '%s\n' cargo build -p vis-gateway-server > "$TMP/expected"
+diff -u "$TMP/expected" "$TRACE"
+: > "$TRACE"
 step='stable host release command'
 set -- --release -p vis-gateway-server --bin vis
 bin/build "$@"
