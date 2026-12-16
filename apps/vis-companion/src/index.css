@@ -868,6 +868,20 @@ ol.markdown-list > li::before {
   margin-block: 0.125rem 0;
 }
 
+/* Chrome clips the scaled sandbox surface before painting it. The frame's
+   clip-path bounds the visible document to the original file pane. */
+:where(body, .overflow-hidden, .overflow-auto):has(iframe[data-scaled-preview]) {
+  overflow: clip;
+  overflow-clip-margin: 400vmax;
+}
+.overflow-auto:has(> iframe[data-scaled-preview]) {
+  position: relative;
+}
+iframe[data-scaled-preview] {
+  position: absolute;
+  inset: 0 auto auto 0;
+}
+
 @layer base {
   html {
     -webkit-text-size-adjust: 100%;

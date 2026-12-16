@@ -52,6 +52,26 @@ it.each(['page.html', 'page.HTM'])('opens %s only on request in an isolated scri
   expect(readPath).toHaveBeenCalledOnce();
 });
 
+it('compensates only for a sandbox viewport reduced by the device scale', async () => {
+  vi.stubGlobal('devicePixelRatio', 3);
+  try {
+    const path = 'page.html';
+    const readPath = vi.fn().mockResolvedValue({ kind: 'text', path, first_line: 1, lines: ['Hello'], is_truncated: false });
+    render(<FilePreview client={gateway({ readPath })} sid="s1" path={path} onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'HTML preview' }));
+    const probe = document.querySelector<HTMLIFrameElement>('iframe[aria-hidden="true"]');
+    expect(probe).not.toBeNull();
+    const frame = document.querySelector<HTMLIFrameElement>('iframe[title="page.html"]');
+    fireEvent(window, new MessageEvent('message', { source: frame!.contentWindow, data: { previewWidth: 100 } }));
+    expect(frame!.style.width).toBe('');
+    fireEvent(window, new MessageEvent('message', { source: probe!.contentWindow, data: { previewWidth: 100 } }));
+    expect(frame!.style.width).toBe('300%');
+    expect(frame!.style.height).toBe('300%');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('does not execute a partial HTML file', async () => {
   const path = 'page.html';
   const readPath = vi.fn().mockResolvedValue({ kind: 'text', path, first_line: 1, lines: ['partial'], is_truncated: true });
