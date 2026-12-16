@@ -62,6 +62,22 @@ type Props = {
   hasFiles: boolean;
 };
 
+async function readFiles(client: Props['client'], sid: string, query: string, hidden: boolean, expanded: Set<string>, signal: AbortSignal) {
+  const rows = query
+    ? await client.suggestFiles(sid, query, signal, undefined, hidden)
+    : await client.suggestFiles(sid, '', signal, TREE_LIMIT, hidden, '.');
+  if (!query) {
+    // Only descend into expanded folders still present after refresh.
+    for (const row of rows) {
+      if (signal.aborted) return [];
+      if (!row.name.endsWith('/') || !expanded.has(row.name)) continue;
+      const children = await client.suggestFiles(sid, '', signal, TREE_LIMIT, hidden, row.name);
+      rows.push(...children.filter((child) => child.name.startsWith(row.name) && child.name !== row.name));
+    }
+  }
+  return rows;
+}
+
 export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
   const key = (field: string) => client.base ? JSON.stringify([client.base, sid, 'finder', field]) : null;
   const [query, setQuery] = useVisitState(key('query'), '');
@@ -89,27 +105,16 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
     key('result'), undefined,
   );
   const tree = useRef<HTMLElement>(null);
-  const [position] = useVisitState(key('scroll'), () => ({ top: 0 }));
+  const [position, setPosition] = useVisitState(key('scroll'), 0);
   useLayoutEffect(() => {
-    if (show && tree.current) tree.current.scrollTop = position.top;
+    if (show && tree.current) tree.current.scrollTop = position;
   }, [show, position]);
   useEffect(() => {
     if (!show) return;
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const rows = query
-          ? await client.suggestFiles(sid, query, controller.signal, undefined, hidden)
-          : await client.suggestFiles(sid, '', controller.signal, TREE_LIMIT, hidden, '.');
-        if (!query) {
-          // Only descend into expanded folders still present after refresh.
-          for (const row of rows) {
-            if (controller.signal.aborted) return;
-            if (!row.name.endsWith('/') || !expanded.has(row.name)) continue;
-            const children = await client.suggestFiles(sid, '', controller.signal, TREE_LIMIT, hidden, row.name);
-            rows.push(...children.filter((child) => child.name.startsWith(row.name) && child.name !== row.name));
-          }
-        }
+        const rows = await readFiles(client, sid, query, hidden, expanded, controller.signal);
         if (!controller.signal.aborted) setResult({ rows, revision });
       } catch (cause) {
         if (!controller.signal.aborted) setResult({ rows: [], revision, error: cause instanceof Error ? cause.message : 'Cannot load files.' });
@@ -121,7 +126,7 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
   const { root, paths } = useMemo(() => fileIndex(result?.rows ?? []), [result]);
   const collapse = expanded.size > 0;
   function search(value: string) {
-    position.top = 0;
+    setPosition(0);
     setQuery(value);
     setResult(undefined);
   }
@@ -190,7 +195,7 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
           {collapse ? <CollapseAllIcon className="size-4" /> : <ExpandAllIcon className="size-4" />}
         </Button>}
       </div>
-      {show && <nav ref={tree} onScroll={(event) => { position.top = event.currentTarget.scrollTop; }}
+      {show && <nav ref={tree} onScroll={(event) => { setPosition(event.currentTarget.scrollTop); }}
         aria-label="Project files" className={`min-h-0 overflow-y-auto overscroll-contain px-2 pb-2 text-ui ${hasFiles ? 'max-h-[45%]' : 'flex-1'}`}>
         {result?.error ? <p role="alert" className="p-2 text-err">{result.error}</p> : !result?.rows.length ? (
           <p className="p-2 text-dialog-hint">{result ? 'No matching files.' : 'Loading files…'}</p>
