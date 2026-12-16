@@ -24,7 +24,7 @@ flowchart LR
 
 | Crate | Owns |
 | --- | --- |
-| `vis-contract` | Routes, wire types, bounds, errors. `xtask` generates from `contract/`. |
+| `vis-contract` | Routes, wire types, bounds, errors. `vis-gen` generates from `contract/`. |
 | `vis-codec` | Pure JSON wire rules, canonical and ordered JSON, ETags, Zstandard and SSE frames. |
 | `vis-gateway-core` | Gateway behavior from request to response or event stream. |
 | `vis-engine` | Turn state and request preparation. It masks through the host before inspection and drops stale cache data after edits. |

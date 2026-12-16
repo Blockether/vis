@@ -661,8 +661,6 @@ def asset_owner(file):
     if "crates" not in parts[:-1]:
         return None
     member = parts[parts.index("crates") + 1:]
-    if member[0] == "xtask":
-        return "xtask"
     if len(member) > 2 and member[1].startswith("vis-"):
         return member[1].replace("-", "_")
     return None

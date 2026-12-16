@@ -4412,6 +4412,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "vis-dev"
+version = "1.8.0"
+dependencies = [
+ "libc",
+ "pulldown-cmark",
+ "serde_json",
+ "vis-codec",
+ "zstd",
+]
+
+[[package]]
 name = "vis-engine"
 version = "1.8.0"
 dependencies = [
@@ -5386,17 +5397,6 @@ dependencies = [
  "rusticata-macros",
  "thiserror 2.0.21",
  "time",
-]
-
-[[package]]
-name = "xtask"
-version = "1.8.0"
-dependencies = [
- "libc",
- "pulldown-cmark",
- "serde_json",
- "vis-codec",
- "zstd",
 ]
 
 [[package]]

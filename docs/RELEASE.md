@@ -156,7 +156,7 @@ recipe must match. The agent and Companion embed the commit, so they build again
 | Runners | The local `vis-macos-arm64` runner builds the agent, packs and signs the Mac release and tests installation. A hosted Mac builds the TUI and runs routine CI. CI runs the full check, jail tests and Windows smoke nightly, on manual dispatch and on `v*` tags. Branch pushes and pull requests run the small check. |
 
 Create the tag and draft before publishing. The `promote` job replaces the draft's notes with the
-tag's `CHANGELOG.md` section from `xtask changelog notes <tag>`. The section comes from the
+tag's `CHANGELOG.md` section from `vis-changelog notes <tag>`. The section comes from the
 `Changelog:` and `Breaking:` commit trailers; see `.agents/skills/vis-release/SKILL.md`.
 
 ```sh

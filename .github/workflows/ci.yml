@@ -26,9 +26,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all -- --check
       - run: bin/check-layout
-      - run: cargo run --locked -j2 -p xtask -- gen --check
-      - run: cargo run --locked -j2 -p xtask -- runtime-names
-      - run: cargo run --locked -j2 -p xtask -- lint-ratchet
+      - run: cargo run --bin vis-gen -- --check
+      - run: cargo run --bin vis-runtime-names
+      - run: cargo run --bin vis-lint-ratchet
       - run: bin/check-reasons
       - run: bin/test-check
       - run: npm install -g @ast-grep/cli@0.51.3
@@ -225,7 +225,7 @@ jobs:
       - name: Time the gateway against the regression limits
         run: |
           jail="$RUNNER_TEMP/vis-linux-jail"
-          cargo run -j2 --locked -p xtask -- bench run --quick --only cold,session,turn,queue,reads \
+          cargo run --bin vis-bench -- run --quick --only cold,session,turn,queue,reads \
             --vis target/release/vis --runtimes "$jail/runtimes" --resources "$jail" \
             --check tools/bench/thresholds.json --json target/bench.json
       - name: Keep the timing report

@@ -1,4 +1,4 @@
-//! Render the user manual: `cargo run -p xtask -- manual <out-dir>`.
+//! Render the user manual: `cargo run --bin vis-manual -- <out-dir>`.
 //!
 //! Inputs: the Markdown pages, `site.json` and `assets/` in `resources/vis-docs`,
 //! and the manual pages of installed runtime packages (`--packages`).
@@ -93,8 +93,15 @@ impl Mode {
     }
 }
 
+mod manual_md;
+mod openapi;
+
+fn main() -> std::io::Result<()> {
+    vis_dev::run(|root, args| run(root, args).map_err(std::io::Error::other))
+}
+
 /// Run the `manual` task.
-pub(crate) fn run(root: &Path, args: &[&str]) -> Result<()> {
+fn run(root: &Path, args: &[&str]) -> Result<()> {
     let options = parse_args(root, args)?;
     let site = collect(&options.docs, options.packages.as_deref())?;
     if options.public {
@@ -142,7 +149,7 @@ fn parse_args(root: &Path, args: &[&str]) -> Result<Options> {
         }
     }
     let out = out.ok_or_else(|| {
-        "usage: xtask manual <out-dir> [--docs <dir>] [--packages <dir>] [--source <id>] \
+        "usage: vis-manual <out-dir> [--docs <dir>] [--packages <dir>] [--source <id>] \
          [--public] [--source-json <file>]"
             .to_owned()
     })?;
@@ -1215,7 +1222,7 @@ fn write_public(root: &Path, out: &Path, docs: &Path, site: &Site) -> Result<()>
         search_json(site, Mode::Public).as_bytes(),
     )?;
     // The public site has no gateway, so it publishes the gateway contract itself.
-    let openapi = crate::openapi::generate(root, &crate::openapi::read_schema(root, "gateway"));
+    let openapi = openapi::generate(root, &openapi::read_schema(root, "gateway"));
     write_file(&out.join("openapi.json"), openapi.as_bytes())?;
     for page in &site.pages {
         write_file(

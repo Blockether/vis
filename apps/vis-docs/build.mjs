@@ -45,17 +45,15 @@ if (store) {
 
 const dist = new URL('./dist/', import.meta.url);
 await rm(dist, { recursive: true, force: true });
-// Use the gateway manual renderer (xtask manual), not a second Markdown implementation.
+// Use the gateway manual renderer (vis-manual), not a second Markdown implementation.
 execFileSync(
   'cargo',
   [
     'run',
-    '--locked',
     '-q',
-    '-p',
-    'xtask',
+    '--bin',
+    'vis-manual',
     '--',
-    'manual',
     fileURLToPath(dist),
     '--public',
     '--source-json',

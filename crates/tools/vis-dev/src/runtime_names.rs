@@ -30,7 +30,15 @@ struct Scan {
     other: BTreeMap<String, usize>,
 }
 
-pub(crate) fn check(root: &Path, lower: bool) -> io::Result<()> {
+fn main() -> io::Result<()> {
+    vis_dev::run(|root, args| match args {
+        [] => check(root, false),
+        ["--lower"] => check(root, true),
+        _ => Err(io::Error::other("usage: vis-runtime-names [--lower]")),
+    })
+}
+
+fn check(root: &Path, lower: bool) -> io::Result<()> {
     let mut value: Value = serde_json::from_slice(&fs::read(root.join(BASELINE))?)?;
     let allowed = Scan {
         named: serde_json::from_value(value["named"].take())?,
@@ -88,7 +96,7 @@ fn scan(root: &Path) -> io::Result<Scan> {
             "CHANGELOG.md",
             "apps/vis-companion/CHANGELOG.md",
             "contract/engine/runtimes.lock",
-            "crates/xtask/src/runtime_names.rs",
+            "crates/tools/vis-dev/src/runtime_names.rs",
         ]
         .contains(&path)
             || sdk_recording(path)
@@ -118,9 +126,9 @@ fn scan(root: &Path) -> io::Result<Scan> {
             continue;
         };
         let text = if path == DISTRIBUTION {
-            let mut value: serde_json::Value = serde_json::from_str(&text)?;
+            let mut value: Value = serde_json::from_str(&text)?;
             if value["runtime"].is_string() {
-                value["runtime"] = serde_json::Value::Null;
+                value["runtime"] = Value::Null;
             }
             serde_json::to_string_pretty(&value)?
         } else {

@@ -1,3 +1,3 @@
-# Generated files: keep our side in a merge, then run `cargo run -p xtask -- gen` (bin/check sets the driver).
+# Generated files: keep our side in a merge, then run `cargo run --bin vis-gen` (bin/check sets the driver).
 *.gen.* merge=vis-gen
 *_gen.rs merge=vis-gen

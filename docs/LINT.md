@@ -11,15 +11,15 @@ Local `bin/check` checks tracked files, whitespace, lint reasons and shell synta
 `[workspace.lints]` in `Cargo.toml` denies strict lints with zero findings, including pedantic, nursery and restriction lints such as `todo`, `unimplemented`, `dbg_macro`, `get_unwrap`, `mem_forget` and `large_futures`.
 
 ```sh
-cargo run -p xtask -- lint-ratchet           # fails when a count goes up
-cargo run -p xtask -- lint-ratchet --lower   # writes the lower counts for this OS
+cargo run --bin vis-lint-ratchet --           # fails when a count goes up
+cargo run --bin vis-lint-ratchet -- --lower   # writes the lower counts for this OS
 ```
 
 | Ratchet | Details |
 | --- | --- |
 | Baseline | `tools/lint-ratchet.json` keeps non-test counts by lint, crate and OS. |
 | Scope | Workspace, in `target/lint-ratchet`. |
-| Counted lints | `LINTS` in `crates/xtask/src/lint_ratchet.rs` lists `unwrap_used`, `expect_used`, `panic`, `unreachable`, `indexing_slicing`, `string_slice`, `arithmetic_side_effects`, `as_conversions`, `cast_*`, `print_stdout`, `print_stderr`, `exit`, unsafe documentation lints, `unreachable_pub`, `unused_qualifications` and the generated code lints below. |
+| Counted lints | `LINTS` in `crates/tools/vis-dev/src/lint_ratchet.rs` lists `unwrap_used`, `expect_used`, `panic`, `unreachable`, `indexing_slicing`, `string_slice`, `arithmetic_side_effects`, `as_conversions`, `cast_*`, `print_stdout`, `print_stderr`, `exit`, unsafe documentation lints, `unreachable_pub`, `unused_qualifications` and the generated code lints below. |
 | Lower counts | Use `--lower` in the same commit when prompted. At zero on every OS, move the lint to `deny` in `Cargo.toml` and remove it from `LINTS`. |
 | OS | `cfg(target_os)` gives `macos`, `linux` and `windows` separate counts. CI checks Linux. `bin/check --full` checks Windows via `x86_64-pc-windows-gnullvm`. From macOS, use `--target <triple>` and a cross C compiler such as `zig cc` via `CC_x86_64_unknown_linux_gnu`. |
 | Denied lints | Pass on all `bin/check` lint targets (host and Windows with `--all-features`). For an exception, use `#[expect(clippy::<lint>, reason = "...")]` at the site. |

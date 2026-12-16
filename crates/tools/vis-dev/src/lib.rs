@@ -1,0 +1,27 @@
+//! Common paths and arguments for standalone development binaries.
+use std::io;
+use std::path::{Path, PathBuf};
+
+#[path = "../../../../tools/testenv/workspace.rs"]
+mod workspace;
+
+/// Run a command from any directory in the checkout.
+pub fn run(command: fn(&Path, &[&str]) -> io::Result<()>) -> io::Result<()> {
+    let root = workspace::current_workspace()?;
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    command(&root, &args)
+}
+
+/// Cargo output: `CARGO_TARGET_DIR` when set, else `target` in the checkout.
+pub fn build_dir(root: &Path) -> PathBuf {
+    root.join(std::env::var_os("CARGO_TARGET_DIR").unwrap_or_else(|| "target".into()))
+}
+
+#[cfg(test)]
+#[test]
+fn workspace_root_is_found_from_a_nested_directory() {
+    let root = workspace::current_workspace().unwrap();
+    let nested = root.join("crates/tools/vis-dev/src");
+    assert_eq!(workspace::find_workspace(&nested), Some(root.as_path()));
+}

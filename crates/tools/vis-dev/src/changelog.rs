@@ -4,10 +4,10 @@
 //! `Changelog: none`. A change that needs action from users also carries
 //! `Breaking: <what to do>`. `bin/check-commit-message` enforces both forms.
 //!
-//!   xtask changelog draft [<from>..<to>]           print the section from the trailers
-//!   xtask changelog release <version> [--date D]   write the section into CHANGELOG.md
-//!   xtask changelog notes <version>                print one section: the release notes
-//!   xtask changelog check                          the workspace version has its section
+//!   vis-changelog draft [<from>..<to>]           print the section from the trailers
+//!   vis-changelog release <version> [--date D]   write the section into CHANGELOG.md
+//!   vis-changelog notes <version>                print one section: the release notes
+//!   vis-changelog check                          the workspace version has its section
 
 use std::collections::BTreeMap;
 use std::io::{self, Write as _};
@@ -28,7 +28,11 @@ const KINDS: [&str; 5] = [
 /// Commit types whose message must say what changes for users.
 pub(crate) const NOTED_TYPES: [&str; 3] = ["feat", "fix", "perf"];
 
-pub(crate) fn run(root: &Path, args: &[&str]) -> io::Result<()> {
+fn main() -> io::Result<()> {
+    vis_dev::run(run)
+}
+
+fn run(root: &Path, args: &[&str]) -> io::Result<()> {
     match args {
         ["draft"] => draft(root, None),
         ["draft", range] => draft(root, Some(range)),
@@ -43,7 +47,7 @@ pub(crate) fn run(root: &Path, args: &[&str]) -> io::Result<()> {
         }
         ["check"] => check(root),
         _ => Err(io::Error::other(
-            "usage: xtask changelog draft [<from>..<to>] | release <version> [--date YYYY-MM-DD] | notes <version> | check",
+            "usage: vis-changelog draft [<from>..<to>] | release <version> [--date YYYY-MM-DD] | notes <version> | check",
         )),
     }
 }
@@ -391,7 +395,7 @@ fn problems(text: &str, version: &str) -> Option<String> {
     }
     if section(text, version).is_none() {
         return Some(format!(
-            "{FILE} has no section for {version}: run `cargo run -p xtask -- changelog release {version}`"
+            "{FILE} has no section for {version}: run `cargo run --bin vis-changelog -- release {version}`"
         ));
     }
     let mut seen = std::collections::BTreeSet::new();

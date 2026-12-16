@@ -123,7 +123,7 @@ def manual_id():
 def build_manual(work, env):
     """Render the manual with the runtime manuals of the bundled packages."""
     out = work / "manual"
-    run("cargo", "run", "--locked", "-q", "-p", "xtask", "--", "manual", str(out),
+    run("cargo", "run", "--locked", "-q", "--bin", "vis-manual", "--", str(out),
         "--packages", str(work / "runtimes"), "--source", manual_id(), env=env)
     return out
 

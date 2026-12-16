@@ -49,7 +49,7 @@ if (( count != 1 || valid != 1 )); then
   exit 1
 fi
 
-# xtask changelog writes the release notes from these trailers.
+# vis-changelog writes the release notes from these trailers.
 type=${subject%%(*}
 case $type in
   feat|fix|perf)

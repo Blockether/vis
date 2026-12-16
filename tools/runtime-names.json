@@ -384,7 +384,7 @@
     "crates/gateway/vis-store-sqlite/src/sql.rs": 1,
     "crates/relay/README.md": 1,
     "crates/relay/vis-relay-worker/cloudflare/package-lock.json": 1,
-    "crates/xtask/src/openapi.rs": 1,
+    "crates/tools/vis-dev/src/openapi.rs": 1,
     "docs/CLI.md": 3,
     "docs/TURN-JOIN.md": 1,
     "docs/deps/vis-guest.md": 1,

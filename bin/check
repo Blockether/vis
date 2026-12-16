@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")/.."
 # Turn on the commit-msg and pre-push hooks in this checkout.
 [ "$(git config --get core.hooksPath || true)" = .githooks ] || git config core.hooksPath .githooks
-# Generated files (.gitattributes) keep our side in a merge or rebase; `xtask gen` rewrites them.
+# Generated files (.gitattributes) keep our side in a merge or rebase; `vis-gen` rewrites them.
 [ "$(git config --get merge.vis-gen.driver || true)" = true ] || git config merge.vis-gen.driver true
 workspace=0
 full=0
@@ -96,7 +96,7 @@ finish() {
     [ "$strict" = 0 ] || exit 1
     exit 0
 }
-JOBS="${VIS_BUILD_JOBS:-2}"
+if [[ -n ${VIS_BUILD_JOBS:-} ]]; then export CARGO_BUILD_JOBS=$VIS_BUILD_JOBS; fi
 # Check the stable fallback unless the caller asks for the small library.
 export VIS_RELEASE_STD="${VIS_RELEASE_STD:-stable}"
 # No build output in git: a tracked file is at most 1 MB, and a tracked executable is a script.
@@ -157,9 +157,9 @@ fi
 cargo fmt --all -- --check
 bin/test-check
 bin/check-layout
-cargo run --locked -q -j"$JOBS" -p xtask -- gen --check
-cargo run --locked -q -j"$JOBS" -p xtask -- runtime-names
-cargo run --locked -q -j"$JOBS" -p xtask -- changelog check
+cargo run -q --bin vis-gen -- --check
+cargo run -q --bin vis-runtime-names
+cargo run -q --bin vis-changelog -- check
 # Structural rules: sgconfig.yml and tools/ast-grep. CI installs ast-grep; see docs/LINT.md.
 if command -v ast-grep >/dev/null 2>&1; then
     ast-grep test --skip-snapshot-tests
@@ -178,9 +178,9 @@ for tool in deny shear; do
         skip "$tool" "cargo install --locked cargo-$tool"
     fi
 done
-cargo clippy -j"$JOBS" --workspace --all-targets -- -D warnings
-VIS_BUILD_JOBS="$JOBS" cargo run --locked -q -j"$JOBS" -p xtask -- lint-ratchet
-cargo test -j"$JOBS" --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo run -q --bin vis-lint-ratchet
+cargo test --workspace
 # Workspace integration tests already build the gateway.
 gateway=${CARGO_TARGET_DIR:-target}/debug/vis
 if [ "$VIS_RELEASE_STD" = small ]; then
@@ -195,7 +195,7 @@ if [ "$full" = 1 ]; then
         set -- --target "$host_target" "$@"
         gateway=${CARGO_TARGET_DIR:-target}/$host_target/release/vis
     fi
-    VIS_BUILD_JOBS="$JOBS" bin/build --release "$@"
+    bin/build --release "$@"
     echo "gateway size (bytes):"
     wc -c "$gateway"
 else
@@ -216,10 +216,10 @@ if command -v rustup >/dev/null 2>&1; then
     for target in x86_64-pc-windows-gnullvm aarch64-pc-windows-gnullvm; do
         if printf '%s\n' "$windows_targets" | grep -Fxq "$target"; then
             if command -v "${target%%-*}-w64-mingw32-clang" >/dev/null 2>&1; then
-                cargo check --locked -j"$JOBS" --target "$target" --workspace --all-targets --all-features
-                cargo clippy --locked -j"$JOBS" --target "$target" --workspace --all-targets --all-features -- -D warnings
+                cargo check --target "$target" --workspace --all-targets --all-features
+                cargo clippy --target "$target" --workspace --all-targets --all-features -- -D warnings
                 if [ "$target" = x86_64-pc-windows-gnullvm ]; then
-                    VIS_BUILD_JOBS="$JOBS" cargo run --locked -q -j"$JOBS" -p xtask -- lint-ratchet --target "$target"
+                    cargo run -q --bin vis-lint-ratchet -- --target "$target"
                 fi
             else
                 skip "$target" "${target%%-*}-w64-mingw32-clang is not on PATH"

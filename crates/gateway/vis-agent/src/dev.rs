@@ -505,17 +505,17 @@ fn stage_runtimes(ctx: &Ctx, source: &Path, bundle: &Path) -> io::Result<()> {
 /// The gateway serves it, and `apropos` and `doc` read its guides. On a
 /// failure the bundle keeps the manual of the release bundle.
 fn render_manual(ctx: &Ctx, source: &Path, bundle: &Path) {
-    if !source.join("crates/xtask/Cargo.toml").is_file() {
+    if !source.join("crates/tools/vis-dev/Cargo.toml").is_file() {
         return;
     }
     let staged = bundle.join("vis-docs.new");
     let mut command = Command::new("cargo");
-    command.current_dir(source).args(["run", "--locked", "-q"]);
+    command.current_dir(source).args(["run", "-q"]);
     if let Some(jobs) = ctx.env.text("VIS_BUILD_JOBS") {
         command.arg("-j").arg(jobs);
     }
     command
-        .args(["-p", "xtask", "--", "manual"])
+        .args(["--bin", "vis-manual", "--"])
         .arg(&staged)
         .arg("--packages")
         .arg(bundle.join("runtimes"))

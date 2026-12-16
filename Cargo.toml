@@ -6,7 +6,7 @@ members = [
     "crates/relay/*",
     "crates/testkit",
     "crates/sdk/*",
-    "crates/xtask",
+    "crates/tools/vis-dev",
     "apps/vis-tui/crates/*",
 ]
 # The desktop Companion build unpacks a Tauri project here. It is not a member.
@@ -64,7 +64,7 @@ vis-tui-mermaid = { path = "apps/vis-tui/crates/vis-tui-mermaid" }
 
 # Strict lints. docs/LINT.md tells how the set grows.
 # A lint here has no finding today. tools/lint-ratchet.json counts the strict lints
-# that still have findings; `cargo run -p xtask -- lint-ratchet` refuses a higher count.
+# that still have findings; `cargo run --bin vis-lint-ratchet` refuses a higher count.
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 missing_debug_implementations = "warn"

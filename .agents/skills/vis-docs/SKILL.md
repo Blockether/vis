@@ -31,9 +31,3 @@ From Paul Graham, "Write Simply" (https://paulgraham.com/simply.html):
 - Every relative link and `#anchor` must resolve. Renaming a heading changes its anchor: fix links.
 - Some tests run code blocks from the manual. Before you change a code block, search the repo and the
   pinned SDK tests for the page name.
-
-## Checks
-
-1. `git diff`: every option, default, path, command and key of the old text is still somewhere.
-2. `cargo test --locked -j2 -p xtask manual`, then `npm ci && npm test` in `apps/vis-docs`.
-3. After an OpenAPI change: `cargo run -p xtask -- gen --check`.

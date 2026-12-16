@@ -298,7 +298,7 @@ these owners. Record the replacement and removal in the same change.
 Build in dependency order: fixtures and failing regressions, canonical state,
 shell ID service, projections, diff, replay, consumers, then cutover. Test both
 runtime commits together with Vis before updating pins. Push siblings first,
-pin exact commits, regenerate with `cargo run --locked -j2 -p xtask -- gen`, ship one coordinated change.
+pin exact commits, regenerate with `cargo run --bin vis-gen`, ship one coordinated change.
 Do not ship intermediate dual paths. Keep the comparison harness test-only.
 Rollback the matched set, not one reader. Document user migration and any
 non-recoverable old cache entries. Never delete user logs as a migration step.

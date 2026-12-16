@@ -4,7 +4,7 @@ set -eu
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 
-jobs=${VIS_BUILD_JOBS:-2}
+if [ -n "${VIS_BUILD_JOBS:-}" ]; then export CARGO_BUILD_JOBS="$VIS_BUILD_JOBS"; fi
 mac_outline=-Cllvm-args=-machine-outliner-reruns=4
 
 # Keep the old source names in release panic messages, not in compiler diagnostics.
@@ -14,7 +14,6 @@ release_source_paths() {
         printf ' --remap-path-prefix=crates/%s=crates' "$domain"
     done
 }
-case "$jobs" in 1|2|3|4) ;; *) echo 'build: set VIS_BUILD_JOBS to a number from 1 to 4' >&2; exit 2 ;; esac
 
 release_std() {
     case "${VIS_RELEASE_STD:-auto}" in
@@ -67,7 +66,7 @@ for arg do
     esac
 done
 
-if [ "$locked" = no ]; then set -- --locked "$@"; fi
+if [ "$profile" = release ] && [ "$locked" = no ]; then set -- --locked "$@"; fi
 std=stable
 if [ "$profile" = release ] && [ -n "$target" ]; then
     std=$(release_std "$target")
@@ -84,7 +83,8 @@ case "$std" in
             case "$stable_target" in
                 aarch64-apple-darwin)
                     if [ -z "${CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS:-}" ]; then
-                        export CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="$mac_outline $(release_source_paths)"
+                        CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="$mac_outline $(release_source_paths)"
+                        export CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS
                     fi ;;
                 aarch64-unknown-linux-gnu)
                     if [ -z "${CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS:-}" ]; then
@@ -96,7 +96,7 @@ case "$std" in
                     fi ;;
             esac
         fi
-        exec cargo build -j"$jobs" "$@" ;;
+        exec cargo build "$@" ;;
     small)
         if [ "$profile" != release ] || [ -z "$target" ]; then
             echo 'build: VIS_RELEASE_STD=small needs --release and an explicit --target' >&2
@@ -126,6 +126,6 @@ case "$std" in
         fi
         export VIS_SMALL_STD=1
         echo 'build: cargo nightly with a size-optimized standard library' >&2
-        exec cargo "+$nightly" build -j"$jobs" \
+        exec cargo "+$nightly" build \
             -Zbuild-std=std,panic_abort -Zbuild-std-features=optimize_for_size "$@" ;;
 esac

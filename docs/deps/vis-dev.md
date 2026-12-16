@@ -1,4 +1,4 @@
-# xtask dependencies
+# vis-dev dependencies
 
 | Dependency | Use | Size cost |
 | --- | --- | --- |

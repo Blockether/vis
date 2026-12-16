@@ -14,6 +14,6 @@
 | `vis-events` | Replay state and session/fleet stream | Used only by the event route and producers |
 | `vis-testkit` | Check event, provider and inference replies against the contract | No release cost |
 
-The View matcher uses 8,147 bytes of compressed rules from `contract/schema/view.json` (`xtask gen`). It needs only that projection and the existing validator.
+The View matcher uses 8,147 bytes of compressed rules from `contract/schema/view.json` (`vis-gen`). It needs only that projection and the existing validator.
 
 [File tiers and typed settings for the configuration port](vis-config.md).

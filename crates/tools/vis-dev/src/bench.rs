@@ -1,8 +1,8 @@
 //! Time the waits that a person sees, against a release gateway on loopback.
 //!
-//!   cargo run -p xtask -- bench store --vis <bin> --runtimes <dir> --resources <dir>
+//!   cargo run --bin vis-bench -- store --vis <bin> --runtimes <dir> --resources <dir>
 //!                                     --out <dir> [--sessions N] [--events N,..]
-//!   cargo run -p xtask -- bench run --vis <bin> --runtimes <dir> --resources <dir>
+//!   cargo run --bin vis-bench -- run --vis <bin> --runtimes <dir> --resources <dir>
 //!                                   [--store <dir>] [--quick] [--json <file>]
 //!                                   [--check <thresholds.json>] [--only a,b] [--tui <client>]
 //!
@@ -68,19 +68,19 @@ struct Options {
 pub(crate) fn run(root: &Path, args: &[&str]) -> io::Result<()> {
     let (command, rest) = args
         .split_first()
-        .ok_or_else(|| io::Error::other("usage: xtask bench store|run [options]"))?;
+        .ok_or_else(|| io::Error::other("usage: vis-bench store|run [options]"))?;
     let options = parse(root, rest)?;
     read_runtime(root)?;
     match *command {
         "store" => make_store(&options),
         "run" => run_all(&options),
-        _ => Err(io::Error::other("usage: xtask bench store|run [options]")),
+        _ => Err(io::Error::other("usage: vis-bench store|run [options]")),
     }
 }
 
 fn parse(root: &Path, args: &[&str]) -> io::Result<Options> {
     let mut options = Options {
-        vis: crate::build_dir(root).join("release/vis"),
+        vis: vis_dev::build_dir(root).join("release/vis"),
         sessions: 10_000,
         events: vec![1_000, 10_000, 100_000],
         ..Options::default()

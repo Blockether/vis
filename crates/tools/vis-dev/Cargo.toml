@@ -1,0 +1,43 @@
+[package]
+name = "vis-dev"
+description = "Standalone development and release binaries."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "vis-gen"
+path = "src/gen.rs"
+
+[[bin]]
+name = "vis-bench"
+path = "src/bench_main.rs"
+
+[[bin]]
+name = "vis-changelog"
+path = "src/changelog.rs"
+
+[[bin]]
+name = "vis-lint-ratchet"
+path = "src/lint_ratchet.rs"
+
+[[bin]]
+name = "vis-runtime-names"
+path = "src/runtime_names.rs"
+
+[[bin]]
+name = "vis-manual"
+path = "src/manual.rs"
+
+[dependencies]
+vis-codec = { path = "../../wire/vis-codec" }
+pulldown-cmark = { version = "=0.13.6", default-features = false }
+serde_json = "=1.0.157"
+zstd = { version = "=0.13.6", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.191"
+
+[lints]
+workspace = true

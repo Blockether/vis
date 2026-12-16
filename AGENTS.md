@@ -40,20 +40,20 @@ Only what the code does not tell you. Each line: situation -> what to do.
 - Check `git status` and both staged and unstaged diffs. Keep other edits, even in the same file.
   Commit only your hunks. Use a private Git index if the real index has other changes.
 - Before pushing, check the commits in `origin/main..HEAD`. Coordinate unrelated commits in Council.
-- Commands run from the repo root with 2 jobs at most (`-j2`, `VIS_BUILD_JOBS=2`).
+- Run commands from the repo root. Let the Rust extension and Cargo choose build parallelism.
 - Delete only build output you made, or that its owner released in Council.
 - macOS arm64 CI runs on this Mac. Each job gets its own home, never the user's Vis state.
 
 ## Checks
-- Rust edit -> `cargo test --locked -j2 -p <crate>`; terminal client -> `-p vis-tui`.
+- Rust -> use `rs.workspace` to find the crate, `rs.repl_eval` for probes, `rs.run_tests` for affected
+  tests, `rs.check` for Clippy and `rs.format` for formatting. For the terminal client select `vis-tui`.
 - Companion edit -> `npm ci && npm run typecheck` in `apps/vis-companion`.
-- Edit in `contract/schema/`, `contract/engine/` or another `xtask gen` input -> `cargo run --locked -j2 -p xtask -- gen`; commit
+- Edit in `contract/schema/`, `contract/engine/` or another `vis-gen` input -> `cargo run --bin vis-gen`; commit
   its outputs in the same commit. After a merge or rebase -> run `gen` again: generated files keep
   our side without a conflict (`.gitattributes`).
-- Before pushing, run the affected tests. Use `rs.repl_eval` for probes, `rs.run_tests` for focused tests and `rs.check` for Clippy.
-  Use Cargo for `--locked`, `-j2` and running generators; the Rust extension has no such options. Full checks run in CI;
-  optional `bin/check` runs shell checks without compiling Rust. Use `--workspace` for Rust checks.
-- Lint count went down -> `cargo run --locked -j2 -p xtask -- lint-ratchet --lower` in the same commit.
+- Run affected tests before pushing. For prose changes, review the diff. No mandatory docs build.
+- Optional `bin/check` runs shell checks without compiling Rust. Full workspace checks run in CI.
+- Lint count went down -> `cargo run --bin vis-lint-ratchet -- --lower` in the same commit.
 - `bin/check` ends with `NOT RUN: ...` -> name those checks; never report "all checks pass".
 - Check or hook fails -> fix the cause; never `--no-verify`. Fails in code you did not touch -> name the
   file and the check in the answer and tell its owner in Council.

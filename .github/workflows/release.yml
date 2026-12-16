@@ -62,7 +62,7 @@ jobs:
           echo "tui_key=$version-$key" >> "$GITHUB_OUTPUT"
           # The rendered manual includes platform-specific runtime pages.
           manual=$(git ls-files -s -- resources/vis-docs contract/engine/runtimes.lock \
-            crates/xtask crates/wire/vis-codec Cargo.toml Cargo.lock rust-toolchain.toml \
+            crates/tools/vis-dev crates/wire/vis-codec Cargo.toml Cargo.lock rust-toolchain.toml \
             .cargo bin/release bin/manual-id | git hash-object --stdin)
           echo "manual_key=$manual" >> "$GITHUB_OUTPUT"
           if [ "$REBUILD" = true ] || [ "$version" != "$workspace" ]; then exit 0; fi
@@ -188,7 +188,7 @@ jobs:
         if: needs.plan.outputs.seal == 'true'
         env:
           VERSION: ${{ needs.plan.outputs.version }}
-        run: cargo run -q --locked -j2 -p xtask -- changelog notes "v$VERSION" > "$RUNNER_TEMP/notes.md"
+        run: cargo run -q --locked -j2 --bin vis-changelog -- notes "v$VERSION" > "$RUNNER_TEMP/notes.md"
       - uses: actions/upload-artifact@v4
         if: needs.plan.outputs.seal == 'true'
         with:

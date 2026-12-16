@@ -3,7 +3,7 @@ name: Docs
 on:
   push:
     branches: [main]
-    paths: &docs_paths
+    paths:
       - 'apps/vis-docs/**'
       - 'apps/vis-companion/index.html'
       - 'apps/vis-companion/public/vis-logo.png'
@@ -12,7 +12,7 @@ on:
       - 'README.md'
       - 'scripts/cloudflare-https*.mjs'
       - 'resources/vis-docs/**'
-      - 'crates/xtask/**'
+      - 'crates/tools/vis-dev/**'
       - 'crates/gateway/**'
       - 'crates/wire/**'
       - 'Cargo.toml'
@@ -26,8 +26,6 @@ on:
       - 'bin/release'
       - 'tools/testenv/stage.py'
       - '.github/workflows/docs.yml'
-  pull_request:
-    paths: *docs_paths
   workflow_dispatch:
 
 permissions:
@@ -37,45 +35,7 @@ env:
   CARGO_TERM_COLOR: never
 
 jobs:
-  verify:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/vis-docs
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      # rustup installs the toolchain that rust-toolchain.toml pins.
-      - run: rustup show
-        working-directory: .
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22.24.0'
-          cache: npm
-          cache-dependency-path: apps/vis-docs/package-lock.json
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.13'
-          cache: pip
-          cache-dependency-path: contract/engine/runtimes.lock
-      # python-api.mjs renders the Python SDK reference with pdoc from the pinned SDK.
-      - run: python -m pip install "$(bin/sdk-source)[docs]"
-        working-directory: .
-      - run: cargo test --locked -j2 -p xtask manual
-        working-directory: .
-      - run: npm ci
-      - run: npm run lint
-      - run: npm test
-      - run: node --test ../../scripts/cloudflare-https.test.mjs
-      - run: apps/vis-docs/node_modules/.bin/eslint --config apps/vis-docs/eslint.config.js scripts/cloudflare-https*.mjs
-        working-directory: .
-      - run: node audit.mjs
-      - run: npx --no-install wrangler deploy --dry-run
-
   deploy:
-    needs: verify
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     environment: docs

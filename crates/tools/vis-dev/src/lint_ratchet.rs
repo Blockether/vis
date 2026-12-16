@@ -95,9 +95,13 @@ const RUNS: &[&[&str]] = &[&[
 
 type Counts = BTreeMap<String, BTreeMap<String, usize>>;
 
+fn main() -> io::Result<()> {
+    vis_dev::run(check)
+}
+
 /// `lint-ratchet [--lower] [--target <triple>]`. Each OS has its own counts:
 /// code under `cfg(target_os)` differs.
-pub(crate) fn check(root: &Path, args: &[&str]) -> io::Result<()> {
+fn check(root: &Path, args: &[&str]) -> io::Result<()> {
     let (lower, target) = match args {
         [] => (false, None),
         ["--lower"] => (true, None),
@@ -105,7 +109,7 @@ pub(crate) fn check(root: &Path, args: &[&str]) -> io::Result<()> {
         ["--lower", "--target", target] | ["--target", target, "--lower"] => (true, Some(*target)),
         _ => {
             return Err(io::Error::other(
-                "usage: xtask lint-ratchet [--lower] [--target <triple>]",
+                "usage: vis-lint-ratchet [--lower] [--target <triple>]",
             ));
         }
     };
@@ -136,7 +140,7 @@ pub(crate) fn check(root: &Path, args: &[&str]) -> io::Result<()> {
         fs::write(root.join(BASELINE), bytes)?;
     } else if !down.is_empty() {
         println!(
-            "Lint count went down on {os}. Lower the baseline: cargo run -p xtask -- lint-ratchet --lower\n{}",
+            "Lint count went down on {os}. Lower the baseline: cargo run --bin vis-lint-ratchet -- --lower\n{}",
             down.join("\n")
         );
     }
@@ -183,19 +187,17 @@ fn compare(allowed: &Counts, present: &Counts) -> (Vec<String>, Vec<String>) {
 }
 
 fn scan(root: &Path, target: Option<&str>) -> io::Result<Counts> {
-    let jobs = std::env::var("VIS_BUILD_JOBS").unwrap_or_else(|_| "2".into());
     let mut flags = Vec::new();
     for lint in LINTS {
         flags.extend(["-W", lint]);
     }
-    let dir = crate::build_dir(root).join("lint-ratchet");
+    let dir = vis_dev::build_dir(root).join("lint-ratchet");
     let mut seen = BTreeSet::new();
     let mut counts = Counts::new();
     for run in RUNS {
         // A separate dir under the build dir keeps the cache of the -D warnings Clippy run.
         let mut child = Command::new(env!("CARGO"))
-            .args(["clippy", "--locked", "--quiet", "--message-format=json"])
-            .arg(format!("-j{jobs}"))
+            .args(["clippy", "--quiet", "--message-format=json"])
             .arg("--target-dir")
             .arg(&dir)
             .args(
@@ -317,7 +319,7 @@ mod tests {
                 "path+file:///w/crates/gateway/vis-gateway-core#0.0.1",
                 "vis-gateway-core",
             ),
-            ("path+file:///w/crates/xtask#vis-x@0.0.1", "vis-x"),
+            ("path+file:///w/crates/tools/vis-dev#vis-x@0.0.1", "vis-x"),
         ] {
             assert_eq!(package_name(id).as_deref(), Some(name), "{id}");
         }

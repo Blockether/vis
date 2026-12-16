@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export LC_ALL=C
-members=$(cargo metadata --locked --no-deps --format-version 1 |
+members=$(cargo metadata --no-deps --format-version 1 |
     jq -r '.packages[].manifest_path' | sort)
 files=$(find "$(pwd -P)/crates" "$(pwd -P)/apps/vis-tui/crates" -name Cargo.toml -print | sort)
 if [[ $members != "$files" ]]; then

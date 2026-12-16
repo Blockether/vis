@@ -13,7 +13,7 @@ The site runs without a Vis gateway, Python web server or browser database crede
 
 ## Manual renderer and generated API reference
 
-`build.mjs` renders the manual Markdown with `cargo run -p xtask -- manual --public`.
+`build.mjs` renders the manual Markdown with `cargo run --bin vis-manual -- --public`.
 It copies the stylesheet, font and highlighter byte-for-byte. [Documentation stylesheet](../../resources/vis-docs/assets/theme.css)
 
 | Part | Behavior |

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Stage the offline test inputs, and run the scripted test provider. Nothing here uses a live Vis home.
 set -eu
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 run() { PYTHONDONTWRITEBYTECODE=1 exec python3 "$@"; }
 command=${1:-}
@@ -22,7 +22,7 @@ case "$command" in
             echo "test-env stage-docs: no staged runtime packages; run bin/test-env stage for runtime pages" >&2
         fi
         rm -rf "$out.part"
-        cargo run -q -j"${VIS_BUILD_JOBS:-2}" -p xtask -- manual "$out.part" --source "$id" "$@"
+        cargo run -q --bin vis-manual -- "$out.part" --source "$id" "$@"
         rm -rf "$out"
         mv "$out.part" "$out"
         echo "$out"
