@@ -24,6 +24,18 @@ it('groups paths under closed folders and opens the full nested path', async () 
   expect(onOpen).toHaveBeenCalledWith('src/lib/path.ts');
 });
 
+it('keeps the expanded tree in place until the refreshed files arrive', async () => {
+  const { suggestFiles } = setup();
+  fireEvent.click(await screen.findByText('src'));
+  const file = screen.getByText('app.ts');
+  suggestFiles.mockResolvedValueOnce([{ name: 'src/new.ts', size: '1KB', status: 'clean', age: 'now' }]);
+  fireEvent.click(screen.getByLabelText('Refresh files'));
+  expect(screen.queryByText('Loading files…')).toBeNull();
+  expect(file).toBeVisible();
+  expect(await screen.findByText('new.ts')).toBeVisible();
+  expect(file).not.toBeInTheDocument();
+});
+
 it('expands, collapses and refreshes the indexed tree', async () => {
   const { suggestFiles } = setup();
   await screen.findByText('README.md');

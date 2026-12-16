@@ -44,16 +44,16 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
   const [expanded, setExpanded] = useState(new Set<string>());
   const [visible, setVisible] = useState(false);
   const show = !hasFiles || visible || !!query;
-  const [result, setResult] = useState<{ rows: FileSuggestion[]; error?: string }>();
+  const [result, setResult] = useState<{ rows: FileSuggestion[]; revision: number; error?: string }>();
   useEffect(() => {
     if (!show) return;
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
         const rows = await client.suggestFiles(sid, query, controller.signal, query ? undefined : TREE_LIMIT);
-        if (!controller.signal.aborted) setResult({ rows });
+        if (!controller.signal.aborted) setResult({ rows, revision });
       } catch (cause) {
-        if (!controller.signal.aborted) setResult({ rows: [], error: cause instanceof Error ? cause.message : 'Cannot load files.' });
+        if (!controller.signal.aborted) setResult({ rows: [], revision, error: cause instanceof Error ? cause.message : 'Cannot load files.' });
       }
     }, query ? 120 : 0);
     return () => { clearTimeout(timer); controller.abort(); };
@@ -105,9 +105,9 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
     <>
       <div className="flex shrink-0 items-center gap-1 px-2 py-2">
         <Button variant="ghost" size="icon" aria-label="Refresh files" onClick={() => {
-          setVisible(true); setResult(undefined); setRevision((n) => n + 1);
+          setVisible(true); setRevision((n) => n + 1);
         }}>
-          <RefreshIcon isBusy={show && !result} className="size-4" />
+          <RefreshIcon isBusy={show && result?.revision !== revision} className="size-4" />
         </Button>
         <Input type="search" aria-label="Find files" placeholder="Search files" value={query}
           onChange={(event) => search(event.target.value)} />
