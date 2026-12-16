@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { renderOpenBands } from '../../test-settings';
 import { GatewayClient } from '../../lib/gateway';
 import type { RouterProvider, SettingValue, SettingsResponse, SettingsTarget, Toggle } from '../../lib/types';
-import { searchMachine } from './MachineSettings';
+import { DEFAULT_SPEECH_PREFS } from '../../lib/storage';
+import { MachineSettings, searchMachine } from './MachineSettings';
 import { ScopedSettingsDialog } from './ScopedSettingsDialog';
 import fixture from '../../../../../contract/fixtures/setting-models.json';
 
@@ -39,14 +40,35 @@ const fleet: RouterProvider[] = [
   },
 ];
 
-it('shows subagent models under Providers even when the parent switches are off', () => {
+it('shows subagent models separately even when the parent switches are off', () => {
   const models = fixture.row as unknown as Toggle;
   const groups = [{ id: 'general', title: 'General', toggles: [{
     id: 'council', label: 'Council', type: 'boolean' as const, enabled: false,
     children: [{ id: 'subagents', label: 'Subagents', type: 'boolean' as const, enabled: false, children: [models] }],
   }] }];
   expect(searchMachine(groups, '').generalRows).toEqual([]);
-  expect(searchMachine(groups, 'Subagent models').providers?.toggles).toEqual([models]);
+  const result = searchMachine(groups, 'Subagent models');
+  expect(result.modelRows).toEqual([models]);
+  expect(result.isProvidersShown).toBe(false);
+  expect(result.isEmpty).toBe(false);
+});
+
+it('opens routing while Providers stays closed', async () => {
+  const user = userEvent.setup();
+  const routing = { ...fixture.row, id: 'model_routing', label: 'Model routing' } as unknown as Toggle;
+  vi.spyOn(GatewayClient.prototype, 'cachedSettings').mockReturnValue(null);
+  vi.spyOn(GatewayClient.prototype, 'settings').mockResolvedValue({
+    revision: 'models-1', groups: [{ id: 'providers', title: 'Providers', toggles: [routing] }],
+  });
+  vi.spyOn(GatewayClient.prototype, 'router').mockResolvedValue(fleet);
+  vi.spyOn(GatewayClient.prototype, 'mcpServers').mockResolvedValue([]);
+  render(<MachineSettings gateway={{ id: 'routing', url: 'http://127.0.0.1:7890', token: 'test' }}
+    speechPrefs={DEFAULT_SPEECH_PREFS} onSpeechChange={async () => DEFAULT_SPEECH_PREFS} />);
+  const button = await screen.findByRole('button', { name: 'Show Model routing' });
+  expect(button).toHaveTextContent('Custom');
+  await user.click(button);
+  expect(screen.getByRole('tablist', { name: 'Model routing' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Show Providers' })).toHaveAttribute('aria-expanded', 'false');
 });
 
 function open(withRouting = false) {

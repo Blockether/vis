@@ -17,6 +17,7 @@ import type { SettingValue, Toggle } from '../../lib/types';
 import presetsJson from '../../../../../contract/engine/model-presets.json';
 import { ProviderRouterDialog } from '../RouterScreen';
 import { ModelPriorityEditor, profiles } from './ModelPriorityEditor';
+import { SettingsPanel } from './SettingsLayout';
 import { SettingMachine, SettingTag } from './SettingField';
 
 /** The presets every gateway offers, from `contract/engine/model-presets.json`. */
@@ -29,11 +30,13 @@ const PRESETS: ModelPresets = presetsJson;
  */
 export function ModelsField({
   toggle,
+  asPanel,
   busy,
   disabled = false,
   onSave,
 }: {
   toggle: Toggle;
+  asPanel: boolean;
   busy: boolean;
   /** Locked by a more specific scope: the value shows, but cannot change. */
   disabled?: boolean;
@@ -47,6 +50,15 @@ export function ModelsField({
   const summary = value.mode === 'custom'
     ? `Custom · ${(value.custom ?? PRESETS[value.preset]).length}`
     : profiles.find(([id]) => id === value.preset)?.[1];
+  const content = (
+    <>
+      {toggle.description && <Text as="p" variant="description" className="break-words px-3 sm:px-4">{toggle.description}</Text>}
+      {machine && (
+        <PriorityEditor label={toggle.label} client={machine.client} value={value} isLocked={isLocked} onSave={onSave} />
+      )}
+    </>
+  );
+  if (asPanel) return <SettingsPanel title={toggle.label} meta={summary}>{content}</SettingsPanel>;
   return (
     <div className="min-w-0">
       <Item aria-expanded={expanded} aria-controls={body} onClick={() => setExpanded(!expanded)}>
@@ -57,20 +69,7 @@ export function ModelsField({
         <ChevronIcon open={expanded} className="size-3 shrink-0 text-dialog-hint" />
       </Item>
       <CollapsibleContent id={body} open={expanded}>
-        {toggle.description && (
-          <Text as="p" variant="description" className="break-words px-3 sm:px-4">
-            {toggle.description}
-          </Text>
-        )}
-        {machine && (
-          <PriorityEditor
-            label={toggle.label}
-            client={machine.client}
-            value={value}
-            isLocked={isLocked}
-            onSave={onSave}
-          />
-        )}
+        {content}
       </CollapsibleContent>
     </div>
   );

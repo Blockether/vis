@@ -555,7 +555,7 @@ export function SettingRow({ toggle, busy, preview, head, error, onToggle, onPic
         ) : toggle.editor === 'presets' ? (
           <PresetsField toggle={toggle} busy={busy} disabled={lock !== null} error={error} onSave={onPick} />
         ) : toggle.editor === 'models' ? (
-          <ModelsField toggle={toggle} busy={busy} disabled={lock !== null} onSave={onPick} />
+          <ModelsField asPanel={!onInherit} toggle={toggle} busy={busy} disabled={lock !== null} onSave={onPick} />
         ) : toggle.type === 'string' ? (
           <StringSetting key={`${toggle.id}:${toggle.value}`} toggle={toggle} busy={busy} disabled={lock !== null} onSave={onPick} />
         ) : toggle.type === 'number' || toggle.type === 'array' || toggle.type === 'object' ? (
@@ -605,7 +605,13 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
   const needle = search.toLowerCase().trim();
   const hit = (...texts: string[]) => !needle || texts.join(' ').toLowerCase().includes(needle);
   // A search keeps the rows that match by name or description, and a whole group that matches by title.
-  const catalog = settingsSections(groups);
+  const sections = settingsSections(groups);
+  const modelRows = sections.find((group) => group.id === 'providers')?.toggles.filter((row) =>
+    row.editor === 'models' && hit(row.label, row.description ?? ''),
+  ) ?? [];
+  const catalog = sections.map((group) => group.id === 'providers'
+    ? { ...group, toggles: group.toggles.filter((row) => row.editor !== 'models') }
+    : group);
   const soundRows = catalog
     .filter((group) => group.id === 'general' || group.id === 'sounds')
     .flatMap((group) => group.toggles)
@@ -658,9 +664,9 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
     (group) => group.toggles.length > 0 && !isExtensionGroup(group) && !isSkillGroup(group) && !sectionIds.includes(group.id),
   );
   const isEmpty =
-    Boolean(needle) && !isGeneralShown && !isEnginesShown && !isProvidersShown && otherGroups.length === 0 && !skills.length && !isMcpShown && !extensions.length;
+    Boolean(needle) && !isGeneralShown && !isEnginesShown && !isProvidersShown && !modelRows.length && otherGroups.length === 0 && !skills.length && !isMcpShown && !extensions.length;
   return {
-    needle, general, providers, voice, skills, extensions, otherGroups, generalRows, experimentalRows,
+    needle, general, providers, modelRows, voice, skills, extensions, otherGroups, generalRows, experimentalRows,
     sounds, isNotificationsShown, isSpeechShown, isProvidersShown, isMcpShown,
     isGeneralShown, isEmpty, speechOptions, engineRows, isEnginesShown, isDecisionShown, decisionSearch,
   };
@@ -844,7 +850,7 @@ export function MachineSettings({
   const settingRows = (group: ToggleGroup) => rowList(group.toggles);
   const isReady = failure === null && groups !== null;
   const {
-    needle, general, providers, voice, skills, extensions, otherGroups, generalRows, experimentalRows,
+    needle, general, providers, modelRows, voice, skills, extensions, otherGroups, generalRows, experimentalRows,
     sounds, isNotificationsShown, isSpeechShown, isProvidersShown, isMcpShown,
     isGeneralShown, isEmpty, speechOptions, engineRows, isEnginesShown, isDecisionShown, decisionSearch,
   } = searchMachine(groups ?? [], search);
@@ -922,11 +928,10 @@ export function MachineSettings({
             contextSessionId={contextSessionId}
             focusProviderId={focusProviderId}
           >
-            {providers && providers.toggles.length > 0 && (
-              <SettingsPanel title="Options">{settingRows(providers)}</SettingsPanel>
-            )}
+            {providers && settingRows(providers)}
           </ProvidersPanel>
           )}
+          {modelRows.map((row) => settingRow(row))}
         </>
       )}
 
@@ -1907,7 +1912,6 @@ function ProvidersPanel({
   /** The open session: its project decides the providers that only projects register (#410). */
   contextSessionId?: string;
   focusProviderId?: string;
-  /** The subsections under the accounts, such as Options. */
   children?: ReactNode;
 }) {
   const auth = useProviderAuth(client, contextSessionId, machine);
