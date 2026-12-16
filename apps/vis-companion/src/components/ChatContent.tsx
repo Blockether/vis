@@ -1220,7 +1220,8 @@ function turnRouting(turn: TranscriptTurn) {
 }
 
 function turnMetaSummary(turn: TranscriptTurn): string | null {
-  if (turn.meta_summary?.trim()) return turn.meta_summary.trim();
+  const summary = turn.meta_summary?.trim();
+  if (summary) return summary.replace(/\(cached ([^)]+)\)/, '↺ $1');
 
   const routing = turnRouting(turn);
   const cost = typeof turn.cost === 'object' && turn.cost ? turn.cost : undefined;

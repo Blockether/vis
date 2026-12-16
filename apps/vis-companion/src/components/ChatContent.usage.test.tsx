@@ -49,13 +49,15 @@ describe('goal usage footer', () => {
   });
 
   it('keeps the persisted summary and actual routing after restoring a goal turn', () => {
-    const meta = 'openai/gpt-actual · 100→20 (cached 70) · ~$0.0123 · 1.2s';
+    const meta = 'openai/gpt-actual · 100→20 (cached 70) · 42.6 tok/s · ~$0.0123 · 1.2s';
     const view = render(
       <AssistantMessage
         turn={{ ...goalTurn, meta_summary: meta, llm_actual: { provider: 'openai', model: 'gpt-actual' } }}
       />,
     );
-    expect(view.container.querySelector('footer')).toHaveTextContent(meta);
+    expect(view.container.querySelector('footer')).toHaveTextContent(
+      'openai/gpt-actual · 100→20 ↺ 70 · 42.6 tok/s · ~$0.0123 · 1.2s',
+    );
   });
 
   it.each([
