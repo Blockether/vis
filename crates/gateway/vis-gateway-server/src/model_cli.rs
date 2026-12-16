@@ -1,4 +1,5 @@
 use crate::Options;
+use std::fmt::Write as _;
 use vis_cli::{Arguments, Globals, Output};
 
 pub(crate) fn execute(path: &[&str], globals: &Globals, args: &Arguments) -> Option<Output> {
@@ -20,7 +21,6 @@ pub(crate) fn execute(path: &[&str], globals: &Globals, args: &Arguments) -> Opt
                 if projector {
                     let path = vis_inference::install_d3_projector(&home)
                         .map_err(std::io::Error::other)?;
-                    use std::fmt::Write as _;
                     let _ = writeln!(out, "projector: {}", path.display());
                 }
                 Ok(Output::stdout(out))

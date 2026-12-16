@@ -2,7 +2,7 @@ use super::{restart, *};
 use vis_engine::{
     driver::{Record, Run},
     queue::{Hold, Status, Turn},
-    transcript::Step,
+    transcript::{Step, ToolResult},
 };
 
 pub(super) struct ReplayHistory {
@@ -74,6 +74,18 @@ fn receipt(turn: &Turn, kind: &str) -> db::Result<db::NewAggregate> {
     })
 }
 
+fn replay_result(row: &Value) -> ToolResult {
+    let text = |key: &str| row.get(key).and_then(Value::as_str);
+    ToolResult {
+        stdout: text("stdout_preview")
+            .or_else(|| text("stdout"))
+            .map(str::to_owned),
+        model_text: text("model_text").map(str::to_owned),
+        error: text("error").map(str::to_owned),
+        ..ToolResult::default()
+    }
+}
+
 // Rebuild the provider's tool pair from the stored form, not from its live ID or thinking.
 fn replay_settled_step(
     step: db::ReplayIteration,
@@ -81,7 +93,7 @@ fn replay_settled_step(
     runtime_tool: Option<&str>,
     source_key: &str,
 ) -> Vec<vis_llm_providers::canonical::Message> {
-    use vis_engine::transcript::{Form, ToolResult};
+    use vis_engine::transcript::Form;
     use vis_llm_providers::canonical::{Content, Message, Role, ToolCall};
     let rows = step.forms;
     if rows.is_empty() {
@@ -113,15 +125,7 @@ fn replay_settled_step(
             display_language: None,
             started_at_ms: None,
             finished_at_ms: 0,
-            result: ToolResult {
-                stdout: row["stdout_preview"]
-                    .as_str()
-                    .or_else(|| row["stdout"].as_str())
-                    .map(str::to_owned),
-                model_text: row["model_text"].as_str().map(str::to_owned),
-                error: row["error"].as_str().map(str::to_owned),
-                ..ToolResult::default()
-            },
+            result: replay_result(&row),
         });
     }
     Step {
@@ -246,9 +250,11 @@ fn tokens(step: &Step) -> Option<db::Tokens> {
 }
 
 fn user_attachment(mut row: serde_json::Map<String, Value>) -> Option<db::NewAttachment> {
-    let mut field = |key: &str| match row.remove(key)? {
-        Value::String(value) => Some(value),
-        _ => None,
+    let mut field = |key: &str| {
+        let Value::String(value) = row.remove(key)? else {
+            return None;
+        };
+        Some(value)
     };
     // A user row can supply inline bytes but cannot point at a host file or backend key.
     Some(db::NewAttachment {
@@ -927,7 +933,7 @@ impl NativeStore {
                     Status::Cancelled => (db::TurnStatus::Interrupted, Some("cancelled".into())),
                     Status::Failed => (db::TurnStatus::Error, None),
                     Status::Suspended => (db::TurnStatus::Done, Some("complete".into())),
-                    _ => (db::TurnStatus::Done, None),
+                    Status::Streaming | Status::Queued | Status::Completed | Status::Sent => (db::TurnStatus::Done, None),
                 };
                 let steps =
                     w.db.turns_iteration_usage(std::slice::from_ref(&run.turn_id))?;

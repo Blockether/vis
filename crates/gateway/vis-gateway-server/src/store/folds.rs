@@ -22,7 +22,7 @@ pub(crate) struct History {
     pub chat: ChatHistory,
     pub turns: Vec<(u64, Range<usize>)>,
     pub steps: BTreeMap<Scope, Range<usize>>,
-    pub fingerprints: std::sync::Arc<Vec<vis_engine::cache::Fingerprint>>,
+    pub fingerprints: Arc<Vec<vis_engine::cache::Fingerprint>>,
 }
 
 pub(crate) struct Prior {
@@ -69,10 +69,13 @@ impl Prior {
 
     pub fn project(&self, messages: &mut Vec<Message>, visible: &Visibility<'_>) {
         let ledger = visible.intents();
-        if ledger.is_empty() || self.start + self.count > messages.len() {
+        if ledger.is_empty() {
             return;
         }
-        let Some(history) = messages.get(self.start..self.start + self.count) else {
+        let Some(end) = self.start.checked_add(self.count) else {
+            return;
+        };
+        let Some(history) = messages.get(self.start..end) else {
             return;
         };
         let mut output = Vec::new();
@@ -89,7 +92,7 @@ impl Prior {
                 output.extend_from_slice(history.get(span).unwrap_or_default());
             }
         });
-        messages.splice(self.start..self.start + self.count, output);
+        messages.splice(self.start..end, output);
     }
 
     pub fn shown(&self, visible: &Visibility<'_>) -> Vec<bool> {

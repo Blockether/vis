@@ -56,23 +56,43 @@ impl Subscription {
     fn start(
         endpoint: std::sync::Arc<Endpoint>,
         path: String,
-        mut previous: Value,
+        previous: Value,
     ) -> io::Result<Self> {
         let (stop, receiver) = std::sync::mpsc::channel();
-        let thread = std::thread::Builder::new().name("mcp-workspace".into()).spawn(move || {
-            let notice = json!({"jsonrpc":"2.0","method":"notifications/resources/updated","params":{"uri":CHANGES}});
-            while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = receiver.recv_timeout(Duration::from_secs(1)) {
-                let Ok(current) = change_hint(&endpoint, &path) else { continue };
-                if previous == current { continue; }
-                previous = current;
-                let mut out = io::stdout().lock();
-                if writeln!(out, "{notice}").and_then(|()| out.flush()).is_err() { break; }
-            }
-        })?;
+        let thread = std::thread::Builder::new()
+            .name("mcp-workspace".into())
+            .spawn(move || Self::watch(&endpoint, &path, previous, &receiver))?;
         Ok(Self {
             stop,
             thread: Some(thread),
         })
+    }
+
+    fn watch(
+        endpoint: &Endpoint,
+        path: &str,
+        mut previous: Value,
+        receiver: &std::sync::mpsc::Receiver<()>,
+    ) {
+        let notice = json!({"jsonrpc":"2.0","method":"notifications/resources/updated","params":{"uri":CHANGES}});
+        while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+            receiver.recv_timeout(Duration::from_secs(1))
+        {
+            let Ok(current) = change_hint(endpoint, path) else {
+                continue;
+            };
+            if previous == current {
+                continue;
+            }
+            previous = current;
+            let mut out = io::stdout().lock();
+            if writeln!(out, "{notice}")
+                .and_then(|()| out.flush())
+                .is_err()
+            {
+                break;
+            }
+        }
     }
 }
 
@@ -289,10 +309,10 @@ impl Server<'_> {
             "resources/list" => Ok(json!({"resources":[{"uri":CHANGES,"name":"Workspace changes","description":"Refresh hint only. Check affected paths before using loaded code.","mimeType":"application/json"}]})),
             "resources/templates/list" => Ok(json!({"resourceTemplates":[]})),
             method @ ("resources/read" | "resources/subscribe" | "resources/unsubscribe") => {
-                if at(params,"uri") != CHANGES {
-                    Err((-32002,"Unknown resource".into()))
-                } else {
+                if at(params,"uri") == CHANGES {
                     self.resource(method).map_err(|e|(-32603,e.to_string()))
+                } else {
+                    Err((-32002,"Unknown resource".into()))
                 }
             }
             "tools/list" => self

@@ -23,8 +23,11 @@ fn parse_json(flag: &str, value: &str) -> io::Result<Value> {
 
 fn data_url(path: &str, audio: bool, remaining: &mut usize) -> io::Result<String> {
     let mut bytes = Vec::new();
+    let limit = u64::try_from(*remaining)
+        .map_err(|_| oversized())?
+        .saturating_add(1);
     File::open(path)
-        .and_then(|file| file.take(*remaining as u64 + 1).read_to_end(&mut bytes))
+        .and_then(|file| file.take(limit).read_to_end(&mut bytes))
         .map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))?;
     *remaining = remaining.checked_sub(bytes.len()).ok_or_else(oversized)?;
     let mime = if audio {
@@ -42,16 +45,7 @@ fn data_url(path: &str, audio: bool, remaining: &mut usize) -> io::Result<String
     Ok(format!("data:{mime};base64,{}", base64_encode(&bytes)))
 }
 
-pub(super) fn body(args: &Arguments) -> io::Result<Bytes> {
-    let images = args.repeated("image");
-    let audio = args.value("audio");
-    if images.len() > IMAGE_LIMIT {
-        return Err(argument("Use at most four --image flags"));
-    }
-    if audio.is_some() && !images.is_empty() {
-        return Err(argument("Use --audio or --image, not both"));
-    }
-    let has_media = audio.is_some() || !images.is_empty();
+fn request_state(args: &Arguments, has_media: bool) -> io::Result<Value> {
     let state = match (args.value("state"), args.value("state-json")) {
         (Some(_), Some(_)) => return Err(argument("Use --state or --state-json, not both")),
         (Some(text), None) => json!(text),
@@ -67,8 +61,22 @@ pub(super) fn body(args: &Arguments) -> io::Result<Bytes> {
                 "--state-json needs a JSON string, array, object or null",
             ));
         }
-        _ => {}
+        Value::String(_) | Value::Array(_) | Value::Object(_) | Value::Null => {}
     }
+    Ok(state)
+}
+
+pub(super) fn body(args: &Arguments) -> io::Result<Bytes> {
+    let images = args.repeated("image");
+    let audio = args.value("audio");
+    if images.len() > IMAGE_LIMIT {
+        return Err(argument("Use at most four --image flags"));
+    }
+    if audio.is_some() && !images.is_empty() {
+        return Err(argument("Use --audio or --image, not both"));
+    }
+    let has_media = audio.is_some() || !images.is_empty();
+    let state = request_state(args, has_media)?;
     let model = args
         .value("model")
         .unwrap_or(if has_media { "d1-omni-600M" } else { "d3-edge" });
@@ -90,10 +98,11 @@ pub(super) fn body(args: &Arguments) -> io::Result<Bytes> {
             }
         }
         (None, Some(questions), None) => {
-            body["questions"] = parse_json("questions", questions)?;
-            if !body["questions"].is_object() {
+            let questions = parse_json("questions", questions)?;
+            if !questions.is_object() {
                 return Err(argument("--questions needs a JSON object"));
             }
+            body["questions"] = questions;
         }
         _ => {
             return Err(argument(

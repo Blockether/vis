@@ -102,10 +102,10 @@ impl Journal {
             }
         }
         let current = history.back()?;
-        let paths = match since {
-            None => Some(current.dirty.keys().cloned().collect()),
-            Some(token) => changes_since(&history, token),
-        };
+        let paths = since.map_or_else(
+            || Some(current.dirty.keys().cloned().collect()),
+            |token| changes_since(&history, token),
+        );
         Some(
             json!({"complete":paths.is_some(),"revision":current.revision,"sequence":current.sequence,"paths":paths.unwrap_or_default()}),
         )

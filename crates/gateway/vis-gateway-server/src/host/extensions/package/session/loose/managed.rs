@@ -66,7 +66,7 @@ impl WorkerLaunch {
         Ok((worker, hello, bound))
     }
 
-    async fn launch(&self) -> io::Result<(Live, Capabilities, Bound)> {
+    async fn worker_access(&self) -> io::Result<(Arc<Access>, Policy)> {
         let (home, user, identity, declaration, runtime, mut policy) = (
             self.home.clone(),
             self.user.clone(),
@@ -92,7 +92,7 @@ impl WorkerLaunch {
             policy.network = network;
         }
         let root = self.root.clone();
-        let (access, mut policy) = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             // A frozen declaration may finish binding after an edit, without new grants.
             let declaration = if identity.source_current() {
                 declaration
@@ -114,7 +114,11 @@ impl WorkerLaunch {
             Ok::<_, io::Error>((access, policy))
         })
         .await
-        .map_err(io::Error::other)??;
+        .map_err(io::Error::other)?
+    }
+
+    async fn launch(&self) -> io::Result<(Live, Capabilities, Bound)> {
+        let (access, mut policy) = self.worker_access().await?;
         let id = crate::server::NativeRandom
             .uuid()
             .ok_or_else(|| bad("Cannot generate a worker authority ID."))?;

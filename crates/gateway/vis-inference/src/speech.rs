@@ -281,16 +281,20 @@ fn u32le(bytes: &[u8]) -> u32 {
 }
 
 fn recording_samples(bytes: &[u8]) -> Result<Vec<f32>, String> {
+    if bytes.starts_with(b"RIFF") {
+        let (rate, pcm) = mono(bytes).ok_or("The WAV must contain 16-bit PCM samples")?;
+        return Ok(crate::asr::resample(pcm, rate));
+    }
+    compressed_samples(bytes)
+}
+
+fn compressed_samples(bytes: &[u8]) -> Result<Vec<f32>, String> {
     use crate::asr::{RATE, Resampler};
     use symphonia::core::{
         formats::{TrackType, probe::Hint},
         io::MediaSourceStream,
     };
 
-    if bytes.starts_with(b"RIFF") {
-        let (rate, pcm) = mono(bytes).ok_or("The WAV must contain 16-bit PCM samples")?;
-        return Ok(crate::asr::resample(pcm, rate));
-    }
     let source = MediaSourceStream::new(
         Box::new(std::io::Cursor::new(bytes.to_vec())),
         Default::default(),
@@ -316,6 +320,8 @@ fn recording_samples(bytes: &[u8]) -> Result<Vec<f32>, String> {
     let mut sampler = Resampler::new(rate, RATE);
     let mut pcm = Vec::new();
     let mut frame = Vec::<f32>::new();
+    let mut mono_frame = Vec::new();
+    let limit = usize::try_from(RATE.saturating_mul(3600)).map_err(|_| invalid)?;
     while let Some(packet) = format.next_packet().map_err(|_| invalid)? {
         if packet.track_id != id {
             continue;
@@ -327,15 +333,17 @@ fn recording_samples(bytes: &[u8]) -> Result<Vec<f32>, String> {
         }
         frame.resize(audio.samples_interleaved(), 0.0);
         audio.copy_to_slice_interleaved(&mut frame);
-        if channels == 2 {
-            for i in 0..frame.len() / 2 {
-                frame[i] = frame[2 * i].midpoint(frame[2 * i + 1]);
-            }
-            frame.truncate(frame.len() / 2);
-        }
-        pcm.extend(sampler.push(&frame));
+        let samples = if channels == 2 {
+            mono_frame.clear();
+            let (pairs, _) = frame.as_chunks::<2>();
+            mono_frame.extend(pairs.iter().map(|[left, right]| left.midpoint(*right)));
+            &mono_frame
+        } else {
+            &frame
+        };
+        pcm.extend(sampler.push(samples));
         // Bound decoded memory even for very small compressed inputs.
-        if pcm.len() > RATE as usize * 60 * 60 {
+        if pcm.len() > limit {
             return Err("Recording exceeds one hour".into());
         }
     }
