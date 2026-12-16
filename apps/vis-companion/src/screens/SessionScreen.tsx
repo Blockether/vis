@@ -7376,7 +7376,7 @@ export function SessionScreen({
             <SessionAppSlot client={client} sid={sid} view={pickedApp.view} slot="sidebar" onClose={closeApp} />
           )}
           {isPanelOpen && (docksPanel ? <ResizablePanel>{rightPanel}</ResizablePanel> : (
-            <div className="absolute inset-0 z-30 flex flex-col bg-panel pt-[env(safe-area-inset-top)]">{rightPanel}</div>
+            <div className="absolute inset-0 z-30 flex flex-col bg-panel">{rightPanel}</div>
           ))}
         </div>
       </SessionRootsContext.Provider>

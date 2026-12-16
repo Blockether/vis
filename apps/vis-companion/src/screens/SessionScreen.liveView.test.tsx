@@ -124,6 +124,12 @@ it('toggles native review without a live app and switches to Files', async () =>
   const tab = await screen.findByRole('tab', { name: 'Review' });
   expect(tab).toHaveAttribute('aria-selected', 'true');
   expect(read).toHaveBeenCalledOnce();
+  const bar = tab.closest('header');
+  expect(bar).toBeInTheDocument();
+  expect(tab).toHaveClass('bg-accent', 'text-accent-foreground');
+  expect(tab).not.toHaveClass('border-b');
+  expect(bar).toContainElement(await screen.findByRole('button', { name: 'Refresh' }));
+  expect(bar).toContainElement(screen.getByRole('button', { name: 'More actions' }));
   fireEvent.keyDown(tab, { key: 'ArrowLeft' });
   expect(files).toHaveAttribute('aria-selected', 'true');
   fireEvent.click(tab);

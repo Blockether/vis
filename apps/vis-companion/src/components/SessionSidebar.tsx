@@ -3,6 +3,8 @@ import type { GatewayClient } from '../lib/gateway';
 import type { FileSuggestion } from '../lib/types';
 import { CloseButton } from './ui/button';
 import { Input } from './ui/input';
+import { sessionBarClass } from './SessionHeader';
+import { BandActionsContext } from './ui/band-slot';
 import { Tabs } from './ui/tabs';
 
 type Props = {
@@ -18,6 +20,7 @@ type Props = {
 };
 
 export function SessionSidebar({ client, sid, selected, onSelect, onOpen, onClose, files, review, live }: Props) {
+  const [actions, setActions] = useState<HTMLDivElement | null>(null);
   const choices = [{ id: 'files', label: 'Files' }];
   if (review) choices.push({ id: 'review', label: 'Review' });
   if (live) choices.push({ id: 'live', label: 'Live' });
@@ -25,18 +28,21 @@ export function SessionSidebar({ client, sid, selected, onSelect, onOpen, onClos
   return (
     <aside aria-label="Session sidebar" className="relative flex h-full min-h-0 min-w-0 flex-col bg-panel text-fg">
       <Tabs label="Session sidebar" choices={choices} selected={active} onSelect={onSelect}
-        className="flex min-h-0 flex-1 flex-col space-y-0 [&_[role=tablist]:first-child]:shrink-0 [&>[role=tablist]]:min-h-13 [&>[role=tablist]]:bg-panel-2 [&>[role=tablist]]:pr-12"
+        className="flex min-h-0 flex-1 flex-col space-y-0"
+        bar={{ className: sessionBarClass(), actions: (
+          <div className="flex shrink-0 items-center gap-1 pr-1">
+            <div className="contents" ref={setActions} />
+            <CloseButton aria-label="Close right sidebar" onClick={onClose} />
+          </div>
+        ) }}
         panelClassName="flex min-h-0 flex-1 flex-col">
-        {active === 'live' ? live : active === 'review' ? review : (
+        {active === 'live' ? live : active === 'review' ? <BandActionsContext value={actions}>{review}</BandActionsContext> : (
           <>
             <FileFinder key={sid} client={client} sid={sid} onOpen={onOpen} hasFiles={!!files} />
             {files && <div className="min-h-0 flex-1">{files}</div>}
           </>
         )}
       </Tabs>
-      <div className="absolute top-0 right-1 flex h-13 items-center">
-        <CloseButton aria-label="Close right sidebar" onClick={onClose} />
-      </div>
     </aside>
   );
 }

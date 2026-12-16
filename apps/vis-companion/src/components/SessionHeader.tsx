@@ -94,6 +94,10 @@ function ParentMark({ onClick }: { onClick: () => void }) {
 export const PANE_BAR =
   'flex min-h-13 shrink-0 items-stretch border-b border-edge-strong bg-panel-2 box-content pt-[env(safe-area-inset-top)]';
 
+export function sessionBarClass() {
+  return `${PANE_BAR} ${isIosNativeApp() ? 'sm:pt-0' : 'mouse:pt-0'}`;
+}
+
 export type SessionHeaderModel = Readonly<{
   title: string;
   /** The path of a subagent session from its leader. It replaces the title, like the TUI header. */
@@ -173,7 +177,6 @@ export function SessionHeader({
   // puts the list away, or brings it back, takes that leading column; only a desk
   // with no list to toggle lets the title claim the edge.
   const isDesk = useDeskRail();
-  const nativeIos = isIosNativeApp();
   /** Where the session's own menu hangs, and `null` while it is closed. */
   const [menu, setMenu] = useState<MenuPosition | null>(null);
   const kebab = useRef<HTMLButtonElement>(null);
@@ -243,7 +246,7 @@ export function SessionHeader({
        visible status-bar inset. */
     <header
       data-session-header
-      className={`group/parent z-10 gap-0 ${PANE_BAR} ${nativeIos ? 'sm:pt-0' : 'mouse:pt-0'}`}
+      className={`group/parent z-10 gap-0 ${sessionBarClass()}`}
     >
       {/* A subagent session has one way back, to its parent, so a phone shows no way to the list.
           On a desk the edge column holds the list toggle, and the parent mark follows it. */}

@@ -72,7 +72,7 @@ import { DiffSearch, useDiffSearch } from './AppDiffSearch';
 import { ImageNodeView } from './AppImage';
 import { MediaNodeView } from './AppMedia';
 import { ariaShortcut } from '../lib/app-shortcuts';
-import { BandSlotContext } from '@/components/ui/band-slot';
+import { BandActionsContext, BandSlotContext } from '@/components/ui/band-slot';
 import { Button } from '@/components/ui/button';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 import { CopyButton } from '@/components/ui/copy-button';
@@ -1850,6 +1850,7 @@ function DiffToolbar({
   // In an app frame the menus stand at the right end of its header, so the
   // toolbar keeps one row of controls (user report: the menus took a row of their own).
   const band = useContext(BandSlotContext);
+  const actionsSlot = useContext(BandActionsContext);
   const isInBand = band !== null && menus.length > 0;
   const reviewCommands = menus.length > 0 && (
     <span className="diff-commands" data-diff-band={isInBand || undefined} role="group" aria-label="Review commands">
@@ -1889,7 +1890,11 @@ function DiffToolbar({
           aria-keyshortcuts="Meta+f Control+f"
           onClick={onFind}
         />
-        {iconActions.map((node) => (
+        {actionsSlot ? createPortal(
+          <div className="flex items-center gap-2 text-dialog-hint [&_button]:grid [&_button]:size-8 [&_button]:place-items-center [&_button]:border-0 [&_button]:p-0 [&_button:hover]:bg-hover [&_button:hover]:text-white">
+            {[...iconActions, ...iconMenus].map((node) => <DiffCommand key={node.id} node={node} commands={commands} />)}
+          </div>, actionsSlot,
+        ) : iconActions.map((node) => (
           <DiffCommand key={node.id} node={node} commands={commands} />
         ))}
         <Button
@@ -1963,7 +1968,7 @@ function DiffToolbar({
         >
           <FileTreeIcon className="size-3.5" />
         </Button>
-        {iconMenus.map((node) => (
+        {!actionsSlot && iconMenus.map((node) => (
           <DiffCommand key={node.id} node={node} commands={commands} />
         ))}
         {!hasSummary && stat}
