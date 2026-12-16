@@ -469,6 +469,56 @@ pub(super) fn run<F: Future<Output = ()>>(test: F) {
 }
 
 #[test]
+fn livevoice_guidance_reaches_the_model_only_on_voice_turns() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        let h = Harness::start(
+            &home,
+            "vis.db",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            "{}",
+        )
+        .await;
+        let sid = h.session(Some("Voice guidance")).await;
+        script.reply(r#"{"type":"conversation","phase":"answer","text":"Did I hear you right: start with identity?"}"#);
+        let voice = h
+            .submit(
+                &sid,
+                json!({"request":"Actually, start with identity.",
+                    "turn_features":{"voice_projection":true,"voice_segments":true}}),
+            )
+            .await;
+        h.until(async || status(&h, &sid, voice["turn_id"].as_str().unwrap()).await == "completed")
+            .await;
+        script.reply("Here are the options.");
+        h.submit(&sid, json!({"request":"What are the options?"}))
+            .await;
+        h.until(async || script.calls.borrow().len() == 2).await;
+        {
+            let calls = script.calls.borrow();
+            let voice = serde_json::to_string(&calls[0].request.messages).unwrap();
+            let text = serde_json::to_string(&calls[1].request.messages).unwrap();
+            for rule in [
+                "Keep spoken replies to one or two short sentences",
+                "Speech transcripts can be wrong or cut off",
+                "wait for explicit confirmation before acting on it",
+            ] {
+                assert!(voice.contains(rule), "Missing Livevoice rule: {rule}");
+                assert!(
+                    !text.contains(rule),
+                    "Livevoice rule leaked into text: {rule}"
+                );
+            }
+        }
+        h.stop().await;
+    });
+}
+
+#[test]
 fn unpinned_turns_get_the_saved_order_at_launch() {
     run(async {
         let home = Home::new();
