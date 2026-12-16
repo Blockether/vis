@@ -25,7 +25,7 @@ import {
   SearchIcon,
   SettingsIcon,
 } from './icons';
-import { Button, SidebarToggle } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { BAND_EDGE_CLASS } from '@/components/ui/classes';
 
 // Hover on the chevron or path underlines the parent path.
@@ -87,10 +87,6 @@ function ParentMark({ onClick }: { onClick: () => void }) {
   );
 }
 
-/**
- * The band at the top of the transcript column. The empty pane uses it too, so its rule
- * meets the list's rule when no session is open.
- */
 export const PANE_BAR =
   'flex min-h-13 shrink-0 items-stretch border-b border-edge-strong bg-panel-2 box-content pt-[env(safe-area-inset-top)]';
 
@@ -138,7 +134,6 @@ export type SessionHeaderCommands = Readonly<{
 export function SessionHeader({
   model,
   commands,
-  sidebar,
   panel,
   apps,
 }: {
@@ -166,16 +161,7 @@ export function SessionHeader({
     /** A count that changes when a command asks for the app rows. */
     asked?: number;
   };
-  /**
-   * The desk's list toggle, when the shell has a list beside this transcript to
-   * put away: it stands on the band's leading edge, where the phone's arrow does.
-   */
-  sidebar?: { isShown: boolean; onToggle: () => void };
 }) {
-  // ON A DESK THE LIST IS BESIDE THIS HEADER, not behind it: there is nothing to go
-  // back to, so the arrow goes. Its edge is not left bare, though — the toggle that
-  // puts the list away, or brings it back, takes that leading column; only a desk
-  // with no list to toggle lets the title claim the edge.
   const isDesk = useDeskRail();
   /** Where the session's own menu hangs, and `null` while it is closed. */
   const [menu, setMenu] = useState<MenuPosition | null>(null);
@@ -248,10 +234,7 @@ export function SessionHeader({
       data-session-header
       className={`group/parent z-10 gap-0 ${sessionBarClass()}`}
     >
-      {/* A subagent session has one way back, to its parent, so a phone shows no way to the list.
-          On a desk the edge column holds the list toggle, and the parent mark follows it. */}
       {!isDesk && !backToParent && <BackButton label="Back to sessions" onClick={commands.back} />}
-      {isDesk && sidebar && <SidebarToggle open={sidebar.isShown} onOpenChange={sidebar.onToggle} />}
       {backToParent && <ParentMark onClick={backToParent} />}
       <SwipeTitle
         swipeKey={model.swipeKey}

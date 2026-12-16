@@ -85,7 +85,7 @@ import { discardSharedFiles } from './lib/share-files';
 import { connectWebLaunch, type WebLaunch } from './lib/web-launch';
 import { paintThemePref } from './lib/theme';
 import { getThemePref } from './lib/storage';
-import { Button } from '@/components/ui/button';
+import { Button, SidebarToggle } from '@/components/ui/button';
 import { BrandLogo } from './components/BrandLogo';
 import { useBrand, VIS_NAME } from './lib/brand';
 import { appIconName } from './lib/view';
@@ -1560,6 +1560,7 @@ export function App({ launch = null }: AppProps = {}) {
         <Shell>
           {(isChromeVisible || isListStroke) && (
             <Header
+              sidebar={canSplit ? { isShown: isSidebarShown, onToggle: toggleSidebar } : undefined}
               // There is nothing to search until a session list stands behind the dialog.
               onSearch={sessionsMounted ? openSearch : null}
               onAppSettings={actionsInList ? null : openSettings}
@@ -1632,7 +1633,7 @@ export function App({ launch = null }: AppProps = {}) {
             {/* The list's toggle stands on the pane's leading edge — in the empty pane's
                 band, then in the session header's — never in the app bar beside the mark. */}
             {canSplit && shellView === 'sessions' && (
-              <EmptyPane sidebar={{ isShown: isSidebarShown, onToggle: toggleSidebar }} />
+              <EmptyPane />
             )}
             {panes.map((entry) => (
               <SessionPane
@@ -1655,9 +1656,6 @@ export function App({ launch = null }: AppProps = {}) {
                           fresh={freshKeys.has(entry.key)}
                           talk={entry.isTop ? entry.target.talk : undefined}
                           onBack={entry.isTop ? (isDesk ? leaveSession : edgeBack.leave) : ignoreBack}
-                          sidebar={
-                            entry.isTop && canSplit ? { isShown: isSidebarShown, onToggle: toggleSidebar } : undefined
-                          }
                           onOpenSession={(sid, fresh) =>
                             void openGatewaySession(entry.target!.conn, sid, fresh, undefined, entry.target!.sid)
                           }
@@ -1753,6 +1751,7 @@ function ShellCommands({ handlers }: ShellCommandsProps) {
 }
 
 interface HeaderProps {
+  sidebar?: { isShown: boolean; onToggle: () => void };
   /** Open the search dialog. `null` while there is no session list to search. */
   onSearch: (() => void) | null;
   onAppSettings: (() => void) | null;
@@ -1790,7 +1789,7 @@ function SessionActions({ onSearch, onAppSettings }: HeaderProps) {
   );
 }
 
-export function Header({ onSearch, onAppSettings, globalApps }: HeaderProps) {
+export function Header({ sidebar, onSearch, onAppSettings, globalApps }: HeaderProps) {
   // `/` opens the search from anywhere on the shell except a field, where it is a
   // character someone is typing. From a field, C-x s s opens it, as in the TUI
   // (`CommandSurface`). A chord with a modifier is never this key. Another dialog
@@ -1879,6 +1878,7 @@ export function Header({ onSearch, onAppSettings, globalApps }: HeaderProps) {
             {mark}
           </div>
         )}
+        {sidebar && <SidebarToggle open={sidebar.isShown} onOpenChange={sidebar.onToggle} />}
         {/* Global destinations share the same labelled icon controls. The negative margin
             takes back the empty face beside the last 16px glyph, so it ends on the bar's
             inset exactly as the mark starts on it. */}

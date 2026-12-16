@@ -1156,7 +1156,6 @@ export function SessionScreen({
   onManageProviders,
   fresh = false,
   talk,
-  sidebar,
   ref,
   searchTarget,
 }: {
@@ -1179,8 +1178,6 @@ export function SessionScreen({
   fresh?: boolean;
   /** The nonce of a Talk link (the Action Button). A new value requests hands-free voice once. */
   talk?: string;
-  /** The desk's list toggle, handed to the header's leading edge. */
-  sidebar?: { isShown: boolean; onToggle: () => void };
 }) {
   // The device rotates freely here. A flip is survived rather than forbidden:
   // `lib/viewport.ts` holds a rotation window open for the whole animation, and
@@ -6939,7 +6936,6 @@ export function SessionScreen({
           <SessionHeader
               model={headerModel}
               commands={headerCommands}
-              sidebar={sidebar}
               panel={{ isOpen: isPanelOpen, onToggle: togglePanel }}
               apps={
                 menuApps.length > 0

@@ -81,6 +81,8 @@ describe('a desk keeps the list beside the conversation', () => {
     };
     await screen.findByText('Alpha one');
     fireEvent.click(screen.getByRole('button', { name: 'Hide the session list' }));
+    const toggle = screen.getByRole('button', { name: 'Show the session list' });
+    expect(toggle.closest('[data-app-header]')).not.toBeNull();
     // With nothing open, putting the list away leaves the empty pane and the
     // bar's explicit way back; it never relabels a list that is still visible.
     expect(screen.getByRole('region', { name: 'No session open' })).toBeVisible();
@@ -91,7 +93,8 @@ describe('a desk keeps the list beside the conversation', () => {
     fireEvent.click(screen.getByText('Alpha one'));
     await screen.findByLabelText('Message Vis');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Hide the session list' }));
+    expect(screen.getByRole('button', { name: 'Hide the session list' })).toBe(toggle);
+    fireEvent.click(toggle);
     expect(screen.queryByRole('button', { name: 'Back to sessions' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Show the session list' }));
     expect(screen.getByRole('region', { name: 'Sessions' })).toBeVisible();
