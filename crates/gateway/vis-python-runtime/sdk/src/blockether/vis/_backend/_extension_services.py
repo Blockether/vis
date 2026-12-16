@@ -1,0 +1,280 @@
+"""Run extension SDK operations through the active runtime service call."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import mimetypes
+import sys
+from collections.abc import AsyncGenerator, Callable, Generator, Iterator, Mapping
+from contextlib import contextmanager
+from pathlib import Path
+from threading import get_ident
+from typing import Any
+
+from blockether.vis import _attachments, _binding, _records, errors
+from blockether.vis._backend import Args
+from blockether.vis._backend._extension_waits import ainput, input_answer
+from blockether.vis._backend._package_streams import abus_signals, bus_signals
+from blockether.vis._backend._package_views import _UNHANDLED_VIEW, PackageViews
+from blockether.vis._backend._transport import Response
+from blockether.vis._binding import Binding
+from blockether.vis._wire import to_wire
+
+_CONTEXT = {
+    "context.session_root": "session-root",
+    "context.vc_files": "vc-files",
+    "context.project_root": "project-root",
+    "context.call_env": "hook-env",
+    "context.provider": "context-provider",
+    "context.is_detached": "context-detached",
+}
+
+
+class ServiceBackend(PackageViews):
+    """Use one host call at a time, on the thread that owns the connection."""
+
+    _call_owned_task_observer = True
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._active: (
+            tuple[Callable[[str, Any], Any], Mapping[str, Any], int] | None
+        ) = None
+
+    @contextmanager
+    def activate(
+        self, owner: str, request: Mapping[str, Any], exchange: Callable[..., Any]
+    ) -> Iterator[None]:
+        context = {**request.get("context", {}), "id": request.get("call")}
+        parent = self._active
+        self._active = (
+            lambda service, payload: exchange(context["id"], service, payload),
+            context,
+            get_ident(),
+        )
+        session = context.get("session")
+        try:
+            with _binding.bind(
+                Binding(
+                    self,
+                    "host",
+                    owner,
+                    session.get("id") if isinstance(session, Mapping) else None,
+                    call=context,
+                )
+            ):
+                yield
+        finally:
+            self._active = parent
+
+    def _invoke(self, service: str, payload: Any = None) -> Any:
+        # A nested call can own the connection only while its parent is paused.
+        active, binding = self._active, _binding.current.get()
+        if (
+            active is None
+            or get_ident() != active[2]
+            or binding is None
+            or binding.call is not active[1]
+        ):
+            raise errors.NoCall(
+                "A host service needs an active extension call on its owning thread."
+            )
+        return active[0](service, to_wire(payload))
+
+    def log(self, level: str, message: str, owner: str | None) -> None:
+        self._invoke("log", [level, message])
+
+    def contract_problems(
+        self, name: str, definition: str | None, value: Any
+    ) -> list[str]:
+        return self._invoke("contract-problems", [name, definition or "#", value])
+
+    def request(
+        self,
+        method: str,
+        route: str,
+        *,
+        path: Mapping[str, Any],
+        query: Mapping[str, Any],
+        body: Any = None,
+        content: bytes | None = None,
+        timeout: float | None = None,
+    ) -> Response:
+        frame = self._frame(
+            method, route, path, query, body if content is None else content
+        )
+        return self._response(self._invoke("gateway-request", frame))
+
+    async def arequest(self, method: str, route: str, **options: Any) -> Response:
+        return self.request(method, route, **options)
+
+    def _publish(self, args: Args) -> Any:
+        source = args["source"]
+        data, name, path = _attachments._attachment_value(source, args["filename"])
+        payload = {
+            "filename": name,
+            "media_type": args["media_type"],
+            "media_type_hint": mimetypes.guess_type(name)[0] if name else None,
+            "kind": args["kind"],
+            "audience": _attachments._attachment_audience(args["audience"] or "both"),
+            "label": _attachments._attachment_caption(args["label"]),
+        }
+        if data is not None:
+            if not data:
+                raise ValueError("attach: empty payload.")
+            payload["base64"] = base64.b64encode(data).decode("ascii")
+        else:
+            payload["path"] = path
+        row = self._invoke(
+            "attach",
+            {key: value for key, value in payload.items() if value is not None},
+        )
+        return {
+            key: value
+            for key, value in row.items()
+            if key not in {"display", "is_document"}
+        }
+
+    def _dispatch_service(self, op: str, args: Args, binding: Binding) -> Any:
+        if op == "python.environment":
+            return "project"  # Package dependencies are isolated from host packages.
+        if op == "python.dependency_sync":
+            return "never"  # The host can prepare dependencies before the worker starts.
+        if op == "python.runtime":
+            return {
+                "python_executable": sys.executable,
+                "shared_packages": str(Path(__file__).resolve().parents[3]),
+            }
+        if op == "tools.call":
+            return self._invoke(
+                "tool-call",
+                [
+                    args["name"],
+                    _records.tool_data(args["args"]),
+                    _records.tool_data(args["kwargs"]),
+                ],
+            )
+        if op == "Setting.get":
+            setting = args["self"]
+            if setting["extension"] != binding.owner:
+                raise errors.PermissionDenied(
+                    "A setting must belong to this extension."
+                )
+            if (read := setting.get("read")) is not None:
+                value = read(self._invoke("setting-root"))
+                default = setting["default"] if value is None else value
+                return self._invoke(
+                    "setting", {"id": setting["name"], "default": default}
+                )
+            return self._invoke("setting", setting["name"])
+        if op.startswith("state."):
+            payload = {
+                key: value for key, value in args.items() if key != "default"
+            } or None
+            value = self._invoke(op.replace(".", "-"), payload)
+            return args.get("default") if value is None else value
+        if op in _CONTEXT:
+            return self._invoke(_CONTEXT[op])
+        if op == "context.env":
+            value = self._invoke("env", args["name"])
+            return args["default"] if value is None else value
+        if op == "activity.publish":
+            return self._invoke("activity-publish", args["activity"].to_wire())
+        if op == "Attachment.publish":
+            return {"session_id": binding.session_id, **self._publish(args)}
+        if op == "Attachment.show":
+            if args["self"].get("session_id") != binding.session_id:
+                raise errors.PermissionDenied(
+                    "Show an attachment of the calling session."
+                )
+            value = self._invoke("attachment-show", [args["self"]["id"], None])
+            return {
+                "session_id": binding.session_id,
+                **dict(
+                    zip(("id", "filename", "media_type", "size"), value, strict=True)
+                ),
+            }
+        if binding.call and binding.call.get("has_attachment_store"):
+            if (
+                op == "Attachment.read"
+                and args["self"].get("session_id") == binding.session_id
+            ):
+                return base64.b64decode(
+                    self._invoke("attachment-read", [args["self"]["id"], None]),
+                    validate=True,
+                )
+            if args.get("session") == binding.session_id:
+                if op == "Attachment.get":
+                    target = _attachments._attachment_target(
+                        "get_attachment", args["target"], args["version"]
+                    )
+                    row = self._invoke("attachment-get", list(target))
+                    return {"session_id": binding.session_id, **row}
+                if op == "Attachment.list" and args["turns"] is None:
+                    rows = self._invoke("attachment-list", args["name"])
+                    return [{"session_id": binding.session_id, **row} for row in rows]
+        result = self.view_operation(op, args, binding)
+        return _UNHANDLED if result is _UNHANDLED_VIEW else result
+
+    def call(self, op: str, args: Args, binding: Binding) -> Any:
+        self._admit(op)
+        if op in {"Council.run", "Council.changed"}:
+            # The observer must use the active call on this thread. Refuse before
+            # submitting work if there is not a loop that can run the observer.
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                raise errors.NotSupported(
+                    f"Use await aio.{op} from an async extension callback."
+                ) from None
+        if op == "hitl.ask":
+            return input_answer(self._invoke, *self._input_request(args, binding))
+        result = self._dispatch_service(op, args, binding)
+        return super().call(op, args, binding) if result is _UNHANDLED else result
+
+    async def acall(self, op: str, args: Args, binding: Binding) -> Any:
+        self._admit(op)
+        if op == "hitl.ask":
+            return await ainput(self._invoke, *self._input_request(args, binding))
+        result = self._dispatch_service(op, args, binding)
+        return (
+            await super().acall(op, args, binding) if result is _UNHANDLED else result
+        )
+
+    def _input_request(self, args: Args, binding: Binding) -> tuple[Any, Any]:
+        from blockether.vis._entities.view import _strip_validators
+
+        nodes, validators = _strip_validators(args["nodes"])
+        route = self._dispatch.require("hitl.ask", {**args, "nodes": nodes}, binding)
+        if route.path_params["sid"] != binding.session_id:
+            raise errors.PermissionDenied("Ask for input in the calling session.")
+        return route.body, validators
+
+    def stream(
+        self, op: str, args: Args, binding: Binding
+    ) -> Generator[Any, None, None]:
+        return bus_signals(self._bus_call(op, binding), args)
+
+    def _bus_call(self, op: str, binding: Binding) -> Callable[[str, Any], Any]:
+        self._admit(op)
+        if op != "events.subscribe":
+            raise errors.NotSupported(
+                f"{op} is not available in package extension calls. "
+                "Use events.subscribe for signals on the extension bus."
+            )
+
+        def invoke(service: str, payload: Any) -> Any:
+            if _binding.current.get() is not binding:
+                raise errors.NoCall("Read the subscription in the call that opened it.")
+            return self._invoke(service, payload)
+
+        return invoke
+
+    def astream(
+        self, op: str, args: Args, binding: Binding
+    ) -> AsyncGenerator[Any, None]:
+        return abus_signals(self._bus_call(op, binding), args)
+
+
+_UNHANDLED = object()

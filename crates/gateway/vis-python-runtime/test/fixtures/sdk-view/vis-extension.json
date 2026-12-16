@@ -1,0 +1,13 @@
+{
+  "contract_version": 2,
+  "name": "package-sdk-view",
+  "version": "1.0.0",
+  "description": "Open and validate a review form.",
+  "category": "tools",
+  "implementations": {"python": "extension.py"},
+  "tools": [
+    {"id": "status", "doc": "Read the last submit and the open view ID.", "parameters": [], "result": {"type": "object"}}
+  ],
+  "apps": [{"key": "review", "title": "Review", "placement": "session", "handler": "open_review"}],
+  "app_actions": [{"id": "review_action", "handler": "review_action"}]
+}

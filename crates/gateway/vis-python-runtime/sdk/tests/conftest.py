@@ -1,0 +1,15 @@
+"""Give every test a clean host and use the built distribution."""
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def counted_downloads(monkeypatch):
+    """Installs record download reports here instead of reaching the live catalog."""
+    from blockether.vis import extension_package
+
+    counted = []
+    monkeypatch.setattr(
+        extension_package, "_count_download", lambda *source: counted.append(source)
+    )
+    return counted

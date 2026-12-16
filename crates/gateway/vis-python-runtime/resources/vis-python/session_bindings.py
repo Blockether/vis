@@ -1,0 +1,217 @@
+"""Configure thin Python stubs; the host owns dispatch and schemas."""
+
+import asyncio
+import builtins
+import inspect
+import keyword
+import unicodedata
+from types import SimpleNamespace
+
+import session_display
+import session_processes as processes
+from session_contract import PARAM_KINDS
+
+RESERVED = {"gather", "ctx", "__builtins__", "__name__"}
+KINDS = {key: getattr(inspect.Parameter, key.upper()) for key in PARAM_KINDS}
+
+
+class InvokeFuture(asyncio.Future):
+    def __init__(self, loop):
+        super().__init__(loop=loop)
+        self.drained = loop.create_future()
+
+    def __getitem__(self, key):
+        raise TypeError(
+            "Await the Vis call before indexing or slicing its result. "
+            "For example, use (await doc('show'))[:1500]."
+        )
+
+
+async def settle(tasks):
+    """Cancel `tasks` and wait for their wire calls to finish."""
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    await asyncio.gather(
+        *(
+            asyncio.shield(task.drained)
+            for task in tasks
+            if isinstance(task, InvokeFuture)
+        )
+    )
+
+
+async def gather(*awaitables):
+    """Await work in argument order; a failed call holds its error, not a raise.
+
+    Every sibling runs to its own end, so one failing tool call still leaves the
+    other answers in their slots. Only an interruption ends the wait: it
+    cancels the siblings, settles their wire calls, and propagates.
+    """
+    tasks = []
+    try:
+        for item in awaitables:
+            tasks.append(asyncio.ensure_future(item))
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        stopped = next(
+            (item for item in results if isinstance(item, asyncio.CancelledError)), None
+        )
+        if stopped is not None:
+            raise stopped
+        return results
+    except BaseException:
+        await settle(tasks)
+        raise
+
+
+def name(part):
+    part = unicodedata.normalize("NFKC", part.replace("-", "_"))
+    if not part.isidentifier() or keyword.iskeyword(part) or part.startswith("__"):
+        raise ValueError(f"Not a Python binding name: {part!r}.")
+    return part
+
+
+DOMAINS = {
+    "app_open": ("app", "open"),
+    "app_operation": ("app", "operation"),
+    "task_wait": ("task", "wait"),
+    "task_operation": ("task", "operation"),
+    "view_media": ("view", "media"),
+}
+
+
+def public_path(tool):
+    if tool["id"].startswith("session."):
+        member = tool["id"].split(".", 1)[1]
+        return DOMAINS.get(member, (member,))
+    return tool["path"]
+
+
+def checked(value):
+    if isinstance(value, dict) and "__vis_file_error__" in value:
+        fault = value["__vis_file_error__"]
+        kinds = {
+            cls.__name__: cls
+            for cls in (
+                FileNotFoundError,
+                PermissionError,
+                NotADirectoryError,
+                IsADirectoryError,
+                FileExistsError,
+                ValueError,
+                TypeError,
+            )
+        }
+        raise kinds.get(fault["kind"], OSError)(fault["message"])
+    return value
+
+
+def result(tool, value):
+    if not tool.startswith("session."):
+        # Keep language fields on the mapping and use the SDK text for display.
+        return session_display.result(tool, value)
+    value = checked(value)
+    if isinstance(value, dict) and "__vis_page__" in value:
+        return value["__vis_page__"]["text"]
+    if tool == "session.apropos" and isinstance(value, dict):
+        value = value.get("value", value)
+    # A session tool answers a summary too, so a page of members or attachments
+    # prints as rows and still reads as the list it is.
+    return session_display.result(tool, value)
+
+
+async def read_attachment(invoke, revision, args):
+    parts = []
+    while True:
+        value = await invoke(revision, "session.read_attachment", args)
+        if not isinstance(value, dict) or "__vis_attachment_next__" not in value:
+            return "".join([*parts, value]) if parts else value
+        parts.append(value["data"])
+        args = {"target": {"__vis_attachment_next__": value["__vis_attachment_next__"]}}
+
+
+def stub(tool, revision, invoke, facts):
+    params = []
+    wire_names = {}
+    discovery = tool["id"] in {"session.doc", "session.apropos"}
+    for spec in tool["params"]:
+        if discovery and spec["name"] == "facts":
+            continue
+        python_name = name(spec["name"])
+        kind = KINDS[spec["kind"]]
+        default = inspect.Parameter.empty
+        if not spec["required"] and kind not in (kind.VAR_POSITIONAL, kind.VAR_KEYWORD):
+            default = None
+        params.append(inspect.Parameter(python_name, kind, default=default))
+        wire_names[python_name] = spec["name"]
+    signature = inspect.Signature(params)
+
+    def call(*args, **kwargs):
+        if tool["id"] == "session.grep":
+            if len(args) > 1:
+                raise TypeError("grep takes one query or search map")
+            if args:
+                spec = args[0] if isinstance(args[0], dict) else {"query": args[0]}
+                if spec.keys() & kwargs.keys():
+                    raise TypeError("Duplicate grep argument")
+                kwargs = {**spec, **kwargs}
+            return invoke(revision, tool["id"], kwargs)
+        bound = signature.bind_partial(*args, **kwargs)
+        if discovery:
+            return invoke(revision, tool["id"], dict(bound.arguments, facts=facts))
+        payload = {wire_names[k]: v for k, v in bound.arguments.items()}
+        if tool["id"] == "session.read_attachment":
+            return read_attachment(invoke, revision, payload)
+        return invoke(revision, tool["id"], payload)
+
+    call.__signature__ = signature
+    call.__name__ = name(public_path(tool)[-1])
+    call.__doc__ = tool.get("doc", "")
+    return call
+
+
+def build(tools, revision, invoke, existing):
+    """Build the whole tree before touching the namespace."""
+    roots = {}
+    facts = {"names": [], "docs": {}, "sigs": {}}
+    ids = set()
+    for tool in tools:
+        if tool["id"] in processes.SERVICES:
+            if tool["id"] in ids:
+                raise ValueError("Duplicate shell service")
+            ids.add(tool["id"])
+            continue
+        path = [name(part) for part in public_path(tool)]
+        if path[0] in RESERVED or path[0] in existing or hasattr(builtins, path[0]):
+            raise ValueError(f"Binding collides with {path[0]!r}.")
+        if tool["id"] in ids:
+            raise ValueError(f"Duplicate tool ID: {tool['id']!r}.")
+        ids.add(tool["id"])
+        scope = roots
+        for part in path[:-1]:
+            space = scope.setdefault(part, SimpleNamespace())
+            if type(space) is not SimpleNamespace:
+                raise ValueError(f"Binding collides with {part!r}.")
+            scope = vars(space)
+        if path[-1] in scope:
+            raise ValueError(f"Binding collides with {path[-1]!r}.")
+        fn = stub(tool, revision, invoke, facts)
+        scope[path[-1]] = fn
+        key = ".".join(path)
+        facts["names"].append(key)
+        facts["docs"][key] = fn.__doc__.replace("[secret:", "[secret ")
+        facts["sigs"][key] = str(fn.__signature__)
+    if processes.SERVICES <= ids:
+        key = processes.SHELL_NAME
+        if key in roots or key in existing:
+            raise ValueError(f"Binding collides with {key!r}.")
+        roots[key] = processes.shell
+        facts["names"].append(key)
+        facts["docs"][key] = processes.shell.__call__.__doc__
+        facts["sigs"][key] = str(inspect.signature(processes.shell))
+        for member in ("wait", "list", "get", "remove"):
+            fn = getattr(processes.shell, member)
+            facts["names"].append(f"{key}.{member}")
+            facts["docs"][f"{key}.{member}"] = fn.__doc__
+            facts["sigs"][f"{key}.{member}"] = str(inspect.signature(fn))
+    return roots

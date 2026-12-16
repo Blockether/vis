@@ -10,7 +10,7 @@ import unittest
 
 from harness import HOST, ROOT, isolated_home, stop
 from provider import MODEL, TEXT, configure, provider
-from stage import staged_packages
+from stage import staged_packages, staged_runtime
 
 
 VIS = ROOT / "target/debug/vis"
@@ -69,11 +69,13 @@ class Gateway:
 def gateway():
     """Keep state and the scripted provider alive across gateway restarts."""
     packages = staged_packages()
-    if packages is None:
+    worker = staged_runtime()
+    if packages is None or worker is None:
         raise RuntimeError("Run bin/test-env stage first")
     with isolated_home(separate=True) as (home, _, env), provider(council=True) as port:
+        env.update(worker)
         state = Path(env["VIS_HOME"])
-        shutil.copytree(packages / "python", state / "runtimes/python")
+        shutil.copytree(packages, state / "runtimes")
         configure(home, port, state=state)
         env.update(VIS_LOGIN_ENV="0", VIS_TEST_PROVIDER_PORT=str(port))
         client = Gateway(home, env)

@@ -198,11 +198,11 @@ bin/stage-runtime-packages <test-vis-home>
 
 | Step | Behavior |
 | --- | --- |
-| Build | The packer and staging command read `contract/engine/runtimes.lock`. Each runtime repo builds at its exact pin with unchanged scripts that verify published native assets. The release manifest records pins and marks unavailable Windows packages. `bin/release` prints the missing revisions. |
+| Build | Build the core runtime from this checkout and external runtimes from `contract/engine/runtimes.lock`. The manifest records local source digests, external pins and unavailable Windows packages. `bin/release` prints the missing revisions. |
 | Install | Copy the archive's `runtimes/` tree into the new home. The archive leaves the launcher in place. Standalone staging refuses to replace installed versions. |
 | Discover | `vis_guest::native::discover_installed` calls `Package::discover_at` under `$VIS_HOME/runtimes/<id>/<version>` without executing code or reading `PATH`. List descriptors with `vis runtime list`. |
 | Run a session | Select a package with a session role via `POST /v1/sessions` or the `runtime` setting. Sessions keep the runtime ID across updates. The gateway checks the selected package before launching it in a jail. |
-| SDK | Use pinned workers. `bin/sdk-source` selects the pinned session runtime's SDK. |
+| SDK | `bin/sdk-source` prints the core SDK directory in this checkout. |
 
 Bundles carry no tokenizer. Prompt inspection shows bytes/4 estimates and, when the routed provider has a count endpoint, scales them to its count. From source, run `bin/test-env stage` and set `VIS_GATEWAY_RESOURCES` to the stage's `resources` directory.
 

@@ -62,6 +62,7 @@ jobs:
           echo "tui_key=$version-$key" >> "$GITHUB_OUTPUT"
           # The rendered manual includes platform-specific runtime pages.
           manual=$(git ls-files -s -- resources/vis-docs contract/engine/runtimes.lock \
+            crates/gateway/vis-python-runtime \
             crates/tools/vis-dev crates/wire/vis-codec Cargo.toml Cargo.lock rust-toolchain.toml \
             .cargo bin/release bin/manual-id | git hash-object --stdin)
           echo "manual_key=$manual" >> "$GITHUB_OUTPUT"

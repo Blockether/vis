@@ -1,7 +1,7 @@
 # Choosing a session interpreter
 
 The gateway reads installed packages at startup. When it prepares a new session,
-it checks the system interpreter in an isolated process. `vis-interpreter-probe`
+it checks the system interpreter in an isolated process. `vis-python-runtime`
 checks the implementation, version, paths and ABI. A project cannot choose the
 executable. An invalid machine override fails instead of selecting another engine.
 
@@ -26,4 +26,4 @@ A worker with live guest threads is retired. Keep the launcher jail enabled.
 
 For exact IDs, build steps, limits and the compatibility checklist, see
 `examples/vis/requirements.md` in the portable runtime repository at the pinned commit.
-The runtime owns this checklist and the SDK stays in its own repository.
+The core runtime and its SDK live in `crates/gateway/vis-python-runtime`.

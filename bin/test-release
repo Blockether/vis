@@ -29,6 +29,44 @@ class ReleaseTest(unittest.TestCase):
         cache.start()
         self.addCleanup(cache.stop)
 
+    def test_workspace_runtime_builds_without_fetch_and_tracks_inputs(self):
+        root = self.work.resolve()
+        source = root / "crates/gateway/example"
+        source.mkdir(parents=True)
+        script = source / "build-package"
+        script.write_text("build")
+        schema = root / "contract/schema"
+        schema.mkdir(parents=True)
+        lock = root / "runtimes.lock"
+        lock.write_text("")
+        prepare = RELEASE["prepare_runtime"]
+        pins = RELEASE["runtime_pins"]
+        calls = []
+
+        def build(args, cwd, **kwargs):
+            self.assertEqual(cwd, source)
+            calls.append(args)
+            package = Path(args[-1])
+            package.mkdir()
+            (package / "vis-runtime.json").write_text('{"id":"example","version":"1"}')
+
+        def stage(name):
+            work = root / name
+            work.mkdir()
+            (runtime, url, revision), = pins(lock)
+            self.assertEqual(runtime, "example")
+            prepare(work, url, revision, "linux-x64")
+
+        with patch.dict(prepare.__globals__, {"ROOT": root}), patch.object(subprocess, "run", build):
+            stage("first")
+            stage("second")
+            self.assertEqual(len(calls), 1)
+            script.write_text("changed")
+            stage("third")
+            (schema / "gateway.json").write_text("{}")
+            stage("fourth")
+            self.assertEqual(len(calls), 3)
+
     def test_runtime_cache_reuses_only_verified_copies_for_the_same_build(self):
         prepare = RELEASE["prepare_runtime"]
         calls = []

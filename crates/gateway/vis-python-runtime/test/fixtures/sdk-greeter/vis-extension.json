@@ -1,0 +1,31 @@
+{
+  "contract_version": 2,
+  "name": "package-sdk-greeter",
+  "version": "1.0.0",
+  "description": "Return a greeting from an extension package.",
+  "category": "tools",
+  "implementations": {"python": "extension.py"},
+  "tools": [],
+  "groups": [
+    {
+      "namespace": "greetings",
+      "methods": [
+        {
+          "id": "greet",
+          "doc": "Return the greeting and its length.",
+          "parameters": [
+            {"name": "suffix", "type": "array", "required": false, "default": [], "aliases": ["ending"]},
+            {"name": "name", "type": "string", "required": true},
+            {"name": "prefix", "type": ["string", "null"], "required": false, "default": "Hello"}
+          ],
+          "result": {
+            "type": "object",
+            "properties": {"text": {"type": "string"}, "length": {"type": "integer"}},
+            "required": ["text", "length"],
+            "additionalProperties": false
+          }
+        }
+      ]
+    }
+  ]
+}

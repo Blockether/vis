@@ -1,22 +1,5 @@
 #!/usr/bin/env bash
-# Print the Python SDK source directory of the runtime that contract/engine/runtimes.lock pins.
-# The SDK builds with the contract of this checkout.
+# Print the local Python SDK source directory.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-read -r url pin < <(awk '$1 ~ /\/vis-python-runtime$/ {print $1, $2}' contract/engine/runtimes.lock)
-if [[ ! "${pin:-}" =~ ^[0-9a-f]{40}$ || -z "${url:-}" ]]; then
-  echo 'Could not read the Python runtime pin from contract/engine/runtimes.lock.' >&2
-  exit 1
-fi
-checkout="$PWD/target/sdk-source/$pin"
-if [[ ! -f "$checkout/sdk/pyproject.toml" || ! -d "$checkout/resources" ]] ||
-  ! git -C "$checkout" sparse-checkout list | grep -Fxq resources; then
-  mkdir -p "$checkout"
-  git -C "$checkout" init --quiet
-  git -C "$checkout" sparse-checkout set sdk resources
-  git -C "$checkout" fetch --quiet --depth=1 "$url" "$pin"
-  git -C "$checkout" checkout --quiet --detach "$pin"
-fi
-mkdir -p "$checkout/sdk/contracts"
-rsync -a --delete --exclude engine contract/ "$checkout/sdk/contracts/"
-printf '%s\n' "$checkout/sdk"
+printf '%s\n' "$PWD/crates/gateway/vis-python-runtime/sdk"

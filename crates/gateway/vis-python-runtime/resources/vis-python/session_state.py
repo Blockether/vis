@@ -1,0 +1,327 @@
+"""Bounded checkpoints for data, standard library imports and plain functions."""
+
+import ast
+import base64
+import json
+import math
+import sys
+
+DEPTH = 24
+NODES = 1_000_000
+
+#: The statements a restore may run: a stdlib import, or a plain function.
+#: Everything else is refused, so a payload cannot carry a call, a write, a
+#: decorator or a class body.
+DECLARATIONS = (
+    ast.Import,
+    ast.ImportFrom,
+    ast.FunctionDef,
+    ast.AsyncFunctionDef,
+)
+
+TRACKED = 512
+# These modules print or open a browser at import time.
+STDLIB = sys.stdlib_module_names - {"this", "antigravity", "__hello__"}
+
+
+class Budget:
+    def __init__(self, maximum):
+        self.maximum = maximum
+        self.remaining = maximum
+        self.nodes = NODES
+
+    def charge(self, size):
+        self.remaining -= size
+        if self.remaining < 0:
+            raise ValueError("State value exceeds the capture limit.")
+
+    def visit(self, depth):
+        self.nodes -= 1
+        if self.nodes < 0 or depth > DEPTH:
+            raise ValueError("State value is too complex.")
+
+
+def encode(item, budget, depth=0):
+    budget.visit(depth)
+    kind = type(item)
+    if item is None or kind is bool:
+        budget.charge(5)
+        return item
+    if kind is str and len(item) <= budget.maximum:
+        budget.charge(2)
+        for start in range(0, len(item), 65536):
+            chunk = json.encoder.encode_basestring(item[start : start + 65536])
+            budget.charge(len(chunk.encode("utf-8")) - 2)
+        return item
+    if (
+        kind is int
+        and item.bit_length() <= 4096
+        or kind is float
+        and math.isfinite(item)
+    ):
+        budget.charge(len(str(item)))
+        return item
+    if kind is bytes and len(item) <= budget.maximum * 3 // 4:
+        budget.charge(12 + (len(item) + 2) // 3 * 4)
+        return ["bytes", base64.b64encode(item).decode("ascii")]
+    if isinstance(item, dict):
+        # A mapping that prints as a summary holds data only, so a checkpoint
+        # keeps it as the mapping it is.
+        budget.charge(11 + len(item) * 4)
+        return [
+            "dict",
+            [
+                [encode(k, budget, depth + 1), encode(v, budget, depth + 1)]
+                for k, v in item.items()
+            ],
+        ]
+    for plain in (list, tuple, set, frozenset):
+        if isinstance(item, plain):
+            # A list that prints as a summary holds data only, so a checkpoint
+            # keeps it as the plain list, tuple or set it is.
+            budget.charge(len(plain.__name__) + 8 + len(item))
+            return [plain.__name__, [encode(v, budget, depth + 1) for v in item]]
+    raise ValueError("Not supported by the data codec.")
+
+
+def decode(item, budget, depth=0):
+    budget.visit(depth)
+    kind = type(item)
+    if item is None or kind in (bool, str):
+        if kind is str:
+            item.encode("utf-8")
+        return item
+    if (
+        kind is int
+        and item.bit_length() <= 4096
+        or kind is float
+        and math.isfinite(item)
+    ):
+        return item
+    if kind is not list or len(item) != 2 or type(item[0]) is not str:
+        raise ValueError("Invalid tagged state value.")
+    tag, data = item
+    if tag == "bytes" and type(data) is str:
+        return base64.b64decode(data, validate=True)
+    if type(data) is not list:
+        raise ValueError("Invalid tagged state collection.")
+    if tag == "dict":
+        result = {}
+        for pair in data:
+            if type(pair) is not list or len(pair) != 2:
+                raise ValueError("Invalid state entry.")
+            key = decode(pair[0], budget, depth + 1)
+            if key in result:
+                raise ValueError("Duplicate state key.")
+            result[key] = decode(pair[1], budget, depth + 1)
+        return result
+    constructor = {
+        "list": list,
+        "tuple": tuple,
+        "set": set,
+        "frozenset": frozenset,
+    }.get(tag)
+    if constructor is None:
+        raise ValueError("Unknown state tag.")
+    return constructor(decode(v, budget, depth + 1) for v in data)
+
+
+def _binds(node):
+    """The names the declaration `node` binds."""
+    if isinstance(node, ast.Import):
+        return {alias.asname or alias.name.split(".")[0] for alias in node.names}
+    if isinstance(node, ast.ImportFrom):
+        return {alias.asname or alias.name for alias in node.names if alias.name != "*"}
+    return {node.name}
+
+
+def _inert(node):
+    """A literal is inert: building it runs no code."""
+    if isinstance(node, ast.Constant):
+        return True
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+        return all(_inert(item) for item in node.elts)
+    if isinstance(node, ast.Dict):
+        return all(_inert(k) for k in node.keys if k is not None) and all(
+            _inert(v) for v in node.values
+        )
+    return (
+        isinstance(node, ast.UnaryOp)
+        and isinstance(node.op, (ast.USub, ast.UAdd, ast.Invert, ast.Not))
+        and _inert(node.operand)
+    )
+
+
+def _lookup(node):
+    """An annotation that is a lookup or a string runs no call of its own."""
+    if node is None:
+        return True
+    if isinstance(node, ast.Constant):
+        return isinstance(node.value, (str, type(None)))
+    if isinstance(node, ast.Name):
+        return True
+    if isinstance(node, ast.Attribute):
+        return _lookup(node.value)
+    if isinstance(node, ast.Subscript):
+        return _lookup(node.value) and _lookup(node.slice)
+    return False
+
+
+def _plain(node):
+    """An undecorated function whose defaults and annotations run nothing."""
+    if node.decorator_list or not _lookup(node.returns):
+        return False
+    args = node.args
+    annotated = [
+        item.annotation for item in (*args.posonlyargs, *args.args, *args.kwonlyargs)
+    ]
+    for extra in (args.vararg, args.kwarg):
+        if extra is not None:
+            annotated.append(extra.annotation)
+    if not all(_lookup(item) for item in annotated):
+        return False
+    defaults = [*args.defaults, *(item for item in args.kw_defaults if item)]
+    return all(_inert(item) for item in defaults)
+
+
+def declaration(name, segment):
+    """True when `segment` is ONE declaration that binds `name`, and nothing else."""
+    if type(segment) is not str or len(segment.encode("utf-8", "strict")) > 1 << 20:
+        return False
+    try:
+        tree = ast.parse(segment)
+    except (SyntaxError, ValueError):
+        return False
+    if len(tree.body) != 1 or not isinstance(tree.body[0], DECLARATIONS):
+        return False
+    node = tree.body[0]
+    if isinstance(node, (ast.Import, ast.ImportFrom)) and len(node.names) != 1:
+        return False
+    if isinstance(node, ast.Import):
+        if any(alias.name.split(".")[0] not in STDLIB for alias in node.names):
+            return False
+    elif isinstance(node, ast.ImportFrom):
+        # A relative import needs the package this process is not in.
+        if node.level or (node.module or "").split(".")[0] not in STDLIB:
+            return False
+    elif not _plain(node):
+        return False
+    return name in _binds(node)
+
+
+def valid_name(name):
+    return (
+        type(name) is str
+        and name.isidentifier()
+        and not name.startswith("__")
+        and len(name.encode()) <= 1024
+    )
+
+
+def _definitions(namespace, reserved, definitions, budget, encoder):
+    """The header naming the declarations, and the names it names."""
+    rows = []
+    for name, (_kind, segment, held) in definitions.items():
+        if name in reserved or not valid_name(name):
+            continue
+        if name not in namespace or held() is not namespace[name]:
+            continue
+        if declaration(name, segment):
+            budget.charge(len(name.encode()) + len(segment.encode()) + 8)
+            rows.append([name, segment])
+    header = encoder.encode({"definitions": rows}).encode("utf-8") + b"\n"
+    return header, {name for name, _ in rows}
+
+
+def capture(namespace, reserved, maximum, omissions, max_metadata, definitions=()):
+    budget = Budget(maximum)
+    encoder = json.JSONEncoder(
+        ensure_ascii=False, allow_nan=False, separators=(",", ":")
+    )
+    restored = frozenset()
+    if definitions:
+        header, restored = _definitions(
+            namespace, reserved, definitions, budget, encoder
+        )
+        yield header
+    omission_bytes = 24
+    for name, value in namespace.items():
+        if name in reserved or name in restored:
+            continue
+        if type(name) is str and name.startswith("__"):
+            continue
+        before = budget.remaining
+        try:
+            if not valid_name(name):
+                raise ValueError("Invalid state name.")
+            budget.charge(len(name.encode()) + 6)
+            entry = encode(value, budget)
+        except (ValueError, RecursionError) as error:
+            budget.remaining = before
+            omission = {
+                "name": name if valid_name(name) else "<invalid>",
+                "reason": str(error),
+            }
+            omission_bytes += len(encoder.encode(omission).encode()) + 1
+            if omission_bytes > max_metadata:
+                raise ValueError(
+                    "State omissions exceed the metadata limit."
+                ) from error
+            omissions.append(omission)
+            continue
+        for chunk in encoder.iterencode([name, entry]):
+            yield chunk.encode("utf-8")
+        yield b"\n"
+
+
+def restore(payload, reserved):
+    """The saved values and the declarations that re-create the session's names."""
+    budget = Budget(len(payload))
+    result = {}
+    if not payload:
+        return result, []
+    end = payload.find(b"\n")
+    if end < 0:
+        raise ValueError("Incomplete state entry.")
+    definitions = []
+    # A header names the declarations; a payload without one is data only.
+    first = json.loads(payload[:end].decode("utf-8", "strict"))
+    start = 0
+    if type(first) is dict and "definitions" in first:
+        if set(first) != {"definitions"} or type(first["definitions"]) is not list:
+            raise ValueError("Invalid state header.")
+        if len(first["definitions"]) > TRACKED:
+            raise ValueError("Too many definitions.")
+        for row in first["definitions"]:
+            if type(row) is not list or len(row) != 2:
+                raise ValueError("Invalid state definition.")
+            name, segment = row
+            if (
+                not valid_name(name)
+                or not declaration(name, segment)
+                or any(name == seen for seen, _ in definitions)
+            ):
+                raise ValueError("Invalid state definition.")
+            budget.charge(len(name.encode()) + len(segment.encode()) + 8)
+            definitions.append((name, segment))
+        start = end + 1
+    declared = {name for name, _ in definitions}
+    while start < len(payload):
+        end = payload.find(b"\n", start)
+        if end < 0:
+            raise ValueError("Incomplete state entry.")
+        entry = json.loads(payload[start:end].decode("utf-8", "strict"))
+        if type(entry) is not list or len(entry) != 2:
+            raise ValueError("Invalid state entry.")
+        name, value = entry
+        if not valid_name(name) or name in result or name in declared:
+            raise ValueError("Invalid or conflicting state name.")
+        result[name] = decode(value, budget)
+        start = end + 1
+    # A newly installed tool may own a saved name. Validate the whole payload
+    # before dropping collisions so duplicate or malformed entries still fail.
+    for name in reserved:
+        result.pop(name, None)
+    return result, [
+        (name, source) for name, source in definitions if name not in reserved
+    ]

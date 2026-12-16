@@ -1,0 +1,49 @@
+{
+  "settings": [
+    {
+      "id": "salutation",
+      "label": "Salutation",
+      "type": "string",
+      "default": "Hello",
+      "scopes": ["project"],
+      "read": "read",
+      "write": "write"
+    },
+    {
+      "id": "preference",
+      "label": "Preference",
+      "type": "string",
+      "default": "Hello",
+      "scopes": ["project"],
+      "on_change": "on_change"
+    }
+  ],
+  "providers": [
+    {
+      "id": "greeting_test",
+      "label": "Greeting test",
+      "callbacks": {"get_token_fn": "token", "auth_fn": "auth"}
+    }
+  ],
+  "hooks": [
+    {
+      "id": "kickoff",
+      "phase": "session_provider_kickoff",
+      "doc": "Return the test provider header.",
+      "handler": "kickoff"
+    }
+  ],
+  "automations": [
+    {
+      "key": "greet",
+      "name": "Greet",
+      "doc": "Return the request and the last settings change.",
+      "triggers": [{"kind": "every", "seconds": 600}],
+      "handler": "automate"
+    }
+  ],
+  "slash_commands": [
+    {"name": "greet", "handler": "greet_command"},
+    {"name": "stale-printer", "handler": "stale_printer"}
+  ]
+}

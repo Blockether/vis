@@ -1,0 +1,2 @@
+[tool.vis]
+source_paths = ["src"]

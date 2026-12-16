@@ -447,9 +447,9 @@ fn probe_python(candidate: &Candidate) -> io::Result<PythonInterpreter> {
     if candidate.launcher {
         command.arg("-3");
     }
-    command.args(["-I", "-S", "-c", vis_interpreter_probe::PROBE]);
+    command.args(["-I", "-S", "-c", vis_python_runtime::PROBE]);
     let probe_json = probe_output(&mut command)?;
-    let info = vis_interpreter_probe::decode(&probe_json, IMPLEMENTATION)?;
+    let info = vis_python_runtime::decode(&probe_json, IMPLEMENTATION)?;
     Ok(PythonInterpreter {
         executable: real_path(&info.executable, Path::is_file)?,
         prefix: real_path(&info.prefix, Path::is_dir)?,

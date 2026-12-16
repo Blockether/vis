@@ -99,6 +99,8 @@ fn scan(root: &Path) -> io::Result<Scan> {
             "crates/tools/vis-dev/src/runtime_names.rs",
         ]
         .contains(&path)
+            // The language implementation and its SDK are not neutral host code.
+            || path.starts_with("crates/gateway/vis-python-runtime/")
             || sdk_recording(path)
         {
             continue;

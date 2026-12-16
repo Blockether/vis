@@ -20,7 +20,7 @@ vis-engine = { path = "../vis-engine" }
 vis-llm-providers = { path = "../vis-llm-providers" }
 vis-llm = { path = "../vis-llm", features = ["native-websocket"] }
 vis-mcp = { path = "../vis-mcp" }
-vis-interpreter-probe = { path = "../vis-interpreter-probe" }
+vis-python-runtime = { path = "../vis-python-runtime" }
 vis-config = { path = "../vis-config" }
 vis-store = { path = "../vis-store" }
 vis-store-sqlite = { path = "../vis-store-sqlite" }

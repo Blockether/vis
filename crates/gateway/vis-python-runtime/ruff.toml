@@ -1,0 +1,33 @@
+# ruff configuration for the Python this library carries.
+#
+target-version = "py311"
+line-length = 88
+indent-width = 4
+
+extend-exclude = [".venv", "__pycache__", "build", "dist", "target", "node_modules"]
+
+[lint]
+select = ["E4", "E7", "E9", "F", "W", "I", "B", "UP", "C4"]
+ignore = [
+  # Shims mirror third-party APIs, so signatures keep their upstream shape.
+  "B008",
+]
+
+[lint.per-file-ignores]
+"**/vis-python/*.py" = [
+  "F821", "E401", "E402", "E701", "E702", "E731", "I001", "B007", "B023",
+  "B904", "B905", "F841", "UP", "C4",
+]
+
+# These shims run in the host context and use its injected names.
+"**/vis-host-python/{attach,ls}.py" = [
+  "F401", "F811", "F821", "E402", "E741", "B904", "B905", "UP004",
+  "E401", "E731", "I001", "B007", "B023", "F841", "UP", "C4",
+]
+
+[format]
+quote-style = "double"
+indent-style = "space"
+skip-magic-trailing-comma = false
+line-ending = "lf"
+docstring-code-format = true

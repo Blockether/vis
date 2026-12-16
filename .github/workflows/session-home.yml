@@ -7,6 +7,7 @@ on:
       - .github/workflows/session-home.yml
       - tools/session-home.py
       - contract/engine/runtimes.lock
+      - crates/gateway/vis-python-runtime/**
       - crates/gateway/vis-guest/src/native/package.rs
       - crates/gateway/vis-gateway-server/src/host/runtime/session_peer/**
 

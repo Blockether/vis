@@ -1,0 +1,9 @@
+from blockether.vis import aio
+
+answer = vis.hitl.ask("Confirm package input", vis.ui.plaintext("name"), timeout=15)
+assert answer.is_submitted and answer["name"] == "Vis"
+print("sync:" + answer["name"])
+
+answer = await aio.hitl.ask("Confirm async package input", vis.ui.plaintext("name"), timeout=15)
+assert answer.is_submitted and answer["name"] == "Vis"
+print("async:" + answer["name"])

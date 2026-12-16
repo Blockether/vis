@@ -1,7 +1,7 @@
 # Extension design
 
 An extension gives Vis a tool for work you repeat. Start with the [one-file tutorial](extending.md) or the
-[tested greeter](https://github.com/Blockether/vis-python-runtime/tree/main/sdk/examples/greeter).
+[tested greeter](https://github.com/Blockether/vis/tree/main/crates/gateway/vis-python-runtime/sdk/examples/greeter).
 
 ## Choose a useful tool boundary
 

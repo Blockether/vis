@@ -1,0 +1,51 @@
+{
+  "contract_version": 2,
+  "name": "package-sdk-async",
+  "alias": "asyncpkg",
+  "version": "1.0.0",
+  "description": "Call tools and wait for input and Tasks.",
+  "category": "tools",
+  "implementations": {
+    "python": "extension.py"
+  },
+  "tools": [
+    {
+      "id": "outer",
+      "doc": "Call a tool in the same worker.",
+      "parameters": [],
+      "result": {
+        "type": "object"
+      }
+    },
+    {
+      "id": "inner",
+      "doc": "Update the label.",
+      "parameters": [],
+      "result": {
+        "type": "string"
+      }
+    },
+    {
+      "id": "deferred",
+      "doc": "Wait for input.",
+      "parameters": [
+        {
+          "name": "cancel",
+          "type": "boolean",
+          "required": true
+        }
+      ],
+      "result": {
+        "type": "object"
+      }
+    },
+    {
+      "id": "task",
+      "doc": "Cancel and await a Task.",
+      "parameters": [],
+      "result": {
+        "type": "object"
+      }
+    }
+  ]
+}

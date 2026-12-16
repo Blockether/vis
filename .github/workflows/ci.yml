@@ -35,6 +35,12 @@ jobs:
       - run: ast-grep test --skip-snapshot-tests
       - run: ast-grep scan
       - run: bin/test-release
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+      - name: Test the Python runtime
+        run: |
+          VIS_CONTRACT_DIR="$PWD/contract" uv run --no-project --python 3.12 --with pytest --with jsonschema python -m pytest -q crates/gateway/vis-python-runtime/test
   deps:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -175,7 +181,9 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
-          cache-dependency-glob: contract/engine/runtimes.lock
+          cache-dependency-glob: |
+            contract/engine/runtimes.lock
+            crates/gateway/vis-python-runtime/sdk/pyproject.toml
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-deny,cargo-shear

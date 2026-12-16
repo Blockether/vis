@@ -114,7 +114,8 @@ def bundle_files(root):
 
 def manual_id():
     """The manual source ID of bin/manual-id, without a shell, so Windows can compute it."""
-    listing = sp.run(["git", "ls-files", "-s", "resources/vis-docs", "contract/engine/runtimes.lock"],
+    listing = sp.run(["git", "ls-files", "-s", "resources/vis-docs", "contract/engine/runtimes.lock",
+                      *(source.relative_to(ROOT).as_posix() for source in workspace_runtimes())],
                      cwd=ROOT, check=True, stdout=sp.PIPE).stdout
     return sp.run(["git", "hash-object", "--stdin"], cwd=ROOT, check=True, input=listing,
                   stdout=sp.PIPE).stdout.decode().strip()
@@ -317,8 +318,31 @@ def runtime_git(*args, cwd=None):
     return sp.run(args, cwd=cwd, check=True, text=True, stdout=sp.PIPE).stdout.strip()
 
 
+def workspace_revision(source):
+    """Hash package inputs by relative path, independent of the checkout and host."""
+    digest = hashlib.sha256()
+    inputs = list(source.glob("*"))
+    for folder in (source / "scripts", source / "package", source / "resources", source / "sdk/src", ROOT / "contract/schema"):
+        inputs.extend(folder.rglob("*"))
+    for path in sorted(inputs):
+        if not path.is_file() or path.suffix == ".pyc" or "__pycache__" in path.parts:
+            continue
+        if path.is_symlink():
+            raise ValueError(f"Use regular runtime sources: {path}")
+        digest.update(json.dumps([path.relative_to(ROOT).as_posix(), sha256(path)]).encode())
+    return digest.hexdigest()
+
+
+def workspace_runtimes():
+    for script in sorted(ROOT.glob("crates/gateway/*/build-package")):
+        yield script.parent
+
+
 def runtime_pins(lock=RUNTIME_LOCK):
     used = set()
+    for source in workspace_runtimes():
+        used.add(source.name)
+        yield source.name, source.relative_to(ROOT).as_posix(), workspace_revision(source)
     for row in lock.read_text().splitlines():
         parts = row.split("#", 1)[0].split()
         if not parts:
@@ -406,6 +430,13 @@ def prepare_runtime(work, url, revision, target):
 
 
 def build_runtime(stage, url, revision, target):
+    for source in workspace_runtimes():
+        if source.relative_to(ROOT).as_posix() == url:
+            sp.run(package_command(source, target, stage, str), cwd=source, check=True)
+            if workspace_revision(source) != revision:
+                raise ValueError("Runtime sources changed during the build.")
+            return
+
     # Cargo must not find the gateway workspace above the runtime source.
     with tempfile.TemporaryDirectory(prefix="vis-runtime-source-") as temporary:
         source = Path(temporary).resolve()
@@ -499,9 +530,9 @@ def write_manifest(root, target, edition, version, commit, runtimes, unavailable
 
 
 def stage_runtimes(argv):
-    parser = argparse.ArgumentParser(description="Install only unchanged runtime packages from the lock.")
+    parser = argparse.ArgumentParser(description="Stage workspace and pinned runtime packages.")
     parser.add_argument("home", type=Path, help="Use this Vis home; no default is used.")
-    parser.add_argument("--repository", action="append", help="Stage only this name from the lock.")
+    parser.add_argument("--repository", action="append", help="Stage only this runtime.")
     parser.add_argument("--lock", type=Path, default=RUNTIME_LOCK, help="Read the pins from this lock.")
     args = parser.parse_args(argv)
     system = {"Darwin": "macos", "Linux": "linux"}.get(platform.system())
@@ -511,7 +542,7 @@ def stage_runtimes(argv):
     lock = list(runtime_pins(args.lock))
     wanted = set(args.repository or (name for name, _, _ in lock))
     if wanted - {name for name, _, _ in lock}:
-        parser.error("Select runtime repositories from the lock.")
+        parser.error("Select a workspace or pinned runtime.")
     home = args.home.resolve()
     store = home / "runtimes"
     store.mkdir(mode=0o700, parents=True, exist_ok=True)

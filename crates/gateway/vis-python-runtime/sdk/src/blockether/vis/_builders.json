@@ -1,0 +1,1107 @@
+{
+  "builders": [
+    {
+      "name": "vis.ui.app",
+      "shape": "live_view",
+      "fields": [
+        {
+          "field": "nodes",
+          "coerce": "vector",
+          "rest": true,
+          "python": "spread"
+        }
+      ],
+      "primary": "title",
+      "fixed": {
+        "placement": "attachment"
+      },
+      "doc": "Build a declaration for a live app that stays in the session.\n\nAn app accepts form nodes, diffs, and threads. The owner can reopen an app with the same `key`. Give up to 32 values from `vis.ui.app.shortcut` in `shortcuts`. Give up to 8 `header` nodes with IDs. The header shows them in order next to the back and close controls. It shows compact controls: buttons, menus, toggles, statuses, badges, `plaintext` inputs, and selects. Give a header input a placeholder. Use a patch to change a header node by ID.\n\n`icon` sets the app icon, such as `review`, `chart`, `music`, or `terminal`. `surfaces` sets where the app shows by default. For example, turn off `inline` and set `session` to `chat`. `inline` shows the app in the opening turn. The `session` setting controls where the session apps button shows the app: `sidebar`, `chat`, or `off`. People can change both settings. `settings_name` names the settings and defaults to `key`. Give apps with different keys the same `settings_name` to let them share the settings.\n\nA global app has no session. Set `scope` to `global` and give a `key`. People can open it from its icon in the Companion header or with `C-x b o` in the TUI. A program attaches the app; an extension opens its global app. By default, a global app comes back after a gateway restart. Set `is_persistent` to false to let it end at a restart."
+    },
+    {
+      "name": "vis.ui.app.shortcut",
+      "shape": "shortcut",
+      "fields": [
+        {
+          "field": "action",
+          "coerce": "shortcut-target",
+          "arg": "target"
+        }
+      ],
+      "primary": "key",
+      "doc": "One app shortcut: `key` sends `action` to the owner, or presses `node_id`.\n\n`key` is one printable ASCII character from `!` to `~` (case-sensitive) or\none named key, such as `Enter` or `ArrowUp`. Give exactly one of `action`\n(the id of a `shortcut` event) and `node_id` (a button or selectable card).\n`label` is the short legend text."
+    },
+    {
+      "name": "vis.ui.avatar",
+      "type": "avatar",
+      "fields": [
+        {
+          "field": "text",
+          "coerce": "string"
+        }
+      ],
+      "doc": "Show a person or agent as a round mark with initials. `text` is the full name."
+    },
+    {
+      "name": "vis.ui.badge",
+      "type": "badge",
+      "fields": [
+        {
+          "field": "badges",
+          "coerce": "vector"
+        }
+      ],
+      "doc": "Build a row of short labels. Each badge has an `id` and `label`, and can have a `tone`. Use badges to show the state or kind of an item, such as `Stable`, `Beta`, or `3 open`."
+    },
+    {
+      "name": "vis.ui.button",
+      "type": "button",
+      "fields": [
+        {
+          "field": "label",
+          "coerce": "string"
+        }
+      ],
+      "defaults": {
+        "is_disabled": false
+      },
+      "doc": "Build a button for an operator action. Accepted presses increment `clicks` in the view state.\n\n`variant` is `primary`, `secondary` (the default), or `destructive`. Give one primary action per form. No callback or code crosses the wire. Disabled buttons and completed receipts cannot be activated. `reveals` names an app key of the same owner. A press also shows that app."
+    },
+    {
+      "name": "vis.ui.canvas",
+      "type": "canvas",
+      "fields": [
+        {
+          "field": "cards",
+          "coerce": "vector"
+        }
+      ],
+      "defaults": {
+        "cards": []
+      },
+      "doc": "A board of items with arrows that a person can pan and zoom.\n\nBuild items with `ui.canvas.card` or a builder for another item kind.\nAn item usually goes one step after the last item that it comes from.\n`flow` sets the direction of the steps. With `auto`, a wide window puts\nthe steps from left to right. A narrow window puts them from top to bottom.\n`pattern` sets the background. `zoom` sets the scale. At 1 the items are\nfull size. At 0 the board fits the focus. `focus` names the item in the center.\nOther options are `is_locked`, `is_selectable`, `selected_ids`, and `label`.\nPass opening threads with `threads`. Each has an ID, `item_id`, and messages."
+    },
+    {
+      "name": "vis.ui.canvas.card",
+      "shape": "canvas_card",
+      "fields": [
+        {
+          "field": "title",
+          "coerce": "string"
+        }
+      ],
+      "doc": "Build an item with a title and optional text, style, and arrows.\n\nPass an item ID or a `vis.ui.canvas.edge` value to `after`, or pass a list of\nthem. Each arrow ends at this item. `column` sets the step and `row` sets\nthe place in that step. `parent` names the frame that holds this item.\n`kind` sets the item kind. The default is `card`.\nUse `color`, `fill`, `border`, `size`, and `icon` to set the style.\nBuild `picture` with `vis.ui.canvas.picture`. For `media`, give an object\nwith `kind`, `url`, and `alt`."
+    },
+    {
+      "name": "vis.ui.canvas.edge",
+      "shape": "canvas_edge",
+      "fields": [],
+      "primary": "from",
+      "doc": "Build an arrow from `source_id` to the item that holds it.\n\nPass the arrow to the item's `after`. Set its appearance with `label`, `tone`, `color`, `route`, `line`, `start_mark`, and `end_mark`. Set `is_active` to true to animate the arrow. `animation` sets the type of movement."
+    },
+    {
+      "name": "vis.ui.canvas.frame",
+      "shape": "canvas_card",
+      "fields": [
+        {
+          "field": "title",
+          "coerce": "string"
+        }
+      ],
+      "fixed": {
+        "kind": "frame"
+      },
+      "doc": "Build a frame. Its items use this ID as their `parent`."
+    },
+    {
+      "name": "vis.ui.canvas.note",
+      "shape": "canvas_card",
+      "fields": [
+        {
+          "field": "title",
+          "coerce": "string"
+        }
+      ],
+      "fixed": {
+        "kind": "note"
+      },
+      "doc": "Build a note. Set its content with `text`."
+    },
+    {
+      "name": "vis.ui.canvas.picture",
+      "shape": "canvas_picture_declaration",
+      "fields": [
+        {
+          "field": "alt",
+          "coerce": "as-given",
+          "python": "keyword"
+        }
+      ],
+      "primary": "source",
+      "doc": "Build an item picture from bytes or a file path.\n\n`alt` says what the picture shows. The media type and size come from the\npicture. A given `media_type` must match. Setting `fit` to `contain` keeps the whole\npicture visible. The default, `cover`, fills the area and can cut the edges."
+    },
+    {
+      "name": "vis.ui.canvas.shape",
+      "shape": "canvas_card",
+      "fields": [
+        {
+          "field": "title",
+          "coerce": "string"
+        }
+      ],
+      "fixed": {
+        "kind": "shape"
+      },
+      "doc": "Build a shape. `shape` sets the outline. The default is `rectangle`."
+    },
+    {
+      "name": "vis.ui.canvas.text",
+      "shape": "canvas_card",
+      "fields": [
+        {
+          "field": "title",
+          "coerce": "string"
+        }
+      ],
+      "fixed": {
+        "kind": "text"
+      },
+      "doc": "Build a text label. Add a second line with `text`."
+    },
+    {
+      "name": "vis.ui.card",
+      "type": "card",
+      "fields": [
+        {
+          "field": "title",
+          "coerce": "string"
+        }
+      ],
+      "doc": "Build a titled card with optional `text`, `tone`, and one `meta` line. If `is_selectable` is true, the person can activate the card like a button. The live node tracks the number of activations in `clicks`. `reveals` names an app key of the same owner. Activation also shows that app."
+    },
+    {
+      "name": "vis.ui.chart",
+      "type": "chart",
+      "fields": [
+        {
+          "field": "series",
+          "coerce": "vector"
+        }
+      ],
+      "doc": "Show numbers as bars or lines. `kind` is `bar` (the default) or `line`. Each series has an `id`, a `label`, and `values`, with an optional `tone`. `values` contains the numbers to show. `categories` names the values of every series in order, such as the days of a week. A terminal shows the same numbers with block characters."
+    },
+    {
+      "name": "vis.ui.checkbox",
+      "type": "checkbox",
+      "fields": [],
+      "doc": "Return a checkbox field. The answer is true or false.\n\nIn Vis, if `is_required` is true, the box must be ticked.",
+      "copy_id": [
+        "name"
+      ]
+    },
+    {
+      "name": "vis.ui.code",
+      "type": "code",
+      "fields": [
+        {
+          "field": "text",
+          "coerce": "string"
+        }
+      ],
+      "doc": "Literal code. Whitespace is kept, and content is never executed.\n\n`start_line` numbers each line from that line number. `marks` holds the line\nnumbers to mark, such as the line where a check failed."
+    },
+    {
+      "name": "vis.ui.collapsible",
+      "type": "collapsible",
+      "fields": [
+        {
+          "field": "label",
+          "coerce": "string",
+          "arg": "label"
+        },
+        {
+          "field": "children",
+          "coerce": "vector",
+          "python": "spread"
+        }
+      ],
+      "defaults": {
+        "default_expanded": false
+      },
+      "doc": "A part of the view that a person opens and closes with its label.\n\nLocal choices stay through updates. Receipts start closed."
+    },
+    {
+      "name": "vis.ui.compare",
+      "type": "compare",
+      "fields": [
+        {
+          "field": "rows",
+          "coerce": "vector"
+        }
+      ],
+      "doc": "Return labelled values one under the other, such as expected and actual values.\n\nGive each row a `label` and a `text`, and optionally a `tone` and a `language`."
+    },
+    {
+      "name": "vis.ui.datetime",
+      "type": "datetime",
+      "fields": [],
+      "doc": "Return a date, time or date-and-time field. The answer is text or null.\n\nThe text has no time zone. Its form is `YYYY-MM-DD` for `mode` `date`, `HH:MM` for\n`time` and `YYYY-MM-DDTHH:MM` for `datetime`, the default. `min`, `max` and\n`default` use the same form.",
+      "copy_id": [
+        "name"
+      ]
+    },
+    {
+      "name": "vis.ui.dialog",
+      "type": "dialog",
+      "fields": [
+        {
+          "field": "label",
+          "coerce": "string",
+          "arg": "title"
+        },
+        {
+          "field": "children",
+          "coerce": "vector",
+          "python": "spread"
+        }
+      ],
+      "defaults": {
+        "is_open": false
+      },
+      "doc": "Build a dialog with a `title`. While the dialog is open, it shows its children over the view. Change `is_open` to open or close it. When a person closes it, the host sets `is_open` to false and sends an `activate` event for the node ID. A submit button collects the inputs of the dialog."
+    },
+    {
+      "name": "vis.ui.diff",
+      "type": "diff",
+      "fields": [
+        {
+          "field": "patch",
+          "coerce": "string"
+        }
+      ],
+      "doc": "A unified diff that people review line by line in an app.\n\nPeople comment on a line and send their comments. The owner answers in the same\nthread. `old_revision` and `new_revision` name the compared versions.\n`children` is the toolbar of the diff. Give it buttons for actions, menus\nfor commands and toggles for choices.\n`previews` holds a `vis.ui.diff.preview` for each changed picture, sound or\nvideo. A surface shows each one under the header of its file."
+    },
+    {
+      "name": "vis.ui.diff.preview",
+      "shape": "diff_preview",
+      "fields": [
+        {
+          "field": "node",
+          "coerce": "as-given"
+        }
+      ],
+      "primary": "path",
+      "doc": "Build a picture, sound, or video preview for the changed file at `path`. Build `node` with `vis.ui.image` or `vis.ui.media`. Use `before` to include the old version."
+    },
+    {
+      "name": "vis.ui.divider",
+      "type": "divider",
+      "fields": [],
+      "doc": "A horizontal rule. In a menu, it separates commands."
+    },
+    {
+      "name": "vis.ui.each",
+      "type": "each",
+      "fields": [
+        {
+          "field": "children",
+          "coerce": "vector"
+        }
+      ],
+      "doc": "Repeat the children for each item of an expression's list. `key` is a path into each item, like `/id`, that names the item. In the children, `$item` reads the item and `$index` its place. `empty` shows when the list is empty."
+    },
+    {
+      "name": "vis.ui.flex",
+      "type": "flex",
+      "fields": [
+        {
+          "field": "children",
+          "coerce": "vector",
+          "python": "spread"
+        }
+      ],
+      "defaults": {
+        "direction": "column"
+      },
+      "doc": "Lay out children in a row or a column. A leading string names this layout.\n\n`align` sets the cross axis. In a row, `justify` sets the main axis, and `is_wrapping` starts a new line when the children do not fit. If `is_growing` is true on a child, that child takes free space along the main axis."
+    },
+    {
+      "name": "vis.ui.grid",
+      "type": "grid",
+      "fields": [
+        {
+          "field": "children",
+          "coerce": "vector",
+          "python": "spread"
+        }
+      ],
+      "doc": "Lay out children in equal columns. A leading string names this layout.\n\n`columns` caps the number of columns, and `min_width` sets the smallest\nwidth of each column. A narrow surface shows fewer columns."
+    },
+    {
+      "name": "vis.ui.heading",
+      "type": "heading",
+      "fields": [
+        {
+          "field": "text",
+          "coerce": "string"
+        }
+      ],
+      "defaults": {
+        "level": 2
+      },
+      "doc": "Build a heading for a form or a live view. A live heading has an `id` and `text`. The heading `level` ranges from 1 to 6."
+    },
+    {
+      "name": "vis.ui.image",
+      "type": "image",
+      "fields": [
+        {
+          "field": "source",
+          "coerce": "as-given"
+        },
+        {
+          "field": "alt",
+          "coerce": "as-given",
+          "python": "keyword"
+        }
+      ],
+      "doc": "Build a picture in an app from bytes or a file path. `alt` says what it shows for a person who cannot see it. Set `before` to bytes, a file path, or a declaration from `vis.ui.picture` to compare the old picture with the new one. The media type comes from the magic bytes. The width and height come from the header. Vis refuses pictures larger than the contract permits."
+    },
+    {
+      "name": "vis.ui.link",
+      "type": "link",
+      "fields": [
+        {
+          "field": "links",
+          "coerce": "vector"
+        }
+      ],
+      "doc": "Return a link node. Each link has an `id`, a `label` and a `target`.\n\nUse `target_kind` to mark a path or an attachment."
+    },
+    {
+      "name": "vis.ui.listing",
+      "type": "list",
+      "fields": [
+        {
+          "field": "items",
+          "coerce": "vector"
+        }
+      ],
+      "defaults": {
+        "is_ordered": false
+      },
+      "doc": "Build a list. Each item has an `id` and `text`, and can have a `detail` and `tone`. If `is_ordered` is true, the list shows item numbers. The wire type is `list`."
+    },
+    {
+      "name": "vis.ui.media",
+      "type": "media",
+      "fields": [
+        {
+          "field": "source",
+          "coerce": "as-given"
+        },
+        {
+          "field": "alt",
+          "coerce": "as-given",
+          "python": "keyword"
+        }
+      ],
+      "doc": "A sound or a video in an app, from bytes, a file path or a web address.\n\n`alt` says what it holds, for a person who cannot play it. The media type of\nbytes comes from their magic bytes. `kind` is \"audio\" or \"video\"; bytes that\nmore than one kind can hold, such as MP4, and a web address need it. With\n`before` (bytes, a path or a web address), the surface also plays the old\nversion. Media larger than the contract allows is refused."
+    },
+    {
+      "name": "vis.ui.menu",
+      "type": "menu",
+      "fields": [
+        {
+          "field": "label",
+          "coerce": "string",
+          "arg": "label"
+        },
+        {
+          "field": "children",
+          "coerce": "vector",
+          "python": "spread"
+        }
+      ],
+      "doc": "Open a list of buttons, submenus and dividers.\n\nA button sends its own `activate` event. `is_selected` marks a current\nchoice. With an icon, the label is only the accessible name."
+    },
+    {
+      "name": "vis.ui.multiline",
+      "type": "multiline",
+      "fields": [],
+      "doc": "Return a multiline text field. A text answer keeps its newlines.\n\nAn optional field without a value can give null.",
+      "copy_id": [
+        "name"
+      ]
+    },
+    {
+      "name": "vis.ui.otp",
+      "type": "otp",
+      "fields": [],
+      "doc": "Build a one-time code field. In Vis, a nonblank answer is a `vis-secret:` handle.\n\n`min_length` and `max_length` set the permitted number of digits: 6 by default,\n12 at most. The code has only digits; Vis removes spaces and hyphens from the\ninput. An optional code can give null.",
+      "copy_id": [
+        "name"
+      ]
+    },
+    {
+      "name": "vis.ui.output",
+      "type": "log",
+      "fields": [],
+      "doc": "Build durable output that can open and close independently. It starts closed by default. Set `default_expanded` to true to open the active log at first. Updates keep the local choice. A completed receipt starts closed. Hiding the log does not clear its lines. `window_lines` limits only the active window, not the durable record.\n\nSet `tone` (for example `warn`) to style complete lines. Lines with no tone stay plain. Initial `line_tones` match `lines` one for one. Redact text before you write it. Vis shows ANSI controls as text and does not execute them."
+    },
+    {
+      "name": "vis.ui.paragraph",
+      "type": "paragraph",
+      "fields": [
+        {
+          "field": "text",
+          "coerce": "string"
+        }
+      ],
+      "doc": "Build Markdown prose for a form or a live view. A live paragraph has an `id` and `text` and supports inline Markdown."
+    },
+    {
+      "name": "vis.ui.password",
+      "type": "password",
+      "fields": [],
+      "doc": "Return a masked password field. A nonblank answer is a `vis-secret:` handle.\n\n`reveal` the handle on the trusted side, and never log it. An optional field\nwithout a value can give null.",
+      "copy_id": [
+        "name"
+      ]
+    },
+    {
+      "name": "vis.ui.picture",
+      "shape": "picture",
+      "fields": [],
+      "primary": "source",
+      "doc": "Build a picture declaration from bytes or a file path for `before` in `vis.ui.image`. The media type comes from the magic bytes. A given `media_type` must match. Width and height come from the header. Vis and this builder refuse pictures that exceed the byte or pixel limit, have a different type, or do not give their size in the header."
+    },
+    {
+      "name": "vis.ui.picture.type",
+      "shape": "picture",
+      "fields": [],
+      "primary": "data",
+      "doc": "Read the media type of picture bytes from the magic bytes of the contract. The result is null if no type matches."
+    },
+    {
+      "name": "vis.ui.plaintext",
+      "type": "plaintext",
+      "fields": [],
+      "doc": "Return a single-line text field. The answer is text or null.",
+      "copy_id": [
+        "name"
+      ]
+    },
+    {
+      "name": "vis.ui.progress",
+      "type": "progress",
+      "fields": [],
+      "doc": "Build a progress bar. Give `value` from 0 to 1, or `done` and `total`.\n\nWithout them, the bar is indeterminate."
+    },
+    {
+      "name": "vis.ui.scene",
+      "type": "scene",
+      "fields": [
+        {
+          "field": "width",
+          "coerce": "as-given"
+        },
+        {
+          "field": "height",
+          "coerce": "as-given"
+        }
+      ],
+      "defaults": {
+        "objects": [],
+        "meshes": []
+      },
+      "doc": "A 3D world in an app. Send shapes, places and colours, never code.\n\nAxes: x right, y up, z toward the viewer. The camera fits the rectangle from\nthe origin to the `width` and `height` at Z = 0. `fov` is the vertical field of view in\ndegrees; 0 draws orthographic. Surfaces ease objects between ticks of\n`tick_ms`. With `is_wrapping`, an object that crosses an edge eases across\nit. Build items with `vis.ui.scene.object` and `vis.ui.scene.mesh`. Options:\n`background`, `fov`, `is_wrapping`, `tick_ms`, `label`."
+    },
+    {
+      "name": "vis.ui.scene.mesh",
+      "shape": "scene_mesh",
+      "fields": [
+        {
+          "field": "vertices",
+          "coerce": "float-vectors"
+        },
+        {
+          "field": "faces",
+          "coerce": "int-vectors"
+        }
+      ],
+      "doc": "Build a custom scene mesh. Each vertex has three coordinates in X, Y, Z order. Each face is a triangle of three vertex indices. List the vertices of each face counterclockwise, seen from outside."
+    },
+    {
+      "name": "vis.ui.scene.object",
+      "shape": "scene_object",
+      "fields": [
+        {
+          "field": "mesh",
+          "coerce": "string"
+        }
+      ],
+      "doc": "Place and color an object that uses a named built-in or custom mesh. Use `x`, `y`, `z`, `rx`, `ry`, `rz`, `scale`, `color`, and `is_emissive`. Rotations are in degrees and apply in X, Y, Z order. Give a `color` in `#rrggbb` form. An emissive object lights itself instead of using the scene light. Built-in meshes include box, tetrahedron, octahedron, icosahedron, sphere, and cone (apex at positive Y)."
+    },
+    {
+      "name": "vis.ui.section",
+      "type": "section",
+      "fields": [
+        {
+          "field": "label",
+          "coerce": "string",
+          "arg": "title",
+          "python": "keyword"
+        },
+        {
+          "field": "children",
+          "coerce": "vector",
+          "python": "spread",
+          "rest": true
+        }
+      ],
+      "doc": "Frame children with an optional label, description and icon.\n\nA leading string names this section."
+    },
+    {
+      "name": "vis.ui.select",
+      "type": "select",
+      "fields": [
+        {
+          "field": "options",
+          "coerce": "vector",
+          "arg": "choices"
+        }
+      ],
+      "doc": "Build a select field for one or more option values. The answer is one option value or null. If `is_multiple` is true, the answer is a list in option order.",
+      "copy_id": [
+        "name"
+      ]
+    },
+    {
+      "name": "vis.ui.select.option",
+      "shape": "option",
+      "fields": [
+        {
+          "field": "label",
+          "coerce": "as-given",
+          "optional": true
+        }
+      ],
+      "primary": "value",
+      "doc": "Return one option of a select: the `value` of the answer and the `label` that shows.\n\nWithout a label, the value shows."
+    },
+    {
+      "name": "vis.ui.skeleton",
+      "type": "skeleton",
+      "fields": [],
+      "doc": "Show a placeholder while content loads: `lines` gray text lines (3 by default), or one `block`."
+    },
+    {
+      "name": "vis.ui.slider",
+      "type": "range",
+      "fields": [],
+      "doc": "Build a slider field with a numeric answer. Set `min`, `max`, and `step` to change the defaults of 0, 100, and 1. The wire type is `range`. Outside Vis the answer can be null.",
+      "copy_id": [
+        "name"
+      ]
+    },
+    {
+      "name": "vis.ui.spinner",
+      "type": "spinner",
+      "fields": [],
+      "defaults": {
+        "text": "Working",
+        "variant": "braille",
+        "is_active": true
+      },
+      "doc": "A braille, dots, line or pulse indicator. Receipts never animate."
+    },
+    {
+      "name": "vis.ui.status",
+      "type": "status",
+      "fields": [
+        {
+          "field": "text",
+          "coerce": "as-given"
+        }
+      ],
+      "doc": "Return a status node: one line that tells what happens now.\n\nOptions: `text`, `tone`, `detail` and `label`."
+    },
+    {
+      "name": "vis.ui.steps",
+      "type": "steps",
+      "fields": [
+        {
+          "field": "steps",
+          "coerce": "vector"
+        }
+      ],
+      "doc": "Return a node that shows steps and their status. Give each step an `id` and a `label`.\n\nThe default tone is \"idle\"."
+    },
+    {
+      "name": "vis.ui.table",
+      "type": "table",
+      "fields": [
+        {
+          "field": "columns",
+          "coerce": "vector"
+        }
+      ],
+      "doc": "Build a table. Rows have IDs and cells follow the column order. `order` is `insertion` (the default), `newest-first`, or an object such as `{\"by\": \"column_id\", \"dir\": \"desc\"}`. Set `is_selectable` to true to let a person select rows. `selected_ids` is shared state. `groups` declares the groups for rows. See `vis.ui.table.group`."
+    },
+    {
+      "name": "vis.ui.table.column",
+      "shape": "table_column",
+      "fields": [
+        {
+          "field": "label",
+          "coerce": "as-given"
+        }
+      ],
+      "doc": "Return a table column. Give a nonblank `label` to use it in a table. Alignment is optional."
+    },
+    {
+      "name": "vis.ui.table.group",
+      "shape": "table_group",
+      "fields": [
+        {
+          "field": "label",
+          "coerce": "as-given"
+        }
+      ],
+      "doc": "Return a table group. Set the `parent` of a row to the group id to put the row in it.\n\n`label` shows instead of the id, and `tone`, `order` and `is_open` are optional.\nRows stay in the group when its label changes, because they use the group id."
+    },
+    {
+      "name": "vis.ui.table.row",
+      "shape": "row",
+      "fields": [
+        {
+          "field": "cells",
+          "coerce": "cells"
+        }
+      ],
+      "doc": "Return one row of a table: the id that later updates use, and its cells."
+    },
+    {
+      "name": "vis.ui.tabs",
+      "type": "tabs",
+      "fields": [
+        {
+          "field": "children",
+          "coerce": "vector"
+        }
+      ],
+      "doc": "Show one child at a time, with a tab for each child. The tab text is the child's label, else its id. `default` names the first open child. `state` stores the open child's id at a path of the view state."
+    },
+    {
+      "name": "vis.ui.tally",
+      "type": "tally",
+      "fields": [
+        {
+          "field": "segments",
+          "coerce": "vector"
+        }
+      ],
+      "doc": "Return counts as one bar of coloured shares, with each count under it.\n\nGive each segment a `label`, a `count` and a `tone`, for example\n`{\"label\": \"passed\", \"count\": 41, \"tone\": \"ok\"}`. Options: `total`, the count of\nall items, while the work runs, and `label`."
+    },
+    {
+      "name": "vis.ui.thread",
+      "type": "thread",
+      "fields": [
+        {
+          "field": "messages",
+          "coerce": "vector",
+          "python": "keyword"
+        }
+      ],
+      "defaults": {
+        "messages": []
+      },
+      "doc": "One conversation in an app: people write and send, the owner replies."
+    },
+    {
+      "name": "vis.ui.timeline",
+      "type": "timeline",
+      "fields": [
+        {
+          "field": "lanes",
+          "coerce": "vector",
+          "item_defaults": "lane"
+        }
+      ],
+      "doc": "Show parallel work as bars on one time scale, like a Gantt chart. Each lane has an `id`, `label`, `tone`, and `start`. `detail` and `end` are optional. Times are integer epoch milliseconds. A lane without `end` still runs, and surfaces draw it up to the current time. Lane IDs are unique. A lane must not end before it starts."
+    },
+    {
+      "name": "vis.ui.toggle",
+      "type": "toggle",
+      "fields": [
+        {
+          "field": "options",
+          "coerce": "toggle-options",
+          "arg": "choices"
+        }
+      ],
+      "defaults": {
+        "is_multiple": false
+      },
+      "doc": "Choose one option, or a list of options when `is_multiple` is true.",
+      "copy_id": [
+        "name"
+      ]
+    },
+    {
+      "name": "vis.ui.toggle.option",
+      "shape": "option",
+      "fields": [
+        {
+          "field": "label",
+          "coerce": "as-given",
+          "optional": true
+        }
+      ],
+      "primary": "value",
+      "defaults": {
+        "label": "$primary"
+      },
+      "doc": "An option with a value and label. An icon replaces the visible label."
+    }
+  ],
+  "source_plans": {
+    "description": "The ordered builder steps for sources and arrows. Each step sets a name or returns the last value. A string that starts with $ reads a name. An array calls an operation. Only the selected branch of if is read. A plan runs a new set of steps with the current names. An object sets fields and omits null fields.",
+    "picture": [
+      [
+        "data",
+        [
+          "read"
+        ]
+      ],
+      [
+        "found",
+        [
+          "first",
+          [
+            "matches",
+            "$data",
+            null
+          ]
+        ]
+      ],
+      [
+        "",
+        [
+          "if",
+          [
+            "valid_type",
+            "$requested"
+          ],
+          null,
+          [
+            "fault",
+            "type"
+          ]
+        ]
+      ],
+      [
+        "",
+        [
+          "if",
+          "$found",
+          null,
+          [
+            "fault",
+            "unknown_magic"
+          ]
+        ]
+      ],
+      [
+        "",
+        [
+          "if",
+          [
+            "compatible",
+            "$requested",
+            "$found"
+          ],
+          null,
+          [
+            "fault",
+            "picture_type",
+            {
+              "found": "$found",
+              "media_type": "$requested"
+            }
+          ]
+        ]
+      ],
+      [
+        "",
+        [
+          "picture",
+          {
+            "media_type": "$found",
+            "data": [
+              "base64",
+              "$data"
+            ]
+          }
+        ]
+      ]
+    ],
+    "media": [
+      [
+        "",
+        [
+          "if",
+          [
+            "valid_type",
+            "$requested"
+          ],
+          null,
+          [
+            "fault",
+            "type"
+          ]
+        ]
+      ],
+      [
+        "kind",
+        [
+          "if",
+          [
+            "present",
+            "$kind"
+          ],
+          "$kind",
+          [
+            "kind",
+            "$requested"
+          ]
+        ]
+      ],
+      [
+        "url",
+        [
+          "url"
+        ]
+      ],
+      [
+        "",
+        [
+          "if",
+          "$url",
+          [
+            "if",
+            [
+              "present",
+              "$kind"
+            ],
+            {
+              "kind": "$kind",
+              "url": "$url",
+              "media_type": "$requested"
+            },
+            [
+              "fault",
+              "url_kind"
+            ]
+          ],
+          [
+            "plan",
+            [
+              "data",
+              [
+                "read"
+              ]
+            ],
+            [
+              "found",
+              [
+                "if",
+                [
+                  "present",
+                  "$requested"
+                ],
+                [
+                  "if",
+                  [
+                    "magic",
+                    "$data",
+                    "$requested"
+                  ],
+                  "$requested",
+                  [
+                    "fault",
+                    "media_magic",
+                    {
+                      "media_type": "$requested"
+                    }
+                  ]
+                ],
+                [
+                  "plan",
+                  [
+                    "matches",
+                    [
+                      "matches",
+                      "$data",
+                      "$kind"
+                    ]
+                  ],
+                  [
+                    "",
+                    [
+                      "if",
+                      [
+                        "present",
+                        [
+                          "first",
+                          "$matches"
+                        ]
+                      ],
+                      null,
+                      [
+                        "fault",
+                        "unknown_magic"
+                      ]
+                    ]
+                  ],
+                  [
+                    "",
+                    [
+                      "if",
+                      [
+                        "many",
+                        "$matches"
+                      ],
+                      [
+                        "fault",
+                        "ambiguous",
+                        {
+                          "matches": [
+                            "join",
+                            " or ",
+                            "$matches"
+                          ]
+                        }
+                      ],
+                      [
+                        "first",
+                        "$matches"
+                      ]
+                    ]
+                  ]
+                ]
+              ]
+            ],
+            [
+              "found_kind",
+              [
+                "kind",
+                "$found"
+              ]
+            ],
+            [
+              "",
+              [
+                "if",
+                [
+                  "compatible",
+                  "$kind",
+                  "$found_kind"
+                ],
+                null,
+                [
+                  "fault",
+                  "kind",
+                  {
+                    "media_type": "$found",
+                    "kind": "$kind"
+                  }
+                ]
+              ]
+            ],
+            [
+              "",
+              {
+                "kind": "$found_kind",
+                "media_type": "$found",
+                "data": [
+                  "base64",
+                  "$data"
+                ]
+              }
+            ]
+          ]
+        ]
+      ]
+    ],
+    "arrows": [
+      [
+        "",
+        [
+          "if",
+          [
+            "present",
+            "$sources"
+          ],
+          [
+            "if",
+            [
+              "present",
+              "$explicit"
+            ],
+            [
+              "fault",
+              "exclusive",
+              {
+                "argument": "$argument",
+                "field": "$field"
+              }
+            ],
+            [
+              "plan",
+              [
+                "list",
+                [
+                  "if",
+                  [
+                    "type",
+                    "$sources",
+                    "string",
+                    "object"
+                  ],
+                  [
+                    "one",
+                    "$sources"
+                  ],
+                  [
+                    "collection",
+                    "$sources",
+                    "$argument"
+                  ]
+                ]
+              ],
+              [
+                "edges",
+                [
+                  "items",
+                  "$list",
+                  "$key",
+                  "$argument"
+                ]
+              ],
+              [
+                "",
+                [
+                  "last_by_text_key",
+                  "$edges",
+                  "$key"
+                ]
+              ]
+            ]
+          ],
+          "$explicit"
+        ]
+      ]
+    ]
+  }
+}

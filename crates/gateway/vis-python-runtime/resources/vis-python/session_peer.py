@@ -1,0 +1,1015 @@
+"""Direct session peer over inherited control pipes."""
+
+import hashlib
+import json
+import math
+import os
+import re
+import struct
+import sys
+import threading
+import time
+from collections import deque
+from functools import partial
+from pathlib import PurePath
+
+SOURCE_DIR = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, SOURCE_DIR)
+try:
+    from vis_bytecode import install
+
+    install(SOURCE_DIR)
+    from session_contract import CODEC, PARAM_KINDS
+    from session_platform import Platform
+    from vis_pipes import control_pipes
+finally:
+    del sys.path[0]
+
+
+def load_language():
+    """Load eval and checkpoint code after hello, before dispatching guest work."""
+    global asyncio, bindings, evaluation, processes, state, default_imports
+    sys.path.insert(0, SOURCE_DIR)
+    try:
+        import session_eval as evaluation
+        import session_bindings as bindings
+        import session_processes as processes
+        import session_state as state
+
+        import base64
+        import inspect
+        import shlex
+        from pathlib import Path
+
+        asyncio = evaluation.asyncio
+        default_imports = dict(
+            asyncio=asyncio,
+            base64=base64,
+            inspect=inspect,
+            json=json,
+            os=os,
+            re=re,
+            shlex=shlex,
+            Path=Path,
+        )
+    finally:
+        del sys.path[0]
+
+
+LIMITS = {
+    "frame_bytes": 20 << 20,
+    "depth": 64,
+    "source_inline_bytes": 64 << 10,
+    "source_bytes": 4 << 20,
+    "args_bytes": 1 << 20,
+    "tool_result_bytes": 1 << 20,
+    "pending_invokes": 16,
+    "invokes_per_eval": 4096,
+    "metadata_bytes": 64 << 10,
+    "display_bytes": 64 << 10,
+    "state_bytes": 256 << 20,
+    "output_bytes": 8 << 20,
+    "output_events": 2048,
+    "output_event_bytes": 16 << 10,
+    "pending_output_bytes": 2 << 20,
+    "inbound_work_bytes": 32 << 20,
+}
+PEER_LIMITS = LIMITS | {"frame_bytes": 2 << 20, "inbound_work_bytes": 8 << 20}
+MAX_ID = (1 << 53) - 1
+MAX_CONTROL = 20 << 20
+BULK_BYTES = 64 << 10
+BULK_HEADER = struct.Struct(">QI")
+FIELDS = {
+    "hello": {"protocol_version", "role", "limits", "features"},
+    "configure": {"revision", "context", "tools"},
+    "eval": {"revision", "source"},
+    "interrupt": {"eval", "reason"},
+    "capture": {"sink"},
+    "restore": {"source", "codec"},
+    "shutdown": set(),
+}
+EXIT = os._exit
+_HEX = re.compile(r"[0-9a-f]{64}").fullmatch
+
+
+def require(condition):
+    if not condition:
+        raise ValueError("Invalid session frame.")
+
+
+def shape(obj, required, optional=()):
+    require(type(obj) is dict and required <= obj.keys() <= (required | set(optional)))
+
+
+def number(value, lower, upper):
+    require(type(value) is int and lower <= value <= upper)
+
+
+def string(value, maximum, minimum=1):
+    require(type(value) is str and minimum <= len(value.encode("utf-8")) <= maximum)
+
+
+def unique(pairs):
+    obj = {}
+    for key, value in pairs:
+        require(key not in obj)
+        obj[key] = value
+    return obj
+
+
+def finite(text):
+    value = float(text)
+    require(math.isfinite(value))
+    return value
+
+
+def encode(value):
+    return json.dumps(
+        value, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+    ).encode("utf-8")
+
+
+def depth(value, maximum):
+    if type(value) is dict:
+        require(maximum > 0)
+        for k, item in value.items():
+            require(type(k) is str)
+            k.encode("utf-8")
+            depth(item, maximum - 1)
+    elif type(value) in (list, tuple):
+        require(maximum > 0)
+        for item in value:
+            depth(item, maximum - 1)
+    elif type(value) is str:
+        value.encode("utf-8")
+    else:
+        require(value is None or type(value) in (bool, float, int))
+
+
+def invoke_args(args, limits):
+    maximum = limits["args_bytes"]
+    remaining = maximum
+
+    def charge(size):
+        nonlocal remaining
+        remaining -= size
+        if remaining < 0:
+            raise ValueError(f"arguments exceed the {maximum} byte JSON limit")
+
+    def normalize(value, levels):
+        # Bound the copy even for repeated references to the same container. A
+        # mapping that prints as a summary is still a mapping, so a tool result
+        # handed back as an argument crosses like any other one.
+        charge(1)
+        if isinstance(value, (dict, list, tuple)):
+            if levels <= 0:
+                raise ValueError(f"JSON nesting exceeds {limits['depth'] - 1} levels")
+            if isinstance(value, dict):
+                result = {}
+                for key, item in value.items():
+                    if type(key) is not str:
+                        raise TypeError("JSON object keys must be strings")
+                    charge(len(key))
+                    result[key] = normalize(item, levels - 1)
+                return result
+            return [normalize(item, levels - 1) for item in value]
+        if isinstance(value, PurePath):
+            value = str(value)
+        if type(value) is str:
+            charge(len(value))
+        elif type(value) is float:
+            if not math.isfinite(value):
+                raise ValueError("JSON numbers must be finite")
+        elif value is not None and type(value) not in (int, bool):
+            raise TypeError(f"{type(value).__name__} is not a JSON value")
+        return value
+
+    normalized = normalize(args, limits["depth"] - 1)
+    encoder = json.JSONEncoder(
+        ensure_ascii=False, allow_nan=False, separators=(",", ":")
+    )
+    remaining = maximum
+    raw = bytearray()
+    for chunk in encoder.iterencode(normalized):
+        data = chunk.encode("utf-8")
+        charge(len(data))
+        raw.extend(data)
+    return normalized, bytes(raw)
+
+
+def blob(obj, maximum):
+    shape(obj, {"bytes", "sha256"})
+    require(_HEX(obj["sha256"]))
+    number(obj["bytes"], 0, maximum)
+
+
+def parse(raw, max_depth):
+    value = json.loads(
+        raw.decode("utf-8"),
+        object_pairs_hook=unique,
+        parse_constant=finite,
+        parse_float=finite,
+    )
+    depth(value, max_depth)
+    return value
+
+
+def validate(frame, limits):
+    require(type(frame) is dict)
+    number(frame["id"], 1, MAX_ID)
+    op = frame.get("op")
+    if op is None:
+        if "error" in frame:
+            shape(frame, {"id", "error"})
+            err = frame["error"]
+            shape(err, {"code", "message"}, {"data"})
+            string(err["code"], 128)
+            string(err["message"], limits["metadata_bytes"])
+        elif "value_blob" in frame:
+            shape(frame, {"id", "value_blob"})
+            seal = frame["value_blob"]
+            blob(seal, limits["tool_result_bytes"])
+            require(seal["bytes"] > 0)
+        else:
+            shape(frame, {"id", "value"})
+        return
+    shape(frame, FIELDS[op] | {"id", "op"}, {"name"} if op == "eval" else ())
+    if op == "hello":
+        number(frame["protocol_version"], 2, 2)
+        require(frame["role"] == "session")
+        shape(frame["limits"], LIMITS.keys())
+        for key, limit in LIMITS.items():
+            number(frame["limits"][key], 1, limit)
+        features = frame["features"]
+        require(type(features) is list)
+        require(len(features) <= 32)
+        for feature in features:
+            require(re.fullmatch(r"[a-z][a-z0-9-]{0,39}", feature) is not None)
+        require(len(features) == len(set(features)))
+    elif op == "configure":
+        number(frame["revision"], 1, MAX_ID)
+        require(type(frame["context"]) is dict and type(frame["tools"]) is list)
+        require(len(encode(frame)) <= limits["metadata_bytes"])
+        for tool in frame["tools"]:
+            shape(tool, {"id", "path", "params"}, {"doc"})
+            string(tool["id"], 128)
+            require(
+                type(tool["path"]) is list
+                and tool["path"]
+                and type(tool["params"]) is list
+            )
+            for part in tool["path"]:
+                string(part, 128)
+            if "doc" in tool:
+                string(tool["doc"], 65536, 0)
+            for param in tool["params"]:
+                shape(param, {"name", "kind", "required"})
+                string(param["name"], 128)
+                require(
+                    param["kind"] in PARAM_KINDS and type(param["required"]) is bool
+                )
+    elif op == "eval":
+        number(frame["revision"], 1, MAX_ID)
+        if "name" in frame:
+            string(frame["name"], 1024)
+        source = frame["source"]
+        require(type(source) is dict and len(source) == 1)
+        if "text" in source:
+            string(
+                source["text"],
+                min(limits["source_inline_bytes"], limits["source_bytes"]),
+                0,
+            )
+        else:
+            blob(source["blob"], limits["source_bytes"])
+    elif op == "interrupt":
+        number(frame["eval"], 1, MAX_ID)
+        require(frame["reason"] in ("deadline", "stop", "user"))
+    elif op == "capture":
+        sink = frame["sink"]
+        shape(sink, {"max_bytes"})
+        number(sink["max_bytes"], 1, limits["state_bytes"])
+    elif op == "restore":
+        blob(frame["source"], limits["state_bytes"])
+        shape(frame["codec"], {"id", "version"})
+        string(frame["codec"]["id"], 128)
+        number(frame["codec"]["version"], 1, MAX_ID)
+
+
+class Wire:
+    def __init__(self, reader, writer):
+        self.reader, self.writer = reader, writer
+        self.input = self.bulk = self.writing_since = None
+        self.limits = PEER_LIMITS
+        self.changed = threading.Condition()
+        self.incoming, self.control, self.ordered = deque(), deque(), deque()
+        self.inbytes = self.ctrlbytes = self.outbytes = self.inbulk = 0
+        self.attached = self.sync_interrupt = None
+        self.request_id = 0
+        self.ticket = None
+        self.interrupted = False
+        self.shutdown = False
+
+    def start(self):
+        for run in (self.read, self.write, self.watch):
+            threading.Thread(
+                target=run, daemon=True, name=f"vis-{run.__name__}"
+            ).start()
+
+    def receive_chunk(self):
+        ident, size = BULK_HEADER.unpack(self.reader.read(BULK_HEADER.size))
+        with self.changed:
+            stream = self.input
+            require(stream is not None and stream.ident == ident and not stream.ended)
+            require(size <= min(BULK_BYTES, stream.size - len(stream.data)))
+        chunk = self.reader.read(size)
+        require(len(chunk) == size)
+        with self.changed:
+            stream.data.extend(chunk)
+            stream.ended = size == 0
+            if stream.ended:
+                self.input = None
+                if self.incoming[0][2] is stream:
+                    self.wake_reader()
+
+    def wake_reader(self):
+        if self.attached:
+            loop, drain, _ = self.attached
+            loop.call_soon_threadsafe(drain)
+        self.changed.notify_all()
+
+    def read(self):
+        try:
+            while first := self.reader.read(1):
+                if first == b"\0":
+                    self.receive_chunk()
+                    continue
+                limits = self.limits
+                line = first + self.reader.readline(limits["frame_bytes"])
+                require(line.endswith(b"\n") and len(line) <= limits["frame_bytes"])
+                frame = parse(line, limits["depth"])
+                validate(frame, limits)
+                op = frame.get("op")
+                if op is not None:
+                    require(frame["id"] > self.request_id)
+                    require((op == "hello") == (self.request_id == 0))
+                    self.request_id = frame["id"]
+                with self.changed:
+                    if op == "interrupt":
+                        self.interrupt(frame)
+                        continue
+                    if op == "eval" and self.ticket is None:
+                        self.ticket = frame["id"]
+                    source = frame.get("value_blob")
+                    if op == "restore":
+                        source = frame["source"]
+                    elif op == "eval":
+                        source = frame["source"].get("blob")
+                    stream = None
+                    if source is not None:
+                        require(self.input is None)
+                        self.inbulk += source["bytes"]
+                        require(
+                            self.inbulk
+                            <= max(limits["state_bytes"], limits["inbound_work_bytes"])
+                        )
+                        stream = self.input = InputStream(frame["id"], source)
+                    self.inbytes += len(line)
+                    require(
+                        len(self.incoming) < 128
+                        and self.inbytes <= limits["inbound_work_bytes"]
+                    )
+                    wake = not self.incoming and stream is None
+                    self.incoming.append((frame, len(line), stream))
+                    if wake:
+                        self.wake_reader()
+        except Exception as error:
+            print(
+                f"Session control reader: {type(error).__name__}", file=sys.__stderr__
+            )
+            EXIT(1)
+        EXIT(1 if self.input is not None and not self.input.ended else 0)
+
+    def ready(self):
+        return self.incoming and (
+            (stream := self.incoming[0][2]) is None or stream.ended
+        )
+
+    def get(self, *, wait=True):
+        with self.changed:
+            if wait:
+                self.changed.wait_for(self.ready)
+            if not self.ready():
+                return None
+            frame, size, stream = self.incoming.popleft()
+            self.inbytes -= size
+            if stream is not None:
+                self.inbulk -= stream.size
+                frame["_input"] = stream
+            return frame
+
+    def interrupt(self, frame):
+        # Called on the reader under the condition lock, even during CPU stalls.
+        accepted = frame["eval"] == self.ticket
+        self.send(
+            {"id": frame["id"], "value": "accepted" if accepted else "already_done"}
+        )
+        if accepted and not self.interrupted:
+            self.interrupted = True
+            if self.attached:
+                loop, _, cancel = self.attached
+                loop.call_soon_threadsafe(cancel)
+            if self.sync_interrupt is not None:
+                self.sync_interrupt.arm()
+
+    def attach(self, loop, drain, cancel, sync_interrupt):
+        with self.changed:
+            self.attached = (loop, drain, cancel)
+            if self.incoming:
+                loop.call_soon(drain)
+            if self.interrupted:
+                cancel()
+            else:
+                self.sync_interrupt = sync_interrupt
+
+    def disarm(self):
+        # Stop delivery before cleanup and serialize with the reader arming it.
+        with self.changed:
+            if self.sync_interrupt is not None:
+                self.sync_interrupt.disarm()
+                self.sync_interrupt = None
+            return self.interrupted
+
+    def retire(self, ident):
+        with self.changed:
+            if self.ticket != ident:
+                return False
+            interrupted = self.interrupted
+            self.attached = self.ticket = None
+            self.interrupted = False
+            return interrupted
+
+    def send(self, frame, *, output=False, fence=False):
+        depth(frame, self.limits["depth"])
+        payload = encode(frame) + b"\n"
+        n = len(payload)
+        with self.changed:
+            if output:
+                if (
+                    n > self.limits["frame_bytes"]
+                    or self.outbytes + n > self.limits["pending_output_bytes"]
+                ):
+                    return False
+                self.outbytes += n
+            else:
+                if n > self.limits["frame_bytes"] or self.ctrlbytes + n > MAX_CONTROL:
+                    EXIT(1)
+                self.ctrlbytes += n
+            channel = self.ordered if output or fence else self.control
+            channel.append((payload, output))
+            self.changed.notify_all()
+        return True
+
+    def write(self):
+        try:
+            while True:
+                with self.changed:
+                    self.changed.wait_for(
+                        lambda: (
+                            self.control or self.ordered or self.bulk or self.shutdown
+                        )
+                    )
+                    channel = self.control or self.ordered
+                    if channel:
+                        data, output = channel.popleft()
+                    elif self.bulk is not None:
+                        data, output = self.bulk, None
+                    else:
+                        EXIT(0)
+                    self.writing_since = time.monotonic()
+                self.writer.write(data)
+                self.writer.flush()
+                with self.changed:
+                    self.writing_since = None
+                    if output is None:
+                        self.bulk = None
+                        self.changed.notify_all()
+                    elif output:
+                        self.outbytes -= len(data)
+                    else:
+                        self.ctrlbytes -= len(data)
+        except Exception:
+            EXIT(1)
+
+    def watch(self):
+        while True:
+            time.sleep(0.1)
+            with self.changed:
+                if (
+                    self.writing_since is not None
+                    and time.monotonic() - self.writing_since >= 4
+                ):
+                    EXIT(1)
+
+    def send_bulk(self, ident, chunks, remaining):
+        for chunk in chunks:
+            remaining -= len(chunk)
+            if remaining < 0:
+                raise ValueError("State exceeds the capture limit.")
+            for i in range(0, len(chunk), BULK_BYTES):
+                self.send_chunk(ident, chunk[i : i + BULK_BYTES])
+        self.send_chunk(ident, b"")
+
+    def send_chunk(self, ident, payload):
+        with self.changed:
+            self.bulk = b"\0" + BULK_HEADER.pack(ident, len(payload)) + payload
+            self.changed.notify_all()
+            self.changed.wait_for(lambda: self.bulk is None)
+
+    def finish(self):
+        with self.changed:
+            self.shutdown = True
+            self.changed.notify_all()
+            self.changed.wait_for(lambda: False)
+
+
+class InputStream:
+    def __init__(self, ident, seal):
+        self.ident = ident
+        self.size = seal["bytes"]
+        self.digest = seal["sha256"]
+        self.data = bytearray()
+        self.ended = False
+
+    def verified(self):
+        if (
+            len(self.data) != self.size
+            or hashlib.sha256(self.data).hexdigest() != self.digest
+        ):
+            raise ValueError("Bulk stream does not match its seal.")
+        return self.data
+
+
+class Fault(RuntimeError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+class Call:
+    def __init__(self, loop, tool):
+        self.tool = tool
+        self.result = bindings.InvokeFuture(loop)
+        self.cancel_sent = False
+        self.cancel_pending = False
+        self.finished = False
+
+    def settle(self):
+        if self.finished and not self.cancel_pending:
+            self.result.drained.set_result(None)
+
+
+class Active:
+    def __init__(self, ident, loop, wire):
+        self.ident = ident
+        self.loop = loop
+        self.output = evaluation.Output(ident, wire.limits, wire.send)
+        self.task = None
+        self.calls = {}
+        self.requests = {}
+        self.invokes = 0
+        self.interrupted = False
+        self.closing = False
+
+
+class Peer:
+    def __init__(self, wire, platform):
+        self.wire = wire
+        self.platform = platform
+        self.hello = False
+        self.active = None
+        self.revision = self.sent = 0
+        self.namespace = {"__name__": "__vis_session__"}
+        self.injected = dict(self.namespace)
+        self.definitions = {}
+        self.fresh = True
+        self.restored = False
+        self.owner = threading.get_ident()
+
+    def reply(self, frame, value, *, fence=False):
+        self.wire.send({"id": frame["id"], "value": value}, fence=fence)
+
+    def reject(self, frame, code, error):
+        message = (
+            evaluation.text_prefix(str(error), self.wire.limits["metadata_bytes"])
+            or "Request failed."
+        )
+        self.wire.send({"id": frame["id"], "error": {"code": code, "message": message}})
+
+    def request(self, op, pending, bulk=None, **fields):
+        if self.sent == MAX_ID:
+            EXIT(1)
+        self.sent += 1
+        self.active.requests[self.sent] = (op, pending)
+        self.wire.send({"id": self.sent, "op": op, "eval": self.active.ident, **fields})
+        if bulk is not None:
+            self.wire.send_bulk(self.sent, (bulk,), len(bulk))
+        return self.sent
+
+    def invoke(self, revision, tool, args):
+        active, limits = self.active, self.wire.limits
+        if (
+            threading.get_ident() != self.owner
+            or active is None
+            or active.closing
+            or active.interrupted
+        ):
+            raise Fault("state", "There is no active eval for this call.")
+        if revision != self.revision:
+            raise Fault("revision", "This binding is stale; use the current binding.")
+        if (
+            len(active.calls) >= limits["pending_invokes"]
+            or active.invokes >= limits["invokes_per_eval"]
+        ):
+            raise Fault("limit", "Too many invokes in this eval.")
+        try:
+            args, raw = invoke_args(args, limits)
+        except (ValueError, TypeError, RecursionError) as error:
+            raise Fault(
+                "invalid-args", f"{tool.removeprefix('session.')}: {error}."
+            ) from error
+        call = Call(active.loop, tool)
+        if len(raw) > BULK_BYTES or len(raw) + 512 > limits["frame_bytes"]:
+            seal = {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+            ident = self.request(
+                "invoke", call, raw, revision=revision, tool=tool, args_blob=seal
+            )
+        else:
+            ident = self.request(
+                "invoke", call, revision=revision, tool=tool, args=args
+            )
+        active.invokes += 1
+        active.calls[ident] = call
+        call.result.add_done_callback(
+            lambda future: (
+                self.cancel_call(active, ident, call) if future.cancelled() else None
+            )
+        )
+        return call.result
+
+    def call_sync(self, tool, args, interruptible=True):
+        """Call a bound tool from synchronous guest code and wait for its answer.
+
+        The event loop is blocked here, so this thread reads the wire itself.
+        A call that is not interruptible still finishes after an interrupt.
+        """
+        future = self.invoke(self.revision, tool, args)
+        wire = self.wire
+        while not future.done():
+            with wire.changed:
+                wire.changed.wait_for(
+                    lambda: wire.ready() or wire.interrupted, timeout=0.2
+                )
+                interrupted = wire.interrupted and interruptible
+            self.drain_wire()
+            if interrupted and not future.done():
+                future.cancel()
+                raise asyncio.CancelledError
+        return future.result()
+
+    def cancel_call(self, active, ident, call):
+        if self.active is active and ident in active.calls and not call.cancel_sent:
+            call.cancel_sent = call.cancel_pending = True
+            self.request("invoke_cancel", call, call=ident)
+
+    def completion(self, frame):
+        active = self.active
+        if active is None:
+            EXIT(1)
+        op, call = active.requests.pop(frame["id"])
+        active.progress.set()
+        value = frame.get("value")
+        if op == "invoke_cancel":
+            require("value_blob" not in frame and value in ("accepted", "already_done"))
+            call.cancel_pending = False
+            call.settle()
+            return
+        key, limit = (
+            ("error", "metadata_bytes")
+            if "error" in frame
+            else ("value", "tool_result_bytes")
+        )
+        if "value_blob" in frame:
+            value = parse(frame["_input"].verified(), self.wire.limits["depth"])
+        else:
+            require(len(encode(frame[key])) <= self.wire.limits[limit])
+        del active.calls[frame["id"]]
+        if not call.result.done():
+            if "error" in frame:
+                error = frame["error"]
+                call.result.set_exception(Fault(error["code"], error["message"]))
+            else:
+                try:
+                    value = bindings.result(call.tool, value)
+                except (OSError, ValueError, TypeError) as error:
+                    call.result.set_exception(error)
+                else:
+                    call.result.set_result(value)
+        call.finished = True
+        call.settle()
+
+    def cancel_eval(self, active):
+        active.interrupted = True
+        active.task.cancel()
+
+    def drain_wire(self):
+        try:
+            while (frame := self.wire.get(wait=False)) is not None:
+                if "op" not in frame:
+                    self.completion(frame)
+                else:
+                    self.reject(frame, "state", "The peer is not idle.")
+        except Exception:
+            EXIT(1)
+
+    async def user_code(self, source, name):
+        # If the reader registered cancel before this check, do not start code.
+        with self.wire.changed:
+            if self.wire.interrupted:
+                self.active.interrupted = True
+                return {"status": "interrupted"}
+        filename = f"<vis-eval-{self.active.ident}:{name}>"
+        try:
+            await evaluation.execute(
+                source,
+                filename,
+                self.namespace,
+                partial(
+                    evaluation.record,
+                    self.namespace,
+                    self.definitions,
+                    filename=filename,
+                    reserved=self.injected,
+                ),
+            )
+        except asyncio.CancelledError:
+            return {"status": "interrupted"}
+        except BaseException as error:
+            fault = evaluation.fault(
+                error,
+                source,
+                filename,
+                name,
+                self.wire.limits["metadata_bytes"],
+                restored=self.restored,
+            )
+            return {"status": "error", "fault": fault}
+        return {"status": "ok"}
+
+    async def cleanup(self, active):
+        active.closing = True
+        if len(asyncio.all_tasks()) > 1 or active.calls:
+            if not active.interrupted:
+                active.output.write(
+                    "stderr", "[vis] Unfinished eval work was cancelled.\n"
+                )
+        for ident, call in tuple(active.calls.items()):
+            call.result.cancel()
+            self.cancel_call(active, ident, call)
+        await evaluation.drain_tasks()
+        await active.loop.shutdown_asyncgens()
+        await active.loop.shutdown_default_executor(timeout=1)
+        await evaluation.drain_tasks()
+        # Wait for both the original terminal and its cancel ack before proof.
+        async with asyncio.timeout(1):
+            while active.requests:
+                await active.progress.wait()
+                active.progress.clear()
+
+    def evaluate(self, frame):
+        if self.wire.ticket != frame["id"]:
+            self.reject(frame, "state", "Another eval was already admitted.")
+            return
+        if not self.revision or frame["revision"] != self.revision:
+            self.wire.retire(frame["id"])
+            self.reject(frame, "revision", "Configure the requested revision first.")
+            return
+        self.fresh = False
+        source = frame["source"]
+        if "blob" in source:
+            try:
+                text = frame["_input"].verified().decode("utf-8", "strict")
+            except (OSError, ValueError) as error:
+                self.wire.retire(frame["id"])
+                self.reject(frame, "blob", error)
+                return
+        else:
+            text = source["text"]
+        loop = evaluation.Loop()
+        active = self.active = Active(frame["id"], loop, self.wire)
+        active.progress = asyncio.Event()
+        threads_before = set(threading.enumerate())
+        policy = self.platform.policy
+        policy.scan_boundary(True)
+        name = frame.get("name", "<vis>")
+        reusable = False
+        try:
+            with evaluation.redirect(active.output):
+                active.task = loop.create_task(self.user_code(text, name))
+                self.wire.attach(
+                    loop,
+                    self.drain_wire,
+                    lambda: self.cancel_eval(active),
+                    self.sync_interrupt,
+                )
+                try:
+                    result = loop.run_until_complete(active.task)
+                except asyncio.CancelledError:
+                    result = {"status": "interrupted"}
+                finally:
+                    active.interrupted = self.wire.disarm()
+                if active.interrupted:
+                    result = {"status": "interrupted"}
+                loop.set_task_factory(None)
+                loop.run_until_complete(self.cleanup(active))
+            with policy.threads:
+                reusable = (
+                    set(threading.enumerate()) <= threads_before
+                    and policy.raw_threads == 0
+                    and not asyncio.all_tasks(loop)
+                )
+        except BaseException:
+            result = {
+                "status": "error",
+                "fault": {
+                    "code": "runtime-lost",
+                    "message": "Eval cleanup could not be proved.",
+                },
+            }
+        finally:
+            if self.wire.retire(frame["id"]):
+                result = {"status": "interrupted"}
+            active.output.detach()
+            policy.scan_boundary(False)
+            loop.close()
+            self.active = None
+        self.reply(
+            frame,
+            dict(
+                result,
+                reusable=reusable,
+                last_seq=active.output.seq,
+                truncated=active.output.truncated,
+            ),
+            fence=True,
+        )
+        if not reusable:
+            self.wire.finish()
+
+    def active_imports(self):
+        """Only exclude defaults that the session has not rebound."""
+        return {k for k, v in default_imports.items() if self.namespace.get(k) is v}
+
+    def configure(self, frame):
+        revision = frame["revision"]
+        if revision <= self.revision:
+            self.reject(frame, "revision", "Configure revisions must increase.")
+            return
+        try:
+            retained = {
+                k for k, v in self.injected.items() if self.namespace.get(k) is v
+            }
+            # A local assignment can shadow an installed tool until del removes it.
+            # Only a new tool root can collide with an unrelated session variable.
+            existing = (
+                self.namespace.keys() - self.injected.keys() - self.active_imports()
+            )
+            names = bindings.build(frame["tools"], revision, self.invoke, existing)
+            read, write = self.platform.grants(frame["context"])
+        except (ValueError, KeyError, TypeError) as error:
+            self.reject(frame, "configure", error)
+            return
+        for key in (retained | self.active_imports()) - {"__name__"}:
+            self.namespace.pop(key, None)
+        context = dict(
+            __name__="__vis_session__",
+            gather=bindings.gather,
+            ctx=frame["context"],
+        )
+        self.injected = names | context
+        self.namespace.update(context)
+        for key, value in (default_imports | names).items():
+            self.namespace.setdefault(key, value)
+        self.platform.policy.read = read
+        self.platform.policy.write = write
+        shell = processes.SERVICES <= {tool["id"] for tool in frame["tools"]}
+        processes.install(
+            self.call_sync if shell else None,
+            (lambda tool, args: self.invoke(self.revision, tool, args))
+            if shell
+            else None,
+        )
+        self.revision = revision
+        self.reply(frame, {})
+
+    def transfer(self, frame):
+        restore = frame["op"] == "restore"
+        if not self.revision or restore and not self.fresh:
+            self.reject(
+                frame,
+                "state",
+                "Restore needs a fresh configured peer; capture needs configure.",
+            )
+            return
+        try:
+            if restore:
+                self.fresh = False
+                if frame["codec"] != CODEC:
+                    raise ValueError("The state codec does not match this peer.")
+                data = frame["_input"].verified()
+                values, definitions = state.restore(data, self.injected)
+                # A saved declaration may intentionally shadow a default import.
+                for name in self.active_imports().intersection(dict(definitions)):
+                    del self.namespace[name]
+                self.namespace.update(values)
+                evaluation.restore_definitions(
+                    self.namespace, definitions, self.injected, self.definitions
+                )
+                self.restored = True
+                self.reply(frame, {})
+            else:
+                omissions = []
+                sink = frame["sink"]
+                chunks = state.capture(
+                    self.namespace,
+                    self.injected.keys() | self.active_imports(),
+                    sink["max_bytes"],
+                    omissions,
+                    self.wire.limits["metadata_bytes"],
+                    definitions=self.definitions,
+                )
+                self.wire.send_bulk(frame["id"], chunks, sink["max_bytes"])
+                self.reply(frame, {"omissions": omissions})
+        except (ValueError, TypeError, RecursionError, OSError) as error:
+            self.reject(frame, "codec" if restore else "blob", error)
+            if restore:
+                self.wire.finish()
+
+    def run(self):
+        self.wire.start()
+        ready = False
+        while True:
+            frame = self.wire.get()
+            op = frame.get("op")
+            if not self.hello:
+                if op != "hello":
+                    EXIT(1)
+                self.wire.limits = {
+                    key: min(offer, PEER_LIMITS[key])
+                    for key, offer in frame["limits"].items()
+                }
+                self.reply(
+                    frame,
+                    {
+                        "protocol_version": 2,
+                        "role": "session",
+                        "features": [],
+                        "codec": CODEC,
+                        "limits": self.wire.limits,
+                    },
+                )
+                self.hello = True
+                continue
+            if op == "shutdown":
+                self.reply(frame, {})
+                self.wire.finish()
+            if not ready:
+                load_language()
+                self.sync_interrupt = evaluation.SyncInterrupt(self.namespace)
+                ready = True
+            if op == "configure":
+                self.configure(frame)
+            elif op == "eval":
+                self.evaluate(frame)
+            elif op in ("capture", "restore"):
+                self.transfer(frame)
+            else:
+                EXIT(1)
+
+
+def main():
+    if (
+        sys.implementation.name != "cpython"
+        or sys.version_info < (3, 12)
+        or "t" in getattr(sys, "abiflags", "")
+        or not getattr(sys, "_is_gil_enabled", lambda: True)()
+    ):
+        raise RuntimeError("The session peer needs GIL-enabled CPython 3.12+.")
+    (scratch,) = sys.argv[1:]
+    reader, writer = control_pipes()
+    platform = Platform(scratch, SOURCE_DIR)
+    Peer(Wire(reader, writer), platform).run()
+
+
+if __name__ == "__main__":
+    main()

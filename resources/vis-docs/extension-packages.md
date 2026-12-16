@@ -316,7 +316,7 @@ Review code and dependencies. Use a [manifest](#package-manifest) or a local dec
 bundles uv. GitHub installs need Git on `PATH`. Use `--project` for one project or `--global` for all.
 Global is the default even beside `vis.yml`. Use `--save` to record the declaration.
 
-1. Copy the full [greeter](https://github.com/Blockether/vis-python-runtime/tree/main/sdk/examples/greeter)
+1. Copy the full [greeter](https://github.com/Blockether/vis/tree/main/crates/gateway/vis-python-runtime/sdk/examples/greeter)
    to `greeter/`. Run from the project with the default Python runtime.
 
    ```bash
@@ -537,7 +537,7 @@ Write JSON directly and bind handlers in entry files. For Python, add `pyproject
 there and [bind handlers](extension-api.md#bind-python-handlers) with `Extension()`. Local Python scripts
 outside packages use decorators.
 
-The [tested greeter](https://github.com/Blockether/vis-python-runtime/tree/main/sdk/examples/greeter) uses
+The [tested greeter](https://github.com/Blockether/vis/tree/main/crates/gateway/vis-python-runtime/sdk/examples/greeter) uses
 this layout.
 
 ```text

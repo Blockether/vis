@@ -1,7 +1,5 @@
 # Vis guidance
 
-Only what the code does not tell you. Each line: situation -> what to do.
-
 ## Layout
 - One Cargo workspace. Rust library and gateway crates live in `crates/<group>/<crate>`, terminal client
   crates in `apps/vis-tui/crates/`; `bin/check-layout` refuses others. Owners: `docs/subsystems/README.md`.
@@ -12,12 +10,11 @@ Only what the code does not tell you. Each line: situation -> what to do.
 - `vis-gateway-core` and `vis-contract` get sockets, files, clocks and processes from `vis-gateway-server` via ports.
 - The Companion relay keeps no device tokens and takes no OAuth callbacks.
 - Companion control -> `apps/vis-companion/src/components/ui/` (shadcn/ui style, one family per file).
-- Runtimes and `vis-jail` live in their own repos, pinned in `contract/engine/runtimes.lock`. Runtimes own
-  their language SDKs and runtime-specific text; the Rust extension SDK lives in `crates/sdk`.
-- A runtime is the language only: run a block, keep state, show values, bind tools, interrupt.
-  Supervision, tasks, shells, checkpoints and validation -> the gateway, once for all runtimes.
-- No version names (v1, v2) and no compatibility shims in code, flags or docs. One interface; the cutover
-  drops the old one.
+- Core Python runtime and SDK -> `crates/gateway/vis-python-runtime`. Build from this checkout.
+  Prefer system CPython. Use bundled MicroPython for eligible sessions. Keep one session protocol.
+- Runtimes run blocks, keep state, show values, bind tools and interrupt. The gateway owns
+  supervision, tasks, shells, checkpoints and validation.
+- One interface. Drop the old one at cutover. No version names or compatibility shims.
 - Manual: `resources/vis-docs/` (`site.json` owns titles and navigation); read
   `.agents/skills/vis-docs/SKILL.md` first. `apps/vis-docs/` is the public site.
 
@@ -25,8 +22,8 @@ Only what the code does not tell you. Each line: situation -> what to do.
 - Start -> `git fetch`; sync local `main` with `origin/main`, keep local work, push checked commits first.
 - Asked to change files -> commit and push straight to `main` once checks pass; do not ask again.
   Release or deploy only when asked (`docs/RELEASE.md`).
-- Sibling repo change (runtime, `vis-jail`) -> push it there first, then bump its pin in
-  `contract/engine/runtimes.lock`.
+- External runtime or `vis-jail` change -> push upstream first, then update its pin under `contract/engine/`.
+- Stage and bundle via `bin/release`. Reuse cached packages; rebuild when inputs or target change.
 - Bug a person could see -> first a test that fails without the fix.
 - Snapshot test fails -> fix the code, never the snapshot.
 - New dependency -> a row in `docs/deps/<crate>.md`: why, and its size cost.

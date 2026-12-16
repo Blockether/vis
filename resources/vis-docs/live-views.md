@@ -261,7 +261,7 @@ The model runs one tool at a time. Stop from the UI or an independent SDK client
 Monitoring ends on tool return or worker or gateway restart.
 
 Test success, fast failure beside a slow read, request errors, timeout, and stops during waits
-and updates. Check that every owned thread and response is released. The [recipe tests](https://github.com/Blockether/vis-python-runtime/blob/main/sdk/tests/test_monitor_recipe.py)
+and updates. Check that every owned thread and response is released. The [recipe tests](https://github.com/Blockether/vis/blob/main/crates/gateway/vis-python-runtime/sdk/tests/test_monitor_recipe.py)
 use controlled readers and `LiveRecorder` without CI or credentials.
 
 ## Nodes

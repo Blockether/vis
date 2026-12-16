@@ -61,7 +61,9 @@ jobs:
         with:
           python-version: '3.13'
           cache: pip
-          cache-dependency-path: contract/engine/runtimes.lock
+          cache-dependency-path: |
+            contract/engine/runtimes.lock
+            crates/gateway/vis-python-runtime/sdk/pyproject.toml
       - run: python -m pip install "$(bin/sdk-source)[docs]"
         working-directory: .
       - run: npm ci

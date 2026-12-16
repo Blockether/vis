@@ -148,7 +148,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/runtime-builds
-          key: runtime-builds-${{ inputs.target }}-${{ hashFiles('bin/release', 'contract/engine/runtimes.lock') }}
+          key: runtime-builds-${{ inputs.target }}-${{ hashFiles('bin/release', 'contract/engine/runtimes.lock', 'crates/gateway/vis-python-runtime/**') }}
       - name: Install native session build tools
         if: endsWith(inputs.target, '-pc-windows-msvc')
         shell: C:/msys64/usr/bin/bash.exe --noprofile --norc -eo pipefail {0}

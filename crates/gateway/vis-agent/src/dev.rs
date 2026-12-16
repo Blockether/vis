@@ -460,13 +460,17 @@ fn stage_jail(ctx: &Ctx, source: &Path, bundle: &Path) {
     }
 }
 
-/// The copy of the source runtime lock in `runtimes/` of a dev bundle.
+/// A reuse marker only for bundles fully described by the remote pins.
 const RUNTIME_PINS: &str = "runtimes.lock";
 
-/// Build the runtime packages that the source locks. The bundle copied its
-/// runtimes from the previous bundle, and they can be older than the lock.
-/// When the previous bundle has the same lock, keep its packages. On a
-/// failure the update stops before selecting the new bundle.
+fn has_local_runtimes(source: &Path) -> bool {
+    fs::read_dir(source.join("crates/gateway")).is_ok_and(|mut crates| {
+        crates.any(|entry| entry.is_ok_and(|entry| entry.path().join("build-package").is_file()))
+    })
+}
+
+/// Let bin/release check its per-package cache when the lock cannot describe
+/// all inputs. A failure stops the update before selecting the new bundle.
 fn stage_runtimes(ctx: &Ctx, source: &Path, bundle: &Path) -> io::Result<()> {
     let lock = source.join("contract/engine/runtimes.lock");
     let script = source.join("bin/release");
@@ -474,14 +478,15 @@ fn stage_runtimes(ctx: &Ctx, source: &Path, bundle: &Path) -> io::Result<()> {
         return Ok(());
     };
     let runtimes = bundle.join("runtimes");
-    if fs::read_to_string(runtimes.join(RUNTIME_PINS)).is_ok_and(|old| old == pins) {
+    let local = has_local_runtimes(source);
+    if !local && fs::read_to_string(runtimes.join(RUNTIME_PINS)).is_ok_and(|old| old == pins) {
         return Ok(());
     }
     if cfg!(windows) {
         ctx.warn("the dev build keeps the runtime packages of the previous bundle on Windows");
         return Ok(());
     }
-    ctx.say("building the locked runtime packages");
+    ctx.say("staging the runtime packages");
     let home = bundle.join("runtimes.new");
     let _ = fs::remove_dir_all(&home);
     let mut command = Command::new(&script);
@@ -493,7 +498,9 @@ fn stage_runtimes(ctx: &Ctx, source: &Path, bundle: &Path) -> io::Result<()> {
         .arg(&home);
     let done = run(ctx, &mut command, "the runtime packages").and_then(|()| {
         let staged = home.join("runtimes");
-        fs::write(staged.join(RUNTIME_PINS), &pins)?;
+        if !local {
+            fs::write(staged.join(RUNTIME_PINS), &pins)?;
+        }
         let _ = fs::remove_dir_all(&runtimes);
         fs::rename(&staged, &runtimes)
     });
@@ -640,6 +647,10 @@ set -eu
 for home; do :; done
 mkdir -p "$home/runtimes/demo/2.0.0"
 echo '{}' > "$home/runtimes/demo/2.0.0/vis-runtime.json"
+local=crates/gateway/vis-demo-runtime
+if test -f "$local/build-package"; then
+    cp "$local/source" "$home/runtimes/demo/2.0.0/source"
+fi
 runs="$(dirname "$0")/runs"
 echo x >> "$runs"
 "#;
@@ -679,6 +690,20 @@ echo x >> "$runs"
         // The same lock again keeps the packages and builds nothing.
         stage_runtimes(&ctx, &source, &bundle).unwrap();
         assert_eq!(fs::read_to_string(source.join("bin/runs")).unwrap(), "x\n");
+
+        // Local sources can change without changing the remote pins.
+        let local = source.join("crates/gateway/vis-demo-runtime");
+        fs::create_dir_all(&local).unwrap();
+        fs::write(local.join("build-package"), "").unwrap();
+        for content in ["first", "second"] {
+            fs::write(local.join("source"), content).unwrap();
+            stage_runtimes(&ctx, &source, &bundle).unwrap();
+            let staged = bundle.join("runtimes/demo/2.0.0/source");
+            assert_eq!(fs::read_to_string(staged).unwrap(), content);
+        }
+        fs::remove_dir_all(local).unwrap();
+        stage_runtimes(&ctx, &source, &bundle).unwrap();
+        assert!(!bundle.join("runtimes/demo/2.0.0/source").exists());
         assert!(!bundle.join("runtimes.new").exists());
         let _ = fs::remove_dir_all(&dir);
     }
