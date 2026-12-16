@@ -43,10 +43,28 @@ impl AttachItem {
 
 type Waiter = RefCell<Option<Waker>>;
 
+/// A lease label and an authenticated binding are separate namespaces.
+#[derive(PartialEq, Eq)]
+pub enum AttachOwner {
+    Lease(String),
+    Bound {
+        gateway: String,
+        subject: String,
+        client: String,
+        credential_id: String,
+    },
+}
+
+impl std::fmt::Debug for AttachOwner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AttachOwner(..)")
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct AttachQueue {
     epoch: Rc<str>,
-    client: Option<String>,
+    owner: Option<AttachOwner>,
     fleet: bool,
     first: Option<Value>,
     queue: VecDeque<(u64, AttachItem)>,
@@ -447,7 +465,7 @@ impl Hub {
         &self,
         key: String,
         fresh_epoch: Rc<str>,
-        client: Option<&str>,
+        owner: Option<AttachOwner>,
         fleet: bool,
         ts: u64,
     ) -> Option<Attachment> {
@@ -459,7 +477,7 @@ impl Hub {
         let first = json!({"type":"stream.ready","stream_id":key,"epoch":&*epoch,"server_time_ms":ts,"max_sessions":ATTACH_MAX_SESSIONS});
         let queue = Rc::new(RefCell::new(AttachQueue {
             epoch,
-            client: client.map(str::to_owned),
+            owner,
             fleet,
             first: Some(first),
             queue: VecDeque::new(),
@@ -479,17 +497,17 @@ impl Hub {
         })
     }
 
-    pub fn attach_handle(&self, key: &str, client: Option<&str>) -> Option<AttachHandle> {
+    pub fn attach_handle(&self, key: &str, owner: Option<AttachOwner>) -> Option<AttachHandle> {
         let state = self.state.borrow();
         let queue = state.attach.get(key)?;
         let live = queue.upgrade()?;
         let live = live.borrow();
-        (!live.closed
-            && live
-                .client
-                .as_deref()
-                .is_none_or(|owner| Some(owner) == client))
-        .then(|| AttachHandle {
+        // A private unleased stream accepts a lease, never an unrelated actor.
+        let matches = match (&live.owner, &owner) {
+            (None, None | Some(AttachOwner::Lease(_))) => true,
+            _ => live.owner == owner,
+        };
+        (!live.closed && matches).then(|| AttachHandle {
             queue: queue.clone(),
         })
     }
@@ -537,7 +555,7 @@ impl Hub {
                 return false;
             };
             let mut queue = queue.borrow_mut();
-            if queue.client.as_deref() == Some(client) {
+            if matches!(&queue.owner, Some(AttachOwner::Lease(id)) if id == client) {
                 wakes.extend(queue.close());
             }
             !queue.closed

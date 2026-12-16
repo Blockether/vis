@@ -20,15 +20,25 @@ pub(super) struct Principal {
 pub(super) type Verifier = fn(&Request) -> Result<Principal, ApiError>;
 
 fn verify(req: &Request) -> Result<Principal, ApiError> {
-    if req.path != "/v1/events" || !matches!(req.method.as_str(), "GET" | "POST") {
+    let allowed = match req.method.as_str() {
+        "GET" => {
+            matches!(req.path.as_str(), "/v1/events" | "/v1/attach")
+                || match_path("/v1/sessions/:sid/events-since", &req.path).is_some()
+        }
+        "POST" => {
+            req.path == "/v1/events" || match_path("/v1/attach/:stream_id", &req.path).is_some()
+        }
+        _ => false,
+    };
+    if !allowed {
         return Err(unauthorized());
     }
     let actor = match req.headers.get("authorization") {
         Some("Bearer a") => alice("local"),
         Some("Bearer b") => bob("local"),
         Some("Bearer foreign") => alice("remote"),
-        Some("Bearer stale") => Principal {
-            binding: "retired",
+        Some("Bearer alternate-key") => Principal {
+            binding: "key-c",
             ..alice("local")
         },
         Some("Bearer other-client") => Principal {
@@ -41,6 +51,25 @@ fn verify(req: &Request) -> Result<Principal, ApiError> {
         return Err(unauthorized());
     }
     Ok(actor)
+}
+
+impl Principal {
+    pub(super) fn owns(&self, sid: &str) -> bool {
+        match sid {
+            A => self == &alice("local"),
+            B => self == &bob("local"),
+            _ => false,
+        }
+    }
+
+    pub(super) fn stream_owner(&self) -> vis_events::AttachOwner {
+        vis_events::AttachOwner::Bound {
+            gateway: self.audience.clone(),
+            subject: self.subject.into(),
+            client: self.client.into(),
+            credential_id: self.binding.into(),
+        }
+    }
 }
 
 fn alice(audience: &str) -> Principal {
@@ -129,6 +158,10 @@ struct Bus {
     source: Rc<Source>,
 }
 impl Events for Bus {
+    fn load_session<'a>(&'a self, sid: &'a str) -> services::ApiFuture<'a, bool> {
+        self.source.reads.set(self.source.reads.get() + 1);
+        Box::pin(async move { Ok(self.hub.head(sid).is_some()) })
+    }
     fn hub(&self) -> &vis_events::Hub {
         &self.hub
     }
@@ -157,8 +190,8 @@ fn fixture() -> (Gateway, Rc<Source>) {
     (gateway, source)
 }
 
-fn request(method: &str, topic: &str, proof: &str) -> Request {
-    let mut req = Request::new(method, &format!("/v1/events?topic={topic}"));
+fn event_request(method: &str, path: &str, proof: &str) -> Request {
+    let mut req = Request::new(method, path);
     req.headers
         .insert("x-vis-protocol", contract_data::PROTOCOL.to_string());
     if !proof.is_empty() {
@@ -167,6 +200,11 @@ fn request(method: &str, topic: &str, proof: &str) -> Request {
     }
     req.headers.insert("x-vis-role", "admin");
     req.headers.insert("x-vis-owner", "bob");
+    req
+}
+
+fn request(method: &str, topic: &str, proof: &str) -> Request {
+    let mut req = event_request(method, &format!("/v1/events?topic={topic}"), proof);
     req.headers.insert("x-vis-client-id", "desktop");
     req
 }
@@ -227,4 +265,110 @@ fn a_pending_stream_keeps_its_actor_across_a_native_call() {
         Poll::Ready(Some(b"data: one\n\n".to_vec()))
     );
     assert_eq!(source.reads.get(), 2);
+}
+
+const A: &str = "00000000-0000-0000-0000-000000000001";
+const B: &str = "00000000-0000-0000-0000-000000000002";
+
+fn sessions() -> (Gateway, Rc<Source>) {
+    let (gw, source) = fixture();
+    for sid in [A, B] {
+        gw.events().ensure_session(sid, 0);
+    }
+    (gw, source)
+}
+
+#[test]
+fn replay_checks_the_session_before_loading_or_subscribing() {
+    let (gw, source) = sessions();
+    for (sid, owner, other) in [(A, "a", "b"), (B, "b", "a")] {
+        for path in [
+            format!("/v1/events?sids={sid}:1&replay=full"),
+            format!("/v1/sessions/{sid}/events-since?cursor=1"),
+            format!("/v1/sessions/{sid}/events-since?tasks=true&cursor=1"),
+        ] {
+            let before = source.reads.get();
+            for proof in [
+                other,
+                "other-client",
+                "alternate-key",
+                "stale",
+                "foreign",
+                "",
+            ] {
+                let mut req = event_request("GET", &path, proof);
+                req.headers.insert("last-event-id", "1");
+                assert_eq!(ready(gw.handle(req)).status, 401);
+            }
+            assert_eq!(source.reads.get(), before);
+            assert_eq!(
+                ready(gw.handle(event_request("GET", &path, owner))).status,
+                200
+            );
+            assert_eq!(source.reads.get(), before + 1);
+        }
+    }
+}
+
+fn open_stream(gw: &Gateway) -> (events::ByteStream, String) {
+    let mut req = event_request("GET", "/v1/attach", "a");
+    req.headers.insert("x-vis-client-id", "desktop");
+    let response = ready(gw.handle(req));
+    let Body::Stream(mut stream) = response.body else {
+        panic!("expected stream")
+    };
+    let Poll::Ready(Some(bytes)) = stream
+        .as_mut()
+        .poll_next(&mut Context::from_waker(Waker::noop()))
+    else {
+        panic!("expected ready")
+    };
+    let mut frames = vis_codec::sse::Decoder::default().push(&bytes).unwrap();
+    let vis_codec::sse::Item::Event(frame) = frames.pop().unwrap() else {
+        panic!("expected event")
+    };
+    let data: Value = serde_json::from_str(&frame.data).unwrap();
+    (
+        stream,
+        format!("/v1/attach/{}", data["stream_id"].as_str().unwrap()),
+    )
+}
+
+#[test]
+fn a_stream_id_is_not_authority_to_control_it() {
+    let (gw, source) = sessions();
+    let (_stream, path) = open_stream(&gw);
+    for proof in ["b", "alternate-key", "other-client"] {
+        let mut req = event_request("POST", &path, proof)
+            .with_body_reader(Box::pin(async { panic!("read foreign control body") }));
+        req.headers.insert("x-vis-client-id", "phone");
+        assert_eq!(ready(gw.handle(req)).status, 404);
+    }
+    let id = path.strip_prefix("/v1/attach/").unwrap();
+    let lease = vis_events::AttachOwner::Lease("phone".into());
+    assert!(gw.events().attach_handle(id, Some(lease)).is_none());
+    assert!(gw.events().attach_handle(id, None).is_none());
+    assert_eq!(source.reads.get(), 0);
+}
+
+#[test]
+fn check_every_session_before_applying_control() {
+    let (gw, source) = sessions();
+    let (_stream, path) = open_stream(&gw);
+    let send = |body: Value| {
+        ready(gw.handle(event_request("POST", &path, "a").with_body(body.to_string().into_bytes())))
+            .status
+    };
+    let own = json!({"session_id":A,"attach_id":1});
+    let other = json!({"session_id":B,"attach_id":2,"after":0,"epoch":"copied"});
+    assert_eq!(send(json!({"attach":[own,other]})), 401);
+    assert_eq!(send(json!({"attach":[own],"detach":[B]})), 401);
+    assert_eq!(source.reads.get(), 0);
+    assert_eq!(send(json!({"attach":[own]})), 200);
+    assert_eq!(source.reads.get(), 1);
+    assert_eq!(send(json!({"detach":[A]})), 200);
+    assert_eq!(
+        ready(gw.handle(event_request("GET", "/v1/attach?fleet=true", "a"))).status,
+        401
+    );
 }

@@ -13,7 +13,8 @@ use std::{
 
 pub(crate) mod attach;
 pub use attach::{
-    AttachControl, AttachDeleteFence, AttachError, AttachGeneration, AttachHandle, Attachment,
+    AttachControl, AttachDeleteFence, AttachError, AttachGeneration, AttachHandle, AttachOwner,
+    Attachment,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -11,20 +11,22 @@ pub(super) fn open<'a>(
         if request.is_owned_stdio() {
             return Err(host_refusal());
         }
-        let client = request
-            .headers
-            .get("x-vis-client-id")
-            .filter(|id| !id.is_empty());
+        let owner = request.attach_owner()?;
+        let fleet = fleet_param(request)?;
+        if fleet && matches!(owner, Some(vis_events::AttachOwner::Bound { .. })) {
+            return Err(crate::unauthorized());
+        }
         let key = stream_key(gw)?;
         let epoch = gw.ports().random.uuid().ok_or_else(random_error)?;
         let clock = Rc::new(EventClock(gw.ports().clock.clone()));
-        let fleet = fleet_param(request)?;
-        if client.is_some_and(|id| !gw.leases.borrow().contains(id)) {
+        if let Some(vis_events::AttachOwner::Lease(id)) = &owner
+            && !gw.leases.borrow().contains(id)
+        {
             return Ok(Response::sse(Body::Empty));
         }
         let attachment = gw
             .events()
-            .open_attach(key, epoch.into(), client, fleet, clock.wall_ms())
+            .open_attach(key, epoch.into(), owner, fleet, clock.wall_ms())
             .ok_or_else(random_error)?;
         let producers = gw.services().events.sources();
         let registry = gw.views().clone();
@@ -112,7 +114,7 @@ pub(super) fn control<'a>(
         let handle = hub
             .attach_handle(
                 params.get("stream_id").unwrap_or_default(),
-                request.headers.get("x-vis-client-id"),
+                request.attach_owner()?,
             )
             // Reject before reading the body. Do not promise to reuse this socket.
             .ok_or_else(|| closed().closing())?;
@@ -131,6 +133,10 @@ pub(super) fn control<'a>(
             .ok()
             .and_then(|body| parse_body(&body))
             .ok_or_else(bad_body)?;
+        // Authorize the whole batch before beginning any change to the stream.
+        for sid in attach.iter().map(|row| &row.session_id).chain(&detach) {
+            request.require_session(sid)?;
+        }
         let permit = handle.control().await.map_err(attach_error)?;
         let detached = permit.begin(&attach, &detach).map_err(attach_error)?;
         let mut attached = Vec::new();

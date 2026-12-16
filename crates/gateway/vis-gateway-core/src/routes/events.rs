@@ -190,6 +190,42 @@ pub(super) fn no_caller() -> ApiError {
     .public("A live named SDK client lease is required")
 }
 
+impl Request {
+    // A caller-supplied lease is never the identity of a scoped reader.
+    fn event_client(&self) -> Option<&str> {
+        self.headers
+            .get("x-vis-client-id")
+            .filter(|_| self.can_use_lease())
+    }
+
+    fn require_session(&self, _sid: &str) -> Result<(), ApiError> {
+        match &self.admission {
+            #[cfg(test)]
+            Some(crate::Admission::Actor(actor)) if actor.owns(_sid) => Ok(()),
+            Some(
+                crate::Admission::Private
+                | crate::Admission::Host
+                | crate::Admission::Gateway { .. },
+            ) => Ok(()),
+            _ => Err(crate::unauthorized()),
+        }
+    }
+
+    fn attach_owner(&self) -> Result<Option<vis_events::AttachOwner>, ApiError> {
+        #[cfg(test)]
+        if let Some(crate::Admission::Actor(actor)) = &self.admission {
+            return Ok(Some(actor.stream_owner()));
+        }
+        if !self.can_use_lease() {
+            return Err(crate::unauthorized());
+        }
+        Ok(self
+            .event_client()
+            .filter(|id| !id.is_empty())
+            .map(|id| vis_events::AttachOwner::Lease(id.into())))
+    }
+}
+
 impl Gateway {
     /// Open the internal event source for the session bound by the extension host.
     /// The caller checks the worker's ownership before opening the source.
@@ -271,13 +307,14 @@ pub fn events<'a>(
                 "Supply one session id and a nonnegative cursor.",
             )
         })?;
+        request.require_session(&sid)?;
         let service = &gw.services().events;
         if !service.load_session(&sid).await? {
             gw.events().forget(&sid);
         }
         let clock = Rc::new(EventClock(gw.ports().clock.clone()));
         let stamp = clock.wall_ms();
-        let client = request.headers.get("x-vis-client-id");
+        let client = request.event_client();
         let subscription = gw
             .events()
             .subscribe_raw((sid.clone(), cursor), stamp, client);
@@ -318,6 +355,7 @@ pub fn events_since<'a>(
                 "The replay parameters are not valid.",
             ));
         }
+        request.require_session(&sid)?;
         let service = &gw.services().events;
         let known = if tasks {
             service.load_session(&sid).await?
