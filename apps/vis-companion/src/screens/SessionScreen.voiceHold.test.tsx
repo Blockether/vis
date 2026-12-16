@@ -80,6 +80,23 @@ describe('a press on the microphone during dictation', () => {
     expect(voice.stop).not.toHaveBeenCalled();
   });
 
+  it('uses the reading still in flight at stop when the final pass is blank', async () => {
+    const { transcribeVoice, mic } = await startDictation();
+    const options = vi.mocked(startWavRecording).mock.calls.at(-1)?.[0];
+    const preview = deferred<{ text: string }>();
+    transcribeVoice.mockReturnValueOnce(preview.promise).mockResolvedValueOnce({ text: '' });
+    const pending = options!.onPreview!(new Blob(['tail']), new AbortController().signal);
+    await waitFor(() => expect(transcribeVoice).toHaveBeenCalledTimes(1));
+    fireEvent.click(mic);
+    await waitFor(() => expect(transcribeVoice).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      preview.resolve({ text: 'I ostatnie zdanie.' });
+      await pending;
+    });
+    await screen.findByRole('button', { name: /^Dictate message/ });
+    expect(editor().value).toBe('I ostatnie zdanie.');
+  });
+
   it('ignores a superseded preview that returns after the final text', async () => {
     const { transcribeVoice, mic } = await startDictation();
     const options = vi.mocked(startWavRecording).mock.calls.at(-1)?.[0];

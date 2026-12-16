@@ -123,6 +123,52 @@ function dictationAudio() {
   });
 }
 
+it('keeps recording beyond fifteen minutes when segments are acknowledged', async () => {
+  const feed = dictationAudio();
+  const onInterrupted = vi.fn();
+  const onSegment = vi.fn(async () => {});
+  const recording = await startWavRecording({ onSegment, onInterrupted });
+  for (let n = 0; n < 46; n++) {
+    feed(20);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  expect(onSegment.mock.calls.length).toBeGreaterThan(44);
+  expect(onInterrupted).not.toHaveBeenCalled();
+  expect(recording.isCapturing()).toBe(true);
+  await recording.cancel();
+});
+
+it('retries the same unconfirmed segment after a temporary outage', async () => {
+  const feed = dictationAudio();
+  const onSegment = vi.fn(async (_wav: Blob) => {}).mockRejectedValueOnce(new Error('offline'));
+  const recording = await startWavRecording({ onSegment });
+  feed(21);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  feed(5);
+  await vi.waitFor(() => expect(onSegment).toHaveBeenCalledTimes(2));
+  const bytes = onSegment.mock.calls[0][0].size - 44;
+  expect(onSegment.mock.calls[1][0].size).toBe(44 + bytes);
+  const tail = recording.stop();
+  feed(0.25);
+  expect((await tail).size).toBe(44 + 26.25 * 32000 - bytes);
+});
+
+it('keeps the in-flight reading and drains more than one device buffer on stop', async () => {
+  const feed = dictationAudio();
+  let done!: () => void;
+  const onPreview = vi.fn((_wav: Blob, _signal: AbortSignal) => new Promise<void>((resolve) => { done = resolve; }));
+  const recording = await startWavRecording({ onSegment: async () => {}, onPreview });
+  feed(1);
+  const tail = recording.stop();
+  feed(0.08);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  feed(0.08);
+  done();
+  expect((await tail).size).toBe(44 + 1.16 * 32000);
+  expect(onPreview.mock.calls[0][1].aborted).toBe(false);
+  expect(onPreview).toHaveBeenCalledTimes(1);
+});
+
 it('skips superseded previews but not their audio when recognition falls behind', async () => {
   const feed = dictationAudio();
   let done!: () => void;

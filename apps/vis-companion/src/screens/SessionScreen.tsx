@@ -1245,7 +1245,7 @@ export function SessionScreen({
   // at transition priority so the screen cannot block the next keyboard event.
   const [prompt, setPromptSnapshot] = useState(() => peekDraftMessage(draftMessageId).text);
   // The editor shows the hypothesis, but only confirmed words belong in storage.
-  const provisional = useRef<{ draft: string; shown: string; words: string } | null>(null);
+  const provisional = useRef<{ draft: string; shown: string } | null>(null);
   const confirmedText = useCallback((value: string) => {
     const preview = provisional.current;
     return preview?.shown === value ? preview.draft : value;
@@ -3058,13 +3058,14 @@ export function SessionScreen({
   // notice (Android) then say "Transcribed" until the next transcription starts.
   const [voiceTranscribed, setVoiceTranscribed] = useState(false);
 
+  const readingRef = useRef<{ pending?: Promise<void>; words?: string; bytes?: number } | null>(null);
   const [voicePreview, setVoicePreview] = useState('');
   useLayoutEffect(() => {
     const editor = composerRef.current;
     if (!editor || !voicePreview || voicePhase === 'idle') return;
     const draft = editor.value;
     const shown = withDictation(draft, voicePreview);
-    provisional.current = { draft, shown, words: voicePreview };
+    provisional.current = { draft, shown };
     editor.value = shown;
     revealComposerEnd();
     return () => {
@@ -3106,15 +3107,19 @@ export function SessionScreen({
           engine,
         });
         if (visit !== voiceVisitRef.current) return;
-        pendingVoiceRef.current = null;
-        void clearPendingVoice(voiceMailboxId);
         const text = transcript.text.trim();
         // A transcript that comes back empty is a REAL outcome (a muted or
         // hijacked mic records perfect silence), so it has to say so: dropping it
         // silently is what makes the button feel dead.
         // Stop covers the entire unfinished phrase. A retry owns a separate recording.
-        const fallback = options.isOutboxRetry ? '' : provisional.current?.words ?? '';
-        appendDictation(text || fallback);
+        const reading = options.isOutboxRetry ? null : readingRef.current;
+        if (!text && reading?.pending) {
+          await reading.pending.catch(() => undefined);
+          if (visit !== voiceVisitRef.current) return;
+        }
+        appendDictation(text || reading?.words || '');
+        pendingVoiceRef.current = null;
+        void clearPendingVoice(voiceMailboxId);
         if (!dictatedRef.current) {
           setComposerNotice('No speech recognised — nothing was captured.');
         }
@@ -3145,6 +3150,7 @@ export function SessionScreen({
             : message,
         );
       }
+      readingRef.current = null;
       setVoicePreview('');
       setVoicePhase('idle');
       setVoiceProgress(null);
@@ -4598,8 +4604,9 @@ export function SessionScreen({
     voiceAcquisitionRef.current = operation;
     setVoiceStarting(true);
     let recording: WavRecording | null = null;
-    let latest: { bytes: number; words: string } | undefined;
+    readingRef.current = {};
     const decode = async (wav: Blob, signal: AbortSignal, preview: boolean) => {
+      const reading = readingRef.current;
       // Frames can arrive while the voice model is still being checked.
       await acquisition;
       const stale = () => signal.aborted || operation.cancelled || visit !== voiceVisitRef.current;
@@ -4610,21 +4617,28 @@ export function SessionScreen({
       const words = transcript.text.trim();
       if (preview) {
         if (words) {
-          latest = { bytes: wav.size, words };
+          if (!reading || reading !== readingRef.current) return;
+          reading.bytes = wav.size;
+          reading.words = words;
           setVoicePreview(words);
         }
         return;
       }
       // Same PCM origin and format. A pause can put the cut before the preview's
       // end, in which case some of its words still belong to the next window.
-      appendDictation(words || (latest && latest.bytes <= wav.size ? latest.words : ''));
-      latest = undefined;
+      const fallback = reading?.bytes && reading.bytes <= wav.size ? reading.words : '';
+      appendDictation(words || fallback || '');
+      readingRef.current = {};
       setVoicePreview('');
     };
     const acquire = async () => {
       recording = await startWavRecording({
         onPending: (wav) => savePendingVoice(voiceMailboxId, wav),
-        onPreview: (wav, signal) => decode(wav, signal, true),
+        onPreview: (wav, signal) => {
+          const pending = decode(wav, signal, true);
+          if (readingRef.current) readingRef.current.pending = pending;
+          return pending;
+        },
         onSegment: (wav, signal) => decode(wav, signal, false),
         // The mic can die without ending the turn: suspension, a call, another
         // app. Close the sentence on the spot instead of leaving a recorder

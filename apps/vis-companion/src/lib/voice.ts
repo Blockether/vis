@@ -62,10 +62,8 @@ export interface WavRecordingOptions {
   onPending?: (wav: Blob) => Promise<void>;
 }
 
-// A dictation nobody ends still buffers audio, and on iOS the OS answers a
-// webview that grows without bound by killing it — the app simply vanishes.
-// Cap the recording and end it like any other interruption instead.
-const MAX_RECORDING_SECONDS = 900;
+// Bound resident audio when offline, not the length of a working dictation.
+const MAX_BUFFERED_SECONDS = 900;
 
 // Speech transcription runs at 16 kHz, while the capture device hands us 44.1 or
 // 48 kHz. Downsampling AT CAPTURE is what makes a 15-minute dictation affordable
@@ -158,6 +156,7 @@ class DictationBuffer {
   private pending?: Promise<void>;
   private preview?: AbortController;
   private paused = false;
+  private retryAt = 0;
   private samples = 0;
   private nextPreview = 1;
   private freshAudio = false;
@@ -178,8 +177,12 @@ class DictationBuffer {
     this.drain();
   }
 
+  get bufferedSamples() {
+    return this.samples;
+  }
+
   private drain() {
-    if (this.paused || this.pending) return;
+    if (this.paused || this.pending || this.samples < this.retryAt) return;
     while (this.samples > 20 * this.rate) {
       this.preview?.abort();
       this.nextPreview = 1;
@@ -194,7 +197,10 @@ class DictationBuffer {
       if (hasAudio(phrase)) {
         this.pending = this.send(encodePcmWav(phrase, this.rate), this.controller.signal)
           .then(() => { this.consume(count); })
-          .catch(() => { this.paused = true; })
+          .catch(() => {
+            // Retry the same prefix after more audio, never in a tight loop.
+            this.retryAt = this.samples + 5 * this.rate;
+          })
           .finally(() => {
             this.pending = undefined;
             this.drain();
@@ -218,18 +224,20 @@ class DictationBuffer {
   }
 
   private consume(count: number) {
+    this.retryAt = 0;
     this.samples -= count;
     this.frames = afterSamples(this.frames, count);
     this.freshAudio = hasAudio(this.frames);
   }
 
   stopPreview() {
+    // Do not schedule more work. The current reading can still rescue a blank final.
     this.paused = true;
-    this.preview?.abort();
   }
 
   cancel() {
     this.stopPreview();
+    this.preview?.abort();
     this.controller.abort();
   }
 
@@ -374,7 +382,7 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
   // Ratio is >= 1; a device already at or below 16 kHz passes through untouched.
   const ratio = Math.max(1, context.sampleRate / TARGET_SAMPLE_RATE);
   const outputRate = context.sampleRate / ratio;
-  const limitSamples = MAX_RECORDING_SECONDS * outputRate;
+  const limitSamples = MAX_BUFFERED_SECONDS * outputRate;
   const dictation = options.onSegment && new DictationBuffer(outputRate, options.onSegment, options.onPreview);
   // Box-filter resampler state, carried ACROSS frames on purpose: a fractional
   // ratio (44100/16000 = 2.756…) never lines up with a 4096-sample frame, so
@@ -418,10 +426,8 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
     else chunks.push(pcm);
     sampleCount += written;
     finishFrame?.();
-    if (sampleCount >= limitSamples) {
-      onLimit?.(
-        `Dictation stopped at the ${Math.round(MAX_RECORDING_SECONDS / 60)}-minute limit — transcribing what was said.`,
-      );
+    if ((dictation?.bufferedSamples ?? sampleCount) >= limitSamples) {
+      onLimit?.('Audio buffer full — transcribing what was captured.');
     }
   };
   // The processor runs only while a node pulls it. An analyser with no output is pulled by the
@@ -498,8 +504,12 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
       // A stalled microphone must not block transcription or hold the audio session.
       if (!closed && !interrupted && context.state === 'running') {
         await new Promise<void>((resolve) => {
-          const timeout = setTimeout(resolve, Math.ceil(1000 * frameSize / context.sampleRate) + 50);
+          // A queued callback can predate the tap. Drain the device pipeline too.
+          const tailMs = dictation ? 150 : 0;
+          const end = sampleCount + Math.ceil(outputRate * tailMs / 1000);
+          const timeout = setTimeout(resolve, tailMs + Math.ceil(1000 * frameSize / context.sampleRate) + 50);
           finishFrame = () => {
+            if (!closed && sampleCount < end) return;
             clearTimeout(timeout);
             resolve();
           };
