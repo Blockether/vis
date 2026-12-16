@@ -39,10 +39,22 @@ Only what the code does not tell you. Each line: situation -> what to do.
 - Work directly on `main` in the same checkout and `target/` as other sessions. No separate worktrees.
 - Check `git status` and both staged and unstaged diffs. Keep other edits, even in the same file.
   Commit only your hunks. Use a private Git index if the real index has other changes.
+  The index isolates commits, not builds. If inputs changed during a check, rerun the affected tests.
 - Before pushing, check the commits in `origin/main..HEAD`. Coordinate unrelated commits in Council.
 - Run commands from the repo root. Let the Rust extension and Cargo choose build parallelism.
+  Keep Cargo's incremental defaults. Do not split `target/` by session or clean shared caches.
 - Delete only build output you made, or that its owner released in Council.
 - macOS arm64 CI runs on this Mac. Each job gets its own home, never the user's Vis state.
+
+## Language extensions
+- Keep REPL state private to each session and project. Check the available tools before use. After a
+  source change, refresh affected code before relying on a live REPL. Warn before losing bindings.
+- When adding cross-session coordination, put worker registration, expiry and change notifications in
+  the gateway. Scope them to the same checkout and access grants. Share no bindings or source text.
+- Pass changed paths and a revision through `vis-lang`, including deletions and both sides of renames.
+  Extensions map paths to crates, modules or namespaces. If history has gaps, widen the check.
+- For Rust, schedule builds across sessions. Coalesce only identical inputs and build options. Prefer
+  interactive work. Cancel a shared job only when its last caller leaves. Respect Cargo's locks.
 
 ## Checks
 - Rust -> use `rs.workspace` to find the crate, `rs.repl_eval` for probes, `rs.run_tests` for affected
