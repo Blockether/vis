@@ -41,7 +41,7 @@ def check(work):
     for pin in packages:
         package = work / "runtimes" / pin["id"] / pin["version"]
         descriptor = json.loads((package / "vis-runtime.json").read_bytes())
-        if descriptor["interpreter"]["token"] == "bb":
+        if descriptor.get("interpreter", {}).get("token") == "bb":
             if tag == "windows-arm64":  # No native bb for this host.
                 continue
             install_bb(work, tag, pin)

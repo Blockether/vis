@@ -325,8 +325,12 @@ impl Installed {
         &self,
         input: &NewSession,
         sources: ConfigSources,
+        config: &Config,
     ) -> Option<Arc<Package>> {
-        if input.runtime_id.is_some() || input.client_extensions.is_some() {
+        if input.runtime_id.is_some()
+            || input.client_extensions.is_some()
+            || config.provenance(&["runtime"]).is_some()
+        {
             return None;
         }
         let portable = self.package(interpreter::PORTABLE)?;
@@ -398,7 +402,7 @@ impl Installed {
         let config = Config::read(self.configuration.files.clone(), paths, sources)
             .await
             .map_err(|error| config_read_error(&error))?;
-        let portable = self.session_fallback(&input, sources).await;
+        let portable = self.session_fallback(&input, sources, &config).await;
         let id = match input.runtime_id.take() {
             Some(id) => id,
             None => config.runtime().map_err(|_| config_error())?,

@@ -270,6 +270,8 @@ jobs:
           $version = & $vis --version
           if ($version -ne "vis-agent $($env:VIS_TAG.Substring(1))") { throw "unexpected version: $version" }
           & $vis update --list
+      - name: Run a block in the installed self-contained session
+        run: uv run --no-project tools/check-bundled-session.py
       - name: Update and uninstall with install.sh
         if: runner.os != 'Windows'
         shell: bash

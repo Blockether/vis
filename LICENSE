@@ -188,3 +188,20 @@
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+
+Third-party notice: Symphonia
+
+Vis binaries include audio decoders from Symphonia. The unmodified crates
+below are covered by the Mozilla Public License 2.0 (MPL-2.0):
+https://www.mozilla.org/MPL/2.0/
+
+You can download the corresponding source code free of charge:
+https://crates.io/api/v1/crates/symphonia/0.6.1/download
+https://crates.io/api/v1/crates/symphonia-bundle-mp3/0.6.1/download
+https://crates.io/api/v1/crates/symphonia-codec-aac/0.6.1/download
+https://crates.io/api/v1/crates/symphonia-codec-pcm/0.6.1/download
+https://crates.io/api/v1/crates/symphonia-common/0.6.1/download
+https://crates.io/api/v1/crates/symphonia-core/0.6.1/download
+https://crates.io/api/v1/crates/symphonia-format-isomp4/0.6.1/download
+https://crates.io/api/v1/crates/symphonia-format-riff/0.6.1/download
+https://crates.io/api/v1/crates/symphonia-metadata/0.6.1/download

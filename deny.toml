@@ -19,7 +19,7 @@ ignore = []
 
 [licenses]
 # Each license lets us ship the binaries under Apache-2.0 with a notice file.
-# No copyleft license: the release binaries link all crates statically.
+# No blanket copyleft approval: release binaries link crates statically.
 allow = [
     "0BSD",
     "Apache-2.0",
@@ -37,28 +37,44 @@ allow = [
 ]
 confidence-threshold = 0.9
 
-# The terminal client (vis-tui) decodes recorded audio with symphonia. MPL-2.0 is a
-# file-level license: the crates come unmodified from crates.io, and the gateway
-# binaries do not link them.
+# vis-tui and vis-inference link unmodified Symphonia crates from crates.io.
+# MPL-2.0 covers those files, not the rest of Vis. Keep the source links in
+# the shipped LICENSE in sync with these exact versions (MPL sections 3.2–3.3).
 [[licenses.exceptions]]
 allow = ["MPL-2.0"]
-crate = "symphonia"
+crate = "symphonia@0.6.1"
 
 [[licenses.exceptions]]
 allow = ["MPL-2.0"]
-crate = "symphonia-core"
+crate = "symphonia-bundle-mp3@0.6.1"
 
 [[licenses.exceptions]]
 allow = ["MPL-2.0"]
-crate = "symphonia-codec-pcm"
+crate = "symphonia-codec-aac@0.6.1"
 
 [[licenses.exceptions]]
 allow = ["MPL-2.0"]
-crate = "symphonia-format-riff"
+crate = "symphonia-codec-pcm@0.6.1"
 
 [[licenses.exceptions]]
 allow = ["MPL-2.0"]
-crate = "symphonia-metadata"
+crate = "symphonia-common@0.6.1"
+
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+crate = "symphonia-core@0.6.1"
+
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+crate = "symphonia-format-isomp4@0.6.1"
+
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+crate = "symphonia-format-riff@0.6.1"
+
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+crate = "symphonia-metadata@0.6.1"
 
 # The gateway watches session roots with notify, and fff-search uses it as its
 # file watcher. CC0-1.0 is a public domain dedication with no conditions.

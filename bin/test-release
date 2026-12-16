@@ -29,6 +29,25 @@ class ReleaseTest(unittest.TestCase):
         cache.start()
         self.addCleanup(cache.stop)
 
+    def test_session_home_probes_bundled_and_system_packages_separately(self):
+        pins = []
+        for name, descriptor in [("bundled", {}), ("system", {"interpreter": {"token": "py"}})]:
+            package = self.work / "runtimes" / name / "1"
+            package.mkdir(parents=True)
+            (package / "vis-runtime.json").write_text(json.dumps(descriptor))
+            pins.append({"id": name, "version": "1"})
+        release = dict(TARGET_TAGS={"host": "linux-x64"}, stage_jail=lambda *_: None,
+                       bundle_runtimes=lambda *_: (pins, []))
+        check = runpy.run_path("tools/session-home.py", init_globals={"release": release})["check"]
+        with patch.object(subprocess, "check_output", return_value="host: host"), \
+                patch.object(subprocess, "run") as run:
+            run.return_value.returncode = 0
+            check(self.work)
+        envs = [call.kwargs["env"] for call in run.call_args_list]
+        self.assertEqual(len({env["VIS_HOME"] for env in envs}), 2)
+        for env in envs:
+            self.assertIn("expanduser", env["VIS_TEST_HOME_PROBE"])
+
     def test_workspace_runtime_builds_without_fetch_and_tracks_inputs(self):
         root = self.work.resolve()
         source = root / "crates/gateway/example"

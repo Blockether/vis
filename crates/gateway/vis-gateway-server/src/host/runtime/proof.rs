@@ -132,6 +132,14 @@ async fn staged_fallback_is_saved_only_for_new_extension_free_sessions() {
         .await
         .is_err()
     );
+    host.configuration.files = Rc::new(crate::config::NativeConfigFiles::default());
+    host.configuration.paths.home = home.to_str().unwrap().into();
+    fs::write(
+        home.join("config.yml"),
+        format!("runtime: {}\n", primary.descriptor().id),
+    )
+    .unwrap();
+    assert!(host.prepare_session(request()).await.is_err());
     drop(host);
     worker.join().unwrap();
 }

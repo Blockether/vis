@@ -57,7 +57,39 @@ impl fmt::Display for Unavailable {
 
 impl std::error::Error for Unavailable {}
 
-type InterpreterCache = BTreeMap<Key, Arc<SystemInterpreter>>;
+#[derive(PartialEq, Eq)]
+struct ExecutableStamp {
+    path: PathBuf,
+    executable: PathBuf,
+    dev: u64,
+    ino: u64,
+    len: u64,
+    modified: std::time::SystemTime,
+    changed: (i64, i64),
+}
+
+impl ExecutableStamp {
+    fn read(path: &Path) -> Option<Self> {
+        #[cfg(windows)]
+        use crate::compat::fs::MetadataExt;
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+
+        let executable = real_path(path, Path::is_file).ok()?;
+        let meta = fs::metadata(&executable).ok()?;
+        Some(Self {
+            path: path.into(),
+            executable,
+            dev: meta.dev(),
+            ino: meta.ino(),
+            len: meta.len(),
+            modified: meta.modified().ok()?,
+            changed: (meta.ctime(), meta.ctime_nsec()),
+        })
+    }
+}
+
+type InterpreterCache = BTreeMap<Key, (ExecutableStamp, Arc<SystemInterpreter>)>;
 static CACHE: LazyLock<Mutex<InterpreterCache>> = LazyLock::new(Mutex::default);
 
 fn setting(kind: Kind, raw: &Value) -> io::Result<Option<PathBuf>> {
@@ -208,25 +240,39 @@ fn resolve(spec: &Interpreter, raw: &Value) -> io::Result<Arc<SystemInterpreter>
         minimum,
         configured,
     };
+    let paths = || candidates(key.configured.as_deref(), || search(kind));
     // Reprobe bb for new approvals so an in-place upgrade cannot keep old grants.
     if kind == Kind::Bb {
-        return resolve_key(kind, &key).map_err(unavailable);
+        return select(kind, minimum, paths(), |candidate| probe(kind, candidate))
+            .map(Arc::new)
+            .map_err(unavailable);
     }
     let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(interpreter) = cache.get(&key) {
+    if let Some((stamp, interpreter)) = cache.get(&key)
+        && ExecutableStamp::read(&stamp.path).as_ref() == Some(stamp)
+    {
         return Ok(Arc::clone(interpreter));
     }
-    let interpreter = resolve_key(kind, &key).map_err(unavailable)?;
-    cache.insert(key, Arc::clone(&interpreter));
-    Ok(interpreter)
-}
-
-fn resolve_key(kind: Kind, key: &Key) -> Result<Arc<SystemInterpreter>, String> {
-    let candidates = candidates(key.configured.as_deref(), || search(kind));
-    select(kind, key.minimum, candidates, |candidate| {
+    cache.remove(&key);
+    let mut stamp = None;
+    let interpreter = select(kind, minimum, paths(), |candidate| {
+        stamp = if candidate.launcher {
+            None
+        } else {
+            ExecutableStamp::read(&candidate.path)
+        };
         probe(kind, candidate)
     })
     .map(Arc::new)
+    .map_err(unavailable)?;
+    // Launchers and wrappers may select a different interpreter on each run.
+    if let Some(stamp) = stamp
+        && stamp.executable == interpreter.executable()
+        && ExecutableStamp::read(&stamp.path).as_ref() == Some(&stamp)
+    {
+        cache.insert(key, (stamp, Arc::clone(&interpreter)));
+    }
+    Ok(interpreter)
 }
 
 fn candidates(
@@ -727,8 +773,13 @@ mod tests {
         let bound = select(&explicit).unwrap();
         assert_eq!(bound.descriptor().id, primary.descriptor().id);
         assert!(bound.interpreter().is_some());
+        let mut upgraded = probe;
+        upgraded["version"] = json!([999, 0, 2]);
+        fs::write(&exe, format!("#!/bin/sh\ncat <<'EOF'\n{upgraded}\nEOF\n")).unwrap();
+        let updated = select(&explicit).unwrap();
+        assert_eq!(updated.interpreter().unwrap().version(), [999, 0, 2]);
         fs::remove_file(exe).unwrap();
-        assert!(select(&explicit).unwrap().interpreter().is_some());
+        assert!(select(&explicit).is_err());
     }
 
     #[test]

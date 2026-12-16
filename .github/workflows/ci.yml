@@ -286,7 +286,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Stage the pinned jail and session package
+      - name: Stage the pinned jail and session packages
         run: |
           # The Rust cache can restore a part of an old stage. Stage again.
           rm -rf target/test-runtime
@@ -295,14 +295,26 @@ jobs:
         run: |
           export VIS_JAIL_TEST_RESOURCES="$RUNNER_TEMP/vis-linux-jail"
           cargo test --locked -j2 -p vis-guest --features native --test real_jail -- --nocapture
-      - name: Check the installed runtime upgrade
+      - name: Check the installed runtime upgrade, fallback and jailed bundled session
         run: |
-          store="$RUNNER_TEMP/vis-linux-jail/runtimes"
+          export VIS_GATEWAY_RESOURCES="$RUNNER_TEMP/vis-linux-jail"
+          store="$VIS_GATEWAY_RESOURCES/runtimes"
           runtime=$(jq -r .runtime contract/engine/resources/META-INF/vis/distribution.json)
           manifests=("$store/$runtime"/*/vis-runtime.json)
           test -f "${manifests[0]}"
-          export VIS_TEST_SESSION_PACKAGE="${manifests[0]%/*}"
-          cargo test --locked -j2 -p vis-gateway-server --lib staged_upgrade_keeps_previous_release -- --ignored --test-threads=1
+          export VIS_TEST_PRIMARY_PACKAGE="${manifests[0]%/*}"
+          bundled=$(jq -r 'select(.interpreter == null) | input_filename' "$store"/*/*/vis-runtime.json)
+          test -f "$bundled"
+          export VIS_TEST_SESSION_PACKAGE="${bundled%/*}"
+          gateway_test() {
+            local home
+            home=$(mktemp -d "$RUNNER_TEMP/vis-session.XXXXXX")
+            VIS_HOME="$home" cargo test --locked -j2 -p vis-gateway-server --lib "$1" -- --ignored --test-threads=1
+          }
+          VIS_TEST_SESSION_PACKAGE="$VIS_TEST_PRIMARY_PACKAGE" gateway_test staged_upgrade_keeps_previous_release
+          gateway_test staged_fallback_is_saved_only_for_new_extension_free_sessions
+          gateway_test real_session_peer_parks_interrupts_and_round_trips_state
+          gateway_test real_session_context_replaces_roots_and_grants_together
       - name: Build Vis
         run: |
           bin/build --release -p vis-gateway-server --bin vis

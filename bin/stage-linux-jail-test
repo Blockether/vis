@@ -1,5 +1,5 @@
 #!/bin/sh
-# Stage the locked native jail and the session package for tests on Linux.
+# Stage the locked native jail and both session packages for tests on Linux.
 set -eu
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 DEST="${1:?Supply a staging directory}"
@@ -8,6 +8,11 @@ DEST=$(CDPATH='' cd -- "$DEST" && pwd)
 cd "$ROOT"
 resources=$(bin/test-env stage --resources-only)
 cp -pR "$resources/vis-jail" "$DEST/"
-if [ ! -d "$DEST/runtimes" ]; then
-    bin/stage-runtime-packages "$DEST" --repository vis-python-runtime
+runtime=$(jq -er .runtime contract/engine/resources/META-INF/vis/distribution.json)
+if [ ! -d "$DEST/runtimes/$runtime" ]; then
+    bin/stage-runtime-packages "$DEST" --repository "vis-$runtime-runtime"
+fi
+portable=micropython
+if [ ! -d "$DEST/runtimes/$portable" ]; then
+    bin/stage-runtime-packages "$DEST" --repository "$portable"
 fi
