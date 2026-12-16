@@ -49,12 +49,15 @@ it('shows subagent models under Providers even when the parent switches are off'
   expect(searchMachine(groups, 'Subagent models').providers?.toggles).toEqual([models]);
 });
 
-function open() {
+function open(withRouting = false) {
   const client = new GatewayClient({ url: 'http://127.0.0.1:7890' });
   let row = fixture.row as unknown as Toggle;
   const response = (): SettingsResponse => ({
     revision: 'models-1', scope: 'project', target_id: 'p',
-    groups: [{ id: 'providers', title: 'Providers', toggles: [row] }],
+    groups: [{ id: 'providers', title: 'Providers', toggles: withRouting ? [
+      { ...row, id: 'model_routing', label: 'Model routing', value: { mode: 'recommended', preset: 'balanced', custom: null } },
+      row,
+    ] : [row] }],
   });
   vi.spyOn(client, 'cachedSettings').mockReturnValue(null);
   vi.spyOn(client, 'settings').mockImplementation(async () => response());
@@ -69,6 +72,18 @@ function open() {
   renderOpenBands(<ScopedSettingsDialog client={client} target={target} onClose={() => {}} />);
   return write;
 }
+it('shows both routing choices before opening either editor', async () => {
+  const user = userEvent.setup();
+  open(true);
+  const routing = await screen.findByRole('button', { name: /Model routing.*Balanced/ });
+  const agents = screen.getByRole('button', { name: /Subagent models.*Custom/ });
+  expect(screen.queryByRole('tablist')).toBeNull();
+  await user.click(agents);
+  expect(agents).toHaveAttribute('aria-expanded', 'true');
+  expect(routing).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.getByRole('tablist', { name: 'Subagent models' })).toBeVisible();
+});
+
 const asWrite = (call: unknown[]) => ({ id: call[0], action: call[1], value: call[2], scope: (call[3] as SettingsTarget).scope });
 const name = (entry: { provider: string; model: string }) => `${entry.provider}/${entry.model}`;
 const priority = (custom: { provider: string; model: string }[], mode: 'custom' | 'recommended' = 'custom') =>
@@ -77,6 +92,7 @@ const priority = (custom: { provider: string; model: string }[], mode: 'custom' 
 it('lists the chosen models in order, adds one from the session picker, moves them and empties the list', async () => {
   const user = userEvent.setup();
   const write = open();
+  await user.click(await screen.findByRole('button', { name: /Subagent models/ }));
   const rows = await screen.findAllByRole('listitem');
   expect(rows[0]).toHaveTextContent(chosen[0].model);
   expect(rows[1]).toHaveTextContent(chosen[1].model);
@@ -104,6 +120,7 @@ it('lists the chosen models in order, adds one from the session picker, moves th
 it('runs a preset and keeps the edited list for Custom', async () => {
   const user = userEvent.setup();
   const write = open();
+  await user.click(await screen.findByRole('button', { name: /Subagent models/ }));
   await screen.findByLabelText('Model priority');
 
   await user.click(screen.getByRole('tab', { name: 'Recommended' }));

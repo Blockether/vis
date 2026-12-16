@@ -12,7 +12,7 @@ function Editor() {
   const [value, setValue] = useState<ModelPriority>({ mode: 'recommended', preset: 'balanced', custom: null });
   const a = { provider: 'one', model: 'alpha' };
   const b = { provider: 'two', model: 'beta' };
-  return <ModelPriorityEditor value={value} available={[a, b]} labels={{}}
+  return <ModelPriorityEditor label="Model routing" value={value} available={[a, b]} labels={{}}
     presets={{ balanced: [a, b], quality: [b], cost: [a] }} onChange={setValue} onAdd={() => {}} />;
 }
 

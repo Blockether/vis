@@ -1,4 +1,7 @@
-import { useContext, useState } from 'react';
+import { useContext, useId, useState } from 'react';
+import { ChevronIcon } from '@/components/icons';
+import { CollapsibleContent } from '@/components/ui/collapsible';
+import { Item } from '@/components/ui/item';
 import { Text } from '@/components/ui/text';
 import { isProviderAuthed, useProviderFleet } from '../../components/ProviderAuth';
 import type { GatewayClient } from '../../lib/gateway';
@@ -13,7 +16,7 @@ import {
 import type { SettingValue, Toggle } from '../../lib/types';
 import presetsJson from '../../../../../contract/engine/model-presets.json';
 import { ProviderRouterDialog } from '../RouterScreen';
-import { ModelPriorityEditor } from './ModelPriorityEditor';
+import { ModelPriorityEditor, profiles } from './ModelPriorityEditor';
 import { SettingMachine, SettingTag } from './SettingField';
 
 /** The presets every gateway offers, from `contract/engine/model-presets.json`. */
@@ -38,38 +41,50 @@ export function ModelsField({
 }) {
   const machine = useContext(SettingMachine);
   const isLocked = busy || disabled || !machine;
+  const [expanded, setExpanded] = useState(false);
+  const body = useId();
+  const value = parsePriority(toggle.value);
+  const summary = value.mode === 'custom'
+    ? `Custom · ${(value.custom ?? PRESETS[value.preset]).length}`
+    : profiles.find(([id]) => id === value.preset)?.[1];
   return (
     <div className="min-w-0">
-      <div className="px-3 pt-2 sm:px-4">
-        <Text as="p" variant="label" className="break-words">
-          {toggle.label}
-          <SettingTag />
+      <Item aria-expanded={expanded} aria-controls={body} onClick={() => setExpanded(!expanded)}>
+        <Text variant="label" className="min-w-0 flex-1 break-words">
+          {toggle.label}<SettingTag />
         </Text>
+        <Text variant="meta">{summary}</Text>
+        <ChevronIcon open={expanded} className="size-3 shrink-0 text-dialog-hint" />
+      </Item>
+      <CollapsibleContent id={body} open={expanded}>
         {toggle.description && (
-          <Text as="p" variant="description" className="mt-0.5 break-words">
+          <Text as="p" variant="description" className="break-words px-3 sm:px-4">
             {toggle.description}
           </Text>
         )}
-      </div>
-      {machine && (
-        <PriorityEditor
-          client={machine.client}
-          value={parsePriority(toggle.value)}
-          isLocked={isLocked}
-          onSave={onSave}
-        />
-      )}
+        {machine && (
+          <PriorityEditor
+            label={toggle.label}
+            client={machine.client}
+            value={value}
+            isLocked={isLocked}
+            onSave={onSave}
+          />
+        )}
+      </CollapsibleContent>
     </div>
   );
 }
 
 /** The priority control of one machine, with the fleet its list can name. */
 function PriorityEditor({
+  label,
   client,
   value,
   isLocked,
   onSave,
 }: {
+  label: string;
   client: GatewayClient;
   value: ModelPriority;
   isLocked: boolean;
@@ -89,6 +104,7 @@ function PriorityEditor({
   return (
     <div className="min-w-0">
       <ModelPriorityEditor
+        label={label}
         value={value}
         presets={PRESETS}
         available={available}

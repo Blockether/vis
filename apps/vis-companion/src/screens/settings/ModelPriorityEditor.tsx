@@ -6,13 +6,14 @@ import { CheckIcon, MoveDownIcon, MoveUpIcon, PlusIcon, TrashIcon } from '@/comp
 import { resolvePriority, type ModelChoice, type ModelPresets, type ModelPriority } from '@/lib/model-priority';
 
 const modes = [{ id: 'recommended', label: 'Recommended' }, { id: 'custom', label: 'Custom' }];
-const profiles = [
+export const profiles = [
   ['quality', 'Max quality', 'Strongest models first'],
   ['balanced', 'Balanced', 'Balance quality and cost'],
   ['cost', 'Cost effective', 'Lowest cost first'],
 ] as const;
 
-export function ModelPriorityEditor({ value, presets, available, labels, onChange, onAdd }: {
+export function ModelPriorityEditor({ label, value, presets, available, labels, onChange, onAdd }: {
+  label: string;
   value: ModelPriority;
   presets: ModelPresets;
   available: ModelChoice[];
@@ -29,7 +30,7 @@ export function ModelPriorityEditor({ value, presets, available, labels, onChang
     update(next);
   }
   return (
-    <Tabs label="Model selection" choices={modes} selected={value.mode} className="space-y-0"
+    <Tabs label={label} choices={modes} selected={value.mode} className="space-y-0"
       onSelect={(id) => onChange(id === 'custom'
         ? { ...value, mode: 'custom', custom: value.custom ?? models }
         : { ...value, mode: 'recommended' })}>
@@ -48,13 +49,12 @@ export function ModelPriorityEditor({ value, presets, available, labels, onChang
         </div>
       ) : (
         <>
-          <div className="border-y border-edge-strong bg-panel-2 px-4 py-3">
-            <Text as="p" variant="label">Model priority</Text>
-            <Text as="p" variant="description">Vis tries the first model with quota left.</Text>
-          </div>
-          <ol className="divide-y divide-edge" aria-label="Model priority">
+          <Text as="p" variant="description" className="px-3 py-2 sm:px-4">
+            Vis tries the first model with quota left.
+          </Text>
+          <ol className="divide-y divide-edge border-t border-edge" aria-label="Model priority">
             {models.map(({ provider, model }, index) => (
-              <li key={JSON.stringify([provider, model])} className="flex items-center gap-2 px-3 py-2">
+              <li key={JSON.stringify([provider, model])} className="flex items-center gap-2 px-3 py-2 sm:px-4">
                 <Text variant="meta" className="w-5 text-center">{index + 1}</Text>
                 <span className="grid min-w-0 flex-1">
                   <Text variant="option" className="break-all">{model}</Text>
