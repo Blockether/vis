@@ -1,12 +1,10 @@
 import type { SessionMatchHit, TranscriptSearchTarget } from '../lib/gateway';
 import { RecentContext, useRecentSource, type RecentRef } from '../lib/session-recents';
 import { searchTerms } from '../lib/search-highlight';
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Alert } from '@/components/ui/alert';
-import { SettingsIcon } from '../components/icons';
-import { OpenMachineSettings } from '../lib/open-settings';
-import { Button, LoadMore } from '@/components/ui/button';
+import { LoadMore } from '@/components/ui/button';
 import { overlayLayer } from '@/components/ui/layers';
 import { Text } from '@/components/ui/text';
 import { NoticeToast } from '../components/NoticeToast';
@@ -341,6 +339,7 @@ interface Props {
    * off a screen nobody can see.
    */
   isVisible: boolean;
+  machineActions?: ReactNode;
   /**
    * Open the search dialog — the same door the app bar's glass is. It is `null`
    * while the dialog is ALREADY open, which stands the list's pull-down gesture
@@ -415,6 +414,7 @@ export function SessionsScreen({
   openSession = null,
   isVisible,
   onSearch,
+  machineActions,
   isSearchOpen,
   onCloseSearch,
   share = null,
@@ -2247,7 +2247,6 @@ export function SessionsScreen({
   // row answers its width to the list it is in (`@container`), not to the window.
   const isDesk = useDeskRail();
 
-  const openMachineSettings = useContext(OpenMachineSettings);
   const showStrip = machines.length > 0;
 
   // ONE VERB, ONE PLACE: the strip beside the switch, on the row that names the
@@ -2549,7 +2548,7 @@ export function SessionsScreen({
         )}
       </div>
       {showStrip && (
-        <div className="relative z-10 flex min-h-13 shrink-0 flex-wrap items-center gap-x-2 gap-y-2 border-t border-edge-strong bg-panel-2 pt-2.5 pr-2 pb-[calc(0.625rem+env(safe-area-inset-bottom))] pl-4 mouse:pr-2.5">
+        <div role="group" aria-label="Machine bar" className="relative z-10 flex min-h-13 shrink-0 flex-wrap items-center gap-x-2 gap-y-2 border-t border-edge-strong bg-panel-2 pt-2.5 pr-2 pb-[calc(0.625rem+env(safe-area-inset-bottom))] pl-4 mouse:pr-2.5">
           {machineSwitch}
           <div className="flex shrink-0 items-center gap-2">
             {/* Only when no button can speak for it: a create started from this row's
@@ -2562,18 +2561,7 @@ export function SessionsScreen({
             )}
             {/* Open the selected machine's projects from the named action beside it. */}
             {projectsVerb}
-            {scopeMachine && openMachineSettings && (
-              <Button
-                size="icon"
-                variant="ghost"
-                type="button"
-                aria-label={`Machine settings for ${machineLabel(scopeMachine.conn)}`}
-                title="Machine settings"
-                onClick={() => openMachineSettings(scopeMachine.conn.url)}
-              >
-                <SettingsIcon className="size-5" />
-              </Button>
-            )}
+            {machineActions}
           </div>
         </div>
       )}

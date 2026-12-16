@@ -102,6 +102,18 @@ describe('the app bar', () => {
     return view;
   };
 
+  it('keeps search and preferences beside the project button in the machine bar', async () => {
+    const view = await mount();
+    const bar = screen.getByRole('group', { name: 'Machine bar' });
+    for (const name of ['New project on laptop', 'Search sessions', 'Open preferences']) {
+      const button = screen.getByRole('button', { name });
+      expect(bar).toContainElement(button);
+      expect(button.querySelector('svg')).toHaveClass('size-5');
+    }
+    view.unmount();
+    view.restore();
+  });
+
   // Regression, user report ("just search icon that triggers full page search"): the
   // open field was the bar's whole middle at every width — the widest object on a
   // 390px phone, permanently, for a question that is asked in bursts. A later report

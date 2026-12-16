@@ -1499,6 +1499,9 @@ export function App({ launch = null }: AppProps = {}) {
   });
   useEffect(() => watchBackGesture((step) => dragRef.current(step)), []);
 
+  const machineActions = useMemo(() => (
+    <SessionActions onSearch={openSearch} onAppSettings={openSettings} />
+  ), [openSearch, openSettings]);
   if (!ready) return <Splash />;
 
   // THE DESK SPLITS THE SHELL: the list is a sidebar and the transcript, or the
@@ -1514,6 +1517,7 @@ export function App({ launch = null }: AppProps = {}) {
   const sessionsMounted = routeApplied && conns.length > 0 && !!active;
   const sessionsVisible = isSplit || isListStroke ||
     (!openTarget && shellView === 'sessions' && (!isDesk || isSidebarShown));
+  const actionsInList = sessionsMounted && sessionsVisible;
   // Voice that runs in a session that is not on screen keeps a way back and a way out.
   const voiceConn = voice && conns.find((conn) => normalizeBase(conn.url) === voice.base);
   const isVoiceDocked =
@@ -1558,7 +1562,7 @@ export function App({ launch = null }: AppProps = {}) {
             <Header
               // There is nothing to search until a session list stands behind the dialog.
               onSearch={sessionsMounted ? openSearch : null}
-              onAppSettings={openSettings}
+              onAppSettings={actionsInList ? null : openSettings}
               globalApps={{ apps: listedApps, openId: globalAppId, onOpen: openGlobalApp }}
             />
           )}
@@ -1585,6 +1589,7 @@ export function App({ launch = null }: AppProps = {}) {
                 <SessionsList
                   conns={conns}
                   primary={primary}
+                  machineActions={machineActions}
                   isVisible={sessionsVisible}
                   query={query}
                   onQuery={setQuery}
@@ -1750,9 +1755,39 @@ function ShellCommands({ handlers }: ShellCommandsProps) {
 interface HeaderProps {
   /** Open the search dialog. `null` while there is no session list to search. */
   onSearch: (() => void) | null;
-  onAppSettings: () => void;
+  onAppSettings: (() => void) | null;
   /** The listed global apps: one icon button each, which opens that app. */
   globalApps?: { apps: readonly LiveView[]; openId: string | null; onOpen: (view: LiveView) => void };
+}
+
+function SessionActions({ onSearch, onAppSettings }: HeaderProps) {
+  return (
+    <>
+      {onSearch && (
+        <Button
+          size="icon"
+          variant="ghost"
+          type="button"
+          aria-label="Search sessions"
+          title="Search sessions (/ or C-x s s)"
+          aria-keyshortcuts="/"
+          onClick={onSearch}
+        >
+          <SearchIcon className="size-5" />
+        </Button>
+      )}
+      <Button
+        size="icon"
+        variant="ghost"
+        type="button"
+        aria-label="Open preferences"
+        title="Preferences"
+        onClick={onAppSettings ?? undefined}
+      >
+        <SettingsIcon className="size-5" />
+      </Button>
+    </>
+  );
 }
 
 export function Header({ onSearch, onAppSettings, globalApps }: HeaderProps) {
@@ -1807,14 +1842,6 @@ export function Header({ onSearch, onAppSettings, globalApps }: HeaderProps) {
       data-tauri-drag-region
       className={`relative z-30 shrink-0 border-b border-edge-strong bg-panel-2 pt-[env(safe-area-inset-top)] ${nativeIos ? 'sm:pt-0' : ''}`}
     >
-      {/* SEARCH IS A DIALOG, AND THE BAR IS ITS DOOR.
-
-          The open field used to hold the bar's whole middle at every width — the
-          widest box on a 390px phone, permanently, for a question that is asked in
-          bursts. Then the glass turned the bar into the field and filtered the list
-          under it, so a search took over the list the reader was working from. Now
-          the glass beside the cog opens the search in its own dialog
-          (`SessionSearchDialog`), and the list behind it stays as the reader left it. */}
       <div
         data-tauri-drag-region
         className="flex w-full items-center gap-3 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] titlebar:pl-24"
@@ -1868,19 +1895,6 @@ export function Header({ onSearch, onAppSettings, globalApps }: HeaderProps) {
               ))}
             </div>
           )}
-          {onSearch && (
-            <Button
-              size="icon"
-              variant="outline"
-              type="button"
-              aria-label="Search sessions"
-              title="Search sessions (/ or C-x s s)"
-              aria-keyshortcuts="/"
-              onClick={onSearch}
-            >
-              <SearchIcon className="size-4" />
-            </Button>
-          )}
           {/* Each global app has its own icon here, so it opens with one tap. */}
           {globalApps?.apps.map((view) => (
             <Button
@@ -1898,16 +1912,7 @@ export function Header({ onSearch, onAppSettings, globalApps }: HeaderProps) {
               <AppIcon name={view.icon} className="size-4" />
             </Button>
           ))}
-          <Button
-            size="icon"
-            variant="outline"
-            type="button"
-            aria-label="Open preferences"
-            title="Preferences"
-            onClick={onAppSettings}
-          >
-            <SettingsIcon className="size-4" />
-          </Button>
+          {onAppSettings && <SessionActions onSearch={onSearch} onAppSettings={onAppSettings} />}
         </div>
       </div>
     </header>
