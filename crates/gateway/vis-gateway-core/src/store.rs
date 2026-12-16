@@ -13,6 +13,7 @@ pub type StoreFuture<'a, T> = LocalBoxFuture<'a, StoreResult<T>>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StoreError {
+    Full,
     Unavailable,
     Failed,
     Conflict,
@@ -24,6 +25,11 @@ impl From<StoreError> for ApiError {
             StoreError::Unavailable => {
                 Self::new(503, "store-unavailable", "The store is not available.")
             }
+            StoreError::Full => Self::new(
+                500,
+                "internal-error",
+                "Storage is full. Free up space on the machine running Vis, then retry.",
+            ),
             StoreError::Failed | StoreError::Conflict => {
                 Self::new(500, "internal-error", "The store operation failed.")
             }

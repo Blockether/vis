@@ -385,6 +385,7 @@ impl NativeStore {
 #[inline(never)]
 fn store_error(error: db::Error) -> StoreError {
     match error {
+        db::Error::Io(error) if error.kind() == io::ErrorKind::StorageFull => StoreError::Full,
         db::Error::Closed => StoreError::Unavailable,
         db::Error::Conflict(_) => StoreError::Conflict,
         _ => StoreError::Failed,

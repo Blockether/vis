@@ -11,6 +11,16 @@ use vis_testkit::assert_schema;
 
 mod context_reopen;
 
+#[test]
+fn full_disk_explains_how_to_retry() {
+    let error = store_error(db::Error::Io(std::io::ErrorKind::StorageFull.into()));
+    let response = vis_gateway_core::ApiError::from(error).envelope();
+    assert_eq!(
+        response["error"]["message"],
+        "Storage is full. Free up space on the machine running Vis, then retry."
+    );
+}
+
 #[derive(Default)]
 struct CreationEvents {
     calls: Cell<usize>,

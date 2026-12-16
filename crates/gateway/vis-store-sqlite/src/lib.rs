@@ -104,6 +104,11 @@ impl From<Error> for vis_store::Error {
             Error::Io(error) => Self::Io(error),
             Error::Json(error) => Self::Codec(Box::new(error)),
             Error::Wire(error) => Self::Codec(Box::new(error)),
+            Error::Sqlite(error)
+                if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) =>
+            {
+                Self::Io(std::io::ErrorKind::StorageFull.into())
+            }
             error @ (Error::Sqlite(_) | Error::Schema(_)) => Self::backend(error),
         }
     }
@@ -238,6 +243,19 @@ mod sql;
 #[cfg(test)]
 mod query_tests {
     use super::*;
+
+    #[test]
+    fn full_database_reports_storage_full() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE t(data); PRAGMA max_page_count=2;")
+            .unwrap();
+        let error = db
+            .execute("INSERT INTO t VALUES(zeroblob(100000))", [])
+            .unwrap_err();
+        assert!(
+            matches!(vis_store::Error::from(Error::Sqlite(error)), vis_store::Error::Io(e) if e.kind() == std::io::ErrorKind::StorageFull)
+        );
+    }
 
     #[test]
     fn one_stops_after_the_first_row() {
