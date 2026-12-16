@@ -1,0 +1,19 @@
+USAGE
+  vis-agent infer (--task NAME [--criteria JSON] | --questions JSON) [FLAGS]
+
+DESCRIPTION
+  Run a local decision model on text, images or audio.
+
+FLAGS
+  --model MODEL            Model ID. Defaults to d3-edge for text or d1-omni-600M for media.
+  --state STATE            Plain text state.
+  --state-json STATE-JSON  State as a JSON string, object or array.
+  --task TASK              intent, routing, tool_selection, relevance, interruption or completion.
+  --questions QUESTIONS    Custom questions as a JSON object; use instead of --task.
+  --criteria CRITERIA      JSON array of labels for routing or tool_selection.
+  --image IMAGE            Local PNG or JPEG path. Repeat up to four times.
+  --audio AUDIO            Local WAV path. Use instead of --image.
+
+EXAMPLES
+  $ vis-agent infer --task intent --state 'Where is my order?'
+  $ vis-agent infer --image photo.png --questions '{"label":{"type":"noul","instructions":"Is this a plant?"}}'

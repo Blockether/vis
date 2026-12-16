@@ -122,6 +122,7 @@ pub fn kind_of(path: &[&str], name: &str) -> Option<&'static str> {
         (_, "transport") => "transports",
         (_, "precision") => "precisions",
         (_, "install-dir" | "root" | "subdirectory") => "!dirs",
+        (["infer"], "image" | "audio") => "!files",
         (
             _,
             "file" | "out" | "token-file" | "snapshot" | "html" | "socket" | "db" | "trajectory"
@@ -677,6 +678,8 @@ mod tests {
 
     #[test]
     fn paths_use_a_directive() {
+        assert_eq!(kind_of(&["infer"], "image"), Some("!files"));
+        assert_eq!(kind_of(&["infer"], "audio"), Some("!files"));
         let mut v = values;
         assert_eq!(
             candidates(&words("gateway start --token-file"), "", &[], &mut v),

@@ -20,6 +20,54 @@ fn invoke(args: &[&str]) -> Output {
 }
 
 #[test]
+fn infer_is_a_gateway_command_and_keeps_repeated_image_paths() {
+    let (globals, command) = parse(
+        [
+            "--gateway",
+            "localhost:8080",
+            "infer",
+            "--model",
+            "d1-3B",
+            "--task",
+            "intent",
+            "--state=--debug",
+            "--image",
+            "first photo.png",
+            "--image",
+            "second.jpg",
+        ]
+        .into_iter()
+        .map(str::to_owned),
+    );
+    let Command::Gateway(GatewayCommand::Domain(["infer"]), args) = command else {
+        panic!("expected a gateway command, got {command:?}");
+    };
+    assert_eq!(globals.gateway.as_deref(), Some("localhost:8080"));
+    assert!(!globals.debug);
+    assert_eq!(args.value("model"), Some("d1-3B"));
+    assert_eq!(args.value("state"), Some("--debug"));
+    assert_eq!(args.repeated("image"), ["first photo.png", "second.jpg"]);
+}
+
+#[test]
+fn infer_help_is_generated_from_its_command_spec() {
+    assert_eq!(
+        invoke(&["infer", "--help"]),
+        Output::stdout(include_str!("fixtures/infer-help.txt")),
+    );
+}
+
+#[test]
+fn infer_reports_a_missing_flag_value() {
+    let output = invoke(&["infer", "--image", "--task", "intent", "--audio"]);
+    assert_eq!(output.code, 2);
+    assert!(output.stdout.contains("--image needs a value"));
+    let output = invoke(&["infer", "--audio", "a.wav", "--audio", "b.wav"]);
+    assert_eq!(output.code, 2);
+    assert!(output.stdout.contains("Use --audio once"));
+}
+
+#[test]
 fn version_uses_the_supplied_build_version() {
     assert_eq!(
         invoke(&["--version"]),

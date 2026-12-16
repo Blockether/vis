@@ -81,6 +81,7 @@ COMMANDS
   automations     List, show, create, run, pause, resume or delete automations.
   doctor          Run cross-extension diagnostics, and reclaim stale session journals.
   speech          Manage the gateway's built-in local speech models and voices.
+  infer           Run a local decision model on text, images or audio.
   decisions       Install and inspect pinned decision models.
   extension       Manage packages and review access for loose files. A runtime with discovery loads loose files without a manifest.
   gateway         Start, inspect, or stop the long-lived gateway daemon.
@@ -658,6 +659,27 @@ DESCRIPTION
 ARGUMENTS
   <file>          WAV to transcribe.
 
+@@ infer
+USAGE
+  vis-agent infer (--task NAME [--criteria JSON] | --questions JSON) [FLAGS]
+
+DESCRIPTION
+  Run a local decision model on text, images or audio.
+
+FLAGS
+  --model MODEL            Model ID. Defaults to d3-edge for text or d1-omni-600M for media.
+  --state STATE            Plain text state.
+  --state-json STATE-JSON  State as a JSON string, object or array.
+  --task TASK              intent, routing, tool_selection, relevance, interruption or completion.
+  --questions QUESTIONS    Custom questions as a JSON object; use instead of --task.
+  --criteria CRITERIA      JSON array of labels for routing or tool_selection.
+  --image IMAGE            Local PNG or JPEG path. Repeat up to four times.
+  --audio AUDIO            Local WAV path. Use instead of --image.
+
+EXAMPLES
+  $ vis-agent infer --task intent --state 'Where is my order?'
+  $ vis-agent infer --image photo.png --questions '{"label":{"type":"noul","instructions":"Is this a plant?"}}'
+
 @@ decisions
 USAGE
   vis-agent decisions models <download|status>
@@ -685,7 +707,7 @@ Run "vis-agent decisions models <subcommand> --help" for more details.
 
 @@ decisions models download
 USAGE
-  vis-agent decisions models download [--model NAME] [--accept-license]
+  vis-agent decisions models download [--model NAME] [--accept-license] [--projector]
 
 DESCRIPTION
   Download a pinned decision model.
@@ -693,6 +715,7 @@ DESCRIPTION
 FLAGS
   --model MODEL       d3-edge (default), d1-omni-600M or d1-3B.
   --accept-license    Accept the LFM Open License required to download a Liquid AI model.
+  --projector         Also download the image projector for d3-edge.
 
 @@ decisions models status
 USAGE

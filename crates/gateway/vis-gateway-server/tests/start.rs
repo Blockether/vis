@@ -146,6 +146,126 @@ fn exercise_speech_cli(home: &std::path::Path, port: u16) {
 }
 
 #[test]
+fn infer_cli_posts_the_systemone_contract() {
+    let home = TestHome {
+        root: std::env::temp_dir().join(format!("vis-infer-cli-{}", std::process::id())),
+        daemon: None,
+    };
+    fs::create_dir_all(&home.root).unwrap();
+    let png = home.root.join("first photo.png");
+    let jpeg = home.root.join("second.jpg");
+    let wav = home.root.join("clip.wav");
+    fs::write(&png, b"\x89PNG\r\n\x1a\n").unwrap();
+    fs::write(&jpeg, b"\xff\xd8\xff").unwrap();
+    fs::write(&wav, b"RIFF\0\0\0\0WAVE").unwrap();
+    let gateway = fake_gateway(0);
+    let addr = format!("127.0.0.1:{}", gateway.port);
+    let request = |flags: &[&str]| {
+        cli(&home.root)
+            .args(["--gateway", &addr, "infer"])
+            .args(flags)
+            .output()
+            .unwrap()
+    };
+    let check = |flags: &[&str], expected: serde_json::Value| {
+        let output = request(flags);
+        assert!(output.status.success(), "{:?}", output.stderr);
+        let body: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        vis_testkit::assert_schema("gateway", "decision_request", &body);
+        assert_eq!(body, expected);
+    };
+    check(
+        &[
+            "--task",
+            "routing",
+            "--state",
+            "{}",
+            "--criteria",
+            r#"["billing","support"]"#,
+        ],
+        serde_json::json!({"model": "d3-edge", "task": "routing", "state": "{}", "criteria": ["billing", "support"]}),
+    );
+    check(
+        &[
+            "--model",
+            "d1-3B",
+            "--task",
+            "intent",
+            "--image",
+            png.to_str().unwrap(),
+            "--image",
+            jpeg.to_str().unwrap(),
+        ],
+        serde_json::json!({"model": "d1-3B", "task": "intent", "state": null, "images": ["data:image/png;base64,iVBORw0KGgo=", "data:image/jpeg;base64,/9j/"]}),
+    );
+    check(
+        &[
+            "--audio",
+            wav.to_str().unwrap(),
+            "--state-json",
+            r#"{"speaker":"caller"}"#,
+            "--questions",
+            r#"{"refund":{"type":"noul","instructions":"Is this about a refund?"}}"#,
+        ],
+        serde_json::json!({"model": "d1-omni-600M", "state": {"speaker": "caller"}, "files": ["data:audio/wav;base64,UklGRgAAAABXQVZF"], "questions": {"refund": {"type": "noul", "instructions": "Is this about a refund?"}}}),
+    );
+    check(
+        &[
+            "--model",
+            "d3-edge",
+            "--image",
+            png.to_str().unwrap(),
+            "--task",
+            "intent",
+        ],
+        serde_json::json!({"model": "d3-edge", "task": "intent", "state": null, "images": ["data:image/png;base64,iVBORw0KGgo="]}),
+    );
+    for (flags, error) in [
+        (vec!["--task", "intent"], "Pass --state or --state-json"),
+        (
+            vec![
+                "--task",
+                "intent",
+                "--model",
+                "d3-edge",
+                "--audio",
+                wav.to_str().unwrap(),
+            ],
+            "d3-edge does not accept audio",
+        ),
+        (
+            vec!["--task", "intent", "--state", "text", "--questions", "{}"],
+            "or --questions alone",
+        ),
+        (
+            vec!["--task", "intent", "--state-json", "{"],
+            "--state-json:",
+        ),
+        (
+            vec!["--task", "intent", "--audio", png.to_str().unwrap()],
+            "expected a WAV file",
+        ),
+        (
+            vec![
+                "--task",
+                "intent",
+                "--audio",
+                wav.to_str().unwrap(),
+                "--image",
+                png.to_str().unwrap(),
+            ],
+            "not both",
+        ),
+    ] {
+        let output = request(&flags);
+        assert_eq!(output.status.code(), Some(2));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(error), "{stderr}");
+    }
+    assert_eq!(*gateway.log.lock().unwrap(), ["POST /v1/systemone"; 4]);
+}
+
+#[test]
 fn decision_download_requires_consent_for_liquid_models() {
     let home = TestHome {
         root: std::env::temp_dir().join(format!("vis-decision-license-{}", std::process::id())),
@@ -166,6 +286,11 @@ fn decision_download_requires_consent_for_liquid_models() {
         String::from_utf8(out.stderr).unwrap()
     };
     for model in ["d1-omni-600M", "d1-3B"] {
+        let stderr = run(&["--model", model, "--projector"]);
+        assert!(
+            stderr.contains("--projector can only be used with d3-edge"),
+            "{stderr}"
+        );
         let stderr = run(&["--model", model]);
         assert!(stderr.contains("LFM Open License"), "{model}: {stderr}");
         assert!(
@@ -2086,6 +2211,7 @@ fn fake_gateway(streaming_reads: usize) -> FakeGateway {
             let turn = format!("/v1/sessions/{FAKE_SID}/turns/{FAKE_TID}");
             let (kind, data) = match (method.as_str(), path.as_str()) {
                 ("GET", "/healthz") => ("application/json", r#"{"status":"ok"}"#.to_owned()),
+                ("POST", "/v1/systemone") => ("application/json", String::from_utf8(body).unwrap()),
                 ("POST", "/v1/clients") => (
                     "application/json",
                     format!(r#"{{"client_id":"{FAKE_CID}"}}"#),

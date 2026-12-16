@@ -66,6 +66,7 @@ Unavailable commands exit 2 with `vis-agent: not implemented in this build` and 
 | `projects` (lists), `projects list`, `delete` | Native history and gateway delete | Projects and store |
 | `automations` (lists), `automations list`, `show`, `create`, `run`, `pause`, `resume`, `delete` | Native client over HTTP; see [Automations](AUTOMATION.md) | Automations |
 | `speech models status`, `download`, `licenses`; `speech voices`, `import`, `forget`, `say`, `transcribe` | Native | Batch on an inference gateway. `licenses` is local to `vis`. |
+| `infer` | Native | Run a local decision model through the gateway and print JSON. |
 | `decisions models status`, `download` | Native | `status` reads the gateway. `download` installs a pinned bundle locally with `vis`. |
 | `extension list`, `install`, `remove`, `sync`, `versions`, `update`, `rollback` | Native package store on macOS and Linux | Extension package host |
 | `mcp add`, `add-json`, `get`, `list`, `remove`, `test` | Native. `local` writes `.vis/config.yml` and `project` writes `.mcp.json`, as `claude mcp` does; the other scopes use the gateway | MCP host |
@@ -133,6 +134,25 @@ Vis runs speech and decision models locally. Install pinned weights before using
 [`d1-omni-600M`](https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/8eb2d2a1c5404bba8a34a88bd8e159c242197d51/LICENSE)
 or [`d1-3B`](https://huggingface.co/LiquidAI/d1-3B-GGUF/blob/bb1e436ea78eb96a3f1acb6da865f70c2fbeb563/LICENSE)
 before passing `--accept-license`. See [Decision models](../resources/vis-docs/decision-models.md) for request examples.
+
+Use `vis infer` for scores or choices, not generated text:
+
+```sh
+vis infer --task routing --state "I was billed twice" --criteria '["billing","support"]'
+vis infer --image photo.png --questions '{"plant":{"type":"noul","instructions":"Is this a plant?"}}'
+vis infer --audio clip.wav --task intent
+```
+
+Pass plain text with `--state` or a JSON string, array or object with `--state-json`.
+You can omit state with media. Use `--task` with `--criteria` for routing or tool selection,
+or pass a `--questions` JSON object instead. Repeat `--image` for up to four PNG or JPEG
+files, or use `--audio` for one WAV instead. The request limit is 8 MiB after encoding.
+
+The default is `d3-edge` for text and `d1-omni-600M` for media. Use `--model` to
+select an installed model. To use D3 Edge for images, first run
+`vis decisions models download --model d3-edge --projector`, then pass `--model d3-edge`.
+D3 Edge does not accept WAV. With `--gateway`, Vis reads files from this machine and
+sends their contents to that gateway.
 
 `--voice` selects a Supertonic preset (`M1`-`M5`, `F1`-`F5`). The Vis C engine runs GigaAM ASR and Supertonic speech. See [model and live media support](subsystems/inference.md#live-media).
 

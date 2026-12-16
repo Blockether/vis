@@ -31,6 +31,7 @@ impl std::fmt::Debug for Globals {
 pub struct Arguments {
     pub values: BTreeMap<&'static str, Option<String>>,
     pub raw: Vec<String>,
+    pub repeated: BTreeMap<&'static str, Vec<String>>,
 }
 
 impl std::fmt::Debug for Arguments {
@@ -44,6 +45,10 @@ impl std::fmt::Debug for Arguments {
 impl Arguments {
     pub fn value(&self, name: &str) -> Option<&str> {
         self.values.get(name)?.as_deref()
+    }
+
+    pub fn repeated(&self, name: &str) -> &[String] {
+        self.repeated.get(name).map_or(&[], Vec::as_slice)
     }
 
     pub fn flag(&self, name: &str) -> bool {
@@ -423,6 +428,7 @@ fn parse_command(args: &[String], run: Vec<String>) -> Command {
             | "auth-logout" | "serve",
         ]
         | ["decisions", "models", "status"]
+        | ["infer"]
         | ["speech", "models", "status" | "download"]
         | [
             "speech",
@@ -457,15 +463,31 @@ fn parse_leaf(spec: &Spec, args: &[String]) -> Result<Arguments, LeafError> {
     let mut unknown = Vec::new();
     let mut extra = Vec::new();
     let mut pairs = Vec::new();
-    let mut input = args.iter();
+    let infer = spec.path == ["infer"];
+    let mut input = args.iter().peekable();
     while let Some(word) = input.next() {
         if let Some(name) = word.strip_prefix("--") {
+            let (name, inline) = if infer {
+                name.split_once('=')
+                    .map_or((name, None), |(n, v)| (n, Some(v)))
+            } else {
+                (name, None)
+            };
             if let Some(arg) = flags.iter().copied().find(|a| a.name == name) {
                 let value = if arg.kind == Kind::Bool {
                     Some("true")
                 } else {
-                    input.next().map(String::as_str)
+                    inline.or_else(|| {
+                        if infer && input.peek().is_some_and(|s| s.starts_with("--")) {
+                            None
+                        } else {
+                            input.next().map(String::as_str)
+                        }
+                    })
                 };
+                if infer && value.is_none() {
+                    return Err(LeafError::Usage(format!("--{name} needs a value")));
+                }
                 pairs.push((arg, value));
             } else {
                 unknown.push(word.as_str());
@@ -519,13 +541,24 @@ fn parse_leaf(spec: &Spec, args: &[String]) -> Result<Arguments, LeafError> {
                 value.unwrap_or("nothing")
             )));
         }
-        if arg.variadic
+        if arg.flag && arg.variadic {
+            result
+                .repeated
+                .entry(arg.name)
+                .or_default()
+                .extend(value.map(str::to_owned));
+        } else if arg.variadic
             && let Some(Some(s)) = result.values.get_mut(arg.name)
         {
             s.push(' ');
             s.push_str(value.unwrap_or_default());
-        } else {
-            result.values.insert(arg.name, value.map(str::to_owned));
+        } else if result
+            .values
+            .insert(arg.name, value.map(str::to_owned))
+            .is_some()
+            && infer
+        {
+            return Err(LeafError::Usage(format!("Use --{} once", arg.name)));
         }
     }
     let missing: Vec<_> = spec
@@ -671,5 +704,12 @@ fn one_shot(raw: Vec<String>) -> Command {
         return Command::Display(Output::stdout(specs::RUN_HELP.join("\n") + "\n"));
     }
     values.insert("prompt", Some(prompt));
-    Command::Local(LocalCommand::OneShot, Arguments { raw, values })
+    Command::Local(
+        LocalCommand::OneShot,
+        Arguments {
+            raw,
+            values,
+            ..Arguments::default()
+        },
+    )
 }

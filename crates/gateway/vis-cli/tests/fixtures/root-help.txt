@@ -43,6 +43,7 @@ COMMANDS
   automations     List, show, create, run, pause, resume or delete automations.
   doctor          Diagnose config and extensions, and reclaim stale session journals.
   speech          Manage the gateway's built-in local speech models and voices.
+  infer           Run a local decision model on text, images or audio.
   decisions       Install and inspect pinned decision models.
   extension       Install and manage extension packages.
   gateway         Start, inspect, or stop the long-lived gateway daemon.

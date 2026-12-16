@@ -808,6 +808,7 @@ impl GatewayClient for Client {
 }
 
 mod history;
+mod infer;
 pub(crate) mod launch;
 mod mcp;
 mod one_shot;
@@ -867,25 +868,30 @@ pub(crate) fn history_command(
     Some(history::execute(globals, path, args).unwrap_or_else(Output::user_error))
 }
 
+fn inference_endpoint(globals: &Globals, args: &Arguments) -> io::Result<Endpoint> {
+    match Endpoint::remote(globals)? {
+        Some(remote) => Ok(remote),
+        None => Ok(Target::new(&Options::new(globals, args)?)?
+            .start(globals)?
+            .0),
+    }
+}
+
 fn execute(
     globals: &Globals,
     command: GatewayCommand,
     args: &Arguments,
     temp: Option<&Path>,
 ) -> io::Result<Output> {
+    if let GatewayCommand::Domain(["infer"]) = command {
+        let body = infer::body(args)?;
+        return infer::execute(&inference_endpoint(globals, args)?, body);
+    }
     // Without local inference, the gateway gives typed absent-backend answers.
     if let GatewayCommand::Domain(path @ (["speech", ..] | ["decisions", "models", "status"])) =
         command
     {
-        let endpoint = match Endpoint::remote(globals)? {
-            Some(remote) => remote,
-            None => {
-                Target::new(&Options::new(globals, args)?)?
-                    .start(globals)?
-                    .0
-            }
-        };
-        return media::execute(&endpoint, path, args);
+        return media::execute(&inference_endpoint(globals, args)?, path, args);
     }
     if let GatewayCommand::Domain(["automations", operation]) = command {
         let endpoint = match Endpoint::remote(globals)? {
