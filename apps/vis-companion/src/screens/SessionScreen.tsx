@@ -4299,7 +4299,7 @@ export function SessionScreen({
     && route.model === (selectedModel ?? modelProvider?.default_model));
   const nativeAudio = !!currentRecorder?.inputs.has('audio') && !!advertisedAttachmentLimits?.maxAudioBytes
     && advertisedAttachmentLimits.mediaTypes.includes('audio/wav');
-  const needsAudio = attachments.some((file) => file.native_input && file.media_type === 'audio/wav');
+  const needsAudio = attachments.some((file) => file.native_input && file.media_type.startsWith('audio/'));
   const videoRoute = advertisedAttachmentLimits?.maxVideoBytes && advertisedAttachmentLimits.mediaTypes.includes('video/mp4')
     ? currentRecorder?.inputs.has('video') ? currentRecorder : recordingModels.find((route) =>
       route.inputs.has('video') && (!needsAudio || route.inputs.has('audio')))
@@ -7254,6 +7254,7 @@ export function SessionScreen({
                     <NativeRecorder
                       key={sid}
                       audioTrigger={nativeMic}
+                      compactAudio={currentRecorder?.provider === 'openai-codex' && advertisedAttachmentLimits?.mediaTypes.includes('audio/mp4')}
                       maxAudioBytes={advertisedAttachmentLimits?.maxAudioBytes}
                       maxVideoBytes={advertisedAttachmentLimits?.maxVideoBytes}
                       audio={recordAudio}

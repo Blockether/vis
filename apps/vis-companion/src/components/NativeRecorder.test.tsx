@@ -59,6 +59,18 @@ function press(name: string) {
   fireEvent.click(screen.getByRole('button', { name }));
 }
 
+it('attaches a compact M4A for native audio when AAC is available', async () => {
+  const { props, supported } = device();
+  supported.mockReturnValue(true);
+  render(<NativeRecorder {...props} compactAudio />);
+  press('Record audio');
+  await screen.findByRole('timer');
+  press('Stop recording');
+  await screen.findByText('Attach recording');
+  press('Attach recording');
+  expect(props.onFile.mock.calls[0][0]).toMatchObject({ type: 'audio/mp4', name: expect.stringMatching(/\.m4a$/) });
+});
+
 it('previews mono PCM WAV and only sends a file on Attach', async () => {
   const { props, processor, mic, close, revoke } = device();
   render(<NativeRecorder {...props} video={false} />);

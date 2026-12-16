@@ -7,6 +7,7 @@ import { Dialog, DialogContent } from './ui/dialog';
 
 type Props = {
   audio: boolean;
+  compactAudio?: boolean;
   video: boolean;
   switchTo?: string;
   maxAudioBytes?: number;
@@ -69,7 +70,7 @@ type Session = {
   onBusy: Props['onBusy'];
 };
 
-export function NativeRecorder({ audio, video, switchTo, maxAudioBytes, maxVideoBytes, audioTrigger, disabled, onFile, onError, onBusy }: Props) {
+export function NativeRecorder({ audio, compactAudio, video, switchTo, maxAudioBytes, maxVideoBytes, audioTrigger, disabled, onFile, onError, onBusy }: Props) {
   const current = useRef<Session | null>(null);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -102,11 +103,11 @@ export function NativeRecorder({ audio, video, switchTo, maxAudioBytes, maxVideo
     current.current = next;
     setSource(kind);
     onBusy(true);
-    const extension = kind === 'audio' ? 'wav' : 'mp4';
     const limit = kind === 'audio' ? maxAudioBytes : maxVideoBytes;
     try {
-      const blob = await recordMedia(kind, next.controller.signal, setCapture, limit);
+      const blob = await recordMedia(kind, next.controller.signal, setCapture, limit, compactAudio);
       if (current.current !== next) return;
+      const extension = blob.type === 'audio/mp4' ? 'm4a' : kind === 'audio' ? 'wav' : 'mp4';
       const file = new File([blob], `${kind}-${Date.now()}.${extension}`, { type: blob.type });
       next.url = URL.createObjectURL(file);
       setCapture(null);

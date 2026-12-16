@@ -32,6 +32,7 @@ export async function recordMedia(
   signal: AbortSignal,
   ready: (capture: Capture) => void,
   maxBytes = 32 * 1024 * 1024,
+  compactAudio = false,
 ): Promise<Blob> {
   const devices = navigator.mediaDevices;
   if (!devices?.getUserMedia || !window.AudioContext) {
@@ -44,6 +45,7 @@ export async function recordMedia(
     throw new Error('This browser cannot record MP4. Attach an existing MP4 file instead.');
   }
 
+  const aac = kind === 'audio' && compactAudio && window.MediaRecorder?.isTypeSupported?.('audio/mp4;codecs=mp4a.40.2');
   const context = new AudioContext();
   const tracks: MediaStreamTrack[] = [];
   let rejectCapture: ((error: unknown) => void) | undefined;
@@ -67,7 +69,7 @@ export async function recordMedia(
   try {
     const stream = kind === 'screen'
       ? own(await devices.getDisplayMedia({ video: true, audio: false }))
-      : own(await devices.getUserMedia({ audio: true, video: kind === 'camera' }));
+      : own(await devices.getUserMedia({ audio: aac ? { channelCount: 1 } : true, video: kind === 'camera' }));
     if (kind === 'screen') {
       const mic = own(await devices.getUserMedia({ audio: true }));
       stream.addTrack(mic.getAudioTracks()[0]);
@@ -84,7 +86,7 @@ export async function recordMedia(
     const result = await new Promise<Blob>((resolve, reject) => {
       rejectCapture = reject;
       let stop: () => void;
-      if (kind === 'audio') {
+      if (kind === 'audio' && !aac) {
         // Keep device-rate PCM without routing the microphone to the speakers.
         const chunks: Int16Array<ArrayBuffer>[] = [];
         const limit = Math.min(maxBytes, audioLimit) - 44;
@@ -105,7 +107,9 @@ export async function recordMedia(
         stop = () => resolve(wav(context.sampleRate, chunks, bytes));
       } else {
         const chunks: Blob[] = [];
-        const mp4 = new MediaRecorder(stream, { mimeType: 'video/mp4', videoBitsPerSecond: 2_000_000 });
+        const mp4 = new MediaRecorder(stream, aac
+          ? { mimeType: 'audio/mp4;codecs=mp4a.40.2', audioBitsPerSecond: 64_000 }
+          : { mimeType: 'video/mp4', videoBitsPerSecond: 2_000_000 });
         recorder = mp4;
         stop = () => {
           if (mp4.state === 'recording') mp4.stop();
@@ -117,7 +121,7 @@ export async function recordMedia(
           if (bytes + 2 * data.size >= maxBytes) stop();
         };
         mp4.onerror = () => reject(new Error('MP4 recording failed.'));
-        mp4.onstop = () => resolve(new Blob(chunks, { type: 'video/mp4' }));
+        mp4.onstop = () => resolve(new Blob(chunks, { type: aac ? 'audio/mp4' : 'video/mp4' }));
         mp4.start(1000);
       }
       for (const track of tracks) track.addEventListener('ended', stop, { once: true });

@@ -95,14 +95,13 @@ impl Worker {
         preserve_audio: bool,
         mut progress: impl FnMut(u32),
     ) -> Result<Value, String> {
-        let (rate, pcm) = mono(wav).ok_or("The WAV must contain 16-bit PCM samples")?;
+        let pcm = recording_samples(wav)?;
         if engine != crate::asr::ENGINE {
             return Err("The model engine is not available".into());
         }
-        if pcm.len() < rate as usize {
+        if pcm.len() < crate::asr::RATE as usize {
             return Err("Audio is too short to transcribe (minimum 1 second)".into());
         }
-        let pcm = crate::asr::resample(pcm, rate);
         let regions = crate::regions::Regions::detect(&self.vad_model()?.0.model, &pcm)?;
         let windows = regions.windows(pcm.len(), preserve_audio);
         let mut row = self.asr.batch(self, &pcm, &windows, &mut progress)?;
@@ -281,6 +280,69 @@ fn u32le(bytes: &[u8]) -> u32 {
     u32::from_le_bytes(bytes[..4].try_into().expect("checked WAV field"))
 }
 
+fn recording_samples(bytes: &[u8]) -> Result<Vec<f32>, String> {
+    use crate::asr::{RATE, Resampler};
+    use symphonia::core::{
+        formats::{TrackType, probe::Hint},
+        io::MediaSourceStream,
+    };
+
+    if bytes.starts_with(b"RIFF") {
+        let (rate, pcm) = mono(bytes).ok_or("The WAV must contain 16-bit PCM samples")?;
+        return Ok(crate::asr::resample(pcm, rate));
+    }
+    let source = MediaSourceStream::new(
+        Box::new(std::io::Cursor::new(bytes.to_vec())),
+        Default::default(),
+    );
+    let invalid = "Cannot decode the recording as MP3 or AAC";
+    let mut format = symphonia::default::get_probe()
+        .probe(&Hint::new(), source, Default::default(), Default::default())
+        .map_err(|_| invalid)?;
+    let track = format.default_track(TrackType::Audio).ok_or(invalid)?;
+    let id = track.id;
+    let params = track
+        .codec_params
+        .as_ref()
+        .and_then(|p| p.audio())
+        .ok_or(invalid)?;
+    let rate = params
+        .sample_rate
+        .filter(|r| (8000..=192000).contains(r))
+        .ok_or(invalid)?;
+    let mut decoder = symphonia::default::get_codecs()
+        .make_audio_decoder(params, &Default::default())
+        .map_err(|_| invalid)?;
+    let mut sampler = Resampler::new(rate, RATE);
+    let mut pcm = Vec::new();
+    let mut frame = Vec::<f32>::new();
+    while let Some(packet) = format.next_packet().map_err(|_| invalid)? {
+        if packet.track_id != id {
+            continue;
+        }
+        let audio = decoder.decode(&packet).map_err(|_| invalid)?;
+        let channels = audio.spec().channels().count();
+        if !matches!(channels, 1 | 2) || audio.spec().rate() != rate {
+            return Err(invalid.into());
+        }
+        frame.resize(audio.samples_interleaved(), 0.0);
+        audio.copy_to_slice_interleaved(&mut frame);
+        if channels == 2 {
+            for i in 0..frame.len() / 2 {
+                frame[i] = frame[2 * i].midpoint(frame[2 * i + 1]);
+            }
+            frame.truncate(frame.len() / 2);
+        }
+        pcm.extend(sampler.push(&frame));
+        // Bound decoded memory even for very small compressed inputs.
+        if pcm.len() > RATE as usize * 60 * 60 {
+            return Err("Recording exceeds one hour".into());
+        }
+    }
+    pcm.extend(sampler.flush());
+    Ok(pcm)
+}
+
 // Validate the full chunk envelope before passing the bytes to the C reader.
 pub(crate) fn mono(bytes: &[u8]) -> Option<(u32, Vec<f32>)> {
     let (rate, channels, raw) = pcm_wave(bytes)?;
@@ -385,6 +447,19 @@ pub(crate) fn wav_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn imported_recordings_reach_asr_as_mono_16khz() {
+        for bytes in [
+            include_bytes!("../tests/fixtures/tone.mp3").as_slice(),
+            include_bytes!("../tests/fixtures/tone.m4a").as_slice(),
+        ] {
+            let pcm = recording_samples(bytes).unwrap();
+            assert!((16_000..20_000).contains(&pcm.len()));
+            assert!(pcm.iter().any(|sample| sample.abs() > 0.02));
+        }
+        assert!(recording_samples(b"not audio").is_err());
+    }
 
     #[test]
     fn refuse_bad_wave_chunk_sizes() {
