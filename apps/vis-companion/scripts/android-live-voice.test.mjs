@@ -30,6 +30,8 @@ describe('Android live voice preparation', () => {
       for (const file of ['LiveVoicePlugin.java', 'LiveVoiceService.java', 'LiveVoiceState.java'])
         expect(readFileSync(join(java, file), 'utf8')).toBe(readFileSync(join(root, 'native/android', file), 'utf8'));
       const manifest = readFileSync(join(main, 'AndroidManifest.xml'), 'utf8');
+      expect(manifest.match(/android.permission.CAMERA/g)).toHaveLength(1);
+      expect(manifest).toContain('android.hardware.camera" android:required="false"');
       expect(manifest.match(/android.permission.RECORD_AUDIO/g)).toHaveLength(1);
       expect(manifest.match(/android.permission.MODIFY_AUDIO_SETTINGS/g)).toHaveLength(1);
       // Without the service entry, Android stops the microphone behind a locked screen.

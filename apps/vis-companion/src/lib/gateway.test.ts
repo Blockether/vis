@@ -1472,6 +1472,20 @@ describe('GatewayClient turn cancellation', () => {
     expect(body.turn_features).toEqual({ voice_projection: true });
   });
 
+  it('keeps the native recording flag on the upload reference', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ upload_id: 'recording', size: 3 }))
+      .mockResolvedValueOnce(Response.json({ turn_id: 'spoken' }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { GatewayClient } = await import('./gateway');
+    await new GatewayClient(conn).submitTurn('session-1', 'listen', {
+      attachments: [{ filename: 'clip.wav', media_type: 'audio/wav', base64: 'YWJj', native_input: true }],
+    });
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body).attachments[0]).toMatchObject({
+      upload_id: 'recording', native_input: true,
+    });
+  });
+
   it('uploads attachment bytes before submitting only opaque references', async () => {
     const fetchMock = vi
       .fn()

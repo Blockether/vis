@@ -298,12 +298,12 @@ const plistEntries = [
   [
     'NSCameraUsageDescription',
     `\t<key>NSCameraUsageDescription</key>
-\t<string>Take photos to attach to a Vis conversation and scan gateway pairing QR codes.</string>`,
+\t<string>Take photos, record videos for Vis conversations and scan gateway pairing QR codes.</string>`,
   ],
   [
     'NSMicrophoneUsageDescription',
     `\t<key>NSMicrophoneUsageDescription</key>
-\t<string>Dictate messages to Vis and talk to Vis hands-free.</string>`,
+\t<string>Record audio and video messages, dictate or talk to Vis hands-free.</string>`,
   ],
   [
     'NSPhotoLibraryUsageDescription',

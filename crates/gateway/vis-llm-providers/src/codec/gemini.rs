@@ -44,13 +44,16 @@ pub(crate) fn request_body(
                     Some((mime, data)) => json!({"inlineData":{"mimeType":mime,"data":data}}),
                     None => json!({"fileData":{"fileUri":url}}),
                 },
-                Content::Audio { media_type, data }
+                Content::Video { media_type, data }
+                | Content::Audio { media_type, data }
                 | Content::Document {
                     media_type, data, ..
                 } if accepts_input(crate::presets::ApiStyle::Gemini, message.role, &p.content) => {
                     json!({"inlineData":{"mimeType":media_type,"data":data}})
                 }
-                Content::Audio { .. } | Content::Document { .. } => continue,
+                Content::Audio { .. } | Content::Video { .. } | Content::Document { .. } => {
+                    continue;
+                }
                 Content::Thinking {
                     text,
                     signature: Some(sig),

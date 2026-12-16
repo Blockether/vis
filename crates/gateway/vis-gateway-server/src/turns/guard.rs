@@ -159,6 +159,7 @@ fn guard_content(
             })
         }
         Content::Image { .. }
+        | Content::Video { .. }
         | Content::Audio { .. }
         | Content::Document { .. }
         | Content::Thinking { .. } => None,

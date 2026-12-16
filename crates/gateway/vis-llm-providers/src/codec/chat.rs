@@ -5,7 +5,7 @@ mod history;
 
 pub use history::{History, HistorySpan};
 
-fn render(messages: &[Message], disable_reasoning_echo: bool) -> Vec<Value> {
+fn render(messages: &[Message], disable_reasoning_echo: bool, provider: &str) -> Vec<Value> {
     let mut parts = Vec::new();
     for message in messages {
         let (mut content, mut thinking, mut calls, mut results) =
@@ -23,12 +23,15 @@ fn render(messages: &[Message], disable_reasoning_echo: bool) -> Vec<Value> {
                         "format":chat_audio_format(media_type),"data":data
                     }}));
                 }
+                Content::Video { media_type, data } if accepts_provider_input(crate::presets::ApiStyle::Chat, provider, message.role, &part.content) => {
+                    content.push(json!({"type":"video_url","video_url":{"url":format!("data:{media_type};base64,{data}")}}));
+                }
                 Content::Document { name, media_type, data } if accepts_input(crate::presets::ApiStyle::Chat, message.role, &part.content) => {
                     content.push(json!({"type":"file","file":{
                         "filename":name,"file_data":format!("data:{media_type};base64,{data}")
                     }}));
                 }
-                Content::Audio { .. } | Content::Document { .. } => {}
+                Content::Audio { .. } | Content::Video { .. } | Content::Document { .. } => {}
                 Content::Thinking { text, redacted: false, .. } if !disable_reasoning_echo && !text.trim().is_empty() => thinking.push(text.as_str()),
                 Content::Thinking { .. } => {}
                 Content::ToolCall(call) => calls.push(json!({"id":call.id,"type":"function","function":{"name":call.name,"arguments":call.input.to_string()}})),
@@ -68,7 +71,8 @@ pub fn build_request_with_history(
     let render_messages = || {
         json!(render(
             &replay(request, facts, Style::Chat),
-            facts.disable_reasoning_echo
+            facts.disable_reasoning_echo,
+            &facts.provider
         ))
     };
     let messages = history

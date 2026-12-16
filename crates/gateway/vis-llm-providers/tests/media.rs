@@ -85,6 +85,50 @@ fn binary_parts_use_each_providers_wire_shape() {
 }
 
 #[test]
+fn native_recordings_use_only_supported_transports() {
+    let video = Content::Video {
+        media_type: "video/mp4".into(),
+        data: "AQID".into(),
+    };
+    assert!(!accepts_input(ApiStyle::Gemini, Role::Assistant, &video));
+    assert!(!accepts_input(ApiStyle::Responses, Role::User, &video));
+    let input = CanonicalRequest {
+        model: "gpt-6.3-astra".into(),
+        messages: vec![Message::new(
+            Role::User,
+            vec![audio("audio/wav").into(), video.into()],
+        )],
+        ..Default::default()
+    };
+    let facts = ProviderFacts {
+        provider: "openai-codex".into(),
+        ..Default::default()
+    };
+    let body: Value =
+        serde_json::from_slice(&responses::build_request(&input, &facts).body).unwrap();
+    assert_eq!(
+        body["input"][0]["content"],
+        json!([{"type":"input_audio","audio_url":"data:audio/wav;base64,AAAA"}])
+    );
+    let body: Value =
+        serde_json::from_slice(&gemini::build_request(&input, &ProviderFacts::default()).body)
+            .unwrap();
+    assert_eq!(
+        body["contents"][0]["parts"][1],
+        json!({"inlineData":{"mimeType":"video/mp4","data":"AQID"}})
+    );
+    let router = ProviderFacts {
+        provider: "openrouter".into(),
+        ..Default::default()
+    };
+    let body: Value = serde_json::from_slice(&chat::build_request(&input, &router).body).unwrap();
+    assert_eq!(
+        body["messages"][0]["content"][1],
+        json!({"type":"video_url","video_url":{"url":"data:video/mp4;base64,AQID"}})
+    );
+}
+
+#[test]
 fn unsupported_binary_parts_cannot_select_a_route() {
     for style in [
         ApiStyle::Chat,

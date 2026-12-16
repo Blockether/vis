@@ -96,6 +96,7 @@ import { nextActiveFile, withOpenFile, type OpenFile } from '../lib/open-files';
 import { HumanInputPrompt } from '../components/HumanInputPrompt';
 import { TranscriptOutline } from '../components/TranscriptOutline';
 import { PasteEditor } from '../components/PasteEditor';
+import { NativeRecorder } from '../components/NativeRecorder';
 import { ComposerEditor, type ComposerEditorElement } from '../components/ComposerEditor';
 import { type ComposerMark, type ComposerMarkCommands } from '../components/ComposerMarks';
 import { BackgroundTasks } from '../components/BackgroundTasks';
@@ -4275,6 +4276,25 @@ export function SessionScreen({
   // in one place is what lets a third door (Files) exist without a third idea of
   // what is acceptable or a third way of reporting a refusal.
   const advertisedAttachmentLimits = attachmentLimits(capabilities?.features?.attachments);
+  const nativeMic = useRef<() => void>(null);
+  const [nativeBusy, setRecorderBusy] = useState(false);
+  const recordingModels = useMemo(() => (modelFleet ?? []).flatMap((provider) => {
+    const status = provider.status;
+    if (status?.auth_state === 'rejected') return [];
+    if (status?.is_authenticated === false && !(provider.id === activeProvider && status.auth_state === 'unverified')) return [];
+    const offered = new Set(provider.models);
+    return (provider.model_details ?? []).filter((model) => offered.has(model.name) && model.recording_inputs?.length)
+      .map((model) => ({ provider: provider.id, model: model.name, inputs: new Set(model.recording_inputs) }));
+  }), [modelFleet, activeProvider]);
+  const currentRecorder = recordingModels.find((route) => route.provider === (activeProvider ?? modelProvider?.id)
+    && route.model === (selectedModel ?? modelProvider?.default_model));
+  const nativeAudio = !!currentRecorder?.inputs.has('audio') && !!advertisedAttachmentLimits?.maxAudioBytes
+    && advertisedAttachmentLimits.mediaTypes.includes('audio/wav');
+  const needsAudio = attachments.some((file) => file.native_input && file.media_type === 'audio/wav');
+  const videoRoute = advertisedAttachmentLimits?.maxVideoBytes && advertisedAttachmentLimits.mediaTypes.includes('video/mp4')
+    ? currentRecorder?.inputs.has('video') ? currentRecorder : recordingModels.find((route) =>
+      route.inputs.has('video') && (!needsAudio || route.inputs.has('audio')))
+    : undefined;
   const canAttach = advertisedAttachmentLimits !== null;
   const attachmentIntake = composerAttachmentIntake(advertisedAttachmentLimits, attachments.length);
 
@@ -4353,6 +4373,26 @@ export function SessionScreen({
           ? [pickDocumentAttachments, 'No files selected.']
           : [pickMediaAttachments, 'No files selected.'];
     await chooseAttachments(pick, dismissedNotice);
+  }
+
+  async function attachRecording(file: File) {
+    const generation = intakeGenerationRef.current;
+    const revision = modelPrefRevisionRef.current;
+    const target = file.type === 'video/mp4' ? videoRoute : currentRecorder;
+    if (!target || attachmentIntake.disabled) return 'Cannot attach a recording here.';
+    const result = await attachmentsFromFiles([file], attachmentIntake.options);
+    if (generation !== intakeGenerationRef.current) return null;
+    if (!result.attachments.length) return rejectionNotice(result.rejected) ?? 'Could not attach the recording.';
+    if (target !== currentRecorder) {
+      if (revision !== modelPrefRevisionRef.current) return 'Model changed. Try again.';
+      const pref = await client.setSessionModel(sid, target.provider, target.model);
+      if (generation !== intakeGenerationRef.current) return null;
+      if (pref?.provider !== target.provider || pref.model !== target.model) return 'Could not switch to a video model.';
+      commitModelPref(pref);
+    }
+    stageAttachments(result.attachments.map((row) => ({ ...row, native_input: true })), attachmentIntake.maximum);
+    setComposerNotice(null);
+    return null;
   }
 
   async function addBrowserFiles(files: File[]) {
@@ -4810,7 +4850,12 @@ export function SessionScreen({
       thread_id,
       ...(authoredRequest.includes(reference) ? { reference } : {}),
     }));
-    if ((!request && !comments.length) || voicePhase !== 'idle' || isArchived) return;
+    if ((!request && !comments.length) || voicePhase !== 'idle' || nativeBusy || isArchived) return;
+    if (ownedAttachments.some((file) => file.native_input &&
+      !currentRecorder?.inputs.has(isVideoMediaType(file.media_type) ? 'video' : 'audio'))) {
+      setComposerNotice('Choose a model that supports the attached recording.');
+      return;
+    }
 
     const [command = '', ...argParts] = authoredRequest.split(/\s+/);
     const args = argParts.join(' ');
@@ -6625,8 +6670,10 @@ export function SessionScreen({
       setVoiceModeHolding(false);
       return;
     }
-    const press = new Promise<boolean>((resolve) => { voicePressRef.current = resolve; });
-    void toggleVoice(press);
+    if (!nativeAudio) {
+      const press = new Promise<boolean>((resolve) => { voicePressRef.current = resolve; });
+      void toggleVoice(press);
+    }
     setVoiceModeHolding(true);
     voiceModeHoldRef.current = setTimeout(() => {
       voiceModeHoldRef.current = null;
@@ -6647,13 +6694,15 @@ export function SessionScreen({
     setVoiceModeHolding(false);
   };
 
+  const recordAudio = nativeAudio && voicePhase === 'idle';
+  const tapMic = () => recordAudio ? nativeMic.current?.() : void toggleVoice();
   const renderVoiceControl = () =>
-    voiceSupported ? (
+    voiceSupported || recordAudio ? (
       <Button
         variant={voicePhase === 'recording' ? 'composer-recording' : 'composer'}
         holding={voiceModeHolding}
         onMouseDown={keepKeyboard}
-        onPointerDown={beginVoiceModeHold}
+        onPointerDown={voiceSupported ? beginVoiceModeHold : undefined}
         onPointerUp={() => {
           if (voicePressRef.current) {
             settleVoicePress(true);
@@ -6666,7 +6715,7 @@ export function SessionScreen({
         onPointerCancel={cancelVoiceModeHold}
         onContextMenu={(event) => {
           event.preventDefault();
-          if (voiceModeSwitchedRef.current) return;
+          if (!voiceSupported || voiceModeSwitchedRef.current) return;
           cancelVoiceModeHold();
           // A touch long press can end in a click. Do not start dictation after the handoff.
           voiceModeSwitchedRef.current = true;
@@ -6675,7 +6724,7 @@ export function SessionScreen({
         onKeyDown={(event) => {
           // A key press is a new gesture: no click from an earlier long press is left.
           voiceModeSwitchedRef.current = false;
-          if (event.key === 'Enter' && event.shiftKey) {
+          if (voiceSupported && event.key === 'Enter' && event.shiftKey) {
             event.preventDefault();
             void switchVoiceMode();
           }
@@ -6687,21 +6736,22 @@ export function SessionScreen({
             voiceModeSwitchedRef.current = false;
             return;
           }
-          void toggleVoice();
+          tapMic();
         }}
         disabled={
           liveVoiceActive ||
           voicePhase === 'transcribing' ||
-          voiceModel?.status === 'downloading'
+          (recordAudio ? attachmentIntake.disabled || nativeBusy || isArchived : voiceModel?.status === 'downloading')
         }
         aria-label={
-          voiceStarting
+          recordAudio ? 'Record audio' : voiceStarting
             ? 'Starting microphone — hold for hands-free voice'
             : voicePhase === 'recording'
               ? 'Finish dictation'
               : 'Dictate message — hold for hands-free voice'
         }
-        title="Dictate message — hold for hands-free voice"
+        title={recordAudio ? (voiceSupported ? 'Record audio — hold for hands-free voice' : 'Record audio')
+          : 'Dictate message — hold for hands-free voice'}
       >
         <MicIcon />
       </Button>
@@ -6782,7 +6832,7 @@ export function SessionScreen({
     'live-panel': panelViews.length > 0 && (() => { setSideTab('live'); setPickedAppId(null); setPanelChoice(!(isPanelOpen && selectedTab === 'live')); }),
     'session-apps': menuApps.length > 0 && askApps,
     providers: onManageProviders && (() => onManageProviders()),
-    'toggle-voice-recording': voiceSupported && (() => void toggleVoice()),
+    'toggle-voice-recording': (recordAudio || voiceSupported) && tapMic,
     'toggle-voice-conversation': voiceSupported && (() => void switchVoiceMode()),
     'session-settings': () => setSettingsOpen(true),
     'export-session': canExport && (() => askExport()),
@@ -7186,12 +7236,23 @@ export function SessionScreen({
                     commands={attachmentCommands}
                   />
 
-                  {/* ONE microphone, the way a messenger does it: TAP dictates, PRESS
-                    AND HOLD starts hands-free voice. A gesture nobody can see needs the
-                    name to say it, so the accessible label carries the act AND the hold,
-                    and a pointer that cannot hold gets the same start from a right-click
-                    or Shift+Enter. */}
+                  {/* A tap records native audio or dictates. A hold starts hands-free voice. */}
                   {renderVoiceControl()}
+                  {isActive && (nativeAudio || videoRoute) && (
+                    <NativeRecorder
+                      key={sid}
+                      audioTrigger={nativeMic}
+                      maxAudioBytes={advertisedAttachmentLimits?.maxAudioBytes}
+                      maxVideoBytes={advertisedAttachmentLimits?.maxVideoBytes}
+                      audio={recordAudio}
+                      video={!!videoRoute}
+                      switchTo={videoRoute && videoRoute !== currentRecorder ? `${videoRoute.provider}/${videoRoute.model}` : undefined}
+                      disabled={attachmentIntake.disabled || voicePhase !== 'idle' || liveVoiceActive || isArchived}
+                      onFile={attachRecording}
+                      onError={setComposerNotice}
+                      onBusy={setRecorderBusy}
+                    />
+                  )}
 
                   <div className="relative min-w-0 flex-1">
                   <ComposerEditor
@@ -7442,7 +7503,7 @@ export function SessionScreen({
                     // Native keyboard edits can precede React's change event. An
                     // empty React snapshot must not block the press that reads the
                     // live textarea; send() already rejects genuinely empty input.
-                    disabled={voicePhase !== 'idle' || isArchived}
+                    disabled={voicePhase !== 'idle' || nativeBusy || isArchived}
                     aria-label={running ? 'Queue message' : 'Send message'}
                     title={running ? 'Queue behind the running turn' : 'Send'}
                   >

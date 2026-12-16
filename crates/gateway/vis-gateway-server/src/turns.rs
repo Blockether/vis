@@ -719,7 +719,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             let mut attachment_descriptors = Vec::new();
             if let Some(user) = base.messages.last_mut() {
                 for row in &turn.input.attachments {
-                    attach_image(user, row);
+                    attach_input(user, row);
                     let descriptor = ["filename", "media_type", "reference", "kind", "size"]
                         .into_iter()
                         .filter_map(|k| row.get(k).map(|v| (k.to_owned(), v.clone())))
@@ -1127,13 +1127,28 @@ pub(crate) fn mcp_owners(facts: &SessionFacts) -> Vec<SettingOwner> {
     owners
 }
 
-fn attach_image(user: &mut Message, row: &serde_json::Map<String, Value>) {
+fn attach_input(user: &mut Message, row: &serde_json::Map<String, Value>) {
     let media = row
         .get("media_type")
         .and_then(Value::as_str)
         .unwrap_or_default();
     let data = row.get("base64").and_then(Value::as_str);
-    if let Some(image) = data.filter(|data| image_bytes(media, data)) {
+    if row.get("native_input").and_then(Value::as_bool) == Some(true)
+        && let Some(data) = data
+    {
+        let content = match media.split_once('/') {
+            Some(("audio", _)) => canonical::Content::Audio {
+                media_type: media.into(),
+                data: data.into(),
+            },
+            Some(("video", _)) => canonical::Content::Video {
+                media_type: media.into(),
+                data: data.into(),
+            },
+            _ => return,
+        };
+        user.parts.push(content.into());
+    } else if let Some(image) = data.filter(|data| image_bytes(media, data)) {
         user.parts.push(
             canonical::Content::Image {
                 url: format!("data:{media};base64,{image}"),
@@ -3046,7 +3061,7 @@ impl driver::Policy for TurnPolicy {
         for row in delivery {
             let mut message = text_message(Role::User, row.input.request);
             for attachment in &row.input.attachments {
-                attach_image(&mut message, attachment);
+                attach_input(&mut message, attachment);
             }
             input.push(message);
         }
@@ -3060,6 +3075,24 @@ pub(crate) async fn council_group(gw: &Gateway, facts: &SessionFacts) -> Option<
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn native_recordings_are_opt_in() {
+        let mut user = text_message(Role::User, "listen");
+        let mut row = serde_json::json!({"media_type":"audio/wav","base64":"AQID"});
+        super::attach_input(&mut user, row.as_object().unwrap());
+        assert_eq!(user.parts.len(), 1);
+        row["native_input"] = true.into();
+        super::attach_input(&mut user, row.as_object().unwrap());
+        row["media_type"] = "video/mp4".into();
+        super::attach_input(&mut user, row.as_object().unwrap());
+        assert!(
+            matches!(&user.parts[1].content,super::canonical::Content::Audio{data,..} if data=="AQID")
+        );
+        assert!(
+            matches!(&user.parts[2].content,super::canonical::Content::Video{data,..} if data=="AQID")
+        );
+    }
+
     #[test]
     fn a_child_does_not_inherit_the_parents_shell_context() {
         let private = format!("{}t1: running", vis_engine::context::SHELL_UPDATE_HEADER);

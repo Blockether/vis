@@ -45,6 +45,7 @@ fn tool_record(call: &Message, result: &Message) -> String {
             Content::ToolCall(tool) => record.push_str(&format!("{} {}", tool.name, tool.input)),
             Content::Thinking { .. }
             | Content::Image { .. }
+            | Content::Video { .. }
             | Content::Audio { .. }
             | Content::Document { .. } => continue,
         }

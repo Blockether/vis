@@ -41,6 +41,10 @@ pub enum Content {
         media_type: String,
         data: String,
     },
+    Video {
+        media_type: String,
+        data: String,
+    },
     /// User-provided document bytes, encoded as standard base64.
     Document {
         name: String,

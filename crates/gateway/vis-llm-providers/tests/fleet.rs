@@ -554,6 +554,32 @@ fn anthropic_subscription_offers_only_curated_models() {
 }
 
 #[test]
+fn recording_inputs_follow_the_model_and_transport() {
+    let catalog = Catalog::default();
+    let codex = *preset("openai-codex").unwrap();
+    let openai = *preset("openai").unwrap();
+    let name = "gpt-6.3-astra";
+    assert_eq!(
+        catalog.lookup(codex, name).detail(codex)["recording_inputs"],
+        json!(["audio"])
+    );
+    assert_eq!(
+        catalog.lookup(openai, name).detail(openai)["recording_inputs"],
+        json!([])
+    );
+    let live = parse_models(
+        codex.catalog,
+        200,
+        &json!({"models":[{"slug":name,"input_modalities":["text","image"]}]}),
+    )
+    .unwrap();
+    assert_eq!(
+        catalog.hydrate(codex, &[], &live)[0].detail(codex)["recording_inputs"],
+        json!([])
+    );
+}
+
+#[test]
 fn codex_lists_only_its_three_chat_models() {
     let codex = *preset("openai-codex").unwrap();
     assert_eq!(codex.defaults, CODEX_MODELS);

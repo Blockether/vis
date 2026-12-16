@@ -120,6 +120,18 @@ pub fn build_request(request: &CanonicalRequest, facts: &ProviderFacts) -> HttpR
                     optional(&mut image, "detail", detail);
                     image
                 }
+                Content::Audio {
+                    ref media_type,
+                    ref data,
+                } if accepts_provider_input(
+                    crate::presets::ApiStyle::Responses,
+                    if codex { "openai-codex" } else { "" },
+                    role,
+                    &p.content,
+                ) =>
+                {
+                    json!({"type":"input_audio","audio_url":format!("data:{media_type};base64,{data}")})
+                }
                 Content::Document {
                     ref name,
                     ref media_type,
@@ -127,7 +139,9 @@ pub fn build_request(request: &CanonicalRequest, facts: &ProviderFacts) -> HttpR
                 } if accepts_input(crate::presets::ApiStyle::Responses, role, &p.content) => {
                     json!({"type":"input_file","filename":name,"file_data":format!("data:{media_type};base64,{data}")})
                 }
-                Content::Audio { .. } | Content::Document { .. } => continue,
+                Content::Audio { .. } | Content::Video { .. } | Content::Document { .. } => {
+                    continue;
+                }
                 Content::Thinking {
                     text, signature, ..
                 } => {

@@ -370,6 +370,7 @@ async fn background_text(gw: &Gateway, titler: &Titler, call: CallRequest) -> Op
         .filter_map(|part| match &part.content {
             Content::Text { text } => Some(text.as_str()),
             Content::Image { .. }
+            | Content::Video { .. }
             | Content::Audio { .. }
             | Content::Document { .. }
             | Content::Thinking { .. }

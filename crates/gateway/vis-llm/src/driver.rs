@@ -1122,6 +1122,7 @@ impl ModelDriver {
             .flat_map(|m| {
                 m.parts.iter().filter_map(|p| match p.content {
                     Content::Audio { .. } => Some((m.role, "audio", &p.content)),
+                    Content::Video { .. } => Some((m.role, "video", &p.content)),
                     Content::Document { .. } => Some((m.role, "pdf", &p.content)),
                     _ => None,
                 })
@@ -1138,7 +1139,9 @@ impl ModelDriver {
                     if parts.iter().any(|(role, kind, content)| {
                         !(model.input_modalities.contains(*kind)
                             || *kind == "pdf" && model.input_modalities.contains("file"))
-                            || !vis_llm_providers::codec::accepts_input(style, *role, content)
+                            || !vis_llm_providers::codec::accepts_provider_input(
+                                style, &def.id, *role, content,
+                            )
                     }) {
                         excluded.insert(Pick {
                             provider: provider.id.clone(),

@@ -33,6 +33,7 @@ pub async fn inspect_request(
                 Content::ToolResult { text, .. } => text,
                 Content::Text { text } if sampling || message.parts.is_tool_replay() => text,
                 Content::Image { .. }
+                | Content::Video { .. }
                 | Content::Audio { .. }
                 | Content::Document { .. }
                 | Content::Thinking { .. }
@@ -59,6 +60,7 @@ pub async fn inspect_request(
             }
             Content::Text { text } => text,
             Content::Image { .. }
+            | Content::Video { .. }
             | Content::Audio { .. }
             | Content::Document { .. }
             | Content::Thinking { .. }

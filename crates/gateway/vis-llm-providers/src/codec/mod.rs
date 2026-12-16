@@ -212,26 +212,62 @@ fn chat_audio_format(media_type: &str) -> Option<&'static str> {
 /// Check a typed binary part before selecting a route. Do not fetch a URL or read a file.
 #[must_use]
 pub fn accepts_input(style: crate::presets::ApiStyle, role: Role, content: &Content) -> bool {
+    accepts_provider_input(style, "", role, content)
+}
+
+/// The same gate drives the composer, routing and the wire encoder.
+pub(crate) fn accepts_recording(
+    style: crate::presets::ApiStyle,
+    provider: &str,
+    mime: &str,
+) -> bool {
     use crate::presets::ApiStyle::*;
+    match style {
+        Chat => {
+            chat_audio_format(mime).is_some() || (provider == "openrouter" && mime == "video/mp4")
+        }
+        Gemini | CloudCode => matches!(
+            mime,
+            "video/mp4"
+                | "video/quicktime"
+                | "audio/wav"
+                | "audio/mpeg"
+                | "audio/mp3"
+                | "audio/flac"
+                | "audio/aac"
+                | "audio/ogg"
+                | "audio/aiff"
+        ),
+        Responses => {
+            provider == "openai-codex"
+                && matches!(
+                    mime,
+                    "audio/wav" | "audio/mpeg" | "audio/mp4" | "audio/ogg" | "audio/webm"
+                )
+        }
+        Messages => false,
+    }
+}
+
+pub fn accepts_provider_input(
+    style: crate::presets::ApiStyle,
+    provider: &str,
+    role: Role,
+    content: &Content,
+) -> bool {
     let data = match content {
-        Content::Audio { media_type, data } if role == Role::User => {
-            let accepted = match style {
-                Chat => chat_audio_format(media_type).is_some(),
-                Gemini | CloudCode => matches!(
-                    media_type.as_str(),
-                    "audio/wav"
-                        | "audio/mpeg"
-                        | "audio/mp3"
-                        | "audio/flac"
-                        | "audio/aac"
-                        | "audio/ogg"
-                        | "audio/aiff"
-                ),
-                Messages | Responses => false,
-            };
-            if !accepted {
-                return false;
-            }
+        Content::Audio { media_type, data }
+            if role == Role::User
+                && media_type.starts_with("audio/")
+                && accepts_recording(style, provider, media_type) =>
+        {
+            data
+        }
+        Content::Video { media_type, data }
+            if role == Role::User
+                && media_type.starts_with("video/")
+                && accepts_recording(style, provider, media_type) =>
+        {
             data
         }
         Content::Document {
@@ -244,7 +280,7 @@ pub fn accepts_input(style: crate::presets::ApiStyle, role: Role, content: &Cont
             }
             data
         }
-        Content::Audio { .. } | Content::Document { .. } => return false,
+        Content::Video { .. } | Content::Audio { .. } | Content::Document { .. } => return false,
         _ => return true,
     };
     valid_inline(data)

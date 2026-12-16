@@ -263,6 +263,7 @@ export function onTurnSubmitted(listener: (sid: string, gateway: string) => void
 
 /** An uploaded attachment as a turn names it. */
 interface UploadedAttachment {
+  native_input?: boolean;
   upload_id: string;
   filename: string;
   media_type: string;
@@ -6782,6 +6783,7 @@ export class GatewayClient {
         return {
           row: {
             upload_id: uploaded.upload_id,
+            native_input: attachment.native_input,
             filename: attachment.filename,
             media_type: attachment.media_type,
             size: uploaded.size,

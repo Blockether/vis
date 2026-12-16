@@ -231,7 +231,15 @@ impl Model {
         let configurable = crate::reasoning::configurable(preset.id, style, self);
         let display =
             crate::reasoning::adaptive(preset.id, style, self).then_some("anthropic-display");
-        json!({"name":self.name,"is_reasoning_effort_configurable":configurable,"reasoning_effort_options":options,"verbosity_style":(style==ApiStyle::Responses).then_some("openai-text"),"thinking_display_style":display})
+        let recording_inputs: Vec<_> = [("audio", "audio/wav"), ("video", "video/mp4")]
+            .into_iter()
+            .filter_map(|(kind, mime)| {
+                (self.input_modalities.contains(kind)
+                    && crate::codec::accepts_recording(style, preset.id, mime))
+                .then_some(kind)
+            })
+            .collect();
+        json!({"name":self.name,"recording_inputs":recording_inputs,"is_reasoning_effort_configurable":configurable,"reasoning_effort_options":options,"verbosity_style":(style==ApiStyle::Responses).then_some("openai-text"),"thinking_display_style":display})
     }
 
     pub fn wire(&self, preset: Preset, available: bool, is_default: bool, limits: &Value) -> Value {
@@ -372,6 +380,9 @@ fn live_model(source: CatalogSource, id: &str, v: &Value) -> Model {
         ..Model::default()
     };
     match source {
+        CatalogSource::Codex => {
+            model.input_modalities = strings(&v["input_modalities"]).collect();
+        }
         CatalogSource::LmStudio => {
             let caps: BTreeSet<_> = strings(&v["capabilities"]).collect();
             model.context =
@@ -604,6 +615,9 @@ fn seed(p: Preset, m: &mut Model) {
         m.reasoning = Some(true);
         m.style = Some(ApiStyle::Responses);
         m.input_modalities = ["text".into(), "image".into()].into();
+        if p.id == "openai-codex" && m.name == "gpt-6.3-astra" {
+            m.input_modalities.insert("audio".into());
+        }
         m.output_modalities = ["text".into()].into();
         m.effort_options = ["low", "medium", "high", "xhigh", "max"]
             .into_iter()

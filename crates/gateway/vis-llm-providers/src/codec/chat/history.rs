@@ -33,7 +33,7 @@ impl History {
         }
         self.last_turn = Some(turn);
         self.messages = self.messages.saturating_add(messages.len());
-        let values = render(messages, true);
+        let values = render(messages, true, "");
         let bytes = Arc::make_mut(&mut self.bytes);
         let mut comma = !bytes.is_empty();
         if write_values(bytes, &mut comma, &values).is_err() || bytes.len() > MAX_HISTORY_BYTES {
@@ -178,6 +178,7 @@ impl Split<'_> {
                 render(
                     &replay_slice(messages, &self.request.model, facts, Style::Chat),
                     facts.disable_reasoning_echo,
+                    &facts.provider,
                 )
             };
             write_values(&mut out, &mut comma, &live(self.head))?;

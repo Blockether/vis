@@ -39,7 +39,7 @@ export function prepareAndroidLiveVoice(root, appId) {
   const manifestPath = join(main, 'AndroidManifest.xml');
   let manifest = readFileSync(manifestPath, 'utf8');
   for (const name of [
-    'RECORD_AUDIO', 'MODIFY_AUDIO_SETTINGS',
+    'CAMERA', 'RECORD_AUDIO', 'MODIFY_AUDIO_SETTINGS',
     // The service keeps the microphone and the processor while the screen is locked.
     'FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_MICROPHONE', 'FOREGROUND_SERVICE_MEDIA_PLAYBACK',
     'WAKE_LOCK',
@@ -47,6 +47,12 @@ export function prepareAndroidLiveVoice(root, appId) {
     const permission = `android.permission.${name}`;
     if (!manifest.includes(`android:name="${permission}"`))
       manifest = manifest.replace('<application', `<uses-permission android:name="${permission}" />\n    <application`);
+  }
+  // Recording is optional on devices without a rear camera.
+  for (const feature of ['camera', 'camera.autofocus']) {
+    const name = `android.hardware.${feature}`;
+    if (!manifest.includes(`android:name="${name}"`))
+      manifest = manifest.replace('<application', `<uses-feature android:name="${name}" android:required="false" />\n    <application`);
   }
   if (!manifest.includes('android:name=".LiveVoiceService"')) {
     if (!manifest.includes('</application>')) throw new Error('Android manifest has no service seam');

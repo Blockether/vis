@@ -850,6 +850,7 @@ export interface ProviderLimits {
 
 /** Safe model capabilities supplied by the gateway's Svar-normalized router. */
 export interface RouterModelDetails {
+  recording_inputs?: ('audio' | 'video')[];
   name: string;
   is_reasoning_effort_configurable: boolean;
   verbosity_style: string | null;
@@ -1034,6 +1035,8 @@ export interface TranscriptionSegment {
   text: string;
 }
 export interface GatewayAttachment {
+  /** Send this recording to the model rather than storing a file only. */
+  native_input?: boolean;
   id?: string;
   source?: string;
   size?: number;
@@ -1045,9 +1048,7 @@ export interface GatewayAttachment {
   /**
    * What a RECORDING says, in words — transcribed once by the gateway's own speech
    * engine on the turn that carried it, and stored beside the bytes. Absent for
-   * everything that is not audio, and for a memo nothing could read. The player
-   * offers it under itself; the model was given the same string in its manifest,
-   * because no provider wire carries audio.
+   * everything that is not audio, and for a memo nothing could read. Native recordings carry audio instead.
    */
   transcription?: string;
   /**

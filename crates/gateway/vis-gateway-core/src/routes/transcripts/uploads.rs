@@ -80,6 +80,7 @@ impl Uploads {
                     )
                     .extra("upload_ids", json!([id]))
                 })?;
+            let native = entry.get("native_input").and_then(Value::as_bool) == Some(true);
             let reference = entry
                 .get("reference")
                 .and_then(Value::as_str)
@@ -96,6 +97,9 @@ impl Uploads {
                 "file"
             };
             *entry = json!({"filename":row.filename,"media_type":media,"kind":kind,"size":row.bytes.len(),"base64":base64_encode(&row.bytes)});
+            if native {
+                entry["native_input"] = true.into();
+            }
             if let Some(reference) = reference {
                 entry["reference"] = reference.into();
             }
@@ -191,6 +195,10 @@ mod tests {
             let err = uploads.resolve(sid, now, &mut request.clone()).unwrap_err();
             assert_eq!(err.envelope()["error"]["upload_ids"], json!(["known"]));
         }
+        let mut native = request.clone();
+        native["attachments"][0]["native_input"] = true.into();
+        uploads.resolve("one", 5, &mut native).unwrap();
+        assert_eq!(native["attachments"][0]["native_input"], true);
         for now in [5, TTL_MS + 5] {
             let mut input = request.clone();
             uploads.resolve("one", now, &mut input).unwrap();

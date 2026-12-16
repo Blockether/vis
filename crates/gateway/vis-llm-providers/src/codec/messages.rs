@@ -88,7 +88,9 @@ fn blocks(role: Role, parts: &[Part]) -> Vec<Value> {
                         "type":"base64","media_type":media_type,"data":data
                     }})
                 }
-                Content::Audio { .. } | Content::Document { .. } => return None,
+                Content::Audio { .. } | Content::Video { .. } | Content::Document { .. } => {
+                    return None;
+                }
                 content @ (Content::Text { .. }
                 | Content::ToolCall(..)
                 | Content::ToolResult { .. }) => {
