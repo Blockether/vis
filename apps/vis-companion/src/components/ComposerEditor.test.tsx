@@ -85,6 +85,17 @@ describe('ComposerEditor', () => {
     }
   });
 
+  it.each(chips)('anchors the iOS caret in a space after the $kind chip without sending it', (mark) => {
+    const text = `first\nsecond\n${mark.token}`;
+    const { editor } = mount(text, { marks: [mark] });
+    editor.focus();
+    const selection = document.getSelection()!;
+    expect(selection.anchorNode?.textContent).toBe('\u00a0');
+    expect(selection.anchorOffset).toBe(1);
+    expect(editor.value).toBe(text);
+    expect(editor.selectionStart).toBe(text.length);
+  });
+
   it('dismisses the keyboard when opening an image chip', () => {
     const { editor, getByRole } = mount(image.token);
     act(() => editor.focus());
@@ -339,6 +350,7 @@ describe('ComposerEditor', () => {
     const { editor } = mount(image.token);
     const chip = editor.querySelector('[data-mark]')!;
     expect(chip.classList.contains('pr-[1ch]')).toBe(true);
+    expect(chip.nextElementSibling?.classList.contains('-ml-[1ch]')).toBe(true);
     act(() => {
       editor.value = `${image.token} next`;
     });

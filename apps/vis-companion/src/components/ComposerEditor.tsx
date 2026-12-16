@@ -581,7 +581,8 @@ class Box {
       if (piece.stop) {
         const stop = document.createElement('span');
         stop.dataset.caretStop = '';
-        // WebKit can skip an empty inline after a non-editable chip.
+        // Overlay the trailing space on the chip's reserved padding so they wrap together.
+        if (piece.text) stop.className = '-ml-[1ch]';
         stop.textContent = piece.text;
         children.push(stop);
         continue;
@@ -741,8 +742,9 @@ function sameShape(left: Shape, right: Shape): boolean {
   return left.length === right.length && left.every((part, index) => part === right[index]);
 }
 
-// The trailing stop occupies a DOM position, not a character in the draft.
-const caretAnchor = '\u200b';
+// Give the iOS caret a character with width instead of a zero-width stop.
+// Only the trailing stop owns this space; editableText keeps it out of the draft.
+const caretAnchor = '\u00a0';
 
 function editableText(node: Node, data: string): string {
   return isCaretStop(node.parentNode) && node === node.parentNode.firstChild && data.startsWith(caretAnchor)
