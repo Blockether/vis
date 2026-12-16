@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, renderHook, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { useVisitState } from '../lib/review-memory';
 import { FileFinder } from './FileFinder';
 
 afterEach(cleanup);
@@ -28,6 +29,30 @@ function setup(hasFiles = false) {
   render(<FileFinder client={{ suggestFiles }} sid="s1" hasFiles={hasFiles} onOpen={onOpen} />);
   return { onOpen, suggestFiles };
 }
+
+it('reloads a missing result once and reuses a refresh already in flight', async () => {
+  const row = { name: 'first.ts', size: '', age: '', status: '' };
+  const suggestFiles = vi.fn(async () => [row]);
+  const key = JSON.stringify(['gateway', 'eviction', 'finder', 'result']);
+  const cache = renderHook(() => useVisitState(key, undefined));
+  const evict = () => act(() => cache.result.current[1](undefined));
+  render(<FileFinder client={{ base: 'gateway', suggestFiles }} sid="eviction" hasFiles={false} onOpen={vi.fn()} />);
+  await screen.findByText('first.ts');
+  suggestFiles.mockResolvedValueOnce([{ ...row, name: 'second.ts' }]);
+  evict();
+  await screen.findByText('second.ts');
+  expect(suggestFiles).toHaveBeenCalledTimes(2);
+
+  let fail!: (error: Error) => void;
+  suggestFiles.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+  fireEvent.click(screen.getByLabelText('Refresh files'));
+  await waitFor(() => expect(suggestFiles).toHaveBeenCalledTimes(3));
+  evict();
+  fail(new Error('Offline'));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Offline');
+  expect(screen.queryByText('Loading files…')).toBeNull();
+  expect(suggestFiles).toHaveBeenCalledTimes(3);
+});
 
 it('shows the last tree immediately on return while checking for changes', async () => {
   const row = { name: 'before.ts', size: '', age: '', status: '' };

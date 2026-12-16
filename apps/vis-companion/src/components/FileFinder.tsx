@@ -109,19 +109,27 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
   useLayoutEffect(() => {
     if (show && tree.current) tree.current.scrollTop = position;
   }, [show, position]);
+  const pending = useRef(false);
   useEffect(() => {
     if (!show) return;
+    pending.current = true;
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
         const rows = await readFiles(client, sid, query, hidden, expanded, controller.signal);
         if (!controller.signal.aborted) setResult({ rows, revision });
       } catch (cause) {
-        if (!controller.signal.aborted) setResult({ rows: [], revision, error: cause instanceof Error ? cause.message : 'Cannot load files.' });
+        if (!controller.signal.aborted) setResult({ rows: [], revision, error: cause instanceof Error && cause.message ? cause.message : 'Cannot load files.' });
+      } finally {
+        if (!controller.signal.aborted) pending.current = false;
       }
     }, query ? 120 : 0);
-    return () => { clearTimeout(timer); controller.abort(); };
+    return () => { clearTimeout(timer); controller.abort(); pending.current = false; };
   }, [client, sid, query, show, revision, hidden, expanded, setResult]);
+
+  useEffect(() => {
+    if (show && !result && !pending.current) setRevision((n) => n + 1);
+  }, [show, result, setRevision]);
 
   const { root, paths } = useMemo(() => fileIndex(result?.rows ?? []), [result]);
   const collapse = expanded.size > 0;
