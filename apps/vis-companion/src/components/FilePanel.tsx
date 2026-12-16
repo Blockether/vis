@@ -122,11 +122,14 @@ export function SessionFileView({
   onClose?: () => void;
 }) {
   const [preview, setPreview] = useState(false);
-  const markdown = read.file?.kind === "text" && read.file.lines.length > 0 && isMarkdownMedia(undefined, file.path);
-  const toggle = markdown && (
+  const text = read.file?.kind === "text" && read.file.lines.length ? read.file : null;
+  const format = text && isMarkdownMedia(undefined, file.path) ? "Markdown"
+    : text && !text.is_truncated && text.first_line === 1 && /\.html?$/i.test(file.path) ? "HTML"
+    : null;
+  const toggle = format && (
     <Button
       variant="plain"
-      aria-label="Markdown preview"
+      aria-label={`${format} preview`}
       aria-pressed={preview}
       title={preview ? "Show source" : "Show preview"}
       className="grid size-8 shrink-0 place-items-center text-dialog-hint hover:text-white aria-pressed:text-accent-ink mouse:size-7"
@@ -153,7 +156,7 @@ export function SessionFileView({
           path={file.path}
           line={file.line}
           read={read}
-          preview={preview}
+          preview={preview ? format : null}
           notes={notes}
         />
       </div>

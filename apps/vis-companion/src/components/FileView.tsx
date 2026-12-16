@@ -317,10 +317,10 @@ export function FileBody({
   line,
   read,
   notes,
-  preview = false,
+  preview,
 }: {
   client: GatewayClient;
-  preview?: boolean;
+  preview: "Markdown" | "HTML" | null;
   path: string;
   line?: number;
   read: SessionFileRead;
@@ -379,10 +379,19 @@ export function FileBody({
     );
   return (
     <>
-      <div hidden={preview}>
+      <div hidden={!!preview}>
         <FileLines file={file} path={path} line={line} notes={notes} />
       </div>
-      {preview && (
+      {preview === "HTML" && (
+        <iframe
+          title={name}
+          className="block size-full border-0 bg-white"
+          sandbox="allow-scripts"
+          referrerPolicy="no-referrer"
+          srcDoc={file.lines.join("\n")}
+        />
+      )}
+      {preview === "Markdown" && (
         <article className="w-full max-w-none px-4 py-6 [font-family:system-ui,sans-serif] text-base leading-relaxed text-foreground
           [&_h1]:mb-5 [&_h1]:border-0 [&_h1]:text-2xl [&_h2]:mt-8 [&_h2]:pb-2 [&_h2]:text-xl [&_h3]:mt-6 [&_h3]:text-lg
           [&_p]:my-4 [&_p]:text-left [&_p]:hyphens-none [&_li]:my-1 [&_pre]:font-mono [&_code]:font-mono

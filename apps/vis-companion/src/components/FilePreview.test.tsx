@@ -35,6 +35,30 @@ it('accounts for the inset of the close mark at the right edge', async () => {
   expect(screen.getByLabelText('Close app.ts').parentElement).toHaveClass('pl-3', 'pr-0');
 });
 
+it.each(['page.html', 'page.HTM'])('opens %s only on request in an isolated script frame', async (path) => {
+  const lines = ['<!doctype html>', '<style>p{color:red}</style>', '<p>Hello</p>', '<script>document.title="ready"</script>'];
+  const readPath = vi.fn().mockResolvedValue({ kind: 'text', path, first_line: 1, lines, is_truncated: false });
+  render(<FilePreview client={gateway({ readPath })} sid="s1" path={path} onClose={vi.fn()} />);
+  const toggle = await screen.findByRole('button', { name: 'HTML preview' });
+  expect(document.querySelector('iframe')).toBeNull();
+  fireEvent.click(toggle);
+  const frame = document.querySelector('iframe');
+  expect(frame).toHaveAttribute('title', path);
+  expect(frame).toHaveAttribute('sandbox', 'allow-scripts');
+  expect(frame).toHaveAttribute('srcdoc', lines.join('\n'));
+  fireEvent.click(toggle);
+  expect(frame).not.toBeInTheDocument();
+  expect(readPath).toHaveBeenCalledOnce();
+});
+
+it('does not execute a partial HTML file', async () => {
+  const path = 'page.html';
+  const readPath = vi.fn().mockResolvedValue({ kind: 'text', path, first_line: 1, lines: ['partial'], is_truncated: true });
+  render(<FilePreview client={gateway({ readPath })} sid="s1" path={path} onClose={vi.fn()} />);
+  await screen.findByText(/Partial preview/);
+  expect(screen.queryByLabelText('HTML preview')).toBeNull();
+});
+
 it('switches the phone sheet between Markdown source and preview', async () => {
   const path = 'CHANGELOG.md';
   const client = gateway({ readPath: vi.fn().mockResolvedValue({
