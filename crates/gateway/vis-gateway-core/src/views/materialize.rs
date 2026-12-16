@@ -29,20 +29,24 @@ pub(super) fn contract<T>(read: impl FnOnce(&Value) -> T) -> T {
     })
 }
 
+fn component_properties<'a>(defs: &'a Value, kind: &str) -> Option<&'a Value> {
+    defs.get("component")?
+        .get("oneOf")?
+        .as_array()?
+        .iter()
+        .filter_map(|rule| rule.get("properties"))
+        .find(|fields| fields.pointer("/type/const").and_then(Value::as_str) == Some(kind))
+}
+
 #[expect(
     clippy::expect_used,
     reason = "the View rules are embedded at build time"
 )]
 pub(crate) fn log_page_size() -> i64 {
     contract(|defs| {
-        defs["component"]["oneOf"]
-            .as_array()
-            .and_then(|nodes| {
-                nodes
-                    .iter()
-                    .find(|node| node["properties"]["type"]["const"] == "log")
-            })
-            .and_then(|node| node["properties"]["window_lines"]["default"].as_i64())
+        component_properties(defs, "log")
+            .and_then(|fields| fields.pointer("/window_lines/default"))
+            .and_then(Value::as_i64)
             .expect("log page bound")
     })
 }
@@ -531,16 +535,8 @@ fn defaults(n: &mut Value, live: bool) {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_owned();
-    if let Some(rule) = contract(|defs| {
-        defs["component"]["oneOf"]
-            .as_array()
-            .and_then(|items| {
-                items
-                    .iter()
-                    .find(|rule| rule["properties"]["type"]["const"] == t)
-            })
-            .cloned()
-    }) && let Some(fields) = rule["properties"].as_object()
+    if let Some(properties) = contract(|defs| component_properties(defs, &t).cloned())
+        && let Some(fields) = properties.as_object()
     {
         // A variant with `is_secret` is an input, named and labelled by its id.
         if fields.contains_key("is_secret") {
@@ -642,10 +638,12 @@ fn remove_items(base: &mut Value, ids: &[Value]) {
     }
 }
 
-fn log_window(node: &mut Value) {
-    let size = node["window_lines"]
-        .as_u64()
-        .unwrap_or(log_page_size() as u64) as usize;
+pub(super) fn log_window(node: &mut Value) {
+    let size = node
+        .get("window_lines")
+        .and_then(Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or_else(|| usize::try_from(log_page_size()).unwrap_or(usize::MAX));
     for key in ["lines", "line_tones"] {
         if let Some(a) = node.get_mut(key).and_then(Value::as_array_mut) {
             a.drain(..a.len().saturating_sub(size));

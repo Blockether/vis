@@ -169,7 +169,7 @@ impl NavigationStore for SqliteStore {
             let mut seen=BTreeSet::new();
             let ordered=ids.iter().filter(|id|member_set.contains(id)).chain(members.iter()).filter(|id|seen.insert(*id)).collect::<Vec<_>>();
             for (position,id) in ordered.iter().enumerate() {
-                db.execute("UPDATE session_soul SET project_position=?2 WHERE id=?1",params![id,-(position as i64+1)])?;
+                db.execute("UPDATE session_soul SET project_position=-?2-1 WHERE id=?1",params![id,position])?;
             }
             for (position,id) in ordered.iter().enumerate() {
                 db.execute("UPDATE session_soul SET project_position=?2 WHERE id=?1",params![id,position])?;

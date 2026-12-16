@@ -94,29 +94,35 @@ impl Infer {
         {
             return Err(Error::BadArguments);
         }
-        let mut body = json!({"model":model,"state":self.state});
+        let mut body = serde_json::Map::new();
+        body.insert("model".into(), json!(model));
+        body.insert("state".into(), self.state);
         if !self.images.is_empty() {
-            body["images"] = Value::Array(self.images.into_iter().map(Value::String).collect());
+            body.insert("images".into(), Value::from(self.images));
         }
         if let Some(audio) = self.audio {
-            body["files"] = json!([audio]);
+            body.insert("files".into(), json!([audio]));
         }
-        match self.task {
-            DecisionTask::Intent => body["task"] = json!("intent"),
-            DecisionTask::Relevance => body["task"] = json!("relevance"),
-            DecisionTask::Interruption => body["task"] = json!("interruption"),
-            DecisionTask::Completion => body["task"] = json!("completion"),
+        let task = match self.task {
+            DecisionTask::Intent => "intent",
+            DecisionTask::Relevance => "relevance",
+            DecisionTask::Interruption => "interruption",
+            DecisionTask::Completion => "completion",
             DecisionTask::Routing(names) => {
-                body["task"] = json!("routing");
-                body["criteria"] = json!(names);
+                body.insert("criteria".into(), Value::from(names));
+                "routing"
             }
             DecisionTask::ToolSelection(names) => {
-                body["task"] = json!("tool_selection");
-                body["criteria"] = json!(names);
+                body.insert("criteria".into(), Value::from(names));
+                "tool_selection"
             }
-            DecisionTask::Questions(questions) => body["questions"] = questions,
-        }
-        Ok(body)
+            DecisionTask::Questions(questions) => {
+                body.insert("questions".into(), questions);
+                return Ok(Value::Object(body));
+            }
+        };
+        body.insert("task".into(), Value::from(task));
+        Ok(Value::Object(body))
     }
 }
 

@@ -122,8 +122,8 @@ pub fn kind_of(path: &[&str], name: &str) -> Option<&'static str> {
         (_, "transport") => "transports",
         (_, "precision") => "precisions",
         (_, "install-dir" | "root" | "subdirectory") => "!dirs",
-        (["infer"], "image" | "audio") => "!files",
-        (
+        (["infer"], "image" | "audio")
+        | (
             _,
             "file" | "out" | "token-file" | "snapshot" | "html" | "socket" | "db" | "trajectory"
             | "json-schema",

@@ -1,7 +1,7 @@
 use super::{
     Entry, EntryRef, Owner, SECRET_PREFIX, ViewGuestAction, ViewRecord, ViewRegistry, id, invalid,
     invalid_patch,
-    materialize::{matches, node, nonblank},
+    materialize::{log_window, matches, node, nonblank},
     publish, publish_at, publish_opened, status,
 };
 use crate::{ApiError, Gateway, services::ApiFuture};
@@ -123,14 +123,7 @@ pub(super) fn capture_logs(entry: &Entry, ops: Option<&[Value]>) {
             {
                 let lines = pairs(&node["lines"], node["line_tones"].as_array(), &Value::Null);
                 rows.entry(id).or_insert(lines);
-                let limit = node["window_lines"]
-                    .as_u64()
-                    .unwrap_or(super::log_page_size() as u64) as usize;
-                for key in ["lines", "line_tones"] {
-                    if let Some(a) = node.get_mut(key).and_then(Value::as_array_mut) {
-                        a.drain(..a.len().saturating_sub(limit));
-                    }
-                }
+                log_window(node);
             }
             if let Some(children) = node.get_mut("children") {
                 logs(children, rows);

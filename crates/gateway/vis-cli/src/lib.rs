@@ -631,11 +631,11 @@ fn one_shot(raw: Vec<String>) -> Command {
                     String::new()
                 };
                 errors.push(format!("{word} needs a value{got}"));
-            } else {
-                values.insert(key, words.next().map(str::to_owned));
-                if key == "session-id" {
-                    values.insert("persist", Some("true".into()));
-                }
+                continue;
+            }
+            values.insert(key, words.next().map(str::to_owned));
+            if key == "session-id" {
+                values.insert("persist", Some("true".into()));
             }
             continue;
         }

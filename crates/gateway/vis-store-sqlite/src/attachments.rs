@@ -600,18 +600,23 @@ impl AttachmentStore for SqliteStore {
     ) -> vis_store::Result<()> {
         let words = text.filter(|s| !s.trim().is_empty());
         let segments = words.and(segments).map(payload::pack).transpose()?;
+        let status = if text.is_some() {
+            "silent"
+        } else {
+            "unavailable"
+        };
         self.write(|db| {
             let updated = db.execute("UPDATE session_attachment SET transcription=?3, transcription_segments=?4
                 WHERE id=?1 AND session_turn_iteration_id IS NULL AND media_type GLOB 'audio/*'
                 AND session_turn_soul_id=(SELECT session_turn_soul_id FROM session_turn_state WHERE id=?2 AND status='running')",
                 params![id,run,words,segments])?;
-            if updated != 0 {
-                if words.is_some() {
-                    db.execute("DELETE FROM session_attachment_transcription_status WHERE attachment_id=?1", [id])?;
-                } else {
-                    let status = if text.is_some() { "silent" } else { "unavailable" };
-                    db.execute("INSERT OR REPLACE INTO session_attachment_transcription_status(attachment_id,status) VALUES (?1,?2)", params![id,status])?;
-                }
+            if updated == 0 {
+                return Ok(());
+            }
+            if words.is_some() {
+                db.execute("DELETE FROM session_attachment_transcription_status WHERE attachment_id=?1", [id])?;
+            } else {
+                db.execute("INSERT OR REPLACE INTO session_attachment_transcription_status(attachment_id,status) VALUES (?1,?2)", params![id,status])?;
             }
             Ok(())
         })

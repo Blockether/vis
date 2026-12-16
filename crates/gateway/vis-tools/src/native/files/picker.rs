@@ -77,13 +77,14 @@ impl FileGrant {
             {
                 relative = relative.replace('\\', "/");
             }
-            let bytes = match kind(&stat) {
-                FileType::Directory => {
-                    relative.push('/');
-                    String::new()
-                }
-                FileType::RegularFile => size(stat.st_size as u64),
-                _ => continue,
+            let file_type = kind(&stat);
+            let bytes = if file_type == FileType::Directory {
+                relative.push('/');
+                String::new()
+            } else if file_type == FileType::RegularFile {
+                size(stat.st_size.cast_unsigned())
+            } else {
+                continue;
             };
             rows.push(json!({"name":relative, "size":bytes, "age":"", "status":""}));
             if rows.len() == limit {

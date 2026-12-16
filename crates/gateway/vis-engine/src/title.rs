@@ -396,7 +396,7 @@ fn small_model(name: &str) -> bool {
 
 fn suggestion(answer: &str) -> Option<String> {
     let value: Value = serde_json::from_str(strip_code_fence(answer.trim())).ok()?;
-    let text = value["text"].as_str()?.trim();
+    let text = value.get("text")?.as_str()?.trim();
     (!text.is_empty()
         && !text.starts_with(['/', '!', '@'])
         && text.chars().count() <= 160
