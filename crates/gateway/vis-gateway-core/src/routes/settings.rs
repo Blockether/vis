@@ -266,6 +266,77 @@ pub(crate) async fn effective_setting(
     ))
 }
 
+/// Resolve routing and footer controls from one read, without loading the host catalog.
+pub(super) struct CreationSettings {
+    pub routing: Value,
+    pub fallback: bool,
+    pub controls: BTreeMap<String, Value>,
+}
+
+pub(super) async fn creation_settings(
+    g: &Gateway,
+    facts: &crate::store::SessionFacts,
+) -> Result<CreationSettings, ApiError> {
+    let session = &facts.session;
+    let scope = Target {
+        scope: "session".into(),
+        id: Some(session.id.clone()),
+        root: facts.root.clone(),
+        group: session.group_id.clone().map(|id| (id, String::new())),
+        provider: session
+            .model_pref
+            .as_ref()
+            .and_then(|pin| pin["provider"].as_str())
+            .map(str::to_owned),
+        project: None,
+        label: String::new(),
+    };
+    let inputs = SettingInputs::read(g, &scope).await?;
+    let project = inputs.config.project_raw();
+    let layers = inputs.layers(&scope, &project);
+    let mut result = CreationSettings {
+        routing: Value::Null,
+        fallback: true,
+        controls: BTreeMap::new(),
+    };
+    for spec in settings::builtins() {
+        let id = spec.id.as_str();
+        let row = match id {
+            "simplified_thinking_modes" => if inputs.sources.global {
+                ToggleRow::resolve(spec.clone(), &layers, usize::MAX)
+            } else {
+                let global = target(g, "global", None).await?;
+                let global_inputs = SettingInputs::read(g, &global).await?;
+                ToggleRow::resolve(
+                    spec.clone(),
+                    &global_inputs.layers(&global, &Value::Null),
+                    usize::MAX,
+                )
+            }
+            .wire("global"),
+            "model_routing" | "provider_fallback" => {
+                let resolved = ToggleRow::resolve(spec.clone(), &layers, usize::MAX);
+                if id == "model_routing" {
+                    result.routing = resolved.current().value.clone();
+                } else {
+                    result.fallback = resolved.current().value != false;
+                }
+                continue;
+            }
+            "reasoning_level" | "reasoning_effort" | "verbosity" | "thinking_summary"
+            | "codex_fast_mode" => ToggleRow::resolve(
+                inputs.with_default(&scope, spec.clone()),
+                &layers,
+                layers.len().saturating_sub(1),
+            )
+            .wire("session"),
+            _ => continue,
+        };
+        result.controls.insert(id.into(), row);
+    }
+    Ok(result)
+}
+
 /// Read the session values of the settings with these specs. Unlike the
 /// catalog, this does not ask the host for its settings.
 pub(crate) async fn session_spec_values(

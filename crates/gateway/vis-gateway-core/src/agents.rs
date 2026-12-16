@@ -1135,8 +1135,16 @@ async fn configured_routes(
     let snapshot = router
         .snapshot_scoped(crate::services::Probe::None, sid)
         .await?;
-    let routes = ordered_routes(&setting, &snapshot, |id| {
-        !is_cooled(gw, id) && router.route_available(id)
+    routes_from_snapshot(gw, &setting, &snapshot)
+}
+
+pub(crate) fn routes_from_snapshot(
+    gw: &Gateway,
+    setting: &Value,
+    snapshot: &Value,
+) -> Result<Option<Vec<ModelPin>>, ApiError> {
+    let routes = ordered_routes(setting, snapshot, |id| {
+        !is_cooled(gw, id) && gw.services().routing.route_available(id)
     });
     if routes.is_empty() && setting["mode"] == "custom" {
         return Err(ApiError::new(

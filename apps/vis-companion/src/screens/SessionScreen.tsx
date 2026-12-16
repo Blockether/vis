@@ -2079,27 +2079,28 @@ export function SessionScreen({
   const verbosityCycle = pendingCycles.verbosity?.target === settingsTarget ? pendingCycles.verbosity : undefined;
   const speedCycle = pendingCycles.codex_fast_mode?.target === settingsTarget ? pendingCycles.codex_fast_mode : undefined;
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const creation = useMemo(() => fresh ? client.cachedCreationControls(sid) : null, [client, fresh, sid]);
   const [reasoning, setReasoning] = useState<Toggle | null>(() =>
-    client.cachedSetting('reasoning_level', settingsTarget),
+    creation?.settings.reasoning_level ?? client.cachedSetting('reasoning_level', settingsTarget),
   );
   const [reasoningBusy, setReasoningBusy] = useState(false);
   // With simplified thinking modes off, the chip lists the model's exact levels and
   // saves the pick in `reasoning_effort`.
   const [reasoningEffort, setReasoningEffort] = useState<Toggle | null>(() =>
-    client.cachedSetting('reasoning_effort', settingsTarget),
+    creation?.settings.reasoning_effort ?? client.cachedSetting('reasoning_effort', settingsTarget),
   );
   // Only the gateway sets simplified thinking modes, so a session reads the global row.
   const [simplifiedThinking, setSimplifiedThinking] = useState<Toggle | null>(() =>
-    client.cachedSetting('simplified_thinking_modes'),
+    creation?.settings.simplified_thinking_modes ?? client.cachedSetting('simplified_thinking_modes'),
   );
   const [verbosity, setVerbosity] = useState<Toggle | null>(() =>
-    client.cachedSetting('verbosity', settingsTarget),
+    creation?.settings.verbosity ?? client.cachedSetting('verbosity', settingsTarget),
   );
   const [codexSpeed, setCodexSpeed] = useState<Toggle | null>(() =>
-    client.cachedSetting('codex_fast_mode', settingsTarget),
+    creation?.settings.codex_fast_mode ?? client.cachedSetting('codex_fast_mode', settingsTarget),
   );
   const [thinkingSummary, setThinkingSummary] = useState<Toggle | null>(() =>
-    client.cachedSetting('thinking_summary', settingsTarget),
+    creation?.settings.thinking_summary ?? client.cachedSetting('thinking_summary', settingsTarget),
   );
   // Switch writes in flight, by setting id. The screen applies their answers itself, so
   // their change notice does not read every control again.
@@ -2120,6 +2121,8 @@ export function SessionScreen({
   useEffect(() => {
     activeSettingsTarget.current = settingsTarget;
     let controller: AbortController | undefined;
+    // A complete creation snapshot needs no settings read until the first refresh.
+    const seeded = creation && [...RESPONSE_CONTROL_SETTINGS].every((id) => creation.settings[id]?.id === id);
     // The open read already names the default, so the mount refresh skips that read.
     const refresh = (readDefault = true) => {
       controller?.abort();
@@ -2129,21 +2132,23 @@ export function SessionScreen({
       const fail = () => {
         if (!signal.aborted) controlsFailedRef.current = true;
       };
-      void client.settingsItems(SCOPED_RESPONSE_CONTROL_SETTINGS, GLOBAL_RESPONSE_CONTROL_SETTINGS, settingsTarget, signal)
-        .then((rows) => {
-          if (signal.aborted) return;
-          for (const [id, receive] of [
-            ['reasoning_level', setReasoning],
-            ['verbosity', setVerbosity],
-            ['thinking_summary', setThinkingSummary],
-            ['codex_fast_mode', setCodexSpeed],
-            ['reasoning_effort', setReasoningEffort],
-            ['simplified_thinking_modes', setSimplifiedThinking],
-          ] as const) {
-            const toggle = rows[id];
-            if (toggle) receive(toggle);
-          }
-        }).catch(fail);
+      if (readDefault || !seeded) {
+        void client.settingsItems(SCOPED_RESPONSE_CONTROL_SETTINGS, GLOBAL_RESPONSE_CONTROL_SETTINGS, settingsTarget, signal)
+          .then((rows) => {
+            if (signal.aborted) return;
+            for (const [id, receive] of [
+              ['reasoning_level', setReasoning],
+              ['verbosity', setVerbosity],
+              ['thinking_summary', setThinkingSummary],
+              ['codex_fast_mode', setCodexSpeed],
+              ['reasoning_effort', setReasoningEffort],
+              ['simplified_thinking_modes', setSimplifiedThinking],
+            ] as const) {
+              const toggle = rows[id];
+              if (toggle) receive(toggle);
+            }
+          }).catch(fail);
+      }
       void client.router(signal).then((fleet) => {
         if (signal.aborted) return;
         setModelFleet(fleet);
@@ -2177,7 +2182,7 @@ export function SessionScreen({
       controller?.abort();
       reconnectControls.current = () => undefined;
     };
-  }, [client, settingsTarget]);
+  }, [client, settingsTarget, creation]);
 
   useEffect(() => {
     const state = controlsConnectRef.current;
@@ -2281,6 +2286,7 @@ export function SessionScreen({
     modelFleet?.[0];
   const modelInfo =
     modelProvider?.model_details?.find((model) => model.name === selectedModel) ??
+    (creation?.provider === activeProvider && creation?.detail?.name === selectedModel ? creation?.detail : null) ??
     modelProvider?.model_details?.find((model) => model.name === modelProvider.default_model) ??
     modelProvider?.model_details?.[0];
   // What the chip lists and SAYS: the optimistic pick while the write is in flight,

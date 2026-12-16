@@ -76,11 +76,58 @@ async fn preview_default(
     Ok(configured)
 }
 
+/// Use the same cached project catalog to choose the route and describe its controls.
+async fn creation_snapshot(
+    g: &Gateway,
+    facts: &crate::store::SessionFacts,
+) -> Result<(Value, Value), ApiError> {
+    let settings = super::settings::creation_settings(g, facts).await?;
+    let router = &g.services().routing;
+    let fleet = router
+        .snapshot_scoped(crate::services::Probe::None, &facts.session.id)
+        .await?;
+    let default =
+        if let Some(routes) = crate::agents::routes_from_snapshot(g, &settings.routing, &fleet)? {
+            routes.into_iter().next()
+        } else {
+            let configured = g.services().providers.session_default(facts).await?;
+            if settings.fallback {
+                router.preview_fallback(configured.as_ref()).or(configured)
+            } else {
+                configured
+            }
+        };
+    let model = json!({"model":facts.session.model_pref,"default":default});
+    let active = facts
+        .session
+        .model_pref
+        .as_ref()
+        .unwrap_or(&model["default"]);
+    let detail = fleet["providers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|row| row["id"] == active["provider"])
+        .and_then(|row| row["model_details"].as_array())
+        .and_then(|models| models.iter().find(|row| row["name"] == active["model"]));
+    Ok((model, json!({"settings":settings.controls,"detail":detail})))
+}
+
 pub(super) async fn model_snapshot(
     g: &Gateway,
     facts: &crate::store::SessionFacts,
-) -> Result<Value, ApiError> {
-    Ok(json!({"model":facts.session.model_pref,"default":preview_default(g, facts).await?}))
+    creating: bool,
+    fields: &mut serde_json::Map<String, Value>,
+) -> Result<(), ApiError> {
+    let model = if creating {
+        let (model, controls) = creation_snapshot(g, facts).await?;
+        fields.insert("response_controls".into(), controls);
+        model
+    } else {
+        json!({"model":facts.session.model_pref,"default":preview_default(g, facts).await?})
+    };
+    fields.insert("model_settings".into(), model);
+    Ok(())
 }
 
 fn pin_text(value: &Value) -> Result<Option<&str>, ApiError> {

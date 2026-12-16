@@ -315,8 +315,7 @@ async fn open_session(
         fields.insert("live_views".into(), views);
     }
     if include.has("model") {
-        let model = super::models::model_snapshot(g, s).await?;
-        fields.insert("model_settings".into(), model);
+        super::models::model_snapshot(g, s, req.method == "POST", &mut fields).await?;
     }
     if include.has("slashes") {
         let channel = super::extensions::slash_channel(req)?;

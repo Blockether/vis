@@ -616,19 +616,33 @@ describe('composer response controls', () => {
     await waitFor(() => expect(chip()).toHaveTextContent('openai-codex/gpt-6-astra'));
   });
 
-  it('shows the created session model on the first frame before the open read', async () => {
+  it('shows the model and response controls on the first frame without a settings read', async () => {
     const gateway = new GatewayClient({ url: 'http://created-model.example.com' });
     const codex = { provider: 'openai-codex', model: 'gpt-6.3-astra' };
     const fetchMock = vi.fn().mockResolvedValue(Response.json({
       id: 'created', model_settings: { model: null, default: codex },
+      response_controls: {
+        detail: { name: codex.model, verbosity_style: 'openai-text' },
+        settings: {
+          reasoning_level: toggle('reasoning_level', 'Reasoning effort', 'balanced', ['quick', 'balanced', 'deep']),
+          reasoning_effort: toggle('reasoning_effort', 'Thinking', 'medium', ['low', 'medium']),
+          verbosity: toggle('verbosity', 'Verbosity', 'low', ['low', 'medium', 'high']),
+          codex_fast_mode: toggle('codex_fast_mode', 'Speed', 'normal', ['normal', 'fast', 'ultrafast']),
+          simplified_thinking_modes: { id: 'simplified_thinking_modes', type: 'boolean', enabled: true },
+          thinking_summary: { id: 'thinking_summary', type: 'boolean', enabled: false },
+        },
+      },
     }));
     vi.stubGlobal('fetch', fetchMock);
     const created = await gateway.createSession({});
     expect(fetchMock).toHaveBeenCalledOnce();
+    const settingsItems = vi.fn(async () => ({}));
     renderSessionScreen({
       fresh: true,
       session: sessionFixture({ id: created.id }),
       client: {
+        cachedCreationControls: gateway.cachedCreationControls.bind(gateway),
+        settingsItems,
         cachedSessionModel: gateway.cachedSessionModel.bind(gateway),
         cachedDefaultModel: gateway.cachedDefaultModel.bind(gateway),
         defaultModel: () => Promise.resolve(codex),
@@ -636,6 +650,10 @@ describe('composer response controls', () => {
     });
     expect(screen.getByRole('button', { name: 'Change provider and model' }))
       .toHaveTextContent('openai-codex/gpt-6.3-astra');
+    expect(screen.getByRole('button', { name: /reasoning effort — balanced/i })).toBeVisible();
+    expect(screen.getByRole('button', { name: /verbosity — low/i })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Speed — normal' })).toBeVisible();
+    expect(settingsItems).not.toHaveBeenCalled();
   });
 
   // User report, session af4557e1-f87e-4f62-8328-9fd831ed807a: the chip named sol while the

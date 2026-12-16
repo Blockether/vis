@@ -69,6 +69,7 @@ import type {
   ProviderResetOutcome,
   ProviderPreset,
   ProviderStatus,
+  RouterModelDetails,
   RouterProvider,
   GatewayAttachment,
   GatewayCapabilities,
@@ -1088,6 +1089,15 @@ const healthAnswers = new Map<string, { at: number; answer: GatewayHealth }>();
 const asrReads = new Map<string, Promise<VoiceModelState>>();
 const asrAnswers = new Map<string, { at: number; state?: VoiceModelState }>();
 const ASR_SHARE_MS = 2_000;
+interface CreationControls {
+  settings: Partial<Record<string, Toggle>>;
+  detail: RouterModelDetails | null;
+  provider?: string;
+}
+
+// A short handoff across clients, not a second persistent settings cache.
+const creationControls = new Map<string, CreationControls>();
+
 interface SessionModelAnswer {
   model?: ModelPref | null;
   default?: ModelPref | null;
@@ -3916,6 +3926,10 @@ export class GatewayClient {
     return `${this.snapshotKey('model', sid)}\u0000${this.token ?? ''}`;
   }
 
+  cachedCreationControls(sid: string): CreationControls | null {
+    return creationControls.get(this.sessionModelReadKey(sid)) ?? null;
+  }
+
   private readSessionModel(sid: string, signal?: AbortSignal): Promise<SessionModelAnswer | null> {
     const key = this.sessionModelReadKey(sid);
     return sharedRead(sessionModelReads, key, () => this.request<{ model_settings: SessionModelAnswer }>(
@@ -5269,7 +5283,10 @@ export class GatewayClient {
     runtimeId?: string;
     idempotencyKey?: string;
   }): Promise<SessionCreated> {
-    const session = await this.request<SessionCreated & { model_settings: SessionModelAnswer }>('POST', '/v1/sessions?include=model', {
+    const session = await this.request<SessionCreated & {
+      model_settings: SessionModelAnswer;
+      response_controls?: CreationControls;
+    }>('POST', '/v1/sessions?include=model', {
       title: opts.title,
       channel: opts.channel ?? 'web',
       root: opts.root,
@@ -5280,6 +5297,17 @@ export class GatewayClient {
       runtime_id: opts.runtimeId,
       idempotency_key: opts.idempotencyKey,
     } satisfies Partial<Record<keyof SessionCreateFields, unknown>>);
+    if (session.response_controls) {
+      const key = this.sessionModelReadKey(session.id);
+      const controls = {
+        ...session.response_controls,
+        provider: (session.model_settings.model ?? session.model_settings.default)?.provider ?? undefined,
+      };
+      creationControls.set(key, controls);
+      setTimeout(() => {
+        if (creationControls.get(key) === controls) creationControls.delete(key);
+      }, 10_000);
+    }
     // Seed both routes before the caller opens the new session.
     this.noteSessionModel(session.id, session.model_settings.model ?? null);
     this.noteSessionDefaultModel(session.id, session.model_settings.default ?? null);

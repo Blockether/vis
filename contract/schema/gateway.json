@@ -12043,6 +12043,28 @@
         "model_settings": {
           "$ref": "#/$defs/session_model"
         },
+        "response_controls": {
+          "description": "Response settings and selected model capabilities on creation with include=model.",
+          "type": "object",
+          "required": [
+            "settings",
+            "detail"
+          ],
+          "properties": {
+            "settings": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/setting"
+              }
+            },
+            "detail": {
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          }
+        },
         "slashes": {
           "$ref": "#/$defs/session_slashes"
         },

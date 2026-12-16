@@ -33,6 +33,20 @@ impl Routing for TestRouting {
         assert_eq!(probe, Probe::Changed);
         Box::pin(async { Ok(json!({"providers":[]})) })
     }
+    fn snapshot_scoped<'a>(&'a self, probe: Probe, _session: &'a str) -> ApiFuture<'a, Value> {
+        assert_eq!(probe, Probe::None);
+        Box::pin(async {
+            let presets: Value = serde_json::from_str(include_str!(
+                "../../../../../contract/engine/model-presets.json"
+            ))
+            .unwrap();
+            let pick = &presets["balanced"][0];
+            Ok(
+                json!({"providers":[{"id":pick["provider"],"models":[pick["model"]],
+                "model_details":[{"name":pick["model"],"verbosity_style":"openai-text"}]}]}),
+            )
+        })
+    }
     fn default_model(&self) -> ApiFuture<'_, ModelPin> {
         Box::pin(async {
             Ok(ModelPin {
@@ -709,7 +723,7 @@ async fn m1_schema_answers_and_store_writes() {
     )
     .await;
     let gid = group["id"].as_str().unwrap();
-    let path = "/v1/sessions?include=resume";
+    let path = "/v1/sessions?include=resume,model";
     for id in [
         json!(true),
         json!(" "),
@@ -759,6 +773,23 @@ async fn m1_schema_answers_and_store_writes() {
     .await;
     let again = call(&g, "POST", path, input, 201, Some("session_created")).await;
     assert_eq!(created, again);
+    let detail = &created["response_controls"]["detail"];
+    assert_eq!(detail["verbosity_style"], "openai-text");
+    assert_eq!(
+        detail["name"],
+        created["model_settings"]["default"]["model"]
+    );
+    let controls = &created["response_controls"]["settings"];
+    for id in [
+        "reasoning_level",
+        "reasoning_effort",
+        "thinking_summary",
+        "verbosity",
+        "codex_fast_mode",
+        "simplified_thinking_modes",
+    ] {
+        assert_eq!(controls[id]["id"], id);
+    }
     assert_eq!(created["runtime_id"], "alt-guest7");
     assert_eq!(events.calls.get(), 1);
     let sid = created["id"].as_str().unwrap();
@@ -855,7 +886,7 @@ async fn m1_schema_answers_and_store_writes() {
     let cached = call(
         &g,
         "POST",
-        "/v1/sessions?include=resume",
+        "/v1/sessions?include=resume,model",
         json!({
             "idempotency_key":"m1-test-key", "title":"Retry", "runtime_id":"bad/runtime"
         }),
