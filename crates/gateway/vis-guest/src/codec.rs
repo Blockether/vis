@@ -41,7 +41,6 @@ pub struct Decoder {
     framing: Framing,
     buffer: Vec<u8>,
     limit: Option<usize>,
-    scanned: usize,
 }
 
 impl Decoder {
@@ -60,44 +59,64 @@ impl Decoder {
         bytes: &[u8],
         mut emit: impl FnMut(T),
     ) -> Result<(), Error> {
+        if matches!(self.framing, Framing::Lines) {
+            return self.lines(bytes, emit);
+        }
         self.buffer.extend_from_slice(bytes);
         let mut start = 0;
-        loop {
-            let available = self.buffer.get(start..).unwrap_or_default();
-            let (prefix, size, consumed) = match self.framing {
-                Framing::Lines => {
-                    let Some(end) = available
-                        .get(self.scanned..)
-                        .unwrap_or_default()
-                        .iter()
-                        .position(|&b| b == b'\n')
-                    else {
-                        self.scanned = available.len();
-                        self.check(self.scanned)?;
-                        break;
-                    };
-                    let size = self.scanned + end;
-                    (0, size, size + 1)
-                }
-                Framing::Length => {
-                    let Some(prefix) = available.first_chunk::<4>() else {
-                        break;
-                    };
-                    let size = u32::from_be_bytes(*prefix) as usize;
-                    (4, size, size.checked_add(4).ok_or(Error::TooLong)?)
-                }
-            };
+        let mut available = self.buffer.as_slice();
+        while let Some(prefix) = available.first_chunk::<4>() {
+            let size = u32::from_be_bytes(*prefix) as usize;
             self.check(size)?;
-            let Some(payload) = available.get(prefix..prefix + size) else {
+            let consumed = size.checked_add(4).ok_or(Error::TooLong)?;
+            let Some(payload) = available.get(4..consumed) else {
                 break;
             };
-            if !matches!(self.framing, Framing::Lines) || !blank(payload) {
-                emit(serde_json::from_slice(payload).map_err(Error::Json)?);
-            }
+            emit(serde_json::from_slice(payload).map_err(Error::Json)?);
             start += consumed;
-            self.scanned = 0;
+            available = available.get(consumed..).unwrap_or_default();
         }
         self.buffer.drain(..start);
+        Ok(())
+    }
+
+    fn lines<T: DeserializeOwned>(
+        &mut self,
+        mut bytes: &[u8],
+        mut emit: impl FnMut(T),
+    ) -> Result<(), Error> {
+        use std::io::BufRead;
+
+        while !bytes.is_empty() {
+            let chunk = bytes;
+            // A slice reader skips to the delimiter without copying the line.
+            let count = bytes
+                .skip_until(b'\n')
+                .map_err(serde_json::Error::io)
+                .map_err(Error::Json)?;
+            let part = chunk.get(..count).unwrap_or_default();
+            let Some(line) = part.strip_suffix(b"\n") else {
+                self.check(self.buffer.len() + part.len())?;
+                self.buffer.extend_from_slice(part);
+                break;
+            };
+            self.check(self.buffer.len() + line.len())?;
+            let payload = if self.buffer.is_empty() {
+                line
+            } else {
+                self.buffer.extend_from_slice(line);
+                self.buffer.as_slice()
+            };
+            if !blank(payload) {
+                emit(serde_json::from_slice(payload).map_err(Error::Json)?);
+            }
+            // Keep up to four pump reads, not the largest reply of the session.
+            if self.buffer.capacity() > 64 * 1024 {
+                self.buffer = Vec::new();
+            } else {
+                self.buffer.clear();
+            }
+        }
         Ok(())
     }
 
@@ -125,6 +144,12 @@ impl Decoder {
 }
 
 fn blank(bytes: &[u8]) -> bool {
+    if bytes
+        .first()
+        .is_some_and(|b| b.is_ascii() && !b.is_ascii_whitespace())
+    {
+        return false;
+    }
     str::from_utf8(bytes).is_ok_and(|s| s.chars().all(char::is_whitespace))
 }
 
@@ -150,6 +175,32 @@ mod tests {
         }
         assert!(decoder.finish::<T>().unwrap().is_none());
         assert_eq!(frames, std::slice::from_ref(expected));
+    }
+
+    #[test]
+    fn lines_only_buffer_fragments_and_release_large_replies() {
+        let mut decoder = codec::Decoder::default();
+        decoder.push::<u8>(b"1\n2\n", |_| {}).unwrap();
+        assert_eq!(decoder.buffer.capacity(), 0);
+        decoder
+            .push::<u8>(&vec![b' '; 1024 * 1024], |_| panic!())
+            .unwrap();
+        let mut frames = Vec::new();
+        decoder.push::<u8>(b"3\n4\n5", |n| frames.push(n)).unwrap();
+        assert_eq!(frames, [3, 4]);
+        assert!(decoder.buffer.capacity() <= 65536);
+        assert_eq!(decoder.finish::<u8>().unwrap(), Some(5));
+    }
+
+    #[test]
+    fn line_limit_excludes_newline_but_counts_prior_chunks() {
+        let mut decoder = codec::Decoder::new(codec::Framing::Lines, Some(2));
+        decoder.push::<u8>(b"1", |_| panic!()).unwrap();
+        decoder.push::<u8>(b"2\n34", |n| assert_eq!(n, 12)).unwrap();
+        assert!(matches!(
+            decoder.push::<u8>(b"5\n", |_| panic!()),
+            Err(codec::Error::TooLong)
+        ));
     }
 
     #[test]
