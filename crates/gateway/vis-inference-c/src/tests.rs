@@ -196,6 +196,40 @@ fn a_missing_wav_is_a_load_error() {
 }
 
 #[test]
+fn split_prefers_a_long_pause_to_a_shorter_deeper_dip() {
+    for level in [0.2, 0.002] {
+        let mut pcm = vec![level; 24 * 16_000];
+        pcm[9 * 16_000..10 * 16_000].fill(level * 0.05);
+        pcm[16 * 16_000..16 * 16_000 + 5120].fill(0.0);
+        let cut = 9 * 16_000 + 8000;
+        assert_eq!(split(&pcm, 20.0).unwrap(), [0..cut, cut..pcm.len()]);
+    }
+}
+
+#[test]
+fn split_keeps_the_late_dip_for_short_pauses() {
+    let mut pcm = vec![0.2; 24 * 16_000];
+    pcm[9 * 16_000..9 * 16_000 + 12_800].fill(0.0);
+    pcm[16 * 16_000..16 * 16_000 + 5120].fill(0.0);
+    let spans = split(&pcm, 20.0).unwrap();
+    assert!((16 * 16_000..16 * 16_000 + 5120).contains(&spans[0].end));
+}
+
+#[test]
+fn split_checks_the_tail_but_leaves_short_recordings_intact() {
+    let mut pcm = vec![0.2; 27 * 16_000];
+    pcm[7 * 16_000..8 * 16_000].fill(0.0);
+    pcm[17 * 16_000..19 * 16_000].fill(0.0);
+    let first = 7 * 16_000 + 8000;
+    let second = 18 * 16_000;
+    assert_eq!(
+        split(&pcm, 20.0).unwrap(),
+        [0..first, first..second, second..pcm.len()]
+    );
+    assert_eq!(split(&pcm[..second], 20.0).unwrap(), vec![0..second]);
+}
+
+#[test]
 #[expect(
     clippy::as_conversions,
     reason = "test tone: the sample index becomes the phase"

@@ -1678,7 +1678,7 @@ int tstt_transcribe(tstt_model *m, const float *audio, int n_samples, char *out,
 }
 
 /* ------------------------------------------------------------------ core chunked transcription */
-/* Splits long audio at quietest 300 ms energy dips (O(1) scratch, zero audio copy, float32 only) and runs chunks
+/* Splits long audio at pauses (O(1) scratch, zero audio copy, float32 only) and runs chunks
  * concurrently over the model's thread pool using one shared immutable model and per-worker tstt_state. */
 typedef struct { int start, len; } chunk_span_t;
 typedef struct {
@@ -1708,7 +1708,29 @@ static float frame_energy(const float *x, int n) {
     return s / (float)n;
 }
 
-/* Chunk boundaries at the quietest 300 ms (15-frame) energy dip in the last 40% of each window of max_f 20 ms frames.
+/* Take the first full second of quiet after three seconds of context. A frame
+ * is quiet below one tenth of the window RMS, independent of microphone gain.
+ * Do not split off trailing silence or leave less than two seconds of audio. */
+static int pause_center(const float *audio, int max_f, int remaining) {
+    const int CF = 320, second = 50; /* 20 ms frames */
+    const int frames = remaining / CF < max_f ? remaining / CF : max_f;
+    if (frames < 6 * second || remaining <= 6 * second * CF) return 0;
+    double sum = 0;
+    for (int f = 0; f < frames; f++) sum += frame_energy(audio + f * CF, CF);
+    if (sum == 0) return 0;
+    const double quiet = 0.01 * sum / frames;
+    int run = 0, f = 3 * second;
+    for (; f < frames; f++) {
+        if (frame_energy(audio + f * CF, CF) <= quiet) run++;
+        else if (run >= second) break;
+        else run = 0;
+    }
+    if (run < second || (f == frames && remaining <= max_f * CF)) return 0;
+    const int center = f - run / 2;
+    return remaining - center * CF >= 2 * second * CF ? center : 0;
+}
+
+/* Without a pause, fall back to the quietest 300 ms dip in the last 40%.
  * Returns the span count and a malloc'd array in *out, or -1. */
 static int find_spans(const float *audio, int n_samples, int max_f, chunk_span_t **out) {
     const int CF = 320, max_s = max_f * CF;
@@ -1724,6 +1746,13 @@ static int find_spans(const float *audio, int n_samples, int max_f, chunk_span_t
             chunk_span_t *ns = (chunk_span_t *)realloc(spans, sizeof *spans * (size_t)cap_sp);
             if (!ns) { free(spans); return -1; }
             spans = ns;
+        }
+        /* A long recording can still have several speakers in its final window. */
+        const int pause = pause_center(audio + s0, max_f, rem);
+        if (pause) {
+            spans[n_sp++] = (chunk_span_t){s0, pause * CF};
+            f0 += pause;
+            continue;
         }
         if (rem <= max_s) {
             spans[n_sp++] = (chunk_span_t){s0, rem};

@@ -16,7 +16,8 @@ pub(crate) const LIVE_RATE: u32 = 24_000;
 /// Live chunk: 640 ms gave the lowest error of the streaming sizes (Polish FLEURS 9.6% against 12.1% at 160 ms).
 const CHUNK_MS: u32 = 640;
 /// Longest window of one full-context decode; attention cost grows with its square.
-const WINDOW_S: f32 = 20.0;
+const WINDOW_S: u16 = 20;
+const MARGIN: usize = 300 * MS;
 const MS: usize = vis_inference_c::VAD_HOP / 10;
 
 fn threads() -> usize {
@@ -185,27 +186,34 @@ fn decode(
 ) -> Result<Value, String> {
     let mut spans = Vec::new();
     for window in windows {
-        for part in vis_inference_c::split(
+        let parts = vis_inference_c::split(
             pcm.get(window.clone()).ok_or("Invalid speech window")?,
-            WINDOW_S,
+            f32::from(WINDOW_S),
         )
-        .map_err(failed)?
-        {
-            spans.push(
+        .map_err(failed)?;
+        let split = parts.len() > 1;
+        for part in parts {
+            spans.push((
                 window.start.saturating_add(part.start)..window.start.saturating_add(part.end),
-            );
+                split,
+            ));
         }
     }
     let mut chunks = Vec::with_capacity(spans.len());
-    for (index, span) in spans.iter().enumerate() {
+    for (index, (span, split)) in spans.iter().enumerate() {
         let part = &pcm[span.clone()];
         let mut text = transcribe(part).map_err(failed)?;
         // A tight cut can yield only blanks. Try one quiet margin on each side,
         // but never send that padding to the transcript clock or the live stream.
-        if text.trim().is_empty() && part.len() <= 5000 * MS && (context.speech)(part) {
-            let mut padded = vec![0.; 300 * MS];
+        let retry_limit = if *split {
+            usize::from(WINDOW_S) * 1000 * MS - 2 * MARGIN
+        } else {
+            5000 * MS
+        };
+        if text.trim().is_empty() && part.len() <= retry_limit && (context.speech)(part) {
+            let mut padded = vec![0.; MARGIN];
             padded.extend_from_slice(part);
-            padded.extend(std::iter::repeat_n(0., 300 * MS));
+            padded.extend(std::iter::repeat_n(0., MARGIN));
             text = transcribe(&padded).map_err(failed)?;
         }
         if let Cow::Owned(spelling) = context.lexicon.recognized(&text) {
@@ -462,6 +470,37 @@ mod tests {
         assert_eq!(
             row,
             crate::transcript::render_timed(&[(0., 2., "Tak.".into())])
+        );
+    }
+
+    #[test]
+    fn retry_blank_split_speech_within_the_window_limit() {
+        let mut pcm = vec![0.1; 24 * 16_000];
+        pcm[9 * 16_000..11 * 16_000].fill(0.0);
+        let mut lengths = Vec::new();
+        let row = decode(
+            &pcm,
+            std::slice::from_ref(&(0..pcm.len())),
+            context(),
+            |part| {
+                lengths.push(part.len());
+                Ok(match part.len() {
+                    169_600 => "Tak.",
+                    224_000 => "Dalej.",
+                    _ => "",
+                }
+                .into())
+            },
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(lengths, [160_000, 169_600, 224_000]);
+        assert_eq!(
+            row,
+            crate::transcript::render_timed(&[
+                (0., 10., "Tak.".into()),
+                (10., 24., "Dalej.".into())
+            ])
         );
     }
 
