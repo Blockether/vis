@@ -14,7 +14,7 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
   className?: string;
   /** The panel that holds the chosen tab; a screen that scrolls inside it sizes it here. */
   panelClassName?: string;
-  bar?: { className: string; actions?: ReactNode };
+  bar?: { className: string; tabClassName?: string; actions?: ReactNode };
 }) {
   const id = useId();
   const selectedAt = choices.findIndex((choice) => choice.id === selected);
@@ -36,6 +36,7 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
           className={cn(
             'app-focus-ring shrink-0 px-3 font-mono text-ui',
             choice.icon && 'inline-flex items-center gap-1.5',
+            bar?.tabClassName,
             bar
               ? index === selectedAt
                 ? 'bg-accent font-bold text-accent-foreground'

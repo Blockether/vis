@@ -32,7 +32,7 @@ export function SessionSidebar({ client, sid, selected, onSelect, onOpen, onClos
     <aside aria-label="Session sidebar" className="relative flex h-full min-h-0 min-w-0 flex-col bg-panel text-fg">
       <Tabs label="Session sidebar" choices={choices} selected={active} onSelect={onSelect}
         className="flex min-h-0 flex-1 flex-col space-y-0"
-        bar={{ className: cn(sessionBarClass(), 'min-h-8'), actions: (
+        bar={{ className: cn(sessionBarClass(), 'min-h-8'), tabClassName: 'px-1.5 gap-1 leading-3.5', actions: (
           <div className="flex shrink-0 items-center gap-1 pr-1">
             <div className="contents" ref={setActions} />
             <CloseButton className="after:size-8" aria-label="Close right sidebar" onClick={onClose} />
