@@ -103,6 +103,18 @@ export function ComposerEditor({
     boxRef.current?.normalize();
   }, [markKey]);
 
+  // The portal gives the chip its width after selection placement. Reveal a new
+  // last row once, not on selection changes or renders during a finger scroll.
+  useLayoutEffect(() => {
+    const last = chips.at(-1);
+    const editor = editorRef.current;
+    if (!last || !editor || editor.ownerDocument.activeElement !== editor) return;
+    const stop = editor.lastChild;
+    if (!isCaretStop(stop) || stop.previousSibling !== last.host) return;
+    const selection = editor.ownerDocument.getSelection();
+    if (selection?.isCollapsed && stop.contains(selection.anchorNode)) editor.scrollTop = editor.scrollHeight;
+  }, [chips, editorRef]);
+
   const byToken = new Map(marks.map((mark) => [mark.token, mark]));
   const viewed = viewing ? byToken.get(viewing) : undefined;
   return (

@@ -47,6 +47,28 @@ function mount(text: string, props: Parameters<typeof Composer>[0] = {}) {
 }
 
 describe('ComposerEditor', () => {
+  it('reveals a wrapped image at the caret once, then leaves touch scrolling alone', () => {
+    const { editor, rerender } = mount('line\n'.repeat(12), { marks: [] });
+    editor.focus();
+    let top = 112;
+    Object.defineProperties(editor, {
+      scrollHeight: { get: () => editor.querySelector('[data-mark] button') ? 208 : 192 },
+      clientHeight: { value: 80 },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => { top = Math.min(value, editor.scrollHeight - editor.clientHeight); },
+      },
+    });
+    act(() => { editor.value += image.token; });
+    rerender(<Composer marks={[image]} />);
+    expect(editor.scrollTop).toBe(128);
+    editor.scrollTop = 32;
+    fireEvent.scroll(editor);
+    fireEvent(document, new Event('selectionchange'));
+    rerender(<Composer marks={[{ ...image }]} />);
+    expect(editor.scrollTop).toBe(32);
+  });
+
   it('dismisses the keyboard when opening an image chip', () => {
     const { editor, getByRole } = mount(image.token);
     act(() => editor.focus());
