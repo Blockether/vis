@@ -2,6 +2,29 @@
 
 What each TestFlight build changed. Edit before uploading; the release script never rewrites an existing entry.
 
+## 1.8.0 (12595) — 2026-12-16
+<!-- commit: 57e2d468f6872f1cbd792fbc714d39e672e9327f -->
+
+- The Prompt audit title and close button now use the same readable color on a panel background.
+- Phones show a single header row without sender status, left-aligned text and no outline rail.
+- Opening a picture from a message or draft hides the keyboard.
+- Language tools use format to write files and check to report issues.
+- Open installed session apps from Companion before they have a live view.
+- The model chip now shows the model a session without a pinned model really uses, also after a model runs out of quota.
+- Changing a dropdown value no longer shifts the text beside it in Settings.
+- On narrow screens the message rail stays faintly visible and brightens when you scroll or tap it.
+- If a queued message cannot open for editing, the reason appears beside it.
+- Rotating an iPhone no longer leaves the header offscreen and a blank space below the composer.
+- Live voice in Companion detects speech independently of the device language and keeps words repeated across recording windows.
+- Dictation now corrects its live preview using longer stretches of speech before adding words to your draft.
+- Context metrics now distinguish estimates from measurements after folds, count images and include emergency summary costs in session totals.
+- On iOS and Android, swipe left on the session title for older sessions or right for newer ones.
+- Arrow keys move between rows of chips, and deleting selected images removes them from the outgoing message.
+- Moving, selecting, pasting and deleting next to chips no longer adds stray line breaks or moves the cursor to the end.
+- Keep spaces typed before a leading paste or image chip on the same line.
+- TestFlight now shows user-facing changes instead of commit titles and version numbers.
+- Companion now shows a player for MP4, M4V and MOV files attached without a specific media type.
+
 ## 1.7.1 (12511) — 2026-12-15
 <!-- commit: 1cdaa6e896f36d57d26447a618ebb1189a3b4b28 -->
 
