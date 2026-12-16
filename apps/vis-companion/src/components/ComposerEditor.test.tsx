@@ -69,6 +69,22 @@ describe('ComposerEditor', () => {
     expect(editor.scrollTop).toBe(32);
   });
 
+  it('places the caret after the pasted image once its buttons have width', () => {
+    const { editor, rerender } = mount('text ', { marks: [] });
+    editor.focus();
+    act(() => { editor.value += image.token; });
+    const selection = document.getSelection()!;
+    const collapse = vi.spyOn(selection, 'collapse');
+    try {
+      rerender(<Composer marks={[image]} />);
+      const stop = editor.querySelector('[data-mark]')!.nextSibling!;
+      expect(collapse).toHaveBeenCalledWith(stop.firstChild, 1);
+      expect(editor.selectionStart).toBe(editor.textLength);
+    } finally {
+      collapse.mockRestore();
+    }
+  });
+
   it('dismisses the keyboard when opening an image chip', () => {
     const { editor, getByRole } = mount(image.token);
     act(() => editor.focus());

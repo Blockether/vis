@@ -112,7 +112,12 @@ export function ComposerEditor({
     const stop = editor.lastChild;
     if (!isCaretStop(stop) || stop.previousSibling !== last.host) return;
     const selection = editor.ownerDocument.getSelection();
-    if (selection?.isCollapsed && stop.contains(selection.anchorNode)) editor.scrollTop = editor.scrollHeight;
+    if (!selection?.isCollapsed || !stop.contains(selection.anchorNode)) return;
+    editor.scrollTop = editor.scrollHeight;
+    // WebKit can paint the caret at the empty host's old position after a wrap.
+    if (stop.firstChild instanceof Text && stop.firstChild.data === caretAnchor) {
+      selection.collapse(stop.firstChild, caretAnchor.length);
+    }
   }, [chips, editorRef]);
 
   const byToken = new Map(marks.map((mark) => [mark.token, mark]));
