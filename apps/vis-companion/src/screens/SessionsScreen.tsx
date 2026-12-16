@@ -1861,18 +1861,24 @@ export function SessionsScreen({
     [forgetSessions],
   );
 
-  // A project's own menu acts on the machine that holds it. A new name or folder is
-  // read back from the gateway, so the header shows what the machine stored.
+  // Rename only the affected project. The next poll reconciles the overview.
   const projectActions = useMemo<ProjectActions>(
     () => ({
       rename: async (conn, group, name) => {
         await clientFor(conn).updateProject(group.projectId, { name });
-        await load();
+        patchMachine(machineKey(conn), (machine) => {
+          const overview = machine.overview;
+          if (!overview) return machine;
+          const projects = overview.projects.map((entry) =>
+            entry.project_id === group.projectId ? { ...entry, name } : entry,
+          );
+          return { ...machine, overview: { ...overview, projects } };
+        });
       },
       move: (conn, group, at) => setProjectFolder({ conn, at, project: group }),
       remove: (conn, group) => removeProject(group, conn),
     }),
-    [load, removeProject],
+    [patchMachine, removeProject],
   );
 
   const startDelete = useCallback(

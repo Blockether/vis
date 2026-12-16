@@ -1,7 +1,6 @@
 /** One project's band, its session rows, and how that project is paged. */
 
 import {
-  Fragment,
   memo,
   useCallback,
   useEffect,
@@ -129,7 +128,7 @@ type MenuStep =
   | { kind: 'colour'; id: string }
   | { kind: 'project' }
   | { kind: 'drop-project' }
-  | { kind: 'archive-all'; ids?: string[]; count: number; working: number }
+  | { kind: 'archive-all'; ids?: string[]; preview: string[]; working: number }
   | { kind: 'archived-all'; archived: number; working: number }
 
 /** One group as a band paints it: the gateway's row, or what a row itself said. */
@@ -527,18 +526,17 @@ function NameField({
     saving.current = false;
     setBusy(false);
   };
+  if (busy) return <span aria-busy="true" className={cn('min-w-0 truncate', face)}>{draft.trim()}</span>;
   return (
     <span className="flex min-w-0 flex-1 flex-col justify-center py-1.5">
       <EditableNameField
         ref={inputRef}
         autoFocus
-        aria-busy={busy}
         aria-label={`Rename ${name}`}
         autoCapitalize="sentences"
         autoCorrect="off"
         face={face}
         fit="track"
-        readOnly={busy}
         value={draft}
         onFocus={(event) => {
           if (!selectOnFocus.current) return;
@@ -1324,11 +1322,12 @@ export const ProjectGroup = memo(function ProjectGroup({
     () => new Set(shownGroups.filter((group) => group.archived_at != null).map((group) => group.id)),
     [shownGroups],
   );
+  const [pendingBulk, setPendingBulk] = useState<ReadonlySet<string> | null>(null);
   const [pendingArchives, setPendingArchives] = useState<ReadonlySet<string>>(() => new Set());
   const paints = useCallback(
     (session: Session) => {
       if (searching) return true;
-      if (pendingArchives.has(session.id)) return false;
+      if (pendingArchives.has(session.id) || pendingBulk?.has(session.id)) return false;
       const gid = typeof session.group_id === 'string' ? session.group_id : '';
       if (!gid) return sessionIsArchived(session) === isSessionRevealing;
       const archivedByGroup =
@@ -1337,7 +1336,7 @@ export const ProjectGroup = memo(function ProjectGroup({
           : archivedGroupIds.has(gid);
       return (sessionIsArchived(session) || archivedByGroup) === isGroupRevealing;
     },
-    [searching, pendingArchives, groupArchive, archivedGroupIds, isGroupRevealing, isSessionRevealing],
+    [searching, pendingArchives, pendingBulk, groupArchive, archivedGroupIds, isGroupRevealing, isSessionRevealing],
   );
   // Keep the gateway order as liveness and content recency change on this page.
   const rows = useMemo(() => {
@@ -1415,7 +1414,15 @@ export const ProjectGroup = memo(function ProjectGroup({
   ]);
   // Every row this project is painting: the shelves, and the page under them. A verb
   // aimed at a row - a drop, a `Move...` - has to find it wherever it stands.
-  const painted = useMemo(() => [...shelved, ...rows], [shelved, rows]);
+  const [pendingMoves, setPendingMoves] = useState<ReadonlyMap<string, string | null>>(() => new Map());
+  const painted = useMemo(() => {
+    const all = [...shelved, ...rows];
+    if (!pendingMoves.size) return all;
+    return all.map((row) => {
+      const gid = pendingMoves.get(row.id);
+      return gid === undefined ? row : { ...row, group_id: gid };
+    });
+  }, [shelved, rows, pendingMoves]);
   useEffect(() => {
     // The project shrank under the pager (a deletion, a smaller step): the page that
     // no longer exists becomes the first one rather than the last one a reader never
@@ -1712,6 +1719,8 @@ export const ProjectGroup = memo(function ProjectGroup({
     ids: string[];
     section?: SelectionSection;
   } | null>(null);
+  // Keep the source selection until the batch settles, even if every row has left it.
+  const [movingSelection, setMovingSelection] = useState<typeof selection>(null);
   const section = selection?.section;
   const sectionRows = section === null ? nestAgentSessions(listed)
     : section !== undefined && !searching && bands.some((band) => band.id === section) && isGroupOpen(section)
@@ -1886,7 +1895,7 @@ export const ProjectGroup = memo(function ProjectGroup({
   const isBulkMenu = bulkMenu !== null;
   // A section whose rows left (a fold, a page, a search) ends its select mode and its menu.
   // Both settle in this render, so the stale section never paints.
-  if (section !== undefined && selecting === undefined) setSelection(null);
+  if (section !== undefined && selecting === undefined && selection !== movingSelection) setSelection(null);
   if (bulkMenu && bulkMenu.section !== selecting) setMenu(null);
   const startSelectMode = (target: SelectionSection) => {
     clearPicks();
@@ -1969,7 +1978,9 @@ export const ProjectGroup = memo(function ProjectGroup({
   // ARCHIVE ALL ASKS FIRST (#387). A dry run of the same scope gives the count: under a query
   // the rows that it matched, otherwise this project's sessions outside a group. The gateway
   // never archives a working session; the sheet says how many stay.
-  const archiveAll = async (dryRun: boolean, ids?: string[]) => {
+  const archiveAll = async (ids?: string[], preview?: string[]) => {
+    const dryRun = preview === undefined;
+    if (preview) setPendingBulk(new Set(preview));
     setIsBusy(true);
     setFailure(null);
     const scope = ids ? { ids } : { root, loose: true };
@@ -1977,7 +1988,7 @@ export const ProjectGroup = memo(function ProjectGroup({
       try {
         const done = await getClient(conn).archiveSessions(scope, dryRun);
         if (dryRun) {
-          goTo({ kind: 'archive-all', ids, count: done.archived.length, working: done.working.length });
+          goTo({ kind: 'archive-all', ids, preview: done.archived, working: done.working.length });
           return;
         }
         // Hold the rows as archived until the list reads them again, as one row's Archive does.
@@ -2000,6 +2011,7 @@ export const ProjectGroup = memo(function ProjectGroup({
         setFailure('That did not reach the machine. Try again.');
       }
     })().finally(() => {
+      setPendingBulk(null);
       setIsBusy(false);
     });
   };
@@ -2110,21 +2122,29 @@ export const ProjectGroup = memo(function ProjectGroup({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [isPickLead, picking]);
-  // FILING A SESSION IS THE GATEWAY'S ANSWER, held here until the list catches up. The
-  // call stands apart from the sheet that usually runs it, so a row's own verb can file
-  // with no menu open and the list still holds what the machine answered.
+  // Overlay only the destination. On refusal the latest row (including live updates) wins.
+  const filing = useRef(new Set<string>());
   const assignGroup = useCallback(
     async (session: Session, gid: string | null) => {
-      const moved = await getClient(conn).assignSessionGroup(session.id, gid);
-      setRefiled((held) => new Map(held).set(moved.id, moved));
+      const id = session.id;
+      if (filing.current.has(id)) throw new Error('Already moving this session.');
+      filing.current.add(id);
+      setPendingMoves((held) => new Map(held).set(id, gid));
+      try {
+        const moved = await getClient(conn).assignSessionGroup(id, gid);
+        setRefiled((held) => new Map(held).set(id, moved));
+      } finally {
+        filing.current.delete(id);
+        setPendingMoves((held) => {
+          const next = new Map(held);
+          next.delete(id);
+          return next;
+        });
+      }
     },
     [conn, getClient],
   );
-  // PUTTING A ROW AWAY RIDES THE SAME BRIDGE FILING DOES: the screen's verb answers with the
-  // row the gateway stamped, and it is held here until the list's window catches up, so the
-  // band it left stops painting it without waiting for a poll.
-  // A row's own Archive inside a held selection puts every selected session away. The
-  // other rows go first; a refusal keeps the clicked row, its note and the refused rows.
+  // A row's Archive applies to the whole selection.
   const putAway = rowActions.commands.archive;
   const putAwaySession = putAway ? async (session: Session, rowConn: GatewayConn, away: boolean) => {
     setPendingArchives((ids) => new Set(ids).add(session.id));
@@ -2176,6 +2196,9 @@ export const ProjectGroup = memo(function ProjectGroup({
   const [moveFailure, setMoveFailure] = useState<string | null>(null);
   const [moveBusy, setMoveBusy] = useState(false);
   const moving = useRef(false);
+  // Keep the popup outside the moving row so a refusal can offer the same choices.
+  const moveSource = moveMenu && (rows.find((row) => row.id === moveMenu.id) ??
+    shelved.find((row) => row.id === moveMenu.id));
   const moveChoicesRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (moveMenu) moveChoicesRef.current?.querySelector('button')?.focus();
@@ -2222,30 +2245,27 @@ export const ProjectGroup = memo(function ProjectGroup({
       .filter((session) => (session.group_id ?? null) !== gid);
     if (moving.length === 0) return;
     dropping.current = true;
+    setMovingSelection(selection);
     setDropFailure(null);
     const completed = new Set(unique.filter((id) => (known.get(id)!.group_id ?? null) === gid));
-    let failed = 0;
     await (async () => {
-      for (const session of moving) {
-        try {
-          await assignGroup(session, gid);
-          completed.add(session.id);
-        } catch {
-          failed += 1;
-        }
-      }
+      const results = await Promise.allSettled(moving.map((session) => assignGroup(session, gid)));
+      results.forEach((result, index) => {
+        if (result.status === 'fulfilled') completed.add(moving[index].id);
+      });
+      const failed = unique.length - completed.size;
       // Keep a successful visible move selected. A partial failure keeps only the
       // failed rows for retry; a closed destination cannot display moved rows.
       const targetOpen = gid === null || isGroupOpen(gid);
       // A whole move keeps its rows selected in the section they moved to.
       if (completed.size > 0 && failed === 0 && targetOpen) {
         setSelection((held) =>
-          held && held.scope === selectionScope && held.section !== undefined ? { ...held, section: gid } : held,
+          held && held === selection && held.scope === selectionScope && held.section !== undefined ? { ...held, section: gid } : held,
         );
       }
       if (completed.size > 0 && (failed > 0 || !targetOpen)) {
         setSelection((held) => {
-          if (!held || held.scope !== selectionScope) return held;
+          if (!held || held !== selection || held.scope !== selectionScope) return held;
           const remaining = held.ids.filter((id) => !completed.has(id));
           return remaining.length > 0 ? { ...held, ids: remaining } : null;
         });
@@ -2254,6 +2274,7 @@ export const ProjectGroup = memo(function ProjectGroup({
       if (failed > 0)
         setDropFailure(`${failed} of ${moving.length} sessions could not be moved. Try again.`);
     })().finally(() => {
+      setMovingSelection(null);
       dropping.current = false;
     });
   };
@@ -2321,10 +2342,11 @@ export const ProjectGroup = memo(function ProjectGroup({
     (session: Session) =>
       void (async () => {
         try {
+          setDropFailure(null);
           await assignGroup(session, null);
           setGroupsRead((read) => read + 1);
         } catch {
-          // No sheet is open to carry a note, and the row staying put is the answer.
+          setDropFailure('Could not ungroup this session. Try again.');
         }
       })(),
     [assignGroup],
@@ -2369,74 +2391,25 @@ export const ProjectGroup = memo(function ProjectGroup({
     const isMoving = moveMenu?.id === session.id;
     const isPicking = selecting !== undefined && sectionIds.includes(session.id);
     return (
-      <Fragment key={session.id}>
-        <SessionRow
-          session={session}
-          paper="set-sessions"
-          group={groupById.get(typeof session.group_id === 'string' ? session.group_id : '') ?? null}
-          draft={drafts[draftMessageKey(base, session.id)] ?? EMPTY_DRAFT_MESSAGE}
-          conn={conn}
-          isPreviewed={previewId === session.id}
-          needle={needle}
-          commands={soleGroup ? soleGroupCommands : rowCommands}
-          deletion={deletion}
-          isOpen={openRow !== null && openRow === sessionRowKey(conn, session.id)}
-          seenAnswers={readFloors?.get(sessionRowKey(conn, session.id))}
-          isSelected={selectedSet.has(session.id)}
-          onPick={isPicking ? onRowPick : undefined}
-          onSelectionClick={onRowSelectionClick}
-          dragIds={selectedSet.has(session.id) ? selectedIds : undefined}
-          isDraggable={(!isPicking || hasHardwarePointer()) && !isMoving && (session.group_id ? !isGroupRevealing : !isSessionRevealing)}
-        />
-        {isMoving && moveMenu && (
-          <DropdownMenu open onOpenChange={() => {
-              if (!moving.current) setMoveMenu(null);
-            }}>
-          <DropdownMenuContent
-            label={`Move ${rowTitle(session)} to group`}
-            at={moveMenu.at}
-          >
-            <div
-              ref={moveChoicesRef}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape' && !moveBusy) {
-                  event.preventDefault();
-                  setMoveMenu(null);
-                }
-              }}
-              onBlur={(event) => {
-                // Only focus taken by ANOTHER element closes the popup. WebKit never focuses
-                // a pressed button, so a press on a choice blurs to nothing before its click
-                // lands; the paper around the popup answers presses outside it.
-                const next = event.relatedTarget;
-                if (!moving.current && next !== null && !event.currentTarget.contains(next)) {
-                  setMoveMenu(null);
-                }
-              }}
-            >
-              {bands.filter((band) => band.id !== session.group_id).map((band) => (
-                <DropdownMenuItem
-                  key={band.id}
-                  title={band.name}
-                  icon={<Swatch color={band.color} />}
-                  disabled={moveBusy}
-                  onSelect={() => void moveSession(session, band.id)}
-                />
-              ))}
-              {session.group_id && (
-                <DropdownMenuItem
-                  title="Take out of its group"
-                  icon={<ProjectsIcon className="size-3.5" />}
-                  disabled={moveBusy}
-                  onSelect={() => void moveSession(session, null)}
-                />
-              )}
-              {moveFailure && <p role="status" className="px-3 py-2 font-mono text-meta text-err">{moveFailure}</p>}
-            </div>
-          </DropdownMenuContent>
-          </DropdownMenu>
-        )}
-      </Fragment>
+      <SessionRow
+        key={session.id}
+        session={session}
+        paper="set-sessions"
+        group={groupById.get(typeof session.group_id === 'string' ? session.group_id : '') ?? null}
+        draft={drafts[draftMessageKey(base, session.id)] ?? EMPTY_DRAFT_MESSAGE}
+        conn={conn}
+        isPreviewed={previewId === session.id}
+        needle={needle}
+        commands={soleGroup ? soleGroupCommands : rowCommands}
+        deletion={deletion}
+        isOpen={openRow !== null && openRow === sessionRowKey(conn, session.id)}
+        seenAnswers={readFloors?.get(sessionRowKey(conn, session.id))}
+        isSelected={selectedSet.has(session.id)}
+        onPick={isPicking ? onRowPick : undefined}
+        onSelectionClick={onRowSelectionClick}
+        dragIds={selectedSet.has(session.id) ? selectedIds : undefined}
+        isDraggable={(!isPicking || hasHardwarePointer()) && !isMoving && (session.group_id ? !isGroupRevealing : !isSessionRevealing)}
+      />
     );
   };
   // A subagent row steps in under its parent; the rule on its left edge joins the team.
@@ -2710,9 +2683,10 @@ export const ProjectGroup = memo(function ProjectGroup({
                           : { kind: 'group', id: band.id }, point)}
                         onRename={async (name) => {
                           const changed = await getClient(conn).updateSessionGroup(band.id, { name });
-                          setGroups((current) =>
-                            current.map((group) => (group.id === changed.id ? changed : group)),
-                          );
+                          const rename = (rows: SessionGroup[]) =>
+                            rows.map((row) => row.id === changed.id ? changed : row);
+                          setGroups(rename);
+                          setPresentedGroups((current) => current && { ...current, groups: rename(current.groups) });
                           setGroupsRead((read) => read + 1);
                         }}
                         onCancelRename={() => setRenamingGroupId(null)}
@@ -2786,6 +2760,54 @@ export const ProjectGroup = memo(function ProjectGroup({
           </div>
         </CollapsibleContent>
       </section>
+      {moveSource && moveMenu && (
+        <DropdownMenu open onOpenChange={() => {
+          if (!moving.current) setMoveMenu(null);
+        }}>
+          <DropdownMenuContent
+            label={`Move ${rowTitle(moveSource)} to group`}
+            at={moveMenu.at}
+          >
+            <div
+              ref={moveChoicesRef}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && !moveBusy) {
+                  event.preventDefault();
+                  setMoveMenu(null);
+                }
+              }}
+              onBlur={(event) => {
+                // Only focus taken by ANOTHER element closes the popup. WebKit never focuses
+                // a pressed button, so a press on a choice blurs to nothing before its click
+                // lands; the paper around the popup answers presses outside it.
+                const next = event.relatedTarget;
+                if (!moving.current && next !== null && !event.currentTarget.contains(next)) {
+                  setMoveMenu(null);
+                }
+              }}
+            >
+              {bands.filter((band) => band.id !== moveSource.group_id).map((band) => (
+                <DropdownMenuItem
+                  key={band.id}
+                  title={band.name}
+                  icon={<Swatch color={band.color} />}
+                  disabled={moveBusy}
+                  onSelect={() => void moveSession(moveSource, band.id)}
+                />
+              ))}
+              {moveSource.group_id && (
+                <DropdownMenuItem
+                  title="Take out of its group"
+                  icon={<ProjectsIcon className="size-3.5" />}
+                  disabled={moveBusy}
+                  onSelect={() => void moveSession(moveSource, null)}
+                />
+              )}
+              {moveFailure && <p role="status" className="px-3 py-2 font-mono text-meta text-err">{moveFailure}</p>}
+            </div>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
       {settingsTarget && <ScopedSettingsScreen key={`${settingsTarget.scope}:${settingsTarget.target_id}`} client={getClient(conn)} target={settingsTarget} onClose={() => setSettingsTarget(null)} />}
       {menu && (
         <DropdownMenu open onOpenChange={() => setMenu(null)}>
@@ -2921,7 +2943,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                       icon={<ArchiveIcon className="size-3.5" />}
                       disabled={isBusy}
                       onSelect={() =>
-                        void archiveAll(true, searching ? sessions.map((session) => session.id) : undefined)
+                        void archiveAll(searching ? sessions.map((session) => session.id) : undefined)
                       }
                     />
                   )}
@@ -2929,6 +2951,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                 </>
               );
             if (step.kind === 'archive-all') {
+              const count = step.preview.length;
               const stay =
                 step.working > 0
                   ? `${step.working} working ${step.working === 1 ? 'session stays' : 'sessions stay'} in the list.`
@@ -2936,18 +2959,18 @@ export const ProjectGroup = memo(function ProjectGroup({
               return (
                 <>
                   <DropdownMenuItem
-                    title={step.count > 0 ? 'Keep them' : 'Back'}
+                    title={count > 0 ? 'Keep them' : 'Back'}
                     icon={<ArchiveIcon className="size-3.5" />}
                     disabled={isBusy}
                     onSelect={() => goTo({ kind: 'sessions' })}
                   />
-                  {step.count > 0 ? (
+                  {count > 0 ? (
                     <DropdownMenuItem
-                      title={isBusy ? 'Archiving...' : `Archive ${step.count} ${step.count === 1 ? 'session' : 'sessions'}`}
+                      title={isBusy ? 'Archiving...' : `Archive ${count} ${count === 1 ? 'session' : 'sessions'}`}
                       variant="destructive"
                       icon={<ArchiveIcon className="size-3.5" />}
                       disabled={isBusy}
-                      onSelect={() => void archiveAll(false, step.ids)}
+                      onSelect={() => void archiveAll(step.ids, step.preview)}
                     />
                   ) : (
                     <DropdownMenuNote>No sessions to archive.</DropdownMenuNote>

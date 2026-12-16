@@ -429,8 +429,10 @@ export const SessionRow = memo(function SessionRow({
   // holding words you have not sent is not idle.
   // A message on its way keeps that name until the gateway titles the session.
   const hasUnsent = draftMessageHasUnsent(draft);
+  const [renameDraft, setRenameDraft] = useState<string | null>(null);
+  const [renameBusy, setRenameBusy] = useState(false);
   const title =
-    session.title?.trim() ||
+    (renameBusy && renameDraft?.trim()) || session.title?.trim() ||
     (hasUnsent || draft.sending ? firstLine(draft.text) || attachmentSummary(draft.attachments) : '') ||
     'Untitled session';
   const live = sessionIsLive(session);
@@ -457,8 +459,6 @@ export const SessionRow = memo(function SessionRow({
   // and lets it go when the close motion ends.
   const [statsOpen, setStatsOpen] = useState(false);
   const toggleStats = useCallback(() => setStatsOpen((open) => !open), []);
-  const [renameDraft, setRenameDraft] = useState<string | null>(null);
-  const [renameBusy, setRenameBusy] = useState(false);
   const [renameError, setRenameError] = useState('');
   const renameInputRef = useRef<HTMLInputElement>(null);
   const renameSavingRef = useRef(false);
@@ -467,6 +467,7 @@ export const SessionRow = memo(function SessionRow({
   const inputDescription =
     !renameBusy && status.startsWith('HITL') ? status.replace('HITL', 'Input needed') : undefined;
   const beginRename = useCallback(() => {
+    if (renameSavingRef.current) return;
     skipRenameBlurRef.current = false;
     selectRenameOnFocusRef.current = true;
     setRenameError('');
@@ -757,7 +758,7 @@ export const SessionRow = memo(function SessionRow({
               </span>
             )}
             <SessionRowSurface
-              isEditing={renameDraft !== null}
+              isEditing={renameDraft !== null && !renameBusy}
               isCurrent={isOpen}
               isPreviewed={isPreviewed}
               isSelected={isSelected}
@@ -819,18 +820,16 @@ export const SessionRow = memo(function SessionRow({
                 the hierarchy below the larger machine, project and set names, while
                 every fact beside it steps down to the metadata scale. A list is mostly
                 titles, so one step down is one more row in the same glass. */}
-                  {renameDraft !== null ? (
+                  {renameDraft !== null && !renameBusy ? (
                     <EditableNameField
                       ref={renameInputRef}
                       autoFocus
-                      aria-busy={renameBusy}
                       aria-label={`Rename ${title}`}
                       autoCapitalize="sentences"
                       autoCorrect="off"
                       face="text-body font-medium text-white placeholder:text-white/45"
                       fit="track"
                       placeholder="Untitled session"
-                      readOnly={renameBusy}
                       value={renameDraft}
                       onBlur={() => {
                         if (skipRenameBlurRef.current) {
@@ -862,7 +861,7 @@ export const SessionRow = memo(function SessionRow({
                           event.preventDefault();
                           void commitRename();
                         }
-                        if (event.key === 'Escape' && !renameBusy) {
+                        if (event.key === 'Escape') {
                           event.preventDefault();
                           skipRenameBlurRef.current = true;
                           cancelRename();

@@ -105,7 +105,10 @@ describe('session row inline rename', () => {
 
     expect(rename).toHaveBeenCalledWith(STORY_SESSION_ROW, conn, 'Release notes');
     expect(screen.getByText('Saving')).toBeVisible();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.getByText('Release notes')).toBeVisible();
     request.resolve();
+    await waitFor(() => expect(screen.queryByText('Saving')).toBeNull());
     await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull());
   });
 

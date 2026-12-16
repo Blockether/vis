@@ -755,8 +755,11 @@ describe('ProjectGroup groups', () => {
   });
 
   it('cancels an inline group rename and keeps refused names editable', async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
     const client = machine({
       updateSessionGroup: vi.fn(async () => {
+        await pending;
         throw new GatewayError(409, 'group-exists');
       }),
     });
@@ -780,6 +783,9 @@ describe('ProjectGroup groups', () => {
     expect(screen.getByRole('textbox', { name: 'Rename Wallet work' })).toHaveFocus();
     await user.clear(field);
     await user.type(field, 'Existing{Enter}');
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.getByText('Existing')).toBeVisible();
+    await act(async () => finish());
     expect(await screen.findByRole('status')).toHaveTextContent(
       'This project already has a group with that name.',
     );
@@ -927,6 +933,26 @@ describe('ProjectGroup groups', () => {
     await waitFor(() =>
       expect(wallet.querySelectorAll(`[data-session-id="${filed.id}"]`)).toHaveLength(0),
     );
+  });
+
+  it('hides only the archive preview after confirmation and restores it on failure', async () => {
+    let refuse!: (error: Error) => void;
+    const pending = new Promise<never>((_, reject) => { refuse = reject; });
+    const archiveSessions = vi.fn()
+      .mockResolvedValueOnce({ archived: [LOOSE.id], working: [ROWS[3].id] })
+      .mockReturnValueOnce(pending);
+    const { user } = mount(machine({ archiveSessions }), undefined, '', ROWS, undefined, async (row) => row);
+    await band('Wallet work');
+    await user.click(screen.getByRole('button', { name: `Actions for sessions in ${ROOT}` }));
+    await user.click(screen.getByRole('button', { name: 'Archive all' }));
+    const confirm = await screen.findByRole('button', { name: 'Archive 1 session' });
+    expect(surface(LOOSE.id)).not.toBeNull();
+    await user.click(confirm);
+    expect(surface(LOOSE.id)).toBeNull();
+    expect(surface(ROWS[3].id)).not.toBeNull();
+    await act(async () => refuse(new Error('offline')));
+    expect(surface(LOOSE.id)).not.toBeNull();
+    expect(screen.getByText('That did not reach the machine. Try again.')).toBeVisible();
   });
 
   it('keeps popup move choices visible and retryable after a failed filing', async () => {
@@ -1480,8 +1506,11 @@ describe('ProjectGroup groups', () => {
 
   it('reports partial failures and leaves unsuccessful sessions selected for retry', async () => {
     finePointer();
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
     const client = machine({
       assignSessionGroup: vi.fn(async (sid: string, gid: string | null) => {
+        await pending;
         if (sid === ROWS[3].id) throw new Error('unreachable');
         return { ...ROWS.find((row) => row.id === sid)!, group_id: gid };
       }),
@@ -1493,7 +1522,12 @@ describe('ProjectGroup groups', () => {
     const batch = dragCarrier();
     fireEvent.dragStart(strip(document.body, ROWS[2].id), { dataTransfer: batch });
     fireEvent.drop(wallet, { dataTransfer: batch });
+    expect(client.assignSessionGroup).toHaveBeenCalledTimes(2);
+    expect(wallet).toContainElement(surface(ROWS[2].id));
+    expect(wallet).toContainElement(surface(ROWS[3].id));
+    await act(async () => finish());
     expect(await screen.findByRole('alert')).toHaveTextContent('1 of 2 sessions could not be moved');
+    expect(wallet).not.toContainElement(surface(ROWS[3].id));
     expect(client.assignSessionGroup).toHaveBeenCalledTimes(2);
     expect(surface(ROWS[2].id)).toHaveAttribute('aria-pressed', 'false');
     expect(surface(ROWS[3].id)).toHaveAttribute('aria-pressed', 'true');
