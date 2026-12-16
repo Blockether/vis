@@ -90,7 +90,7 @@ mod tests {
     }
 
     #[test]
-    fn decisions_pin_edge_as_the_only_default_without_a_projector() {
+    fn decisions_pin_edge_as_the_only_default_with_a_text_only_base() {
         assert_eq!(decisions().len(), 3);
         assert_eq!(
             decisions()

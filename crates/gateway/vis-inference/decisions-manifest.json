@@ -4,6 +4,26 @@
     "revision": "e59a4bd76e00c243e08f01182f55fd1893142d95",
     "precision": "int8",
     "default": true,
+    "projector": {
+      "id": "d3-edge-projector",
+      "revision": "e59a4bd76e00c243e08f01182f55fd1893142d95",
+      "install-dir": "projector",
+      "requires": ["mmproj.gguf"],
+      "sources": [
+        {
+          "host": "huggingface",
+          "kind": "files",
+          "files": [
+            {
+              "path": "mmproj.gguf",
+              "url": "https://huggingface.co/ggml-org/vllm-d3-edge-GGUF/resolve/e59a4bd76e00c243e08f01182f55fd1893142d95/mmproj-vllm-d3-edge-Q8_0.gguf",
+              "bytes": 115923744,
+              "sha256": "496eef8fbecf31c35ad832061cabf8c6fc5638d0ad15385cf2aa1c49a4335769"
+            }
+          ]
+        }
+      ]
+    },
     "install-dir": "inference-int8",
     "requires": [
       "model.gguf"

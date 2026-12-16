@@ -186,7 +186,7 @@ pub(crate) fn media(work: &LocalDecision) -> Result<&[Vec<u8>], DecisionRefusal>
     })
 }
 
-fn valid_media(bytes: &[u8], image: bool) -> bool {
+pub(crate) fn valid_media(bytes: &[u8], image: bool) -> bool {
     if bytes.len() > MAX_REQUEST / 4 * 3 {
         return false;
     }
@@ -198,7 +198,7 @@ fn valid_media(bytes: &[u8], image: bool) -> bool {
     }
 }
 
-fn embedded_media(state: &Value) -> bool {
+pub(crate) fn embedded_media(state: &Value) -> bool {
     // Upstream also extracts media from OpenAI-style message parts in the state.
     state
         .get("messages")

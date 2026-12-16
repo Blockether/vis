@@ -6,7 +6,7 @@ mod asr;
 mod assets;
 mod catalog;
 mod decision;
-pub use decision::install as install_decision;
+pub use decision::{install as install_decision, install_d3_projector};
 pub use injection::install as install_injection;
 
 /// The built-in pin for an already installed classifier. Does not access the network.
@@ -319,6 +319,10 @@ impl Inference for NativeInference {
                 .await
                 .map_err(|_| vis_gateway_core::ports::DecisionRefusal::CapacityExceeded)?
         })
+    }
+
+    fn d3_projector_installed(&self) -> bool {
+        self.decisions.d3_projector_installed()
     }
 
     fn decision_residency(

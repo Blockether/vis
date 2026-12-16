@@ -70,7 +70,7 @@ ZONOS3-Mini by Zyphra (https://huggingface.co/Zyphra/ZONOS3-Mini), Apache-2.0 we
 Decision 3.0 Edge by vLLM Semantic Router is licensed under [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0). Vis downloads the GGUF conversion by ggml-org directly from Hugging Face. The weights are not part of the Vis distribution.
 
 - Source: [vllm-d3-edge-GGUF at revision `e59a4bd76e00c243e08f01182f55fd1893142d95`](https://huggingface.co/ggml-org/vllm-d3-edge-GGUF/tree/e59a4bd76e00c243e08f01182f55fd1893142d95)
-- Download: one Q8_0 GGUF file (int8, 806,232,480 bytes). Vis does not download the projector.
+- Download: one Q8_0 GGUF file (int8, 806,232,480 bytes). The optional Q8_0 image projector (115,923,744 bytes) is a separate download.
 - Integrity: `crates/gateway/vis-inference/decisions-manifest.json` pins the SHA-256 digest.
 
 ## Liquid AI decision models

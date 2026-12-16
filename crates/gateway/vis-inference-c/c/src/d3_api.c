@@ -13,6 +13,7 @@
 typedef HMODULE d3_lib;
 typedef FARPROC d3_symbol;
 #define D3_LLAMA "llama.dll"
+#define D3_MTMD "mtmd.dll"
 #define D3_PATH_SEP '\\'
 #define D3_PLUGIN_PREFIX "ggml-"
 #define D3_PLUGIN_SUFFIX ".dll"
@@ -76,8 +77,10 @@ typedef void *d3_lib;
 typedef void *d3_symbol;
 #ifdef __APPLE__
 #define D3_LLAMA "libllama.dylib"
+#define D3_MTMD "libmtmd.dylib"
 #else
 #define D3_LLAMA "libllama.so"
+#define D3_MTMD "libmtmd.so"
 #endif
 #define D3_PATH_SEP '/'
 #define D3_PLUGIN_PREFIX "libggml-"
@@ -274,6 +277,28 @@ static void quiet_log(enum ggml_log_level level, const char *text, void *data) {
     (void)data;
 }
 
+static void load_mtmd(struct d3_api *api, const char *libdir, d3_lib llama) {
+    d3_lib mtmd = open_from(libdir, D3_MTMD);
+    if (!mtmd) return;
+#ifndef _WIN32
+    // The projector must use the same libllama instance as the text model.
+    if (lib_symbol(mtmd, "llama_version") != lib_symbol(llama, "llama_version")) goto fail;
+#else
+    (void)llama;
+#endif
+    struct d3_api candidate = *api;
+#define LOAD(name) do { \
+        RESOLVE(mtmd, candidate.name, #name); \
+        if (!candidate.name) goto fail; \
+    } while (0);
+    D3_MTMD_API(LOAD)
+#undef LOAD
+    *api = candidate;
+    return;
+fail:
+    lib_close(mtmd);
+}
+
 int d3_load_api(const char *libdir) {
     static int loaded;
     if (!libdir || !path_absolute(libdir)) return -1;
@@ -289,7 +314,7 @@ int d3_load_api(const char *libdir) {
     if (!version || strcmp(version, "1.1.1") != 0) goto fail;
 
 
-    struct d3_api api;
+    struct d3_api api = {0};
     // dlsym and GetProcAddress return the address of the named function.
     // Copy the pointer representation to preserve its declared calling convention.
 #define LOAD(lib, name) do { \
@@ -310,6 +335,7 @@ int d3_load_api(const char *libdir) {
         goto fail;
     }
     api.llama_backend_init();
+    load_mtmd(&api, libdir, llama);
     d3_api = api;
     loaded = 1;
     // Successful handles are kept open for the process lifetime.

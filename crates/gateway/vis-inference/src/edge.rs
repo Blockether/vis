@@ -25,6 +25,10 @@ fn refusal(error: d3::Error) -> DecisionRefusal {
         d3::Error::Library => {
             DecisionRefusal::Unavailable("D3 needs libllama 1.1.1 in VIS_D3_LIB_DIR".into())
         }
+        d3::Error::VisionLibrary => DecisionRefusal::Unavailable(
+            "D3 images need libmtmd from the same llama.cpp build as libllama in VIS_D3_LIB_DIR"
+                .into(),
+        ),
         d3::Error::Model => DecisionRefusal::InvalidBundle,
         d3::Error::Invalid => DecisionRefusal::InvalidRequest,
         d3::Error::TooLong(input_tokens) => DecisionRefusal::InputTooLong {
@@ -46,7 +50,15 @@ impl Runner {
         let model = Model::open(&library_dir()?, &model).map_err(refusal)?;
         Ok(Self { model })
     }
-    pub(crate) fn predict(&mut self, work: &LocalDecision) -> Result<Value, DecisionRefusal> {
+    pub(crate) fn predict(
+        &mut self,
+        work: &LocalDecision,
+        images: &[Vec<u8>],
+        projector: Option<&Path>,
+    ) -> Result<Value, DecisionRefusal> {
+        if let Some(projector) = projector {
+            self.model.open_projector(projector).map_err(refusal)?;
+        }
         let mut answers = Map::new();
         let mut tokens = 0_u64;
         let items = &work.input.questions;
@@ -67,7 +79,10 @@ impl Runner {
                 count: prompt.keys.len(),
             })
             .collect::<Vec<_>>();
-        let predictions = self.model.eval(&questions).map_err(refusal)?;
+        let predictions = self
+            .model
+            .eval_with_images(&questions, images)
+            .map_err(refusal)?;
         for ((q, prompt), prediction) in items.iter().zip(prompts).zip(predictions) {
             tokens = tokens.saturating_add(prediction.tokens);
             let value = answer(
@@ -90,6 +105,21 @@ impl Runner {
         }))
     }
 }
+pub(crate) fn images(work: &LocalDecision) -> Result<&[Vec<u8>], DecisionRefusal> {
+    let input = &work.input;
+    if input.images.len() > 4
+        || !input.files.is_empty()
+        || input
+            .images
+            .iter()
+            .any(|bytes| !crate::liquid::valid_media(bytes, true))
+        || crate::liquid::embedded_media(&input.state)
+    {
+        return Err(DecisionRefusal::InvalidRequest);
+    }
+    Ok(&input.images)
+}
+
 fn answer(
     kind: QuestionKind,
     criteria: &Value,

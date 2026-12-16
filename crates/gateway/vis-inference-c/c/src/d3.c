@@ -15,6 +15,7 @@
 struct d3_model {
     struct llama_model *model;
     struct llama_context *ctx;
+    mtmd_context *projector;
     struct llama_batch_ext *batch;
     const struct llama_vocab *vocab;
     uint32_t context;
@@ -94,6 +95,7 @@ fail:
 void d3_close(d3_model *d3) {
     if (!d3) return;
     d3_clear_tokens(d3);
+    if (d3->projector) LL(mtmd_free)(d3->projector);
     if (d3->batch) LL(llama_batch_ext_free)(d3->batch);
     if (d3->ctx) LL(llama_free)(d3->ctx);
     if (d3->model) LL(llama_model_free)(d3->model);
@@ -192,7 +194,7 @@ int d3_eval(d3_model *d3, d3_question *qs, size_t n) {
     int rc = 1;
     for (size_t i = 0; i < n; ++i) {
         d3_question *q = &qs[i];
-        if (!q->parts || !q->n_parts || !q->scores || q->kind < 0 || q->kind > 2 ||
+        if (!q->parts || !q->n_parts || q->n_parts > 2 || !q->scores || q->kind < 0 || q->kind > 2 ||
             !q->count || q->count > D3_MAX_OPTIONS) goto done;
         for (size_t j = 0; j < q->n_parts; ++j) if (!q->parts[j]) goto done;
         seqs[i].text = malloc(D3_CONTEXT * sizeof(llama_token));
@@ -205,5 +207,151 @@ int d3_eval(d3_model *d3, d3_question *qs, size_t n) {
     rc = eval_batch(d3, qs, seqs, n);
 done:
     for (size_t i = 0; i < n; ++i) free(seqs[i].text);
+    return rc;
+}
+
+int d3_open_projector(d3_model *d3, const char *path) {
+    if (!d3 || !path || !*path) return 5;
+    if (d3->projector) return 0;
+    if (!LL(mtmd_init_from_file)) return 4;
+    struct mtmd_context_params params = LL(mtmd_context_params_default)();
+    params.print_timings = false;
+    d3->projector = LL(mtmd_init_from_file)(path, d3->model, params);
+    if (!d3->projector) return 5;
+    if (!LL(mtmd_support_vision)(d3->projector)) {
+        LL(mtmd_free)(d3->projector);
+        d3->projector = NULL;
+        return 5;
+    }
+    return 0;
+}
+
+// A D3 question sees the full mixed batch in one decode. In particular, do not
+// prefill the image separately: its hidden states depend on the question.
+static int eval_image_question(d3_model *d3, d3_question *q, const mtmd_bitmap **images, size_t n_images) {
+    size_t head = strlen(q->parts[0]), tail = strlen(q->parts[1]);
+    if (tail >= SIZE_MAX - head) return 2;
+    char *text = malloc(head + tail + 1);
+    mtmd_input_chunks *chunks = LL(mtmd_input_chunks_init)();
+    float *encoded = NULL;
+    int rc = 3;
+    if (!text || !chunks) goto done;
+    memcpy(text, q->parts[0], head);
+    memcpy(text + head, q->parts[1], tail + 1);
+    const mtmd_input_text input = {text, head + tail, true, true};
+    if (LL(mtmd_tokenize)(d3->projector, chunks, &input, images, n_images) != 0) {
+        rc = 1;
+        goto done;
+    }
+    size_t n_tokens = LL(mtmd_helper_get_n_tokens)(chunks);
+    q->tokens = (int)min_size(n_tokens, INT_MAX);
+    if (n_tokens > d3->context || n_tokens > d3->batch_size) {
+        rc = 2;
+        goto done;
+    }
+    int32_t width = LL(llama_model_n_embd_inp)(d3->model);
+    if (width <= 0 || !n_tokens) goto done;
+    size_t n_embd = (size_t)width, n_chunks = LL(mtmd_input_chunks_size)(chunks);
+    size_t n_rows = 0;
+    for (size_t i = 0; i < n_chunks; ++i) {
+        const mtmd_input_chunk *chunk = LL(mtmd_input_chunks_get)(chunks, i);
+        if (LL(mtmd_input_chunk_get_type)(chunk) == MTMD_INPUT_CHUNK_TYPE_IMAGE) {
+            n_rows += LL(mtmd_input_chunk_get_n_tokens)(chunk);
+        }
+    }
+    if (!n_rows || n_rows > SIZE_MAX / sizeof(float) / n_embd) goto done;
+    encoded = malloc(n_rows * n_embd * sizeof(float));
+    if (!encoded) goto done;
+
+    llama_memory_t memory = LL(llama_get_memory)(d3->ctx);
+    if (memory) LL(llama_memory_clear)(memory, false);
+    LL(llama_batch_ext_clear)(d3->batch);
+    bool mrope = LL(mtmd_decode_use_mrope)(d3->projector);
+    llama_pos pos = 0;
+    int32_t output = -1;
+    float *rows = encoded;
+    for (size_t i = 0; i < n_chunks; ++i) {
+        const mtmd_input_chunk *chunk = LL(mtmd_input_chunks_get)(chunks, i);
+        enum mtmd_input_chunk_type type = LL(mtmd_input_chunk_get_type)(chunk);
+        if (type == MTMD_INPUT_CHUNK_TYPE_TEXT) {
+            size_t count = 0;
+            const llama_token *tokens = LL(mtmd_input_chunk_get_tokens_text)(chunk, &count);
+            for (size_t j = 0; j < count; ++j) {
+                output = add_token(d3, 0, tokens[j], pos++, false);
+                if (output < 0) goto done;
+            }
+        } else if (type == MTMD_INPUT_CHUNK_TYPE_IMAGE) {
+            const mtmd_image_tokens *image = LL(mtmd_input_chunk_get_tokens_image)(chunk);
+            size_t count = LL(mtmd_input_chunk_get_n_tokens)(chunk);
+            if (!image || LL(mtmd_encode_chunk)(d3->projector, chunk) != 0) goto done;
+            const float *embd = LL(mtmd_get_output_embd)(d3->projector);
+            if (!embd) goto done;
+            memcpy(rows, embd, count * n_embd * sizeof(float));
+            for (size_t j = 0; j < count; ++j) {
+                llama_pos p = pos + (llama_pos)j;
+                llama_pos positions[4] = {p, p, p, p};
+                if (mrope) {
+                    const struct mtmd_decoder_pos rel = LL(mtmd_image_tokens_get_decoder_pos)(image, pos, j);
+                    positions[0] = rel.t;
+                    positions[1] = rel.y;
+                    positions[2] = rel.x;
+                    positions[3] = rel.z;
+                }
+                const struct llama_embd row = { rows, 1, n_embd };
+                int32_t idx = LL(llama_batch_ext_add_embd)(d3->batch, 0, row);
+                if (idx < 0 || !LL(llama_batch_ext_set_pos)(d3->batch, idx, positions) ||
+                    !LL(llama_batch_ext_set_output_logits)(d3->batch, idx, false)) goto done;
+                rows += n_embd;
+            }
+            pos += LL(mtmd_input_chunk_get_n_pos)(chunk);
+            output = -1;
+        } else {
+            goto done;
+        }
+    }
+    if (output < 0 || !LL(llama_batch_ext_set_output_logits)(d3->batch, output, true) || run_batch(d3)) goto done;
+    const float *logits = LL(llama_get_logits_ith)(d3->ctx, output);
+    if (!logits) goto done;
+    for (size_t j = 0; j < q->count; ++j) q->scores[j] = logits[d3->labels[j]];
+    q->temperature = d3->temperatures[q->kind];
+    rc = 0;
+done:
+    // The batch borrows its embedding rows until the decode completes.
+    LL(llama_batch_ext_clear)(d3->batch);
+    free(encoded);
+    if (chunks) LL(mtmd_input_chunks_free)(chunks);
+    free(text);
+    return rc;
+}
+
+int d3_eval_images(d3_model *d3, d3_question *qs, size_t n, const d3_image *images, size_t n_images) {
+    const mtmd_bitmap *bitmaps[4] = {0};
+    if (!d3 || !d3->projector) return 4;
+    if (!qs || !n || n > D3_QUESTIONS || !images || !n_images || n_images > 4) return 1;
+    int rc = 1;
+    mtmd_helper_init_opt opt = LL(mtmd_helper_init_opt_default)();
+    for (size_t i = 0; i < n_images; ++i) {
+        if (!images[i].data || !images[i].len) goto done;
+        struct mtmd_helper_bitmap_wrapper file = LL(mtmd_helper_bitmap_init_from_buf)(
+            d3->projector, images[i].data, images[i].len, false, opt);
+        bitmaps[i] = file.bitmap;
+        if (file.video_ctx) {
+            LL(mtmd_helper_video_free)(file.video_ctx);
+            goto done;
+        }
+        if (!file.bitmap || LL(mtmd_bitmap_is_audio)(file.bitmap)) goto done;
+    }
+    for (size_t i = 0; i < n; ++i) {
+        d3_question *q = &qs[i];
+        rc = 1;
+        if (!q->parts || q->n_parts != 2 || !q->parts[0] || !q->parts[1] || !q->scores ||
+            q->kind < 0 || q->kind > 2 || !q->count || q->count > D3_MAX_OPTIONS) goto done;
+        rc = eval_image_question(d3, q, bitmaps, n_images);
+        if (rc) goto done;
+    }
+done:
+    for (size_t i = 0; i < n_images; ++i) {
+        if (bitmaps[i]) LL(mtmd_bitmap_free)((mtmd_bitmap *)bitmaps[i]);
+    }
     return rc;
 }

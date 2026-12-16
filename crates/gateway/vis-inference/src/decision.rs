@@ -64,6 +64,16 @@ impl Store {
             .join(assets::field(model, "install-dir"))
     }
 
+    fn projector_dir(&self, model: &Value) -> PathBuf {
+        self.path(model)
+            .with_file_name(assets::field(&model["projector"], "install-dir"))
+    }
+
+    pub(crate) fn d3_projector_installed(&self) -> bool {
+        catalog::decision("d3-edge")
+            .is_some_and(|model| assets::complete(&model["projector"], &self.projector_dir(model)))
+    }
+
     pub(crate) fn residency(&self, id: &str, precision: Precision) -> Residency {
         let Precision::Int8 = precision;
         let Some(model) = catalog::decision(id) else {
@@ -96,18 +106,24 @@ impl Store {
         if work.revision.as_deref().is_some_and(|r| r != revision) {
             return Err(DecisionRefusal::UnknownArtifact);
         }
-        let path = self.path(model);
-        if !assets::complete(model, &path) {
+        if !assets::complete(model, &self.path(model)) {
             return Err(DecisionRefusal::ModelNotInstalled);
         }
         work.revision.get_or_insert_with(|| revision.to_owned());
-        let media = if work.model_id == "d3-edge" {
-            if !work.input.images.is_empty() || !work.input.files.is_empty() {
-                return Err(DecisionRefusal::InvalidRequest);
-            }
-            &[][..]
+        let (media, projector) = if work.model_id == "d3-edge" {
+            let images = edge::images(&work)?;
+            let projector = if images.is_empty() {
+                None
+            } else {
+                let dir = self.projector_dir(model);
+                if !assets::complete(&model["projector"], &dir) {
+                    return Err(DecisionRefusal::ProjectorNotInstalled);
+                }
+                Some(dir.join("mmproj.gguf"))
+            };
+            (images, projector)
         } else {
-            liquid::media(&work)?
+            (liquid::media(&work)?, None)
         };
         if work.input.questions.is_empty() {
             return Ok(json!({
@@ -118,7 +134,7 @@ impl Store {
             }));
         }
         self.with_runner(model, |runner| match runner {
-            Runner::Edge(runner) => runner.predict(&work),
+            Runner::Edge(runner) => runner.predict(&work, media, projector.as_deref()),
             Runner::Liquid(runner) => runner.predict(&work, media),
         })
     }
@@ -225,6 +241,17 @@ pub fn install(home: &Path, id: &str, accept_license: bool) -> Result<PathBuf, S
     Ok(path)
 }
 
+/// Download and verify the optional D3 Edge image projector. Does not install text weights.
+pub fn install_d3_projector(home: &Path) -> Result<PathBuf, String> {
+    let model = catalog::decision("d3-edge").ok_or("Unknown decision model")?;
+    let path = Store::new(home).projector_dir(model);
+    ensure_installed(&model["projector"], &path, false, download).map_err(|error| match error {
+        DecisionRefusal::Unavailable(message) => message,
+        _ => format!("Could not install the D3 Edge projector: {error:?}"),
+    })?;
+    Ok(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -252,6 +279,82 @@ mod tests {
         assert_eq!(ensure_installed(edge, &dir.0, false, fetch), Ok(()));
         assert_eq!(calls.get(), 3);
         assert!(!dir.0.exists());
+    }
+
+    #[test]
+    fn edge_accepts_only_explicit_image_bytes() {
+        let dir = assets::Scratch(std::env::temp_dir().join(crate::nonce().unwrap()));
+        let store = Store {
+            root: dir.0.clone(),
+            resident: Mutex::default(),
+            state: Mutex::default(),
+        };
+        let work = |images, files| LocalDecision {
+            model_ref: "d3-edge".into(),
+            model_id: "d3-edge".into(),
+            revision: None,
+            precision: Precision::Int8,
+            input: vis_gateway_core::ports::DecisionInput {
+                model: "d3-edge".into(),
+                state: json!("ready"),
+                images,
+                files,
+                questions: Vec::new(),
+            },
+        };
+        assert_eq!(
+            store.predict(work(vec![], vec![])),
+            Err(DecisionRefusal::ModelNotInstalled)
+        );
+        let image = work(vec![b"\x89PNG\r\n\x1a\n".to_vec()], vec![]);
+        assert_eq!(edge::images(&image), Ok(image.input.images.as_slice()));
+        assert_eq!(
+            store.predict(image),
+            Err(DecisionRefusal::ModelNotInstalled)
+        );
+        assert_eq!(
+            edge::images(&work(vec![], vec![vec![0]])),
+            Err(DecisionRefusal::InvalidRequest)
+        );
+        assert_eq!(
+            edge::images(&work(vec![vec![0]], vec![])),
+            Err(DecisionRefusal::InvalidRequest)
+        );
+        assert!(!dir.0.exists());
+    }
+
+    #[test]
+    fn edge_text_install_does_not_depend_on_projector_receipt() {
+        let dir = assets::Scratch(std::env::temp_dir().join(crate::nonce().unwrap()));
+        let mut model = catalog::decision("d3-edge").unwrap().clone();
+        let revision = assets::field(&model, "revision").to_owned();
+        assert_eq!(model["projector"]["revision"], revision);
+        assert_eq!(
+            model["projector"]["sources"][0]["files"][0]["bytes"],
+            115_923_744
+        );
+        model["sources"][0]["files"][0]["bytes"] = json!(1);
+        model["projector"]["sources"][0]["files"][0]["bytes"] = json!(1);
+        let store = Store {
+            root: dir.0.clone(),
+            resident: Mutex::default(),
+            state: Mutex::default(),
+        };
+        let text = store.path(&model);
+        let projector = store.projector_dir(&model);
+        assert_eq!(text.parent(), projector.parent());
+        fs::create_dir_all(&text).unwrap();
+        fs::write(text.join(".vis-verified"), &revision).unwrap();
+        fs::write(text.join("model.gguf"), b"x").unwrap();
+        let vision = &model["projector"];
+        assert!(assets::complete(&model, &text));
+        assert!(!assets::complete(vision, &projector));
+        fs::create_dir_all(&projector).unwrap();
+        fs::write(projector.join("mmproj.gguf"), b"x").unwrap();
+        assert!(!assets::complete(vision, &projector));
+        fs::write(projector.join(".vis-verified"), &revision).unwrap();
+        assert!(assets::complete(vision, &projector));
+        assert!(assets::complete(&model, &text));
     }
 
     #[test]
