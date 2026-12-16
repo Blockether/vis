@@ -2239,8 +2239,8 @@ export function SessionsScreen({
 
   // THE DESK STANDS THIS LIST IN A SIDEBAR. `App` puts it in a fixed 26rem column beside the
   // transcript — the list is always there, the conversation fills the rest — so what
-  // the phone paints is what the desk paints: the machine switch on top, the projects
-  // under it, flush to the column's edges. The page inset, the second fleet index that
+  // the phone paints is what the desk paints: projects above the machine switch,
+  // flush to the column's edges. The page inset, the second fleet index that
   // stood beside a 1400px table and the table's own fixed columns all went with it; a
   // row answers its width to the list it is in (`@container`), not to the window.
   const isDesk = useDeskRail();
@@ -2263,7 +2263,7 @@ export function SessionsScreen({
     : undefined;
   if (loadError) return null;
 
-  // ONE MACHINE SWITCH over the list. The search dialog offers the same choice as a
+  // ONE MACHINE SWITCH under the list. The search dialog offers the same choice as a
   // picker (`searchMachine`), because a search asks the machine the switch has picked.
   const machineSwitch = (
     <div role="group" aria-label="Machines" className="flex min-w-0 flex-1">
@@ -2452,30 +2452,6 @@ export function SessionsScreen({
           </Alert>
         </div>
       )}
-      {/* The switch stays visible even for a fleet of one: it names the machine
-          that owns the projects below. A borderless folder icon stands at the trailing
-          edge. */}
-      {/* The strip is as tall as the session header (min-h-13) and wears its paper, so on a
-          split the two read as one bar. */}
-      {showStrip && (
-        <div
-          className="relative z-10 flex min-h-13 flex-wrap items-center gap-x-2 gap-y-2 bg-panel-2 py-2.5 pl-4 pr-2 mouse:pr-2.5"
-        >
-          {machineSwitch}
-          <div className="flex shrink-0 items-center gap-2">
-            {/* Only when no button can speak for it: a create started from this row's
-                own menu belongs to no project header. Every header-started create
-                wears its word INSIDE the button that was pressed. */}
-            {creating && creating.at === null && (
-              <span aria-live="polite" className="font-mono text-chip text-dialog-hint">
-                {creating.label}
-              </span>
-            )}
-            {/* Open the selected machine's projects from the named action beside it. */}
-            {projectsVerb}
-          </div>
-        </div>
-      )}
       {/* ON A PHONE THE CARD IS THE PAGE, AND IT DOES NOT BREATHE.
             It used to be `mx-3` with a full box and a height that followed its content,
             so every page of the pager resized the frame under the finger (page 74 has 1
@@ -2483,12 +2459,7 @@ export function SessionsScreen({
             390px glass for nothing. Full bleed, no vertical rules, and `h-full` keep the
             frame fixed while the rows scroll inside it. The final machine closes the list with
             one neutral 2px rule exactly where its content ends; machine identity stays in the
-            switcher instead of becoming another frame around every section. The bottom safe
-            area is the LIST's own padding, never the section's: a section inset stood
-            under the home indicator as an opaque strip of paper that the rows stopped
-            above, so the last row of a page sat cut in half behind it and no amount of
-            scrolling could bring it out. Rows now scroll under the indicator, and the
-            list's padding lifts the final row and its closing rule clear of it.
+            switcher instead of becoming another frame around every section.
             At `sm` the card detaches from the viewport edges but still fills the
             available height. Its list owns overflow; the document never grows a second
             scrollbar or leaves an intrinsic-height strip above empty desktop paper. */}
@@ -2538,7 +2509,7 @@ export function SessionsScreen({
 
         <div
           ref={listRef}
-          className={`@container min-h-0 flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain [overflow-anchor:auto] [scrollbar-color:color-mix(in_srgb,var(--dialog-hint)_12%,transparent)_transparent] pb-[calc(0.75rem+env(safe-area-inset-bottom))] ${isDesk ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : '[scrollbar-gutter:stable]'}`}
+          className={`@container min-h-0 flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain [overflow-anchor:auto] [scrollbar-color:color-mix(in_srgb,var(--dialog-hint)_12%,transparent)_transparent] ${showStrip ? 'pb-3' : 'pb-[calc(0.75rem+env(safe-area-inset-bottom))]'} ${isDesk ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : '[scrollbar-gutter:stable]'}`}
         >
           {sessions === null ? (
             <NavigatorSkeleton />
@@ -2574,6 +2545,23 @@ export function SessionsScreen({
           </footer>
         )}
       </div>
+      {showStrip && (
+        <div className="relative z-10 flex min-h-13 shrink-0 flex-wrap items-center gap-x-2 gap-y-2 border-t border-edge-strong bg-panel-2 pt-2.5 pr-2 pb-[calc(0.625rem+env(safe-area-inset-bottom))] pl-4 mouse:pr-2.5">
+          {machineSwitch}
+          <div className="flex shrink-0 items-center gap-2">
+            {/* Only when no button can speak for it: a create started from this row's
+                own menu belongs to no project header. Every header-started create
+                wears its word INSIDE the button that was pressed. */}
+            {creating && creating.at === null && (
+              <span aria-live="polite" className="font-mono text-chip text-dialog-hint">
+                {creating.label}
+              </span>
+            )}
+            {/* Open the selected machine's projects from the named action beside it. */}
+            {projectsVerb}
+          </div>
+        </div>
+      )}
 
       {projectFolder && folderMachine && (
         <ProjectFolderSheet
