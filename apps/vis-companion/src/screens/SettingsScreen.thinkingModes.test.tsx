@@ -65,11 +65,19 @@ describe('simplified thinking modes in the Application column', () => {
     expect(screen.queryByRole('switch', { name: /Simplified thinking modes/ })).toBeNull();
   });
 
-  it('shows the cached value while refreshing it', async () => {
-    vi.spyOn(GatewayClient.prototype, 'cachedSetting').mockReturnValue(thinkingModes(false));
-    vi.spyOn(GatewayClient.prototype, 'setting').mockReturnValue(new Promise(() => {}));
+  it('keeps the saved switch active on reopen while the next read is pending', async () => {
+    const client = new GatewayClient(MACHINE);
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json(thinkingModes(false)));
+    await client.setSetting('simplified_thinking_modes', 'value', false);
+    const read = vi.spyOn(GatewayClient.prototype, 'setting').mockReturnValue(new Promise(() => {}));
+    const write = vi.spyOn(GatewayClient.prototype, 'setSetting').mockResolvedValue(thinkingModes(true));
     await openApplication();
-    expect(screen.getByRole('switch', { name: 'Simplified thinking modes: off' })).toBeDisabled();
+    const control = screen.getByRole('switch', { name: 'Simplified thinking modes: off' });
+    expect(control).toBeEnabled();
+    await userEvent.click(control);
+    expect(write).toHaveBeenCalledWith('simplified_thinking_modes', 'value', true);
+    expect(read.mock.calls[0][1]?.aborted).toBe(true);
+    expect(control).toBeChecked();
   });
 
   it("shows the primary machine's value and flips it with one tap", async () => {
@@ -90,7 +98,7 @@ describe('simplified thinking modes in the Application column', () => {
 
     await userEvent.click(on);
 
-    expect(write).toHaveBeenCalledWith('simplified_thinking_modes', 'toggle');
+    expect(write).toHaveBeenCalledWith('simplified_thinking_modes', 'value', false);
     expect(
       await screen.findByRole('switch', {
         name: 'Simplified thinking modes: off',

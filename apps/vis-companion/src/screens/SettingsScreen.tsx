@@ -262,8 +262,8 @@ export function SettingsDialog({
   );
   const openMachine = panelMachines.length === 1 ? machineLabel(panelMachines[0]) : undefined;
 
-  // Reserve the row before the health probe finishes. A cached switch is read-only
-  // until the primary machine confirms its value.
+  // Keep the cached switch interactive while the primary machine refreshes it.
+  const thinkingRead = useRef<AbortController | null>(null);
   const thinkingConn = gateways.find((conn) => conn.url === primaryUrl) ?? gateways[0];
   const thinkingHealth = thinkingConn && health[thinkingConn.url]?.state;
   const thinkingClient = useMemo(() => thinkingConn && new GatewayClient(thinkingConn), [thinkingConn]);
@@ -275,6 +275,7 @@ export function SettingsDialog({
   useEffect(() => {
     if (!thinkingClient || thinkingHealth !== 'online') return;
     const ctrl = new AbortController();
+    thinkingRead.current = ctrl;
     const finish = (row: Toggle | null) => {
       if (!ctrl.signal.aborted) setConfirmed({ client: thinkingClient, row });
     };
@@ -284,11 +285,12 @@ export function SettingsDialog({
     return () => ctrl.abort();
   }, [thinkingClient, thinkingHealth]);
 
-  async function toggleThinkingModes() {
-    if (!thinkingClient || !current?.row || thinkingBusy) return;
+  async function toggleThinkingModes(enabled: boolean) {
+    if (!thinkingClient || !thinkingModes || thinkingBusy) return;
+    thinkingRead.current?.abort();
     setThinkingBusy(true);
     try {
-      const row = await thinkingClient.setSetting(current.row.id, 'toggle');
+      const row = await thinkingClient.setSetting(thinkingModes.id, 'value', enabled);
       setConfirmed({ client: thinkingClient, row });
     } catch (e) {
       setErr((e as Error).message);
@@ -333,8 +335,8 @@ export function SettingsDialog({
                 label={thinkingModes.label}
                 checked={thinkingModes.enabled === true}
                 isBusy={thinkingBusy}
-                disabled={thinkingBusy || !current || thinkingHealth !== 'online'}
-                onCheckedChange={() => void toggleThinkingModes()}
+                disabled={thinkingBusy}
+                onCheckedChange={(enabled) => void toggleThinkingModes(enabled)}
               />
             ) : (
               <span aria-hidden className="h-7 w-[2.875rem] shrink-0 bg-panel-2 mouse:h-6 mouse:w-10" />
