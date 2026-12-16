@@ -1,4 +1,5 @@
 import type { ClipboardEvent } from 'react';
+import { isMessageLink } from './message-links';
 
 export const PASTE_INLINE_MAX_CHARS = 80;
 
@@ -27,11 +28,24 @@ const IMAGE_PATH =
   /(?:^|\s)([^\s"'<>|]*\/[^\s"'<>|]*\.(?:png|jpe?g|gif|webp|bmp))(?=$|[\s.,;:!?)\]}'"])/gi;
 
 export function shouldCollapsePaste(text: string): boolean {
-  return text.includes('\n') || text.length > PASTE_INLINE_MAX_CHARS;
+  return text.includes('\n') || (text.length > PASTE_INLINE_MAX_CHARS && !isMessageLink(text));
 }
 
 export function createComposerPaste(id: number, content: string): ComposerPaste {
   return { id, content, token: pasteSummary(id, content) };
+}
+
+/** A collapsed paste bypasses the editor's plain-text paste handler. */
+export function insertPasteReference(
+  field: { value: string; selectionStart: number; selectionEnd: number },
+  paste: ComposerPaste,
+  images: readonly { reference?: string }[],
+) {
+  const { value, selectionStart, selectionEnd } = field;
+  const before = value.slice(0, selectionStart);
+  const afterImage = images.some(({ reference }) => reference && before.endsWith(reference));
+  const prefix = before + (afterImage && !/^\s/.test(paste.content) ? ' ' : '') + paste.token;
+  return { text: prefix + value.slice(selectionEnd), caret: prefix.length };
 }
 
 export function pasteSummary(id: number, content: string): string {

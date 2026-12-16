@@ -50,6 +50,24 @@ async function pasteImage() {
   );
 }
 
+it.each(["nie no", " nie no", ", tekst", "https://example.org"])('spaces a paste after an image: %s', async (text) => {
+  renderSessionScreen();
+  const field = editor();
+  field.focus();
+  await pasteImage();
+  fireEvent.paste(field, { clipboardData: { files: [], getData: () => text } });
+  const suffix = text.startsWith(",") ? text : ` ${text.trimStart()}`;
+  expect(field.value).toBe(`[IMAGE #1]${suffix}${text.startsWith("https:") ? " " : ""}`);
+});
+
+it("separates a long paste from the image before it", async () => {
+  renderSessionScreen();
+  editor().focus();
+  await pasteImage();
+  fireEvent.paste(editor(), { clipboardData: { files: [], getData: () => "body".repeat(30) } });
+  expect(editor().value).toMatch(/^\[IMAGE #1\] \[Pasted #/);
+});
+
 it("anchors the caret in editable text after a pasted image and its visual space", async () => {
   renderSessionScreen();
   const field = editor();

@@ -7,7 +7,7 @@ import { insertImageReferences, referencedAttachments } from '../lib/composer-im
 import type { GatewayClient } from '../lib/gateway';
 import type { QueuedTurn } from '../lib/types';
 import {
-  collapsePastePlaceholders, createComposerPaste, expandPastePlaceholders, queuedPastes,
+  collapsePastePlaceholders, createComposerPaste, expandPastePlaceholders, insertPasteReference, queuedPastes,
   shouldCollapsePaste, type ComposerPaste,
 } from '../lib/paste';
 import { ComposerEditor, type ComposerEditorElement } from './ComposerEditor';
@@ -235,7 +235,8 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
                 event.preventDefault();
                 const next = createComposerPaste(++pasteNumber.current, content);
                 setPastes(new Map(pastes).set(next.id, next));
-                insert(next.token);
+                const inserted = insertPasteReference(event.currentTarget, next, files);
+                write(inserted.text, inserted.caret);
               }
             }}
           />

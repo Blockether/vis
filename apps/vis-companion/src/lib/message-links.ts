@@ -121,6 +121,11 @@ export function remarkBareLinks() {
   return (tree: MarkdownNode): void => trimBareLinks(tree);
 }
 
+/** A single address pasted on its own, without prose or trailing punctuation. */
+export function isMessageLink(text: string): boolean {
+  return linkedSessionId(text) !== null || (LINK.test(text) && bareUrlAt(text) === text);
+}
+
 export type MessageTextPart = string | { url: string };
 
 /** The parts of `text`: plain text, and each bare URL outside a code span as a link. */

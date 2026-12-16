@@ -181,6 +181,7 @@ import {
   collapsePastePlaceholders,
   createComposerPaste,
   expandPastePlaceholders,
+  insertPasteReference,
   shouldCollapsePaste,
   type ComposerPaste,
 } from '../lib/paste';
@@ -4582,13 +4583,9 @@ export function SessionScreen({
     const id = ++pasteCounterRef.current;
     const paste = createComposerPaste(id, content);
     const input = event.currentTarget;
-    const text = input.value;
-    const start = input.selectionStart ?? text.length;
-    const end = input.selectionEnd ?? start;
-    const nextPrompt = `${text.slice(0, start)}${paste.token}${text.slice(end)}`;
+    const { text, caret } = insertPasteReference(input, paste, attachmentsRef.current);
     setPastes((current) => new Map(current).set(id, paste));
-    setPrompt(nextPrompt);
-    const caret = start + paste.token.length;
+    setPrompt(text);
     input.setSelectionRange(caret, caret);
   }
 

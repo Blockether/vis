@@ -9,9 +9,10 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 
-import { linkedSessionId, messageLinkParts } from '../lib/message-links';
+import { isMessageLink, messageLinkParts } from '../lib/message-links';
 import { SESSION_ID_MARKER_PREFIX } from '../lib/session-id';
-import { SessionLink } from './linked-text';
+import { useOpenPath } from '../lib/open-path';
+import { linkedText } from './linked-text';
 import { ImageViewer } from './ImageViewer';
 import { MarkChip, type ComposerMark, type ComposerMarkCommands } from './ComposerMarks';
 
@@ -74,6 +75,7 @@ export function ComposerEditor({
   'aria-autocomplete'?: 'list';
   'aria-haspopup'?: 'listbox';
 }) {
+  const openPath = useOpenPath();
   const [chips, setChips] = useState<ChipHost[]>([]);
   const [viewing, setViewing] = useState<string | null>(null);
   const boxRef = useRef<Box | null>(null);
@@ -138,8 +140,6 @@ export function ComposerEditor({
         {...aria}
       />
       {chips.map((chip) => {
-        const sid = linkedSessionId(chip.token);
-        if (sid) return createPortal(<SessionLink sid={sid} label={chip.token} />, chip.host, chip.key);
         const mark = byToken.get(chip.token);
         return mark
           ? createPortal(
@@ -147,7 +147,7 @@ export function ComposerEditor({
               chip.host,
               chip.key,
             )
-          : null;
+          : createPortal(linkedText(chip.token, openPath), chip.host, chip.key);
       })}
       {viewed?.kind === 'image' && (
         <ImageViewer
@@ -282,12 +282,15 @@ class Box {
   }
 
   paste(text: string) {
-    if (linkedSessionId(text)) {
-      const range = this.selection();
+    const range = this.selection();
+    const link = isMessageLink(text);
+    const afterWord = link && /[\p{L}\p{N}_]$/u.test(this.read().slice(0, range.start));
+    if (afterWord || (this.adjacentChip(range.start, true) && needsSpace(text))) text = ` ${text}`;
+    if (link) {
       const next = this.read()[range.end] ?? '';
       // Reuse a following space so the caret lands after it, not before it.
       if (next === ' ') range.end++;
-      if (next === ' ' || !/[\s.,!?;:…)}\]]/.test(next)) {
+      if (next === ' ' || needsSpace(next)) {
         this.replace(range, `${text} `);
         return;
       }
@@ -472,7 +475,11 @@ class Box {
       this.deleteChip(event, type === 'deleteContentBackward');
     } else if (this.hosts.size && type === 'insertText' && event.data !== null) {
       const range = this.live();
-      if (range && this.includesChip(range)) {
+      const previous = range && range.start === range.end && this.adjacentChip(range.start, true);
+      if (range && previous && !isMessageLink(previous.token) && needsSpace(event.data)) {
+        event.preventDefault();
+        this.replace(range, ` ${event.data}`);
+      } else if (range && this.includesChip(range)) {
         // WebKit can leave a line break when replacing a non-editable selection.
         event.preventDefault();
         this.replace(range, event.data);
@@ -727,13 +734,17 @@ function isCaretStop(node: Node | null): node is HTMLSpanElement {
 
 type Piece = { text: string; mark?: string; stop?: boolean };
 
+function needsSpace(text: string) {
+  return !/^[\s.,!?;:…)}\]]/.test(text);
+}
+
 /** Keep the common keystroke path free of URL parsing. */
 function* markers(text: string, pattern: RegExp | null) {
-  const parts = text.includes(SESSION_ID_MARKER_PREFIX) ? messageLinkParts(text) : [text];
+  const parts = text.includes(':') || text.includes(SESSION_ID_MARKER_PREFIX) ? messageLinkParts(text) : [text];
   let offset = 0;
   for (const part of parts) {
     const value = typeof part === 'string' ? part : part.url;
-    if (typeof part !== 'string' && linkedSessionId(value)) {
+    if (typeof part !== 'string') {
       yield { at: offset, token: value };
     } else if (pattern) {
       for (const match of value.matchAll(pattern)) yield { at: offset + match.index, token: match[0] };

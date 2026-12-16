@@ -90,6 +90,17 @@ describe('native composer input', () => {
     expect(submitTurn.mock.calls[0]?.[1]).toBe(text);
   });
 
+  it('keeps a long URL clickable and sends the full address', () => {
+    const url = `https://example.org/?q=${'a'.repeat(100)}`;
+    const submitTurn = vi.fn().mockResolvedValue({ turn_id: 'url', status: 'running' });
+    renderSessionScreen({ client: { submitTurn } });
+    const composer = screen.getByLabelText('Message Vis');
+    fireEvent.paste(composer, { clipboardData: { files: [], getData: () => url } });
+    expect(composer.querySelector('a')?.getAttribute('href')).toBe(url);
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(submitTurn.mock.calls[0]?.[1]).toBe(url);
+  });
+
   it('shows a pasted session title before sending its original marker', () => {
     const sid = '12f8ed34-e06b-4604-8a57-dc6cc791ffc1';
     const marker = `vis_session_id#${sid}`;

@@ -3,6 +3,7 @@ import { act, fireEvent, render } from '@testing-library/react';
 import { useRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { OpenPathContext } from '../lib/open-path';
 import { OpenSessionContext, SessionLinksContext } from '../lib/open-session';
 import { ComposerEditor, type ComposerEditorElement } from './ComposerEditor';
 import type { ComposerMark } from './ComposerMarks';
@@ -410,13 +411,49 @@ describe('ComposerEditor', () => {
     expect(editor.querySelector('a')).not.toBeNull();
   });
 
-  it('restores session chips beside images but leaves code and URLs alone', () => {
+  it('keeps sessions in code literal and sessions inside URLs part of the URL', () => {
     const marker = 'vis_session_id#12f8ed34-e06b-4604-8a57-dc6cc791ffc1';
     const text = `\`${marker}\` https://example.org/${marker} [IMAGE #1]${marker}`;
     const { editor } = mount(text);
-    expect(editor.querySelectorAll('[data-mark]')).toHaveLength(2);
-    expect(editor.querySelector('a')?.textContent).toBe(marker);
+    expect(editor.querySelectorAll('[data-mark]')).toHaveLength(3);
+    expect(editor.querySelectorAll('a')[0].getAttribute('href')).toBe(`https://example.org/${marker}`);
+    expect(editor.querySelectorAll('a')[1].textContent).toBe(marker);
     expect(editor.value).toBe(text);
+  });
+
+  it.each(['http://example.org', 'https://github.com/a/b', 'mailto:user@example.org'])('pastes %s as a link with room to type', (url) => {
+    const { editor } = mount('');
+    editor.focus();
+    fireEvent.paste(editor, { clipboardData: { files: [], getData: () => url } });
+    expect(editor.querySelector('a')?.getAttribute('href')).toBe(url);
+    expect(editor.value).toBe(`${url} `);
+    expect(editor.selectionStart).toBe(editor.value.length);
+  });
+
+  it('opens a pasted file on the gateway', () => {
+    const open = vi.fn();
+    const view = render(<OpenPathContext.Provider value={open}><Composer /></OpenPathContext.Provider>);
+    const editor = view.getByRole('textbox') as ComposerEditorElement;
+    const url = 'file:///tmp/one%20two.txt';
+    fireEvent.paste(editor, { clipboardData: { files: [], getData: () => url } });
+    fireEvent.click(view.getByRole('button', { name: url }));
+    expect(open).toHaveBeenCalledWith('/tmp/one two.txt');
+    expect(editor.value).toBe(`${url} `);
+  });
+
+  it.each(chips)('turns the gap after a $kind chip into a real space when typing', (mark) => {
+    const { editor } = mount(mark.token, { marks: [mark] });
+    editor.focus();
+    fireEvent(editor, new InputEvent('beforeinput', { cancelable: true, inputType: 'insertText', data: 'a' }));
+    expect(editor.value).toBe(`${mark.token} a`);
+  });
+
+  it('separates a pasted address from the word before it', () => {
+    const { editor } = mount('See');
+    editor.focus();
+    fireEvent.paste(editor, { clipboardData: { files: [], getData: () => 'https://example.org' } });
+    expect(editor.value).toBe('See https://example.org ');
+    expect(editor.querySelector('a')).not.toBeNull();
   });
 
   it('pastes plain text at the caret', () => {
