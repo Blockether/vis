@@ -116,7 +116,15 @@ pub(crate) fn read(input: &mut impl BufRead, limits: Limits) -> io::Result<(Valu
         if line.len() + take > cap {
             return Err(invalid("session frame too large"));
         }
-        line.extend_from_slice(&chunk[..take]);
+        let part = &chunk[..take];
+        if line.is_empty() && lf.is_some() {
+            // Mirror the small Vec allocation charge even when borrowing the line.
+            let remaining = limits.inbound_work_bytes.saturating_sub(take.max(8) + take);
+            let frame = decode(part, limits.depth, remaining);
+            input.consume(take);
+            return frame;
+        }
+        line.extend_from_slice(part);
         input.consume(take);
         if lf.is_some() {
             break;
@@ -274,7 +282,7 @@ impl Write for Budget {
     }
 }
 
-fn depth_ok(value: &Value, depth: usize) -> bool {
+pub(super) fn depth_ok(value: &Value, depth: usize) -> bool {
     match value {
         Value::Array(values) => depth > 0 && values.iter().all(|v| depth_ok(v, depth - 1)),
         Value::Object(values) => depth > 0 && values.values().all(|v| depth_ok(v, depth - 1)),
@@ -294,17 +302,22 @@ pub(crate) fn fits(value: &Value, cap: usize, depth: usize) -> bool {
         .is_ok()
 }
 
-pub(crate) fn encode(value: &Value, limits: Limits) -> io::Result<Vec<u8>> {
-    if !depth_ok(value, limits.depth) {
+pub(super) fn encode_payload(value: &Value, cap: usize, depth: usize) -> io::Result<Vec<u8>> {
+    if !depth_ok(value, depth) {
         return Err(invalid("session depth exceeded"));
     }
     let mut budget = Budget {
-        left: limits.frame_bytes,
+        left: cap,
         out: Some(Vec::new()),
     };
     serde_json::to_writer(&mut budget, value)?;
-    budget.write_all(b"\n")?;
     Ok(budget.out.expect("encoding buffer"))
+}
+
+pub(crate) fn encode(value: &Value, limits: Limits) -> io::Result<Vec<u8>> {
+    let mut bytes = encode_payload(value, limits.frame_bytes.saturating_sub(1), limits.depth)?;
+    bytes.push(b'\n');
+    Ok(bytes)
 }
 
 /// Validate only the keywords used by the session wire. The contract, not

@@ -169,19 +169,27 @@ impl Dispatcher {
         });
         let mut rx = self.1;
         crate::server::spawn_local(Box::pin(async move {
-            while let Some(call) = rx.recv().await {
+            while let Some(Invocation {
+                worker,
+                owner,
+                name,
+                args,
+                cancel,
+                reply,
+            }) = rx.recv().await
+            {
                 let state = Rc::clone(&state);
                 crate::server::spawn_local(Box::pin(async move {
-                    if call.cancel.is_cancelled() {
+                    if cancel.is_cancelled() {
                         return;
                     }
                     let result = tokio::select! {
                         biased;
-                        () = crate::host::callbacks::cancelled(&call.cancel) => return,
-                        result = state.call(&call) => result,
+                        () = crate::host::callbacks::cancelled(&cancel) => return,
+                        result = state.call(worker, &owner, &name, args) => result,
                     };
-                    if !call.cancel.is_cancelled() {
-                        let _ = call.reply.send(result_to_host(result));
+                    if !cancel.is_cancelled() {
+                        let _ = reply.send(result_to_host(result));
                     }
                 }));
             }
@@ -202,23 +210,30 @@ impl Door {
         payload: Value,
         cancel: CallbackCancel,
     ) -> Result<HostResult, HostFailure> {
-        let [name, args, kwargs] =
-            <[Value; 3]>::try_from(payload.as_array().cloned().ok_or(HostFailure)?)
-                .map_err(|_| HostFailure)?;
+        let Value::Array(parts) = payload else {
+            return Err(HostFailure);
+        };
+        let [
+            Value::String(name),
+            Value::Array(args),
+            Value::Object(kwargs),
+        ] = <[Value; 3]>::try_from(parts).map_err(|_| HostFailure)?
+        else {
+            return Err(HostFailure);
+        };
+        if name.trim().is_empty() {
+            return Err(HostFailure);
+        }
         let (reply, result) = oneshot::channel();
         self.tx
             .try_send(Invocation {
                 worker: self.worker.load(std::sync::atomic::Ordering::Relaxed),
                 owner,
-                name: name
-                    .as_str()
-                    .filter(|name| !name.trim().is_empty())
-                    .ok_or(HostFailure)?
-                    .into(),
+                name,
                 args: HostArguments {
                     session: None,
-                    args: args.as_array().ok_or(HostFailure)?.clone(),
-                    kwargs: Some(kwargs.as_object().ok_or(HostFailure)?.clone()),
+                    args,
+                    kwargs: Some(kwargs),
                     tool_args: None,
                     call_display: None,
                 },
@@ -231,12 +246,18 @@ impl Door {
 }
 
 impl Session {
-    async fn call(&self, call: &Invocation) -> Result<Value, ApiError> {
+    async fn call(
+        &self,
+        worker_index: usize,
+        owner: &CallId,
+        name: &str,
+        args: HostArguments,
+    ) -> Result<Value, ApiError> {
         let chain = self
             .chains
             .borrow()
-            .get(&call.owner)
-            .filter(|c| c.last().is_some_and(|(worker, _)| *worker == call.worker))
+            .get(owner)
+            .filter(|c| c.last().is_some_and(|(worker, _)| *worker == worker_index))
             .cloned()
             .ok_or_else(|| {
                 ApiError::new(
@@ -245,7 +266,7 @@ impl Session {
                     "vis.tools needs a bound Vis session",
                 )
             })?;
-        if call.name == "bash" {
+        if name == "bash" {
             return Err(ApiError::new(
                 400,
                 "unsupported-shell-tool",
@@ -255,17 +276,17 @@ impl Session {
         let (_, export) = self
             .tools
             .iter()
-            .find(|(name, _)| crate::host::callbacks::same_binding(name, &call.name))
-            .ok_or_else(|| unknown(&call.name, self.tools.keys()))?;
+            .find(|(binding, _)| crate::host::callbacks::same_binding(binding, name))
+            .ok_or_else(|| unknown(name, self.tools.keys()))?;
         let worker = self
             .workers
             .get(export.worker)
             .and_then(Weak::upgrade)
-            .ok_or_else(|| unknown(&call.name, self.tools.keys()))?;
+            .ok_or_else(|| unknown(name, self.tools.keys()))?;
         invoke(
             &worker,
             export,
-            call.args.clone(),
+            args,
             Scope {
                 session: self.sid.as_deref(),
                 active: &self.active,
@@ -312,5 +333,43 @@ fn result_to_host(result: Result<Value, ApiError>) -> HostResult {
                 cancelled: None,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nested_call_moves_argument_buffers() {
+        let payload = json!(["echo", ["first"], {"key": "second"}]);
+        let first = payload.pointer("/1/0").unwrap().as_str().unwrap().as_ptr();
+        let second = payload
+            .pointer("/2/key")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .as_ptr();
+        let mut dispatcher = Dispatcher::channel();
+        let door = dispatcher.door();
+        drop(dispatcher.0);
+        let caller = std::thread::spawn(move || {
+            door.call(CallId("owner".into()), payload, CallbackCancel::default())
+        });
+        let call = dispatcher.1.blocking_recv().unwrap();
+        call.reply
+            .send(HostResult::Value { value: Value::Null })
+            .unwrap();
+        assert!(matches!(
+            caller.join().unwrap(),
+            Ok(HostResult::Value { value: Value::Null })
+        ));
+        let args = call.args;
+        assert_eq!(args.args.first().unwrap().as_str().unwrap().as_ptr(), first);
+        let kwargs = args.kwargs.unwrap();
+        assert_eq!(
+            kwargs.get("key").unwrap().as_str().unwrap().as_ptr(),
+            second
+        );
     }
 }

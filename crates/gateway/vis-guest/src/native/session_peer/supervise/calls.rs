@@ -144,25 +144,34 @@ enum CallResult {
 }
 
 fn encode_call_result(id: u64, result: Reply, limits: Limits) -> io::Result<CallResult> {
-    if let Ok(value) = &result
-        && wire::fits(value, limits.tool_result_bytes, limits.depth)
-    {
-        let bytes = serde_json::to_vec(value)?;
-        if bytes.len() > bulk::CHUNK_BYTES || bytes.len() + 512 > limits.frame_bytes {
-            let frame = json!({"id":id,"value_blob":bulk::seal(&bytes)});
-            wire::validate("invoke_blob_reply", &frame)?;
-            let header = wire::encode(&frame, limits)?;
-            let charge = header.capacity() + bytes.capacity();
-            return Ok(CallResult::Bulk(ReplyBlob {
-                header,
-                id,
-                bytes,
-                offset: 0,
-                charge,
-            }));
-        }
+    let value = match result {
+        Ok(value) => value,
+        Err(error) => return encoded_reply(id, Err(error), limits).map(CallResult::Inline),
+    };
+    let bytes = wire::encode_payload(&value, limits.tool_result_bytes, limits.depth)?;
+    if bytes.len() > bulk::CHUNK_BYTES || bytes.len() + 512 > limits.frame_bytes {
+        let frame = json!({"id":id,"value_blob":bulk::seal(&bytes)});
+        wire::validate("invoke_blob_reply", &frame)?;
+        let header = wire::encode(&frame, limits)?;
+        let charge = header.capacity() + bytes.capacity();
+        return Ok(CallResult::Bulk(ReplyBlob {
+            header,
+            id,
+            bytes,
+            offset: 0,
+            charge,
+        }));
     }
-    encoded_reply(id, result, limits).map(CallResult::Inline)
+    // The inline envelope consumes one level. Its u64 id and punctuation
+    // fit in the frame headroom above. Reuse the already checked JSON.
+    if limits.depth == 0 || !wire::depth_ok(&value, limits.depth - 1) {
+        return Err(wire::invalid("session depth exceeded"));
+    }
+    let mut frame = Vec::with_capacity(bytes.len() + 40);
+    write!(frame, r#"{{"id":{id},"value":"#)?;
+    frame.extend_from_slice(&bytes);
+    frame.extend_from_slice(b"}\n");
+    Ok(CallResult::Inline(frame))
 }
 
 fn encoded_reply(id: u64, result: Reply, limits: Limits) -> io::Result<Vec<u8>> {
@@ -392,4 +401,47 @@ pub(super) fn invoke_cancel(core: &Core, frame: &Value) -> io::Result<()> {
     reply(&mut state, id, Ok(status.into()))?;
     core.changed.notify_all();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inline_matches_wire_and_obeys_payload_and_envelope_limits() {
+        let value = json!({"nested":["ł\n\"",null,12.5]});
+        let mut limits = Limits {
+            tool_result_bytes: serde_json::to_vec(&value).unwrap().len(),
+            depth: 3,
+            ..Limits::default()
+        };
+        let CallResult::Inline(frame) = encode_call_result(123, Ok(value.clone()), limits).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(
+            frame,
+            encoded_reply(123, Ok(value.clone()), limits).unwrap()
+        );
+        limits.depth -= 1;
+        assert!(encode_call_result(123, Ok(value.clone()), limits).is_err());
+        limits.depth += 1;
+        limits.tool_result_bytes -= 1;
+        assert!(encode_call_result(123, Ok(value), limits).is_err());
+    }
+
+    #[test]
+    fn bulk_seals_exact_payload_without_line_ending() {
+        let value = Value::String("x".repeat(bulk::CHUNK_BYTES));
+        let expected = serde_json::to_vec(&value).unwrap();
+        let CallResult::Bulk(blob) = encode_call_result(5, Ok(value), Limits::default()).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(blob.bytes, expected);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&blob.header).unwrap(),
+            json!({"id":5,"value_blob":bulk::seal(&expected)})
+        );
+    }
 }
