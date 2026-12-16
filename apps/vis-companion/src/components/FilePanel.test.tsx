@@ -68,6 +68,23 @@ function show(
 }
 
 describe("FilePanel", () => {
+  it("keeps line numbers at the top of wrapped rows without a copy action", async () => {
+    show(gateway(), [{ path: APP }], APP);
+    expect(screen.queryByLabelText("Copy path")).toBeNull();
+    expect(await screen.findByLabelText("Mark line 1")).toHaveClass("flex", "items-start");
+    expect(screen.queryByText("Preview")).toBeNull();
+  });
+
+  it("renders Markdown and keeps a pending line comment when returning to source", async () => {
+    show(gateway(), [{ path: NOTES }], NOTES);
+    fireEvent.click(await screen.findByLabelText("Mark line 1"));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(await screen.findByRole("heading", { name: "Notes" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Source" }));
+    expect(screen.getByRole("textbox")).toHaveValue("Draft");
+  });
+
   it("shows the file name only in its tab and separates the panel from the tree", () => {
     show(gateway(), [{ path: "Cargo.lock" }], "Cargo.lock");
     expect(screen.getAllByText("Cargo.lock")).toHaveLength(1);

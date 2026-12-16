@@ -17,6 +17,7 @@ import {
 import { fileName, type SessionFileRead } from "../lib/session-file";
 import type { FileMedia, FileWindow, TranscriptionSegment } from "../lib/types";
 import { commentLines, type FileComment } from "../lib/file-comments";
+import { Markdown } from "./ChatContent";
 import { MediaRecording, mediaMeta, RecordingPlayer } from "./Media";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -212,7 +213,7 @@ export function FileLines({
                   title="Comment on this line. Shift marks a range."
                   aria-label={`Mark line ${number}`}
                   aria-pressed={isMarked}
-                  className={`${numberClass} ${numberColour} cursor-pointer hover:text-accent-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent`}
+                  className={`${numberClass} ${numberColour} flex items-start justify-end cursor-pointer hover:text-accent-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent`}
                   style={{ width: `calc(${width}ch + 1.25rem + 1px)` }}
                   onClick={(event: ReactMouseEvent) =>
                     mark(number, event.shiftKey)
@@ -289,8 +290,10 @@ export function FileBody({
   line,
   read,
   notes,
+  preview = false,
 }: {
   client: GatewayClient;
+  preview?: boolean;
   path: string;
   line?: number;
   read: SessionFileRead;
@@ -349,7 +352,14 @@ export function FileBody({
     );
   return (
     <>
-      <FileLines file={file} path={path} line={line} notes={notes} />
+      <div hidden={preview}>
+        <FileLines file={file} path={path} line={line} notes={notes} />
+      </div>
+      {preview && (
+        <article className="px-4 py-3 font-sans text-body text-foreground">
+          <Markdown>{file.lines.join("\n")}</Markdown>
+        </article>
+      )}
       {file.is_truncated ? (
         <Text as="p" variant="description" className="px-3 py-2">
           Partial preview of a long file. Open it on its machine to read the rest.

@@ -6,7 +6,7 @@
  * between the files. A press on an open file moves its tab to the new line.
  */
 
-import { type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useState, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import type { GatewayClient } from "../lib/gateway";
 import { fileCommentsPrompt, type FileComment } from "../lib/file-comments";
@@ -17,7 +17,7 @@ import { FileBody, type LineComments } from "./FileView";
 import { FileTypeIcon } from "./icons";
 import { OpenInMenu } from "./OpenInMenu";
 import { Button, CloseButton } from "@/components/ui/button";
-import { CopyButton } from "@/components/ui/copy-button";
+import { isMarkdownMedia } from "../lib/artifacts";
 import { cn } from "@/lib/utils";
 
 /** The folder of a path, with its closing slash, and its name. */
@@ -29,7 +29,7 @@ function splitPath(path: string): [string, string] {
 }
 
 /**
- * The row above a file: its folder and name, the line, Copy path and Open in. The side
+ * The row above a file: its folder and name, the line, Preview and Open in. The side
  * panel and the phone sheet share it, so a file looks the same in both.
  */
 export function FilePathBar({
@@ -41,6 +41,7 @@ export function FilePathBar({
   onClose,
   closeLabel,
   tabbed = false,
+  children,
 }: {
   client: GatewayClient;
   sid: string;
@@ -51,12 +52,12 @@ export function FilePathBar({
   onClose?: () => void;
   closeLabel?: string;
   tabbed?: boolean;
+  children?: ReactNode;
 }) {
-  // The home folder shows as `~`, as in the TUI. Copy keeps the full path.
+  // The home folder shows as `~`, as in the TUI.
   const [folder, name] = splitPath(homeifyPath(path));
   return (
     <div className="flex min-h-8 shrink-0 items-center gap-2 border-b border-edge pl-3 pr-2 font-mono text-chip mouse:min-h-7">
-      {/* Copy stands right after the path it copies. The folder gives way first. */}
       <div className="flex min-w-0 flex-1 items-center gap-1">
         <p className="flex min-w-0 items-baseline" title={homeifyPath(path)}>
           <span className="min-w-0 truncate text-dialog-hint [direction:rtl]">
@@ -69,7 +70,7 @@ export function FilePathBar({
             </span>
           )}
         </p>
-        <CopyButton value={path} label="Copy path" />
+        {children}
       </div>
       <OpenInMenu
         client={client}
@@ -101,6 +102,8 @@ function OpenFileView({
   notes: LineComments;
 }) {
   const read = useSessionFile(client, sid, file.path, file.line);
+  const [preview, setPreview] = useState(false);
+  const markdown = read.file?.kind === "text" && read.file.lines.length > 0 && isMarkdownMedia(undefined, file.path);
   return (
     <>
       <FilePathBar
@@ -110,13 +113,20 @@ function OpenFileView({
         path={file.path}
         line={file.line}
         onFailure={read.setFailure}
-      />
+      >
+        {markdown && (
+          <Button variant="outline" size="inline" onClick={() => setPreview(!preview)}>
+            {preview ? "Source" : "Preview"}
+          </Button>
+        )}
+      </FilePathBar>
       <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-code py-1 font-mono text-chip">
         <FileBody
           client={client}
           path={file.path}
           line={file.line}
           read={read}
+          preview={preview}
           notes={notes}
         />
       </div>
