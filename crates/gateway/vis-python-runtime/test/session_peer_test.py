@@ -210,6 +210,43 @@ class IdlePeer(unittest.TestCase):
         self.assertEqual(end.exception.code, 0)
         self.assertTrue(reader.released)
 
+    def test_writer_releases_payload_before_waiting(self):
+        class Payload(bytearray):
+            pass
+
+        wire = self.peer.Wire(None, io.BytesIO())
+        data = Payload(b"{}\n")
+        ref = weakref.ref(data)
+        wire.control.append((data, False))
+        wire.ctrlbytes = len(data)
+        del data
+
+        def wait(ready):
+            if not ready():
+                gc.collect()
+                wire.released = ref() is None
+                raise SystemExit(0)
+
+        with patch.object(wire.changed, "wait_for", wait):
+            with self.assertRaises(SystemExit):
+                wire.write()
+        self.assertTrue(wire.released)
+
+    def test_inline_args_match_single_frame_encoding_and_limits(self):
+        wire = self.peer.Wire(None, None)
+        frame = {"id": 5, "op": "invoke", "eval": 1, "revision": 1, "tool": "echo"}
+        args = {"key": ["ł🚀\n\"}", None, True, 12.5]}
+        size = len(self.peer.encode(args))
+        limits = dict(wire.limits, args_bytes=size, depth=3)
+        wire.send(frame, args_json=self.peer.invoke_args(args, limits))
+        payload, output = wire.control.pop()
+        self.assertFalse(output)
+        self.assertEqual(payload, self.peer.encode(dict(frame, args=args)) + b"\n")
+        self.assertEqual(wire.ctrlbytes, len(payload))
+        for smaller in (dict(limits, depth=2), dict(limits, args_bytes=size - 1)):
+            with self.assertRaises(ValueError):
+                self.peer.invoke_args(args, smaller)
+
     def test_peer_releases_frame_before_waiting_for_more_work(self):
         class Frame(dict):
             pass

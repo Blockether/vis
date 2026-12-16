@@ -194,7 +194,7 @@ def invoke_args(args, limits):
         data = chunk.encode("utf-8")
         charge(len(data))
         raw.extend(data)
-    return normalized, bytes(raw)
+    return raw
 
 
 def blob(obj, maximum):
@@ -452,9 +452,14 @@ class Wire:
             self.interrupted = False
             return interrupted
 
-    def send(self, frame, *, output=False, fence=False):
+    def send(self, frame, *, output=False, fence=False, args_json=None):
         depth(frame, self.limits["depth"])
-        payload = encode(frame) + b"\n"
+        header = encode(frame)
+        if args_json is None:
+            payload = header + b"\n"
+        else:
+            # invoke_args already checked depth (including this envelope) and bytes.
+            payload = b"".join((header[:-1], b',"args":', args_json, b"}\n"))
         n = len(payload)
         with self.changed:
             if output:
@@ -501,6 +506,7 @@ class Wire:
                         self.outbytes -= len(data)
                     else:
                         self.ctrlbytes -= len(data)
+                del data
         except Exception:
             EXIT(1)
 
@@ -609,12 +615,15 @@ class Peer:
         )
         self.wire.send({"id": frame["id"], "error": {"code": code, "message": message}})
 
-    def request(self, op, pending, bulk=None, **fields):
+    def request(self, op, pending, bulk=None, *, args_json=None, **fields):
         if self.sent == MAX_ID:
             EXIT(1)
         self.sent += 1
         self.active.requests[self.sent] = (op, pending)
-        self.wire.send({"id": self.sent, "op": op, "eval": self.active.ident, **fields})
+        self.wire.send(
+            {"id": self.sent, "op": op, "eval": self.active.ident, **fields},
+            args_json=args_json,
+        )
         if bulk is not None:
             self.wire.send_bulk(self.sent, (bulk,), len(bulk))
         return self.sent
@@ -636,7 +645,7 @@ class Peer:
         ):
             raise Fault("limit", "Too many invokes in this eval.")
         try:
-            args, raw = invoke_args(args, limits)
+            raw = invoke_args(args, limits)
         except (ValueError, TypeError, RecursionError) as error:
             raise Fault(
                 "invalid-args", f"{tool.removeprefix('session.')}: {error}."
@@ -649,7 +658,7 @@ class Peer:
             )
         else:
             ident = self.request(
-                "invoke", call, revision=revision, tool=tool, args=args
+                "invoke", call, revision=revision, tool=tool, args_json=raw
             )
         active.invokes += 1
         active.calls[ident] = call

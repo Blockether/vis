@@ -263,8 +263,7 @@ class PrintedTest(unittest.TestCase):
 
         result = session_bindings.result("py.run_tests", dict(PASSED))
         limits = {"args_bytes": 65536, "depth": 8}
-        normalized, raw = session_peer.invoke_args({"result": result}, limits)
-        self.assertEqual(dict(PASSED), normalized["result"])
+        raw = session_peer.invoke_args({"result": result}, limits)
         self.assertEqual(dict(PASSED), json.loads(raw)["result"])
 
     def test_a_checkpoint_keeps_the_mapping(self):
