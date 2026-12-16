@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // #212: removing the toolbar must not lose independently retained histories.
+import type { ActivityProjection } from '../lib/activity';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderSessionScreen, sessionFixture } from './session-screen-harness';
@@ -11,6 +12,42 @@ import {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+});
+
+it('opens the edited file in Review without expanding the inline patch', async () => {
+  const path = 'src/change.ts';
+  const files = [path, 'other.ts'].map((path) => ({
+    path, added: 1, removed: 1, diff: `--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-old\n+new`,
+  }));
+  const activity: ActivityProjection = {
+    state: 'succeeded', counts: { succeeded: 1, running: 0, failed: 0, cancelled: 0 },
+    rows: [{
+      id: 'edit', sequence: 1, operation: 'patch', presenter: 'generic', signal: 'mutation',
+      state: 'succeeded', summary: path, fallback: { headline: 'Edited', object: path },
+      resources: [{ type: 'file', id: path }],
+      evidence: [{ kind: 'diff', text: path, additions: 1, deletions: 1, modifications: 1,
+        is_truncated: true, is_redacted: false, lines: [{ kind: 'addition', text: 'new' }] }],
+    }],
+  };
+  renderSessionScreen({
+    session: sessionFixture({ id: 'activity-review' }),
+    client: {
+      sessionReview: async () => ({ revision: 'now', checkpoints: [], files }),
+      cachedRunningTurn: () => ({
+        turn: {
+          id: 'edit-turn', request: 'Edit', answer: '', status: 'running', startedAt: Date.now(),
+          iterations: [{ id: 'edit-iteration', position: 1, forms: [{ block_id: 0, source: 'edit()', activity }] }],
+        }, seq: 42,
+      }),
+    },
+  });
+  fireEvent.click(await screen.findByRole('button', { name: /^Expand steps/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Expand Activity' }));
+  fireEvent.click(await screen.findByRole('button', { name: `Review ${path}` }));
+  expect(await screen.findByRole('tab', { name: 'Review' })).toHaveAttribute('aria-selected', 'true');
+  expect(await screen.findByRole('button', { name: `Comment on ${path} line 1` })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Comment on other.ts line 1' })).toBeNull();
+  expect(screen.queryByLabelText('Unified diff')).toBeNull();
 });
 
 it.each([false, true])('loads grouped history without bulk controls (failure: %s)', async (fails) => {

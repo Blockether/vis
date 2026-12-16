@@ -72,7 +72,7 @@ it('groups built-in edits by file and keeps the preview short', () => {
   fireEvent.click(within(row).getByRole('button'));
   expect(row).toHaveTextContent('after-1');
   expect(row).not.toHaveTextContent('after-4');
-  expect(row).toHaveTextContent('Preview only');
+  expect(row).not.toHaveTextContent('Preview only');
 });
 
 it('combines same-file patches into one chronological diff without changing the receipt', () => {

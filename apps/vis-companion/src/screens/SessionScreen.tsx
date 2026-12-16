@@ -278,7 +278,7 @@ import {
 import { visibleAnsweredTurnCount } from '../lib/unread';
 import { App } from '@capacitor/app';
 
-import { OpenPathContext } from '../lib/open-path';
+import { OpenPathContext, ReviewPathContext } from '../lib/open-path';
 import { OpenSessionContext, SessionLinksContext } from '../lib/open-session';
 import { projectPath, sessionIsArchived } from '../lib/fleet';
 import { rootRelativePath } from '../lib/path';
@@ -5766,6 +5766,13 @@ export function SessionScreen({
   const reviewAvailable = !!session && session.agent?.role !== 'subagent';
   const isPanelOpen = (panelChoice ?? (docksPanel && panelViews.length > 0)) && pickedApp?.slot !== 'sidebar';
   const selectedTab = panelChoice === null && panelViews.length > 0 ? 'live' : sideTab;
+  const [reviewTarget, setReviewTarget] = useState<{ path: string; handled: () => void }>();
+  const openReviewPath = useCallback((path: string) => {
+    setPickedAppId(null);
+    setPanelChoice(true);
+    setSideTab('review');
+    setReviewTarget({ path, handled: () => setReviewTarget(undefined) });
+  }, [setPickedAppId, setPanelChoice, setSideTab]);
   const toggleReview = useCallback(() => {
     if (pickedApp?.slot === 'sidebar') setPickedAppId(null);
     setPanelChoice(!(isPanelOpen && selectedTab === 'review'));
@@ -6881,7 +6888,7 @@ export function SessionScreen({
                 onPrompt={promptFileComments}
               />
       ) : null}
-      review={reviewAvailable ? <SessionReview key={sid} client={client} sid={sid} /> : null}
+      review={reviewAvailable ? <SessionReview key={sid} client={client} sid={sid} target={reviewTarget} /> : null}
       live={panelViews.length ? (
         <LivePanel
                 key={backgroundPanel?.press}
@@ -7587,7 +7594,9 @@ export function SessionScreen({
         <OpenSessionContext.Provider value={onOpenCouncil ?? onOpenSession}>
         <ArtifactLinkContext.Provider value={artifactLinks}>
           <ProviderSettingsContext.Provider value={onManageProviders}>
-            <SessionLinksContext.Provider value={client}>{screen}</SessionLinksContext.Provider>
+            <ReviewPathContext value={reviewAvailable ? openReviewPath : null}>
+              <SessionLinksContext.Provider value={client}>{screen}</SessionLinksContext.Provider>
+            </ReviewPathContext>
           </ProviderSettingsContext.Provider>
         </ArtifactLinkContext.Provider>
         </OpenSessionContext.Provider>

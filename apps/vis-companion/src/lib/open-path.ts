@@ -24,6 +24,8 @@ export const OpenPathContext = createContext<((path: string, line?: number) => v
   null,
 );
 
+export const ReviewPathContext = createContext<((path: string) => void) | null>(null);
+
 export function useOpenPath(): ((path: string, line?: number) => void) | null {
   return useContext(OpenPathContext);
 }

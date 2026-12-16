@@ -27,7 +27,8 @@ import {
   type OperationGroup,
 } from '../lib/activity';
 import { rootRelativePath } from '../lib/path';
-import { useOpenPath } from '../lib/open-path';
+import { ArrowOutIcon } from './icons';
+import { ReviewPathContext, useOpenPath } from '../lib/open-path';
 import { useSessionRoots } from '../lib/session-roots';
 
 /** `2 more files`, `3 more steps` — what a rule holds back, counted and named. */
@@ -204,7 +205,6 @@ function ActivityDiff({ diff }: { diff: ActivityDiffEvidence }) {
               <span className="pr-3">{line.text || ' '}</span>
             </span>
           ))}
-        {diff.is_truncated && <span className="px-2 text-dialog-hint">… Preview only</span>}
       </div>
     </div>
   );
@@ -255,7 +255,10 @@ function readPathCaption(id: string, caption: string): { id: string; note: strin
  * inside a listed directory — passes `label`; the press, the hover title and the
  * opener still carry the whole path.
  */
-function ActivityPath({ id, label, note }: { id: string; label?: string; note?: string }) {
+function ActivityPath({ id, label, note, diff }: {
+  id: string; label?: string; note?: string; diff?: ActivityDiffEvidence;
+}) {
+  const review = useContext(ReviewPathContext);
   const roots = useSessionRoots();
   const openPath = useOpenPath();
   const shown = rootRelativePath(id, roots) || id;
@@ -285,6 +288,21 @@ function ActivityPath({ id, label, note }: { id: string; label?: string; note?: 
       {words}
     </InlineButton>
   );
+  if (review && diff && !diff.is_redacted && diff.text === id && id && id !== 'diff' && id !== '[REDACTED]') {
+    return (
+      <span className="flex min-w-0 max-w-full items-center">
+        {path}
+        <InlineButton
+          aria-label={`Review ${shown}`}
+          title="Open in Review"
+          className="inline-flex w-6 shrink-0 justify-center hover:text-accent-ink"
+          onPress={() => review(shown)}
+        >
+          <ArrowOutIcon className="size-3.5" />
+        </InlineButton>
+      </span>
+    );
+  }
   return note ? (
     <span className="flex min-w-0 max-w-full">
       {path}
@@ -362,7 +380,7 @@ function ActivityFileRow({ id, diff }: { id: string; diff?: ActivityDiffEvidence
         aria-label={`${open ? 'Collapse' : 'Expand'} the diff of ${id}`}
         onClick={() => setOpen((wasOpen) => !wasOpen)}
       >
-        <ActivityPath id={id} />
+        <ActivityPath id={id} diff={diff} />
       </CollapsibleTrigger>
       <CollapsibleContent open={open}>{() => <ActivityDiff diff={diff} />}</CollapsibleContent>
     </li>
@@ -935,6 +953,7 @@ function ActivityStep({
   const hasChildren = children.length > 0;
   const Headline = nested ? 'p' : 'h4';
   const diffs = row.evidence.filter((item): item is ActivityDiffEvidence => item.kind === 'diff');
+  const patch = row.operation === 'patch' && diffs.length === 1 ? diffs[0] : undefined;
   // A failed step says WHY once: the machine's own text when it left one, and
   // the engine's summary line only when it did not. There is no pill — a framed
   // word beside a filled red mark, under a verb that already says "refused",
@@ -983,7 +1002,7 @@ function ActivityStep({
         ) : row.operation === 'cat' ? (
           <ActivityPath {...readPathCaption(row.summary, caption)} />
         ) : row.operation === 'patch' ? (
-          <ActivityPath id={caption} />
+          <ActivityPath id={caption} diff={patch} />
         ) : (
           caption
         )}
@@ -1062,7 +1081,7 @@ function ActivityStep({
         </span>
         <span className="min-w-0 flex-1 truncate font-normal text-dialog-hint" title={object}>
           {row.operation === 'cat' || row.operation === 'patch' ? (
-            <ActivityPath id={object} />
+            <ActivityPath id={object} diff={patch} />
           ) : (
             <ActivityText text={object} format={row.summary_format} />
           )}

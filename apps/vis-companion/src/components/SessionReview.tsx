@@ -64,16 +64,18 @@ function asComment({ anchor, body }: Draft): ReviewThread {
   return { path: anchor.path, line: anchor.line, body: range ? `[${range}] ${body}` : body };
 }
 
-export function SessionReview({ client, sid }: { client: Client; sid: string }) {
+export function SessionReview({ client, sid, target }: {
+  client: Client; sid: string; target?: { path: string; handled: () => void };
+}) {
   const identity = JSON.stringify([client.base, sid, 'native-review']);
   const [selection, setSelection] = useVisitState<Selection>(identity, INITIAL);
   const [drafts, setDrafts] = useVisitState<Draft[]>(`${identity}:drafts`, []);
   const [snapshot, setSnapshot] = useState<ReviewResponse>();
+  const [filePath, setFilePath] = useState('');
   const surface = useRef<HTMLDivElement>(null);
-  const rememberScroll = useReviewScroll(identity, surface, !!snapshot);
+  const rememberScroll = useReviewScroll(identity, surface, !!snapshot && !filePath);
   const [pending, setPending] = useState<ReviewAction>();
   const [error, setError] = useState('');
-  const [filePath, setFilePath] = useState('');
   const [band, setBand] = useState<HTMLDivElement | null>(null);
   const [confirmation, setConfirmation] = useState<ReviewAction>();
   const [value, setValue] = useState('');
@@ -134,7 +136,9 @@ export function SessionReview({ client, sid }: { client: Client; sid: string }) 
     }
   }
 
-  const load = useEffectEvent(() => void run('read'));
+  const load = useEffectEvent(() => {
+    if (!target) void run('read');
+  });
   useEffect(() => {
     load();
     return () => {
@@ -142,6 +146,18 @@ export function SessionReview({ client, sid }: { client: Client; sid: string }) 
       inFlight.current = null;
     };
   }, []);
+
+  const revealFile = useEffectEvent((path: string) => {
+    setFilePath(path);
+    setConfirmation(undefined);
+    if (surface.current) surface.current.scrollTop = 0;
+    void run('read', { ...INITIAL, full: selection.full, merged: selection.merged });
+  });
+  useEffect(() => {
+    if (!target || pending) return;
+    revealFile(target.path);
+    target.handled();
+  }, [target, pending]);
 
   const gitScope = selection.scope === 'head' || selection.scope === 'base';
   const busy = pending !== undefined;
@@ -271,6 +287,9 @@ export function SessionReview({ client, sid }: { client: Client; sid: string }) 
         {!snapshot && <Button type="button" size="sm" variant="outline" onClick={() => void run('read', INITIAL)}>Reload review</Button>}
         {snapshot && !busy && <Button type="button" size="sm" variant="outline" onClick={() => choose(selection)}>Reload snapshot</Button>}
       </div>}
+      {!busy && !error && snapshot && filePath && !file && (
+        <p role="status" className="text-sm">No changes for {filePath} in this range. Showing all files.</p>
+      )}
       {!busy && !error && snapshot?.message && <p role="status" className="whitespace-pre-wrap text-sm">{snapshot.message}</p>}
       <BandSlotContext value={band}>
         <ReviewMemoryContext value={identity}>
