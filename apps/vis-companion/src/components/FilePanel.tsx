@@ -106,7 +106,7 @@ function OpenFileView({
   return (
     <>
       {openerSlot && createPortal(
-        <OpenInMenu client={client} sid={sid} path={file.path} line={file.line} onFailure={read.setFailure} />,
+        <OpenInMenu compact client={client} sid={sid} path={file.path} line={file.line} onFailure={read.setFailure} />,
         openerSlot,
       )}
       <SessionFileView client={client} sid={sid} file={file} read={read} previewSlot={previewSlot} notes={notes} />
@@ -331,7 +331,6 @@ export function FilePanel({
                       : "text-dialog-hint hover:text-white",
                   )}
                 >
-                  {isSelected && <div ref={setPreviewSlot} className="peer empty:hidden" />}
                   <Button
                     variant="plain"
                     role="tab"
@@ -339,7 +338,7 @@ export function FilePanel({
                     aria-selected={isSelected}
                     tabIndex={isSelected ? 0 : -1}
                     title={homeifyPath(file.path)}
-                    className="flex h-full min-w-0 items-center gap-1 pl-2 peer-[:not(:empty)]:pl-0 peer-[:not(:empty)]:[&>svg]:hidden font-mono text-[9px] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
+                    className="flex h-full min-w-0 items-center gap-1 pl-2 font-mono text-meta focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
                     onClick={() => onSelect(file.path)}
                   >
                     <FileTypeIcon path={file.path} className="size-3" />
@@ -373,7 +372,7 @@ export function FilePanel({
         {tabArrow(false)}
         {files.length > 1 && (
           <DropdownMenu variant="band" label="List open files" align="end"
-            className="w-8 shrink-0 border-x border-edge text-dialog-hint mouse:w-7"
+            className="w-8 shrink-0 text-dialog-hint mouse:w-7"
             icon={<ChevronIcon open className="size-3" />}
             items={files.map((file) => ({
               id: file.path,
@@ -385,7 +384,8 @@ export function FilePanel({
             onSelect={onSelect}
           />
         )}
-        <div ref={setOpenerSlot} className="mx-2 flex shrink-0 items-center empty:hidden" />
+        <div ref={setPreviewSlot} className="flex shrink-0 items-center empty:hidden" />
+        <div ref={setOpenerSlot} className="flex shrink-0 items-center empty:hidden" />
         {files.length > 1 && (
           <CloseButton
             aria-label="Close files"

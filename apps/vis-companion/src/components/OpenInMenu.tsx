@@ -59,12 +59,14 @@ export function OpenInMenu({
   client,
   sid,
   path,
+  compact = false,
   line,
   onFailure,
 }: {
   client: GatewayClient;
   sid: string;
   path: string;
+  compact?: boolean;
   line?: number;
   /** Show why the file did not open; `null` clears the last failure. */
   onFailure: (failure: string | null) => void;
@@ -95,23 +97,26 @@ export function OpenInMenu({
   return (
     // One control: the chosen app opens the file, the arrow picks another.
     // It takes the ink of its bar, so it reads on the panel and on the yellow title band.
-    <div className="flex h-6 shrink-0 items-stretch self-center border border-current/25 text-current mouse:h-5">
+    <div className={compact ? "flex h-8 items-stretch text-dialog-hint mouse:h-7" :
+      "flex h-6 shrink-0 items-stretch self-center border border-current/25 text-current mouse:h-5"}>
       <Button
         variant="plain"
         title={`Open in ${chosen.label}`}
         aria-label={`Open in ${chosen.label}`}
         disabled={isOpening}
-        className="flex items-center gap-1.5 px-1.5 font-mono text-chip opacity-75 enabled:hover:opacity-100 transition-[background-color,opacity] duration-150 enabled:hover:bg-current/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent disabled:opacity-60 motion-reduce:transition-none"
+        className={compact ? "grid w-8 place-items-center hover:text-white mouse:w-7" :
+          "flex items-center gap-1.5 px-1.5 font-mono text-chip opacity-75 enabled:hover:opacity-100 transition-[background-color,opacity] duration-150 enabled:hover:bg-current/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent disabled:opacity-60 motion-reduce:transition-none"}
         onClick={() => open(chosen)}
       >
         <AppMark id={chosen.id} />
-        <span className="truncate">{chosen.label}</span>
+        {!compact && <span className="truncate">{chosen.label}</span>}
       </Button>
       <DropdownMenu
         variant="band"
         label="Open in"
         align="end"
-        className="w-6 border-l border-current/25 opacity-75 enabled:hover:bg-current/10 enabled:hover:opacity-100 mouse:w-5"
+        className={compact ? "w-8 hover:text-white mouse:w-7" :
+          "w-6 border-l border-current/25 opacity-75 enabled:hover:bg-current/10 enabled:hover:opacity-100 mouse:w-5"}
         icon={<ChevronIcon open className="size-2.5" />}
         disabled={isOpening}
         items={openers.map((opener) => ({

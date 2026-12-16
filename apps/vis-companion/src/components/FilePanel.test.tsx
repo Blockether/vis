@@ -167,7 +167,9 @@ describe("FilePanel", () => {
     show(gateway(), [{ path: NOTES }], NOTES);
     const toggle = await screen.findByRole("button", { name: "Markdown preview" });
     expect(toggle).toHaveAttribute("aria-pressed", "false");
-    expect(toggle.closest('[role="tablist"]')).toBeInTheDocument();
+    expect(toggle.closest('[role="tablist"]')).toBeNull();
+    const tab = screen.getByRole("tab", { name: "NOTES.md" });
+    expect(tab.querySelector(".lucide-file-text")).toBeVisible();
     fireEvent.click(await screen.findByLabelText("Mark line 1"));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Draft" } });
     fireEvent.click(toggle);
@@ -236,7 +238,9 @@ describe("FilePanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close NOTES.md" }));
     expect(onCloseFile).toHaveBeenCalledWith(NOTES);
     const bar = screen.getByLabelText("Close files").parentElement!;
-    fireEvent.click(await within(bar).findByRole("button", { name: "Open in Finder" }));
+    const finder = await within(bar).findByRole("button", { name: "Open in Finder" });
+    expect(finder.textContent).toBe("");
+    fireEvent.click(finder);
     await waitFor(() =>
       expect(client.openPath).toHaveBeenCalledWith("s1", APP, {
         editor: "finder",
