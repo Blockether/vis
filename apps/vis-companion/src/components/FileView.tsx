@@ -383,7 +383,7 @@ export function FileBody({
         <FileLines file={file} path={path} line={line} notes={notes} />
       </div>
       {preview && (
-        <article className="mx-auto max-w-[74ch] px-[clamp(1rem,5%,2rem)] py-6 [font-family:system-ui,sans-serif] text-base leading-relaxed text-foreground
+        <article className="w-full max-w-none px-4 py-6 [font-family:system-ui,sans-serif] text-base leading-relaxed text-foreground
           [&_h1]:mb-5 [&_h1]:border-0 [&_h1]:text-2xl [&_h2]:mt-8 [&_h2]:pb-2 [&_h2]:text-xl [&_h3]:mt-6 [&_h3]:text-lg
           [&_p]:my-4 [&_p]:text-left [&_p]:hyphens-none [&_li]:my-1 [&_pre]:font-mono [&_code]:font-mono
           [&_code.bg-result-path]:rounded-sm [&_code.bg-result-path]:bg-hover [&_code.bg-result-path]:px-1 [&_code.bg-result-path]:text-[0.875em] [&_code.bg-result-path]:text-fg">

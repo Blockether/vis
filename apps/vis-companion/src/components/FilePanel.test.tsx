@@ -103,6 +103,7 @@ describe("FilePanel", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Preview" }));
     expect(screen.getByRole("radio", { name: "Preview" })).toBeChecked();
     expect(await screen.findByRole("heading", { name: "Notes" })).toBeVisible();
+    expect(screen.getByRole("article")).toHaveClass("w-full", "max-w-none");
     fireEvent.click(screen.getByRole("radio", { name: "Source" }));
     expect(screen.getByRole("textbox")).toHaveValue("Draft");
   });
