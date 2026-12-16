@@ -5,6 +5,74 @@ writes each section from the `Changelog:` and `Breaking:` commit trailers.
 
 ## [Unreleased]
 
+## [v1.9.0] - 2026-12-16
+
+### Highlights
+
+- Language tools can see changed files across sessions without sharing REPL bindings. Rust builds queue when sessions share a checkout and access rights.
+- Browse project folders in Companion and manage background tasks in the Processes tab.
+- Review the license before loading a local Liquid D1 model.
+
+### Breaking changes
+
+- Settings: Saved Council and Subagents switches no longer disable these features. Remove the obsolete toggles from your configuration. <!-- 473bd6b70 -->
+- Speech: Install the llama.cpp 1.1.1 shared libraries, download d1-omni-600M or d1-3B and replace old model names and training calls. <!-- aded77d34 -->
+- Speech: Download d3-edge, send text or JSON in state without images or files, and use VIS_D3_LIB_DIR for a custom libllama directory. <!-- 24ff7d30e -->
+
+### Added
+
+- Audit: The prompt audit is in the session menu of every session on a developer build, and gone from release builds and the slash commands. <!-- 959bb8a62 -->
+- Companion: Companion no longer shows Agent name in settings. <!-- b96c1991a -->
+- Companion: Open Processes in the right sidebar to view logs and stop background tasks. <!-- f9fa2f178 -->
+- Companion: Browse folders, refresh the file list and search by path in the Files sidebar. <!-- 2609799e7 -->
+- Engines: Download and test D3 Edge in Companion, set idle timeouts for each model and find sounds under Notifications. <!-- 024ab1561 -->
+- Gateway: Language tools can read changed paths and queue builds across sessions with matching access. <!-- 38d9fb647 -->
+- Models: Provider settings show one line per connected account and call the ChatGPT plan OpenAI (Subscription). <!-- f79585f7f -->
+- Review: Switch between Files, Review and Live in the right sidebar, or use Ctrl+D or ⌘D to review session changes. <!-- 86c7a3748 -->
+- Settings: Council and subagents are always available, Subagent models is under Providers, and Agent name no longer appears in settings. <!-- 473bd6b70 -->
+- Speech: Ask local Liquid D1 models to classify text and images, or send a WAV recording to Omni. <!-- aded77d34 -->
+- Speech: Local decisions use Apache-2.0 D3 Edge without a media projector. <!-- 24ff7d30e -->
+- Speech: Choose Liquid D1 alongside D3 Edge and review the licence before downloading each model. <!-- c3c41ce57 -->
+
+### Fixed
+
+- Companion: Prompt audit scrolls to show the start of a section when you expand it. <!-- 4f4a76fee -->
+- Companion: Review restores the compact toolbar, split diffs and inline comments. <!-- 1a5a18fc8 -->
+- Companion: Dictation starts on press, updates more often and keeps visible words while finishing without a progress banner. <!-- e10d2991c -->
+- Companion: The active sidebar tab is filled and Review actions sit beside the tabs. <!-- edd2d799e -->
+- Companion: Dictation keeps recording past 15 minutes while transcription keeps up and waits for the last words on stop. <!-- 0bcb01892 -->
+- Companion: Companion retries interrupted transcription without waiting for the app to reopen and protects pending audio from replacement. <!-- 3225d69f3 -->
+- Companion: Companion aligns the fork icon on phones and shows generation speed in tokens per second. <!-- 965485a32 -->
+- Companion: Companion uses ↺ for cached tokens in saved replies too. <!-- 247bf4346 -->
+- Companion: Companion shows the final cost as soon as a reply finishes, without waiting for another turn. <!-- 7f38bb7a0 -->
+- Companion: Use Copy message beside You to copy the text of all collapsed pastes in place. <!-- 201b0901a -->
+- Companion: Decision models expand like speech models, with clearer dividers and clickable licence names. <!-- 21a12f3b6 -->
+- Companion: Copy your message or the Vis reply from the right end of its header. <!-- 066995ec5 -->
+- Companion: Wide message headers now show Copy message next to the copy icon. <!-- c5bbaf025 -->
+- Companion: Paste previews no longer show an extra blank row for a final newline. <!-- 05b9a9d1c -->
+- Companion: New sessions no longer briefly show the wrong provider before their model loads. <!-- effa4ef2b -->
+- Companion: Provider rows now match the height of decision models in Engines. <!-- 06b7ca88d -->
+- Companion: Refreshing Files no longer replaces the tree with a loading message. <!-- 77df2f097 -->
+- Companion: Files highlights active controls, separates the preview without repeating its name, and colors Cargo.lock as TOML. <!-- fdda5aee9 -->
+- Companion: The cursor stays one space past a pasted image in the message box. <!-- 90f4dfce2 -->
+- Gateway: Python sessions resume when a new tool takes the name of a saved helper or variable. <!-- f0c4a51b7 -->
+- Gateway: Installed extensions can run slash commands and open views without calling a model. <!-- 331596ab5 -->
+- Install: Product releases now send Companion to TestFlight and Google Play testers. <!-- 26f221690 -->
+- Models: The Alibaba API key sign-in no longer asks for an AccessKey pair; use Connect cloud to see the plan quota. <!-- 71b5dd830 -->
+- Queue: Send now passes images to the model and keeps queued messages in the transcript. <!-- 66a7cb397 -->
+- Terminal: Clicking the live progress row no longer selects or copies the trace, and search skips the animated status. <!-- 4e4c97d1b -->
+- Voice: Companion and the terminal show the full draft and correct recent words as you dictate. <!-- 46f741819 -->
+- Voice: Dictation skips stale updates and avoids repeating words when a recording is split at a pause. <!-- 1e8de36df -->
+
+### Performance
+
+- Check: Local bin/check skips Rust builds unless you request workspace or full checks. <!-- f05403151 -->
+- Speech: Asking multiple questions about one text, image or recording is faster, and speech processing copies less audio. <!-- a7bf3b9cd -->
+
+### Runtimes
+
+- vis-python-runtime: [990084239 -> 53cbea8df](https://github.com/Blockether/vis-python-runtime/compare/9900842399f6597008e80811e404845215516613...53cbea8df1820c17cbff99da5f20705ca18870e3)
+
 ## [v1.8.0] - 2026-12-16
 
 ### Highlights
