@@ -126,9 +126,9 @@ Vis runs speech and decision models locally. Install pinned weights before using
 | Gateway speech models | `vis speech models download --gigaam` or `vis speech models download --supertonic --accept-license` after reviewing the [license](https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE) |
 | Gateway batch speech | `vis speech say "Hello" --out hello.wav` or `vis speech transcribe hello.wav` |
 | Cloned voices (ZONOS3-Mini) | `vis speech import clip.wav --name Example` or `vis speech forget example` |
-| Local decision models (Q8_0) | `vis decisions models download --model d1-omni-600M` or `vis decisions models download --model d1-3B`, then `vis decisions models status` |
+| Local decision model (Q8_0) | `vis decisions models download --model d3-edge`, then `vis decisions models status` |
 
-`d1-omni-600M` is the default for decisions. Both models accept text and images (JPEG or PNG); only `d1-omni-600M` accepts audio (WAV).
+`d3-edge` is the only decision model. It accepts text and JSON. See [Decision models](../resources/vis-docs/decision-models.md) for request examples.
 
 `--voice` selects a Supertonic preset (`M1`-`M5`, `F1`-`F5`). The Vis C engine runs GigaAM ASR and Supertonic speech. See [model and live media support](subsystems/inference.md#live-media).
 

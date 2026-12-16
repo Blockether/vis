@@ -604,13 +604,13 @@ pub(super) const SPECS: &[Spec] = &[
     },
     Spec {
         path: &["decisions", "models", "download"],
-        doc: "Download a Liquid Q8_0 model and its multimodal projector.",
+        doc: "Download the D3 Edge Q8_0 model.",
         usage: Some("vis-agent decisions models download --model NAME"),
         raw: false,
         runnable: true,
         args: &[Arg {
             name: "model",
-            doc: "d1-omni-600M or d1-3B.",
+            doc: "d3-edge.",
             kind: Kind::Text,
             flag: true,
             required: true,
@@ -620,7 +620,7 @@ pub(super) const SPECS: &[Spec] = &[
     },
     Spec {
         path: &["decisions", "models", "status"],
-        doc: "List pinned models and their installed inference bundles.",
+        doc: "Show the pinned model and its installation status.",
         usage: Some("vis-agent decisions models status"),
         raw: false,
         runnable: true,

@@ -90,31 +90,24 @@ mod tests {
     }
 
     #[test]
-    fn decisions_pin_only_official_q8_weights_and_projectors() {
-        assert_eq!(decisions().len(), 2);
-        for (id, default) in [("d1-omni-600M", true), ("d1-3B", false)] {
-            let row = decision(id).unwrap();
-            assert_eq!(row["precision"], "int8");
-            assert_eq!(row["default"], default);
-            let revision = row["revision"].as_str().unwrap();
-            let base = format!("https://huggingface.co/LiquidAI/{id}-GGUF/resolve/{revision}");
-            let sources = row["sources"].as_array().unwrap();
-            assert_eq!(sources.len(), 1);
-            let files = sources[0]["files"].as_array().unwrap();
-            assert_eq!(files.len(), 2);
-            for (file, (name, prefix)) in files
-                .iter()
-                .zip([("model.gguf", ""), ("mmproj.gguf", "mmproj-")])
-            {
-                assert_eq!(file["path"], name);
-                assert_eq!(file["url"], format!("{base}/{prefix}{id}-Q8_0.gguf"));
-                assert!(file["bytes"].as_u64().unwrap() > 0);
-                let hash = file["sha256"].as_str().unwrap();
-                assert_eq!(hash.len(), 64);
-                assert!(hash.bytes().all(|b| b.is_ascii_hexdigit()));
-            }
-        }
-        assert!(decision("d1-3b").is_none());
+    fn decisions_pin_only_edge_without_a_projector() {
+        assert_eq!(decisions().len(), 1);
+        let row = decision("d3-edge").unwrap();
+        assert_eq!(row["precision"], "int8");
+        assert_eq!(row["default"], true);
+        let revision = row["revision"].as_str().unwrap();
+        let files = row["sources"][0]["files"].as_array().unwrap();
+        assert_eq!(files.len(), 1);
+        let file = &files[0];
+        assert_eq!(file["path"], "model.gguf");
+        assert_eq!(
+            file["url"],
+            format!(
+                "https://huggingface.co/ggml-org/vllm-d3-edge-GGUF/resolve/{revision}/vllm-d3-edge-Q8_0.gguf"
+            )
+        );
+        assert_eq!(file["bytes"], 806232480);
+        assert_eq!(file["sha256"].as_str().unwrap().len(), 64);
     }
 
     #[test]

@@ -27,13 +27,11 @@ VIS_INFERENCE_TEST=1 VIS_INFERENCE_TEST_HOME="$test_home" \
 cargo test -j2 -p vis-inference offline_batch_media
 ```
 
-Use the same home for the offline decision test. Set `VIS_D1_LIB_DIR` as described in the manual.
+Use the same `VIS_INFERENCE_TEST_HOME` for the offline decision test. Set `VIS_D3_LIB_DIR` as described in the manual.
 
 | Pack to install | Environment | Command |
 | --- | --- | --- |
-| Pinned `d1-omni-600M` Q8_0 | `VIS_INFERENCE_TEST_DECISION=1` | `cargo test -j2 -p vis-inference offline_liquid` |
-
-To check both models with images and Omni with sound, also install `d1-3B`. Set `VIS_INFERENCE_TEST_MEDIA` to a directory with [cats.png](https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/coco_sample.png) and [jfk.wav](https://github.com/ggml-org/whisper.cpp/raw/master/samples/jfk.wav).
+| Pinned `d3-edge` Q8_0 | `VIS_INFERENCE_TEST_DECISION=1` | `cargo test --locked -j2 -p vis-inference offline_edge` |
 
 ## Live media
 
@@ -57,4 +55,4 @@ The pinned speech manifest lists exact revisions, checksums, licenses and voice 
 
 Status endpoints report readiness. Curl file sampling and tar buffering can make progress jump.
 
-For local decisions, `vis-inference-c` loads `libllama` and `libmtmd` on demand. One resident model serves explicit `POST /v1/systemone` requests. Switching models unloads the previous one. See [Decision models](../../resources/vis-docs/decision-models.md) for installation, limits and examples.
+For local decisions, `vis-inference-c` loads `libllama` on demand. One resident D3 Edge model serves explicit text and JSON requests to `POST /v1/systemone`. See [Decision models](../../resources/vis-docs/decision-models.md) for installation, limits and examples.

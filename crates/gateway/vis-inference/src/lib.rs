@@ -13,11 +13,11 @@ pub use injection::install as install_injection;
 pub fn injection_pin() -> &'static str {
     assets::field(catalog::injection(), "sha256")
 }
+mod edge;
+mod edge_prompt;
 mod injection;
 mod jobs;
 mod lexicon;
-mod liquid;
-mod liquid_prompt;
 mod live;
 mod live_language;
 pub use live_language::LiveLanguage;
@@ -515,7 +515,7 @@ mod tests {
     }
 
     #[test]
-    fn offline_liquid() {
+    fn offline_edge() {
         if std::env::var("VIS_INFERENCE_TEST_DECISION").as_deref() != Ok("1") {
             return;
         }
@@ -526,163 +526,91 @@ mod tests {
             .expect("set VIS_INFERENCE_TEST_HOME to a temporary Vis home");
         let port = NativeInference::open(&home);
         let precision = Precision::Int8;
-        let media = env_path("VIS_INFERENCE_TEST_MEDIA");
-        let read_media =
-            |name: &str| std::fs::read(media.as_ref().unwrap().join(name)).expect("read test clip");
-        for model in ["d1-omni-600M", "d1-3B"] {
-            if media.is_none() && model == "d1-3B" {
-                continue;
-            }
-            assert!(port.decisions.residency(model, precision).installed);
-            let predict = |state: &str, images, files, questions| {
-                let result = port
-                    .decisions
-                    .predict(LocalDecision {
-                        model_ref: model.into(),
-                        model_id: model.into(),
-                        revision: None,
-                        precision,
-                        input: DecisionInput {
-                            model: model.into(),
-                            state: json!(state),
-                            files,
-                            images,
-                            questions,
-                        },
-                    })
-                    .expect("predict with the pinned Q8 model");
-                assert_eq!(result["model"], model);
-                assert_eq!(result["usage"]["output_tokens"], 0);
-                result
+        let model = "d3-edge";
+        assert!(port.decisions.residency(model, precision).installed);
+        let predict = |state: &str, questions| {
+            let result = port
+                .decisions
+                .predict(LocalDecision {
+                    model_ref: model.into(),
+                    model_id: model.into(),
+                    revision: None,
+                    precision,
+                    input: DecisionInput {
+                        model: model.into(),
+                        state: json!(state),
+                        questions,
+                    },
+                })
+                .expect("predict with the pinned Q8 model");
+            assert_eq!(result["model"], model);
+            assert_eq!(result["usage"]["output_tokens"], 0);
+            result
+        };
+        let ask = |state: &str, kind, prompt: &str, criteria| {
+            let q = DecisionQuestion {
+                id: "kind".into(),
+                kind,
+                instructions: json!(prompt),
+                criteria,
             };
-            let ask = |state: &str, images, files, kind, prompt: &str, criteria| {
-                let q = DecisionQuestion {
-                    id: "kind".into(),
-                    kind,
-                    instructions: json!(prompt),
-                    criteria,
-                };
-                predict(state, images, files, vec![q])["answers"]["kind"].clone()
+            predict(state, vec![q])["answers"]["kind"].clone()
+        };
+        assert_eq!(
+            ask(
+                "A clear blue sky.",
+                QuestionKind::Choice,
+                "Describe the weather.",
+                json!(["sunny", "rainy"])
+            )["choice"],
+            "sunny"
+        );
+        let yes = ask(
+            "The sky is blue.",
+            QuestionKind::Noul,
+            "Is the sky blue?",
+            Value::Null,
+        );
+        assert!(yes["noul"].as_f64().unwrap() > 0.5, "{model}: {yes}");
+        let rating = ask(
+            "I absolutely love it!",
+            QuestionKind::Score,
+            "Rate the sentiment.",
+            json!(["negative", "neutral", "positive"]),
+        );
+        assert!(rating["score"].as_f64().unwrap() > 1., "{model}: {rating}");
+        let compare = |state: &str, positive: &str, negative: &str| {
+            let make = |i: usize| DecisionQuestion {
+                id: format!("q{i}"),
+                kind: QuestionKind::Noul,
+                instructions: json!(if i.is_multiple_of(2) {
+                    positive
+                } else {
+                    negative
+                }),
+                criteria: Value::Null,
             };
-            assert_eq!(
-                ask(
-                    "A clear blue sky.",
-                    vec![],
-                    vec![],
-                    QuestionKind::Choice,
-                    "Describe the weather.",
-                    json!(["sunny", "rainy"])
-                )["choice"],
-                "sunny"
-            );
-            let yes = ask(
-                "The sky is blue.",
-                vec![],
-                vec![],
-                QuestionKind::Noul,
-                "Is the sky blue?",
-                Value::Null,
-            );
-            assert!(yes["noul"].as_f64().unwrap() > 0.5, "{model}: {yes}");
-            let rating = ask(
-                "I absolutely love it!",
-                vec![],
-                vec![],
-                QuestionKind::Score,
-                "Rate the sentiment.",
-                json!(["negative", "neutral", "positive"]),
-            );
-            assert!(rating["score"].as_f64().unwrap() > 1., "{model}: {rating}");
-            if media.is_some() {
-                assert_eq!(
-                    ask(
-                        "Classify the attachment.",
-                        vec![read_media("cats.png")],
-                        vec![],
-                        QuestionKind::Choice,
-                        "What animals are in the photo?",
-                        json!({"cats":"Domestic cats", "dogs":"Dogs", "birds":"Birds"})
-                    )["choice"],
-                    "cats"
+            let single = [0, 1].map(|i| predict(state, vec![make(i)]));
+            let batch = predict(state, (0..5).map(make).collect());
+            let mut tokens = 0;
+            for i in 0..5 {
+                let j = i % 2;
+                let expected = single[j]["answers"][format!("q{j}")]["noul"]
+                    .as_f64()
+                    .unwrap();
+                let actual = batch["answers"][format!("q{i}")]["noul"].as_f64().unwrap();
+                assert!(
+                    (actual - expected).abs() < 0.01,
+                    "{model}: {actual} vs {expected}"
                 );
-                if model == "d1-omni-600M" {
-                    assert_eq!(
-                        ask(
-                            "Recording from a public event.",
-                            vec![],
-                            vec![read_media("jfk.wav")],
-                            QuestionKind::Choice,
-                            "What kind of utterance is this?",
-                            json!({"request":"A request to do something", "question":"A question asking for information", "speech":"A speech to an audience"})
-                        )["choice"],
-                        "speech"
-                    );
-                }
+                tokens += single[j]["usage"]["input_tokens"].as_u64().unwrap();
             }
-            // Cross a native batch boundary. Opposite questions must not attend to one another.
-            let compare = |state: &str,
-                           images: Vec<Vec<u8>>,
-                           files: Vec<Vec<u8>>,
-                           positive: &str,
-                           negative: &str| {
-                let make = |i: usize| DecisionQuestion {
-                    id: format!("q{i}"),
-                    kind: QuestionKind::Noul,
-                    instructions: json!(if i.is_multiple_of(2) {
-                        positive
-                    } else {
-                        negative
-                    }),
-                    criteria: Value::Null,
-                };
-                let single =
-                    [0, 1].map(|i| predict(state, images.clone(), files.clone(), vec![make(i)]));
-                let batch = predict(state, images, files, (0..5).map(make).collect());
-                let mut tokens = 0;
-                for i in 0..5 {
-                    let j = i % 2;
-                    let expected = single[j]["answers"][format!("q{j}")]["noul"]
-                        .as_f64()
-                        .unwrap();
-                    let actual = batch["answers"][format!("q{i}")]["noul"].as_f64().unwrap();
-                    assert!(
-                        (actual - expected).abs() < 0.01,
-                        "{model}: {actual} vs {expected}"
-                    );
-                    tokens += single[j]["usage"]["input_tokens"].as_u64().unwrap();
-                }
-                assert_eq!(batch["usage"]["input_tokens"], tokens);
-            };
-            compare(
-                "The sky is blue.",
-                vec![],
-                vec![],
-                "Is the sky blue?",
-                "Is the sky green?",
-            );
-            if media.is_some() {
-                compare(
-                    "Photo.",
-                    vec![read_media("cats.png")],
-                    vec![],
-                    "Are these cats?",
-                    "Is this a car?",
-                );
-                if model == "d1-omni-600M" {
-                    compare(
-                        "Audio.",
-                        vec![],
-                        vec![read_media("jfk.wav")],
-                        "Is someone speaking?",
-                        "Is this music?",
-                    );
-                }
-            }
-            assert_eq!(
-                port.decisions.residency(model, precision).state,
-                vis_gateway_core::ports::ResidencyState::Ready
-            );
-        }
+            assert_eq!(batch["usage"]["input_tokens"], tokens);
+        };
+        compare("The sky is blue.", "Is the sky blue?", "Is the sky green?");
+        // A non-causal sequence cannot be split at the default 512-token microbatch.
+        let long = "The sky is blue. ".repeat(120);
+        compare(&long, "Is the sky blue?", "Is the sky green?");
     }
 
     #[test]

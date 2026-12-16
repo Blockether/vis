@@ -1,7 +1,7 @@
 #ifdef __APPLE__
 #define _DARWIN_C_SOURCE
 #endif
-#include "d1_api.h"
+#include "d3_api.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -10,13 +10,12 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
-typedef HMODULE d1_lib;
-typedef FARPROC d1_symbol;
-#define D1_LLAMA "llama.dll"
-#define D1_MTMD "mtmd.dll"
-#define D1_PATH_SEP '\\'
-#define D1_PLUGIN_PREFIX "ggml-"
-#define D1_PLUGIN_SUFFIX ".dll"
+typedef HMODULE d3_lib;
+typedef FARPROC d3_symbol;
+#define D3_LLAMA "llama.dll"
+#define D3_PATH_SEP '\\'
+#define D3_PLUGIN_PREFIX "ggml-"
+#define D3_PLUGIN_SUFFIX ".dll"
 
 static int is_sep(char ch) {
     return ch == '\\' || ch == '/';
@@ -57,11 +56,11 @@ static wchar_t *wide_path(const char *path) {
     return NULL;
 }
 
-static d1_lib lib_open(const char *path) {
+static d3_lib lib_open(const char *path) {
     wchar_t *wide = wide_path(path);
     if (!wide) return NULL;
     // Do not search the working directory or PATH for dependencies.
-    d1_lib lib = LoadLibraryExW(wide, NULL,
+    d3_lib lib = LoadLibraryExW(wide, NULL,
                                LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
     free(wide);
     return lib;
@@ -73,18 +72,16 @@ static d1_lib lib_open(const char *path) {
 #include <dirent.h>
 #include <dlfcn.h>
 
-typedef void *d1_lib;
-typedef void *d1_symbol;
+typedef void *d3_lib;
+typedef void *d3_symbol;
 #ifdef __APPLE__
-#define D1_LLAMA "libllama.dylib"
-#define D1_MTMD "libmtmd.dylib"
+#define D3_LLAMA "libllama.dylib"
 #else
-#define D1_LLAMA "libllama.so"
-#define D1_MTMD "libmtmd.so"
+#define D3_LLAMA "libllama.so"
 #endif
-#define D1_PATH_SEP '/'
-#define D1_PLUGIN_PREFIX "libggml-"
-#define D1_PLUGIN_SUFFIX ".so"
+#define D3_PATH_SEP '/'
+#define D3_PLUGIN_PREFIX "libggml-"
+#define D3_PLUGIN_SUFFIX ".so"
 
 static int is_sep(char ch) {
     return ch == '/';
@@ -94,7 +91,7 @@ static int path_absolute(const char *path) {
     return is_sep(path[0]);
 }
 
-static d1_lib lib_open(const char *path) {
+static d3_lib lib_open(const char *path) {
     return dlopen(path, RTLD_NOW | RTLD_LOCAL);
 }
 
@@ -102,7 +99,7 @@ static d1_lib lib_open(const char *path) {
 #define lib_close dlclose
 #endif
 
-struct d1_api d1_api;
+struct d3_api d3_api;
 
 static char *join_path(const char *dir, const char *name) {
     size_t dir_len = strlen(dir);
@@ -111,22 +108,22 @@ static char *join_path(const char *dir, const char *name) {
     char *path = malloc(dir_len + name_len + 1);
     if (!path) return NULL;
     memcpy(path, dir, dir_len);
-    if (!is_sep(path[dir_len - 1])) path[dir_len++] = D1_PATH_SEP;
+    if (!is_sep(path[dir_len - 1])) path[dir_len++] = D3_PATH_SEP;
     memcpy(path + dir_len, name, name_len);
     return path;
 }
 
-static d1_lib open_from(const char *dir, const char *name) {
+static d3_lib open_from(const char *dir, const char *name) {
     char *path = join_path(dir, name);
     if (!path) return NULL;
-    d1_lib lib = lib_open(path);
+    d3_lib lib = lib_open(path);
     free(path);
     return lib;
 }
 
 
 #define RESOLVE(lib, ptr, name) do { \
-        d1_symbol symbol = lib_symbol(lib, name); \
+        d3_symbol symbol = lib_symbol(lib, name); \
         _Static_assert(sizeof(symbol) == sizeof(ptr), "function pointer size"); \
         memcpy(&ptr, &symbol, sizeof(symbol)); \
     } while (0)
@@ -135,19 +132,19 @@ typedef ggml_backend_reg_t (*plugin_init_fn)(void);
 typedef void (*register_fn)(ggml_backend_reg_t);
 
 struct cpu_candidate {
-    d1_lib lib;
+    d3_lib lib;
     int score;
 };
 
 static void consider_cpu(const char *dir, const char *name, struct cpu_candidate *best) {
-    const char prefix[] = D1_PLUGIN_PREFIX "cpu-";
-    const char suffix[] = D1_PLUGIN_SUFFIX;
+    const char prefix[] = D3_PLUGIN_PREFIX "cpu-";
+    const char suffix[] = D3_PLUGIN_SUFFIX;
     size_t len = strlen(name);
     if (len < sizeof(prefix) + sizeof(suffix) - 1 ||
         strncmp(name, prefix, sizeof(prefix) - 1) != 0 ||
         strcmp(name + len - sizeof(suffix) + 1, suffix) != 0) return;
 
-    d1_lib lib = open_from(dir, name);
+    d3_lib lib = open_from(dir, name);
     if (!lib) return;
     int (*score_fn)(void);
     RESOLVE(lib, score_fn, "ggml_backend_score");
@@ -164,7 +161,7 @@ static void consider_cpu(const char *dir, const char *name, struct cpu_candidate
 static struct cpu_candidate find_cpu(const char *dir) {
     struct cpu_candidate best = {0};
 #ifdef _WIN32
-    char *pattern = join_path(dir, D1_PLUGIN_PREFIX "cpu-*" D1_PLUGIN_SUFFIX);
+    char *pattern = join_path(dir, D3_PLUGIN_PREFIX "cpu-*" D3_PLUGIN_SUFFIX);
     if (!pattern) return best;
     wchar_t *wide = wide_path(pattern);
     free(pattern);
@@ -192,7 +189,7 @@ static struct cpu_candidate find_cpu(const char *dir) {
     return best;
 }
 
-static int register_plugin(d1_lib lib, register_fn reg) {
+static int register_plugin(d3_lib lib, register_fn reg) {
     if (!lib) return 0;
     plugin_init_fn init;
     RESOLVE(lib, init, "ggml_backend_init");
@@ -208,15 +205,15 @@ static int register_plugin(d1_lib lib, register_fn reg) {
 static int load_plugins(const char *dir, register_fn reg) {
     struct cpu_candidate cpu = find_cpu(dir);
     if (!register_plugin(cpu.lib, reg) &&
-        !register_plugin(open_from(dir, D1_PLUGIN_PREFIX "cpu" D1_PLUGIN_SUFFIX), reg)) return 0;
+        !register_plugin(open_from(dir, D3_PLUGIN_PREFIX "cpu" D3_PLUGIN_SUFFIX), reg)) return 0;
 
     // Like the upstream loader, keep registered plugins alive for the process.
     static const char *const accelerators[] = {
-        D1_PLUGIN_PREFIX "blas" D1_PLUGIN_SUFFIX,
-        D1_PLUGIN_PREFIX "cuda" D1_PLUGIN_SUFFIX,
-        D1_PLUGIN_PREFIX "hip" D1_PLUGIN_SUFFIX,
-        D1_PLUGIN_PREFIX "metal" D1_PLUGIN_SUFFIX,
-        D1_PLUGIN_PREFIX "vulkan" D1_PLUGIN_SUFFIX,
+        D3_PLUGIN_PREFIX "blas" D3_PLUGIN_SUFFIX,
+        D3_PLUGIN_PREFIX "cuda" D3_PLUGIN_SUFFIX,
+        D3_PLUGIN_PREFIX "hip" D3_PLUGIN_SUFFIX,
+        D3_PLUGIN_PREFIX "metal" D3_PLUGIN_SUFFIX,
+        D3_PLUGIN_PREFIX "vulkan" D3_PLUGIN_SUFFIX,
     };
     for (size_t i = 0; i < sizeof(accelerators) / sizeof(*accelerators); ++i) {
         register_plugin(open_from(dir, accelerators[i]), reg);
@@ -225,7 +222,7 @@ static int load_plugins(const char *dir, register_fn reg) {
 }
 
 #ifdef __APPLE__
-static int load_ggml_libexec(d1_symbol symbol, register_fn reg) {
+static int load_ggml_libexec(d3_symbol symbol, register_fn reg) {
     // Homebrew ships plugins next to the library's lib directory, not beside llama.
     Dl_info info;
     if (!dladdr(symbol, &info) || !info.dli_fname || !path_absolute(info.dli_fname)) return 0;
@@ -243,14 +240,14 @@ static int load_ggml_libexec(d1_symbol symbol, register_fn reg) {
 }
 #endif
 
-static int init_ggml(d1_lib llama, const char *dir) {
+static int init_ggml(d3_lib llama, const char *dir) {
 #ifdef _WIN32
     (void)llama;
-    d1_lib ggml = open_from(dir, "ggml.dll");
+    d3_lib ggml = open_from(dir, "ggml.dll");
     if (!ggml) return 0;
 #else
     // Resolve ggml from llama's dependencies, not the process-wide namespace.
-    d1_lib ggml = llama;
+    d3_lib ggml = llama;
 #endif
     __typeof__(&ggml_backend_reg_count) count;
     register_fn reg;
@@ -277,14 +274,13 @@ static void quiet_log(enum ggml_log_level level, const char *text, void *data) {
     (void)data;
 }
 
-int d1_load_api(const char *libdir) {
+int d3_load_api(const char *libdir) {
     static int loaded;
     if (!libdir || !path_absolute(libdir)) return -1;
     if (loaded) return 0;
 
-    d1_lib llama = open_from(libdir, D1_LLAMA);
+    d3_lib llama = open_from(libdir, D3_LLAMA);
     if (!llama) return -1;
-    d1_lib mtmd = NULL;
 
     __typeof__(&llama_version) version_fn;
     RESOLVE(llama, version_fn, "llama_version");
@@ -292,10 +288,8 @@ int d1_load_api(const char *libdir) {
     // The pinned headers describe the 1.1.1 ABI. Check before any by-value calls.
     if (!version || strcmp(version, "1.1.1") != 0) goto fail;
 
-    mtmd = open_from(libdir, D1_MTMD);
-    if (!mtmd) goto fail;
 
-    struct d1_api api;
+    struct d3_api api;
     // dlsym and GetProcAddress return the address of the named function.
     // Copy the pointer representation to preserve its declared calling convention.
 #define LOAD(lib, name) do { \
@@ -303,31 +297,25 @@ int d1_load_api(const char *libdir) {
         if (!api.name) goto fail; \
     } while (0);
 #define LOAD_LLAMA(name) LOAD(llama, name)
-#define LOAD_MTMD(name) LOAD(mtmd, name)
-    D1_LLAMA_API(LOAD_LLAMA)
-    D1_MTMD_API(LOAD_MTMD)
-#undef LOAD_MTMD
+    D3_LLAMA_API(LOAD_LLAMA)
 #undef LOAD_LLAMA
 #undef LOAD
 
     ggml_log_callback previous_log;
     void *previous_data;
     api.llama_log_get(&previous_log, &previous_data);
-    // These also set the ggml and MTMD library log callbacks, respectively.
     api.llama_log_set(quiet_log, NULL);
     if (!init_ggml(llama, libdir)) {
         api.llama_log_set(previous_log, previous_data);
         goto fail;
     }
-    api.mtmd_helper_log_set(quiet_log, NULL);
     api.llama_backend_init();
-    d1_api = api;
+    d3_api = api;
     loaded = 1;
     // Successful handles are kept open for the process lifetime.
     return 0;
 
 fail:
-    if (mtmd) lib_close(mtmd);
     lib_close(llama);
     return -1;
 }

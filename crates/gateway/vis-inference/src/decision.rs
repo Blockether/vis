@@ -1,4 +1,4 @@
-use crate::{assets, catalog, env_path, liquid::Runner};
+use crate::{assets, catalog, edge::Runner, env_path};
 use serde_json::{Value, json};
 use std::{
     fmt,
@@ -97,7 +97,7 @@ impl Store {
             self.set_state(Some((id, ResidencyState::Loading)));
             // Drop the former model before allocating the next one.
             *resident = None;
-            let runner = Runner::open(&path, id == "d1-omni-600M");
+            let runner = Runner::open(&path);
             self.set_state(runner.as_ref().ok().map(|_| (id, ResidencyState::Ready)));
             *resident = Some((id, runner?));
         }
@@ -121,7 +121,7 @@ impl Store {
     }
 }
 
-/// Download and verify the official GGUF weights and multimodal projector.
+/// Download and verify the pinned Edge GGUF weights.
 pub fn install(home: &Path, id: &str) -> Result<PathBuf, String> {
     let model = catalog::decision(id).ok_or("Unknown decision model")?;
     let path = Store::new(home).path(model);

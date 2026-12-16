@@ -8054,7 +8054,7 @@
           "response_schema": "decision_models",
           "tag": "observation",
           "summary": "List decision models",
-          "description": "Returns both local decision models and their install and residency state. Starts no download.",
+          "description": "Returns the local D3 Edge model and its install and residency state. Starts no download.",
           "section": "Decisions",
           "statuses": {
             "200": {
@@ -8095,7 +8095,7 @@
           "request_schema": "decision_request",
           "tag": "mutation",
           "summary": "Answer one decision request",
-          "description": "Runs an explicit decision request on an installed local model. Omit `model` to use `d1-omni-600M`. Send either custom `questions` or one task preset: `intent`, `routing`, `relevance`, `tool_selection`, `interruption`, or `completion`. The preset answer key is its task name. For routing and tool selection, send available names in `criteria`. Relevance rates supplied content against the query; interruption and completion answer yes or no. Put the task context in `state`, or use null with media only. Supply either up to four JPEG or PNG images or one WAV file as base64 data URIs. Only Omni accepts WAV. The body limit is 8 MiB. The gateway never reads paths or fetches URLs in media inputs.",
+          "description": "Runs an explicit decision request on an installed local model. Omit `model` to use `d3-edge`. Send either custom `questions` or one task preset: `intent`, `routing`, `relevance`, `tool_selection`, `interruption`, or `completion`. The preset answer key is its task name. For routing and tool selection, send available names in `criteria`. Relevance rates supplied content against the query; interruption and completion answer yes or no. Put the task context in `state` as text, a JSON object or a JSON array. The body limit is 8 MiB.",
           "section": "Decisions",
           "statuses": {
             "200": {
@@ -10532,15 +10532,17 @@
           "$ref": "#/$defs/decision_precision"
         },
         "model": {
-          "$ref": "common.json#/$defs/non_blank_string",
-          "default": "d1-omni-600M"
+          "type": "string",
+          "enum": [
+            "d3-edge"
+          ],
+          "default": "d3-edge"
         },
         "state": {
           "type": [
             "string",
             "object",
-            "array",
-            "null"
+            "array"
           ]
         },
         "questions": {
@@ -10676,22 +10678,6 @@
           "items": {
             "$ref": "common.json#/$defs/non_blank_string"
           }
-        },
-        "images": {
-          "type": "array",
-          "maxItems": 4,
-          "items": {
-            "type": "string",
-            "pattern": "^data:image/(jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$"
-          }
-        },
-        "files": {
-          "type": "array",
-          "maxItems": 1,
-          "items": {
-            "type": "string",
-            "pattern": "^data:audio/wav;base64,[A-Za-z0-9+/]+={0,2}$"
-          }
         }
       },
       "required": [
@@ -10766,82 +10752,7 @@
           }
         }
       ],
-      "if": {
-        "required": [
-          "model"
-        ],
-        "properties": {
-          "model": {
-            "const": "d1-3B"
-          }
-        }
-      },
-      "then": {
-        "properties": {
-          "files": {
-            "maxItems": 0
-          }
-        }
-      },
-      "not": {
-        "allOf": [
-          {
-            "required": [
-              "images"
-            ],
-            "properties": {
-              "images": {
-                "minItems": 1
-              }
-            }
-          },
-          {
-            "required": [
-              "files"
-            ],
-            "properties": {
-              "files": {
-                "minItems": 1
-              }
-            }
-          }
-        ]
-      },
-      "allOf": [
-        {
-          "if": {
-            "properties": {
-              "state": {
-                "type": "null"
-              }
-            }
-          },
-          "then": {
-            "anyOf": [
-              {
-                "required": [
-                  "images"
-                ],
-                "properties": {
-                  "images": {
-                    "minItems": 1
-                  }
-                }
-              },
-              {
-                "required": [
-                  "files"
-                ],
-                "properties": {
-                  "files": {
-                    "minItems": 1
-                  }
-                }
-              }
-            ]
-          }
-        }
-      ]
+      "additionalProperties": false
     },
     "mcp_auth_flow_request": {
       "type": "object",

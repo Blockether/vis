@@ -15,8 +15,8 @@ use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request, Response,
     ports::{
         Audio, DecisionFuture, DecisionRefusal, Direction, Inference, JobUpdates, LiveReadiness,
-        LocalDecision, Precision, Readiness, Residency, SpeechBatch, SpeechCatalog, SpeechEngine,
-        SpeechModel, SpeechWork, VoiceClip,
+        LocalDecision, Precision, QuestionKind, Readiness, Residency, SpeechBatch, SpeechCatalog,
+        SpeechEngine, SpeechModel, SpeechWork, VoiceClip,
     },
     services::{ApiFuture, LiveStart, Services, VoiceMedia, VoiceTicket},
     store::{Group, Session, SessionFacts, Store, StoreFuture},
@@ -482,51 +482,53 @@ fn decisions_expose_only_local_models_and_validate_before_dispatch() {
     .unwrap();
     assert_eq!(list, expected["answers"]["GET /v1/decisions/models"]);
     let rows = list["models"].as_array().unwrap();
-    assert_eq!(rows.len(), 2);
-    let omni = check(
+    assert_eq!(rows.len(), 1);
+    let edge = check(
         &g,
-        request("GET", "/v1/decisions/models/d1-omni-600M"),
+        request("GET", "/v1/decisions/models/d3-edge"),
         200,
         "decision_model",
     );
-    assert_eq!(omni, rows[0]);
+    assert_eq!(edge, rows[0]);
+    assert_eq!(edge["revision"], "e59a4bd76e00c243e08f01182f55fd1893142d95");
     assert_eq!(
-        omni["variants"]["int8"],
+        edge["variants"]["int8"],
         json!({"installed": false, "residency": "cold"})
     );
-    assert_eq!(rows[1]["model_ref"], "d1-3B");
 
-    const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==";
-    const WAV: &str =
-        "data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YQIAAAAAAA==";
     let decide = |b| body(request("POST", "/v1/systemone"), &b);
     for value in [
         json!({"precision":"fp32","state":"ready","questions":{}}),
         json!({"state":"ready","questions":{},"task":"intent"}),
         json!({"state":"ready","task":"routing"}),
         json!({"state":null,"task":"intent"}),
-        json!({"state":null,"task":"intent","images":[PNG],"files":[WAV]}),
-        json!({"state":null,"task":"intent","files":[WAV,WAV]}),
+        json!({"task":"intent"}),
+        json!({"state":"ready","task":"intent","images":[]}),
+        json!({"state":"ready","task":"intent","files":[]}),
+        json!({"state":"ready","task":"intent","images":["data:image/png;base64,iVBORw0KGgo="]}),
+        json!({"state":"ready","task":"intent","files":["data:audio/wav;base64,UklGRgAAAABXQVZF"]}),
         json!({"state":"ready","questions":{"q":{"type":"score","instructions":"Rate","criteria":["one"]}}}),
         json!({"state":"ready","questions":{"q":{"type":"score","instructions":"Rate","criteria":["low",42]}}}),
         json!({"state":"ready","questions":{"q":{"type":"choice","instructions":"Choose","criteria":{"option":{}}}}}),
         json!({"state":"ready","questions":{"q":{"type":"noul","instructions":"Choose","criteria":{"yes":"yes","no":"no"}}}}),
         json!({"state":"ready","task":"relevance","criteria":["relevant"]}),
-        json!({"state":"ready","questions":{},"images":["https://example.test/x.png"]}),
-        json!({"state":"ready","questions":{},"images":["data:image/gif;base64,R0lGODlh"]}),
-        json!({"state":"ready","questions":{},"images":["data:image/png;base64,invalid!"]}),
-        json!({"state":"ready","questions":{},"images":["data:image/png;base64,UklGRgAAAABXQVZF"]}),
-        json!({"state":"ready","questions":{},"files":["/tmp/voice.wav"]}),
-        json!({"model":"d1-3B","state":"","task":"intent","files":[WAV]}),
     ] {
         decision(&g, decide(value), 400, "invalid-request");
     }
-    decision(
-        &g,
-        decide(json!({"model":"openai/scripted","state":"ready","questions":{}})),
-        404,
-        "unknown-model",
-    );
+    for model in ["unregistered", "d1-omni-600M", "d1-3B"] {
+        decision(
+            &g,
+            request("GET", &format!("/v1/decisions/models/{model}")),
+            404,
+            "unknown-model",
+        );
+        decision(
+            &g,
+            decide(json!({"model":model,"state":"ready","questions":{}})),
+            404,
+            "unknown-model",
+        );
+    }
     decision(
         &g,
         decide(json!({"state":"ready","task":"intent"})),
@@ -683,28 +685,29 @@ impl Inference for Models {
     }
     fn decide(&self, work: LocalDecision) -> DecisionFuture<'_, Value> {
         Box::pin(async move {
-            assert_eq!(work.model_id, "d1-omni-600M");
+            assert_eq!(work.model_id, "d3-edge");
             assert_eq!(work.precision, Precision::Int8);
 
-            if !work.input.images.is_empty() || !work.input.files.is_empty() {
-                let q = &work.input.questions[0];
-                if work.input.state.is_object() {
+            let q = &work.input.questions[0];
+            match q.id.as_str() {
+                "routing" => {
                     assert_eq!(work.input.state, json!({"z":1,"a":[2,"é"]}));
-                    assert_eq!(q.id, "routing");
+                    assert_eq!(q.kind, QuestionKind::Choice);
                     assert_eq!(q.criteria, json!(["local", "delegate"]));
-                    assert_eq!(work.input.images.len(), 1);
-                    assert!(work.input.files.is_empty());
-                } else {
-                    assert!(work.input.state.is_null());
-                    assert_eq!(q.id, "completion");
-                    assert!(work.input.images.is_empty());
-                    assert_eq!(work.input.files.len(), 1);
                 }
+                "completion" => {
+                    assert_eq!(work.input.state, json!(["finished"]));
+                    assert_eq!(q.kind, QuestionKind::Noul);
+                    assert!(q.criteria.is_null());
+                }
+                "check" => assert_eq!(q.kind, QuestionKind::Score),
+                other => panic!("unexpected question: {other}"),
+            }
+            if q.id != "check" {
                 return Ok(
                     json!({"model":work.model_id,"routing":{"model":work.input.model,"model_ref":work.model_ref,"precision":"int8"},"answers":{}}),
                 );
             }
-            assert_eq!(work.input.questions[0].id, "check");
             self.record("decision");
             if work.input.state == "shutdown" {
                 return Err(DecisionRefusal::Unavailable(
@@ -1071,7 +1074,7 @@ fn live_host_can_claim_a_scoped_ticket_before_bearer_auth() {
 }
 
 #[test]
-fn decision_ports_keep_order_and_typed_local_refusals() {
+fn decision_ports_keep_json_state_and_typed_local_refusals() {
     let models = Rc::new(Models::default());
     let g = gateway(
         Services {
@@ -1083,7 +1086,7 @@ fn decision_ports_keep_order_and_typed_local_refusals() {
     .0;
     let decide = |b| body(request("POST", "/v1/systemone"), &b);
     let local = |state: &str| {
-        decide(json!({"model":"d1-omni-600M","state":state,
+        decide(json!({"model":"d3-edge","state":state,
         "questions":{"check":{"type":"score","criteria":["off","on"], "instructions":"Judge the state"}}}))
     };
     decision(&g, local("shutdown"), 503, "unavailable");
@@ -1093,17 +1096,17 @@ fn decision_ports_keep_order_and_typed_local_refusals() {
     assert_eq!(long["max_input_tokens"], 256);
     let empty = check(
         &g,
-        decide(json!({"model":"d1-omni-600M","precision":"int8","state":"ready","questions":{}})),
+        decide(json!({"model":"d3-edge","precision":"int8","state":"ready","questions":{}})),
         200,
         "decision_answer",
     );
     assert_eq!(empty["routing"]["precision"], "int8");
-    assert_eq!(empty["model"], "d1-omni-600M");
+    assert_eq!(empty["model"], "d3-edge");
 
     assert_eq!(models.seen.borrow().as_slice(), ["decision", "decision"]);
     for input in [
-        json!({"state":{"z":1,"a":[2,"é"]},"task":"routing","criteria":["local","delegate"],"images":["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg=="]}),
-        json!({"state":null,"task":"completion","files":["data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YQIAAAAAAA=="]}),
+        json!({"state":{"z":1,"a":[2,"é"]},"task":"routing","criteria":["local","delegate"]}),
+        json!({"state":["finished"],"task":"completion"}),
     ] {
         assert_schema("gateway", "decision_request", &input);
         check(&g, decide(input), 200, "decision_answer");

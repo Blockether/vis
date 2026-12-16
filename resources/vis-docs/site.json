@@ -178,7 +178,7 @@
               "title": "Python SDK basics"
             },
             {
-              "blurb": "Install Liquid AI D1 on the gateway, classify text, images or audio and read scores from local decision models.",
+              "blurb": "Install D3 Edge on the gateway, classify text or JSON and read the scores for each answer.",
               "page": "decision-models",
               "title": "Decision models"
             }

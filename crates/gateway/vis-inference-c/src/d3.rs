@@ -1,4 +1,4 @@
-//! In-process D1 inference. Native pointers never escape the owning model.
+//! In-process D3 inference. Native pointers never escape the owning model.
 use std::{
     ffi::{CString, c_char, c_int, c_void},
     path::Path,
@@ -7,38 +7,20 @@ use std::{
 };
 
 #[repr(C)]
-struct Media {
-    data: *const u8,
-    len: usize,
-}
-#[repr(C)]
-struct Label {
-    forms: *const *const c_char,
-    count: usize,
-}
-#[repr(C)]
 struct Request {
     kind: c_int,
     parts: *const *const c_char,
     n_parts: usize,
-    labels: *const Label,
     count: usize,
     scores: *mut f32,
     tokens: c_int,
     temperature: f32,
 }
 unsafe extern "C" {
-    fn d1_load_api(dir: *const c_char) -> c_int;
-    fn d1_open(model: *const c_char, projector: *const c_char, omni: c_int) -> *mut c_void;
-    fn d1_close(model: *mut c_void);
-    fn d1_eval(
-        model: *mut c_void,
-        questions: *mut Request,
-        n: usize,
-        media: *const Media,
-        n_media: usize,
-        audio: c_int,
-    ) -> c_int;
+    fn d3_load_api(dir: *const c_char) -> c_int;
+    fn d3_open(model: *const c_char) -> *mut c_void;
+    fn d3_close(model: *mut c_void);
+    fn d3_eval(model: *mut c_void, questions: *mut Request, n: usize) -> c_int;
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -60,7 +42,6 @@ pub enum Kind {
 pub struct Question<'a> {
     pub kind: Kind,
     pub parts: &'a [String],
-    pub labels: &'a [Vec<String>],
     pub count: usize,
 }
 #[derive(Debug)]
@@ -72,14 +53,13 @@ pub struct Prediction {
 #[derive(Debug)]
 pub struct Model {
     ptr: NonNull<c_void>,
-    omni: bool,
 }
 // SAFETY: the model owns its context and evaluation requires exclusive access.
 unsafe impl Send for Model {}
 impl Drop for Model {
     fn drop(&mut self) {
-        // SAFETY: this is the only owner of the handle returned by d1_open.
-        unsafe { d1_close(self.ptr.as_ptr()) }
+        // SAFETY: this is the only owner of the handle returned by d3_open.
+        unsafe { d3_close(self.ptr.as_ptr()) }
     }
 }
 fn path(p: &Path) -> Result<CString, Error> {
@@ -95,47 +75,30 @@ fn pointers(items: &[CString]) -> Vec<*const c_char> {
     items.iter().map(|s| s.as_ptr()).collect()
 }
 impl Model {
-    pub fn open(lib: &Path, model: &Path, projector: &Path, omni: bool) -> Result<Self, Error> {
+    pub fn open(lib: &Path, model: &Path) -> Result<Self, Error> {
         static READY: OnceLock<bool> = OnceLock::new();
         if !lib.is_absolute() {
             return Err(Error::Library);
         }
         let dir = path(lib)?;
         // SAFETY: initialization runs once, before any model, with a live C string.
-        if !READY.get_or_init(|| unsafe { d1_load_api(dir.as_ptr()) == 0 }) {
+        if !READY.get_or_init(|| unsafe { d3_load_api(dir.as_ptr()) == 0 }) {
             return Err(Error::Library);
         }
         let model = path(model)?;
-        let projector = path(projector)?;
-        // SAFETY: the loader is ready and both paths live through the call.
-        let raw = unsafe { d1_open(model.as_ptr(), projector.as_ptr(), omni.into()) };
+        // SAFETY: the loader is ready and the path lives through the call.
+        let raw = unsafe { d3_open(model.as_ptr()) };
         Ok(Self {
             ptr: NonNull::new(raw).ok_or(Error::Model)?,
-            omni,
         })
     }
-    pub fn eval(
-        &mut self,
-        questions: &[Question<'_>],
-        media: &[Vec<u8>],
-        audio: bool,
-    ) -> Result<Vec<Prediction>, Error> {
-        if !(1..=16).contains(&questions.len())
-            || media.len() > 4
-            || (audio && (!self.omni || media.len() != 1))
-        {
+    pub fn eval(&mut self, questions: &[Question<'_>]) -> Result<Vec<Prediction>, Error> {
+        if !(1..=16).contains(&questions.len()) {
             return Err(Error::Invalid);
         }
-        let media = media
-            .iter()
-            .map(|v| Media {
-                data: v.as_ptr(),
-                len: v.len(),
-            })
-            .collect::<Vec<_>>();
         let mut buffers = questions
             .iter()
-            .map(|q| Buffers::new(q, self.omni))
+            .map(Buffers::new)
             .collect::<Result<Vec<_>, _>>()?;
         let mut requests = buffers
             .iter_mut()
@@ -144,16 +107,7 @@ impl Model {
             .collect::<Vec<_>>();
         // SAFETY: buffers owns every allocation referenced by requests. Each output is
         // disjoint and has count floats. The synchronous C call retains no pointers.
-        let status = unsafe {
-            d1_eval(
-                self.ptr.as_ptr(),
-                requests.as_mut_ptr(),
-                requests.len(),
-                media.as_ptr(),
-                media.len(),
-                audio.into(),
-            )
-        };
+        let status = unsafe { d3_eval(self.ptr.as_ptr(), requests.as_mut_ptr(), requests.len()) };
         match status {
             0 => buffers
                 .into_iter()
@@ -175,40 +129,18 @@ impl Model {
 struct Buffers {
     _parts: Vec<CString>,
     inputs: Vec<*const c_char>,
-    _forms: Vec<Vec<CString>>,
-    _ptrs: Vec<Vec<*const c_char>>,
-    labels: Vec<Label>,
     logits: Vec<f32>,
 }
 impl Buffers {
-    fn new(q: &Question<'_>, omni: bool) -> Result<Self, Error> {
-        if q.parts.is_empty()
-            || !(1..=255).contains(&q.count)
-            || (!omni && (q.labels.len() != q.count || q.parts.len() > 2))
-        {
+    fn new(q: &Question<'_>) -> Result<Self, Error> {
+        if q.parts.is_empty() || !(1..=64).contains(&q.count) || q.parts.len() > 2 {
             return Err(Error::Invalid);
         }
         let parts = strings(q.parts)?;
         let inputs = pointers(&parts);
-        let forms = q
-            .labels
-            .iter()
-            .map(|v| strings(v))
-            .collect::<Result<Vec<_>, _>>()?;
-        let ptrs = forms.iter().map(|v| pointers(v)).collect::<Vec<_>>();
-        let labels = ptrs
-            .iter()
-            .map(|v| Label {
-                forms: v.as_ptr(),
-                count: v.len(),
-            })
-            .collect();
         Ok(Self {
             _parts: parts,
             inputs,
-            _forms: forms,
-            _ptrs: ptrs,
-            labels,
             logits: vec![0.; q.count],
         })
     }
@@ -221,7 +153,6 @@ impl Buffers {
             },
             parts: self.inputs.as_ptr(),
             n_parts: self.inputs.len(),
-            labels: self.labels.as_ptr(),
             count: self.logits.len(),
             scores: self.logits.as_mut_ptr(),
             tokens: 0,

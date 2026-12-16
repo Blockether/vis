@@ -678,8 +678,8 @@ DESCRIPTION
   Manage local decision model assets.
 
 SUBCOMMANDS
-  download        Download a Liquid Q8_0 model and its multimodal projector.
-  status          List pinned models and their installed inference bundles.
+  download        Download the D3 Edge Q8_0 model.
+  status          Show the pinned model and its installation status.
 
 Run "vis-agent decisions models <subcommand> --help" for more details.
 
@@ -688,17 +688,17 @@ USAGE
   vis-agent decisions models download --model NAME
 
 DESCRIPTION
-  Download a Liquid Q8_0 model and its multimodal projector.
+  Download the D3 Edge Q8_0 model.
 
 FLAGS
-  --model MODEL       d1-omni-600M or d1-3B. (required)
+  --model MODEL       d3-edge. (required)
 
 @@ decisions models status
 USAGE
   vis-agent decisions models status
 
 DESCRIPTION
-  List pinned models and their installed inference bundles.
+  Show the pinned model and its installation status.
 
 @@ extension
 USAGE

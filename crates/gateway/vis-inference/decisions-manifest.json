@@ -1,13 +1,12 @@
 [
   {
-    "id": "d1-omni-600M",
-    "revision": "8eb2d2a1c5404bba8a34a88bd8e159c242197d51",
+    "id": "d3-edge",
+    "revision": "e59a4bd76e00c243e08f01182f55fd1893142d95",
     "precision": "int8",
     "default": true,
     "install-dir": "inference-int8",
     "requires": [
-      "model.gguf",
-      "mmproj.gguf"
+      "model.gguf"
     ],
     "sources": [
       {
@@ -16,46 +15,9 @@
         "files": [
           {
             "path": "model.gguf",
-            "url": "https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/resolve/8eb2d2a1c5404bba8a34a88bd8e159c242197d51/d1-omni-600M-Q8_0.gguf",
-            "bytes": 407207584,
-            "sha256": "cd94463f4cac9c700ec6750df8df005bb6846de410e159d1f5e985e1171693d3"
-          },
-          {
-            "path": "mmproj.gguf",
-            "url": "https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/resolve/8eb2d2a1c5404bba8a34a88bd8e159c242197d51/mmproj-d1-omni-600M-Q8_0.gguf",
-            "bytes": 262791232,
-            "sha256": "df887978550cdbb45f0f57d7b436a0f844689f9f561395a144ced500606c3a89"
-          }
-        ]
-      }
-    ]
-  },
-  {
-    "id": "d1-3B",
-    "revision": "bb1e436ea78eb96a3f1acb6da865f70c2fbeb563",
-    "precision": "int8",
-    "default": false,
-    "install-dir": "inference-int8",
-    "requires": [
-      "model.gguf",
-      "mmproj.gguf"
-    ],
-    "sources": [
-      {
-        "host": "huggingface",
-        "kind": "files",
-        "files": [
-          {
-            "path": "model.gguf",
-            "url": "https://huggingface.co/LiquidAI/d1-3B-GGUF/resolve/bb1e436ea78eb96a3f1acb6da865f70c2fbeb563/d1-3B-Q8_0.gguf",
-            "bytes": 2874781280,
-            "sha256": "2f0942d5a5f64cf69c3356d2be439b71644b1f0eb3a580912a5a0179eeaba77d"
-          },
-          {
-            "path": "mmproj.gguf",
-            "url": "https://huggingface.co/LiquidAI/d1-3B-GGUF/resolve/bb1e436ea78eb96a3f1acb6da865f70c2fbeb563/mmproj-d1-3B-Q8_0.gguf",
-            "bytes": 583109728,
-            "sha256": "2505920ce464b7c54acd8b7b74a931c0c671f06d0c8833760b2fbceeb253e92a"
+            "url": "https://huggingface.co/ggml-org/vllm-d3-edge-GGUF/resolve/e59a4bd76e00c243e08f01182f55fd1893142d95/vllm-d3-edge-Q8_0.gguf",
+            "bytes": 806232480,
+            "sha256": "bdffd3a44a2535d8672d3ca7cf110c61bf1fe95788a3d249f18b3310cc0f85cd"
           }
         ]
       }

@@ -135,16 +135,10 @@ fn exercise_speech_cli(home: &std::path::Path, port: u16) {
     );
     let decisions = run(&["decisions", "models", "status"]);
     assert!(decisions.status.success(), "{decisions:?}");
-    let catalog = String::from_utf8(decisions.stdout).unwrap();
-    let rows = catalog.lines().collect::<Vec<_>>();
-    assert_eq!(rows.len(), 2, "{catalog}");
-    for id in ["d1-omni-600M", "d1-3B"] {
-        assert!(
-            rows.iter()
-                .any(|row| row.starts_with(&format!("{id}@")) && row.ends_with(": not installed")),
-            "{catalog}",
-        );
-    }
+    assert_eq!(
+        String::from_utf8(decisions.stdout).unwrap(),
+        "d3-edge@e59a4bd76e00c243e08f01182f55fd1893142d95: not installed\n",
+    );
 }
 
 fn exercise_mcp_cli(home: &std::path::Path, port: u16) {

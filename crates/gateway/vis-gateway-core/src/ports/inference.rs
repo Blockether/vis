@@ -106,10 +106,6 @@ pub enum QuestionKind {
 pub struct DecisionInput {
     pub model: String,
     pub state: Value,
-    /// Decoded PNG or JPEG images, in request order.
-    pub images: Vec<Vec<u8>>,
-    /// Decoded WAV files.
-    pub files: Vec<Vec<u8>>,
     pub questions: Vec<DecisionQuestion>,
 }
 
@@ -153,11 +149,7 @@ impl From<DecisionRefusal> for ApiError {
                 "unknown-artifact",
                 "Select an available precision for the decision model.",
             ),
-            ModelNotInstalled => (
-                409,
-                "model-not-installed",
-                "Install the decision model or select another model.",
-            ),
+            ModelNotInstalled => (409, "model-not-installed", "Install the decision model."),
             InvalidBundle => (
                 422,
                 "invalid-bundle",

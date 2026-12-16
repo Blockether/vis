@@ -486,20 +486,8 @@
     "GET /v1/decisions/models": {
       "models": [
         {
-          "model_ref": "d1-omni-600M",
-          "revision": "8eb2d2a1c5404bba8a34a88bd8e159c242197d51",
-          "installed": false,
-          "residency": "cold",
-          "variants": {
-            "int8": {
-              "installed": false,
-              "residency": "cold"
-            }
-          }
-        },
-        {
-          "model_ref": "d1-3B",
-          "revision": "bb1e436ea78eb96a3f1acb6da865f70c2fbeb563",
+          "model_ref": "d3-edge",
+          "revision": "e59a4bd76e00c243e08f01182f55fd1893142d95",
           "installed": false,
           "residency": "cold",
           "variants": {
@@ -3032,8 +3020,10 @@
       "status": 404,
       "body": {
         "error": {
-          "type": "unknown-model",
-          "message": "Decision model is not registered"
+          "type": "error",
+          "message": "Select a registered decision model.",
+          "is_public": true,
+          "reason": "unknown-model"
         }
       }
     },
@@ -3172,8 +3162,9 @@
       "body": {
         "error": {
           "type": "error",
-          "message": "Decision model is required",
-          "reason": "model-required"
+          "message": "Check the decision request fields and limits.",
+          "is_public": true,
+          "reason": "invalid-request"
         }
       }
     },
