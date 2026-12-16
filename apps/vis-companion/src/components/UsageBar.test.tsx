@@ -20,13 +20,16 @@ function setup() {
       },
     })) } },
   };
-  const router = vi.spyOn(client, 'router').mockResolvedValue([provider]);
+  const router = vi.spyOn(client, 'router').mockResolvedValue([provider, {
+    ...provider, id: 'openrouter', label: 'OpenRouter',
+    limits: { dynamic: { limits: [{ label: 'Credits', is_unlimited: true }] } },
+  }]);
   const manage = vi.fn();
   render(<UsageBar client={client} sessionId="test" onManage={manage} />);
   return { router, manage };
 }
 
-it('pairs the least remaining window with its reset, then shows every limit in detail', async () => {
+it('shows one compact row per provider with the reset for the lowest limit', async () => {
   const { manage } = setup();
   const left = await screen.findByText('40%');
   expect(screen.queryByText('Used')).toBeNull();
@@ -37,8 +40,10 @@ it('pairs the least remaining window with its reset, then shows every limit in d
   expect(panel.getByText('40%')).toBeTruthy();
   expect(panel.queryByLabelText('Refresh usage')).toBeNull();
   expect(panel.getByText('5d 1h')).toBeTruthy();
-  fireEvent.click(panel.getByRole('tab', { name: 'Detailed' }));
-  expect(panel.getAllByRole('meter')).toHaveLength(2);
+  expect(panel.queryByRole('tablist')).toBeNull();
+  expect(panel.queryByText('Usage')).toBeNull();
+  expect(panel.queryByText('Credits')).toBeNull();
+  expect(panel.getByRole('button', { name: 'OpenRouter (unlimited)' })).toBeTruthy();
   fireEvent.click(panel.getByText('Codex'));
   expect(manage).toHaveBeenCalledWith('openai-codex');
   expect(screen.queryByRole('dialog')).toBeNull();

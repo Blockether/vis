@@ -11,11 +11,11 @@ import { useClock } from '../lib/clock';
 import type { GatewayClient } from '../lib/gateway';
 import type { ProviderLimitRow, RouterProvider } from '../lib/types';
 import { AlertIcon, ChevronIcon } from './icons';
-import { ProviderLimitMeters, useProviderFleet } from './ProviderAuth';
+import { legacyQuotaValue } from './provider-limits';
+import { useProviderFleet } from './ProviderAuth';
 import { ButtonBase } from './ui/button';
 import { useDialogFocus } from './ui/dialog';
 import { Popover, PopoverContent } from './ui/popover';
-import { Tabs } from './ui/tabs';
 
 function resetIn(ms: number) {
   const minutes = Math.max(1, Math.floor(ms / 60_000));
@@ -57,8 +57,6 @@ function ProviderMark({ provider }: { provider: RouterProvider }) {
   return <span aria-hidden="true" className={`${size} bg-current`} style={{ mask: `url("${logo}") center / contain no-repeat` }} />;
 }
 
-const views = [{ id: 'detailed', label: 'Detailed' }, { id: 'compact', label: 'Compact' }];
-
 export function UsageBar({ client, sessionId, onManage }: {
   client: GatewayClient;
   sessionId?: string;
@@ -76,7 +74,6 @@ export function UsageBar({ client, sessionId, onManage }: {
     };
   }, [reload]);
   const [open, setOpen] = useState(false);
-  const [view, setView] = useState('compact');
   const panel = useRef<HTMLDivElement>(null);
   const keyDown = useDialogFocus(panel, () => setOpen(false), undefined, open);
   const now = useClock(open, 60_000);
@@ -103,12 +100,7 @@ export function UsageBar({ client, sessionId, onManage }: {
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverContent ref={panel} tabIndex={-1} onKeyDown={keyDown} label="Usage" size="browse"
           at={{ left: 10, bottom: 32 }} className="text-ui text-fg outline-none">
-          <header className="flex items-center gap-2 px-4 py-2">
-            <strong>Usage</strong><span className="truncate text-meta text-muted">· {client.base}</span>
-          </header>
-          <Tabs label="Usage view" choices={views} selected={view} onSelect={setView}
-            className="flex min-h-0 flex-col space-y-0" panelClassName="overflow-y-auto overscroll-contain"
-            bar={{ className: 'mx-4 mb-2 flex shrink-0 border border-edge', tabClassName: 'h-7 flex-1' }}>
+          <div className="min-h-0 divide-y divide-edge overflow-y-auto overscroll-contain">
             {failed.map((provider) => (
               <p key={provider.id} className="px-4 py-2 text-warn">{provider.label}: usage unavailable</p>
             ))}
@@ -116,28 +108,28 @@ export function UsageBar({ client, sessionId, onManage }: {
               <p className="px-4 py-3 text-muted">{providers ? 'No usage limits reported.' : 'Loading usage…'}</p>
             ) : rows.map(({ provider, lowest }) => {
               const reset = lowest?.row.window?.resets_at_ms;
+              const row = provider.limits?.dynamic?.limits?.[0];
+              const value = !lowest && row && (row.presentation?.value ?? legacyQuotaValue(row));
               return (
-                <section key={provider.id} className="border-t border-edge">
-                  <ButtonBase type="button" className="app-focus-ring flex min-h-10 w-full items-center gap-2 px-4 text-left hover:bg-hover"
-                    onClick={() => manage(provider.id)}>
-                    <ProviderMark provider={provider} />
-                    <span className="min-w-0 flex-1 truncate font-medium">{provider.label}
-                      {provider.status?.account_type && <span className="font-normal text-muted"> · {provider.status.account_type}</span>}
+                <ButtonBase key={provider.id} type="button" className="app-focus-ring flex min-h-10 w-full items-center gap-2 px-4 text-left hover:bg-hover"
+                  aria-label={lowest ? `${provider.label}, ${lowest.left}% left` : value ? `${provider.label} (${value})` : provider.label}
+                  onClick={() => manage(provider.id)}>
+                  <ProviderMark provider={provider} />
+                  <span className="min-w-0 flex-1 truncate font-medium">{provider.label}
+                    {value && <span className="font-normal text-muted"> ({value})</span>}
+                    {provider.status?.account_type && <span className="font-normal text-muted"> · {provider.status.account_type}</span>}
+                  </span>
+                  {lowest && <>
+                    {reset && reset > now ? <span className="text-meta text-muted" title="Resets in">{resetIn(reset - now)}</span> : null}
+                    <span className="h-1 w-9 bg-edge" aria-hidden="true">
+                      <span className={`block h-full ${lowest.left <= 10 ? 'bg-warn' : 'bg-muted'}`} style={{ width: `${lowest.left}%` }} />
                     </span>
-                    {lowest && <>
-                      {reset && reset > now ? <span className="text-meta text-muted" title="Resets in">{resetIn(reset - now)}</span> : null}
-                      <span className="h-1 w-9 bg-edge" aria-hidden="true">
-                        <span className={`block h-full ${lowest.left <= 10 ? 'bg-warn' : 'bg-muted'}`} style={{ width: `${lowest.left}%` }} />
-                      </span>
-                      <span className="w-10 text-right tabular-nums" title={`${lowest.row.presentation?.label} left`}>{lowest.left}%</span>
-                    </>}
-                    <ChevronIcon className="size-3 text-muted" />
-                  </ButtonBase>
-                  {(view === 'detailed' || !lowest) && <ProviderLimitMeters provider={provider} now={now} className="px-4 pb-3" />}
-                </section>
+                    <span className="w-10 text-right tabular-nums" title={`${lowest.row.presentation?.label} left`}>{lowest.left}%</span>
+                  </>}
+                </ButtonBase>
               );
             })}
-          </Tabs>
+          </div>
           <ButtonBase type="button" className="app-focus-ring flex min-h-10 shrink-0 items-center justify-between border-t border-edge px-4 hover:bg-hover"
             onClick={() => manage()}>
             Manage Accounts…<ChevronIcon className="size-3 text-muted" />
