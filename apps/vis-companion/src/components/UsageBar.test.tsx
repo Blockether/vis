@@ -43,9 +43,10 @@ it('shows one compact row per provider with the reset for the lowest limit', asy
   expect(screen.getByTitle('Codex: 40% left')).toBeTruthy();
   fireEvent.click(left);
   const panel = within(screen.getByRole('dialog', { name: 'Usage' }));
-  expect(panel.getByText('40%')).toBeTruthy();
+  expect(panel.getByText('40%').classList.contains('text-right')).toBe(false);
   expect(panel.queryByLabelText('Refresh usage')).toBeNull();
   expect(panel.getByText('40%').nextElementSibling).toBe(panel.getByText('5d 1h'));
+  expect(panel.getByText('5d 1h').classList.contains('justify-between')).toBe(false);
   expect(panel.getByText('5d 1h').querySelector('svg')).toBeTruthy();
   expect(panel.getByText('99%').nextElementSibling?.childNodes.length).toBe(0);
   expect(panel.queryByRole('tablist')).toBeNull();

@@ -99,7 +99,7 @@ export function UsageBar({ client, sessionId, onManage }: {
       </ButtonBase>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverContent ref={panel} tabIndex={-1} onKeyDown={keyDown} label="Usage" size="browse"
-          at={{ left: 10, bottom: 32 }} className="text-ui text-fg outline-none">
+          at={{ left: 10, bottom: 32 }} className="w-[min(26rem,calc(100vw-24px))] text-ui text-fg outline-none">
           <div className="min-h-0 divide-y divide-edge overflow-y-auto overscroll-contain">
             {failed.map((provider) => (
               <p key={provider.id} className="px-4 py-2 text-warn">{provider.label}: usage unavailable</p>
@@ -119,18 +119,18 @@ export function UsageBar({ client, sessionId, onManage }: {
                     {value && <span className="font-normal text-muted"> ({value})</span>}
                     {provider.status?.account_type && <span className="font-normal text-muted"> · {provider.status.account_type}</span>}
                   </span>
-                  {lowest && <>
+                  {lowest && <span className="flex shrink-0 items-center gap-1">
                     <span className="h-1 w-9 bg-edge" aria-hidden="true">
                       <span className={`block h-full ${lowest.left <= 10 ? 'bg-warn' : 'bg-muted'}`} style={{ width: `${lowest.left}%` }} />
                     </span>
-                    <span className="w-10 text-right tabular-nums" title={`${lowest.row.presentation?.label} left`}>{lowest.left}%</span>
-                    <span className="flex w-[calc(7ch+1rem)] shrink-0 items-center justify-between gap-1 whitespace-nowrap text-meta text-muted" title={reset && reset > now ? 'Resets in' : undefined}>
+                    <span className="w-[4ch] tabular-nums" title={`${lowest.row.presentation?.label} left`}>{lowest.left}%</span>
+                    <span className="ml-2 flex w-[calc(7ch+1rem)] items-center gap-1 whitespace-nowrap text-meta text-muted" title={reset && reset > now ? 'Resets in' : undefined}>
                       {reset && reset > now ? <>
                         <AppIcon name="clock" className="size-3 shrink-0" />
                         {resetIn(reset - now)}
                       </> : null}
                     </span>
-                  </>}
+                  </span>}
                 </ButtonBase>
               );
             })}
