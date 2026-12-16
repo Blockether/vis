@@ -92,6 +92,7 @@ import { appIconName } from './lib/view';
 import { CommandSurface } from './components/CommandSurface';
 import { CommandProvider, CommandRegistry, CommandScope, useCommands, type CommandHandlers } from './lib/commands';
 import { SessionActive } from './lib/session-active';
+import { UsageBar } from './components/UsageBar';
 import { AppIcon, SearchIcon, SettingsIcon } from './components/icons';
 import { GlobalApps } from './components/GlobalApps';
 import { LiveVoiceDock } from './components/LiveVoiceDock';
@@ -1673,6 +1674,14 @@ export function App({ launch = null }: AppProps = {}) {
               </SessionPane>
             ))}
           </main>
+          {canSplit && client && sessionConn && (
+            <UsageBar
+              key={JSON.stringify([client.base, visibleSid])}
+              client={client}
+              sessionId={visibleSid}
+              onManage={(providerId) => setSettingsDestination({ providerMachineUrl: sessionConn.url, providerId })}
+            />
+          )}
 
           {settingsDestination && (
             <SettingsDialog
