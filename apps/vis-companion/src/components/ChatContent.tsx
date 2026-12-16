@@ -5659,7 +5659,7 @@ export const AssistantMessage = memo(function AssistantMessage({
           <div className="mt-5 h-(--text-ui--line-height)" aria-hidden="true" />
         ) : null}
         {meta && (
-          <footer className="mt-5 min-w-0 text-right font-mono text-chip text-footer-muted mouse:text-meta">
+          <footer className="mt-5 min-w-0 text-right font-mono text-ui text-footer-muted mouse:text-meta">
             <div className="wrap-anywhere sm:overflow-hidden sm:text-ellipsis sm:whitespace-nowrap" title={meta}>
               {footerSummary(meta)}
             </div>
