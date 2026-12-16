@@ -36,6 +36,7 @@ mod panic_log;
 mod policy_settings;
 mod prompt_audit;
 pub mod push;
+mod review;
 mod runtime_dir;
 mod server;
 mod session_logs;

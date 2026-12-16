@@ -926,6 +926,16 @@ pub struct Services {
     pub site: Option<Rc<dyn SiteHost>>,
     pub snapshots: Option<Rc<dyn Snapshots>>,
     pub audit: Rc<dyn PromptAuditStore>,
+    pub review: Option<Rc<dyn ReviewHost>>,
+}
+
+pub trait ReviewHost {
+    fn review<'a>(
+        &'a self,
+        gateway: &'a crate::Gateway,
+        facts: SessionFacts,
+        request: Value,
+    ) -> ApiFuture<'a, Value>;
 }
 
 impl Default for Services {
@@ -960,6 +970,7 @@ impl Default for Services {
             site: None,
             snapshots: None,
             audit: Rc::new(Offline),
+            review: None,
         }
     }
 }

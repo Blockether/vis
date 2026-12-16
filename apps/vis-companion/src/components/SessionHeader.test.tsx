@@ -81,22 +81,21 @@ describe('SessionHeader', () => {
     expect(screen.queryByRole('dialog', { name: 'Session actions' })).toBeNull();
   });
 
-  it('toggles Review from the header without opening the menu', () => {
-    const onPick = vi.fn();
-    const onClose = vi.fn();
-    const header = (openId: string | null) => (
+  it('toggles the right sidebar from the header without opening the menu', () => {
+    const toggle = vi.fn();
+    const header = (isOpen: boolean) => (
       <SessionHeader
         model={model}
         commands={{ back: vi.fn(), toggleArtifacts: vi.fn() }}
-        apps={{ items: [{ id: 'a', title: 'Review', icon: 'review' }], reviewId: 'a', openId, onPick, onClose }}
+        panel={{ onToggle: toggle, isOpen }}
       />
     );
-    const { rerender } = render(header(null));
-    fireEvent.click(screen.getByRole('button', { name: 'Review', pressed: false }));
-    expect(onPick).toHaveBeenCalledWith('a');
-    rerender(header('a'));
-    fireEvent.click(screen.getByRole('button', { name: 'Review', pressed: true }));
-    expect(onClose).toHaveBeenCalledOnce();
+    const { rerender } = render(header(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Right sidebar', expanded: false }));
+    expect(toggle).toHaveBeenCalledOnce();
+    rerender(header(true));
+    fireEvent.click(screen.getByRole('button', { name: 'Right sidebar', expanded: true }));
+    expect(toggle).toHaveBeenCalledTimes(2);
   });
 
   // User report: the session apps must be in the three-dots menu by name, not in a dialog.

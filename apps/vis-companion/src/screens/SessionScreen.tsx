@@ -35,6 +35,8 @@ import { ArtifactsSheet } from '../components/ArtifactsSheet';
 import { PromptAudit } from '../components/PromptAudit';
 import { TurnAgents, agentsByTurn, currentTurn, dockTeams, leaderLane, storedAgents, storedClocks, storedLeaderLane, useAgentTeam, waitLine, type LeaderLane } from '../components/AgentTeam';
 import { agentPath } from '../components/AgentCrumb';
+import { SessionSidebar } from '../components/SessionSidebar';
+import { SessionReview } from '../components/SessionReview';
 import { SessionFind } from '../components/SessionFind';
 import { useSessionFind } from '../lib/use-session-find';
 import type { TranscriptSearchTarget } from '../lib/gateway';
@@ -5494,6 +5496,7 @@ export function SessionScreen({
   );
   // A tablet or a desk docks the panel beside the transcript. A phone opens it as a sheet.
   const docksPanel = useMediaMatch('(min-width: 48rem)');
+  const [sideTab, setSideTab] = useState('files');
   const [panelChoice, setPanelChoice] = useState<boolean | null>(null);
   const [backgroundPanel, setBackgroundPanel] = useState<{ id: string; press: number }>();
   // The session apps of the header menu. The list follows settings, so a saved app
@@ -5546,6 +5549,7 @@ export function SessionScreen({
       onOpenView={(view) => {
         if (livePlacement(view) === 'panel') {
           if (pickedApp?.slot === 'sidebar') setPickedAppId(null);
+          setSideTab('live');
           setBackgroundPanel((held) => ({ id: view.id, press: (held?.press ?? 0) + 1 }));
           setPanelChoice(true);
         } else {
@@ -5573,16 +5577,6 @@ export function SessionScreen({
     },
     [client, sid, launcherItems, sessionAppViews, setPickedAppId],
   );
-  // A toggle closes the open app, or opens an app that can open.
-  const toggleApp = useCallback(
-    (id: string) =>
-      setPickedAppId((held) => {
-        if (held === id) return null;
-        const view = sessionAppViews.find((one) => one.id === id);
-        return view && canOpenApp(view) ? id : held;
-      }),
-    [sessionAppViews, setPickedAppId],
-  );
   // A press that reveals another app shows it once its owner opens it, or gives up.
   // The deadline is set at the press: app patches change the list often, and they
   // must not extend the wait.
@@ -5602,21 +5596,25 @@ export function SessionScreen({
     const timer = setTimeout(() => setReveal(null), Math.max(0, reveal.until - Date.now()));
     return () => clearTimeout(timer);
   }, [reveal, listedApps, setPickedAppId]);
-  // A list entry has no nodes: the review app is the app with the review icon.
-  const reviewAppId = listedApps.find((view) => view.icon === 'review' || view.nodes.some((node) => node.type === 'diff'))?.id;
+  const reviewAvailable = !!session && session.agent?.role !== 'subagent';
+  const isPanelOpen = (panelChoice ?? (docksPanel && panelViews.length > 0)) && pickedApp?.slot !== 'sidebar';
+  const selectedTab = panelChoice === null && panelViews.length > 0 ? 'live' : sideTab;
+  const toggleReview = useCallback(() => {
+    if (pickedApp?.slot === 'sidebar') setPickedAppId(null);
+    setPanelChoice(!(isPanelOpen && selectedTab === 'review'));
+    setSideTab('review');
+  }, [pickedApp?.slot, setPickedAppId, isPanelOpen, selectedTab]);
   useEffect(() => {
-    if (!reviewAppId || !isActive) return;
-    const toggleReview = (event: KeyboardEvent) => {
+    if (!reviewAvailable || !isActive) return;
+    const onReviewKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.shiftKey) return;
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'd') return;
       event.preventDefault();
-      toggleApp(reviewAppId);
+      toggleReview();
     };
-    window.addEventListener('keydown', toggleReview);
-    return () => window.removeEventListener('keydown', toggleReview);
-  }, [reviewAppId, toggleApp, isActive]);
-  // The side panel holds one thing: an app picked into it replaces the live views.
-  const isPanelOpen = panelViews.length > 0 && (panelChoice ?? docksPanel) && pickedApp?.slot !== 'sidebar';
+    window.addEventListener('keydown', onReviewKey);
+    return () => window.removeEventListener('keydown', onReviewKey);
+  }, [reviewAvailable, toggleReview, isActive]);
   const watching = liveViews.at(-1)?.title ?? null;
   // The sender's own copy of a recording has its bytes but not the local transcript
   // the gateway started at upload. Revalidate while that transcript is pending; the
@@ -5824,9 +5822,12 @@ export function SessionScreen({
       setPreviewed({ path, line });
       return;
     }
+    setPickedAppId(null);
+    setSideTab('files');
+    setPanelChoice(true);
     setOpenFiles((files) => withOpenFile(files, { path, line }));
     setActiveFile(path);
-  }, [docksPanel, setPreviewed, setOpenFiles, setActiveFile]);
+  }, [docksPanel, setPreviewed, setOpenFiles, setActiveFile, setPickedAppId]);
   const closeFile = (path: string) => {
     setActiveFile(nextActiveFile(openFiles, path, activeFile));
     setOpenFiles(openFiles.filter((file) => file.path !== path));
@@ -6645,7 +6646,7 @@ export function SessionScreen({
   const parentId = isSubagent ? session?.agent?.parent_id : undefined;
   useCommands({
     recenter: () => scrollToEnd('smooth'),
-    'live-panel': panelViews.length > 0 && (() => togglePanel()),
+    'live-panel': panelViews.length > 0 && (() => { setSideTab('live'); setPickedAppId(null); setPanelChoice(!(isPanelOpen && selectedTab === 'live')); }),
     'session-apps': menuApps.length > 0 && askApps,
     providers: onManageProviders && (() => onManageProviders()),
     'toggle-voice-recording': voiceSupported && (() => void toggleVoice()),
@@ -6660,6 +6661,38 @@ export function SessionScreen({
     if (isLoaded) onParent?.(sid, parentId ?? null);
   }, [onParent, sid, parentId, isLoaded]);
 
+  const rightPanel = isPanelOpen && (
+    <SessionSidebar client={client} sid={sid} selected={selectedTab}
+      onSelect={(id) => { setSideTab(id); setPanelChoice(true); }} onClose={() => setPanelChoice(false)}
+      onOpen={openPath}
+      files={openFiles.length > 0 && docksPanel ? (
+        <FilePanel
+                client={client}
+                sid={sid}
+                files={openFiles}
+                active={activeFile}
+                onSelect={setActiveFile}
+                onCloseFile={closeFile}
+                onClose={() => setOpenFiles([])}
+                comments={fileComments}
+                onAddComment={addFileComment}
+                onDropComment={dropFileComment}
+                onPrompt={promptFileComments}
+              />
+      ) : null}
+      review={reviewAvailable ? <SessionReview key={sid} client={client} sid={sid} /> : null}
+      live={panelViews.length ? (
+        <LivePanel
+                key={backgroundPanel?.press}
+                initialViewId={backgroundPanel?.id}
+                views={panelViews}
+                client={client}
+                sid={sid}
+                onClose={() => setPanelChoice(false)}
+              />
+      ) : null}
+    />
+  );
   const screen = (
     <AttachImageContext.Provider value={attachCapturedImage}>
       <SessionAppViewsContext.Provider value={sessionAppViews}>
@@ -6692,14 +6725,10 @@ export function SessionScreen({
               model={headerModel}
               commands={headerCommands}
               sidebar={sidebar}
-              panel={
-                panelViews.length > 0
-                  ? { isOpen: isPanelOpen, onToggle: togglePanel }
-                  : undefined
-              }
+              panel={{ isOpen: isPanelOpen, onToggle: togglePanel }}
               apps={
                 menuApps.length > 0
-                  ? { items: menuApps, openId: pickedApp?.view.id ?? null, onPick: openApp, onClose: closeApp, reviewId: reviewAppId, asked: appsAsked }
+                  ? { items: menuApps, openId: pickedApp?.view.id ?? null, onPick: openApp, onClose: closeApp, asked: appsAsked }
                   : undefined
               }
             />
@@ -6707,19 +6736,6 @@ export function SessionScreen({
           {pickedApp?.slot === 'sheet' && (
             <SessionAppSlot client={client} sid={sid} view={pickedApp.view} slot="sheet" onClose={closeApp} />
           )}
-          {isPanelOpen && !docksPanel && (
-            <div className="absolute inset-0 z-30 flex flex-col bg-panel pt-[env(safe-area-inset-top)]">
-              <LivePanel
-                key={backgroundPanel?.press}
-                initialViewId={backgroundPanel?.id}
-                views={panelViews}
-                client={client}
-                sid={sid}
-                onClose={() => setPanelChoice(false)}
-              />
-            </div>
-          )}
-
           {routerOpen && (
             <ProviderRouterDialog
               client={client}
@@ -7319,35 +7335,9 @@ export function SessionScreen({
           {pickedApp?.slot === 'sidebar' && (
             <SessionAppSlot client={client} sid={sid} view={pickedApp.view} slot="sidebar" onClose={closeApp} />
           )}
-          {docksPanel && openFiles.length > 0 && (
-            <ResizablePanel>
-              <FilePanel
-                client={client}
-                sid={sid}
-                files={openFiles}
-                active={activeFile}
-                onSelect={setActiveFile}
-                onCloseFile={closeFile}
-                onClose={() => setOpenFiles([])}
-                comments={fileComments}
-                onAddComment={addFileComment}
-                onDropComment={dropFileComment}
-                onPrompt={promptFileComments}
-              />
-            </ResizablePanel>
-          )}
-          {isPanelOpen && docksPanel && openFiles.length === 0 && (
-            <ResizablePanel>
-              <LivePanel
-                key={backgroundPanel?.press}
-                initialViewId={backgroundPanel?.id}
-                views={panelViews}
-                client={client}
-                sid={sid}
-                onClose={() => setPanelChoice(false)}
-              />
-            </ResizablePanel>
-          )}
+          {isPanelOpen && (docksPanel ? <ResizablePanel>{rightPanel}</ResizablePanel> : (
+            <div className="absolute inset-0 z-30 flex flex-col bg-panel pt-[env(safe-area-inset-top)]">{rightPanel}</div>
+          ))}
         </div>
       </SessionRootsContext.Provider>
       </AppRevealContext.Provider>

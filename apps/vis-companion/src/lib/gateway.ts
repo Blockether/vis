@@ -2070,6 +2070,47 @@ export type SessionAppLauncher = {
   view_id: string | null;
 };
 
+export type ReviewScope = 'session' | 'all' | 'latest' | 'head' | 'base' | 'checkpoint';
+
+export type ReviewAction = 'read' | 'refresh' | 'undo_file' | 'undo_checkpoint' | 'restore'
+  | 'commit' | 'commit_push' | 'push' | 'push_branch' | 'pull' | 'checks' | 'tests' | 'ai' | 'send';
+
+export type ReviewThread = { path: string; line: number; body: string };
+
+export type ReviewRequest = {
+  action: ReviewAction;
+  scope?: ReviewScope;
+  checkpoint?: string;
+  path?: string;
+  full?: boolean;
+  merged?: boolean;
+  revision?: string;
+  message?: string;
+  branch?: string;
+  threads?: ReviewThread[];
+};
+
+export type ReviewFile = {
+  path: string;
+  added: number;
+  removed: number;
+  diff: string;
+  before_url?: string;
+  after_url?: string;
+  preview_note?: string;
+};
+
+export type ReviewResponse = {
+  revision: string;
+  files: ReviewFile[];
+  checkpoints: { id: string; label: string }[];
+  git?: { branch: string; ahead: number; behind: number };
+  findings?: ReviewThread[];
+  summary?: string;
+  log?: string[];
+  message?: string;
+};
+
 export class GatewayClient {
   readonly base: string;
   private readonly token?: string;
@@ -2167,6 +2208,7 @@ export class GatewayClient {
     urgent = false,
     transferBytes = 0,
     prepareBody?: () => unknown,
+    deadlineFloorMs = REQUEST_TIMEOUT_MS,
   ): Promise<{
     status: number;
     data: T | undefined;
@@ -2210,7 +2252,7 @@ export class GatewayClient {
     // Bound the whole exchange, not just the connect: a resumed request usually
     // parks on the BODY read, with its headers already delivered.
     const deadline = new AbortController();
-    const timeoutMs = requestDeadlineMs(isRaw ? (body as Blob).size : transferBytes);
+    const timeoutMs = Math.max(deadlineFloorMs, requestDeadlineMs(isRaw ? (body as Blob).size : transferBytes));
     const timer = window.setTimeout(() => deadline.abort(), timeoutMs);
     // A caller that aborted (screen unmounted, session switched) is not a stall,
     // and must keep reporting itself as one.
@@ -5396,6 +5438,19 @@ export class GatewayClient {
    */
   async sessionVc(sid: string, signal?: AbortSignal): Promise<SessionVc> {
     return this.request<SessionVc>('GET', `/v1/sessions/${encodeURIComponent(sid)}/vc`, undefined, signal);
+  }
+
+  async sessionReview(sid: string, input: ReviewRequest, signal?: AbortSignal): Promise<ReviewResponse> {
+    const path = `/v1/sessions/${encodeURIComponent(sid)}/review`;
+    // Language checks and model calls may take longer than an ordinary API request.
+    const runsTools = input.action === 'checks' || input.action === 'tests' || input.action === 'ai';
+    const { data } = await this.requestFull<ReviewResponse>(
+      'POST', path, input, signal, undefined, true, 0, undefined, runsTools ? 600_000 : undefined,
+    );
+    if (!data || typeof data.revision !== 'string' || !Array.isArray(data.files) || !Array.isArray(data.checkpoints)) {
+      throw new Error('The gateway did not return a Review snapshot.');
+    }
+    return data;
   }
 
   async deleteSession(sid: string): Promise<unknown> {

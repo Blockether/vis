@@ -20,6 +20,7 @@ mod projects;
 pub(crate) mod prompt_audit;
 mod providers;
 mod resources;
+mod review;
 mod routing;
 mod secrets;
 mod sessions;
@@ -60,6 +61,7 @@ pub(super) const AREAS: &[Area] = &[
     groups::ROUTES,
     projects::ROUTES,
     prompt_audit::ROUTES,
+    review::ROUTES,
     providers::ROUTES,
     models::ROUTES,
     secrets::ROUTES,

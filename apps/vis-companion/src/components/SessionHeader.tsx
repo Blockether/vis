@@ -140,7 +140,7 @@ export function SessionHeader({
 }: {
   model: SessionHeaderModel;
   commands: SessionHeaderCommands;
-  /** The live view panel of this session, when the session has panel views. */
+  /** The right sidebar of this session. */
   panel?: { isOpen: boolean; onToggle: () => void };
   /** The apps of this session. The session menu has one row with the name of each app. */
   apps?: {
@@ -159,8 +159,6 @@ export function SessionHeader({
     openId: string | null;
     onPick: (id: string) => void;
     onClose: () => void;
-    /** The app that ⌘/Ctrl+D toggles. */
-    reviewId?: string;
     /** A count that changes when a command asks for the app rows. */
     asked?: number;
   };
@@ -181,8 +179,6 @@ export function SessionHeader({
   const kebab = useRef<HTMLButtonElement>(null);
   // The session apps command opens this menu: the app rows are in it.
   const asked = apps?.asked ?? 0;
-  const review = apps?.items.find((item) => item.id === apps.reviewId);
-  const isReviewOpen = review !== undefined && review.id === apps?.openId;
   const answered = useRef(asked);
   useEffect(() => {
     if (answered.current === asked) return;
@@ -302,44 +298,17 @@ export function SessionHeader({
         </div>
       </SwipeTitle>
       <div className="flex min-w-0 shrink items-center gap-2 self-center pl-1 pr-[max(1rem,env(safe-area-inset-right))]">
-        {apps && review && (
-          <Button
-            size="icon"
-            variant={isReviewOpen ? 'default' : 'ghost'}
-            aria-label="Review"
-            aria-pressed={isReviewOpen}
-            aria-keyshortcuts="Meta+D Control+D"
-            title="Review (⌘/Ctrl+D)"
-            disabled={!isReviewOpen && !canOpenApp(review)}
-            onClick={() => isReviewOpen ? apps.onClose() : apps.onPick(review.id)}
-          >
-            <AppIcon name="review" className="size-3.5" />
-          </Button>
-        )}
         {commands.find && (
           <Button size="icon" variant="ghost" aria-label="Find in transcript" aria-expanded={commands.find.isOpen} onClick={commands.find.open}>
             <SearchIcon className="size-3.5" />
           </Button>
         )}
-        {panel && (
-          <Button
-            size="icon"
-            aria-label={panel.isOpen ? 'Hide live views' : 'Show live views'}
-            variant={panel.isOpen ? 'default' : 'ghost'}
-            aria-pressed={panel.isOpen}
-            onClick={panel.onToggle}
-          >
-            <LivePanelIcon className="size-3.5" />
-          </Button>
-        )}
-        {/* The kebab takes back its empty face as the app bar's last mark does, so
-            both trailing glyphs stand in one column on the same inset. */}
         <Button
           size="icon"
           ref={kebab}
           aria-label={menuLabel}
           variant="ghost"
-          className="-mr-2 mouse:-mr-1.5"
+          className={panel ? undefined : '-mr-2 mouse:-mr-1.5'}
           aria-haspopup="dialog"
           aria-expanded={menu !== null}
           onClick={(event) => {
@@ -349,6 +318,12 @@ export function SessionHeader({
         >
           <DotsIcon className="size-3.5" />
         </Button>
+        {panel && (
+          <Button size="icon" variant="ghost" className="-mr-2 mouse:-mr-1.5"
+            aria-label="Right sidebar" title="Right sidebar" aria-expanded={panel.isOpen} onClick={panel.onToggle}>
+            <LivePanelIcon className="size-4" />
+          </Button>
+        )}
       </div>
       {menu && (
         <DropdownMenu open onOpenChange={closeMenu}><DropdownMenuContent label="Session actions" at={menu}>
@@ -360,7 +335,6 @@ export function SessionHeader({
               <DropdownMenuItem
                 key={app.id}
                 title={app.title}
-                meta={app.id === apps.reviewId ? '⌘/Ctrl+D' : undefined}
                 badge={isOpen ? 'open' : isRefused ? appStateWord(app) : undefined}
                 icon={<AppIcon name={app.icon} className="size-3.5" />}
                 disabled={isRefused}

@@ -107,18 +107,29 @@ const review = {
   surfaces: { inline: false, session: 'sidebar' as const },
 };
 
-it('toggles the session review with the primary-modifier key', async () => {
-  const liveViews = vi.fn(async () => [review]);
+const sessionReview = async () => ({ revision: 'r', files: [], checkpoints: [] });
+
+it('toggles native review without a live app and switches to Files', async () => {
+  const read = vi.fn(sessionReview);
   renderSessionScreen({
-    client: { liveViews, liveView: async () => review },
+    client: { sessionReview: read, suggestFiles: async () => [] },
     subscriptions: { subscribeConnection: connected },
   });
-  await waitFor(() => expect(liveViews).toHaveBeenCalled());
-  await act(async () => {});
+  const toggle = await screen.findByRole('button', { name: 'Right sidebar' });
+  fireEvent.click(toggle);
+  const files = await screen.findByRole('tab', { name: 'Files' });
+  expect(files).toHaveAttribute('aria-selected', 'true');
+  expect(read).not.toHaveBeenCalled();
   fireEvent.keyDown(document.body, { key: 'd', ctrlKey: true });
-  expect(await screen.findByRole('button', { name: 'Split' })).toBeInTheDocument();
+  const tab = await screen.findByRole('tab', { name: 'Review' });
+  expect(tab).toHaveAttribute('aria-selected', 'true');
+  expect(read).toHaveBeenCalledOnce();
+  fireEvent.keyDown(tab, { key: 'ArrowLeft' });
+  expect(files).toHaveAttribute('aria-selected', 'true');
+  fireEvent.click(tab);
   fireEvent.keyDown(document.body, { key: 'd', metaKey: true });
-  await waitFor(() => expect(screen.queryByRole('button', { name: 'Split' })).toBeNull());
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(tab).not.toBeInTheDocument();
 });
 
 // User report: the session menu lists each app by its name, with no dialog between.
@@ -140,7 +151,7 @@ it('does not open a disconnected session app', async () => {
   const liveView = vi.fn(async (..._args: unknown[]) => lost);
   const liveViews = vi.fn(async () => [lost]);
   renderSessionScreen({
-    client: { liveViews, liveView },
+    client: { liveViews, liveView, sessionReview },
     subscriptions: { subscribeConnection: connected },
   });
   await waitFor(() => expect(liveViews).toHaveBeenCalled());

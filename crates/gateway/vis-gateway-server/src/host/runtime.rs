@@ -1105,6 +1105,165 @@ impl LazyWorker {
         Ok(())
     }
 
+    #[cfg(unix)]
+    async fn review_step(&self, call: &Invocation) -> Option<crate::review::journal::Step> {
+        let root = self
+            .facts
+            .root
+            .as_ref()
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())?;
+        let sid = self.facts.session.id.clone();
+        let leader = self.review_leader(&sid).await;
+        let label = if self.live_turn {
+            format!("Block · iteration {}", call.iteration)
+        } else {
+            "Block".into()
+        };
+        let named = crate::review::journal::named_paths(&call.source);
+        let home = self.home.clone();
+        match tokio::task::spawn_blocking(move || {
+            let leader = leader
+                .filter(|(_, path)| {
+                    path.is_absolute()
+                        && root
+                            .canonicalize()
+                            .ok()
+                            .zip(path.canonicalize().ok())
+                            .is_some_and(|(own, leader)| own == leader)
+                })
+                .map(|(id, _)| id);
+            crate::review::journal::Step::begin(&home, &root, sid, leader, label, named)
+        })
+        .await
+        {
+            Ok(Ok(step)) => Some(step),
+            Ok(Err(error)) => {
+                glog!(session = self.facts.session.id; "Cannot start Review checkpoint: {error}");
+                None
+            }
+            Err(error) => {
+                glog!(session = self.facts.session.id; "Review checkpoint task failed: {error}");
+                None
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    async fn review_leader(&self, sid: &str) -> Option<(String, PathBuf)> {
+        let agent = self.store.agent_get(sid.to_owned()).await.ok().flatten()?;
+        let id = agent.get("leader_id")?.as_str().filter(|id| *id != sid)?;
+        let facts = self.store.session_get(id.into()).await.ok().flatten()?;
+        if facts.session.owner_id != self.facts.session.owner_id {
+            return None;
+        }
+        Some((facts.session.id, PathBuf::from(facts.root?)))
+    }
+
+    #[cfg(unix)]
+    async fn finish_review_step(&self, review: Option<crate::review::journal::Step>) {
+        let Some(review) = review else { return };
+        match tokio::task::spawn_blocking(move || review.finish()).await {
+            Ok(Ok(())) => (),
+            Ok(Err(error)) => {
+                glog!(session = self.facts.session.id; "Cannot finish Review checkpoint: {error}");
+            }
+            Err(error) => {
+                glog!(session = self.facts.session.id; "Review checkpoint task failed: {error}");
+            }
+        }
+    }
+
+    async fn evaluation_worker<'a>(
+        &self,
+        slot: &'a mut Option<(retained::Worker, Value)>,
+        call: &Invocation,
+    ) -> Result<&'a mut retained::Worker, Box<ToolResult>> {
+        let Ok(files) = self.files().await else {
+            self.prior.replace(None);
+            *slot = None;
+            return Err(Box::new(failed(
+                "Cannot load the session file grants.".into(),
+            )));
+        };
+        if slot
+            .as_ref()
+            .is_none_or(|(worker, applied)| worker.is_stopped() || applied != &files)
+        {
+            *slot = None;
+            self.live.replace(None);
+            match self.start(&files).await {
+                Ok(worker) => *slot = Some((worker, files)),
+                Err(error) => {
+                    self.log_start_failure("evaluate", &error);
+                    return Err(Box::new(worker_start_failure(&error)));
+                }
+            }
+        }
+        let (worker, _) = slot
+            .as_mut()
+            .ok_or_else(|| Box::new(failed("Session worker is unavailable.".into())))?;
+        worker.saved = false;
+        if let Err(error) = self.refresh_session_context(worker, call).await {
+            glog!(session = self.facts.session.id; "Cannot bind the session context: {error}");
+            *slot = None;
+            self.live.replace(None);
+            return Err(Box::new(bind_failure(&error)));
+        }
+        slot.as_mut()
+            .map(|(worker, _)| worker)
+            .ok_or_else(|| Box::new(failed("Session worker is unavailable.".into())))
+    }
+
+    async fn prepare_evaluation(
+        &self,
+        call: &mut Invocation,
+    ) -> Result<(String, Option<Object>), Box<ToolResult>> {
+        let op = call.call.name.clone();
+        let hook = self
+            .extensions
+            .has_op_hooks(&op)
+            .then(|| hook_payload(call));
+        if let Some(payload) = &hook
+            && let Some(reason) = self.extensions.before_op(&op, payload).await
+        {
+            return Err(Box::new(failed(reason)));
+        }
+        // A model writes markers, never values: the block runs with the values back,
+        // after the hooks saw the markers. Values go only into a jailed worker; a
+        // secret with a host list keeps its marker, since a block reaches any host.
+        if let Err(error) = self.restore_secrets(call).await {
+            return Err(Box::new(failed(error)));
+        }
+        // A dropped evaluation may have left a save in flight.
+        take_fold_count(&self.folds, &self.fold_count).await;
+        Ok((op, hook))
+    }
+
+    async fn run_evaluation(
+        &self,
+        worker: &mut retained::Worker,
+        call: Invocation,
+        interrupt: Option<&EvalInterrupt>,
+    ) -> (ToolResult, bool) {
+        if let Some(interrupt) = interrupt {
+            interrupt.bind(worker);
+        }
+        let mut result = worker.run(call).await;
+        if let Some(interrupt) = interrupt {
+            interrupt.settled.set(true);
+        }
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        let capture_cancel = interrupt
+            .filter(|interrupt| !interrupt.sent.get())
+            .map(|interrupt| &interrupt.capture_cancel);
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        let retire_peer = self.settle_peer(worker, &mut result, capture_cancel).await;
+        #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+        let retire_peer = false;
+        (result, retire_peer)
+    }
+
     fn evaluate<'a>(
         &'a self,
         mut call: Invocation,
@@ -1115,55 +1274,16 @@ impl LazyWorker {
                 return failed(error);
             }
             let mut slot = self.worker.lock().await;
-            let Ok(files) = self.files().await else {
-                self.prior.replace(None);
-                *slot = None;
-                return failed("Cannot load the session file grants.".into());
+            let worker = match self.evaluation_worker(&mut slot, &call).await {
+                Ok(worker) => worker,
+                Err(result) => return *result,
             };
-            if slot
-                .as_ref()
-                .is_none_or(|(worker, applied)| worker.is_stopped() || applied != &files)
-            {
-                *slot = None;
-                self.live.replace(None);
-                match self.start(&files).await {
-                    Ok(worker) => *slot = Some((worker, files)),
-                    Err(error) => {
-                        self.log_start_failure("evaluate", &error);
-                        return worker_start_failure(&error);
-                    }
-                }
-            }
-            #[expect(
-                clippy::expect_used,
-                reason = "the block above sets the slot or returns"
-            )]
-            let (worker, _) = slot.as_mut().expect("Session worker");
-            worker.saved = false;
-            if let Err(error) = self.refresh_session_context(worker, &call).await {
-                glog!(session = self.facts.session.id; "Cannot bind the session context: {error}");
-                *slot = None;
-                self.live.replace(None);
-                return bind_failure(&error);
-            }
-            let op = call.call.name.clone();
-            let mut hook = self
-                .extensions
-                .has_op_hooks(&op)
-                .then(|| hook_payload(&call));
-            if let Some(payload) = &hook
-                && let Some(reason) = self.extensions.before_op(&op, payload).await
-            {
-                return failed(reason);
-            }
-            // A model writes markers, never values: the block runs with the values back,
-            // after the hooks saw the markers. Values go only into a jailed worker; a
-            // secret with a host list keeps its marker, since a block reaches any host.
-            if let Err(error) = self.restore_secrets(&mut call).await {
-                return failed(error);
-            }
-            // A dropped evaluation may have left a save in flight.
-            take_fold_count(&self.folds, &self.fold_count).await;
+            let (op, mut hook) = match self.prepare_evaluation(&mut call).await {
+                Ok(prepared) => prepared,
+                Err(result) => return *result,
+            };
+            #[cfg(unix)]
+            let review = self.review_step(&call).await;
             let owner = self.attachment_owner.begin(&call);
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             if let Some(peer) = worker.peer.as_mut()
@@ -1174,21 +1294,9 @@ impl LazyWorker {
                 self.live.replace(None);
                 return failed("Cannot start a block in this session peer.".into());
             }
-            if let Some(interrupt) = interrupt {
-                interrupt.bind(worker);
-            }
-            let mut result = worker.run(call).await;
-            if let Some(interrupt) = interrupt {
-                interrupt.settled.set(true);
-            }
-            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-            let capture_cancel = interrupt
-                .filter(|interrupt| !interrupt.sent.get())
-                .map(|interrupt| &interrupt.capture_cancel);
-            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-            let retire_peer = self.settle_peer(worker, &mut result, capture_cancel).await;
-            #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-            let retire_peer = false;
+            let (mut result, retire_peer) = self.run_evaluation(worker, call, interrupt).await;
+            #[cfg(unix)]
+            self.finish_review_step(review).await;
             result.fold_count = take_fold_count(&self.folds, &self.fold_count).await;
             if interrupt.is_some_and(EvalInterrupt::unbind) {
                 hook = None;
@@ -1202,15 +1310,10 @@ impl LazyWorker {
                 // The worker is no longer safe to reuse, but the block already settled.
                 *slot = None;
                 self.live.replace(None);
-                if let Some(payload) = &hook {
-                    self.extensions.after_op(&op, payload).await;
-                }
-                return result;
-            }
-            if !result.fatal {
-                worker.saved = true;
-            } else {
+            } else if result.fatal {
                 self.live.replace(None);
+            } else {
+                worker.saved = true;
             }
             if let Some(payload) = &hook {
                 self.extensions.after_op(&op, payload).await;
