@@ -433,7 +433,7 @@ vis-agent providers logout alibaba-coding-plan --console  # unlink; the API key 
 | Way | Where |
 | --- | --- |
 | Browser sign-in | Companion: **Connect cloud** on the provider. TUI: **Connect Alibaba Cloud Account** (`l`). CLI: `--console` as above. |
-| AccessKey pair | `access_key_id` and `access_key_secret` in the provider entry, or the two optional fields of the API key sign-in. |
+| AccessKey pair | `access_key_id` and `access_key_secret` in the provider entry. |
 
 - The sign-in uses the `bailian-cli` client. The browser returns to `http://127.0.0.1:12345/oauth/callback`.
   When port `12345` is busy, paste the last browser URL instead.

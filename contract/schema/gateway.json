@@ -10225,13 +10225,6 @@
         "api_key": {
           "type": "string"
         },
-        "access_key_id": {
-          "type": "string",
-          "description": "With `access_key_secret`, an optional Alibaba Cloud AccessKey pair for an api-key flow that lists it in `fields`."
-        },
-        "access_key_secret": {
-          "type": "string"
-        },
         "code": {
           "type": "string"
         }

@@ -94,10 +94,7 @@ fn dispatch<'a>(
                         .find_map(|k| body[k].as_str())
                         .map(str::to_owned)
                         .or_else(|| req.query_str("redirect_url"));
-                    let mut complete = access_key_fields(&body);
-                    complete.insert("flow_id".into(), json!(flow));
-                    complete.insert("input".into(), json!(input));
-                    Value::Object(complete)
+                    json!({"flow_id": flow, "input": input})
                 } else {
                     json!({"flow_id": flow})
                 }
@@ -126,14 +123,6 @@ fn dispatch<'a>(
             .await?;
         Ok(Response::json(200, &value))
     })
-}
-
-/// The optional AccessKey pair of an auth/complete body, as given.
-fn access_key_fields(body: &Value) -> serde_json::Map<String, Value> {
-    ["access_key_id", "access_key_secret"]
-        .into_iter()
-        .filter_map(|key| Some((key.to_owned(), json!(body.get(key)?.as_str()?))))
-        .collect()
 }
 
 fn nonblank(value: &Value) -> Option<&str> {

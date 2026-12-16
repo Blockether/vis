@@ -797,7 +797,7 @@ fn alibaba_fixture() -> Value {
 }
 
 #[tokio::test]
-async fn alibaba_access_key_reads_the_plan_quota_from_the_console() {
+async fn alibaba_config_access_key_reads_the_plan_quota_and_the_prompt_asks_only_the_key() {
     use vis_llm::native::native_providers_with_http;
     let fixture = alibaba_fixture();
     let usage = fixture["usage"][0]["reply"].clone();
@@ -817,10 +817,15 @@ async fn alibaba_access_key_reads_the_plan_quota_from_the_console() {
     let http = Rc::new(fake::Http::new(console));
     let mut options = NativeOptions::new(home.path().to_owned());
     options.hooks = changes.clone();
+    let pair = [
+        ("access_key_id", "LTAI-test"),
+        ("access_key_secret", "secret-value"),
+    ];
     let hub = native_providers_with_http(
         ProviderConfig {
             providers: vec![ConfiguredProvider {
                 id: id.into(),
+                options: pair.iter().map(|(k, v)| ((*k).into(), json!(v))).collect(),
                 ..ConfiguredProvider::default()
             }],
             suppressed: PRESETS
@@ -840,24 +845,15 @@ async fn alibaba_access_key_reads_the_plan_quota_from_the_console() {
         .unwrap();
     assert_schema("gateway", "provider_auth", &start);
     assert_eq!(start["kind"], "api-key");
-    assert_eq!(start["fields"][1]["id"], "access_key_secret");
-    assert_eq!(start["fields"][1]["secret"], true);
-    let half = routes
-        .provider(
-            ProviderOp::AuthComplete,
-            Some(id.into()),
-            None,
-            json!({"flow_id":start["flow_id"],"input":"sk-test","access_key_id":"LTAI-test"}),
-        )
-        .await;
-    assert!(half.is_err(), "one AccessKey half must be refused");
+    // The plan quota comes from Connect cloud or the config entry, so the
+    // API key prompt asks for the key alone.
+    assert!(start.get("fields").is_none(), "{start}");
     routes
         .provider(
             ProviderOp::AuthComplete,
             Some(id.into()),
             None,
-            json!({"flow_id":start["flow_id"],"input":"sk-test",
-                   "access_key_id":"LTAI-test","access_key_secret":"secret-value"}),
+            json!({"flow_id":start["flow_id"],"input":"sk-test"}),
         )
         .await
         .unwrap();
@@ -933,8 +929,6 @@ async fn alibaba_access_key_reads_the_plan_quota_from_the_console() {
         saved,
         [
             ("api_key", true),
-            ("access_key_id", true),
-            ("access_key_secret", true),
             ("api_key", false),
             ("access_key_id", false),
             ("access_key_secret", false),

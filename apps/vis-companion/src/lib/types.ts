@@ -932,7 +932,7 @@ export interface SignInFlow {
   interval_ms?: number;
   expires_at?: number;
   instructions?: string[];
-  /** More inputs of an `api-key` flow, such as an optional AccessKey pair. */
+  /** More inputs of an `api-key` flow. */
   fields?: AuthField[];
   /** `console`: the Alibaba Cloud sign-in that reads an Alibaba plan quota. */
   purpose?: AuthPurpose;

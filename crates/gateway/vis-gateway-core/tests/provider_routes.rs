@@ -277,7 +277,7 @@ fn fleet_routes_dispatch_and_write_contract_values() {
         calls[13],
         (
             ProviderOp::AuthComplete,
-            json!({"flow_id":"f","input":"sample","access_key_id":"id","access_key_secret":"secret"})
+            json!({"flow_id":"f","input":"sample"})
         )
     );
     // Without a purpose the body stays empty; the console sign-in names it.
