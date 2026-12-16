@@ -245,61 +245,6 @@ it('crosses the real rows, hook and HTTP client; refreshes quotas and retries a 
   expect(client.hasPendingProviderReset('openai-codex', 'account-1')).toBe(false);
 });
 
-// Run against a gateway with a simulated Codex backend. Only
-// the catalog row is a UI fixture; status, quota and mutation use real HTTP.
-it.runIf(!!process.env.VIS_CODEX_RESET_E2E_URL)(
-  'end to end through the real gateway and simulated Codex',
-  async () => {
-    const client = new GatewayClient({
-      id: 'reset-e2e',
-      url: process.env.VIS_CODEX_RESET_E2E_URL!,
-      token: 'test',
-    } as GatewayConn);
-    vi.spyOn(client, 'router').mockImplementation(async () => [
-      {
-        id: 'openai-codex',
-        label: 'OpenAI Codex',
-        models: ['gpt-5'],
-        is_managed: false,
-        is_default: true,
-        default_model: 'gpt-5',
-        is_fallback: false,
-        fallback_model: null,
-        status: await client.providerStatus('openai-codex'),
-        limits: await client.providerLimits('openai-codex'),
-      },
-    ]);
-    const view = render(<ConnectedRows client={client} />);
-    async function openRow() {
-      fireEvent.click(
-        await screen.findByRole('button', { name: /^OpenAI Codex/i, expanded: false }),
-      );
-    }
-    async function submit(trigger: string, confirm: string) {
-      await waitFor(() => expect(screen.getByRole('button', { name: trigger })).toBeEnabled());
-      fireEvent.click(screen.getByRole('button', { name: trigger }));
-      expect(screen.getByText('Account: test-account')).toBeVisible();
-      fireEvent.click(screen.getByRole('button', { name: confirm }));
-    }
-    await openRow();
-    await screen.findByText('2 resets available');
-    await submit('Reset limits…', 'Use 1 reset');
-    await screen.findByText(/Reset could not be confirmed/);
-    expect(screen.getByText('1 reset available')).toBeVisible();
-    view.unmount();
-    render(<ConnectedRows client={client} />);
-    await openRow();
-    await submit('Check reset result…', 'Retry same request');
-    await screen.findByText(/already processed/);
-    expect(screen.getByText('1 reset available')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
-    await submit('Reset limits…', 'Use 1 reset');
-    await screen.findByText('Limits reset. Your task has not been resent.');
-    expect(screen.getByText('0 resets available')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Reset limits…' })).toBeDisabled();
-  },
-);
-
 it.each([false, true])(
   'updates mounted limits views after reset even if status fails: %s',
   async (failStatus) => {

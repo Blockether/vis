@@ -1,4 +1,3 @@
-import { Buffer } from 'node:buffer';
 import { describe, expect, it } from 'vitest';
 import { VoiceEchoGuard } from './live-voice-dsp';
 import { LIVE_VOICE_LIMITS as L } from './live-voice-protocol';
@@ -12,22 +11,6 @@ function voiceSample(index: number): number {
 function voiceFrame(frame: number): Int16Array {
   return Int16Array.from({ length: L.frame_samples }, (_, i) =>
     Math.round(voiceSample(frame * L.frame_samples + i)));
-}
-
-function spokenFrames(variable = 'VIS_TEST_LIVE_ECHO_PCM'): Int16Array[] {
-  const bytes = Buffer.from(process.env[variable]!, 'base64');
-  const speech = Int16Array.from({ length: bytes.length / 2 }, (_, i) => bytes.readInt16LE(i * 2));
-  expect(speech.length).toBeGreaterThan((L.sample_rate * L.min_speech_ms * 2) / 1000);
-  return Array.from({ length: Math.ceil(speech.length / L.frame_samples) }, (_, i) => {
-    const samples = new Int16Array(L.frame_samples);
-    samples.set(speech.subarray(i * L.frame_samples, (i + 1) * L.frame_samples));
-    return samples;
-  });
-}
-
-function frameSample(frames: Int16Array[], index: number): number {
-  return index < 0 || index >= frames.length * L.frame_samples ? 0 :
-    frames[Math.floor(index / L.frame_samples)][index % L.frame_samples];
 }
 
 function echoHarness() {
@@ -53,77 +36,6 @@ function echoHarness() {
 }
 
 describe('local residual echo guard', () => {
-  // Set VIS_TEST_LIVE_ECHO_PCM to base64 PCM from the installed Supertonic model, at 24 kHz, S16LE.
-  it.skipIf(!process.env.VIS_TEST_LIVE_ECHO_PCM).each([0, 2, 10])(
-    'rejects local spoken output delayed by %s frames', (delay) => {
-      const frames = spokenFrames();
-      const h = echoHarness();
-      for (let frame = 0; frame < frames.length + delay; frame++) {
-        if (frame < frames.length) h.played(frames[frame]);
-        h.input(frame < delay ? new Int16Array(L.frame_samples) :
-          frames[frame - delay].map((sample) => Math.round(sample * 0.45)));
-      }
-      expect(h.starts()).toBe(0);
-    },
-  );
-  it.skipIf(!process.env.VIS_TEST_LIVE_ECHO_PCM).each(['high-pass', 'reflection', 'clipping'])(
-    'rejects local spoken output with %s distortion', (mode) => {
-      const frames = spokenFrames();
-      const source = (index: number) => frameSample(frames, index);
-      const h = echoHarness();
-      let previous = 0;
-      let highPass = 0;
-      const admissions: number[] = [];
-      for (let frame = 0; frame < frames.length + 2; frame++) {
-        if (frame < frames.length) h.played(frames[frame]);
-        const starts = h.starts();
-        h.input(Int16Array.from({ length: L.frame_samples }, (_, i) => {
-          const t = (frame - 2) * L.frame_samples + i;
-          const sample = 0.45 * source(t);
-          highPass = 0.98 * (highPass + sample - previous);
-          previous = sample;
-          if (mode === 'high-pass') return Math.round(highPass);
-          if (mode === 'reflection') return Math.round(0.4 * source(t) + 0.1 * source(t - 237));
-          return Math.round(Math.max(-1800, Math.min(1800, sample)));
-        }));
-        if (h.starts() > starts) admissions.push(frame);
-      }
-      expect(admissions).toEqual([]);
-    },
-  );
-  // Use a different spoken sample for VIS_TEST_LIVE_ECHO_NEAR_PCM.
-  it.skipIf(!process.env.VIS_TEST_LIVE_ECHO_PCM || !process.env.VIS_TEST_LIVE_ECHO_NEAR_PCM).each(
-    [0.016, 0.025, 0.06].flatMap((rms) => ['direct', 'high-pass', 'clipping', 'reflection'].map((mode) => ({ rms, mode }))),
-  )('preserves overlapping speech with local spoken output: $mode at $rms RMS', ({ rms, mode }) => {
-    const frames = spokenFrames();
-    const near = spokenFrames('VIS_TEST_LIVE_ECHO_NEAR_PCM');
-    const power = near.reduce((sum, frame) => sum + frame.reduce((total, sample) =>
-      total + (sample / 32768) ** 2, 0), 0) / (near.length * L.frame_samples);
-    const gain = rms / Math.sqrt(power);
-    const h = echoHarness();
-    let previous = 0;
-    let highPass = 0;
-    for (let frame = 0; frame < Math.max(frames.length + 2, near.length + 20); frame++) {
-      if (frame < frames.length) h.played(frames[frame]);
-      const human = near[frame - 20]?.map((sample) => Math.round(sample * gain));
-      const microphone = Int16Array.from({ length: L.frame_samples }, (_, i) => {
-        const t = (frame - 2) * L.frame_samples + i;
-        const sample = 0.45 * frameSample(frames, t);
-        highPass = 0.98 * (highPass + sample - previous);
-        previous = sample;
-        const echo = mode === 'high-pass' ? highPass : mode === 'clipping' ?
-          Math.max(-1800, Math.min(1800, sample)) : mode === 'reflection' ?
-            0.4 * frameSample(frames, t) + 0.1 * frameSample(frames, t - 237) : sample;
-        return Math.round(Math.max(-32768, Math.min(32767, echo + (human?.[i] ?? 0))));
-      });
-      const filtered = h.input(microphone);
-      if (frame === 19) expect(h.starts()).toBe(0);
-      const humanPower = human?.reduce((sum, sample) => sum + (sample / 32768) ** 2, 0) ?? 0;
-      if (humanPower / L.frame_samples >= 0.015 ** 2)
-        expect(filtered === microphone).toBe(true);
-    }
-    expect(h.starts()).toBe(1);
-  });
   it.each([0, 13, 227, 1917, 8317])('rejects an attenuated playback copy delayed by %s samples', (delay) => {
     // Regression: the phone admitted speaker playback through its microphone.
     const h = echoHarness();

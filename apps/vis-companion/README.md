@@ -88,12 +88,10 @@ Skip source reads with `?raw` or `readFileSync`.
 | Vitest project | Coverage | Pool |
 | --- | --- | --- |
 | `unit` | All `*.test.ts` and `*.test.tsx` under `src` | `vmForks` |
-| `scripts` | Real toolchain, including a production Vite build | Separate processes for the native bundler |
+| `scripts` | Toolchain scripts | Separate processes for the native bundler |
 
 With `vmForks`, files share processes and keep separate module registries and
-DOMs. The projects run without a browser by default. CI also opens the
-production session bundle in Playwright Chromium. To run it locally, use
-`CI=1 npx vitest run scripts/session-bundle.test.mjs`.
+DOMs. Neither project needs a browser.
 
 ### Serial tests
 

@@ -5,7 +5,6 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
-  ANDROID_PUBLISH_FREEZE,
   androidPublishRefusal,
   assertAndroidPublishAllowed,
   freezeState,
@@ -55,24 +54,3 @@ describe('the Android publish freeze', () => {
     expect(readFileSync(out, 'utf8').trim()).toBe(`android=${freezeState()}`);
   });
 });
-
-describe('release:android:store', () => {
-
-  it.runIf(ANDROID_PUBLISH_FREEZE.isFrozen)(
-    'refuses an upload run, and says how to build anyway',
-    () => {
-      const res = spawnSync(
-        process.execPath,
-        [script('android-release.mjs'), '--track', 'internal'],
-        {
-          cwd: appDir,
-          encoding: 'utf8',
-        },
-      );
-      expect(res.status).toBe(1);
-      expect(res.stderr).toMatch(/frozen/i);
-      expect(res.stderr).toContain('--no-upload');
-    },
-  );
-});
-

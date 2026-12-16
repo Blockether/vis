@@ -245,7 +245,6 @@
     ".github/workflows/release-target.yml": 3,
     "SECURITY.md": 1,
     "apps/vis-companion/native/shortcuts/scripts/sdk_contract.py": 2,
-    "apps/vis-companion/scripts/session-bundle.test.mjs": 1,
     "apps/vis-companion/src/components/ActivityPanel.test.tsx": 2,
     "apps/vis-companion/src/components/AgentTeam.test.tsx": 1,
     "apps/vis-companion/src/components/ChatContent.activity.test.tsx": 2,
