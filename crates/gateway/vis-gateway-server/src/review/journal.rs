@@ -34,6 +34,15 @@ use {
 };
 
 #[cfg(unix)]
+pub(super) fn file_stamp(root: &Path, path: &str) -> std::io::Result<String> {
+    let (parent, name) = fs::parent(&fs::root(root)?, path, false)?;
+    Ok(format!(
+        "{:?}",
+        fs::stamp(&fs::input(&parent, &name)?.metadata()?)
+    ))
+}
+
+#[cfg(unix)]
 pub(super) fn fingerprint(
     root: &Path,
     path: &str,

@@ -16,6 +16,10 @@ pub(crate) struct Journal {
 }
 
 struct Snapshot {
+    sequence: u64,
+    changed: Option<BTreeSet<String>>,
+    stamps: BTreeMap<String, String>,
+    content: String,
     head: String,
     revision: String,
     dirty: BTreeMap<String, String>,
@@ -29,7 +33,7 @@ pub(super) fn language_changes(root: &Path) -> Value {
 impl Journal {
     pub(crate) fn changes(&self, root: &Path, since: Option<&str>) -> Value {
         self.scan(root, since)
-            .unwrap_or_else(|| json!({"complete":false,"revision":"","paths":[]}))
+            .unwrap_or_else(|| json!({"complete":false,"revision":"","sequence":0,"paths":[]}))
     }
 
     pub(crate) fn wait(
@@ -77,30 +81,79 @@ impl Journal {
         if git.top().join(".gitmodules").try_exists().ok()? {
             return None;
         }
-        let current = snapshot(git)?;
+        // Serialize observations, including Git reads, so a slow scan cannot
+        // publish an older state after a newer one.
         let mut history = self.snapshots.lock().ok()?;
-        let paths = match since {
-            None => Some(current.dirty.keys().cloned().collect()),
-            Some(token) if token == current.revision => Some(BTreeSet::new()),
-            Some(token) => history
-                .iter()
-                .find(|old| old.revision == token)
-                .and_then(|old| delta(git, old, &current)),
-        };
-        let paths = paths.filter(bounded);
-        let result = json!({"complete":paths.is_some(),"revision":current.revision,"paths":paths.unwrap_or_default()});
+        let mut next = snapshot(git)?;
         if history
             .back()
-            .is_none_or(|last| last.revision != current.revision)
+            .is_none_or(|last| last.content != next.content)
         {
-            history.push_back(current);
+            if let Some(last) = history.back_mut() {
+                next.sequence = last.sequence.checked_add(1)?;
+                next.changed = delta(git, last, &next).filter(bounded);
+                last.stamps.clear();
+            }
+            next.revision = sha256_hex(format!("{}:{}", next.sequence, next.content).as_bytes());
+            history.push_back(next);
             self.changed.notify_all();
             while history.len() > 16 {
                 history.pop_front();
             }
         }
-        Some(result)
+        let current = history.back()?;
+        let paths = match since {
+            None => Some(current.dirty.keys().cloned().collect()),
+            Some(token) => changes_since(&history, token),
+        };
+        Some(
+            json!({"complete":paths.is_some(),"revision":current.revision,"sequence":current.sequence,"paths":paths.unwrap_or_default()}),
+        )
     }
+}
+
+fn changes_since(history: &VecDeque<Snapshot>, token: &str) -> Option<BTreeSet<String>> {
+    let mut entries = history.iter();
+    entries.find(|item| item.revision == token)?;
+    let mut paths = BTreeSet::new();
+    for item in entries {
+        paths.extend(item.changed.as_ref()?.iter().cloned());
+        if !bounded(&paths) {
+            return None;
+        }
+    }
+    Some(paths)
+}
+
+// Read inode and change time even for clean tracked inputs: a compiler may
+// have read a transient edit that Git no longer reports at the next scan.
+#[cfg(unix)]
+fn stamps(git: Git<'_>, dirty: &BTreeMap<String, String>) -> Option<BTreeMap<String, String>> {
+    let files = checked(
+        git.run(&["ls-files", "-z", "--cached", "--", "."]).ok()?,
+        "Git files",
+    )
+    .ok()?;
+    let names = std::str::from_utf8(&files).ok()?.split_terminator('\0');
+    let mut stamps = BTreeMap::new();
+    let deadline = Instant::now().checked_add(Duration::from_secs(3))?;
+    for path in names.chain(dirty.keys().map(String::as_str)) {
+        if !safe_path(path) || Instant::now() >= deadline || stamps.len() >= 100_000 {
+            return None;
+        }
+        let stamp = match crate::review::journal::file_stamp(git.0, path) {
+            Ok(value) => value,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(_) => return None,
+        };
+        stamps.insert(path.to_owned(), stamp);
+    }
+    Some(stamps)
+}
+
+#[cfg(not(unix))]
+fn stamps(_: Git<'_>, _: &BTreeMap<String, String>) -> Option<BTreeMap<String, String>> {
+    None
 }
 
 fn bounded(paths: &BTreeSet<String>) -> bool {
@@ -115,6 +168,13 @@ fn delta(git: Git<'_>, old: &Snapshot, new: &Snapshot) -> Option<BTreeSet<String
         .filter(|p| old.dirty.get(*p) != new.dirty.get(*p))
         .cloned()
         .collect();
+    paths.extend(
+        old.stamps
+            .keys()
+            .chain(new.stamps.keys())
+            .filter(|p| old.stamps.get(*p) != new.stamps.get(*p))
+            .cloned(),
+    );
     if old.head != new.head {
         // Both object IDs came from Git, never from a worker's token.
         let diff = git
@@ -193,10 +253,15 @@ fn snapshot(git: Git<'_>) -> Option<Snapshot> {
     }
     let dirty = fingerprints(git.0, paths)?;
     let head = head?;
-    let revision = sha256_hex(&serde_json::to_vec(&(&head, &dirty)).ok()?);
+    let stamps = stamps(git, &dirty)?;
+    let content = sha256_hex(&serde_json::to_vec(&(&head, &dirty, &stamps)).ok()?);
     Some(Snapshot {
         head,
-        revision,
+        revision: String::new(),
+        sequence: 1,
+        changed: None,
+        stamps,
+        content,
         dirty,
     })
 }

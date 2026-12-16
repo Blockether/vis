@@ -32,10 +32,57 @@ struct Tool {
 struct Server<'a> {
     globals: &'a Globals,
     args: &'a Arguments,
-    endpoint: Option<Endpoint>,
+    endpoint: Option<std::sync::Arc<Endpoint>>,
+    subscription: Option<Subscription>,
     tool: Option<Tool>,
     root: String,
     sid: Option<String>,
+}
+
+const CHANGES: &str = "vis://workspace/changes";
+
+// A refresh hint, not a revision. Ask the language journal for the scoped delta.
+fn change_hint(endpoint: &Endpoint, path: &str) -> io::Result<Value> {
+    let status = endpoint.request(Method::GET, path, None)?;
+    Ok(json!({"computed_at":at(&status,"computed_at")}))
+}
+
+struct Subscription {
+    stop: std::sync::mpsc::Sender<()>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Subscription {
+    fn start(
+        endpoint: std::sync::Arc<Endpoint>,
+        path: String,
+        mut previous: Value,
+    ) -> io::Result<Self> {
+        let (stop, receiver) = std::sync::mpsc::channel();
+        let thread = std::thread::Builder::new().name("mcp-workspace".into()).spawn(move || {
+            let notice = json!({"jsonrpc":"2.0","method":"notifications/resources/updated","params":{"uri":CHANGES}});
+            while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = receiver.recv_timeout(Duration::from_secs(1)) {
+                let Ok(current) = change_hint(&endpoint, &path) else { continue };
+                if previous == current { continue; }
+                previous = current;
+                let mut out = io::stdout().lock();
+                if writeln!(out, "{notice}").and_then(|()| out.flush()).is_err() { break; }
+            }
+        })?;
+        Ok(Self {
+            stop,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        let _ = self.stop.send(());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
 }
 
 static NULL: Value = Value::Null;
@@ -64,13 +111,36 @@ fn failure(reply: &Reply) -> String {
         .unwrap_or_else(|| format!("the gateway answered HTTP {}", reply.status.as_u16()))
 }
 
+impl Drop for Server<'_> {
+    fn drop(&mut self) {
+        drop(self.subscription.take());
+        if let Some(endpoint) = &self.endpoint
+            && let Some(id) = &endpoint.lease
+        {
+            let _ = endpoint.request(Method::DELETE, &format!("/v1/clients/{id}"), None);
+        }
+    }
+}
+
 impl Server<'_> {
     fn endpoint(&mut self) -> io::Result<&Endpoint> {
         if self.endpoint.is_none() {
-            self.endpoint = Some(attached(self.globals, self.args)?);
+            let mut endpoint = attached(self.globals, self.args)?;
+            // A managed gateway must stay up between tool calls. Only a local
+            // gateway can check our PID while stdin is idle.
+            if endpoint.local_pid.is_some() {
+                let registration = json!({"kind":"cli-client", "pid":std::process::id()});
+                let lease = endpoint.request(Method::POST, "/v1/clients", Some(registration))?;
+                let id = at(&lease, "client_id")
+                    .as_str()
+                    .filter(|s| vis_codec::id::is_uuid(s))
+                    .ok_or_else(|| argument("The gateway did not return a client ID."))?;
+                endpoint.lease = Some(id.into());
+            }
+            self.endpoint = Some(std::sync::Arc::new(endpoint));
         }
         self.endpoint
-            .as_ref()
+            .as_deref()
             .ok_or_else(|| io::Error::other("no gateway"))
     }
 
@@ -180,6 +250,28 @@ impl Server<'_> {
             .unwrap_or_else(|e| tool_result(&e.to_string(), true)))
     }
 
+    fn resource(&mut self, method: &str) -> io::Result<Value> {
+        if method == "resources/unsubscribe" {
+            self.subscription = None;
+            return Ok(json!({}));
+        }
+        let path = format!("/v1/sessions/{}/vc", self.session()?);
+        let hint = change_hint(self.endpoint()?, &path)?;
+        if method == "resources/read" {
+            return Ok(
+                json!({"contents":[{"uri":CHANGES,"mimeType":"application/json","text":hint.to_string()}]}),
+            );
+        }
+        if self.subscription.is_none() {
+            let endpoint = self
+                .endpoint
+                .clone()
+                .ok_or_else(|| io::Error::other("no gateway"))?;
+            self.subscription = Some(Subscription::start(endpoint, path, hint)?);
+        }
+        Ok(json!({}))
+    }
+
     fn handle(&mut self, message: &Value) -> Option<Value> {
         let id = message.get("id").cloned().unwrap_or(Value::Null);
         let params = at(message, "params");
@@ -190,10 +282,19 @@ impl Server<'_> {
                     .into_iter()
                     .find(|v| *v == asked)
                     .unwrap_or(VERSIONS[0]);
-                Ok(json!({"protocolVersion":version,"capabilities":{"tools":{}},
+                Ok(json!({"protocolVersion":version,"capabilities":{"tools":{},"resources":{"subscribe":true}},
                     "serverInfo":{"name":"vis","version":crate::release_version()}}))
             }
             "ping" => Ok(json!({})),
+            "resources/list" => Ok(json!({"resources":[{"uri":CHANGES,"name":"Workspace changes","description":"Refresh hint only. Check affected paths before using loaded code.","mimeType":"application/json"}]})),
+            "resources/templates/list" => Ok(json!({"resourceTemplates":[]})),
+            method @ ("resources/read" | "resources/subscribe" | "resources/unsubscribe") => {
+                if at(params,"uri") != CHANGES {
+                    Err((-32002,"Unknown resource".into()))
+                } else {
+                    self.resource(method).map_err(|e|(-32603,e.to_string()))
+                }
+            }
             "tools/list" => self
                 .tool()
                 .map(|tool| {
@@ -267,6 +368,7 @@ pub(in crate::client) fn run(globals: &Globals, args: &Arguments) -> io::Result<
         globals,
         args: &resolved,
         endpoint: None,
+        subscription: None,
         tool: None,
         root,
         sid: None,
@@ -276,7 +378,6 @@ pub(in crate::client) fn run(globals: &Globals, args: &Arguments) -> io::Result<
             let _ = writeln!(io::stderr(), "[vis mcp serve] {text}");
         }
     };
-    let mut out = io::stdout().lock();
     for line in io::stdin().lock().lines() {
         let line = line?;
         if line.trim().is_empty() {
@@ -286,6 +387,7 @@ pub(in crate::client) fn run(globals: &Globals, args: &Arguments) -> io::Result<
         if let Some(reply) = server.answer(&line) {
             let text = reply.to_string();
             log(&format!("-> {text}"));
+            let mut out = io::stdout().lock();
             writeln!(out, "{text}")?;
             out.flush()?;
         }
@@ -302,6 +404,7 @@ mod tests {
             globals,
             args,
             endpoint: None,
+            subscription: None,
             tool: None,
             root: "/".into(),
             sid: None,
@@ -329,7 +432,10 @@ mod tests {
             .answer(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#)
             .unwrap();
         assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
-        assert_eq!(init["result"]["capabilities"], json!({"tools":{}}));
+        assert_eq!(
+            init["result"]["capabilities"],
+            json!({"tools":{},"resources":{"subscribe":true}})
+        );
         assert_eq!(init["result"]["serverInfo"]["name"], "vis");
         let newest = s
             .answer(r#"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"1999"}}"#)
@@ -340,10 +446,13 @@ mod tests {
             Some(json!({"jsonrpc":"2.0","id":3,"result":{}}))
         );
         assert_eq!(
-            s.answer(r#"{"jsonrpc":"2.0","id":6,"method":"resources/list"}"#),
-            Some(
-                json!({"jsonrpc":"2.0","id":6,"error":{"code":-32601,"message":"Method not found: resources/list"}})
-            )
+            s.answer(r#"{"jsonrpc":"2.0","id":6,"method":"resources/list"}"#)
+                .unwrap()["result"]["resources"][0]["uri"],
+            "vis://workspace/changes"
+        );
+        assert_eq!(
+            s.answer(r#"{"jsonrpc":"2.0","id":7,"method":"resources/subscribe","params":{"uri":"vis://another"}}"#).unwrap()["error"]["code"],
+            -32002
         );
         assert_eq!(
             s.answer(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#),

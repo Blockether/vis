@@ -837,6 +837,61 @@ fn launcher_spawns_attaches_leases_and_stops_an_isolated_gateway() {
 }
 
 #[test]
+fn mcp_clients_hold_separate_leases_until_eof() {
+    let test = TestHome {
+        root: std::env::temp_dir().join(format!("vis-mcp-leases-{}", std::process::id())),
+        daemon: None,
+    };
+    let package = test.root.join("vis-home/runtimes/toy/1.0.0");
+    fs::create_dir_all(package.join("bin")).unwrap();
+    fs::write(package.join("bin/toy"), "not started in this test").unwrap();
+    fs::write(
+        package.join("vis-runtime.json"),
+        session_peer_manifest().to_string(),
+    )
+    .unwrap();
+    let attach = || {
+        let mut client = cli(&test.root)
+            .current_dir(&test.root)
+            .env("VIS_GATEWAY_START_PORT", "0")
+            .env("VIS_GATEWAY_RESOURCES", &test.root)
+            .args(["--runtime", "toy", "mcp", "serve"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        client
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n")
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(client.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        assert!(line.contains("\"tools\":"), "{line}");
+        client
+    };
+    let status = || {
+        let output = cli(&test.root)
+            .args(["gateway", "status"])
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let mut first = attach();
+    let mut second = attach();
+    let both = status();
+    assert!(first.wait().unwrap().success());
+    let one = status();
+    assert!(second.wait().unwrap().success());
+    let _ = cli(&test.root).args(["gateway", "stop"]).output();
+    assert!(both.contains(" clients=2 "), "{both}");
+    assert!(one.contains(" clients=1 "), "{one}");
+}
+
+#[test]
 fn launcher_retries_a_missed_probe_without_spawning() {
     let test = TestHome {
         root: std::env::temp_dir().join(format!(

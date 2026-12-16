@@ -7,7 +7,7 @@ use std::{
     sync::{Arc, Condvar, Mutex, PoisonError, Weak},
     time::{Duration, Instant},
 };
-use vis_gateway_core::Gateway;
+use vis_gateway_core::{Gateway, ports::Random};
 use vis_policy::Policy;
 
 type Registry = Vec<(rc::Weak<Gateway>, Weak<Queue>)>;
@@ -31,11 +31,27 @@ struct State {
     next: u64,
     workers: std::collections::BTreeSet<u64>,
     active: Option<Key>,
+    warmup: Option<Warmup>,
     waiting: Vec<(Key, bool)>,
     burst: usize,
 }
 
+struct Warmup {
+    owner: u64,
+    marker: String,
+    deadline: Instant,
+}
+
 impl State {
+    /// A detached driver cannot call the gateway after the launch call ends.
+    /// It creates a private file instead. Waiters already wake every 100 ms.
+    fn busy(&mut self) -> bool {
+        self.warmup.take_if(|lease| {
+            Instant::now() >= lease.deadline || std::fs::symlink_metadata(&lease.marker).is_ok()
+        });
+        self.active.is_some() || self.warmup.is_some()
+    }
+
     /// Keep arrival order within each class. After three overtakes, run a build.
     fn next_position(&self) -> usize {
         let prefer_fast = self.burst < 3;
@@ -211,12 +227,68 @@ impl Worker {
         state.active.take_if(|key| owned(key));
         state.waiting.retain(|(key, _)| !owned(key));
         if call.is_none() {
+            state.warmup.take_if(|lease| lease.owner == self.id);
             state.workers.remove(&self.id);
         }
         self.queue.schedule.changed.notify_all();
     }
 
     pub(super) fn build(
+        &self,
+        call: &CallId,
+        payload: &Value,
+        cancel: &CallbackCancel,
+        scratch: Option<&Path>,
+    ) -> Result<Value, HostFailure> {
+        match payload {
+            Value::String(op) if op == "warmup" => {
+                self.try_warmup(cancel, scratch.ok_or(HostFailure)?)
+            }
+            Value::String(op) => self.foreground(call, op, cancel),
+            Value::Object(args) if args.len() == 1 => {
+                let marker = args
+                    .get("warmed")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or(HostFailure)?;
+                let schedule = &self.queue.schedule;
+                let mut state = schedule.state.lock().map_err(|_| HostFailure)?;
+                if state
+                    .warmup
+                    .take_if(|lease| lease.owner == self.id && lease.marker == marker)
+                    .is_some()
+                {
+                    schedule.changed.notify_all();
+                }
+                Ok(Value::Null)
+            }
+            _ => Err(HostFailure),
+        }
+    }
+
+    /// A preheat never queues or overtakes a foreground request. Only the owner
+    /// gets the marker path. Never stat a path supplied by the extension.
+    fn try_warmup(&self, cancel: &CallbackCancel, scratch: &Path) -> Result<Value, HostFailure> {
+        let mut state = self.queue.schedule.state.lock().map_err(|_| HostFailure)?;
+        if cancel.is_cancelled() {
+            return Err(HostFailure);
+        }
+        state.workers.insert(self.id);
+        if !state.waiting.is_empty() || state.busy() {
+            return Ok(Value::Null);
+        }
+        let id = crate::server::NativeRandom.uuid().ok_or(HostFailure)?;
+        let path = scratch.join(format!("warmup-{id}"));
+        let marker = path.to_str().ok_or(HostFailure)?;
+        state.warmup = Some(Warmup {
+            owner: self.id,
+            marker: marker.to_owned(),
+            deadline: Instant::now() + Duration::from_secs(90),
+        });
+        Ok(json!(marker))
+    }
+
+    fn foreground(
         &self,
         call: &CallId,
         op: &str,
@@ -246,7 +318,7 @@ impl Worker {
             "status" => {
                 state.workers.insert(self.id);
                 return Ok(
-                    json!({"active":state.active.is_some(),"waiting":state.waiting.len(),"workers":state.workers.len()}),
+                    json!({"active":state.busy(),"waiting":state.waiting.len(),"workers":state.workers.len()}),
                 );
             }
             "interactive" => true,
@@ -274,7 +346,7 @@ impl Worker {
                 schedule.changed.notify_all();
                 return Err(HostFailure);
             }
-            if state.active.is_none() && pos == state.next_position() {
+            if pos == state.next_position() && !state.busy() {
                 state.start(pos);
                 return Ok(Value::Null);
             }
@@ -298,6 +370,91 @@ mod tests {
     use super::*;
 
     #[test]
+    fn language_queue_detached_warmup_ends_on_marker_expiry_or_worker_exit() {
+        let root = std::env::temp_dir();
+        let gateway = rc::Weak::new();
+        let policy = Policy {
+            enabled: true,
+            read_only: vec![root.clone()],
+            ..Policy::default()
+        };
+        let bind = || Worker::bind(&gateway, &root, &policy).unwrap();
+        let owner = bind();
+        let peer = bind();
+        let token = CallbackCancel::default();
+        let call = CallId("warm".into());
+        let request = |worker: &Worker, payload: Value| {
+            worker.build(&call, &payload, &token, Some(&root)).unwrap()
+        };
+        let start = || request(&owner, json!("warmup"));
+        let active = || request(&peer, json!("status"))["active"] == true;
+        let cancelled = CallbackCancel::default();
+        cancelled.cancel();
+        assert!(
+            owner
+                .build(&call, &json!("warmup"), &cancelled, Some(&root))
+                .is_err()
+        );
+        assert!(owner.build(&call, &json!("warmup"), &token, None).is_err());
+        let marker = start();
+        vis_testkit::assert_schema(
+            "extension-host",
+            "language-build_service",
+            &json!({"payload":"warmup", "result":marker}),
+        );
+        let path = Path::new(marker.as_str().unwrap());
+        assert_eq!(path.parent(), Some(root.as_path()));
+        assert!(!path.exists());
+        owner.close(Some(&call));
+        assert!(start().is_null());
+        assert!(request(&peer, json!("warmup")).is_null());
+        request(&peer, json!({"warmed":marker}));
+        assert!(active());
+        std::thread::scope(|s| {
+            let waiter = s.spawn(|| {
+                peer.build_with_timeout(&call, "interactive", &token, Duration::from_secs(5))
+            });
+            let began = Instant::now();
+            while request(&owner, json!("status"))["waiting"] != 1 {
+                assert!(began.elapsed() < Duration::from_secs(5));
+                std::thread::yield_now();
+            }
+            std::fs::File::create_new(path).unwrap();
+            waiter.join().unwrap().unwrap();
+            std::fs::remove_file(path).unwrap();
+        });
+        assert!(start().is_null());
+        peer.close(Some(&call));
+        let next = start();
+        assert_ne!(marker, next);
+        request(&owner, json!({"warmed":marker}));
+        assert!(active());
+        let done = json!({"warmed":next});
+        let result = request(&owner, done.clone());
+        vis_testkit::assert_schema(
+            "extension-host",
+            "language-build_service",
+            &json!({"payload":done, "result":result}),
+        );
+        assert!(!active());
+        assert!(start().is_string());
+        owner
+            .queue
+            .schedule
+            .state
+            .lock()
+            .unwrap()
+            .warmup
+            .as_mut()
+            .unwrap()
+            .deadline = Instant::now();
+        assert!(!active());
+        assert!(start().is_string());
+        owner.close(None);
+        assert!(!active());
+    }
+
+    #[test]
     fn language_queue_counts_workers_before_their_first_build() {
         let root = Path::new("/project");
         let gateway = rc::Weak::new();
@@ -310,7 +467,7 @@ mod tests {
         let live = Worker::bind(&gateway, root, &policy).unwrap();
         let status = || {
             observer
-                .build(
+                .foreground(
                     &CallId("status".into()),
                     "status",
                     &CallbackCancel::default(),
@@ -349,8 +506,8 @@ mod tests {
         std::fs::remove_dir_all(&base).unwrap();
         let call = CallId("build".into());
         let token = CallbackCancel::default();
-        first.build(&call, "acquire", &token).unwrap();
-        let status = |worker: &Worker| worker.build(&call, "status", &token).unwrap();
+        first.foreground(&call, "acquire", &token).unwrap();
+        let status = |worker: &Worker| worker.foreground(&call, "status", &token).unwrap();
         assert_eq!(status(&next)["active"], true);
         assert_eq!(status(&isolated)["active"], false);
         assert_eq!(status(&narrow)["active"], false);
@@ -388,18 +545,18 @@ mod tests {
         let waiter = Worker::bind(&gateway, root, &policy).unwrap();
         let call = CallId("build".into());
         let token = CallbackCancel::default();
-        owner.build(&call, "acquire", &token).unwrap();
+        owner.foreground(&call, "acquire", &token).unwrap();
         assert!(
             waiter
                 .build_with_timeout(&call, "interactive", &token, Duration::from_millis(5))
                 .is_err()
         );
         assert_eq!(
-            owner.build(&call, "status", &token).unwrap(),
+            owner.foreground(&call, "status", &token).unwrap(),
             json!({"active":true,"waiting":0,"workers":2})
         );
         owner.close(None);
-        waiter.build(&call, "acquire", &token).unwrap();
+        waiter.foreground(&call, "acquire", &token).unwrap();
     }
 
     #[test]
@@ -418,7 +575,7 @@ mod tests {
         let fast = bind();
         let call = CallId("same".into());
         let token = CallbackCancel::default();
-        let status = || first.build(&call, "status", &token).unwrap();
+        let status = || first.foreground(&call, "status", &token).unwrap();
         let wait_for = |n: usize| {
             let start = std::time::Instant::now();
             while status()["waiting"] != n {
@@ -426,27 +583,27 @@ mod tests {
                 std::thread::yield_now();
             }
         };
-        assert!(first.build(&call, "bogus", &token).is_err());
-        first.build(&call, "acquire", &token).unwrap();
-        first.build(&call, "interactive", &token).unwrap();
+        assert!(first.foreground(&call, "bogus", &token).is_err());
+        first.foreground(&call, "acquire", &token).unwrap();
+        first.foreground(&call, "interactive", &token).unwrap();
         next.close(Some(&call));
         assert_eq!(status()["active"], true);
         let mut other = policy.clone();
         other.read_only.push("/other".into());
         let isolated = Worker::bind(&gateway, root, &other).unwrap();
         assert_eq!(
-            isolated.build(&call, "status", &token).unwrap()["active"],
+            isolated.foreground(&call, "status", &token).unwrap()["active"],
             false
         );
         let stop = CallbackCancel::default();
         std::thread::scope(|s| {
-            let cancelled = s.spawn(|| next.build(&call, "acquire", &stop));
+            let cancelled = s.spawn(|| next.foreground(&call, "acquire", &stop));
             wait_for(1);
             stop.cancel();
             assert!(cancelled.join().unwrap().is_err());
-            let slow = s.spawn(|| next.build(&call, "acquire", &token));
+            let slow = s.spawn(|| next.foreground(&call, "acquire", &token));
             wait_for(1);
-            let urgent = s.spawn(|| fast.build(&call, "interactive", &token));
+            let urgent = s.spawn(|| fast.foreground(&call, "interactive", &token));
             wait_for(2);
             let snapshot = status();
             assert_eq!(snapshot, json!({"workers":3,"waiting":2,"active":true}));

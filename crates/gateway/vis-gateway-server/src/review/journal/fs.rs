@@ -162,7 +162,7 @@ pub(super) fn read(
     ))
 }
 
-fn stamp(meta: &std::fs::Metadata) -> super::Stamp {
+pub(super) fn stamp(meta: &std::fs::Metadata) -> super::Stamp {
     (
         meta.dev(),
         meta.ino(),

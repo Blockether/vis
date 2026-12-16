@@ -134,6 +134,40 @@ fn language_wait_detects_other_sessions_and_honors_cancel() {
 }
 
 #[test]
+fn language_aba_invalidates_a_run_even_after_contents_return() {
+    let repo = Repo::new();
+    let journal = super::affected::Journal::default();
+    repo.write("a.py", "one");
+    repo.commit();
+    let before = journal.changes(&repo.0, None);
+    repo.write("a.py", "two");
+    let middle = journal.changes(&repo.0, None);
+    repo.write("a.py", "one");
+    let after = journal.changes(&repo.0, before["revision"].as_str());
+    assert_ne!(before["revision"], after["revision"]);
+    assert!(after["sequence"].as_u64().unwrap() > middle["sequence"].as_u64().unwrap());
+    assert_eq!(after["paths"], json!(["a.py"]));
+}
+
+#[test]
+fn language_aba_between_scans_invalidates_tracked_and_dirty_inputs() {
+    let repo = Repo::new();
+    let journal = super::affected::Journal::default();
+    repo.write("a.py", "one");
+    repo.commit();
+    for value in ["one", "two"] {
+        repo.write("a.py", value);
+        let before = journal.changes(&repo.0, None);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        repo.write("a.py", "transient");
+        repo.write("a.py", value);
+        let after = journal.changes(&repo.0, before["revision"].as_str());
+        assert_ne!(before["revision"], after["revision"]);
+        assert_eq!(after["paths"], json!(["a.py"]));
+    }
+}
+
+#[test]
 fn language_history_tracks_restores_commits_and_gaps() {
     let repo = Repo::new();
     let journal = super::affected::Journal::default();
@@ -196,7 +230,7 @@ fn language_changes_widen_when_git_cannot_cover_the_tree() {
     repo.write(".gitmodules", "");
     assert_eq!(
         super::language_changes(&repo.0),
-        json!({"complete":false,"revision":"","paths":[]})
+        json!({"complete":false,"revision":"","sequence":0,"paths":[]})
     );
 }
 

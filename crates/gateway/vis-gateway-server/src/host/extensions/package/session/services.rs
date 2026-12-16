@@ -508,8 +508,9 @@ impl HostCalls for Services {
                 .affected(&payload, &cancel)?,
             Service::Build => self.language.as_ref().ok_or(HostFailure)?.build(
                 &request.active_block,
-                payload.as_str().ok_or(HostFailure)?,
+                &payload,
                 &cancel,
+                self.scratch.as_ref().map(scratch::Directories::root),
             )?,
             Service::HostEnv => {
                 let name = payload.as_str().ok_or(HostFailure)?;

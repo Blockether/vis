@@ -748,7 +748,7 @@
           {"type": ["null", "string"], "maxLength": 64},
           {"type": "object", "properties": {"since": {"type": "string", "maxLength": 64}, "wait_ms": {"type": "integer", "minimum": 0, "maximum": 30000}}, "required": ["since", "wait_ms"], "additionalProperties": false}
         ]},
-        "result": {"type": "object", "properties": {"paths": {"type": "array", "items": {"type": "string"}, "maxItems": 4096}, "revision": {"type": "string"}, "complete": {"type": "boolean"}}, "required": ["paths", "revision", "complete"], "additionalProperties": false}
+        "result": {"type": "object", "properties": {"paths": {"type": "array", "items": {"type": "string"}, "maxItems": 4096}, "revision": {"type": "string"}, "sequence": {"type":"integer","minimum":0}, "complete": {"type": "boolean"}}, "required": ["paths", "revision", "sequence", "complete"], "additionalProperties": false}
       },
       "additionalProperties": false,
       "required": ["payload", "result"]
@@ -756,8 +756,8 @@
     "language-build_service": {
       "type": "object",
       "properties": {
-        "payload": {"enum": ["acquire", "interactive", "release", "status"]},
-        "result": {"anyOf": [{"type": "null"}, {"type": "object", "properties": {"active": {"type": "boolean"}, "waiting": {"type": "integer", "minimum": 0}, "workers": {"type": "integer", "minimum": 0}}, "additionalProperties": false, "required": ["active", "waiting", "workers"]}]}
+        "payload": {"oneOf":[{"enum": ["acquire", "interactive", "release", "status", "warmup"]},{"type":"object","properties":{"warmed":{"type":"string"}},"required":["warmed"],"additionalProperties":false}]},
+        "result": {"anyOf": [{"type": ["null","string"]}, {"type": "object", "properties": {"active": {"type": "boolean"}, "waiting": {"type": "integer", "minimum": 0}, "workers": {"type": "integer", "minimum": 0}}, "additionalProperties": false, "required": ["active", "waiting", "workers"]}]}
       },
       "additionalProperties": false,
       "required": ["payload", "result"]
