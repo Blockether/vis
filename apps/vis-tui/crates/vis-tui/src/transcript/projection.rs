@@ -236,14 +236,9 @@ fn meta(row: &Value) -> String {
     }
     let mut parts = Vec::new();
     let model = nonblank(text(row, "model")).or_else(|| nonblank(text(&row["cost"], "model")));
-    let provider =
-        nonblank(text(row, "provider")).or_else(|| nonblank(text(&row["cost"], "provider")));
     if let Some(model) = model {
         let model = model.replace('/', "-");
-        parts.push(provider.map_or_else(
-            || model.clone(),
-            |p| format!("{}/{model}", p.trim_start_matches(':')),
-        ));
+        parts.push(model);
     }
     let n = |persisted: &str, live: &str| {
         row[persisted]
