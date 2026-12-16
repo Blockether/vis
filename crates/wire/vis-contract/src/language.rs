@@ -173,13 +173,21 @@ pub struct ReplResult {
     pub repairs: Vec<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+/// A kept REPL process.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(feature = "manifest", derive(schemars::JsonSchema))]
 pub struct ReplSession {
     pub language: String,
     pub id: String,
+    /// Directory the REPL runs in.
     pub directory: String,
+    /// Command that launched it.
     pub command: Vec<String>,
+    /// One of warming, ready, busy or stopped.
+    pub state: String,
+    /// Whether the process is alive now.
     pub is_running: bool,
+    /// What happened, for the transcript.
     #[serde(default)]
     pub detail: String,
 }

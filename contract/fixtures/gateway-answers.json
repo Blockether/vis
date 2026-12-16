@@ -1065,8 +1065,8 @@
           "branch": "main"
         },
         {
-          "name": "vis-lang-interface",
-          "path": "/home/user/vis-lang-interface",
+          "name": "vis-lang-javascript",
+          "path": "/home/user/vis-lang-javascript",
           "entry_count": 15,
           "is_repo": true,
           "branch": "main"

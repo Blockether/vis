@@ -29,8 +29,8 @@ the backend once, at start (`crates/gateway/vis-gateway-server/src/store/backend
 
 `vis-contract::language` owns the wire records. `vis-tools::language` counts line
 changes, builds routing prompts and formats Activity presentations. None of
-these functions starts a worker or publishes an event. The parity fixture in
-`contract/fixtures/language-parity.json` is copied from `vis-lang-interface`.
+these functions starts a worker or publishes an event. Language extensions use the Rust SDK in
+`crates/sdk/vis-lang`. Keep shared cases in `contract/fixtures/language-parity.json`.
 The expected file holds key-sorted, compact UTF-8 JSON of the reference records.
 
 The gateway ports below are still to be built. They take the live caller and

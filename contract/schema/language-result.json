@@ -641,6 +641,9 @@
             "type": "string"
           }
         },
+        "state": {
+          "type": "string"
+        },
         "is_running": {
           "type": "boolean"
         },
@@ -653,6 +656,7 @@
         "id",
         "directory",
         "command",
+        "state",
         "is_running"
       ]
     }

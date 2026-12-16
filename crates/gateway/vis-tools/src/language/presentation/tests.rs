@@ -165,6 +165,7 @@ fn build_repl_and_session_keep_content_in_reader_order() {
             directory: "/sample".into(),
             command: vec!["go".into()],
             is_running: true,
+            state: "ready".into(),
             detail: "already running".into(),
         },
     );

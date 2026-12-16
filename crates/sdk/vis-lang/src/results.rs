@@ -387,24 +387,7 @@ shape! {
     }
 }
 
-shape! {
-    /// A kept REPL process.
-    pub struct ReplSession {
-        pub language: String,
-        pub id: String,
-        /// Directory the REPL runs in.
-        pub directory: String,
-        /// Command that launched it.
-        pub command: Vec<String>,
-        /// One of warming, ready, busy or stopped.
-        pub state: String,
-        /// Whether the process is alive now.
-        pub is_running: bool,
-        /// What happened, for the transcript.
-        #[serde(default)]
-        pub detail: String,
-    }
-}
+pub use vis_contract::language::ReplSession;
 
 impl grouped::Finding for Diagnostic {
     type Site = grouped::DiagnosticSite<u32>;
