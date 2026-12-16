@@ -2,11 +2,30 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import fixture from '../../../../contract/fixtures/message-links.json';
+import { OpenSessionContext } from '../lib/open-session';
 import { OpenPathContext } from '../lib/open-path';
 import { longUrlLabel } from '../lib/web-links';
 import { Markdown, UserMessage } from './ChatContent';
 
 afterEach(cleanup);
+
+it.each([UserMessage, Markdown])('opens a marked session from transcript prose (%#)', (Message) => {
+  const sid = 'd51567da-265e-46e4-b8de-b221d2b69163';
+  const marker = `vis_session_id#${sid}`;
+  const open = vi.fn();
+  const text = `See (${marker}). ${sid} \`${marker}\` x${marker} ${marker}0`;
+  render(
+    <OpenSessionContext.Provider value={open}>
+      <Message>{text}</Message>
+    </OpenSessionContext.Provider>,
+  );
+  const link = screen.getByRole('link');
+  expect(link.textContent).toBe(marker);
+  expect(link.getAttribute('href')).toBe(`vis://s/${sid}`);
+  expect(link.querySelector('img')).not.toBeNull();
+  fireEvent.click(link);
+  expect(open).toHaveBeenCalledWith(sid);
+});
 
 /** The links of a rendered message in order: a web link by its href, a file link by its text. */
 function links(container: HTMLElement): string[] {

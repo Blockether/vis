@@ -111,9 +111,9 @@ import { NARROW_SCREEN } from '../lib/transcript-outline';
 import { MENU_WIDTH } from './ui/menu-sizes';
 import { framedPosition, menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import { Popover, PopoverContent } from '@/components/ui/popover';
-import { remarkBareLinks } from '../lib/message-links';
+import { linkedSessionId, remarkBareLinks } from '../lib/message-links';
 import { fileLinkLabel, fileLocation } from '../lib/file-links';
-import { TEXT_LINK as MARKDOWN_LINK, fileUrlLink, linkedText, WebLink, type OpenPath } from './linked-text';
+import { TEXT_LINK as MARKDOWN_LINK, fileUrlLink, linkedText, SessionLink, WebLink, type OpenPath } from './linked-text';
 import { repeatsUrl } from '../lib/web-links';
 import { useOpenPath } from '../lib/open-path';
 import { sessionWasStopped } from '../lib/fleet';
@@ -710,6 +710,8 @@ const MarkdownPiece = memo(function MarkdownPiece({
     a: ({ children, href, title, node }) => {
       // A link to a file shows `name · L12`, as the TUI does (contract file-links.json).
       const text = hastText(node);
+      const sid = href && linkedSessionId(href);
+      if (sid) return <SessionLink sid={sid} label={text} />;
       const label = (href && fileLinkLabel(href, text)) || children;
       const local = href && isLocalHref(href);
       const attachmentId =

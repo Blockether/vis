@@ -9,10 +9,19 @@
  * cases of both clients.
  */
 
+import { SESSION_ID_MARKER_PREFIX } from './session-id';
+
+const SESSION = `${SESSION_ID_MARKER_PREFIX}[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}`;
+const MARKED_SESSION = new RegExp(`^${SESSION}$`, 'i');
+
+export function linkedSessionId(url: string): string | null {
+  return MARKED_SESSION.test(url) ? url.slice(SESSION_ID_MARKER_PREFIX.length) : null;
+}
+
 /** A bare URL ends before a space, an angle bracket, a quote or a backtick. */
 const URL_TEXT = '[^\\s<>"`]';
 /** A bare URL that does not continue a word; group 2 is the URL. */
-const BARE_URL = new RegExp(`(^|[^A-Za-z0-9_])((?:https?://|file:///|mailto:)${URL_TEXT}+)`, 'gi');
+const BARE_URL = new RegExp(`(^|[^A-Za-z0-9_])((?:https?://|file:///|mailto:)${URL_TEXT}+|${SESSION}(?![a-z0-9_-]))`, 'gi');
 const URL_START = new RegExp(`^${URL_TEXT}*`);
 /** A link needs more than its scheme. A file URL must name an absolute path. */
 const LINK = /^(?:https?:\/\/|file:\/\/\/|mailto:)./i;
@@ -122,7 +131,7 @@ export function messageLinkParts(text: string): MessageTextPart[] {
   for (const match of text.matchAll(BARE_URL)) {
     const start = match.index + match[1].length;
     const url = trimUrl(match[2]);
-    if (code.some(([from, to]) => start >= from && start < to) || !LINK.test(url))
+    if (code.some(([from, to]) => start >= from && start < to) || (!LINK.test(url) && !linkedSessionId(url)))
       continue;
     if (start > at) parts.push(text.slice(at, start));
     parts.push({ url });

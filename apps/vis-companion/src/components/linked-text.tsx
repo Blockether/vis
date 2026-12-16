@@ -1,6 +1,9 @@
 import type { ReactNode } from "react";
 
-import { messageLinkParts } from "../lib/message-links";
+import { BrandLogo } from "./BrandLogo";
+import { useOpenSession } from "../lib/open-session";
+import { sessionDeepLink } from "../lib/router";
+import { linkedSessionId, messageLinkParts } from "../lib/message-links";
 import { fileLocation } from "../lib/file-links";
 import { homeifyPath } from "../lib/path";
 import { forgeLabel, isGitHubUrl, longUrlLabel, repeatsUrl } from "../lib/web-links";
@@ -77,6 +80,23 @@ export function fileUrlLink(
   );
 }
 
+export function SessionLink({ sid, label }: { sid: string; label: string }) {
+  const open = useOpenSession();
+  return (
+    <a
+      href={sessionDeepLink(sid)}
+      className={TEXT_LINK}
+      onClick={(event) => {
+        if (!open || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        open(sid);
+      }}
+    >
+      {withMark(<BrandLogo className={LINK_MARK} />, label)}
+    </a>
+  );
+}
+
 /**
  * A link that opens outside the app. A link to GitHub carries the GitHub mark. In
  * markdown, a label that only repeats the URL becomes the short name, such as
@@ -148,6 +168,8 @@ export function linkedText(
 ): ReactNode[] {
   return messageLinkParts(text).map((part, index) => {
     if (typeof part === "string") return part;
+    const sid = linkedSessionId(part.url);
+    if (sid) return <SessionLink key={index} sid={sid} label={part.url} />;
     // A file URL is never a browser link, also when its encoding does not decode.
     if (/^file:/i.test(part.url)) {
       const location = fileLocation(part.url);
