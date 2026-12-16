@@ -597,6 +597,12 @@ export function SettingRow({ toggle, busy, preview, head, error, onToggle, onPic
   );
 }
 
+function routingLabel(row: Toggle) {
+  if (row.id === 'model_routing') return 'Agents';
+  if (row.id === 'subagent_models') return 'Subagents';
+  return row.label;
+}
+
 /**
  * What a search keeps of one machine's catalog. The machine's panel draws from it, and the
  * settings dialog hides a machine whose search keeps nothing.
@@ -607,7 +613,7 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
   // A search keeps the rows that match by name or description, and a whole group that matches by title.
   const sections = settingsSections(groups);
   const modelRows = sections.find((group) => group.id === 'providers')?.toggles.filter((row) =>
-    row.editor === 'models' && hit(row.label, row.description ?? ''),
+    row.editor === 'models' && hit('Routing', routingLabel(row), row.label),
   ) ?? [];
   const catalog = sections.map((group) => group.id === 'providers'
     ? { ...group, toggles: group.toggles.filter((row) => row.editor !== 'models') }
@@ -931,7 +937,11 @@ export function MachineSettings({
             {providers && settingRows(providers)}
           </ProvidersPanel>
           )}
-          {modelRows.map((row) => settingRow(row))}
+          {modelRows.length > 0 && (
+            <SettingsSection title="Routing">
+              {rowList(modelRows.map((row) => ({ ...row, label: routingLabel(row) })))}
+            </SettingsSection>
+          )}
         </>
       )}
 

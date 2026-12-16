@@ -52,13 +52,13 @@ export function ModelsField({
     : profiles.find(([id]) => id === value.preset)?.[1];
   const content = (
     <>
-      {toggle.description && <Text as="p" variant="description" className="break-words px-3 sm:px-4">{toggle.description}</Text>}
+      {!asPanel && toggle.description && <Text as="p" variant="description" className="break-words px-3 sm:px-4">{toggle.description}</Text>}
       {machine && (
         <PriorityEditor label={toggle.label} client={machine.client} value={value} isLocked={isLocked} onSave={onSave} />
       )}
     </>
   );
-  if (asPanel) return <SettingsPanel title={toggle.label} meta={summary}>{content}</SettingsPanel>;
+  if (asPanel) return <SettingsPanel title={toggle.label} isFoldable>{content}</SettingsPanel>;
   return (
     <div className="min-w-0">
       <Item aria-expanded={expanded} aria-controls={body} onClick={() => setExpanded(!expanded)}>
