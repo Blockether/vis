@@ -39,6 +39,30 @@ describe('a mermaid fence in a message', () => {
     expect(screen.queryByText('flowchart TD')).toBeNull();
   });
 
+  it.each(['mermaid', 'Mermaid', ''])('draws a sequence diagram with fence label "%s"', async (label) => {
+    const source = `sequenceDiagram
+    participant A as Sesja A
+    participant S as Scheduler
+    participant B as Sesja B
+    participant C as Cargo
+
+    A->>S: Build X
+    S->>C: Uruchom X
+    B->>S: Identyczny build X
+    S-->>B: Dołączono do istniejącego zadania
+    C-->>S: Wynik
+    S-->>A: Wynik
+    S-->>B: Wynik`;
+    render(<Markdown>{'```' + label + '\n' + source + '\n```'}</Markdown>);
+    const picture = await screen.findByRole('img', { name: 'Diagram' });
+    expect(picture.textContent).toContain('Scheduler');
+  });
+
+  it('leaves explicitly labelled text as code', () => {
+    render(<Markdown>{'```text\nsequenceDiagram\n  A->>B: Hello\n```'}</Markdown>);
+    expect(screen.getByText(/sequenceDiagram/)).toBeInTheDocument();
+  });
+
   it('keeps the source readable when Pele cannot draw it', async () => {
     render(<Markdown>{'```mermaid\nsequenceDiagram\n  A->>\n```'}</Markdown>);
 

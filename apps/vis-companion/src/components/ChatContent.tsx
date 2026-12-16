@@ -911,7 +911,10 @@ const MarkdownPiece = memo(function MarkdownPiece({
       // A `mermaid` fence is a PICTURE: the TUI draws it with box-drawing
       // glyphs, this surface draws the same source as an SVG with Pele.
       // Anything Pele cannot draw falls back to the fence text.
-      if (language === 'mermaid') {
+      if (
+        language.toLowerCase() === 'mermaid' ||
+        (!language && /^\s*sequenceDiagram[ \t]*\r?\n/.test(raw))
+      ) {
         // Markdown also emits a code node at EOF, before the closing fence arrives.
         if (streaming && node?.position) {
           const { start, end } = node.position;
