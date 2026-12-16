@@ -1,0 +1,132 @@
+import { useEffect, useMemo, useState } from 'react';
+import type { GatewayClient } from '../lib/gateway';
+import type { FileSuggestion } from '../lib/types';
+import { ChevronIcon, CollapseAllIcon, ExpandAllIcon, FileTreeIcon, FileTypeIcon, RefreshIcon } from './icons';
+import { Button } from './ui/button';
+import { Input } from './ui/input';
+
+const TREE_LIMIT = 1000;
+const rowClass = 'flex min-h-11 w-full items-center gap-1.5 rounded-md px-2 text-left hover:bg-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent mouse:min-h-7';
+
+interface Folder {
+  folders: Map<string, Folder>;
+  files: FileSuggestion[];
+}
+
+function fileIndex(rows: FileSuggestion[]) {
+  const root: Folder = { folders: new Map(), files: [] };
+  const paths = new Set<string>();
+  for (const file of rows) {
+    let folder = root;
+    let path = '';
+    for (const name of file.name.split('/').slice(0, -1)) {
+      path += `${name}/`;
+      paths.add(path);
+      const child: Folder = folder.folders.get(name) ?? { folders: new Map(), files: [] };
+      folder.folders.set(name, child);
+      folder = child;
+    }
+    folder.files.push(file);
+  }
+  return { root, paths };
+}
+
+type Props = {
+  client: Pick<GatewayClient, 'suggestFiles'>;
+  sid: string;
+  onOpen: (path: string) => void;
+  hasFiles: boolean;
+};
+
+export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
+  const [query, setQuery] = useState('');
+  const [revision, setRevision] = useState(0);
+  const [expanded, setExpanded] = useState(new Set<string>());
+  const [visible, setVisible] = useState(false);
+  const show = !hasFiles || visible || !!query;
+  const [result, setResult] = useState<{ rows: FileSuggestion[]; error?: string }>();
+  useEffect(() => {
+    if (!show) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const rows = await client.suggestFiles(sid, query, controller.signal, query ? undefined : TREE_LIMIT);
+        if (!controller.signal.aborted) setResult({ rows });
+      } catch (cause) {
+        if (!controller.signal.aborted) setResult({ rows: [], error: cause instanceof Error ? cause.message : 'Cannot load files.' });
+      }
+    }, query ? 120 : 0);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [client, sid, query, show, revision]);
+
+  const { root, paths } = useMemo(() => fileIndex(result?.rows ?? []), [result]);
+  const collapse = expanded.size > 0;
+  function search(value: string) {
+    setQuery(value);
+    setResult(undefined);
+  }
+  function fileRow(file: FileSuggestion) {
+    const name = file.name.split('/').pop();
+    return (
+      <Button key={file.name} variant="plain" title={`${file.name} · ${file.size}`} className={rowClass}
+        onClick={() => { onOpen(file.name); setVisible(false); search(''); }}>
+        <FileTypeIcon path={file.name} className="size-4 shrink-0 text-dialog-hint" />
+        <span className="truncate">{name}</span>
+        {query && <span className="min-w-0 flex-1 truncate text-meta text-dialog-hint">{file.name.slice(0, file.name.lastIndexOf('/') + 1)}</span>}
+      </Button>
+    );
+  }
+  function branch(folder: Folder, prefix: string): React.ReactNode {
+    return (
+      <>
+        {[...folder.folders.keys()].sort().map((name) => {
+          const path = `${prefix}${name}/`;
+          const open = expanded.has(path);
+          return (
+            <div key={path}>
+              <Button variant="plain" aria-expanded={open} title={path} className={rowClass}
+                onClick={() => {
+                  const next = new Set(expanded);
+                  if (open) next.delete(path); else next.add(path);
+                  setExpanded(next);
+                }}>
+                <ChevronIcon open={open} className="size-4 shrink-0 text-dialog-hint" />
+                <span className="truncate">{name}</span>
+              </Button>
+              {open && <div className="ml-4 border-l border-edge pl-1">{branch(folder.folders.get(name)!, path)}</div>}
+            </div>
+          );
+        })}
+        {[...folder.files].sort((a, b) => a.name.localeCompare(b.name)).map(fileRow)}
+      </>
+    );
+  }
+  return (
+    <>
+      <div className="flex shrink-0 items-center gap-1 px-2 py-2">
+        <Button variant="ghost" size="icon" aria-label="Refresh files" onClick={() => {
+          setVisible(true); setResult(undefined); setRevision((n) => n + 1);
+        }}>
+          <RefreshIcon isBusy={show && !result} className="size-4" />
+        </Button>
+        <Input type="search" aria-label="Find files" placeholder="Search files" value={query}
+          onChange={(event) => search(event.target.value)} />
+        {hasFiles && !query ? (
+          <Button variant="ghost" size="icon" aria-label="Browse files" aria-expanded={visible}
+            onClick={() => setVisible(!visible)}>
+            <FileTreeIcon className="size-4" />
+          </Button>
+        ) : <Button variant="ghost" size="icon" aria-label={collapse ? 'Collapse all folders' : 'Expand all folders'}
+          disabled={!!query || !paths.size} onClick={() => setExpanded(collapse ? new Set() : paths)}>
+          {collapse ? <CollapseAllIcon className="size-4" /> : <ExpandAllIcon className="size-4" />}
+        </Button>}
+      </div>
+      {show && <nav aria-label="Project files" className={`min-h-0 overflow-y-auto overscroll-contain px-2 pb-2 text-ui ${hasFiles ? 'max-h-[45%]' : 'flex-1'}`}>
+        {result?.error ? <p role="alert" className="p-2 text-err">{result.error}</p> : !result?.rows.length ? (
+          <p className="p-2 text-dialog-hint">{result ? 'No matching files.' : 'Loading files…'}</p>
+        ) : query ? result.rows.map(fileRow) : branch(root, '')}
+        {result?.rows.length === TREE_LIMIT && <p className="p-2 text-meta text-dialog-hint">Showing {TREE_LIMIT} files. Search to find more.</p>}
+      </nav>}
+    </>
+  );
+}

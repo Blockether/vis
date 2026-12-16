@@ -1,0 +1,44 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { FileFinder } from './FileFinder';
+
+afterEach(cleanup);
+
+function setup() {
+  const onOpen = vi.fn();
+  const suggestFiles = vi.fn(async (_sid: string, query: string) =>
+    (query ? ['src/lib/path.ts'] : ['README.md', 'src/lib/path.ts', 'src/app.ts'])
+      .map((name) => ({ name, size: '1KB', status: 'clean', age: '1d' })),
+  );
+  render(<FileFinder client={{ suggestFiles }} sid="s1" hasFiles={false} onOpen={onOpen} />);
+  return { onOpen, suggestFiles };
+}
+
+it('groups paths under closed folders and opens the full nested path', async () => {
+  const { onOpen } = setup();
+  fireEvent.click(await screen.findByText('src'));
+  expect(screen.queryByText('path.ts')).toBeNull();
+  fireEvent.click(screen.getByText('lib'));
+  fireEvent.click(screen.getByText('path.ts'));
+  expect(onOpen).toHaveBeenCalledWith('src/lib/path.ts');
+});
+
+it('expands, collapses and refreshes the indexed tree', async () => {
+  const { suggestFiles } = setup();
+  await screen.findByText('README.md');
+  fireEvent.click(screen.getByLabelText('Expand all folders'));
+  expect(screen.getByText('path.ts')).toBeVisible();
+  fireEvent.click(screen.getByLabelText('Collapse all folders'));
+  expect(screen.queryByText('path.ts')).toBeNull();
+  fireEvent.click(screen.getByLabelText('Refresh files'));
+  await waitFor(() => expect(suggestFiles).toHaveBeenCalledTimes(2));
+});
+
+it('shows ranked search hits with their parent path even inside closed folders', async () => {
+  setup();
+  await screen.findByText('src');
+  fireEvent.change(screen.getByLabelText('Find files'), { target: { value: 'path' } });
+  expect(await screen.findByText('path.ts')).toBeVisible();
+  expect(screen.getByText('src/lib/')).toBeVisible();
+});
