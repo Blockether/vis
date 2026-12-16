@@ -124,14 +124,18 @@ impl Reducer {
         Ok(event)
     }
 
-    pub fn stream(&mut self, event: StreamEvent) -> Vec<Event> {
+    pub fn stream(&mut self, event: StreamEvent, expose_reply_prose: bool) -> Vec<Event> {
         if self.phase != Phase::Provider {
             return Vec::new();
         }
         match event {
             StreamEvent::TextDelta { text, .. } => {
                 self.replay_evidence |= !text.is_empty();
-                self.add_text(0, text)
+                if expose_reply_prose {
+                    self.add_text(0, text)
+                } else {
+                    Vec::new()
+                }
             }
             StreamEvent::ThinkingDelta { text, .. } => self.add_text(1, text),
             StreamEvent::ToolCallStart { .. } | StreamEvent::ToolCallEnd { .. } => {

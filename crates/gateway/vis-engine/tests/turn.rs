@@ -409,6 +409,66 @@ fn a_streamed_answer_has_one_delta_per_nonempty_provider_chunk() {
     assert_eq!(end.payload["offset"], answer.len());
 }
 
+#[derive(Debug)]
+struct TypedPresentation;
+impl Policy for TypedPresentation {
+    fn expose_reply_prose(&self) -> bool {
+        false
+    }
+
+    async fn presentation(&self, _: &FinalResponse) -> Option<Vec<Value>> {
+        Some(vec![
+            json!({"id":"speech","type":"conversation","phase":"answer","text":"Ready."}),
+            json!({"id":"screen","type":"visual","markdown":"**Details**"}),
+        ])
+    }
+}
+
+#[test]
+fn typed_reply_publishes_only_the_complete_presentation() {
+    let partial = r#"{"type":"conversation"#;
+    let speech = r#"{"type":"conversation","phase":"answer","text":"Ready."}"#;
+    let screen = r#"{"type":"visual","markdown":"**Details**"}"#;
+    let mut tool_reply = parts(partial);
+    tool_reply.push(call("a", "do", json!({"src":"once"})));
+    let host = Scripted::new(vec![
+        drop_stream(partial),
+        Script::Frames(vec![
+            delta(partial),
+            finish(tool_reply, FinishReason::ToolCalls),
+        ]),
+        Script::Frames(vec![
+            delta(speech),
+            delta("\n"),
+            delta(screen),
+            finish(parts(&format!("{speech}\n{screen}")), FinishReason::Stop),
+        ]),
+    ]);
+    host.results.borrow_mut().push_back(ToolResult::default());
+    let outcome = terminal(
+        run_ready(run_turn(
+            host.ports(&TypedPresentation),
+            plan(),
+            &Cancel::default(),
+        ))
+        .unwrap(),
+    );
+    assert_eq!(&*host.sleeps.borrow(), &[2000]);
+    assert_eq!(outcome.content[0]["text"], "Ready.");
+    assert_eq!(outcome.content[1]["markdown"], "**Details**");
+    let events = host.events.borrow();
+    assert!(!events.iter().any(|e| e.kind.starts_with("content.block.")));
+    let mut completed = events.iter().filter(|e| e.kind == "iteration.completed");
+    let tool_step = completed.next().unwrap();
+    assert!(tool_step.payload.get("assistant_prose").is_none());
+    assert!(tool_step.payload.get("presentation_content").is_none());
+    let final_step = completed.next().unwrap();
+    assert_eq!(
+        final_step.payload["presentation_content"],
+        json!(outcome.content)
+    );
+}
+
 // A stream replay after output.
 #[test]
 fn retries_partial_output_only_and_never_admits_partial_tool_input() {

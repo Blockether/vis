@@ -380,6 +380,10 @@ pub trait Policy {
     fn recover(&self, _request: &mut CallRequest, _failure: &StreamFailure) -> Option<Retry> {
         None
     }
+    /// Typed presentations must not publish the provider text as prose.
+    fn expose_reply_prose(&self) -> bool {
+        true
+    }
     /// Typed final answer selection and presentation repair have no normal iteration charge.
     async fn presentation(&self, _reply: &FinalResponse) -> Option<Vec<Value>> {
         None
@@ -984,7 +988,9 @@ impl<P: Policy> Driver<'_, P> {
                                 break *failure;
                             }
                             Some(ProviderFrame::Event(event)) => {
-                                let events = self.state.stream(event);
+                                let events = self
+                                    .state
+                                    .stream(event, self.ports.policy.expose_reply_prose());
                                 self.emit_all(events).await?;
                             }
                             None => {
@@ -1234,10 +1240,6 @@ impl<P: Policy> Driver<'_, P> {
             presentation: None,
             error: None,
         };
-        let prose = progress_prose(
-            &step.assistant,
-            calls.iter().map(|call| call.source.clone()),
-        );
         let presentation = if calls.is_empty() && reply.finish == Some(FinishReason::Stop) {
             let Some(content) = self
                 .cancel
@@ -1290,7 +1292,12 @@ impl<P: Policy> Driver<'_, P> {
                     ..
                 }
             );
-        step.assistant_prose = if show_prose { prose } else { None };
+        if show_prose && self.ports.policy.expose_reply_prose() {
+            step.assistant_prose = progress_prose(
+                &step.assistant,
+                calls.iter().map(|call| call.source.clone()),
+            );
+        }
         if let Some(text) = &step.assistant_prose {
             let events = self.state.progress_prose(text);
             self.emit_all(events).await?;

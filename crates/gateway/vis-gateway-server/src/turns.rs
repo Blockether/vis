@@ -2524,6 +2524,10 @@ fn running_children_gate(
 }
 
 impl driver::Policy for TurnPolicy {
+    fn expose_reply_prose(&self) -> bool {
+        !self.voice
+    }
+
     async fn presentation(&self, reply: &canonical::FinalResponse) -> Option<Vec<Value>> {
         self.voice.then(|| voice::records(reply))
     }
