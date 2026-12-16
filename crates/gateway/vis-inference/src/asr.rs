@@ -29,7 +29,7 @@ pub(crate) struct Model(vis_inference_c::Model);
 #[derive(Clone, Copy)]
 pub(crate) struct Final<'a> {
     pub(crate) lexicon: &'a crate::lexicon::Lexicon,
-    pub(crate) speech: &'a dyn Fn(&[f32]) -> bool,
+    pub(crate) speech: &'a dyn Fn(&[f32]) -> crate::regions::Regions,
 }
 
 pub(crate) struct Stream {
@@ -176,6 +176,57 @@ fn recognize(
     })
 }
 
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+}
+
+fn recovered(original: &str, candidate: &str) -> bool {
+    let before = words(original).count();
+    // Spelling out a route number (403 -> four zero three) is not new speech.
+    let after: std::collections::HashSet<_> = words(candidate).map(str::to_lowercase).collect();
+    let extra = words(original)
+        .filter(|w| w.bytes().all(|b| b.is_ascii_digit()))
+        .filter(|w| !after.contains(*w))
+        .map(|w| w.len().saturating_sub(1))
+        .sum::<usize>();
+    if words(candidate).count() < before.saturating_add(extra).saturating_add(3) {
+        return false;
+    }
+    words(original)
+        .filter(|w| after.contains(&w.to_lowercase()))
+        .count()
+        >= before.div_ceil(2)
+}
+
+/// A speaker change can leave a fluent but incomplete transcript. Only retry
+/// sparse split windows, and keep the original clock and the first reading on failure.
+fn retry_sparse(
+    part: &[f32],
+    regions: &crate::regions::Regions,
+    transcribe: &mut impl FnMut(&[f32]) -> Result<String, vis_inference_c::Error>,
+) -> Result<String, vis_inference_c::Error> {
+    let cuts = regions.retry_cuts(part.len());
+    let peak = part.iter().fold(0.0_f32, |v, x| v.max(x.abs()));
+    let mut audio = Cow::Borrowed(part);
+    if peak > 0. && peak < 0.1 {
+        audio = Cow::Owned(part.iter().map(|x| (x / peak) * 0.3).collect());
+    }
+    if cuts.is_empty() {
+        let room = (usize::from(WINDOW_S) * 1000 * MS).saturating_sub(part.len());
+        let mut shifted = vec![0.; room.min(100 * MS)];
+        shifted.extend_from_slice(&audio);
+        return transcribe(&shifted);
+    }
+    let mut start = 0;
+    let mut readings = Vec::new();
+    for end in cuts.into_iter().chain([part.len()]) {
+        readings.push(transcribe(&audio[start..end])?);
+        start = end;
+    }
+    Ok(readings.join(" "))
+}
+
 /// Decodes whole windows split at pauses, reporting percent done.
 fn decode(
     pcm: &[f32],
@@ -210,11 +261,25 @@ fn decode(
         } else {
             5000 * MS
         };
-        if text.trim().is_empty() && part.len() <= retry_limit && (context.speech)(part) {
-            let mut padded = vec![0.; MARGIN];
-            padded.extend_from_slice(part);
-            padded.extend(std::iter::repeat_n(0., MARGIN));
-            text = transcribe(&padded).map_err(failed)?;
+        let blank = text.trim().is_empty() && part.len() <= retry_limit;
+        let sparse = |samples, text: &str| {
+            samples > (1500 * MS).max(words(text).count().saturating_mul(450 * MS))
+        };
+        if blank || (*split && sparse(part.len(), &text)) {
+            let regions = (context.speech)(part);
+            if blank && regions.voiced > 0 {
+                let mut padded = vec![0.; MARGIN];
+                padded.extend_from_slice(part);
+                padded.extend(std::iter::repeat_n(0., MARGIN));
+                text = transcribe(&padded).map_err(failed)?;
+            }
+            if *split
+                && sparse(regions.voiced, &text)
+                && let Ok(candidate) = retry_sparse(part, &regions, &mut transcribe)
+                && recovered(&text, &candidate)
+            {
+                text = candidate;
+            }
         }
         if let Cow::Owned(spelling) = context.lexicon.recognized(&text) {
             text = spelling;
@@ -421,7 +486,11 @@ mod tests {
             std::sync::LazyLock::new(Default::default);
         Final {
             lexicon: &LEXICON,
-            speech: &|pcm| pcm.iter().any(|&v| v != 0.),
+            speech: &|pcm| {
+                crate::regions::Regions::from_scores(
+                    &[if pcm.iter().any(|&v| v != 0.) { 1. } else { 0. }; 5],
+                )
+            },
         }
     }
 
@@ -502,6 +571,55 @@ mod tests {
                 (10., 24., "Dalej.".into())
             ])
         );
+    }
+
+    #[test]
+    fn retry_sparse_split_speech_without_losing_the_first_sentence() {
+        let mut pcm = vec![0.004; 24 * 16_000];
+        pcm[9 * 16_000..11 * 16_000].fill(0.0);
+        let mut replies = [
+            "First sentence.",
+            "First sentence. Here is the rest.",
+            "Next speaker.",
+        ]
+        .into_iter();
+        let row = decode(
+            &pcm,
+            std::slice::from_ref(&(0..pcm.len())),
+            Final {
+                speech: &|part| {
+                    if part.len() == 160_000 {
+                        crate::regions::Regions::from_scores(&[1.; 900])
+                    } else {
+                        Default::default()
+                    }
+                },
+                ..context()
+            },
+            |_| Ok(replies.next().unwrap().into()),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(
+            row["text"],
+            "First sentence. Here is the rest. Next speaker."
+        );
+    }
+
+    #[test]
+    fn retry_must_add_speech_not_just_spell_out_digits() {
+        assert!(!recovered(
+            "Bus 403 travels regularly",
+            "Bus four zero free travels regularly now"
+        ));
+        assert!(recovered(
+            "Bus 403 travels regularly",
+            "Bus 403 travels regularly to the coast"
+        ));
+        assert!(!recovered(
+            "First speaker",
+            "Something else entirely without context"
+        ));
     }
 
     #[test]

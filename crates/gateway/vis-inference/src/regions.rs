@@ -5,7 +5,11 @@ use vis_inference_c::{VAD_HOP, VAD_WINDOW};
 const MIN_SKIP_MS: usize = 1500;
 const MS: usize = VAD_HOP / 10;
 
-pub(crate) struct Regions(Vec<Range<usize>>);
+#[derive(Default)]
+pub(crate) struct Regions {
+    spans: Vec<Range<usize>>,
+    pub(crate) voiced: usize,
+}
 
 impl Regions {
     pub(crate) fn detect(model: &vis_inference_c::Vad, pcm: &[f32]) -> Result<Self, String> {
@@ -27,11 +31,13 @@ impl Regions {
         Ok(Self::from_scores(&scores))
     }
 
-    fn from_scores(scores: &[f32]) -> Self {
+    pub(crate) fn from_scores(scores: &[f32]) -> Self {
         // Keep short replies. Three positive frames in 50 ms reject isolated spikes.
         let mut spans = Vec::new();
+        let mut voiced = 0_usize;
         for (i, frame) in scores.windows(5).enumerate() {
             if frame.iter().filter(|&&p| p >= 0.35).count() >= 3 {
+                voiced = voiced.saturating_add(VAD_HOP);
                 let start = i.saturating_mul(VAD_HOP);
                 extend(
                     &mut spans,
@@ -40,15 +46,25 @@ impl Regions {
                 );
             }
         }
-        Self(spans)
+        Self { spans, voiced }
     }
 
-    pub(crate) fn has_speech(&self) -> bool {
-        !self.0.is_empty()
+    /// Cut only at VAD gaps, leaving enough context for each new decode.
+    pub(crate) fn retry_cuts(&self, len: usize) -> Vec<usize> {
+        let mut cuts = Vec::new();
+        let mut start = 0;
+        for pair in self.spans.windows(2) {
+            let mid = usize::midpoint(pair[0].end, pair[1].start);
+            if mid.saturating_sub(start) >= 2000 * MS && len.saturating_sub(mid) >= 2000 * MS {
+                cuts.push(mid);
+                start = mid;
+            }
+        }
+        cuts
     }
 
     pub(crate) fn intervals(&self) -> serde_json::Value {
-        self.0
+        self.spans
             .iter()
             .map(|r| {
                 serde_json::json!({
@@ -64,7 +80,7 @@ impl Regions {
         }
         // Leave context on both sides, and keep ordinary pauses within one decode.
         let mut windows = Vec::new();
-        for span in &self.0 {
+        for span in &self.spans {
             let start = span.start.saturating_sub(400 * MS);
             let end = span.end.saturating_add(400 * MS).min(len);
             extend(&mut windows, start..end, MIN_SKIP_MS * MS);
@@ -126,7 +142,7 @@ mod tests {
                     &windows,
                     crate::asr::Final {
                         lexicon: &crate::lexicon::Lexicon::default(),
-                        speech: &|_| regions.has_speech(),
+                        speech: &|part| Regions::detect(&vad, part).unwrap(),
                     },
                     &mut |_| {},
                 )
@@ -153,7 +169,11 @@ mod tests {
         }
         let regions = Regions::from_scores(&scores);
         let len = 499 * VAD_HOP + VAD_WINDOW;
-        assert_eq!(regions.0.len(), 3);
+        assert_eq!(regions.spans.len(), 3);
+        assert_eq!(
+            regions.retry_cuts(len),
+            [usize::midpoint(1065 * MS, 4950 * MS)]
+        );
         assert_eq!(
             regions.windows(len, false),
             vec![0..1465 * MS, 4550 * MS..len]

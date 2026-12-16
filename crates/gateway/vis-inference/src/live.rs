@@ -110,7 +110,7 @@ impl Decoder {
             windows,
             asr::Final {
                 lexicon: &worker.lexicon,
-                speech: &|part| worker.has_speech(part),
+                speech: &|part| worker.speech_regions(part),
             },
             progress,
         );
@@ -158,7 +158,7 @@ impl Decoder {
             LiveWork::FinishAsr => stream
                 .finish(asr::Final {
                     lexicon: &worker.lexicon,
-                    speech: &|part| worker.has_speech(part),
+                    speech: &|part| worker.speech_regions(part),
                 })
                 .map(|value| {
                     vec![LiveUpdate::Final {

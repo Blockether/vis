@@ -217,10 +217,10 @@ impl Worker {
         })
     }
 
-    pub(crate) fn has_speech(&self, pcm: &[f32]) -> bool {
+    pub(crate) fn speech_regions(&self, pcm: &[f32]) -> crate::regions::Regions {
         self.vad_model()
             .and_then(|vad| crate::regions::Regions::detect(&vad.0.model, pcm))
-            .is_ok_and(|regions| regions.has_speech())
+            .unwrap_or_default()
     }
 
     fn vad_model(&self) -> Result<VadUse, String> {

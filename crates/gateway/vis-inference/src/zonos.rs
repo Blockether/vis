@@ -259,7 +259,7 @@ mod tests {
                     std::slice::from_ref(&(0..pcm.len())),
                     crate::asr::Final {
                         lexicon: &lexicon,
-                        speech: &|_| true,
+                        speech: &|_| crate::regions::Regions::from_scores(&[1.; 5]),
                     },
                     &mut |_| {},
                 )
