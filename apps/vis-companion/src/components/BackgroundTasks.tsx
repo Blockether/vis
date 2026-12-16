@@ -89,15 +89,20 @@ export function BackgroundTasks(props: BackgroundProps & { children: (panel: Rea
     return () => window.clearTimeout(timer);
   }, [next]);
 
+  // Keep the tab while the open panel still shows finished rows.
+  const [holding, setHolding] = useState(false);
+  const keepRows = enabled && open && (tasks.length > 0 || holding);
+  if (holding !== keepRows) setHolding(keepRows);
+  const visible = enabled && (tasks.length > 0 || keepRows);
   useCommands({
-    [TOGGLE]: enabled && (open || tasks.length > 0) && (open ? onClose : onOpen),
-    [STOP_ALL]: enabled && (tasks.length > 0 || (open && agents.length > 0)) && (() => {
+    [TOGGLE]: visible && (open ? onClose : onOpen),
+    [STOP_ALL]: visible && (tasks.length > 0 || (open && agents.length > 0)) && (() => {
       setDetail('confirm');
       onOpen();
     }),
   });
 
-  return props.children(enabled ? (
+  return props.children(visible ? (
     <ProcessPanel {...props} tasks={tasks} agents={agents} now={now} detail={detail} setDetail={setDetail} />
   ) : null);
 }
@@ -221,7 +226,6 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
   return (
     <div ref={content} role="region" aria-label="Processes" tabIndex={-1}
       className="flex min-h-0 flex-1 flex-col overflow-y-auto font-mono text-ui outline-none [overflow-anchor:none]">
-      {!held.length && !confirming && <DropdownMenuNote>No running processes.</DropdownMenuNote>}
       {!confirming && rows.map(({ task, endedAt }) => {
         const name = label(task);
         const ended = endedAt !== undefined;

@@ -51,7 +51,7 @@ async function mount(tasks: readonly BackgroundTask[], options: {
     const [open, setOpen] = useState(false);
     return <BackgroundTasks client={client} subscriptions={subscriptions} sid={sid} enabled open={open}
       views={options.views ?? []} onOpenView={onOpenView} onOpen={() => setOpen(true)} onClose={() => setOpen(false)}>
-      {(processes) => <><button onClick={() => setOpen(true)}>Processes</button>{open && processes}</>}
+      {(processes) => <>{processes && <button onClick={() => setOpen(true)}>Processes</button>}{open && processes}</>}
     </BackgroundTasks>;
   }
   const ui = render(
@@ -139,11 +139,11 @@ it('does not bind process commands for subagents alone', async () => {
   expect(registry.isAvailable('background-stop-all')).toBe(false);
 });
 
-it('shows an empty state and leaves composer keystrokes alone', async () => {
+it('hides Processes until the first task and leaves composer keystrokes alone', async () => {
   const { push, cancelTask } = await mount([]);
-  openPanel();
-  expect(panel()).toHaveTextContent('No running processes.');
+  expect(screen.queryByRole('button', { name: 'Processes' })).toBeNull();
   push({ type: 'task.started', seq: 1, task: row('t1', 'Tests') });
+  openPanel();
   expect(stop('Tests')).toBeEnabled();
   fireEvent.keyDown(document.body, { key: 'x' });
   expect(cancelTask).not.toHaveBeenCalled();
