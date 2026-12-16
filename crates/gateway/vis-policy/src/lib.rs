@@ -316,6 +316,34 @@ impl fmt::Display for WorkerPolicyRefused {
 impl std::error::Error for WorkerPolicyRefused {}
 
 impl Profile {
+    /// Build a restricted profile without inheriting session grants.
+    /// The host must resolve these paths and verify the runtime tree and private run directory.
+    /// This describes policy; the launcher must enforce it without an unconfined fallback.
+    pub fn for_isolated_worker(
+        manifest: &WorkerPaths,
+        host: &WorkerPaths,
+        runtime_root: &Path,
+    ) -> Result<Self, WorkerPolicyRefused> {
+        let scratch = &host.run_directory;
+        if !canonical_path(runtime_root)
+            || runtime_root.parent().is_none()
+            || scratch.parent().is_none()
+            || path_starts_with(scratch, runtime_root)
+            || path_starts_with(runtime_root, scratch)
+            || host
+                .boot_read_paths
+                .iter()
+                .any(|path| !path_starts_with(path, runtime_root))
+        {
+            return Err(WorkerPolicyRefused);
+        }
+        Self {
+            exec_root: Some(runtime_root.to_owned()),
+            ..Self::default()
+        }
+        .for_worker(manifest, host, None)
+    }
+
     pub fn for_worker(
         mut self,
         manifest: &WorkerPaths,

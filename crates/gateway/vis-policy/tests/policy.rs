@@ -151,6 +151,64 @@ fn project_ceiling_and_worker_manifest_do_not_add_authority() {
 }
 
 #[test]
+fn isolated_worker_profile_grants_only_approved_boot_and_scratch() {
+    let root = Path::new("/approved/runtime");
+    let host = WorkerPaths {
+        run_directory: "/scratch/worker".into(),
+        boot_read_paths: vec![root.join("bin"), root.join("lib")],
+    };
+    let mut request = host.clone();
+    request.boot_read_paths.pop();
+    let profile = Profile::for_isolated_worker(&request, &host, root).unwrap();
+    assert_eq!(profile.read_only, [root.join("bin")]);
+    assert_eq!(
+        profile.read_write,
+        std::slice::from_ref(&host.run_directory)
+    );
+    assert_eq!(profile.exec_root.as_deref(), Some(root));
+    assert_eq!(profile.egress, Egress::Off);
+    assert!(profile.inbound.is_empty());
+    assert!(profile.unix_connect.is_empty());
+    assert!(profile.unix_socket_dirs.is_empty());
+    assert!(profile.exec_files.is_empty());
+    assert!(!profile.keychain && !profile.landlock_shell && !profile.program && !profile.display);
+
+    for path in [
+        "/",
+        "/approved",
+        "/approved/runtime-extra",
+        "/approved/runtime/../other",
+        "relative",
+    ] {
+        let mut paths = host.clone();
+        paths.boot_read_paths.push(path.into());
+        assert!(Profile::for_isolated_worker(&request, &paths, root).is_err());
+    }
+    let mut widened = host.clone();
+    widened.boot_read_paths.push(root.join("extra"));
+    assert!(Profile::for_isolated_worker(&widened, &host, root).is_err());
+    for path in [
+        "/",
+        "/approved",
+        "/approved/runtime",
+        "/approved/runtime/scratch",
+        "relative",
+    ] {
+        let paths = WorkerPaths {
+            run_directory: path.into(),
+            ..host.clone()
+        };
+        assert!(Profile::for_isolated_worker(&paths, &paths, root).is_err());
+    }
+    assert!(Profile::for_isolated_worker(&request, &host, Path::new("/")).is_err());
+    let other = WorkerPaths {
+        run_directory: "/scratch/other".into(),
+        ..request
+    };
+    assert!(Profile::for_isolated_worker(&other, &host, root).is_err());
+}
+
+#[test]
 fn file_tools_apply_deny_rules_with_the_jail_off_and_read_only_roots_with_it_on() {
     let (main, _) = setup();
     let scope = Scope {
