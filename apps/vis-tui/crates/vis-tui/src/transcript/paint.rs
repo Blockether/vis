@@ -85,10 +85,6 @@ impl Row {
 
     pub fn append_text(&self, text: &mut String) {
         let start = text.len();
-        if let Some((cols, spinner)) = &self.spinner {
-            text.extend(spinner.runs(0, *cols).map(|(s, _)| s));
-            return;
-        }
         if let Some((col, component)) = &self.component {
             text.extend(std::iter::repeat_n(' ', *col));
             text.push_str(component.text().trim_end());

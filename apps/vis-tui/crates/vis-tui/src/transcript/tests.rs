@@ -886,6 +886,49 @@ fn activity_page_replaces_a_window_but_not_a_newer_snapshot() {
 }
 
 #[test]
+fn live_progress_is_not_selectable() {
+    let mut bubble = Bubble::assistant("live", "");
+    bubble.progress = Some(std::sync::Arc::default());
+    bubble.iterations = vec![json!({"assistant_prose":"Working on it."})];
+    let mut state = TranscriptState::default();
+    update(
+        &mut state,
+        TranscriptMsg::Resize {
+            columns: 96,
+            rows: 10,
+            answer_band: false,
+        },
+    );
+    update(
+        &mut state,
+        TranscriptMsg::Replace {
+            bubbles: vec![bubble],
+            has_older: false,
+        },
+    );
+    let row = (0..state.lines.len())
+        .find(|&i| state.row_at(i).unwrap().spinner.is_some())
+        .unwrap();
+    update(&mut state, TranscriptMsg::OpenFind);
+    update(&mut state, TranscriptMsg::FindQuery("⠋".into()));
+    assert_eq!(state.find.total, 0);
+    let point = Point { row, col: 0 };
+    update(&mut state, TranscriptMsg::BeginSelection(point));
+    assert!(state.selection.is_none());
+    update(&mut state, TranscriptMsg::SelectLine(point));
+    assert!(state.selection.is_none());
+    assert!(state.copy_bubble(point).is_none());
+    update(&mut state, TranscriptMsg::BeginSelection(Point::default()));
+    update(&mut state, TranscriptMsg::ExtendSelection(point));
+    assert!(state.selection.is_some());
+    assert!(
+        state
+            .selection_range(row, &state.row_at(row).unwrap(), 92)
+            .is_none()
+    );
+}
+
+#[test]
 fn progress_clock_changes_the_last_row_without_rebuilding_the_trace() {
     let fixture = read_value(&path(
         "apps/vis-tui/fixtures/transcript/inputs/ticker-wait-96.json",

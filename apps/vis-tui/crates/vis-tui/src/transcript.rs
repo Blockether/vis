@@ -537,6 +537,7 @@ impl TranscriptState {
         if point.row.saturating_add(1) >= self.lines.len()
             || self.lines.start(index + 1) == Some(point.row + 1)
             || point.col >= self.cols.saturating_sub(4)
+            || self.row_at(point.row)?.spinner.is_some()
         {
             return None;
         }
@@ -1195,10 +1196,13 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
         TranscriptMsg::BeginSelection(point) => {
             state.line_selection = None;
             let point = state.exact_point(point);
-            state.selection = Some(Selection {
-                anchor: point,
-                focus: point,
-            })
+            state.selection = state
+                .row_at(point.row)
+                .filter(|row| row.spinner.is_none())
+                .map(|_| Selection {
+                    anchor: point,
+                    focus: point,
+                });
         }
         TranscriptMsg::ExtendSelection(point) => {
             if let Some(sel) = state.selection.as_mut() {
