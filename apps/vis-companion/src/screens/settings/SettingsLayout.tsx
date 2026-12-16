@@ -280,6 +280,16 @@ export function SettingsPanel({
     </TitleContainer>
   );
 
+  if (isNested && !fold && !action && !meta && !note) {
+    return (
+      <section className="min-w-0 bg-panel">
+        <header className="flex items-center gap-2 px-3 py-2 sm:px-4 before:w-3 before:border-t before:border-edge-strong after:flex-1 after:border-t after:border-edge-strong">
+          <Text as={TitleHeading} variant="group" aria-level={level} className="break-words">{title}</Text>
+        </header>
+        <div className="divide-y divide-edge">{children}</div>
+      </section>
+    );
+  }
   return (
     // A BAND, not a card. This section used to carry its own frame inside the
     // dialog's frame, so every settings group sat in a box inside a box — two

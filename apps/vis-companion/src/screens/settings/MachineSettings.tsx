@@ -597,6 +597,8 @@ export function SettingRow({ toggle, busy, preview, head, error, onToggle, onPic
   );
 }
 
+const PROVIDERS_TITLE = 'LLM Providers';
+
 function routingLabel(row: Toggle) {
   if (row.id === 'model_routing') return 'Agents';
   if (row.id === 'subagent_models') return 'Subagents';
@@ -613,7 +615,7 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
   // A search keeps the rows that match by name or description, and a whole group that matches by title.
   const sections = settingsSections(groups);
   const modelRows = sections.find((group) => group.id === 'providers')?.toggles.filter((row) =>
-    row.editor === 'models' && hit('Routing', routingLabel(row), row.label),
+    row.editor === 'models' && hit(PROVIDERS_TITLE, 'Routing', routingLabel(row), row.label),
   ) ?? [];
   const catalog = sections.map((group) => group.id === 'providers'
     ? { ...group, toggles: group.toggles.filter((row) => row.editor !== 'models') }
@@ -660,7 +662,7 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
   const isNotificationsShown = hit('Notifications') || sounds.length > 0;
   const isSpeechShown = showSpeechGroup || speechOptions.length > 0;
   const isEnginesShown = isSpeechShown || isDecisionShown || engineRows.length > 0;
-  const isProvidersShown = hit(providers?.title ?? 'Providers') || Boolean(providers?.toggles.length);
+  const isProvidersShown = hit(PROVIDERS_TITLE) || Boolean(providers?.toggles.length) || modelRows.length > 0;
   const isMcpShown = hit('MCP servers');
   const generalRows = general?.toggles.filter((toggle) => !toggle.is_experimental) ?? [];
   const experimentalRows = general?.toggles.filter((toggle) => toggle.is_experimental) ?? [];
@@ -670,7 +672,7 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
     (group) => group.toggles.length > 0 && !isExtensionGroup(group) && !isSkillGroup(group) && !sectionIds.includes(group.id),
   );
   const isEmpty =
-    Boolean(needle) && !isGeneralShown && !isEnginesShown && !isProvidersShown && !modelRows.length && otherGroups.length === 0 && !skills.length && !isMcpShown && !extensions.length;
+    Boolean(needle) && !isGeneralShown && !isEnginesShown && !isProvidersShown && otherGroups.length === 0 && !skills.length && !isMcpShown && !extensions.length;
   return {
     needle, general, providers, modelRows, voice, skills, extensions, otherGroups, generalRows, experimentalRows,
     sounds, isNotificationsShown, isSpeechShown, isProvidersShown, isMcpShown,
@@ -926,21 +928,21 @@ export function MachineSettings({
           )}
           {/* Only a route from the model picker opens the band; else the bands context decides. */}
           {isProvidersShown && (
-          <ProvidersPanel
-            title={providers?.title ?? 'Providers'}
-            defaultOpen={isProvidersOpen || undefined}
-            client={client}
-            machine={gateway.id ?? gateway.url}
-            contextSessionId={contextSessionId}
-            focusProviderId={focusProviderId}
-          >
-            {providers && settingRows(providers)}
-          </ProvidersPanel>
-          )}
-          {modelRows.length > 0 && (
-            <SettingsSection title="Routing">
-              {rowList(modelRows.map((row) => ({ ...row, label: routingLabel(row) })))}
-            </SettingsSection>
+            <ProvidersPanel
+              title={PROVIDERS_TITLE}
+              defaultOpen={isProvidersOpen || undefined}
+              client={client}
+              machine={gateway.id ?? gateway.url}
+              contextSessionId={contextSessionId}
+              focusProviderId={focusProviderId}
+            >
+              {providers && settingRows(providers)}
+              {modelRows.length > 0 && (
+                <SettingsPanel title="Routing">
+                  {rowList(modelRows.map((row) => ({ ...row, label: routingLabel(row) })))}
+                </SettingsPanel>
+              )}
+            </ProvidersPanel>
           )}
         </>
       )}

@@ -87,7 +87,7 @@ describe('machine settings disclosures', () => {
     open([{ url: URL_A, token: 't', label: 'tower' }]);
 
     expect(await screen.findByText('MCP servers')).toBeVisible();
-    expect(screen.getByText('Providers')).toBeVisible();
+    expect(screen.getByText('LLM Providers')).toBeVisible();
     expect(automations).not.toHaveBeenCalled();
     expect(screen.queryByText('Extensions')).toBeNull();
     const name = screen.getByText('tower');
@@ -127,7 +127,7 @@ describe('machine settings disclosures', () => {
     const [first, second] = await onlineRows(2);
     expect(first).toHaveAttribute('aria-expanded', 'false');
     expect(second).toHaveAttribute('aria-expanded', 'true');
-    await waitFor(() => expect(screen.getByText('Providers')).toBeVisible());
+    await waitFor(() => expect(screen.getByText('LLM Providers')).toBeVisible());
     view.unmount();
   });
 
@@ -195,14 +195,14 @@ describe('machine settings disclosures', () => {
     const view = open([{ url: 'http://10.0.0.7:7890', token: 't', id: 'd41f7a9e03b2c5e8' }]);
 
     expect(await screen.findByRole('status', { name: 'Loading settings' }, { timeout: 2000 })).toBeVisible();
-    expect(screen.queryByText('Providers')).toBeNull();
+    expect(screen.queryByText('LLM Providers')).toBeNull();
     expect(screen.queryByText('MCP servers')).toBeNull();
 
     await act(async () => refuse());
     await waitFor(() =>
       expect(screen.getAllByText(/gateway speaks protocol 4/i).length).toBeGreaterThan(0),
     );
-    expect(screen.queryByText('Providers')).toBeNull();
+    expect(screen.queryByText('LLM Providers')).toBeNull();
     const paths = fetcher.mock.calls.map(([input]) => new URL(String(input), URL_A).pathname);
     expect(paths).not.toContain('/v1/mcp/servers');
     expect(paths).not.toContain('/v1/automations');

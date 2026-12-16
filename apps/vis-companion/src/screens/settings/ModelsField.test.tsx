@@ -51,11 +51,12 @@ it('shows subagent models separately even when the parent switches are off', () 
   expect(result.modelRows).toEqual([models]);
   expect(searchMachine(groups, 'Routing').modelRows).toEqual([models]);
   expect(searchMachine(groups, 'Subagents').modelRows).toEqual([models]);
-  expect(result.isProvidersShown).toBe(false);
+  expect(result.isProvidersShown).toBe(true);
+  expect(searchMachine(groups, 'LLM Providers').modelRows).toEqual([models]);
   expect(result.isEmpty).toBe(false);
 });
 
-it('opens routing while Providers stays closed', async () => {
+it('groups routing under LLM Providers without an extra fold', async () => {
   const user = userEvent.setup();
   const routing = { ...fixture.row, id: 'model_routing', label: 'Model routing' } as unknown as Toggle;
   vi.spyOn(GatewayClient.prototype, 'cachedSettings').mockReturnValue(null);
@@ -66,7 +67,11 @@ it('opens routing while Providers stays closed', async () => {
   vi.spyOn(GatewayClient.prototype, 'mcpServers').mockResolvedValue([]);
   render(<MachineSettings gateway={{ id: 'routing', url: 'http://127.0.0.1:7890', token: 'test' }}
     speechPrefs={DEFAULT_SPEECH_PREFS} onSpeechChange={async () => DEFAULT_SPEECH_PREFS} />);
-  await user.click(await screen.findByRole('button', { name: 'Show Routing' }));
+  const providers = await screen.findByRole('button', { name: 'Show LLM Providers' });
+  expect(screen.queryByText('Routing')).toBeNull();
+  await user.click(providers);
+  expect(screen.getByRole('heading', { name: 'Routing' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Show Routing' })).toBeNull();
   for (const name of ['Agents', 'Subagents']) {
     const button = screen.getByRole('button', { name: `Show ${name}` });
     expect(button.textContent).toBe(name);
@@ -77,7 +82,7 @@ it('opens routing while Providers stays closed', async () => {
   expect(screen.getByText(/^Subagents handle tasks/)).toBeVisible();
   expect(screen.queryByText('Vis tries the first model with quota left.')).toBeNull();
   expect(screen.queryByText(fixture.row.description)).toBeNull();
-  expect(screen.getByRole('button', { name: 'Show Providers' })).toHaveAttribute('aria-expanded', 'false');
+  expect(providers).toHaveAttribute('aria-expanded', 'true');
 });
 
 function open(withRouting = false) {
