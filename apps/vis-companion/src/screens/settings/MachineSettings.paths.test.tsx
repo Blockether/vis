@@ -23,7 +23,7 @@ async function showServer(spec: McpServer) {
   };
   renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} />);
   await waitFor(() => expect(client.mcpServers).toHaveBeenCalledOnce());
-  return screen.getByRole('button', { name: /^opennews/ });
+  return screen.getByRole('group', { name: 'opennews' });
 }
 
 // Regression: a full home prefix and break-all split the executable name in Settings.
@@ -31,33 +31,26 @@ it.each([
   ['/Users/ana', '/'],
   ['/home/ana', '/'],
   ['C:\\Users\\Ana', '\\'],
-])('homeifies %s in the summary and details without losing the original paths', async (home, sep) => {
+])('homeifies %s in the summary without losing the original command', async (home, sep) => {
   const cwd = [home, '.vis', 'mcp-servers', 'opennews'].join(sep);
   const command = [cwd, '.venv', 'bin', 'opennews-mcp'].join(sep);
   const row = await showServer({ ...server, command, cwd });
   const compactCommand = '~/.vis/mcp-servers/opennews/.venv/bin/opennews-mcp';
   expect(within(row).getByText(compactCommand)).toHaveAttribute('title', command);
   fireEvent.click(row);
-  const details = screen.getByRole('region', { name: 'opennews details' });
-  expect(within(details).getByText(compactCommand)).toHaveAttribute('title', command);
-  expect(within(details).getByText('~/.vis/mcp-servers/opennews')).toHaveAttribute('title', cwd);
-  expect(row).toHaveAttribute('aria-expanded', 'true');
-  fireEvent.click(row);
-  expect(screen.queryByRole('region', { name: 'opennews details' })).toBeNull();
-  expect(row).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.getAllByText(compactCommand)).toHaveLength(1);
+  expect(row).not.toHaveAttribute('aria-expanded');
 });
 
 it.each(['uvx', './bin/opennews-mcp', '/opt/mcp/bin/opennews-mcp', '~/bin/opennews-mcp'])(
-  'leaves non-home command %s and argument text unchanged',
+  'leaves non-home command %s unchanged and hides arguments',
   async (command) => {
     const args = ['--directory', '/Users/ana/news', '--label', 'daily news'];
     const row = await showServer({ ...server, command, args, cwd: '/opt/mcp' });
     expect(within(row).getByText(command)).toBeVisible();
     fireEvent.click(row);
-    const details = within(screen.getByRole('region', { name: 'opennews details' }));
-    expect(details.getByText(command)).toBeVisible();
-    expect(details.getByText('/opt/mcp')).toBeVisible();
-    expect(details.getByText(args.join(' '))).toBeVisible();
+    expect(screen.queryByText('/opt/mcp')).toBeNull();
+    expect(screen.queryByText(args.join(' '))).toBeNull();
   },
 );
 
@@ -66,9 +59,8 @@ it('leaves HTTP endpoints unchanged', async () => {
   const row = await showServer({ ...server, transport: 'streamable_http', url, is_authorized: true });
   expect(within(row).getByText(url)).toBeVisible();
   fireEvent.click(row);
-  const details = within(screen.getByRole('region', { name: 'opennews details' }));
-  expect(details.getByText(url)).toBeVisible();
-  expect(details.getByText('Signed in')).toBeVisible();
+  expect(screen.getAllByText(url)).toHaveLength(1);
+  expect(screen.queryByText('Signed in')).toBeNull();
 });
 
 it('keeps absolute paths in the edit form', async () => {

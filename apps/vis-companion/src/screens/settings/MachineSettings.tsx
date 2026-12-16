@@ -29,7 +29,6 @@ import type {
 } from '../../lib/types';
 import {
   ArrowOutIcon,
-  ChevronIcon,
   CircleSlashIcon,
   PencilIcon,
   PlayIcon,
@@ -38,10 +37,9 @@ import {
   TrashIcon,
 } from '../../components/icons';
 import { Alert } from '@/components/ui/alert';
-import { CollapsibleContent } from '@/components/ui/collapsible';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { ItemConfirm, Item } from '@/components/ui/item';
+import { ItemConfirm } from '@/components/ui/item';
 import { Select } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Text } from '@/components/ui/text';
@@ -1076,7 +1074,6 @@ export function McpServersPanel({
   const [editing, setEditing] = useState<McpServer | null>(null);
   // Rows standing open to show the whole spec: the arguments and working
   // directory the one-line meta cannot carry.
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   // The row a save just wrote. Closing the add form shortens the page, so a phone
   // was left below the list; the row scrolls into view, open, after the reload.
   const [revealed, setRevealed] = useState<string | null>(null);
@@ -1318,7 +1315,6 @@ export function McpServersPanel({
       if (probe.needs_auth) setChallenged((current) => new Set(current).add(serverName));
       closeForm();
       await load();
-      setExpanded((current) => new Set(current).add(serverName));
       setRevealed(serverName);
     } catch (e) {
       setError((e as Error).message);
@@ -1416,15 +1412,6 @@ export function McpServersPanel({
       setError((e as Error).message);
     }
     setBusy(null);
-  }
-
-  function toggleOpen(name: string) {
-    setExpanded((current) => {
-      const next = new Set(current);
-      if (next.has(name)) next.delete(name);
-      else next.add(name);
-      return next;
-    });
   }
 
   const actionHandlers = useRef({ authorize, cancelAuth, setRunning, openForm });
@@ -1609,8 +1596,6 @@ export function McpServersPanel({
         {servers?.map((server) => {
           const isSigningIn = authFlow?.server === server.name;
           const state = mcpServerState(server, isSigningIn, timedOut.has(server.name));
-          const isOpen = expanded.has(server.name);
-          const panelId = `mcp-server-${server.name}`;
           const idle = busy === null;
 
           // The confirm IS the row, at the row's own height — the way a session's
@@ -1648,7 +1633,7 @@ export function McpServersPanel({
           // would rewrite somebody's `vis.yml` are missing from it.
           const actions: SwipeAction[] = [];
           // A signed-out server's one missing verb is a real button on the row, not a
-          // menu item: the status word beside the chevron only reports the state.
+          // menu item: the status word only reports the state.
           const canSignIn = !!server.url && !hasStaticAuth(server);
           const needsSignIn =
             !isSigningIn && (needsOAuth(server) || (canSignIn && !server.is_authorized && challenged.has(server.name)));
@@ -1761,12 +1746,11 @@ export function McpServersPanel({
                     }
                     onCheckedChange={() => void toggle(server)}
                   />
-                  <Item
-                    className="min-w-0 flex-1 gap-3"
-                    aria-expanded={isOpen}
-                    aria-controls={isOpen ? panelId : undefined}
+                  <div
+                    role="group"
+                    aria-label={server.name}
                     aria-description={state.label}
-                    onClick={() => toggleOpen(server.name)}
+                    className="flex min-w-0 flex-1 items-center gap-3"
                   >
                     <span className="min-w-0 flex-1">
                       <span className="flex min-w-0 items-center gap-2">
@@ -1799,17 +1783,9 @@ export function McpServersPanel({
                         {server.enabled && !needsSignIn ? state.word : ''}
                       </Text>
                     </span>
-                    <ChevronIcon
-                      open={isOpen}
-                      className="size-3 shrink-0 text-dialog-hint"
-                      aria-hidden
-                    />
-                  </Item>
+                  </div>
                 </div>
               </SwipeActions>
-              <CollapsibleContent open={isOpen && !(showForm && editing?.name === server.name)}>
-                <McpServerDetails id={panelId} server={server} />
-              </CollapsibleContent>
               {showForm && editing?.name === server.name && form}
             </div>
           );
@@ -1899,56 +1875,6 @@ function mcpServerState(
 /** `url` with each query value hidden: a key such as `?access=` is a credential. */
 function maskedQuery(url: string): string {
   return url.replace(/([?&][^=&#]+=)[^&#]+/g, '$1••••');
-}
-
-/** The whole non-secret spec of one server, under its own row. */
-function McpServerDetails({ id, server }: { id: string; server: McpServer }) {
-  const rows: [string, string][] = [];
-  if (server.transport === 'stdio') {
-    rows.push(['Command', server.command ?? '']);
-    if (server.args?.length) rows.push(['Arguments', server.args.join(' ')]);
-    if (server.cwd) rows.push(['Directory', server.cwd]);
-  } else {
-    rows.push(['Endpoint', maskedQuery(server.url ?? '')]);
-    // A server without OAuth or a token has no sign-in, so it gets no row.
-    const signIn = hasStaticAuth(server)
-      ? 'Bearer token'
-      : server.is_authorized
-        ? 'Signed in'
-        : needsOAuth(server)
-          ? 'OAuth sign-in required'
-          : null;
-    if (signIn) rows.push(['Sign-in', signIn]);
-    if (server.header_names?.length) rows.push(['Headers', server.header_names.join(', ')]);
-  }
-  if (server.env_names?.length) rows.push(['Environment', server.env_names.join(', ')]);
-  rows.push(['Tools', String(server.tools)]);
-  return (
-    <div
-      id={id}
-      role="region"
-      aria-label={`${server.name} details`}
-      className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 border-t border-edge-strong bg-panel-2 p-3"
-    >
-      {rows.map(([term, value]) => (
-        <Fragment key={term}>
-          <Text variant="meta">{term}</Text>
-          <span className="min-w-0 wrap-anywhere text-dialog-foreground">
-            <Text variant="meta" ink="inherit" title={value}>
-              {(term === 'Command' || term === 'Directory' ? homeifyPath(value) : value)
-                .split(/(\/)/)
-                .map((part, index) => (
-                  <Fragment key={index}>
-                    {part}
-                    {part === '/' && <wbr />}
-                  </Fragment>
-                ))}
-            </Text>
-          </span>
-        </Fragment>
-      ))}
-    </div>
-  );
 }
 
 /**

@@ -35,13 +35,13 @@ async function openServer(patch: Partial<McpServer> = {}) {
   return {
     client,
     control: screen.getByRole('switch', { name: /^linear MCP server:/ }),
-    row: screen.getByRole('button', { name: /^linear/ }),
+    row: screen.getByRole('group', { name: 'linear' }),
   };
 }
 
 // Regression: the requested leading switch replaces the status mark, rather than
 // remaining after the disclosure and overflow actions at the far right.
-it('puts one independent switch before the server details without a status icon', async () => {
+it('puts one independent switch before the server name without a disclosure', async () => {
   const { client, control, row } = await openServer();
   expect(control.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
   expect(screen.getAllByRole('switch')).toHaveLength(1);
@@ -50,9 +50,9 @@ it('puts one independent switch before the server details without a status icon'
   fireEvent.click(control);
   await waitFor(() => expect(control).toHaveAttribute('aria-checked', 'false'));
   expect(client.setMcpServerEnabled).toHaveBeenCalledExactlyOnceWith('linear', false, undefined);
-  expect(row).toHaveAttribute('aria-expanded', 'false');
+  expect(row).not.toHaveAttribute('aria-expanded');
   fireEvent.click(row);
-  expect(screen.getByRole('region', { name: 'linear details' })).toBeVisible();
+  expect(screen.queryByRole('region', { name: 'linear details' })).toBeNull();
   expect(client.setMcpServerEnabled).toHaveBeenCalledTimes(1);
 });
 
@@ -64,7 +64,7 @@ it.each([true, false])('keeps a config-file switch read-only when enabled=%s', a
   fireEvent.click(control);
   expect(client.setMcpServerEnabled).not.toHaveBeenCalled();
   fireEvent.click(row);
-  expect(screen.getByRole('region', { name: 'linear details' })).toBeVisible();
+  expect(screen.queryByRole('region', { name: 'linear details' })).toBeNull();
 });
 
 // Regression: a server that never finishes connecting kept showing `connecting`
@@ -89,16 +89,16 @@ it('shows unhealthy after 30 seconds of silence without timing out another serve
     renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} />);
     await act(async () => vi.advanceTimersByTimeAsync(0));
     expect(client.mcpServers).toHaveBeenCalledOnce();
-    expect(screen.getByRole('button', { name: /^iMCP/ })).toHaveAccessibleDescription('Connecting');
+    expect(screen.getByRole('group', { name: 'iMCP' })).toHaveAccessibleDescription('Connecting');
     await act(async () => vi.advanceTimersByTimeAsync(10_000));
     rows = [first, second];
     await act(async () => vi.advanceTimersByTimeAsync(1_500));
-    expect(screen.getByRole('button', { name: /^other/ })).toHaveAccessibleDescription('Connecting');
+    expect(screen.getByRole('group', { name: 'other' })).toHaveAccessibleDescription('Connecting');
     await act(async () => vi.advanceTimersByTimeAsync(18_500));
-    expect(screen.getByRole('button', { name: /^iMCP/ })).toHaveAccessibleDescription('Unhealthy — could not connect');
-    expect(screen.getByRole('button', { name: /^other/ })).toHaveAccessibleDescription('Connecting');
+    expect(screen.getByRole('group', { name: 'iMCP' })).toHaveAccessibleDescription('Unhealthy — could not connect');
+    expect(screen.getByRole('group', { name: 'other' })).toHaveAccessibleDescription('Connecting');
     await act(async () => vi.advanceTimersByTimeAsync(11_500));
-    expect(screen.getByRole('button', { name: /^other/ })).toHaveAccessibleDescription('Unhealthy — could not connect');
+    expect(screen.getByRole('group', { name: 'other' })).toHaveAccessibleDescription('Unhealthy — could not connect');
     const calls = client.mcpServers.mock.calls.length;
     await act(async () => vi.advanceTimersByTimeAsync(30_000));
     expect(client.mcpServers).toHaveBeenCalledTimes(calls);
@@ -116,9 +116,9 @@ it('shows unhealthy even when the inventory request itself never answers', async
   vi.useFakeTimers();
   try {
     renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} />);
-    expect(screen.getByRole('button', { name: /^linear/ })).toHaveAccessibleDescription('Connecting');
+    expect(screen.getByRole('group', { name: 'linear' })).toHaveAccessibleDescription('Connecting');
     await act(async () => vi.advanceTimersByTimeAsync(30_000));
-    expect(screen.getByRole('button', { name: /^linear/ })).toHaveAccessibleDescription('Unhealthy — could not connect');
+    expect(screen.getByRole('group', { name: 'linear' })).toHaveAccessibleDescription('Unhealthy — could not connect');
     const calls = client.mcpServers.mock.calls.length;
     await act(async () => vi.advanceTimersByTimeAsync(30_000));
     expect(client.mcpServers).toHaveBeenCalledTimes(calls);
@@ -145,7 +145,7 @@ it('keeps the switch busy while saving and preserves its value after a failure',
   await screen.findByText('Could not save MCP server');
   expect(control).toHaveAttribute('aria-checked', 'true');
   expect(control).not.toBeDisabled();
-  expect(row).toHaveAttribute('aria-expanded', 'false');
+  expect(row).not.toHaveAttribute('aria-expanded');
   fireEvent.click(control);
   await waitFor(() => expect(control).toHaveAttribute('aria-checked', 'false'));
   expect(client.setMcpServerEnabled).toHaveBeenCalledTimes(2);

@@ -131,16 +131,16 @@ it('shows no sign-in for a key-in-URL server and hides the key', async () => {
   renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} target={PROJECT} />);
   await waitFor(() => expect(client.mcpServers).toHaveBeenCalledOnce());
   fireEvent.click(screen.getByText('work'));
-  const details = await screen.findByRole('region', { name: 'work details' });
-  expect(details).toHaveTextContent('Tools');
-  expect(details).not.toHaveTextContent('Sign-in');
+  expect(screen.queryByRole('region', { name: 'work details' })).toBeNull();
+  expect(screen.getByText('4 tools')).toBeVisible();
+  expect(screen.queryByText('Sign-in')).toBeNull();
   expect(document.body).not.toHaveTextContent('kb-url-key');
   expect(document.body.innerHTML).not.toContain('kb-url-key');
 });
 
 // Regression: on a phone, closing the add form after a save left the page below
 // the list, so the new server was out of view.
-it('scrolls the saved server into view, open', async () => {
+it('scrolls the saved server into view without opening a details panel', async () => {
   const added: McpServer = { ...SERVER, name: 'api', url: 'https://api.example.com/mcp', is_connected: true, status: 'connected', tools: 3 };
   const client = gateway(SERVER);
   client.mcpServers.mockResolvedValueOnce([SERVER]).mockResolvedValue([SERVER, added]);
@@ -152,7 +152,8 @@ it('scrolls the saved server into view, open', async () => {
   fireEvent.change(screen.getByLabelText('Server name'), { target: { value: 'api' } });
   fireEvent.change(screen.getByLabelText('Streamable HTTP endpoint'), { target: { value: added.url } });
   fireEvent.click(screen.getByRole('button', { name: 'Save here' }));
-  expect(await screen.findByRole('region', { name: 'api details' })).toHaveTextContent('3');
+  expect(await screen.findByText('3 tools')).toBeVisible();
+  expect(screen.queryByRole('region', { name: 'api details' })).toBeNull();
   await waitFor(() =>
     expect(scroll.mock.contexts).toContainEqual(document.querySelector('[data-mcp-server="api"]')),
   );
