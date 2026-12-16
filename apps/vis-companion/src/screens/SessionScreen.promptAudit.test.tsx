@@ -268,6 +268,19 @@ describe('/prompt-audit', () => {
     expect(mark.className).toContain('after:content-none');
   });
 
+  it('reveals the expanded part inside the list without scrolling on collapse', async () => {
+    await openAudit({ promptAudit: async () => audit() });
+    const list = await screen.findByRole('region', { name: 'Prompt parts' });
+    const title = await screen.findByText('Rules');
+    const row = title.closest('button')!.parentElement!;
+    vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 400, 300));
+    vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 350, 400, 500));
+    fireEvent.click(title);
+    expect(list.scrollTop).toBe(250);
+    fireEvent.click(title);
+    expect(list.scrollTop).toBe(250);
+  });
+
   it('keeps prompt review in the session without an auditor chat', async () => {
     await openAudit({ promptAudit: async () => audit() });
     fireEvent.click(await screen.findByText('Rules'));

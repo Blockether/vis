@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { GatewayClient } from '../lib/gateway';
 import {
@@ -345,6 +345,17 @@ function PromptParts({
   busy: boolean;
   onDecide: (part: PromptAuditPart, verdict: PromptAuditVerdict) => void;
 }) {
+  const list = useRef<HTMLDivElement>(null);
+  const expanded = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!list.current || !expanded.current) return;
+    const view = list.current.getBoundingClientRect();
+    const row = expanded.current.getBoundingClientRect();
+    if (row.top < view.top || row.bottom > view.bottom) {
+      list.current.scrollTop += row.top - view.top;
+    }
+  }, [openKey]);
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center gap-2 px-3 py-2">
@@ -367,7 +378,7 @@ function PromptParts({
           onChange={(event) => onFilter({ ...filter, text: event.target.value })}
         />
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto" role="region" aria-label="Prompt parts">
+      <div ref={list} className="min-h-0 flex-1 overflow-y-auto" role="region" aria-label="Prompt parts">
         {groups.map((group) => (
           <section key={`${group.message}|${group.owner}|${group.parts[0].key}`}>
             <h3 className="flex items-center justify-between gap-3 border-y border-edge bg-panel-2 px-3 py-1 font-mono text-meta tracking-[0.06em] text-dialog-hint uppercase">
@@ -377,7 +388,11 @@ function PromptParts({
               <span className="tabular-nums">{formatTokens(group.tokens)}</span>
             </h3>
             {group.parts.map((part) => (
-              <div key={part.key} className="border-b border-edge">
+              <div
+                key={part.key}
+                ref={openKey === part.key ? expanded : undefined}
+                className="border-b border-edge"
+              >
                 <button
                   type="button"
                   aria-expanded={openKey === part.key}
