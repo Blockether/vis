@@ -78,6 +78,24 @@ describe('authentication error recovery', () => {
   });
 });
 
+it('copies a sent message with both closed pastes in reading order without a selection', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+  const message = [
+    '````vis-paste', '[Pasted #2: 1 line, 5B]', 'start', '````',
+    ' keep going ',
+    '````vis-paste', '[Pasted #1: 2 lines, 7B]', 'the\nend', '````',
+  ].join('\n');
+  const view = render(<UserMessage>{message}</UserMessage>);
+  try {
+    fireEvent.click(view.getByRole('button', { name: 'Copy message' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith('start keep going the\nend'));
+  } finally {
+    view.unmount();
+    vi.unstubAllGlobals();
+  }
+});
+
 describe('code block copy controls', () => {
   it.each([
     ['bash', 'vis-agent python uv sync --project ./einmal --locked'],

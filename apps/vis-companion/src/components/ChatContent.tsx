@@ -6568,10 +6568,20 @@ function UserMediaAttachments({
   );
 }
 
-function UserMessageHeading({ position, createdAt }: { position?: number; createdAt?: number }) {
+function UserMessageHeading({ position, createdAt, parts }: {
+  position?: number;
+  createdAt?: number;
+  parts?: UserMessagePart[];
+}) {
+  const copyText = parts?.some((part) => part.type === 'paste')
+    ? parts.map((part) => part.type === 'paste' ? part.content : part.type === 'image' ? part.summary : part.text).join('')
+    : undefined;
   return (
     <div className="mb-2 flex min-h-11 flex-wrap items-center justify-between gap-2 font-mono text-meta font-bold text-you-role mouse:min-h-7">
-      <span>You</span>
+      <span className="flex items-center gap-2">
+        You
+        {copyText && <CopyButton value={copyText} label="Copy message" size="sm" />}
+      </span>
       <TurnStamp compact={useMediaMatch(NARROW_SCREEN)} position={position} createdAt={createdAt} />
     </div>
   );
@@ -6660,7 +6670,7 @@ function RichUserMessage({
   // the last-resort overflow guard while hyphenation keeps the rag even.
   return (
     <article className="w-full pt-[1lh]" data-transcript-message data-search-side="request">
-      <UserMessageHeading position={position} createdAt={createdAt} />
+      <UserMessageHeading position={position} createdAt={createdAt} parts={parts} />
       {hasBody ? (
         <div
           className={`block whitespace-pre-wrap break-words text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
