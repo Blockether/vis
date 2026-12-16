@@ -1,6 +1,8 @@
 """Run the direct interpreter against the shared Vis wire fixtures."""
 
+import gc
 import hashlib
+import io
 import json
 import os
 import queue
@@ -10,7 +12,9 @@ import sys
 import tempfile
 import threading
 import unittest
+import weakref
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACT = ROOT.parents[2] / "contract"
@@ -167,6 +171,69 @@ class Host:
             self.process.wait()
         self.reader.join(timeout=1)
         self.process.stdout.close()
+
+
+class IdlePeer(unittest.TestCase):
+    def setUp(self):
+        with patch.object(sys, "path", [str(ROOT / "resources/vis-python"), *sys.path]):
+            import session_peer
+
+        self.peer = session_peer
+
+    def test_reader_releases_consumed_stream_before_next_frame(self):
+        source = {"bytes": 1, "sha256": hashlib.sha256(b"x").hexdigest()}
+        frame = {"op": "restore", "id": 2, "source": source, "codec": CODEC}
+
+        class Reader(io.BytesIO):
+            def read(self, size):
+                data = super().read(size)
+                if size and not data:
+                    stream = weakref.ref(wire.get(wait=False)["_input"])
+                    gc.collect()
+                    self.released = stream() is None
+                return data
+
+        reader = Reader(
+            json.dumps(frame).encode()
+            + b"\n\0"
+            + BULK_HEADER.pack(2, 1)
+            + b"x\0"
+            + BULK_HEADER.pack(2, 0)
+        )
+        wire = self.peer.Wire(reader, None)
+        wire.request_id = 1
+        with (
+            patch.object(self.peer, "EXIT", sys.exit),
+            self.assertRaises(SystemExit) as end,
+        ):
+            wire.read()
+        self.assertEqual(end.exception.code, 0)
+        self.assertTrue(reader.released)
+
+    def test_peer_releases_frame_before_waiting_for_more_work(self):
+        class Frame(dict):
+            pass
+
+        class Wire:
+            def start(self):
+                pass
+
+            def get(self):
+                if hasattr(self, "previous"):
+                    gc.collect()
+                    self.released = self.previous() is None
+                    raise StopIteration
+                frame = Frame(op="restore")
+                self.previous = weakref.ref(frame)
+                return frame
+
+        wire = Wire()
+        peer = self.peer.Peer(wire, None)
+        peer.hello = True
+        peer.transfer = lambda frame: None
+        with self.assertRaises(StopIteration):
+            peer.run()
+        self.assertTrue(wire.released)
 
 
 class SessionPeer(unittest.TestCase):

@@ -357,6 +357,7 @@ class Wire:
                 with self.changed:
                     if op == "interrupt":
                         self.interrupt(frame)
+                        del line, frame
                         continue
                     if op == "eval" and self.ticket is None:
                         self.ticket = frame["id"]
@@ -383,6 +384,8 @@ class Wire:
                     self.incoming.append((frame, len(line), stream))
                     if wake:
                         self.wake_reader()
+                # The next read may block long after the queue has drained.
+                del line, frame, source, stream
         except Exception as error:
             print(
                 f"Session control reader: {type(error).__name__}", file=sys.__stderr__
@@ -979,6 +982,7 @@ class Peer:
                     },
                 )
                 self.hello = True
+                del frame
                 continue
             if op == "shutdown":
                 self.reply(frame, {})
@@ -995,6 +999,7 @@ class Peer:
                 self.transfer(frame)
             else:
                 EXIT(1)
+            del frame
 
 
 def main():
