@@ -56,6 +56,7 @@ it('shares one cold response between the screen and both view consumers', async 
   expect(fetcher).toHaveBeenCalledTimes(1);
   const request = new URL(fetcher.mock.calls[0]![0]);
   expect(request.pathname).toBe('/v1/sessions/opened');
+  expect(request.searchParams.get('limit')).toBe('2');
   expect(request.searchParams.get('include')).toBe('queued,transcript,live_views,input_views,model');
 });
 

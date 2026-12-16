@@ -1143,7 +1143,10 @@ const transcriptStamps = new Map<string, string>();
 type SessionCreateFields = typeof gatewaySchema.$defs.session_create_request.properties;
 type SessionSource = SessionCreateFields['sources']['items']['enum'][number];
 
-/** Turns per windowed transcript fetch — the page the UI pulls and pushes. */
+/** Only fetch what the screen mounts before its first paint. */
+export const FIRST_PAINT_TURNS = 2;
+
+/** Older history and catch-up reads use larger pages. */
 export const TRANSCRIPT_PAGE = 24;
 
 /** Complete turn traces kept in memory for the next visit. */
@@ -5411,7 +5414,7 @@ export class GatewayClient {
   private async readSessionOpen(sid: string, epoch: unknown, signal: AbortSignal): Promise<SessionOpenSnapshot> {
     const archivedAt = this.cachedSession(sid)?.archived_at;
     const sections = 'queued,transcript,live_views,input_views,model';
-    const path = `/v1/sessions/${encodeURIComponent(sid)}?include=${sections}&limit=${TRANSCRIPT_PAGE}&iteration_limit=8&summary=true`;
+    const path = `/v1/sessions/${encodeURIComponent(sid)}?include=${sections}&limit=${FIRST_PAINT_TURNS}&iteration_limit=8&summary=true`;
     const answer = await this.request<Session & SessionViewsAnswer & {
       attach: AttachFloor; queued_turns: SubmittedTurn[]; queue_paused: unknown;
       transcript: { turns: TranscriptTurn[]; total: number; offset: number; has_more: boolean };
@@ -6109,7 +6112,7 @@ export class GatewayClient {
   async transcript(
     sid: string,
     signal?: AbortSignal,
-    limit: number = TRANSCRIPT_PAGE,
+    limit: number = FIRST_PAINT_TURNS,
     urgent = false,
   ): Promise<TranscriptTurn[]> {
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
@@ -6225,7 +6228,7 @@ export class GatewayClient {
       const rows = this.cachedTranscript(sid);
       if (rows) return rows;
     }
-    return this.transcript(sid, signal, TRANSCRIPT_PAGE, true);
+    return this.transcript(sid, signal, FIRST_PAINT_TURNS, true);
   }
 
   /**
@@ -6331,7 +6334,7 @@ export class GatewayClient {
       typeof row?.turn_count === 'number' && row.turn_count > this.transcriptWindow(sid).total;
     if (stamp && cached !== null && !provisional && !short && transcriptStamps.get(key) === stamp)
       return null;
-    const turns = await this.transcript(sid, signal, TRANSCRIPT_PAGE, urgent);
+    const turns = await this.transcript(sid, signal, FIRST_PAINT_TURNS, urgent);
     if (stamp) transcriptStamps.set(key, stamp);
     return turns;
   }

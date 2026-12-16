@@ -21,7 +21,7 @@ describe('bounded reads during session switches', () => {
     controller.abort();
     const url = new URL(String(fetched.mock.calls[0][0]));
     expect(url.searchParams.get('iteration_limit')).toBe('8');
-    expect(url.searchParams.get('limit')).toBe('24');
+    expect(url.searchParams.get('limit')).toBe('2');
     const rows = [{ turn_id: 't1', status: 'running', iterations: [{ position: 100 }], iterations_offset: 99 }];
     release(new Response(JSON.stringify({ turns: rows, total: 1, offset: 0 })));
     expect(await first).toEqual(rows);

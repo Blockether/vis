@@ -157,7 +157,9 @@ import { isLayerUp } from '../lib/edge-back';
 import { shellHost } from '../lib/host';
 import {
   cachedTerminalTurn,
+  FIRST_PAINT_TURNS,
   GatewayError,
+  TRANSCRIPT_PAGE,
   TURN_STREAM_EVENT_TYPES,
   TURN_TERMINAL_EVENT_TYPES,
   isSettledTurnStatus,
@@ -437,7 +439,6 @@ const INITIAL_VISIBLE_TURNS = 8;
 // such turns is still enough DOM to make keyboard resize and momentum scrolling
 // hitch on a phone, even when React does not re-render them. Keep the mounted
 // window deliberately small; scrolling up to the oldest turn loads older ones.
-const FIRST_PAINT_TURNS = 2;
 // Do not spend the next frame after opening a session mounting a second screenful
 // of markdown. A small ramp leaves input focus, keyboard animation, and scrolling
 // a chance to paint between batches.
@@ -3507,7 +3508,7 @@ export function SessionScreen({
       if (!coveringRow(next)) {
         const cached = client.cachedTranscript(sid);
         const held = cached?.length ? client.transcriptWindow(sid) : null;
-        const limit = held && held.offset + cached!.length >= held.total ? SETTLE_TAIL_TURNS : undefined;
+        const limit = held && held.offset + cached!.length >= held.total ? SETTLE_TAIL_TURNS : TRANSCRIPT_PAGE;
         for (const delay of [0, ...SETTLE_RETRY_MS]) {
           if (delay) await new Promise((resolve) => window.setTimeout(resolve, delay));
           if (disposed) return;
