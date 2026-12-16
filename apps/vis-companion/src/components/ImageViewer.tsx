@@ -627,7 +627,7 @@ export function ImageViewer({
             </Button>
           )}
 
-          <div className="ml-auto flex shrink-0 items-center gap-5 mouse:gap-2 mouse:[&>button:last-child]:pl-6 mouse:[&>button:last-child]:pr-0">
+          <div className="ml-auto flex shrink-0 items-center gap-5 mouse:gap-2 mouse:[&>button]:w-7 mouse:[&>button]:justify-items-end mouse:[&>button]:px-0">
             <Button
               size="icon"
               variant="outline"
