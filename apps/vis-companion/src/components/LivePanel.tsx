@@ -19,8 +19,7 @@ import type { LiveView as LiveViewModel } from '../lib/live-view';
  */
 export const LIVE_PANEL_WIDTH = { min: 280, max: 1200, step: 16, share: 0.42, fitMin: 360, fitMax: 560 } as const;
 
-/** The transcript beside the panel keeps the width of a phone, in CSS pixels. */
-const TRANSCRIPT_MIN_WIDTH = 320;
+const TRANSCRIPT_MIN_WIDTH = 560;
 
 /** Only a width that the person chose is kept. The old key held every first width. */
 const WIDTH_KEY = 'vis.live-panel.chosen-width';

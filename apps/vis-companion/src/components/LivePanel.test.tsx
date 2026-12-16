@@ -118,6 +118,16 @@ const client = () =>
   }) as unknown as GatewayClient;
 
 describe('the side panel', () => {
+  it('leaves 560 px for the chat when widening the panel', () => {
+    const row = document.createElement('div');
+    Object.defineProperty(row, 'clientWidth', { value: 1000 });
+    document.body.append(row);
+    const { getByRole } = render(<ResizablePanel>body</ResizablePanel>, { container: row });
+    const edge = getByRole('separator');
+    fireEvent.keyDown(edge, { key: 'ArrowLeft' });
+    expect(edge.getAttribute('aria-valuenow')).toBe('440');
+  });
+
   // User report 2026-11-09: the review sidebar opened 384px wide, so the review
   // toolbar hid its menus; and the first width was stored, so no new default applied.
   it('opens at 42% of the window within 360 to 560 px, and keeps only a width that the person chose', () => {
