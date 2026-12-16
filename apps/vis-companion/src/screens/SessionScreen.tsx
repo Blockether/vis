@@ -2010,6 +2010,7 @@ export function SessionScreen({
     draftMessageReadyRef.current = false;
     setDraftMessageReady(false);
     setComposerNotice(null);
+    setError(null);
     readingRef.current = null;
     setVoicePreview('');
     setVoicePhase('idle');
@@ -2113,6 +2114,13 @@ export function SessionScreen({
   const controlsConnectRef = useRef({ previous: connected, seen: connected });
   const reconnectControls = useRef<() => void>(() => undefined);
 
+  useEffect(() => {
+    ownSwitchWrites.current = new Map();
+    switchTaps.current.clear();
+    setPendingLevel(null);
+    setReasoningBusy(false);
+  }, [settingsTarget]);
+
   // A failed read is not a model capability. Retry the control data on reconnect,
   // wake and session/picker changes, without clearing the last successful values.
   useEffect(() => {
@@ -2203,10 +2211,12 @@ export function SessionScreen({
     writes.set(id, (writes.get(id) ?? 0) + 1);
     try {
       const saved = await client.setSetting(id, 'value', !shown, settingsTarget);
-      if (switchTaps.current.get(id) === tap) receive(saved);
+      if (activeSettingsTarget.current === settingsTarget && switchTaps.current.get(id) === tap) receive(saved);
     } catch (e) {
-      if (switchTaps.current.get(id) === tap) receive(setting);
-      setComposerNotice((e as Error).message);
+      if (activeSettingsTarget.current === settingsTarget && switchTaps.current.get(id) === tap) {
+        receive(setting);
+        setComposerNotice((e as Error).message);
+      }
     }
     const left = (writes.get(id) ?? 1) - 1;
     if (left > 0) writes.set(id, left);
@@ -2224,9 +2234,11 @@ export function SessionScreen({
     setReasoningBusy(true);
     try {
       const saved = await client.setSetting(setting.id, 'value', value, settingsTarget);
+      if (activeSettingsTarget.current !== settingsTarget) return;
       if (setting.id === 'reasoning_effort') setReasoningEffort(saved);
       else setReasoning(saved);
     } catch (e) {
+      if (activeSettingsTarget.current !== settingsTarget) return;
       setComposerNotice((e as Error).message);
     }
     setPendingLevel(null);
@@ -2241,8 +2253,11 @@ export function SessionScreen({
     setPendingLevel(choices[(at + 1) % choices.length] ?? null);
     setReasoningBusy(true);
     try {
-      setReasoning(await client.setSetting(setting.id, 'cycle', undefined, settingsTarget));
+      const saved = await client.setSetting(setting.id, 'cycle', undefined, settingsTarget);
+      if (activeSettingsTarget.current !== settingsTarget) return;
+      setReasoning(saved);
     } catch (e) {
+      if (activeSettingsTarget.current !== settingsTarget) return;
       setComposerNotice((e as Error).message);
     }
     setPendingLevel(null);

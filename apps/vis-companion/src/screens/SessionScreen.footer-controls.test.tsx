@@ -250,7 +250,7 @@ describe('composer response controls', () => {
       const setting = (id: string) =>
         id === 'reasoning_level' ? reasoning : id === 'thinking_summary' ? thinking : null;
       const settingReads = vi.fn((id: string) => Promise.resolve(setting(id)));
-      renderSessionScreen({
+      const view = renderSessionScreen({
         client: {
           cachedDefaultModel: () => ({ provider: 'anthropic', model: 'claude-opus-5' }),
           defaultModel: () => Promise.resolve({ provider: 'anthropic', model: 'claude-opus-5' }),
@@ -261,8 +261,18 @@ describe('composer response controls', () => {
           setSetting,
         },
       });
-      return settingReads;
+      return { settingReads, view };
     }
+
+    it('does not show a late setting failure in the next session', async () => {
+      const user = userEvent.setup();
+      let fail!: (error: Error) => void;
+      const { view } = renderWithThinking(() => new Promise((_, reject) => { fail = reject; }));
+      await user.click(await screen.findByRole('button', { name: /thinking summary — on/i }));
+      view.rerenderSession('s2');
+      await act(async () => fail(new Error('The store operation failed.')));
+      expect(screen.queryByText('The store operation failed.')).not.toBeInTheDocument();
+    });
 
     it('shows only for Claude adaptive thinking and writes the exact next value', async () => {
       const user = userEvent.setup();
@@ -317,7 +327,7 @@ describe('composer response controls', () => {
         vi.fn(async () => new Response(JSON.stringify(off), { headers: { 'Content-Type': 'application/json' } })),
       );
       const gateway = new GatewayClient({ url: 'http://gateway.example.com' });
-      const settingReads = renderWithThinking(gateway.setSetting.bind(gateway));
+      const { settingReads } = renderWithThinking(gateway.setSetting.bind(gateway));
       await user.click(await screen.findByRole('button', { name: /thinking summary — on/i }));
       await screen.findByRole('button', { name: /thinking summary — off/i });
       settingReads.mockClear();
