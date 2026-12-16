@@ -96,6 +96,36 @@ describe("FilePanel", () => {
     expect(strip.scrollLeft).toBe(60);
   });
 
+  it("lists open files and selects a tab by path", async () => {
+    const onSelect = vi.fn();
+    show(gateway(), [{ path: APP }, { path: NOTES }], APP, { onSelect });
+    const menu = screen.getByRole("button", { name: "List open files" });
+    expect(menu).toHaveTextContent("2");
+    fireEvent.click(menu);
+    expect(await screen.findByRole("menuitemradio", { name: /app.ts/ })).toBeChecked();
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /NOTES.md/ }));
+    expect(onSelect).toHaveBeenCalledWith(NOTES);
+  });
+
+  it("offers scroll arrows only for hidden tabs and disables the reached edge", () => {
+    show(gateway(), [{ path: APP }, { path: NOTES }], APP);
+    const strip = screen.getByRole("tablist");
+    expect(screen.queryByLabelText("Scroll tabs right")).toBeNull();
+    Object.defineProperties(strip, { clientWidth: { value: 200 }, scrollWidth: { value: 400 } });
+    strip.scrollBy = vi.fn();
+    fireEvent.scroll(strip);
+    expect(screen.getByLabelText("Scroll tabs left")).toBeDisabled();
+    fireEvent.click(screen.getByLabelText("Scroll tabs right"));
+    expect(strip.scrollBy).toHaveBeenCalledOnce();
+    strip.scrollLeft = 200;
+    fireEvent.scroll(strip);
+    expect(screen.getByLabelText("Scroll tabs right")).toBeDisabled();
+    expect(screen.getByLabelText("Scroll tabs left")).toBeEnabled();
+    Object.defineProperty(strip.parentElement!.parentElement!, "clientWidth", { value: 400 });
+    fireEvent.scroll(strip);
+    expect(screen.queryByLabelText("Scroll tabs right")).toBeNull();
+  });
+
   it("marks a line by clicking a syntax token", async () => {
     show(gateway(), [{ path: APP }], APP);
     fireEvent.click(await screen.findByText("const"));
