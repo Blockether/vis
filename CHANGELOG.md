@@ -24,6 +24,8 @@ writes each section from the `Changelog:` and `Breaking:` commit trailers.
 - Audit: The prompt audit is in the session menu of every session on a developer build, and gone from release builds and the slash commands. <!-- 959bb8a62 -->
 - Companion: Companion no longer shows Agent name in settings. <!-- b96c1991a -->
 - Companion: Open Processes in the right sidebar to view logs and stop background tasks. <!-- f9fa2f178 -->
+- Companion: Switch between Markdown source and preview in Files. Line numbers align with wrapped text. <!-- 52738e94c -->
+- Companion: Group skills by installation and show MCP servers and extensions separately. <!-- 3515521e2 -->
 - Companion: Browse folders, refresh the file list and search by path in the Files sidebar. <!-- 2609799e7 -->
 - Engines: Download and test D3 Edge in Companion, set idle timeouts for each model and find sounds under Notifications. <!-- 024ab1561 -->
 - Gateway: Language tools can read changed paths and queue builds across sessions with matching access. <!-- 38d9fb647 -->
