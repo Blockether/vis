@@ -399,6 +399,17 @@ describe('ComposerEditor', () => {
     expect(editor.value).toBe('See ');
   });
 
+  it.each(['', 'next', ' next'])('puts the caret after one space when pasting a session before %j', (suffix) => {
+    const marker = 'vis_session_id#12f8ed34-e06b-4604-8a57-dc6cc791ffc1';
+    const { editor } = mount(suffix);
+    editor.focus();
+    editor.setSelectionRange(0, 0);
+    fireEvent.paste(editor, { clipboardData: { files: [], getData: () => marker } });
+    expect(editor.value).toBe(`${marker} ${suffix.trimStart()}`);
+    expect(editor.selectionStart).toBe(marker.length + 1);
+    expect(editor.querySelector('a')).not.toBeNull();
+  });
+
   it('restores session chips beside images but leaves code and URLs alone', () => {
     const marker = 'vis_session_id#12f8ed34-e06b-4604-8a57-dc6cc791ffc1';
     const text = `\`${marker}\` https://example.org/${marker} [IMAGE #1]${marker}`;

@@ -125,7 +125,7 @@ export function ComposerEditor({
           if (event.defaultPrevented) return;
           event.preventDefault();
           const text = event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
-          if (text) boxRef.current?.insert(text);
+          if (text) boxRef.current?.paste(text);
         }}
         onCopy={(event) => {
           onCopy(asEditor(event));
@@ -279,6 +279,20 @@ class Box {
     this.build(text);
     this.saved = { start: text.length, end: text.length };
     if (this.focused()) this.place(this.saved);
+  }
+
+  paste(text: string) {
+    if (linkedSessionId(text)) {
+      const range = this.selection();
+      const next = this.read()[range.end] ?? '';
+      // Reuse a following space so the caret lands after it, not before it.
+      if (next === ' ') range.end++;
+      if (next === ' ' || !/[\s.,!?;:…)}\]]/.test(next)) {
+        this.replace(range, `${text} `);
+        return;
+      }
+    }
+    this.insert(text);
   }
 
   /** Puts `text` in place of the selection, as typing would. */
