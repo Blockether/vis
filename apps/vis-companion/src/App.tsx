@@ -1517,7 +1517,6 @@ export function App({ launch = null }: AppProps = {}) {
   const sessionsMounted = routeApplied && conns.length > 0 && !!active;
   const sessionsVisible = isSplit || isListStroke ||
     (!openTarget && shellView === 'sessions' && (!isDesk || isSidebarShown));
-  const actionsInList = sessionsMounted && sessionsVisible;
   // Voice that runs in a session that is not on screen keeps a way back and a way out.
   const voiceConn = voice && conns.find((conn) => normalizeBase(conn.url) === voice.base);
   const isVoiceDocked =
@@ -1563,7 +1562,6 @@ export function App({ launch = null }: AppProps = {}) {
               sidebar={canSplit ? { isShown: isSidebarShown, onToggle: toggleSidebar } : undefined}
               // There is nothing to search until a session list stands behind the dialog.
               onSearch={sessionsMounted ? openSearch : null}
-              onAppSettings={actionsInList ? null : openSettings}
               globalApps={{ apps: listedApps, openId: globalAppId, onOpen: openGlobalApp }}
             />
           )}
@@ -1754,34 +1752,31 @@ interface HeaderProps {
   sidebar?: { isShown: boolean; onToggle: () => void };
   /** Open the search dialog. `null` while there is no session list to search. */
   onSearch: (() => void) | null;
-  onAppSettings: (() => void) | null;
   /** The listed global apps: one icon button each, which opens that app. */
   globalApps?: { apps: readonly LiveView[]; openId: string | null; onOpen: (view: LiveView) => void };
 }
 
-function SessionActions({ onSearch, onAppSettings }: HeaderProps) {
+function SessionActions({ onSearch, onAppSettings }: { onSearch: () => void; onAppSettings: () => void }) {
   return (
     <>
-      {onSearch && (
-        <Button
-          size="icon"
-          variant="ghost"
-          type="button"
-          aria-label="Search sessions"
-          title="Search sessions (/ or C-x s s)"
-          aria-keyshortcuts="/"
-          onClick={onSearch}
-        >
-          <SearchIcon className="size-4" />
-        </Button>
-      )}
+      <Button
+        size="icon"
+        variant="ghost"
+        type="button"
+        aria-label="Search sessions"
+        title="Search sessions (/ or C-x s s)"
+        aria-keyshortcuts="/"
+        onClick={onSearch}
+      >
+        <SearchIcon className="size-4" />
+      </Button>
       <Button
         size="icon"
         variant="ghost"
         type="button"
         aria-label="Open preferences"
         title="Preferences"
-        onClick={onAppSettings ?? undefined}
+        onClick={onAppSettings}
       >
         <SettingsIcon className="size-4" />
       </Button>
@@ -1789,7 +1784,7 @@ function SessionActions({ onSearch, onAppSettings }: HeaderProps) {
   );
 }
 
-export function Header({ sidebar, onSearch, onAppSettings, globalApps }: HeaderProps) {
+export function Header({ sidebar, onSearch, globalApps }: HeaderProps) {
   // `/` opens the search from anywhere on the shell except a field, where it is a
   // character someone is typing. From a field, C-x s s opens it, as in the TUI
   // (`CommandSurface`). A chord with a modifier is never this key. Another dialog
@@ -1912,7 +1907,6 @@ export function Header({ sidebar, onSearch, onAppSettings, globalApps }: HeaderP
               <AppIcon name={view.icon} className="size-4" />
             </Button>
           ))}
-          {onAppSettings && <SessionActions onSearch={onSearch} onAppSettings={onAppSettings} />}
         </div>
       </div>
     </header>

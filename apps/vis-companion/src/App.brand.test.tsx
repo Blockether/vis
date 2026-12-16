@@ -12,7 +12,7 @@ afterEach(() => {
 
 describe('the header of a white label', () => {
   it('shows the brand, its address and its icon links', () => {
-    render(<Header onSearch={null} onAppSettings={() => {}} />);
+    render(<Header onSearch={null} />);
     expect(screen.getByLabelText('Vis').getAttribute('href')).toBeNull();
 
     act(() => {

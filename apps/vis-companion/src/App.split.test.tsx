@@ -83,6 +83,8 @@ describe('a desk keeps the list beside the conversation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Hide the session list' }));
     const toggle = screen.getByRole('button', { name: 'Show the session list' });
     expect(toggle.closest('[data-app-header]')).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'Search sessions' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open preferences' })).toBeNull();
     // With nothing open, putting the list away leaves the empty pane and the
     // bar's explicit way back; it never relabels a list that is still visible.
     expect(screen.getByRole('region', { name: 'No session open' })).toBeVisible();
