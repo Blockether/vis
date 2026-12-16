@@ -206,6 +206,14 @@ pub struct LogQuery {
     pub limit: Option<u64>,
 }
 
+pub(crate) fn verified_blocks_unavailable() -> ApiError {
+    ApiError::new(
+        403,
+        "permission-denied",
+        "Verified block execution is unavailable.",
+    )
+}
+
 /// Runtime-independent hooks. The default does not bind or inspect guest code.
 pub trait SessionHost {
     /// Read the log files of a session. The host reads files, never the store.
@@ -240,6 +248,11 @@ pub trait SessionHost {
         })
     }
 
+    /// Only a confined, isolated executor with scoped callbacks may opt in.
+    fn supports_verified_blocks(&self) -> bool {
+        false
+    }
+
     /// Verified blocks need a host that preserves the authority through native callbacks.
     /// A host without this support must not fall back to the single-user executor.
     fn run_verified_block(
@@ -248,13 +261,7 @@ pub trait SessionHost {
         _session: SessionFacts,
         _code: String,
     ) -> ApiFuture<'_, (String, bool)> {
-        Box::pin(async {
-            Err(ApiError::new(
-                403,
-                "permission-denied",
-                "Verified block execution is unavailable.",
-            ))
-        })
+        Box::pin(async { Err(verified_blocks_unavailable()) })
     }
 
     fn canonical_root(&self, root: String) -> ApiFuture<'_, String> {

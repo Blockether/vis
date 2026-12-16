@@ -211,6 +211,10 @@ fn run_block<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a,
             ) => None,
             _ => return Err(crate::unauthorized()),
         };
+        let host = &g.services().sessions;
+        if actor.is_some() && !host.supports_verified_blocks() {
+            return Err(crate::services::verified_blocks_unavailable());
+        }
         let body = r.body_json().await?;
         let facts = lookup(g, &id)
             .await?
@@ -250,7 +254,6 @@ fn run_block<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a,
             sid: &sid,
             activation: &activation,
         };
-        let host = &g.services().sessions;
         let (result, is_error) = if let Some((gateway, subject, client, credential_id)) = actor {
             let live = std::rc::Rc::new(());
             let authority = VerifiedBlock {

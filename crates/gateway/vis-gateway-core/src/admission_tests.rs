@@ -258,6 +258,10 @@ fn fixture() -> (Gateway, Rc<Source>) {
 }
 
 impl services::SessionHost for Source {
+    fn supports_verified_blocks(&self) -> bool {
+        true
+    }
+
     fn run_block(
         &self,
         _: store::SessionFacts,
@@ -502,6 +506,15 @@ fn revocation_stops_a_suspended_extension_stream_open() {
     let next = gw.extension_session(A, Rc::new(|| true)).unwrap();
     let _stream = ready(next.stream(0)).unwrap();
     assert_eq!(source.published.get(), 1);
+}
+
+#[test]
+fn an_unsupported_host_refuses_a_verified_block_before_reading_it() {
+    let (gw, _) = fixture();
+    let req = event_request("POST", &format!("/v1/sessions/{A}/run"), "a").with_body_reader(
+        Box::pin(async { panic!("unsupported block body was read") }),
+    );
+    assert_eq!(ready(gw.handle(req)).status, 403);
 }
 
 #[test]
