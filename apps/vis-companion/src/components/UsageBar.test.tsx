@@ -46,7 +46,8 @@ it('shows one compact row per provider with the reset for the lowest limit', asy
   expect(panel.getByText('40%')).toBeTruthy();
   expect(panel.queryByLabelText('Refresh usage')).toBeNull();
   expect(panel.getByText('40%').nextElementSibling).toBe(panel.getByText('5d 1h'));
-  expect(panel.getByText('99%').nextElementSibling?.textContent).toBe('');
+  expect(panel.getByText('5d 1h').querySelector('svg')).toBeTruthy();
+  expect(panel.getByText('99%').nextElementSibling?.childNodes.length).toBe(0);
   expect(panel.queryByRole('tablist')).toBeNull();
   expect(panel.queryByText('Usage')).toBeNull();
   expect(panel.queryByText('Credits')).toBeNull();

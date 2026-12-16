@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useClock } from '../lib/clock';
 import type { GatewayClient } from '../lib/gateway';
 import type { ProviderLimitRow, RouterProvider } from '../lib/types';
-import { AlertIcon, ChevronIcon } from './icons';
+import { AlertIcon, AppIcon, ChevronIcon } from './icons';
 import { legacyQuotaValue } from './provider-limits';
 import { useProviderFleet } from './ProviderAuth';
 import { ButtonBase } from './ui/button';
@@ -124,8 +124,11 @@ export function UsageBar({ client, sessionId, onManage }: {
                       <span className={`block h-full ${lowest.left <= 10 ? 'bg-warn' : 'bg-muted'}`} style={{ width: `${lowest.left}%` }} />
                     </span>
                     <span className="w-10 text-right tabular-nums" title={`${lowest.row.presentation?.label} left`}>{lowest.left}%</span>
-                    <span className="w-[7ch] shrink-0 whitespace-nowrap text-right text-meta text-muted" title={reset && reset > now ? 'Resets in' : undefined}>
-                      {reset && reset > now ? resetIn(reset - now) : null}
+                    <span className="flex w-[calc(7ch+1rem)] shrink-0 items-center justify-between gap-1 whitespace-nowrap text-meta text-muted" title={reset && reset > now ? 'Resets in' : undefined}>
+                      {reset && reset > now ? <>
+                        <AppIcon name="clock" className="size-3 shrink-0" />
+                        {resetIn(reset - now)}
+                      </> : null}
                     </span>
                   </>}
                 </ButtonBase>
