@@ -7,6 +7,8 @@ use vis_extension::{CallContext, Result};
 pub struct Affected {
     /// Opaque snapshot token. Do not compare tokens from different checkouts.
     pub revision: String,
+    /// Monotonic within this live checkout journal, even after reverting an edit.
+    pub sequence: u64,
     /// Slash-separated paths relative to the session root. Renames include both names.
     pub paths: Vec<String>,
     /// If false, do not narrow checks or rely on an old REPL snapshot.
@@ -51,6 +53,18 @@ pub async fn acquire_build(cx: &CallContext, interactive: bool) -> Result<()> {
         "acquire"
     };
     cx.host_call("language-build", op).await
+}
+
+/// Try to reserve a detached warmup. The driver creates this completion file
+/// when ready or on exit. A busy scheduler returns None without queuing.
+pub async fn try_warmup(cx: &CallContext) -> Result<Option<String>> {
+    cx.host_call("language-build", "warmup").await
+}
+
+/// Release the caller's detached reservation when startup fails or is stopped.
+pub async fn finish_warmup(cx: &CallContext, marker: &str) -> Result<()> {
+    cx.host_call("language-build", serde_json::json!({"warmed":marker}))
+        .await
 }
 
 /// Yield the slot early, e.g. before waiting for interactive input.

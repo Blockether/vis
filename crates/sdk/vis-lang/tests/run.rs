@@ -36,6 +36,9 @@ async fn coordinate(cx: &CallContext, _: Empty) -> Result<Value> {
     assert!(delta.paths.is_empty());
     let notice = vis_lang::wait_for_changes(cx, &changes.revision, 500).await?;
     assert_eq!(notice.paths, ["new.rs"]);
+    assert!(notice.sequence > changes.sequence);
+    let marker = vis_lang::try_warmup(cx).await?.unwrap();
+    vis_lang::finish_warmup(cx, &marker).await?;
     vis_lang::acquire_build(cx, true).await?;
     let status = vis_lang::build_status(cx).await?;
     vis_lang::release_build(cx).await?;
@@ -53,20 +56,22 @@ async fn language_services_use_the_bound_call() {
                 .await
                 .unwrap();
             let call = host.call("one", "coordinate", json!({})).await.unwrap();
-            let changes = json!({"revision":"r","complete":true,"paths":["gone.rs"]});
+            let changes = json!({"revision":"r","sequence":1,"complete":true,"paths":["gone.rs"]});
             let status = json!({"active":true,"waiting":0,"workers":2});
             for (service, payload, answer) in [
                 ("language-affected", Value::Null, changes.clone()),
                 (
                     "language-affected",
                     json!("r"),
-                    json!({"revision":"r","complete":true,"paths":[]}),
+                    json!({"revision":"r","sequence":1,"complete":true,"paths":[]}),
                 ),
                 (
                     "language-affected",
                     json!({"since":"r","wait_ms":500}),
-                    json!({"revision":"s","complete":true,"paths":["new.rs"]}),
+                    json!({"revision":"s","sequence":2,"complete":true,"paths":["new.rs"]}),
                 ),
+                ("language-build", json!("warmup"), json!("marker")),
+                ("language-build", json!({"warmed":"marker"}), Value::Null),
                 ("language-build", json!("interactive"), Value::Null),
                 ("language-build", json!("status"), status.clone()),
                 ("language-build", json!("release"), Value::Null),
