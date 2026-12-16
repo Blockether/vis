@@ -1,5 +1,5 @@
-import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { holdRows, type HeldRow } from '../lib/background-rows';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { holdRows } from '../lib/background-rows';
 import { useClock } from '../lib/clock';
 import type { BackgroundTask, GatewayClient } from '../lib/gateway';
 import type { LiveView } from '../lib/live-view';
@@ -9,17 +9,13 @@ import { chordLabel, KEYMAP_VERBS } from '../lib/keymap';
 import { DropdownMenuNote } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';
 import { Kbd } from '@/components/ui/kbd';
-import { cn } from '@/lib/utils';
-
-// The task name opens output and truncates inside its column.
-const BACKGROUND_TASK_NAME_CLASS =
-  'block w-full truncate text-left font-bold focus-visible:outline-none';
+import { CopyButton } from '@/components/ui/copy-button';
+import { Dialog, DialogContent } from '@/components/ui/dialog';
+import { ChevronIcon, FullScreenIcon, SidebarTabIcon, StopIcon } from './icons';
 
 const TOGGLE = 'background-tasks';
 const STOP_ALL = 'background-stop-all';
 const stopAllChord = chordLabel(KEYMAP_VERBS.find((verb) => verb.id === STOP_ALL)!);
-
-const keys = (enter: string): readonly [string, string][] => [['ArrowDown', 'select'], ['x', 'stop'], ['Enter', enter], ['Escape', 'hide']];
 
 // Read the output of an open Task this often.
 const OUTPUT_POLL_MS = 1000;
@@ -106,7 +102,7 @@ export function BackgroundTasks(props: BackgroundProps & { children: (panel: Rea
   ) : null);
 }
 
-type Detail = BackgroundTask | 'confirm' | null;
+type Detail = 'list' | 'confirm' | null;
 
 function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, agents, now, detail, setDetail, onClose }: BackgroundProps & {
   tasks: readonly BackgroundTask[];
@@ -116,14 +112,15 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
   setDetail: (value: Detail) => void;
 }) {
   const confirming = detail === 'confirm';
-  const output = confirming ? null : detail;
+  const choosing = detail === 'list';
   const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
   const [held, setHeld] = useState(() => holdRows([], tasks, now));
   const [selectedId, setSelectedId] = useState(held[0]?.task.id);
   const content = useRef<HTMLDivElement>(null);
   const scrollFromBottom = useRef<number | null>(null);
-  const currentId = selectedId ?? held[0]?.task.id;
+  const current = held.find(({ task }) => task.id === selectedId) ?? held[0];
+  const currentId = current?.task.id;
   const clock = useClock(true);
   const running = held.flatMap(({ task, endedAt }) => endedAt === undefined ? [task] : []);
   const canStopAll = running.length + agents.length > 0;
@@ -133,11 +130,11 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
   useLayoutEffect(() => {
     const scroller = content.current;
     // When the panel reaches its height limit, keep the old rows in view.
-    if (scroller) {
+    if (scroller && choosing) {
       scrollFromBottom.current = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
     }
     setHeld((rows) => holdRows(rows, tasks, now));
-  }, [tasks, now]);
+  }, [tasks, now, choosing]);
 
   useLayoutEffect(() => {
     const scroller = content.current;
@@ -171,10 +168,10 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
   }
 
   useEffect(() => {
-    if (!confirming) {
+    if (choosing) {
       content.current?.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: 'nearest' });
     }
-  }, [confirming, currentId]);
+  }, [choosing, currentId]);
 
   function openView(task: BackgroundTask) {
     const view = views.find((item) => task.view_ids.includes(item.id));
@@ -185,8 +182,6 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
 
   const viewIds = new Set(views.map((item) => item.id));
   const hasView = (task: BackgroundTask) => task.view_ids.some((id) => viewIds.has(id));
-  const outputEnded = output ? held.find(({ task }) => task.id === output.id)?.endedAt !== undefined : false;
-
   const scope = `Stop ${count(running.length, 'task')}${agents.length ? ` and ${count(agents.length, 'agent')}` : ''}?`;
 
   useEffect(() => {
@@ -196,26 +191,25 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
       if (!content.current?.contains(target)) return;
       // Enter on a button activates that button, including the No button.
       if (event.key === 'Enter' && target?.closest('button') && content.current?.contains(target)) return;
-      if (output) {
-        if (event.key === 'Escape') setDetail(null);
-        else return;
-      } else if (confirming) {
+      if (confirming) {
         if (event.key === 'Enter') {
           if (!event.repeat) stopAll();
         } else if (event.key === 'Escape') setDetail(null);
         else return;
       } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         const step = event.key === 'ArrowDown' ? 1 : -1;
-        const current = held.findIndex(({ task }) => task.id === currentId);
-        if (current >= 0) setSelectedId(held[(current + step + held.length) % held.length].task.id);
+        const index = held.findIndex(({ task }) => task.id === currentId);
+        if (index >= 0) setSelectedId(held[(index + step + held.length) % held.length].task.id);
       } else if (event.key === 'x' || event.key === 'Enter') {
-        const row = held.find(({ task }) => task.id === currentId);
+        const row = current;
         if (row && event.key === 'Enter') {
           if (row.endedAt === undefined && hasView(row.task)) openView(row.task);
-          else setDetail(row.task);
+          else setDetail(choosing ? null : 'list');
         } else if (row && row.endedAt === undefined && !event.repeat) void cancel(row.task);
-      } else if (event.key === 'Escape') onClose();
-      else return;
+      } else if (event.key === 'Escape') {
+        if (choosing) setDetail(null);
+        else onClose();
+      } else return;
       event.preventDefault();
       event.stopPropagation();
     };
@@ -223,82 +217,63 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
     return () => window.removeEventListener('keydown', onKey, true);
   });
 
-  const current = held.find(({ task }) => task.id === currentId);
+  const rows = choosing ? held : current ? [current] : [];
   return (
     <div ref={content} role="region" aria-label="Processes" tabIndex={-1}
-      className="min-h-0 flex-1 overflow-y-auto outline-none [overflow-anchor:none]">
-      {output ? <TaskOutput client={client} sid={sid} task={output} ended={outputEnded} onBack={() => setDetail(null)} /> : (
-        <>
-          {!held.length && <DropdownMenuNote>No running processes.</DropdownMenuNote>}
-          {held.map(({ task, endedAt }) => (
-            <BackgroundRow key={task.id} task={task} time={elapsed(task.started_at, endedAt ?? clock)} isEnded={endedAt !== undefined}
-              isCurrent={!confirming && task.id === currentId} isCancelling={pending.has(task.id) || !!task.cancel_reason}
-              onSelect={() => {
+      className="flex min-h-0 flex-1 flex-col overflow-y-auto font-mono text-ui outline-none [overflow-anchor:none]">
+      {!held.length && !confirming && <DropdownMenuNote>No running processes.</DropdownMenuNote>}
+      {!confirming && rows.map(({ task, endedAt }) => {
+        const name = label(task);
+        const ended = endedAt !== undefined;
+        const stopping = pending.has(task.id) || !!task.cancel_reason;
+        const selected = task.id === currentId;
+        return (
+          <div key={task.id} aria-current={selected || undefined}
+            className={`flex min-h-12 shrink-0 items-center gap-2 border-b border-edge px-3 sm:px-4 ${choosing && selected ? 'bg-hover' : ''}`}>
+            <Button variant="plain" nativeClick title={name} aria-expanded={selected ? choosing : undefined}
+              className="flex min-w-0 flex-1 items-center gap-2 self-stretch text-left font-bold hover:text-accent-ink"
+              onClick={() => {
                 setSelectedId(task.id);
-                if (endedAt === undefined && hasView(task)) openView(task);
-                else setDetail(task);
-              }}
-              onStop={() => void cancel(task)} />
-          ))}
-          {error && <DropdownMenuNote><span role="alert">{error}</span></DropdownMenuNote>}
-          {(held.length > 0 || confirming) && (
-            <ListFooter showStopAll={showStopAll} confirming={confirming} canStopAll={canStopAll} scope={scope}
-              enter={enterAction(current, hasView)} onAsk={() => setDetail('confirm')} onYes={stopAll} onNo={() => setDetail(null)} />
-          )}
-        </>
+                setDetail(choosing ? null : 'list');
+              }}>
+              <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${ended ? 'bg-muted' : stopping ? 'bg-warn' : 'bg-ok'}`} />
+              <span className="truncate">{name}</span>
+              {!choosing && <ChevronIcon open className="size-3.5" />}
+            </Button>
+            <span className="whitespace-nowrap text-meta tabular-nums text-dialog-hint">{elapsed(task.started_at, endedAt ?? clock)}</span>
+            {ended ? <span className="text-dialog-hint">ended</span> : (
+              <Button variant="outline" size="sm" className="inline-flex shrink-0 items-center gap-1.5 border-err-ink/40 text-err-ink enabled:hover:bg-err-surface"
+                aria-label={`Stop ${name}`} aria-keyshortcuts={selected ? 'x' : undefined} disabled={stopping} onClick={() => void cancel(task)}>
+                <StopIcon className="size-2" />{stopping ? 'Stopping…' : 'Stop'}
+              </Button>
+            )}
+          </div>
+        );
+      })}
+      {error && <DropdownMenuNote><span role="alert">{error}</span></DropdownMenuNote>}
+      {choosing && <Button variant="ghost" size="sm" className="my-2 self-center" onClick={() => setDetail(null)}>Back to output</Button>}
+      {(choosing || confirming) && showStopAll && (
+        <ListFooter confirming={confirming} canStopAll={canStopAll} scope={scope}
+          onAsk={() => setDetail('confirm')} onYes={stopAll} onNo={() => setDetail(null)} />
+      )}
+      {!detail && current && (
+        <TaskOutput key={current.task.id} client={client} sid={sid} task={current.task} ended={current.endedAt !== undefined}
+          position={`${held.indexOf(current) + 1} of ${held.length}`}
+          onOpenView={current.endedAt === undefined && hasView(current.task) ? () => openView(current.task) : undefined} />
       )}
     </div>
   );
 }
 
-// The rows of the list are a table, as the team table: KIND, COMMAND, TIME and the stop action,
-// with a hairline after each cell but the last.
-const ROW = 'grid grid-cols-[4ch_minmax(0,1fr)_8ch_9ch] items-baseline gap-x-3 border-b border-edge px-3 py-1 font-mono text-meta';
-const CELL_RULE = 'relative self-stretch after:absolute after:-inset-y-1 after:-right-1.5 after:w-px after:bg-edge';
-
-type RowProps = {
-  task: BackgroundTask; time?: string; isEnded: boolean; isCurrent: boolean; isCancelling: boolean;
-  onSelect: () => void; onStop: () => void;
-};
-
-function BackgroundRow({ task, time, isEnded, isCurrent, isCancelling, onSelect, onStop }: RowProps) {
-  const name = label(task);
-  return (
-    <div aria-current={isCurrent || undefined} className={`${ROW} ${isCurrent ? 'bg-hover' : ''}`}>
-      <span className={`uppercase text-dialog-hint ${CELL_RULE}`}>{task.kind}</span>
-      <span className={`min-w-0 ${CELL_RULE}`}>
-        <Button variant="plain" nativeClick title={name} onClick={onSelect}
-          className={cn(BACKGROUND_TASK_NAME_CLASS, isEnded ? 'text-dialog-hint' : 'text-white mouse:hover:text-accent-ink')}>
-          {name}
-        </Button>
-      </span>
-      <span className={`whitespace-nowrap text-right tabular-nums text-dialog-hint ${CELL_RULE}`}>{time}</span>
-      <span className="flex justify-end">
-        {isEnded
-          ? <span className="text-dialog-hint">ended</span>
-          : (
-            <Button variant="ghost" size="inline" className="-my-0.5" aria-label={`Stop ${name}`}
-              aria-keyshortcuts={isCurrent ? 'x' : undefined} disabled={isCancelling} onClick={onStop}>
-              <span className={`underline underline-offset-2 ${isCurrent ? 'text-err-ink' : 'text-dialog-foreground'}`}>
-                {isCancelling ? 'stopping…' : 'stop'}
-              </span>
-            </Button>
-          )}
-      </span>
-    </div>
-  );
-}
-
 type FooterProps = {
-  showStopAll: boolean; confirming: boolean; canStopAll: boolean; scope: string; enter: string;
+  confirming: boolean; canStopAll: boolean; scope: string;
   onAsk: () => void; onYes: () => void; onNo: () => void;
 };
 
-// Stop all, its question and the key line under the rows.
-function ListFooter({ showStopAll, confirming, canStopAll, scope, enter, onAsk, onYes, onNo }: FooterProps) {
+function ListFooter({ confirming, canStopAll, scope, onAsk, onYes, onNo }: FooterProps) {
   return (
     <>
-      {showStopAll && <div className="-mt-px flex justify-center border-t border-edge-strong px-3 py-2 font-mono text-meta">
+      <div className="-mt-px flex justify-center border-t border-edge-strong px-3 py-2 font-mono text-meta">
         {confirming
           ? <span role="alert" className="font-bold text-err-ink">{scope}</span>
           : (
@@ -307,7 +282,7 @@ function ListFooter({ showStopAll, confirming, canStopAll, scope, enter, onAsk, 
               <span className="hidden font-normal text-dialog-hint mouse:inline">({stopAllChord})</span>
             </Button>
           )}
-      </div>}
+      </div>
       {confirming && (
         <div className="flex items-center justify-center gap-4 border-t border-edge-strong px-3 py-2 font-mono text-meta">
           <Button variant="ghost" size="inline" className="gap-1.5 font-normal" disabled={!canStopAll} onClick={onYes}>
@@ -319,24 +294,8 @@ function ListFooter({ showStopAll, confirming, canStopAll, scope, enter, onAsk, 
           </Button>
         </div>
       )}
-      {!confirming && <p className={`${showStopAll ? '' : '-mt-px'} hidden flex-wrap items-baseline justify-center gap-x-2.5 gap-y-1 border-t border-edge-strong px-3 py-2 font-mono text-meta text-dialog-hint mouse:flex`}>
-        {keys(enter).map(([key, action], index) => (
-          <Fragment key={key}>
-            {index > 0 && <span aria-hidden="true">·</span>}
-            <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap">
-              {key === 'ArrowDown' ? <span><Kbd keyName="ArrowUp" size="text" /><Kbd keyName="ArrowDown" size="text" /></span> : <Kbd keyName={key} size="text" />}
-              <span className="italic">{action}</span>
-            </span>
-          </Fragment>
-        ))}
-      </p>}
     </>
   );
-}
-
-// Enter opens the view of a running row, else the output of its Task.
-function enterAction(row: HeldRow | undefined, hasView: (task: BackgroundTask) => boolean): string {
-  return row && row.endedAt === undefined && hasView(row.task) ? 'open' : 'output';
 }
 
 function pollTaskOutput(read: () => Promise<readonly string[] | null>, ended: boolean,
@@ -371,38 +330,65 @@ function pollTaskOutput(read: () => Promise<readonly string[] | null>, ended: bo
   return () => { live = false; window.clearTimeout(timer); };
 }
 
-// Read output only while it is open. Quiet output gets a slower poll.
-function TaskOutput({ client, sid, task, ended, onBack }: { onBack: () => void; client: GatewayClient; sid: string; task: BackgroundTask; ended: boolean }) {
+type OutputProps = {
+  client: GatewayClient;
+  sid: string;
+  task: BackgroundTask;
+  ended: boolean;
+  position: string;
+  onOpenView?: () => void;
+};
+
+function TaskOutput({ client, sid, task, ended, position, onOpenView }: OutputProps) {
   const [lines, setLines] = useState<readonly string[] | null>();
   const [failed, setFailed] = useState(false);
-  const end = useRef<HTMLSpanElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const viewport = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
   useEffect(() => pollTaskOutput(() => client.taskLog(sid, task.id), ended, setLines, setFailed),
     [client, sid, task.id, ended]);
   useLayoutEffect(() => {
-    end.current?.scrollIntoView?.({ block: 'end' });
-  }, [lines]);
+    const node = viewport.current;
+    if (node && follow.current) node.scrollTop = node.scrollHeight;
+  }, [lines, expanded]);
+
   const name = label(task);
-  return (
-    <>
-      <div className="sticky top-0 flex items-center gap-2 border-b border-edge-strong bg-panel px-3 py-2 font-mono text-ui font-bold text-white">
-        <Button variant="ghost" size="inline" onClick={onBack}>Back</Button>
-        <span className="block truncate" title={name}>{name}</span>
+  const text = lines?.join('\n') ?? '';
+  const output = (
+    <div data-theme="blockether-dark" className="flex min-h-0 flex-1 flex-col bg-code font-mono text-ui text-code-foreground">
+      <div ref={viewport} className="min-h-0 flex-1 overflow-auto overscroll-contain px-4 pt-4 leading-5"
+        onScroll={({ currentTarget: node }) => {
+          follow.current = node.scrollHeight - node.clientHeight - node.scrollTop < 4;
+        }}>
+        <div className="mb-4 break-all font-bold"><span aria-hidden className="text-accent">{task.kind === 'shell' ? '$' : '›'} </span>{name}</div>
+        {failed && <p role="alert" className="text-code-error">Could not read the output.</p>}
+        <div className="text-code-duration">
+          {lines === undefined && !failed && 'Reading the output…'}
+          {lines === null && 'This task keeps no output.'}
+          {lines?.length === 0 && (ended ? 'No output.' : 'No output yet.')}
+        </div>
+        {text && <pre aria-label={`Output of ${name}`} className="m-0 whitespace-pre-wrap break-all font-mono">{text}</pre>}
+        {!ended && !failed && lines != null && <span aria-hidden className="inline-block h-3.5 w-2 bg-accent align-middle" />}
       </div>
-      {failed && <DropdownMenuNote><span role="alert">Could not read the output.</span></DropdownMenuNote>}
-      {lines === undefined && !failed && <DropdownMenuNote>Reading the output…</DropdownMenuNote>}
-      {lines === null && <DropdownMenuNote>This task keeps no output.</DropdownMenuNote>}
-      {lines?.length === 0 && <DropdownMenuNote>No output yet.</DropdownMenuNote>}
-      {!!lines?.length && (
-        <pre aria-label={`Output of ${name}`} className="m-0 whitespace-pre-wrap break-all px-3 py-2 font-mono text-meta text-dialog-foreground">
-          {lines.join('\n')}
-          <span ref={end} />
-        </pre>
-      )}
-      <p className="hidden flex-wrap items-baseline justify-center gap-x-2.5 gap-y-1 border-t border-edge-strong px-3 py-2 font-mono text-meta text-dialog-hint mouse:flex">
-        <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap">
-          <Kbd keyName="Escape" size="text" /><span className="italic">back</span>
-        </span>
-      </p>
-    </>
+      <div className="flex shrink-0 items-center gap-2 px-4 py-2 text-meta text-dialog-hint">
+        <SidebarTabIcon tab="processes" />
+        <span className="flex-1 truncate"><span className="capitalize">{task.kind}</span> · {position}</span>
+        {onOpenView && <Button variant="ghost" size="sm" onClick={onOpenView}>Open view</Button>}
+        <CopyButton label="Copy output" value={text} disabled={!text} size="sm" />
+        {!expanded && (
+          <Button variant="ghost" size="icon" aria-label="Expand output" title="Expand output" onClick={() => setExpanded(true)}>
+            <FullScreenIcon className="size-3.5" />
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+  if (!expanded) return output;
+  return (
+    <Dialog variant="split" onOpenChange={setExpanded}>
+      <DialogContent title={name} manageFocus closeLabel="Collapse output" onClose={() => setExpanded(false)}>
+        {output}
+      </DialogContent>
+    </Dialog>
   );
 }

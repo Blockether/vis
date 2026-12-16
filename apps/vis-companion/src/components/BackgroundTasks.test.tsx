@@ -19,6 +19,7 @@ const row = (id: string, label: string, fields: Partial<BackgroundTask> = {}) =>
   ...fixture, id, label, name: `${id} tool`, state: 'running', started_at: Date.now(), ...fields,
 });
 const openPanel = () => fireEvent.click(screen.getByRole('button', { name: 'Processes' }));
+const chooseProcess = () => fireEvent.click(within(panel()).getByRole('button', { expanded: false }));
 const panel = () => screen.getByRole('region', { name: 'Processes' });
 const key = (key: string, modifiers: KeyboardEventInit = {}) =>
   fireEvent.keyDown(document.activeElement ?? document.body, { key, ...modifiers });
@@ -66,6 +67,24 @@ async function mount(tasks: readonly BackgroundTask[], options: {
   push({ type: 'session.detail', attach_id: 1, tasks_seq: 0, tasks: [...tasks] });
   return { cancelTask, onOpenView, push, registry };
 }
+
+it('streams only the selected process and ignores late output after switching', async () => {
+  let finish!: (lines: string[]) => void;
+  const taskLog = vi.fn(async (_sid: string, id: string) => id === 't1'
+    ? new Promise<string[]>((resolve) => { finish = resolve; }) : ['ready']);
+  await mount([row('t1', 'Watch', { started_at: 20 }), row('t2', 'Build', { started_at: 10 })], { taskLog });
+  expect(taskLog).not.toHaveBeenCalled();
+  openPanel();
+  expect(taskLog.mock.calls).toEqual([[sid, 't1']]);
+  key('ArrowDown');
+  expect(await screen.findByLabelText('Output of Build')).toHaveTextContent('ready');
+  await act(async () => finish(['old log']));
+  expect(panel()).not.toHaveTextContent('old log');
+  expect(screen.getByRole('button', { name: 'Copy output' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Expand output' }));
+  expect(screen.getByRole('dialog')).toHaveTextContent('ready');
+  expect(taskLog).toHaveBeenCalledTimes(2);
+});
 
 it('prepends new Tasks newest first and holds ended rows at their first end time', async () => {
   const older = row('t1', 'Older', { started_at: 20 });
@@ -149,6 +168,7 @@ it('stops only the selected Task with x and keeps it disabled until it ends', as
   const selected = panel().querySelector('[aria-current="true"]');
   expect(selected).toHaveTextContent('List files');
   expect(selected).toHaveTextContent('ended');
+  chooseProcess();
   expect(stop('Watch files')).toBeEnabled();
 });
 
@@ -161,6 +181,7 @@ it('keeps ended rows in place and retains the selected Task across arrivals and 
   const third = row('t3', 'Third', { started_at: now });
   const { cancelTask, onOpenView, push } = await mount([first, second], { views: [view] });
   openPanel();
+  chooseProcess();
   const rows = () => within(panel()).getAllByText(/^(First|Second|Third)$/);
   const selected = () => panel().querySelector('[aria-current="true"]');
   const [, secondLabel] = rows();
@@ -191,12 +212,14 @@ it('keeps ended rows in place and retains the selected Task across arrivals and 
   expect(cancelTask).toHaveBeenNthCalledWith(2, sid, 't2');
   key('Escape');
   openPanel();
+  chooseProcess();
   expect(rows().map((node) => node.textContent)).toEqual(['Third', 'Second']);
 });
 
 it('keeps the scroll offset from the bottom when a new Task makes the list taller than its panel', async () => {
   const { push } = await mount([row('t1', 'Watch files')]);
   openPanel();
+  chooseProcess();
   const scroller = panel();
   Object.defineProperties(scroller, {
     clientHeight: { get: () => 100 },
@@ -211,9 +234,10 @@ it('keeps the scroll offset from the bottom when a new Task makes the list talle
 it('opens output on click and returns to the selected row', async () => {
   await mount([row('t1', 'Watch files', { started_at: 20 }), row('t2', 'Tests', { started_at: 10 })]);
   openPanel();
+  chooseProcess();
   fireEvent.click(within(panel()).getByRole('button', { name: 'Tests' }));
   expect(await screen.findByText('This task keeps no output.')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  chooseProcess();
   expect(panel().querySelector('[aria-current="true"]')).toHaveTextContent('Tests');
 });
 
@@ -273,19 +297,21 @@ it('shows stop all only for more than one row, also when subagents run', async (
   cleanups.splice(0).forEach((cleanup) => cleanup());
   await mount([row('t1', 'Watch files'), row('t3', 'Build')]);
   openPanel();
+  chooseProcess();
   expect(within(panel()).getByRole('button', { name: /stop all/ })).toBeEnabled();
 });
 
-it('shows the output of a Task without a view with Enter, and Escape goes back to the list', async () => {
+it('opens output immediately and returns from the switcher with Escape', async () => {
   const taskLog = vi.fn(async () => ['building', 'done']);
   await mount([row('t1', 'make', { kind: 'shell' })], { taskLog });
-  openPanel();
-  await act(async () => key('Enter'));
+  await act(async () => openPanel());
   expect(taskLog).toHaveBeenCalledWith(sid, 't1');
   expect(within(panel()).getByLabelText('Output of make')).toHaveTextContent('building done');
-  key('Escape');
+  key('Enter');
   expect(within(panel()).queryByLabelText('Output of make')).toBeNull();
   expect(stop('make')).toBeInTheDocument();
+  await act(async () => key('Escape'));
+  expect(within(panel()).getByLabelText('Output of make')).toHaveTextContent('building done');
   key('Escape');
   expect(screen.queryByRole('region', { name: 'Processes' })).toBeNull();
 });
@@ -293,6 +319,7 @@ it('shows the output of a Task without a view with Enter, and Escape goes back t
 it('does not stop work when Enter activates the No button', async () => {
   const { cancelTask } = await mount([row('t1', 'Watch files'), row('t2', 'List files')]);
   openPanel();
+  chooseProcess();
   fireEvent.click(within(panel()).getByRole('button', { name: /stop all/ }));
   within(panel()).getByRole('button', { name: /no$/ }).focus();
   await userEvent.keyboard('{Enter}');
@@ -354,8 +381,7 @@ it('backs off unchanged output and stops polling after Escape', async () => {
   vi.useFakeTimers();
   const taskLog = vi.fn(async () => ['still building']);
   await mount([row('t1', 'make', { kind: 'shell' })], { taskLog });
-  openPanel();
-  await act(async () => key('Enter'));
+  await act(async () => openPanel());
   expect(taskLog).toHaveBeenCalledOnce();
   await act(() => vi.advanceTimersByTimeAsync(7_000));
   expect(taskLog).toHaveBeenCalledTimes(4);
