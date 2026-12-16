@@ -103,33 +103,7 @@ pub(super) fn route<'a>(
     })
 }
 
-pub async fn agent_can_read_history(g: &Gateway, actor: &str) -> Result<bool, ApiError> {
-    Ok(read_access(g, actor).await? != ReadAccess::Disabled)
-}
-
-#[derive(PartialEq, Eq)]
-enum ReadAccess {
-    Disabled,
-    Parent(String),
-    Enabled,
-}
-
-async fn read_access(g: &Gateway, actor: &str) -> Result<ReadAccess, ApiError> {
-    if crate::routes::settings::effective_setting(g, Some(actor), "introspection").await?
-        == Some(Value::Bool(true))
-    {
-        return Ok(ReadAccess::Enabled);
-    }
-    Ok(g.services()
-        .store
-        .agent_get(actor.to_owned())
-        .await?
-        .as_ref()
-        .and_then(|row| row.get("parent_id")?.as_str())
-        .map_or(ReadAccess::Disabled, |id| ReadAccess::Parent(id.into())))
-}
-
-/// Read the same projection as the inspect route under the calling agent's grants.
+/// Read the inspect route's projection for the current or named session.
 pub async fn read_agent_history(
     g: &Gateway,
     actor: &str,
@@ -137,17 +111,6 @@ pub async fn read_agent_history(
     fields: &Selectors,
 ) -> Result<Value, ApiError> {
     let target = crate::agents::resolve(g, actor, target.unwrap_or(actor)).await?;
-    match read_access(g, actor).await? {
-        ReadAccess::Enabled => (),
-        ReadAccess::Parent(parent) if parent.eq_ignore_ascii_case(&target) => (),
-        ReadAccess::Disabled | ReadAccess::Parent(_) => {
-            return Err(ApiError::new(
-                403,
-                "history-forbidden",
-                "Session introspection is off. Only a subagent may read its immediate parent.",
-            ));
-        }
-    }
     inspect(g, &target, fields).await
 }
 

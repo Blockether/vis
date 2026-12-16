@@ -619,7 +619,7 @@ turn = Session.get(session_id).inspect(turn=2)["turn"]
 print(turn["answer"])
 ```
 
-The result matches [`Session.inspect` in an extension](extension-api.md#find-and-read-sessions). It needs no `introspection`. Unsupported parameters for a view return 400 `invalid-request`.
+The result matches [`Session.inspect` in an extension](extension-api.md#find-and-read-sessions). Unsupported parameters for a view return 400 `invalid-request`.
 
 | Parameter | Effect |
 |---|---|

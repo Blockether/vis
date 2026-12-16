@@ -48,9 +48,7 @@ impl BuiltinGuides {
         Self {
             council,
             mcp,
-            history: vis_gateway_core::agent_can_read_history(&gw, &facts.session.id)
-                .await
-                .unwrap_or(false),
+            history: true,
             skills: None,
         }
     }

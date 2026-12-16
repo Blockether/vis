@@ -8,7 +8,7 @@ After a phase of work, ask Vis for a **fold**.
 
 > Summarize what we learned and what remains open, then continue with the fix.
 
-A fold replaces completed steps in context with conclusions, open questions, files, and test state. With introspection on, `read_session()` reads saved steps without restoring them to context. Wait until a phase is done. Folding every small call can hurt cache reuse.
+A fold replaces completed steps in context with conclusions, open questions, files, and test state. `read_session()` reads saved steps without restoring them to context. Wait until a phase is done. Folding every small call can hurt cache reuse.
 
 ## Reuse another session's findings
 

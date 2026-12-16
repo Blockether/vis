@@ -1906,50 +1906,18 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
         Some("session_inspect"),
     )
     .await;
-    // The session worker reads the same persisted projection as the HTTP API,
-    // and a session setting change takes effect on its next call.
     let sid = created["id"].as_str().unwrap();
+    assert_eq!(
+        vis_gateway_core::session_setting(&g, sid, "introspection")
+            .await
+            .unwrap_err()
+            .status,
+        404
+    );
     let fields = [("turn", "1"), ("offset", "4"), ("limit", "6")]
         .map(|(key, value)| (key.to_owned(), value.to_owned()))
         .into_iter()
         .collect();
-    call(
-        &g,
-        "POST",
-        "/v1/settings",
-        json!({"scope":"session","target_id":sid,
-        "id":"introspection","action":"value","value":false}),
-        200,
-        Some("setting"),
-    )
-    .await;
-    assert!(
-        !vis_gateway_core::agent_can_read_history(&g, sid)
-            .await
-            .unwrap()
-    );
-    assert_eq!(
-        vis_gateway_core::read_agent_history(&g, sid, None, &fields)
-            .await
-            .unwrap_err()
-            .status,
-        403
-    );
-    call(
-        &g,
-        "POST",
-        "/v1/settings",
-        json!({"scope":"session","target_id":sid,
-        "id":"introspection","action":"value","value":true}),
-        200,
-        Some("setting"),
-    )
-    .await;
-    assert!(
-        vis_gateway_core::agent_can_read_history(&g, sid)
-            .await
-            .unwrap()
-    );
     let marked = format!("vis_session_id#{sid}");
     assert_eq!(
         vis_gateway_core::read_agent_history(&g, sid, Some(&marked), &fields)

@@ -1806,9 +1806,7 @@ impl LazyWorker {
             bindings = super::callbacks::Bindings::from_client(&gw, sid);
             bindings.council = true;
             bindings.subagents = true;
-            bindings.history = vis_gateway_core::agent_can_read_history(&gw, sid)
-                .await
-                .unwrap_or(false);
+            bindings.history = true;
             bindings.manual_history = (!self.live_turn).then(|| self.attachment_owner.clone());
             bindings.goal = true;
             bindings.task_door = true;

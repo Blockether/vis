@@ -993,7 +993,6 @@ Run `/reload` after editing `toggles`.
 ```yaml
 toggles:
   bash: false           # default true; removes bash(...) from the sandbox
-  introspection: true   # default true; lets the agent read saved sessions on this gateway
   council: true         # default true; classified project messages, replies and explicit pings
   automations: true     # default false; lets schedules and webhooks start turns (see automations.md)
 ```

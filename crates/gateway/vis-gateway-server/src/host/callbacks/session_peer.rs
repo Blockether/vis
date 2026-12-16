@@ -260,7 +260,7 @@ impl Services {
         reply.waiting(false);
         if reply.live() && !admission.cancel.flag.is_cancelled() {
             // Re-read authority after waits and before sending a result.
-            let result = match self.authorize(ticket, &tool).await {
+            let result = match self.authorize(ticket, &tool) {
                 Ok(_) => result,
                 Err(error) => Err(error),
             };
@@ -270,18 +270,14 @@ impl Services {
         }
     }
 
-    async fn authorize(
+    fn authorize(
         &self,
         ticket: Ticket,
         tool: &str,
     ) -> Result<(Rc<EvalScope>, Rc<Gateway>), ApiError> {
         let scope = self.scope.get(ticket)?;
         let gw = self.dispatch.gw.upgrade().ok_or_else(stale)?;
-        let sid = &self.dispatch.sid;
         let bindings = &self.dispatch.bindings;
-        if tool == history::TOOL && !vis_gateway_core::agent_can_read_history(&gw, sid).await? {
-            return Err(denied());
-        }
         if bindings.tools.iter().any(|row| row.tool == tool)
             && !bindings
                 .client
@@ -290,7 +286,6 @@ impl Services {
         {
             return Err(denied());
         }
-        self.scope.get(ticket)?;
         Ok((scope, gw))
     }
 }

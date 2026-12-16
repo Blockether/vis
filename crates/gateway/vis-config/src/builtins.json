@@ -118,20 +118,6 @@
     "default": false
   },
   {
-    "id": "introspection",
-    "label": "Session introspection",
-    "description": "Let the agent read saved sessions and their event journals on this gateway.",
-    "group": "sandbox",
-    "scopes": [
-      "global",
-      "project",
-      "group",
-      "session"
-    ],
-    "type": "boolean",
-    "default": true
-  },
-  {
     "id": "audio_transcribe_attachments",
     "label": "Transcribe attached recordings",
     "description": "Transcribe attached voice recordings locally and give the model the words.",

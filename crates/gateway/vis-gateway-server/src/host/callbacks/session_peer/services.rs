@@ -21,7 +21,7 @@ impl Services {
             tool,
             args,
         } = call;
-        let (scope, gw) = self.authorize(ticket, &tool).await?;
+        let (scope, gw) = self.authorize(ticket, &tool)?;
         scope.catalog.admit(&tool, &args)?;
         if !reply.live() || cancel.flag.is_cancelled() {
             return Err(stale());

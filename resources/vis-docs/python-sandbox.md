@@ -96,9 +96,7 @@ Extension results expose read-only public fields. A `PageList` result has `r.res
 | `list_sessions(search=...)` | Other sessions |
 
 Pass a copied session reference directly, for example
-`read_session("vis_session_id#<uuid>", turn=1)`. By default, `introspection` is enabled. Agents and
-subagents can read saved sessions on this gateway. With it disabled, a managed subagent
-can still read its immediate parent by passing the parent's session ID.
+`read_session("vis_session_id#<uuid>", turn=1)`. Agents and subagents can read saved sessions on this gateway.
 
 ## Host Tasks
 

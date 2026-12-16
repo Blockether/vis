@@ -30,8 +30,7 @@ stay in Python variables.
 
 [![In each step, the model writes one Python program. The program calls Vis tools and extension functions, and its printed results start the next step. Saved sessions and helpers become an extension, and the model finds its functions with apropos.](assets/diagrams/execution-model.svg)](assets/diagrams/execution-model.svg)
 
-Vis saves sessions and helpers. With [`toggles.introspection: true`](configuration.md#feature-toggles),
-the model can read past sessions:
+Vis saves sessions and helpers. The model can read past sessions:
 
 > Read my last three release sessions. Write a helper that runs their checks in the same order.
 > Then make it an extension with tests.
