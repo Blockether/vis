@@ -63,6 +63,20 @@ it('groups paths under closed folders and opens the full nested path', async () 
   expect(onOpen).toHaveBeenCalledWith('src/lib/path.ts');
 });
 
+it('keeps the expanded tree and scroll position when opening a preview', async () => {
+  const { suggestFiles } = setup();
+  fireEvent.click(await screen.findByText('src'));
+  const file = await screen.findByText('app.ts');
+  const tree = screen.getByLabelText('Project files');
+  tree.scrollTop = 90;
+  fireEvent.scroll(tree);
+  suggestFiles.mockImplementation(() => new Promise(() => {}));
+  fireEvent.click(file);
+  expect(screen.queryByText('Loading files…')).toBeNull();
+  expect(file).toBeVisible();
+  expect(tree.scrollTop).toBe(90);
+});
+
 it('keeps the expanded tree in place until the refreshed files arrive', async () => {
   const { suggestFiles } = setup();
   fireEvent.click(await screen.findByText('src'));

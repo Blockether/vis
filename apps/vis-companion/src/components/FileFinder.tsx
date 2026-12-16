@@ -134,7 +134,11 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
     const name = file.name.split('/').pop();
     return (
       <Button key={file.name} variant="plain" title={`${file.name} · ${file.size}`} className={rowClass}
-        onClick={() => { onOpen(file.name); setVisible(false); search(''); }}>
+        onClick={() => {
+          onOpen(file.name);
+          setVisible(false);
+          if (query) search('');
+        }}>
         <FileTypeIcon path={file.name} className="size-4 shrink-0 text-dialog-hint" />
         <span className="truncate">{name}</span>
         {query && <span className="min-w-0 flex-1 truncate text-meta text-dialog-hint">{file.name.slice(0, file.name.lastIndexOf('/') + 1)}</span>}
