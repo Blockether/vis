@@ -1,10 +1,12 @@
 import { useId, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { ButtonBase } from './button';
+import { toggleGroupItemVariants } from './toggle-group-variants';
 
 type Choice = { id: string; label: string; icon?: ReactNode; hint?: string };
 
-export function Tabs({ label, choices, selected, onSelect, children, className, panelClassName, bar }: {
+export function Tabs({ label, choices, selected, onSelect, children, className, panelClassName, bar, segmented }: {
+  segmented?: boolean;
   label?: string;
   choices: readonly Choice[];
   selected?: string;
@@ -19,7 +21,10 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
   const id = useId();
   const selectedAt = choices.findIndex((choice) => choice.id === selected);
   const list = (
-    <div role="tablist" aria-label={label || 'Tabs'} className={bar ? 'flex min-w-0 flex-1 overflow-x-auto' : 'flex gap-1 overflow-x-auto border-b border-edge-strong'}>
+    <div role="tablist" aria-label={label || 'Tabs'} className={cn(
+      'flex min-w-0 overflow-x-auto',
+      segmented ? 'px-3 py-2 sm:px-4' : bar ? 'flex-1' : 'gap-1 border-b border-edge-strong',
+    )}>
       {choices.map((choice, index) => (
         <ButtonBase
           key={choice.id}
@@ -30,7 +35,10 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
           aria-controls={index === selectedAt ? id : undefined}
           tabIndex={index === selectedAt ? 0 : -1}
           title={choice.hint}
-          className={cn(
+          className={segmented ? cn(
+            toggleGroupItemVariants({ variant: 'segments', pressed: index === selectedAt }),
+            'm-0 flex-1 rounded-full mx-1',
+          ) : cn(
             'app-focus-ring shrink-0 px-3 font-mono text-ui',
             choice.icon && 'inline-flex items-center gap-1.5',
             bar
