@@ -68,6 +68,25 @@ function show(
 }
 
 describe("FilePanel", () => {
+  it("marks a line by clicking a syntax token", async () => {
+    show(gateway(), [{ path: APP }], APP);
+    fireEvent.click(await screen.findByText("const"));
+    expect(screen.getByLabelText("Comment on L1")).toBeVisible();
+  });
+
+  it.each([false, true])("drags across code and gutter in either direction (reverse: %s)", async (reverse) => {
+    show(gateway(), [{ path: APP }], APP);
+    const code = await screen.findByText("const");
+    const gutter = screen.getByLabelText("Mark line 2");
+    const [start, end] = reverse ? [gutter, code] : [code, gutter];
+    fireEvent.mouseDown(start, { button: 0, buttons: 1 });
+    fireEvent.mouseOver(end, { buttons: 1 });
+    expect(document.querySelectorAll('[data-marked="true"]')).toHaveLength(2);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    fireEvent.mouseUp(end);
+    expect(screen.getByLabelText("Comment on L1-2")).toBeVisible();
+  });
+
   it("keeps line numbers at the top of wrapped rows without a copy action", async () => {
     show(gateway(), [{ path: APP }], APP);
     expect(screen.queryByLabelText("Copy path")).toBeNull();

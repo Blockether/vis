@@ -3,7 +3,7 @@ import {
   useCallback,
   useMemo,
   useState,
-  type MouseEvent as ReactMouseEvent,
+  useEffect,
 } from "react";
 
 import type { GatewayClient } from "../lib/gateway";
@@ -136,8 +136,8 @@ function CommentForm({
 
 /**
  * The lines of a text file with numbers and code colours. The line that the press
- * named is marked and scrolled into view. With `notes`, a press on a line number marks
- * that line, a press with Shift marks a range, and the reader writes a comment on it.
+ * named is marked and scrolled into view. With `notes`, a click anywhere marks
+ * a line, dragging or Shift-clicking marks a range, and the reader writes a comment on it.
  */
 export function FileLines({
   file,
@@ -163,6 +163,20 @@ export function FileLines({
     start: number;
     end: number;
   } | null>(null);
+  const [drag, setDrag] = useState<{ from: number; to: number } | null>(null);
+  const dragging = drag !== null;
+  useEffect(() => {
+    if (!dragging) return;
+    function finish() {
+      setDrag(null);
+    }
+    window.addEventListener("mouseup", finish);
+    window.addEventListener("blur", finish);
+    return () => {
+      window.removeEventListener("mouseup", finish);
+      window.removeEventListener("blur", finish);
+    };
+  }, [dragging]);
   const width = String(file.first_line + file.lines.length - 1).length;
   // The window is built around the anchor, so the anchor is where the view opens.
   const standAt = useCallback((element: HTMLDivElement | null) => {
@@ -201,10 +215,26 @@ export function FileLines({
           <Fragment key={number}>
             <div
               ref={isAnchor ? standAt : undefined}
+              onMouseDown={(event) => {
+                if (!notes || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey) return;
+                if (event.shiftKey) event.preventDefault();
+                setDrag({ from: event.shiftKey && marked ? marked.from : number, to: number });
+              }}
+              onMouseEnter={() => {
+                if (!drag || drag.to === number) return;
+                window.getSelection()?.removeAllRanges();
+                setDrag({ from: drag.from, to: number });
+                setMarked({ from: drag.from, start: Math.min(drag.from, number), end: Math.max(drag.from, number) });
+              }}
+              onClick={(event) => {
+                if (!notes || event.altKey || event.ctrlKey || event.metaKey) return;
+                if (event.detail && !window.getSelection()?.isCollapsed) return;
+                mark(number, event.shiftKey);
+              }}
               data-line={number}
               data-anchor={isAnchor ? "true" : undefined}
               data-marked={isMarked ? "true" : undefined}
-              className={`group/line flex pr-3 ${isMarked ? "bg-accent/25" : isAnchor ? "bg-accent/15" : isCommented ? "bg-accent/8" : ""}`}
+              className={`group/line flex pr-3 ${notes ? "cursor-pointer hover:bg-accent/10" : ""} ${isMarked ? "bg-accent/25" : isAnchor ? "bg-accent/15" : isCommented ? "bg-accent/8" : ""}`}
             >
               {notes ? (
                 <Button
@@ -215,9 +245,6 @@ export function FileLines({
                   aria-pressed={isMarked}
                   className={`${numberClass} ${numberColour} flex items-start justify-end cursor-pointer hover:text-accent-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent`}
                   style={{ width: `calc(${width}ch + 1.25rem + 1px)` }}
-                  onClick={(event: ReactMouseEvent) =>
-                    mark(number, event.shiftKey)
-                  }
                 >
                   {number}
                 </Button>
@@ -253,7 +280,7 @@ export function FileLines({
                   onDrop={notes.onDrop}
                 />
               ))}
-            {notes && marked?.end === number && (
+            {notes && (!drag || drag.from === drag.to) && marked?.end === number && (
               <CommentForm
                 key={`${marked.start}-${marked.end}`}
                 lines={commentLines(marked)}
