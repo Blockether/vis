@@ -262,7 +262,7 @@ pub enum VoiceMsg {
         id: u64,
         result: Result<String, String>,
     },
-    /// A transcribed chunk, shown in the composer while the recording continues.
+    /// The full dictation so far, including corrections to the current phrase.
     Partial {
         id: u64,
         text: String,
@@ -660,10 +660,7 @@ pub fn update(state: &mut VoiceState, msg: VoiceMsg) -> Vec<VoiceEffect> {
                 let live = !text.is_empty()
                     && !matches!(capture.phase, CapturePhase::Finishing(Stop::Cancel));
                 if live {
-                    if !capture.dictated.is_empty() {
-                        capture.dictated.push(' ');
-                    }
-                    capture.dictated.push_str(text);
+                    text.clone_into(&mut capture.dictated);
                     capture.notice = None;
                     effects.push(VoiceEffect::Dictate {
                         owner: capture.owner.clone(),

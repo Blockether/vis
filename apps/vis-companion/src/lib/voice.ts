@@ -204,11 +204,10 @@ class DictationBuffer {
     }
     if (!this.show || this.preview || this.samples < this.nextPreview * this.rate) return;
     this.nextPreview = this.samples / this.rate + 4;
-    // Only the recent words are visible. Overlap previews by two seconds.
-    const recent = afterSamples(this.frames, this.samples - 6 * this.rate);
-    if (!hasAudio(recent)) return;
+    // Re-decode the unfinished phrase so later words can correct earlier ones.
+    if (!hasAudio(this.frames)) return;
     this.preview = new AbortController();
-    void this.show(encodePcmWav(recent, this.rate), this.preview.signal)
+    void this.show(encodePcmWav(this.frames, this.rate), this.preview.signal)
       .catch(() => { /* The final decode still owns all the audio. */ })
       .finally(() => { this.preview = undefined; });
   }

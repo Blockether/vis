@@ -295,6 +295,10 @@ const RECORDING_MEASURES_READ_MS = 2000;
 const RECORDING_EVENT_SAFETY_READ_MS = 60_000;
 const ATTACHMENT_ROW_CACHE_LIMIT = 8;
 
+function withDictation(draft: string, words: string): string {
+  return `${draft.trimEnd()}${draft.trim() ? ' ' : ''}${words}`;
+}
+
 /**
  * The wait after read `attempt` of a pending recording: 1, 2, 4 … 30 s while words
  * are pending. The compactor measures a 45-minute memo in about 3 s, so a recording
@@ -1240,10 +1244,17 @@ export function SessionScreen({
   // This snapshot drives suggestions, not the native editor. Typing updates it
   // at transition priority so the screen cannot block the next keyboard event.
   const [prompt, setPromptSnapshot] = useState(() => peekDraftMessage(draftMessageId).text);
+  // The editor shows the hypothesis, but only confirmed words belong in storage.
+  const provisional = useRef<{ draft: string; shown: string } | null>(null);
+  const confirmedText = useCallback((value: string) => {
+    const preview = provisional.current;
+    return preview?.shown === value ? preview.draft : value;
+  }, []);
   const setPrompt = useCallback(
     (change: SetStateAction<string>) => {
       const textarea = composerRef.current;
-      const current = textarea?.value ?? peekDraftMessage(draftMessageId).text;
+      const current = confirmedText(textarea?.value ?? peekDraftMessage(draftMessageId).text);
+      provisional.current = null;
       const next = typeof change === 'function' ? change(current) : change;
       // Application edits are immediate, even if the rendering snapshot is behind
       // (including an empty snapshot while sending a newly typed message).
@@ -1260,7 +1271,7 @@ export function SessionScreen({
       }
       setPromptSnapshot(next);
     },
-    [draftMessageId],
+    [confirmedText, draftMessageId],
   );
   const [draftMessageReady, setDraftMessageReady] = useState(false);
   // Same fact, readable SYNCHRONOUSLY: the effects below run in declaration
@@ -3042,11 +3053,24 @@ export function SessionScreen({
   const [voiceTranscribed, setVoiceTranscribed] = useState(false);
 
   const [voicePreview, setVoicePreview] = useState('');
+  useLayoutEffect(() => {
+    const editor = composerRef.current;
+    if (!editor || !voicePreview || voicePhase === 'idle') return;
+    const draft = editor.value;
+    const shown = withDictation(draft, voicePreview);
+    provisional.current = { draft, shown };
+    editor.value = shown;
+    revealComposerEnd();
+    return () => {
+      if (provisional.current && editor.value === shown) editor.value = draft;
+      provisional.current = null;
+    };
+  }, [voicePreview, voicePhase, prompt, revealComposerEnd]);
   const dictatedRef = useRef(false);
   const appendDictation = useCallback((words: string) => {
     const text = words.trim();
     if (!text) return;
-    setPrompt((current) => `${current.trimEnd()}${current.trim() ? ' ' : ''}${text}`);
+    setPrompt((current) => withDictation(current, text));
     dictatedRef.current = true;
     setVoiceTranscribed(true);
     revealComposerEnd();
@@ -3113,6 +3137,7 @@ export function SessionScreen({
             : message,
         );
       }
+      setVoicePreview('');
       setVoicePhase('idle');
       setVoiceProgress(null);
     },
@@ -4170,8 +4195,8 @@ export function SessionScreen({
   // the editor, not a typing snapshot whose transition may have been interrupted.
   useEffect(() => {
     if (!draftMessageReady) return;
-    recordComposerDraft(composerRef.current?.value ?? '');
-  }, [draftMessageReady, prompt, recordComposerDraft]);
+    recordComposerDraft(confirmedText(composerRef.current?.value ?? ''));
+  }, [confirmedText, draftMessageReady, prompt, recordComposerDraft]);
 
   // Every chooser ends the same way — the OS sheet, then the ONE gate, then the
   // composer's own notice — so only the picker itself varies. Keeping that shape
@@ -7070,7 +7095,7 @@ export function SessionScreen({
                     editorRef={composerRef}
                     marks={composerMarks}
                     commands={markCommands}
-                    disabled={voicePhase === 'recording' || isArchived}
+                    disabled={voicePhase === 'recording' || (voicePhase === 'transcribing' && !!voicePreview) || isArchived}
                     placeholder={
                       voicePhase === 'recording'
                         ? 'Listening…'
@@ -7266,11 +7291,6 @@ export function SessionScreen({
                       }
                     }}
                   />
-                  {voicePhase === 'recording' && voicePreview && (
-                    <div className="flex max-h-20 flex-col justify-end overflow-hidden break-words px-1 text-ui leading-4 text-dialog-hint">
-                      <span>{voicePreview}</span>
-                    </div>
-                  )}
                   </div>
 
                   {/* The action rail keeps a CONSTANT footprint. Send and stop used to

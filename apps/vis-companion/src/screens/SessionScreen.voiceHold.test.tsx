@@ -69,8 +69,10 @@ describe('a press on the microphone during dictation', () => {
     const options = vi.mocked(startWavRecording).mock.calls.at(-1)?.[0];
     transcribeVoice.mockResolvedValueOnce({ text: 'Добра' });
     await act(async () => options!.onPreview!(new Blob(['partial']), new AbortController().signal));
-    expect(screen.getByText('Добра')).toBeInTheDocument();
-    expect(editor().value).toBe('');
+    expect(editor().value).toBe('Добра');
+    transcribeVoice.mockResolvedValueOnce({ text: 'Dobrze, i' });
+    await act(async () => options!.onPreview!(new Blob(['more']), new AbortController().signal));
+    expect(editor().value).toBe('Dobrze, i');
     transcribeVoice.mockResolvedValueOnce({ text: 'Dobrze, i później' });
     fireEvent.click(mic);
     await waitFor(() => expect(editor().value).toBe('Dobrze, i później'));
@@ -85,10 +87,13 @@ describe('a press on the microphone during dictation', () => {
     await act(async () => options!.onSegment!(phrase, new AbortController().signal));
     expect(editor().value).toBe('Spoken words');
     expect(voice.stop).not.toHaveBeenCalled();
+    transcribeVoice.mockResolvedValueOnce({ text: 'next' });
+    await act(async () => options!.onPreview!(new Blob(['partial']), new AbortController().signal));
+    expect(editor().value).toBe('Spoken words next');
     transcribeVoice.mockResolvedValueOnce({ text: 'next phrase' });
     fireEvent.click(mic);
     await waitFor(() => expect(editor().value).toBe('Spoken words next phrase'));
-    expect(transcribeVoice).toHaveBeenCalledTimes(2);
+    expect(transcribeVoice).toHaveBeenCalledTimes(3);
   });
 
   it('does not upload a completed phrase twice or report a silent tail as failure', async () => {

@@ -139,7 +139,7 @@ it('previews speech across pauses but returns the whole utterance for final deco
   expect((await tail).size).toBe(44 + 3.75 * 32000);
 });
 
-it('limits the preview to recent audio without losing samples', async () => {
+it('previews the whole unfinished phrase without losing samples', async () => {
   const feed = dictationAudio();
   const onPreview = vi.fn(async (_wav: Blob, _signal: AbortSignal) => {});
   const recording = await startWavRecording({ onSegment: async () => {}, onPreview });
@@ -148,7 +148,7 @@ it('limits the preview to recent audio without losing samples', async () => {
   await Promise.resolve();
   feed(5);
   await vi.waitFor(() => expect(onPreview).toHaveBeenCalledTimes(2));
-  expect(onPreview.mock.calls[1][0].size).toBe(44 + 6 * 32000);
+  expect(onPreview.mock.calls[1][0].size).toBe(44 + 8 * 32000);
   const tail = recording.stop();
   feed(0.25);
   expect((await tail).size).toBe(44 + 8.25 * 32000);

@@ -2072,7 +2072,7 @@ fn dictated_chunks_replace_their_own_span_in_the_composer() {
     assert_eq!(session(&app).draft.text, "first line\nhello");
     app.reduce(Message::Voice(VoiceMsg::Partial {
         id,
-        text: "there".into(),
+        text: "hello there".into(),
     }));
     assert_eq!(session(&app).draft.text, "first line\nhello there");
     app.reduce(Message::Voice(VoiceMsg::CancelCapture));
@@ -2123,7 +2123,7 @@ fn a_typed_edit_during_dictation_is_not_overwritten() {
     draft(&mut app, "hand written");
     app.reduce(Message::Voice(VoiceMsg::Partial {
         id,
-        text: "there".into(),
+        text: "hello there".into(),
     }));
     // The typed text stays, and the dictation continues as a fresh span under it.
     assert_eq!(session(&app).draft.text, "hand written\nhello there");
@@ -2149,7 +2149,7 @@ fn the_full_recording_transcript_replaces_the_preview_in_place() {
     }));
     app.reduce(Message::Voice(VoiceMsg::Partial {
         id,
-        text: "there".into(),
+        text: "hello there".into(),
     }));
     assert_eq!(session(&app).draft.text, "first line\nhello there");
     voice_message(&mut app, "toggle-voice-recording");

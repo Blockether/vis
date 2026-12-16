@@ -63,9 +63,9 @@ fn streamed_chunks_grow_the_composer_text_while_recording() {
         matches!(effects.as_slice(), [VoiceEffect::Dictate { owner: observed, id: actual, text }]
         if *observed == original && *actual == id && text == "hello")
     );
-    let effects = partial(&mut state, id, "there ");
+    let effects = partial(&mut state, id, "Hello there ");
     assert!(
-        matches!(effects.as_slice(), [VoiceEffect::Dictate { text, .. }] if text == "hello there")
+        matches!(effects.as_slice(), [VoiceEffect::Dictate { text, .. }] if text == "Hello there")
     );
     assert_eq!(state.status().unwrap().text, "● Recording 00:00");
 }

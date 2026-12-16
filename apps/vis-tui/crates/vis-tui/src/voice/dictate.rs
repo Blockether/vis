@@ -308,6 +308,7 @@ pub(super) async fn run(
         engine: request.engine.as_deref(),
         ..VoiceOptions::default()
     };
+    let mut preview = Preview::default();
     while let Some(piece) = rx.recv().await {
         let Piece::Chunk(pcm) = piece else {
             outcome.complete = false;
@@ -319,7 +320,7 @@ pub(super) async fn run(
         if !outcome.complete || control.cancel.load(Ordering::Acquire) {
             continue;
         }
-        let file = match chunk_file(&pcm) {
+        let file = match chunk_file(preview.extend(&pcm)) {
             Ok(file) => file,
             Err(error) => {
                 outcome.complete = false;
@@ -333,7 +334,12 @@ pub(super) async fn run(
         {
             Ok(text) => {
                 outcome.jobs += 1;
-                partial(&send, request.id, &text);
+                if let Some(text) = preview.revise(&text) {
+                    send(VoiceMsg::Partial {
+                        id: request.id,
+                        text,
+                    });
+                }
             }
             Err(error) => {
                 tracing::warn!(target: "vis_tui::voice", %error, "voice-chunk-asr-failed");
@@ -345,13 +351,35 @@ pub(super) async fn run(
     outcome
 }
 
-fn partial(send: &(impl Fn(VoiceMsg) + ?Sized), id: u64, text: &str) {
-    let text = text.trim();
-    if !text.is_empty() {
-        send(VoiceMsg::Partial {
-            id,
-            text: text.to_owned(),
-        });
+/// Re-decode a bounded phrase, keeping earlier words when the audio window rolls.
+#[derive(Default)]
+struct Preview {
+    pcm: Vec<i16>,
+    text: String,
+    confirmed: usize,
+}
+
+impl Preview {
+    fn extend(&mut self, pcm: &[i16]) -> &[i16] {
+        if self.pcm.len() + pcm.len() > 20 * RATE as usize {
+            self.pcm.clear();
+            self.confirmed = self.text.len();
+        }
+        self.pcm.extend_from_slice(pcm);
+        &self.pcm
+    }
+
+    fn revise(&mut self, words: &str) -> Option<String> {
+        let words = words.trim();
+        if words.is_empty() {
+            return None;
+        }
+        self.text.truncate(self.confirmed);
+        if !self.text.is_empty() {
+            self.text.push(' ');
+        }
+        self.text.push_str(words);
+        Some(self.text.clone())
     }
 }
 
@@ -399,6 +427,19 @@ fn feed(path: &Path, stop: &AtomicBool, tx: &Sender<Piece>) {
 mod tests {
     use super::*;
     use std::io::Write as _;
+
+    #[test]
+    fn live_corrections_replace_only_the_current_phrase() {
+        let mut preview = Preview::default();
+        preview.extend(&speech(19 * RATE as usize));
+        preview.revise("Добра");
+        assert_eq!(preview.extend(&[1]).len(), 19 * RATE as usize + 1);
+        assert_eq!(preview.revise("Dobrze").as_deref(), Some("Dobrze"));
+        let next = speech(RATE as usize);
+        assert_eq!(preview.extend(&next), next);
+        preview.revise("potem");
+        assert_eq!(preview.revise("później").as_deref(), Some("Dobrze później"));
+    }
 
     fn speech(samples: usize) -> Vec<i16> {
         (0..samples)
