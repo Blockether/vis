@@ -20,6 +20,10 @@ const WINDOW_S: u16 = 20;
 const MARGIN: usize = 300 * MS;
 const MS: usize = vis_inference_c::VAD_HOP / 10;
 
+fn window_samples() -> usize {
+    usize::from(WINDOW_S).saturating_mul(1000 * MS)
+}
+
 fn threads() -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get().min(4))
 }
@@ -208,12 +212,13 @@ fn retry_sparse(
 ) -> Result<String, vis_inference_c::Error> {
     let cuts = regions.retry_cuts(part.len());
     let peak = part.iter().fold(0.0_f32, |v, x| v.max(x.abs()));
-    let mut audio = Cow::Borrowed(part);
-    if peak > 0. && peak < 0.1 {
-        audio = Cow::Owned(part.iter().map(|x| (x / peak) * 0.3).collect());
-    }
+    let audio = if peak > 0. && peak < 0.1 {
+        Cow::Owned(part.iter().map(|x| (x / peak) * 0.3).collect())
+    } else {
+        Cow::Borrowed(part)
+    };
     if cuts.is_empty() {
-        let room = (usize::from(WINDOW_S) * 1000 * MS).saturating_sub(part.len());
+        let room = window_samples().saturating_sub(part.len());
         let mut shifted = vec![0.; room.min(100 * MS)];
         shifted.extend_from_slice(&audio);
         return transcribe(&shifted);
@@ -221,7 +226,10 @@ fn retry_sparse(
     let mut start = 0;
     let mut readings = Vec::new();
     for end in cuts.into_iter().chain([part.len()]) {
-        readings.push(transcribe(&audio[start..end])?);
+        let span = audio
+            .get(start..end)
+            .ok_or(vis_inference_c::Error::Audio("invalid retry window"))?;
+        readings.push(transcribe(span)?);
         start = end;
     }
     Ok(readings.join(" "))
@@ -257,7 +265,7 @@ fn decode(
         // A tight cut can yield only blanks. Try one quiet margin on each side,
         // but never send that padding to the transcript clock or the live stream.
         let retry_limit = if *split {
-            usize::from(WINDOW_S) * 1000 * MS - 2 * MARGIN
+            window_samples().saturating_sub(2 * MARGIN)
         } else {
             5000 * MS
         };

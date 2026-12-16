@@ -53,8 +53,8 @@ impl Regions {
     pub(crate) fn retry_cuts(&self, len: usize) -> Vec<usize> {
         let mut cuts = Vec::new();
         let mut start = 0;
-        for pair in self.spans.windows(2) {
-            let mid = usize::midpoint(pair[0].end, pair[1].start);
+        for [left, right] in self.spans.array_windows() {
+            let mid = usize::midpoint(left.end, right.start);
             if mid.saturating_sub(start) >= 2000 * MS && len.saturating_sub(mid) >= 2000 * MS {
                 cuts.push(mid);
                 start = mid;
