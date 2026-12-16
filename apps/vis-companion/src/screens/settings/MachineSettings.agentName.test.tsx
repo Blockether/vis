@@ -6,19 +6,20 @@ import { GatewayClient } from '../../lib/gateway';
 import { DEFAULT_SPEECH_PREFS } from '../../lib/storage';
 import { MachineSettings } from './MachineSettings';
 
-const gateway = { id: 'agent-name-settings', url: 'http://127.0.0.1:7890', token: 'test' };
+const gateway = { id: 'display-name-settings', url: 'http://127.0.0.1:7890', token: 'test' };
 const setting = {
-  id: 'agent_name',
-  label: 'Agent name',
+  id: 'display_name',
+  label: 'Display name',
   type: 'string' as const,
   value: 'Ada',
   max_length: 80,
 };
+const agentName = { ...setting, id: 'agent_name', label: 'Agent name' };
 beforeEach(() => {
   vi.spyOn(GatewayClient.prototype, 'cachedSettings').mockReturnValue(null);
   vi.spyOn(GatewayClient.prototype, 'settings').mockResolvedValue({
-    revision: 'agent-name-1',
-    groups: [{ id: 'agent', title: 'Agent', toggles: [setting] }],
+    revision: 'display-name-1',
+    groups: [{ id: 'general', title: 'General', toggles: [setting, agentName] }],
   });
   vi.stubGlobal(
     'fetch',
@@ -43,9 +44,13 @@ async function open() {
       onSpeechChange={async () => DEFAULT_SPEECH_PREFS}
     />,
   );
-  return screen.findByRole<HTMLInputElement>('textbox', { name: 'Agent name' });
+  return screen.findByRole<HTMLInputElement>('textbox', { name: 'Display name' });
 }
-it('shows Save only after the agent name changes', async () => {
+it('hides the gateway agent name but keeps other text settings', async () => {
+  await open();
+  expect(screen.queryByText('Agent name')).not.toBeInTheDocument();
+});
+it('shows Save only after the display name changes', async () => {
   const field = await open();
   expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
@@ -77,12 +82,12 @@ it('saves explicitly to this gateway and adopts its normalized response', async 
   fireEvent.change(field, { target: { value: '  Grace  ' } });
   expect(save).not.toHaveBeenCalled();
   fireEvent.submit(field.closest('form')!);
-  expect(save).toHaveBeenCalledExactlyOnceWith('agent_name', 'value', '  Grace  ');
+  expect(save).toHaveBeenCalledExactlyOnceWith('display_name', 'value', '  Grace  ');
   expect(field).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled();
   finish({ ...setting, value: 'Grace' });
   await waitFor(() =>
-    expect(screen.getByRole('textbox', { name: 'Agent name' })).toHaveValue('Grace'),
+    expect(screen.getByRole('textbox', { name: 'Display name' })).toHaveValue('Grace'),
   );
   expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
 });
@@ -111,9 +116,9 @@ it('cancels a draft, rejects a blank name locally and retries a failed write', a
   expect(save).toHaveBeenCalledTimes(2);
 });
 it('shows a locked name read-only, with the reason of the gateway', async () => {
-  const reason = 'The operator of this gateway locked the agent name. You cannot change it here.';
+  const reason = 'The operator of this gateway locked the display name. You cannot change it here.';
   vi.spyOn(GatewayClient.prototype, 'settings').mockResolvedValue({
-    revision: 'agent-name-2',
+    revision: 'display-name-2',
     groups: [{ id: 'agent', title: 'Agent', toggles: [{ ...setting, value: 'Acme', lock_reason: reason }] }],
   });
   const field = await open();

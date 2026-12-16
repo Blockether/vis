@@ -599,12 +599,13 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
   const hit = (...texts: string[]) => !needle || texts.join(' ').toLowerCase().includes(needle);
   // A search keeps the rows that match by name or description, and a whole group that matches by title.
   const shown = groups
-    .map((group) => ({
-      ...group,
-      toggles: hit(group.title)
-        ? group.toggles
-        : filterSettings(group.toggles, (toggle) => hit(toggle.label, toggle.description ?? '')),
-    }))
+    .map((group) => {
+      const rows = group.toggles.filter((toggle) => toggle.id !== 'agent_name');
+      const toggles = hit(group.title)
+        ? rows
+        : filterSettings(rows, (toggle) => hit(toggle.label, toggle.description ?? ''));
+      return { ...group, toggles };
+    })
     .filter((group) => !needle || group.toggles.length > 0);
   // The gateway names the sections. This machine adds its own panels to the section with the same id.
   const section = (id: string) => shown.find((group) => group.id === id);
@@ -627,7 +628,9 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
   const isGeneralShown =
     generalRows.length > 0 || experimentalRows.length > 0 || Boolean(voice) || isNotificationsShown || isSpeechShown;
   const isToolsShown = Boolean(tools) || isMcpShown || isExtensionsShown;
-  const otherGroups = shown.filter((group) => !isExtensionGroup(group) && !sectionIds.includes(group.id));
+  const otherGroups = shown.filter(
+    (group) => group.toggles.length > 0 && !isExtensionGroup(group) && !sectionIds.includes(group.id),
+  );
   const isEmpty =
     Boolean(needle) && !isGeneralShown && !isProvidersShown && otherGroups.length === 0 && !isToolsShown && !isAutomationsShown;
   return {
