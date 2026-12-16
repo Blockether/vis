@@ -31,10 +31,10 @@ export const OUTLINE_MIN_TURNS = 2;
 /**
  * The layer of the outline rail over the transcript. The rail stands in the gutter that
  * `has-outline` keeps beside the text, centred on the transcript, and never in the unsafe edge
- * of a notched phone. A narrow screen has no gutter: the dim rail overlays the text.
+ * of a notched phone. A narrow screen has no gutter, so it hides the rail.
  */
 export const OUTLINE_RAIL_CLASS =
-  'pointer-events-none absolute inset-0 z-10 mx-auto flex max-w-3xl items-center justify-end pr-[env(safe-area-inset-right)] mouse:max-w-6xl';
+  'pointer-events-none absolute inset-0 z-10 mx-auto hidden sm:flex max-w-3xl items-center justify-end pr-[env(safe-area-inset-right)] mouse:max-w-6xl';
 
 /**
  * One persisted turn of a transcript: the request, then the answer. The HTML export draws the same row.

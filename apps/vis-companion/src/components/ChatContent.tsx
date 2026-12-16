@@ -105,7 +105,10 @@ import { markdownRenderer } from '../lib/markdown-render';
 import remarkBreaks from 'remark-breaks';
 import { councilMarkdown } from '../lib/council-markdown';
 import { copyWithPastes, parseUserMessage, pasteChipLabel, type UserMessagePart } from '../lib/paste';
-import { framedPosition, type MenuPosition } from '../lib/anchored-menu';
+import { useMediaMatch } from '../lib/fit-rows';
+import { NARROW_SCREEN } from '../lib/transcript-outline';
+import { MENU_WIDTH } from './ui/menu-sizes';
+import { framedPosition, menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import { Popover, PopoverContent } from '@/components/ui/popover';
 import { remarkBareLinks } from '../lib/message-links';
 import { fileLinkLabel, fileLocation } from '../lib/file-links';
@@ -5239,8 +5242,33 @@ const turnStampFormat = new Intl.DateTimeFormat('en-GB', {
   hour: 'numeric', minute: 'numeric', second: 'numeric',
 });
 
-function TurnStamp({ position, createdAt }: { position?: number; createdAt?: number }) {
-  'use no memo'; // The owner caches the stamp; it has no state.
+const clockFormat = new Intl.DateTimeFormat('en-GB', { hourCycle: 'h23', hour: '2-digit', minute: '2-digit' });
+
+function TapTime({ date }: { date: Date }) {
+  const [at, setAt] = useState<MenuPosition | null>(null);
+  return (
+    <>
+      <button
+        type="button"
+        className="min-h-11"
+        aria-haspopup="dialog"
+        aria-expanded={!!at}
+        onClick={(event) => setAt(menuPosition(event.currentTarget.getBoundingClientRect(), MENU_WIDTH))}
+      >
+        <time dateTime={date.toISOString()}>{clockFormat.format(date)}</time>
+      </button>
+      {at && (
+        <Popover open onOpenChange={(open) => !open && setAt(null)}>
+          <PopoverContent size="menu" label="Turn time" at={at} className="p-3 text-center">
+            {turnStampFormat.format(date)}
+          </PopoverContent>
+        </Popover>
+      )}
+    </>
+  );
+}
+
+function TurnStamp({ position, createdAt, compact }: { position?: number; createdAt?: number; compact: boolean }) {
 
   const date = createdAt == null ? null : new Date(createdAt);
   const hasDate = date != null && Number.isFinite(date.getTime());
@@ -5248,12 +5276,12 @@ function TurnStamp({ position, createdAt }: { position?: number; createdAt?: num
   if (!hasPosition && !hasDate) return null;
   return (
     <span className="ml-auto font-normal text-dialog-hint tabular-nums">
-      {hasDate && (
+      {hasDate && (compact ? <TapTime date={date} /> : (
         <time dateTime={date.toISOString()}>
           {turnStampFormat.format(date)}
         </time>
-      )}
-      {hasPosition && hasDate && ' / '}
+      ))}
+      {hasPosition && hasDate && (compact ? ' · ' : ' / ')}
       {hasPosition && `T${position}`}
     </span>
   );
@@ -5440,6 +5468,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   /** The subagents that this turn started, under its activity and above its answer. */
   team?: ReactNode;
 }) {
+  const compact = useMediaMatch(NARROW_SCREEN);
   const blocks = turn.content ?? [];
   const fallback = blocks.length ? '' : fallbackAnswer(turn);
   // One answer, one copy: the trace never repeats prose the answer band under it
@@ -5492,29 +5521,30 @@ export const AssistantMessage = memo(function AssistantMessage({
       data-search-side="reply"
     >
       <div
-        className={`mb-2 flex min-h-11 flex-wrap items-center justify-between gap-2 font-mono text-meta font-bold mouse:min-h-7 ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
+        className={`mb-2 flex min-h-11 sm:flex-wrap items-center justify-between gap-2 font-mono text-meta font-bold mouse:min-h-7 ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
       >
-        <span className="flex min-w-0 items-center gap-[1ch]">
-          <span>{agentName}</span>
-          {turn.request_kind === 'council' && <CouncilReply turn={turn} client={client} />}
+        <span className="flex min-w-0 max-sm:flex-1 items-center gap-[1ch]">
+          <span className="max-sm:truncate max-sm:shrink-0 max-sm:max-w-1/3">{agentName}</span>
+          {turn.request_kind === 'council' && <CouncilReply turn={turn} client={client} compact={compact} />}
         </span>
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-x-[1ch] gap-y-1">
-          <TurnStamp position={turn.position} createdAt={turn.created_at ?? startedAt} />
+        <div className="ml-auto flex max-sm:shrink-0 sm:flex-wrap items-center justify-end gap-x-[1ch] gap-y-1">
+          <TurnStamp compact={compact} position={turn.position} createdAt={turn.created_at ?? startedAt} />
           {onFork && (
             <span className="flex items-center gap-x-[1ch]">
               {((turn.position != null && Number.isInteger(turn.position) && turn.position > 0) ||
                 Number.isFinite(new Date(turn.created_at ?? startedAt ?? NaN).getTime())) && (
-                <span className="font-normal text-dialog-hint">{' / '}</span>
+                <span className="font-normal text-dialog-hint">{compact ? ' · ' : ' / '}</span>
               )}
               <Button
                 variant="meta"
                 size="inline"
                 onClick={onFork}
                 disabled={isForking}
+                className="max-sm:min-h-11 max-sm:min-w-8"
                 aria-label="Fork from this turn"
               >
                 <span className="fork-mark size-3" aria-hidden />
-                {isForking ? 'Forking...' : 'Fork from this turn'}
+                {!compact && (isForking ? 'Forking...' : 'Fork from this turn')}
               </Button>
             </span>
           )}
@@ -5918,7 +5948,7 @@ function CouncilRequestBody({ children }: { children: string }) {
   );
 }
 
-function CouncilReply({ turn, client }: { turn: TranscriptTurn; client?: GatewayClient }) {
+function CouncilReply({ turn, client, compact }: { turn: TranscriptTurn; client?: GatewayClient; compact: boolean }) {
   const { council } = turn;
   const content = councilRequestContent(council) || turn.display_request || turn.request;
   const openSession = useOpenSession();
@@ -5928,8 +5958,8 @@ function CouncilReply({ turn, client }: { turn: TranscriptTurn; client?: Gateway
   return (
     <>
       {' '}
-      {!linked && <span className="whitespace-nowrap font-normal text-you-role">in reply to </span>}
-      <InlineChip kind="council" label={linked ? 'in reply to' : sender.short} muted={!!linked}>
+      {!linked && <span className="whitespace-nowrap font-normal text-you-role">{compact ? '↩' : 'in reply to '}</span>}
+      <InlineChip kind="council" label={linked ? 'in reply to' : sender.short} muted={!!linked} replyIcon={compact && !!linked}>
         <div
           data-council-body
           className={`min-h-0 flex-1 overflow-auto overscroll-contain px-3 py-2 font-normal text-ui [&>:first-child]:pr-7 mouse:text-title text-you-message-foreground ${PROSE}`}
@@ -5946,10 +5976,10 @@ function CouncilReply({ turn, client }: { turn: TranscriptTurn; client?: Gateway
             className="ml-0.5 inline-flex min-w-0 cursor-pointer items-center gap-1 font-semibold text-accent-ink hover:underline focus-visible:outline-accent"
             onClick={() => openSession(sid)}
           >
-            <span className="truncate">{sender.short}</span>
+            <span className="truncate">{compact ? sender.full : sender.short}</span>
             <ArrowOutIcon className="size-3" />
           </button>
-          {client && <CouncilStatus key={sid} client={client} sid={sid} />}
+          {!compact && client && <CouncilStatus key={sid} client={client} sid={sid} />}
         </>
       )}
     </>
@@ -6181,13 +6211,14 @@ function unmarkedPictures(pictures: TranscriptAttachment[]) {
  * message. The panel starts at the foot of the chip's line and has one close button.
  */
 function InlineChip({
-  label, icon, kind, children, hidden, onOpen, muted,
+  label, icon, kind, children, hidden, onOpen, muted, replyIcon,
 }: {
   label: string;
   icon?: ReactNode;
   /** `paste`, `image` or `council`: the data attribute that copy and tests find the chip by. */
   kind: 'paste' | 'image' | 'council';
   muted?: boolean;
+  replyIcon?: boolean;
   onOpen?: () => void;
   children: ReactNode;
   /** Kept in the DOM beside the chip, e.g. the pasted text for `copyWithPastes`. */
@@ -6231,8 +6262,9 @@ function InlineChip({
     return framed.top !== undefined && framed.top >= box.bottom ? { ...framed, top: Math.round(lineBottom) } : framed;
   };
   return (
-    <span data-paste={kind === 'paste' ? '' : undefined} data-image={kind === 'image' ? '' : undefined} data-council={kind === 'council' ? '' : undefined} className="inline">
+    <span data-paste={kind === 'paste' ? '' : undefined} data-image={kind === 'image' ? '' : undefined} data-council={kind === 'council' ? '' : undefined} className={kind === 'council' && !muted ? 'inline max-sm:min-w-0' : 'inline'}>
       <button
+        aria-label={replyIcon ? label : undefined}
         ref={chipRef}
         type="button"
         aria-haspopup="dialog"
@@ -6258,11 +6290,11 @@ function InlineChip({
           setPinned(true);
         }}
         className={kind === 'council'
-          ? `cursor-pointer whitespace-nowrap hover:underline focus-visible:outline-accent ${muted ? 'font-normal text-you-role' : 'font-semibold text-accent-ink'}`
+          ? `cursor-pointer whitespace-nowrap max-sm:max-w-full max-sm:truncate max-sm:min-h-11 hover:underline focus-visible:outline-accent ${muted ? 'font-normal text-you-role' : 'font-semibold text-accent-ink'}`
           : "mx-0.5 inline-block cursor-pointer whitespace-nowrap border border-field-edge bg-code px-1 align-baseline font-mono text-meta font-semibold leading-[12px] text-accent-ink transition-colors hover:border-accent-ink aria-expanded:border-accent-ink focus-visible:outline-2 focus-visible:outline-accent"}
       >
         {icon}
-        {label}
+        {replyIcon ? '↩' : label}
       </button>
       {hidden}
       <Popover open={at !== null} onOpenChange={(open) => !open && close()}>
@@ -6537,7 +6569,7 @@ function UserMessageHeading({ position, createdAt }: { position?: number; create
   return (
     <div className="mb-2 flex min-h-11 flex-wrap items-center justify-between gap-2 font-mono text-meta font-bold text-you-role mouse:min-h-7">
       <span>You</span>
-      <TurnStamp position={position} createdAt={createdAt} />
+      <TurnStamp compact={useMediaMatch(NARROW_SCREEN)} position={position} createdAt={createdAt} />
     </div>
   );
 }

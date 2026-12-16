@@ -41,6 +41,31 @@ describe('Council reply', () => {
     expect(open).toHaveBeenCalledWith('anti');
   });
 
+  it('fits a phone header without fetching status and reveals the full time on tap', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(width < 40rem)', addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    }));
+    const session = vi.fn().mockResolvedValue({ live: true });
+    const created_at = new Date(2026, 11, 16, 8, 41, 4).getTime();
+    try {
+      render(
+        <SessionEventsContext.Provider value={{ subscribeFleet: () => () => {} } as unknown as SessionSubscriptionHub}>
+          <OpenSessionContext.Provider value={vi.fn()}>
+            <AssistantMessage turn={{ ...turn, created_at, position: 15 }} client={{ session } as unknown as GatewayClient} onFork={vi.fn()} />
+          </OpenSessionContext.Provider>
+        </SessionEventsContext.Provider>,
+      );
+      expect(session).not.toHaveBeenCalled();
+      expect(screen.getByRole('button', { name: 'in reply to' })).toHaveTextContent('↩');
+      expect(screen.getByRole('button', { name: 'Fork from this turn' })).toHaveTextContent(/^$/);
+      expect(screen.getByRole('article')).toHaveTextContent('08:41 · T15');
+      fireEvent.click(screen.getByText('08:41'));
+      expect(screen.getByRole('dialog')).toHaveTextContent('16/12/2026, 08:41:04');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('updates the sender status on old replies, not the status of the reply itself', async () => {
     let receive!: (event: SseEvent) => void;
     const off = vi.fn();
