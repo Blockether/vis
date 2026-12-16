@@ -5,6 +5,94 @@ writes each section from the `Changelog:` and `Breaking:` commit trailers.
 
 ## [Unreleased]
 
+## [v1.8.0] - 2026-12-16
+
+### Highlights
+
+- Open session apps in Companion before they have a live view.
+- Print language tool results as short summaries and still read each field by name.
+- Use `format` in the latest Rust, JavaScript, Python and Clojure extensions. It writes named files by default. Pass `dry=True` to preview changes or `source` to format text in memory.
+- Dictation remembers technical names and retries short recordings when the first transcript is empty.
+
+### Breaking changes
+
+- Context: Read roots from filesystem.roots, grants from session.access.filesystem and extension session IDs from context.session.id. <!-- d9e230652 -->
+- Context: Read filesystem and access by root ID at the top level of ctx. Use shell handles for logs and update both session runtimes together. <!-- 384cf2da3 -->
+- Context: Update both runtimes with the gateway. Use configured root IDs, not language aliases, and use system_tmp for the system temporary root. <!-- 728370d95 -->
+- Install: Use a Linux distribution with glibc 2.39 or newer, such as Ubuntu 24.04. <!-- 1acd43ca5 -->
+- Language: Replace format_code with format and lint_code with check. Use dry=True for a preview instead of is_written=False. <!-- 8b54ae193 -->
+- Relay: Relay operators must trigger deployment manually from the Relay workflow on main. <!-- 6ddfb7a84 -->
+- Runtime: Replace vis_context with ctx in Python and vis/context with vis/ctx in Babashka. <!-- c801be153 -->
+
+### Added
+
+- Companion: On iOS and Android, swipe left on the session title for older sessions or right for newer ones. <!-- aca80aa6f -->
+- Context: Sessions share one context contract and show compact JSON updates in the prompt. <!-- d9e230652 -->
+- Context: The model sees short session and shell updates instead of JSON, and running shells are restated when a fold hides an update. <!-- 983721c8f -->
+- Context: Context updates restore hidden facts after folds and shell logs are available by task ID without exposing host paths. <!-- 384cf2da3 -->
+- Context: Models learn how to fold from the start, and Vis can summarize completed tool work automatically when a request exceeds the context limit. <!-- bb956cc62 -->
+- Context: Context metrics now distinguish estimates from measurements after folds, count images and include emergency summary costs in session totals. <!-- f644894f8 -->
+- Context: Vis compacts settled tool work before overflow and protects new input and concurrent folds. <!-- 8c931ad6f -->
+- Extensions: Extension Center tracks releases of the Rust extension. <!-- 5e78b8876 -->
+- Lang: Language results can print as summaries while retaining structured fields. <!-- caeeef361 -->
+- Language: Language tools use format to write files and check to report issues. <!-- 8b54ae193 -->
+- Live views: Open installed session apps from Companion before they have a live view. <!-- 6049e2065 -->
+- Relay: Run the Companion push relay on your own server or on Cloudflare with the same delivery grants. <!-- 6ddfb7a84 -->
+- Runtime: Read session context through ctx in Python and vis/ctx in Babashka. <!-- c801be153 -->
+- Runtime: Print language results directly and read their fields by name. <!-- 15a0ad3a0 -->
+- Voice: Voice remembers technical spellings locally and retries short speech when the first transcript is empty. <!-- 8d4934288 -->
+- Voice: Polish dictation can recover short Cyrillic slips and recognize a known Parakeet name in a technical sentence. <!-- c1bab3c1a -->
+- Voice: Dictation learns recurring technical names from synthesized speech while the gateway runs. <!-- 6876b63bb -->
+
+### Fixed
+
+- Asr: Live voice in Companion detects speech independently of the device language and keeps words repeated across recording windows. <!-- a4a9740ff -->
+- Companion: Companion now shows a player for MP4, M4V and MOV files attached without a specific media type. <!-- df17acf65 -->
+- Companion: TestFlight now shows user-facing changes instead of commit titles and version numbers. <!-- 9890d1004 -->
+- Companion: Keep spaces typed before a leading paste or image chip on the same line. <!-- eb5ce5327 -->
+- Companion: Moving, selecting, pasting and deleting next to chips no longer adds stray line breaks or moves the cursor to the end. <!-- 1d81235ab -->
+- Companion: Arrow keys move between rows of chips, and deleting selected images removes them from the outgoing message. <!-- e2d1b62b0 -->
+- Companion: Dictation now corrects its live preview using longer stretches of speech before adding words to your draft. <!-- a46c9902a -->
+- Companion: Rotating an iPhone no longer leaves the header offscreen and a blank space below the composer. <!-- e17df0784 -->
+- Companion: If a queued message cannot open for editing, the reason appears beside it. <!-- e7c1a15fe -->
+- Companion: On narrow screens the message rail stays faintly visible and brightens when you scroll or tap it. <!-- 1ad672168 -->
+- Companion: Changing a dropdown value no longer shifts the text beside it in Settings. <!-- bb5801012 -->
+- Companion: The model chip now shows the model a session without a pinned model really uses, also after a model runs out of quota. <!-- 141bb0224 -->
+- Context: Context retries keep your uploads without restoring images from trimmed tool results, and unreadable folds stop the request. <!-- 56f3cf730 -->
+- Context: After a fold, session metrics show the provider’s prepared input count or calibrated estimate instead of a separate byte estimate. <!-- 458ac765e -->
+- Files: SDK file calls now resolve ~ and ~/ inside the project boundary. <!-- 338e371b4 -->
+- Gateway: A subagent stops before calling the model if it cannot read the context inherited from its parent. <!-- a2c7af7f1 -->
+- Gateway: Babashka fs/expand-home uses the session HOME instead of the system user directory. <!-- a8f477732 -->
+- Gateway: On Windows, expanding ~ in a session now uses the session home instead of the host profile. <!-- 9d571b009 -->
+- Guest: Babashka sessions on Windows now find their startup script when the package path has a Windows device prefix. <!-- c3baadbe9 -->
+- Guest: Closing a session on macOS no longer reports a permission error when the last process is exiting. <!-- 9b72ae5be -->
+- History: Vis keeps your request and saved tool results after a failed turn and stops if it cannot read the conversation. <!-- 250c75c50 -->
+- Lang: Language results keep their original keys and add a text summary. <!-- 7fcc630fd -->
+- Models: Vis can describe images separately without switching your selected text model. <!-- 9e1b68534 -->
+- Relay: Restore push requests to Apple and Firebase on Cloudflare. <!-- 22942c81e -->
+- Restart: A damaged checkpoint or saved replay no longer stops the gateway from starting, and no longer leaves its turn running. <!-- e9ef45db8 -->
+- Restart: A damaged replay no longer blocks other turns or lets an old gateway discard a checkpoint another gateway took over. <!-- 1259ddab6 -->
+- Runtime: Python and Babashka file calls expand a leading ~ without granting access to extra directories. <!-- bb5fd9fb8 -->
+- Terminal: TUI dictation keeps every word of a long recording instead of stitching short chunks. <!-- df22127be -->
+- Vis tui: Deleting or stepping the cursor across an image or paste marker in the prompt no longer splits it in half. <!-- d19daffce -->
+- Vis tui: Select and delete words between chips without losing attachments. Ctrl+Delete removes the next word. <!-- 9b14f4feb -->
+- Vis tui: The cursor no longer covers the last character of a chip at the right margin. <!-- bad25b58f -->
+
+### Performance
+
+- Context: The model sees only the shell facts missing after a fold, and failed requests no longer consume completion notices. <!-- fa2eceb66 -->
+- Context: Sessions show new shell tasks immediately and avoid rescanning history for text-only requests. <!-- 728370d95 -->
+- Context: The gateway rebuilds idle session views from indexed facts instead of saving a full context snapshot to SQLite. <!-- 1237cf6f0 -->
+- Context: The gateway can keep up to 1000 recent sessions in each context cache. <!-- 5b607f2fe -->
+- Context: The gateway saves fold changes instead of repeated snapshots and reuses the visibility index for unchanged sessions. <!-- 034a8c5ec -->
+- Install: Linux releases now build directly on Ubuntu 24.04. <!-- 1acd43ca5 -->
+- Relay: The push relay shortens long previews faster without cutting notification data. <!-- c12445056 -->
+
+### Runtimes
+
+- vis-python-runtime: [c88bc7a16 -> 990084239](https://github.com/Blockether/vis-python-runtime/compare/c88bc7a16787229ec27196d09112df969f573262...9900842399f6597008e80811e404845215516613)
+- vis-runtime-babashka: [887f59651 -> 45fe9dc10](https://github.com/Blockether/vis-runtime-babashka/compare/887f59651f73ea975d4888b31964658bb4366db7...45fe9dc1013a344a3e406e806aff71fc37e79733)
+
 ## [v1.7.1] - 2026-12-14
 
 ### Highlights
