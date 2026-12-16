@@ -14,7 +14,6 @@ use std::{
 use vis_guest::native::{Package, PythonInterpreter, SystemInterpreter};
 use vis_guest::runtime::package::Interpreter;
 
-const PROBE: &str = "import sys,json;print(json.dumps({'version':list(sys.version_info[:3]),'prefix':sys.prefix,'base_prefix':sys.base_prefix,'executable':sys.executable,'gil':getattr(sys,'_is_gil_enabled',lambda:True)()}))";
 // A first interpreter start on a fresh Windows machine took 4 s in CI. Only a hung interpreter waits this long.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 pub(super) const BB_TOKEN: &str = "bb";
@@ -396,27 +395,15 @@ fn probe_python(candidate: &Candidate) -> io::Result<PythonInterpreter> {
     if candidate.launcher {
         command.arg("-3");
     }
-    command.args(["-I", "-S", "-c", PROBE]);
+    command.args(["-I", "-S", "-c", vis_python::PROBE]);
     let probe_json = probe_output(&mut command)?;
-    let info: Value = serde_json::from_str(&probe_json).map_err(io::Error::other)?;
-    let version: [u32; 3] =
-        serde_json::from_value(info.get("version").cloned().unwrap_or_default())
-            .map_err(io::Error::other)?;
-    let path = |key: &str| {
-        info.get(key)
-            .and_then(Value::as_str)
-            .map(Path::new)
-            .ok_or_else(|| io::Error::other(format!("missing probe field {key}")))
-    };
+    let info = vis_python::decode(&probe_json)?;
     Ok(PythonInterpreter {
-        executable: real_path(path("executable")?, Path::is_file)?,
-        prefix: real_path(path("prefix")?, Path::is_dir)?,
-        base_prefix: real_path(path("base_prefix")?, Path::is_dir)?,
-        version,
-        gil: info
-            .get("gil")
-            .and_then(Value::as_bool)
-            .ok_or_else(|| io::Error::other("missing probe field gil"))?,
+        executable: real_path(&info.executable, Path::is_file)?,
+        prefix: real_path(&info.prefix, Path::is_dir)?,
+        base_prefix: real_path(&info.base_prefix, Path::is_dir)?,
+        version: info.version,
+        gil: info.gil,
         probe_json,
     })
 }
@@ -603,6 +590,36 @@ mod tests {
         assert!(error.contains("Python 3.12 or newer"), "{error}");
         assert!(error.contains("python3 (3.9.6)"), "{error}");
         assert!(error.contains(Kind::Python.setting()), "{error}");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn explicit_python_rejects_another_implementation_without_fallback() {
+        use crate::host::runtime::ScratchDir;
+        use std::os::unix::fs::PermissionsExt as _;
+        let (_, directory) = crate::host::runtime::scratch::create("vis-test-python-").unwrap();
+        let scratch = ScratchDir(directory);
+        let path = scratch.0.join("python");
+        let reply = json!({
+            "implementation":"pypy", "version":[3, 12, 1], "gil":true,
+            "executable":path, "prefix":scratch.0, "base_prefix":scratch.0
+        });
+        fs::write(&path, format!("#!/bin/sh\ncat <<'EOF'\n{reply}\nEOF\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        let spec = Interpreter {
+            token: "python".into(),
+            min_version: "3.12".into(),
+        };
+        let configured = json!({"runtime_settings":{"python":{"interpreter":path}}});
+        let error = resolve(&spec, &configured).unwrap_err().to_string();
+        for part in [
+            path.to_str().unwrap(),
+            "CPython",
+            "pypy",
+            Kind::Python.setting(),
+        ] {
+            assert!(error.contains(part), "{error}");
+        }
     }
 
     #[test]
