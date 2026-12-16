@@ -18,6 +18,12 @@ pub async fn affected(cx: &CallContext) -> Result<Affected> {
     cx.host_call("language-affected", ()).await
 }
 
+/// Changes since this worker last loaded a complete revision, including commits
+/// and restores. An expired or unknown token requires a full refresh.
+pub async fn affected_since(cx: &CallContext, revision: &str) -> Result<Affected> {
+    cx.host_call("language-affected", revision).await
+}
+
 /// Aggregate counts only. No session IDs, arguments or output cross the boundary.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct BuildStatus {

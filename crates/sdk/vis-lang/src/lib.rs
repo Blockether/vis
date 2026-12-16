@@ -15,7 +15,7 @@ mod run;
 
 pub use changes::line_changes;
 pub use coordination::{
-    Affected, BuildStatus, acquire_build, affected, build_status, release_build,
+    Affected, BuildStatus, acquire_build, affected, affected_since, build_status, release_build,
 };
 pub use present::present;
 pub use project::{IGNORED_DIRECTORIES, OneOrMany, project_root, source_files};

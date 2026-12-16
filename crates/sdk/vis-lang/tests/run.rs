@@ -32,6 +32,8 @@ async fn lint(cx: &CallContext, _: Empty) -> Result<Value> {
 #[tool]
 async fn coordinate(cx: &CallContext, _: Empty) -> Result<Value> {
     let changes = vis_lang::affected(cx).await?;
+    let delta = vis_lang::affected_since(cx, &changes.revision).await?;
+    assert!(delta.paths.is_empty());
     vis_lang::acquire_build(cx, true).await?;
     let status = vis_lang::build_status(cx).await?;
     vis_lang::release_build(cx).await?;
@@ -53,6 +55,11 @@ async fn language_services_use_the_bound_call() {
             let status = json!({"active":true,"waiting":0,"workers":2});
             for (service, payload, answer) in [
                 ("language-affected", Value::Null, changes.clone()),
+                (
+                    "language-affected",
+                    json!("r"),
+                    json!({"revision":"r","complete":true,"paths":[]}),
+                ),
                 ("language-build", json!("interactive"), Value::Null),
                 ("language-build", json!("status"), status.clone()),
                 ("language-build", json!("release"), Value::Null),
