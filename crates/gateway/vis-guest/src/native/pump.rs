@@ -662,6 +662,7 @@ impl Live {
             for lane in packages
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
+                .active
                 .values()
             {
                 lane.close_lane(&reason);
@@ -733,18 +734,20 @@ impl Live {
         if let Sharing::Process(packages) = &self.sharing {
             return self.route_package(packages, frame);
         }
-        self.lane_frame(frame)
+        self.lane_frame(
+            self.state.lock().unwrap_or_else(PoisonError::into_inner),
+            frame,
+        )
     }
 
-    fn lane_frame(self: &Arc<Self>, frame: Value) -> Result<(), Fault> {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+    fn lane_frame(
+        self: &Arc<Self>,
+        mut state: std::sync::MutexGuard<'_, State>,
+        frame: Value,
+    ) -> Result<(), Fault> {
         let mut row = match frame {
             Value::Object(row) => row,
             _ => return Err(protocol()),
-        };
-        let string = |v: Option<Value>| match v {
-            Some(Value::String(s)) => Ok(s),
-            _ => Err(protocol()),
         };
         let id = row
             .remove("id")
@@ -769,18 +772,10 @@ impl Live {
             }
             return state.complete(reply, self.host.as_ref());
         }
-        if row.len() != 4
-            || string(row.remove("op"))? != "host_call"
-            || (!state.closed && state.active.is_empty() && state.binding.is_none())
-        {
+        if !state.closed && state.active.is_empty() && state.binding.is_none() {
             return Err(protocol());
         }
-        let call = CallId(string(row.remove("call"))?);
-        let service = string(row.remove("service"))?;
-        let payload = row.remove("payload").ok_or_else(protocol)?;
-        if !valid_text(&call.0, 256) || !valid_text(&service, 256) {
-            return Err(protocol());
-        }
+        let (call, service, payload) = callback_fields(row)?;
         state.accept_reverse(id)?;
         let bound = self.host.allows_extension_service(&service);
         let owner = state.active.iter().position(|a| a.block == call);
@@ -864,7 +859,9 @@ impl Live {
         let (name, args, kwargs) = if self.role == Role::Extension {
             (None, vec![payload], None)
         } else {
-            let payload = payload.as_object().cloned().ok_or_else(failure)?;
+            let Value::Object(payload) = payload else {
+                return Err(failure());
+            };
             super::package_calls::arguments(&service, payload).ok_or_else(failure)?
         };
         if let Some(name) = name {
@@ -1057,6 +1054,25 @@ impl State {
         let _ = pending.send.send(answer);
         Ok(())
     }
+}
+
+fn callback_fields(
+    mut row: serde_json::Map<String, Value>,
+) -> Result<(CallId, String, Value), Fault> {
+    let string = |v: Option<Value>| match v {
+        Some(Value::String(s)) => Ok(s),
+        _ => Err(protocol()),
+    };
+    if row.len() != 4 || string(row.remove("op"))? != "host_call" {
+        return Err(protocol());
+    }
+    let call = CallId(string(row.remove("call"))?);
+    let service = string(row.remove("service"))?;
+    let payload = row.remove("payload").ok_or_else(protocol)?;
+    if !valid_text(&call.0, 256) || !valid_text(&service, 256) {
+        return Err(protocol());
+    }
+    Ok((call, service, payload))
 }
 
 fn valid_text(value: &str, max: usize) -> bool {

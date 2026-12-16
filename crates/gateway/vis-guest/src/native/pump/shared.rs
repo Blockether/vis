@@ -4,7 +4,13 @@ use super::*;
 use crate::runtime::{Hello, PACKAGES};
 use std::sync::Weak;
 
-type Packages = Mutex<BTreeMap<String, Arc<Live>>>;
+#[derive(Default)]
+pub(super) struct Lanes {
+    pub(super) active: BTreeMap<String, Arc<Live>>,
+    stopped: BTreeSet<String>,
+}
+
+type Packages = Mutex<Lanes>;
 
 pub(super) enum Sharing {
     None,
@@ -79,7 +85,10 @@ impl SharedExtension {
         if !self.is_active() {
             return Err(stopped());
         }
-        if !valid_text(&name, 128) || packages.contains_key(&name) {
+        if !valid_text(&name, 128)
+            || packages.active.contains_key(&name)
+            || packages.stopped.contains(&name)
+        {
             return Err(protocol());
         }
         let live = Arc::new(Live {
@@ -99,7 +108,7 @@ impl SharedExtension {
             namespace,
             role: Role::Extension,
         });
-        packages.insert(name.clone(), Arc::clone(&live));
+        packages.active.insert(name.clone(), Arc::clone(&live));
         Ok(SharedPackage {
             name,
             environment,
@@ -208,19 +217,29 @@ impl Live {
         let Sharing::Process(packages) = &process.sharing else {
             return;
         };
-        let lane = packages
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(name)
-            .cloned();
-        let Some(lane) = lane else { return };
+        {
+            let mut lanes = packages.lock().unwrap_or_else(PoisonError::into_inner);
+            lanes.active.remove(name);
+            lanes.stopped.insert(name.clone());
+            // Replies carry only the process-wide id. Keep those ids, not the host.
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            process
+                .state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retired
+                .append(&mut state.retired);
+            if calls.is_empty() && !lanes.active.is_empty() {
+                return;
+            }
+        }
         let name = name.clone();
         let _ = thread::Builder::new()
             .name("vis-runtime-abort".into())
             .spawn(move || {
                 if let Err(error) = calls
                     .into_iter()
-                    .try_for_each(|call| lane.cancel_closed_call(call, name.clone()))
+                    .try_for_each(|call| process.cancel_closed_call(call, name.clone()))
                 {
                     process.close(error);
                     return;
@@ -237,10 +256,7 @@ impl Live {
             return false;
         };
         let packages = packages.lock().unwrap_or_else(PoisonError::into_inner);
-        packages
-            .values()
-            .all(|lane| lane.aborting.load(Ordering::Acquire))
-            && !self.aborting.swap(true, Ordering::AcqRel)
+        packages.active.is_empty() && !self.aborting.swap(true, Ordering::AcqRel)
     }
 
     fn cancel_closed_call(&self, call: CallId, name: String) -> Result<(), Fault> {
@@ -291,11 +307,21 @@ impl Live {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .accept_reverse(id)?;
-            let lane = packages
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get(&package)
-                .cloned();
+            let lanes = packages.lock().unwrap_or_else(PoisonError::into_inner);
+            let lane = lanes.active.get(&package).cloned();
+            let stopped = lane.is_none() && lanes.stopped.contains(&package);
+            drop(lanes);
+            if stopped {
+                row.remove("id");
+                callback_fields(row)?;
+                return self.reply(
+                    id,
+                    Err(fault(
+                        "tool_not_bound",
+                        "The tool is not bound to this block.",
+                    )),
+                );
+            }
             return lane.map_or_else(
                 || {
                     self.reply(
@@ -303,19 +329,23 @@ impl Live {
                         Err(fault("unknown-target", "The package is not bound.")),
                     )
                 },
-                |lane| lane.lane_frame(Value::Object(row)),
+                |lane| lane.frame(Value::Object(row)),
             );
         }
-        let lane = packages
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        let lanes = packages.lock().unwrap_or_else(PoisonError::into_inner);
+        let lane = lanes
+            .active
             .values()
             .find(|lane| {
                 let state = lane.state.lock().unwrap_or_else(PoisonError::into_inner);
                 state.pending.contains_key(&id) || state.retired.contains(&id)
             })
             .cloned();
-        lane.as_ref().unwrap_or(self).lane_frame(Value::Object(row))
+        let target = lane.as_ref().unwrap_or(self);
+        // Pin routing until the target lock prevents retirement from moving this id.
+        let state = target.state.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(lanes);
+        target.lane_frame(state, Value::Object(row))
     }
 }
 
@@ -339,6 +369,33 @@ mod tests {
                 value: json!(self.0),
             })
         }
+    }
+
+    #[test]
+    fn dropped_package_releases_host_but_reserves_name() {
+        let (live, mut peer) = pipe_pair_sharing(
+            Role::Extension,
+            Arc::new(Service("bootstrap")),
+            Sharing::Process(Mutex::default()),
+        );
+        handshake(&live, &mut peer);
+        let process = SharedExtension(Arc::new(Worker(live.clone())));
+        let open = |name: &str| {
+            process.package(
+                name.into(),
+                Arc::new(Service("test")),
+                Namespace(name.into()),
+                BTreeMap::new(),
+            )
+        };
+        let sibling = open("sibling").unwrap();
+        let lane = open("old").unwrap();
+        let host = Arc::downgrade(&lane.live.host);
+        drop(lane);
+        assert!(host.upgrade().is_none());
+        assert!(open("old").is_err());
+        assert!(sibling.is_active());
+        live.close(stopped());
     }
 
     #[test]
