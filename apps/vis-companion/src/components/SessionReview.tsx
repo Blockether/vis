@@ -1,14 +1,13 @@
-import { memo, useEffect, useEffectEvent, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { GatewayClient, ReviewAction, ReviewFile, ReviewRequest, ReviewResponse, ReviewScope, ReviewThread } from '../lib/gateway';
-import { reviewDiffRows } from '../lib/review-diff';
-import { useVisitState } from '../lib/review-memory';
+import { LIVE_IMAGE_MEDIA, type LiveButtonNode, type LiveDiffPreview, type LiveMenuNode, type LiveNode, type LiveThread } from '../lib/live-view';
+import { ReviewMemoryContext, ReviewPrefsContext, useReviewScroll, useVisitState } from '../lib/review-memory';
+import type { ViewAnchor } from '../lib/view';
+import type { AppNodeActions } from './AppNodes';
+import { LiveViewPanel } from './LiveView';
+import { BandSlotContext } from './ui/band-slot';
 import { Button } from './ui/button';
-import { Checkbox } from './ui/checkbox';
-import { Select } from './ui/select';
-import { RefreshIcon } from './icons';
 import { Input } from './ui/input';
-import { Textarea } from './ui/textarea';
-import { SessionReviewMedia } from './SessionReviewMedia';
 
 const SCOPES = {
   session: 'This session', all: 'All changes', latest: 'Latest change',
@@ -29,106 +28,81 @@ const INITIAL = { scope: 'session' as ReviewScope, full: false, merged: false };
 
 type Selection = typeof INITIAL & { checkpoint?: string };
 type Client = Pick<GatewayClient, 'base' | 'sessionReview'>;
-type Anchor = Pick<ReviewThread, 'path' | 'line'>;
-type Note = ReviewThread & { finding?: true };
+type Draft = { id: string; anchor: ViewAnchor; body: string };
 
-const sameLine = (a: Anchor, b: Anchor) => a.path === b.path && a.line === b.line;
-const threadKey = ({ path, line, body }: ReviewThread) => JSON.stringify([path, line, body]);
-
-function LineNotes({ notes }: { notes: Note[] }) {
-  return <ul className="space-y-1">
-    {notes.map((note) => <li key={`${threadKey(note)}:${note.finding ?? false}`} className="whitespace-pre-wrap break-words">
-      <span className={note.finding ? 'font-bold text-turn-edge' : 'font-bold text-accent-ink'}>
-        {note.finding ? 'Finding: ' : 'Comment: '}
-      </span>{note.body}
-    </li>)}
-  </ul>;
+function button(id: string, label: string, disabled = false, selected?: boolean): LiveButtonNode {
+  return { id, label, type: 'button', clicks: 0, action: 'activate', variant: 'secondary', is_disabled: disabled, is_selected: selected };
 }
 
-const FileDiff = memo(function FileDiff({ file, notes, editor, editing, disabled, onEdit, mediaOpen, onMedia }: {
-  file: ReviewFile;
-  notes: Map<number, Note[]> | undefined;
-  editor: React.ReactNode;
-  editing?: number;
-  disabled: boolean;
-  onEdit: (anchor: Anchor) => void;
-  mediaOpen: boolean;
-  onMedia: (path: string) => void;
-}) {
-  const rows = useMemo(() => reviewDiffRows(file.diff), [file.diff]);
-  return <section aria-label={`Diff for ${file.path}`} className="min-w-0 border border-edge">
-    <h3 className="flex flex-wrap items-center justify-between gap-2 border-b border-edge bg-panel-2 px-2 py-1 font-mono text-ui">
-      <span className="[overflow-wrap:anywhere]">{file.path}</span>
-      <span className="shrink-0"><span className="text-ok">+{file.added}</span> <span className="text-err-ink">−{file.removed}</span></span>
-    </h3>
-    <SessionReviewMedia file={file} open={mediaOpen} onToggle={() => onMedia(file.path)} />
-    {!rows.length ? <p className="px-2 py-1 text-sm text-dialog-hint">No text diff.</p> : (
-      <div className="overflow-x-auto font-mono text-ui leading-5">
-        <div className="min-w-full w-max">
-          {rows.map(({ text, kind, line }, index) => {
-            const notesHere = line === undefined ? undefined : notes?.get(line);
-            return <div key={index}>
-              <div className={`flex items-baseline ${kind === 'add' ? 'bg-ok/10 text-ok' : kind === 'remove' ? 'bg-err-ink/10 text-err-ink' : kind === 'meta' ? 'bg-panel-2 text-dialog-hint' : ''}`}>
-                {line !== undefined ? (
-                  <Button variant="plain" type="button" className="w-12 shrink-0 pr-2 text-right text-dialog-hint hover:text-accent-ink focus-visible:outline focus-visible:outline-accent"
-                    aria-label={`Comment on ${file.path} line ${line}`} aria-expanded={editing === line} disabled={disabled}
-                    title="Add or edit a comment" onClick={() => onEdit({ path: file.path, line })}>
-                    {line}
-                  </Button>
-                ) : <span aria-hidden className="w-12 shrink-0" />}
-                <code className="whitespace-pre pr-2">{text}</code>
-              </div>
-              {(notesHere?.length || editing === line && line !== undefined) ? (
-                <div className="max-w-[min(70ch,85vw)] space-y-2 border-l border-accent bg-panel-2 px-3 py-2 font-sans text-sm">
-                  {!!notesHere?.length && <LineNotes notes={notesHere} />}
-                  {editing === line && editor}
-                </div>
-              ) : null}
-            </div>;
-          })}
-        </div>
-      </div>
-    )}
-  </section>;
-});
+function menu(id: string, label: string, children: LiveNode[]): LiveMenuNode {
+  return { id, label, type: 'menu', children };
+}
+
+function media(address?: string) {
+  const match = address?.match(/^data:((?:image|audio|video)\/[a-z0-9]+);base64,(.+)$/);
+  return match && { media_type: match[1]!, data: match[2]! };
+}
+
+function previews({ path, before_url, after_url }: ReviewFile): LiveDiffPreview[] {
+  const source = media(after_url ?? before_url);
+  if (!source) return [];
+  const before = after_url ? media(before_url) ?? undefined : undefined;
+  const id = `preview:${path}`;
+  const picture = LIVE_IMAGE_MEDIA.find((mime) => mime === source.media_type);
+  if (picture) return [{ path, node: {
+    type: 'image', id, alt: path, media_type: picture, data: source.data,
+    before: before && { media_type: picture, data: before.data },
+  } }];
+  if (source.media_type.startsWith('image/')) return [];
+  return [{ path, node: { type: 'media', id, alt: path, ...source, before,
+    kind: source.media_type.startsWith('audio/') ? 'audio' : 'video' } }];
+}
+
+function asComment({ anchor, body }: Draft): ReviewThread {
+  const range = anchor.start_line ? `${anchor.start_side ?? anchor.side} line ${anchor.start_line} to ${anchor.side} line ${anchor.line}`
+    : anchor.side === 'old' ? 'removed line' : '';
+  return { path: anchor.path, line: anchor.line, body: range ? `[${range}] ${body}` : body };
+}
 
 export function SessionReview({ client, sid }: { client: Client; sid: string }) {
   const identity = JSON.stringify([client.base, sid, 'native-review']);
   const [selection, setSelection] = useVisitState<Selection>(identity, INITIAL);
-  const [drafts, setDrafts] = useVisitState<ReviewThread[]>(`${identity}:threads`, []);
+  const [drafts, setDrafts] = useVisitState<Draft[]>(`${identity}:drafts`, []);
   const [snapshot, setSnapshot] = useState<ReviewResponse>();
+  const surface = useRef<HTMLDivElement>(null);
+  const rememberScroll = useReviewScroll(identity, surface, !!snapshot);
   const [pending, setPending] = useState<ReviewAction>();
   const [error, setError] = useState('');
   const [filePath, setFilePath] = useState('');
-  const [mediaPath, setMediaPath] = useState('');
-  const [editing, setEditing] = useState<Anchor>();
-  const [body, setBody] = useState('');
+  const [band, setBand] = useState<HTMLDivElement | null>(null);
   const [confirmation, setConfirmation] = useState<ReviewAction>();
   const [value, setValue] = useState('');
   const [findings, setFindings] = useState<ReviewThread[]>([]);
   const [summary, setSummary] = useState('');
   const [log, setLog] = useState<string[]>([]);
-  const [sentFindings, setSentFindings] = useVisitState<string[]>(`${identity}:sent`, []);
   const inFlight = useRef<AbortController | null>(null);
 
   const file = snapshot?.files.find((one) => one.path === filePath);
   const visible = useMemo(() => file ? [file] : snapshot?.files ?? [], [file, snapshot]);
-  const activeFindings = useMemo(() => findings.filter((note) => !sentFindings.includes(threadKey(note))), [findings, sentFindings]);
-  const threads = useMemo(() => [...new Map([...drafts, ...activeFindings].map((note) => [threadKey(note), note])).values()], [drafts, activeFindings]);
-  const { byPath, unplaced } = useMemo(() => {
-    const anchors = new Map(visible.map((row) => [row.path, new Set(reviewDiffRows(row.diff).map((line) => line.line))]));
-    const byPath = new Map<string, Map<number, Note[]>>();
-    const unplaced: Note[] = [];
-    for (const note of [...drafts, ...activeFindings.map((row): Note => ({ ...row, finding: true }))]) {
-      if (!anchors.get(note.path)?.has(note.line)) { unplaced.push(note); continue; }
-      let byLine = byPath.get(note.path);
-      if (!byLine) byPath.set(note.path, byLine = new Map());
-      const same = byLine.get(note.line) ?? [];
-      same.push(note);
-      byLine.set(note.line, same);
+  const review = useMemo(() => {
+    const notes: LiveThread[] = findings.map(({ path, line, body }) => {
+      const id = JSON.stringify([path, line, body]);
+      return { id, anchor: { path, line, side: 'new' }, draft: drafts.find((row) => row.id === id)?.body,
+        messages: [{ id, author: { kind: 'agent' }, body, created_at: 0 }] };
+    });
+    const comments: ReviewThread[] = [];
+    for (const draft of drafts) {
+      const note = notes.find((item) => item.id === draft.id);
+      if (!note) notes.push({ id: draft.id, anchor: draft.anchor, messages: [], draft: draft.body });
+      comments.push(asComment({ ...draft, body: [note?.messages[0]?.body, draft.body].filter(Boolean).join('\n') }));
     }
-    return { byPath, unplaced };
-  }, [visible, drafts, activeFindings]);
+    return { notes, comments };
+  }, [findings, drafts]);
+  const patch = useMemo(() => visible.map(({ path, diff }) => {
+    if (/^(--- |diff --git )/m.test(diff)) return diff;
+    return `--- a/${path}\n+++ b/${path}\n${diff}`;
+  }).join('\n'), [visible]);
+  const mediaPreviews = useMemo(() => visible.flatMap(previews), [visible]);
 
   async function run(action: ReviewAction, selected = selection, extra: Partial<ReviewRequest> = {}) {
     if (inFlight.current) return;
@@ -148,10 +122,7 @@ export function SessionReview({ client, sid }: { client: Client; sid: string }) 
       if (reply.findings !== undefined) setFindings(reply.findings);
       if (reply.summary !== undefined) setSummary(reply.summary);
       if (reply.log !== undefined) setLog(reply.log);
-      if (action === 'send') {
-        setDrafts([]);
-        setSentFindings((held) => [...new Set([...held, ...activeFindings.map(threadKey)])]);
-      }
+      if (action === 'send') setDrafts([]);
       setConfirmation(undefined);
     } catch (cause) {
       if (!abort.signal.aborted) setError(cause instanceof Error ? cause.message : 'Review request failed.');
@@ -177,57 +148,84 @@ export function SessionReview({ client, sid }: { client: Client; sid: string }) 
   const canAct = !!snapshot && !busy;
   const enabled = (action: ReviewAction) => {
     if (!canAct) return false;
+    if (action === 'checks' || action === 'tests' || action === 'ai') return visible.length > 0;
     if (action === 'undo_file') return !gitScope && !!file;
     if (action === 'undo_checkpoint' || action === 'restore') return !!selection.checkpoint;
-    if (action === 'send') return !editing && threads.length > 0;
+    if (action === 'send') return drafts.length > 0;
     if (action === 'commit' || action === 'commit_push') return !!snapshot.git && selection.scope === 'session' && snapshot.files.length > 0;
     if (action === 'push' || action === 'push_branch' || action === 'pull') return !!snapshot.git;
     return true;
   };
   const choose = (selected: Selection) => {
-    setEditing(undefined);
     setConfirmation(undefined);
     setFilePath('');
-    setMediaPath('');
     void run('read', selected);
   };
   const changeScope = (scope: ReviewScope, checkpoint?: string) => choose({ ...selection, scope, checkpoint });
   const initialFor = (action: ReviewAction) => action === 'push_branch' ? snapshot?.git?.branch ?? '' : '';
   const start = (action: ReviewAction) => {
     if (!enabled(action) || confirmation) return;
-    if (action === 'send') void run(action, selection, { threads });
+    if (action === 'send') void run(action, selection, { threads: review.comments });
     else if (ANALYZE.some((one) => one === action)) void run(action);
     else { setConfirmation(action); setValue(initialFor(action)); }
   };
-  const toggleMedia = (path: string) => setMediaPath((held) => held === path ? '' : path);
-  const startEdit = (anchor: Anchor) => {
-    if (editing && sameLine(editing, anchor)) { setEditing(undefined); return; }
-    setEditing(anchor);
-    setBody(drafts.find((note) => sameLine(note, anchor))?.body ?? '');
-  };
-  const save = (remove = false) => {
-    if (!editing) return;
-    const text = body.trim();
-    if (!remove && !text) return;
-    setDrafts((held) => [...held.filter((note) => !sameLine(note, editing)), ...(remove ? [] : [{ ...editing, body: text }])]);
-    setEditing(undefined);
+  const draft: AppNodeActions['draft'] = async (_, target) => {
+    const anchor = target.anchor ?? review.notes.find((note) => note.id === target.threadId)?.anchor;
+    if (!anchor) return { status: 'stale' };
+    const id = target.threadId ?? crypto.randomUUID();
+    const { body } = target;
+    setDrafts((held) => {
+      const rest = held.filter((item) => item.id !== id);
+      return body === null ? rest : [...rest, { id, anchor, body }];
+    });
+    return { status: 'saved', threadId: id };
   };
 
-  const actionButton = (action: ReviewAction) => {
-    const [label, key] = ACTIONS[action]!;
-    return <Button key={action} type="button" size="sm" className={action === 'send' ? undefined : 'grow'} variant={action === 'send' ? 'default' : 'outline'}
-      title={`${label} (Shift+${key})`} aria-keyshortcuts={`Shift+${key}`} disabled={!enabled(action) || !!confirmation}
-      onClick={() => start(action)}>{label}</Button>;
+  const scope = selection.scope;
+  const scopeLabel = scope === 'checkpoint' ? `Checkpoint #${selection.checkpoint}` : SCOPES[scope];
+  const scopes: LiveNode[] = (['session', 'all', 'head', 'latest', 'base'] as const).map((id) =>
+    button(id, SCOPES[id], id === 'latest' && !snapshot?.checkpoints.length, id === scope));
+  if (snapshot?.checkpoints.length) scopes.push(menu('checkpoints', 'Checkpoints', snapshot.checkpoints.map(({ id, label }) =>
+    button(`checkpoint:${id}`, `#${id} · ${label}`, false, selection.checkpoint === id))));
+  const command = (id: ReviewAction): LiveButtonNode => ({
+    ...button(id, ACTIONS[id]![0], !enabled(id)),
+    variant: UNDO.some((key) => key === id) ? 'destructive' : 'secondary',
+  });
+  const more: LiveNode[] = [
+    command('checks'), command('tests'), command('ai'),
+    button('full', selection.full ? 'Show changes only' : 'Show full files'),
+    button('merged', selection.merged ? 'Hide merged changes' : 'Include merged changes', scope !== 'session'),
+  ];
+  if (snapshot?.files.length) more.push(menu('file', file?.path ?? 'All files', [
+    button('file-all', 'All files', false, !file),
+    ...snapshot.files.map(({ path }) => button(`file:${path}`, path, false, file?.path === path)),
+  ]));
+  more.push({ type: 'divider', id: 'history-actions' }, ...UNDO.map(command));
+  const git = snapshot?.git;
+  const toolbar: LiveNode[] = [
+    menu('scope', scopeLabel, scopes),
+    { ...command('refresh'), icon: 'refresh' },
+    menu('git-actions', git ? `Git · ${git.branch} ↑${git.ahead} ↓${git.behind}` : 'Git · No Git work tree', GIT.map(command)),
+    { ...menu('actions', 'More actions', more), icon: 'more' },
+  ];
+  const activate = (id: string) => {
+    if (busy || confirmation) return;
+    if (id.startsWith('file:')) setFilePath(id.slice(5));
+    else if (id === 'file-all') setFilePath('');
+    else if (id.startsWith('checkpoint:')) changeScope('checkpoint', id.slice(11));
+    else if (id === 'full') choose({ ...selection, full: !selection.full });
+    else if (id === 'merged') choose({ ...selection, merged: !selection.merged });
+    else if (Object.hasOwn(SCOPES, id)) changeScope(id as ReviewScope);
+    else if (Object.hasOwn(ACTIONS, id)) start(id as ReviewAction);
   };
   const keyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key === 'Escape' && (confirmation || editing) && !event.nativeEvent.isComposing) {
+    if (event.key === 'Escape' && confirmation && !event.nativeEvent.isComposing) {
       event.preventDefault();
       event.stopPropagation();
-      if (confirmation) setConfirmation(undefined);
-      else setEditing(undefined);
+      setConfirmation(undefined);
       return;
     }
-    if (busy || confirmation || event.repeat || event.metaKey || event.ctrlKey || event.altKey || !(event.target instanceof HTMLElement)
+    if (event.defaultPrevented || busy || confirmation || event.repeat || event.metaKey || event.ctrlKey || event.altKey || !(event.target instanceof HTMLElement)
       || event.target.closest('input, textarea, select, [contenteditable], [role="textbox"]')) return;
     const scope = (Object.keys(SCOPES) as (keyof typeof SCOPES)[])[Number(event.key) - 1];
     const action = (Object.keys(ACTIONS) as ReviewAction[]).find((one) => ACTIONS[one]?.[1] === event.key);
@@ -243,54 +241,13 @@ export function SessionReview({ client, sid }: { client: Client; sid: string }) 
   const needsMessage = confirmation === 'commit' || confirmation === 'commit_push';
   const needsBranch = confirmation === 'push_branch';
   const actionLabel = confirmation ? ACTIONS[confirmation]?.[0] : undefined;
-  const existingComment = editing && drafts.some((note) => sameLine(note, editing));
-  const editor = editing && <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); save(); }}>
-    <Textarea ref={(node) => { node?.focus({ preventScroll: true }); }} aria-label="Line comment" value={body} className="w-full"
-      onChange={(event) => setBody(event.target.value)} />
-    <div className="flex flex-wrap gap-2">
-      <Button type="submit" size="sm" disabled={!body.trim()}>Save comment</Button>
-      <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(undefined)}>Cancel</Button>
-      {existingComment && <Button type="button" size="sm" variant="ghost" onClick={() => save(true)}>Remove comment</Button>}
+  const base = scope === 'head' ? 'HEAD' : scope === 'base' ? 'base' : `#${selection.checkpoint ?? 0}`;
+  return <section aria-label="Review changes" onKeyDown={keyDown} className="app-header-container flex min-h-0 min-w-0 flex-1 flex-col bg-panel text-fg">
+    <div className="pane-header flex min-h-11 shrink-0 items-center gap-1 border-b border-edge px-2 font-mono text-ui mouse:min-h-9">
+      <div className="contents" ref={setBand} />
+      {drafts.length > 0 && <Button className="ml-auto shrink-0" size="sm" disabled={busy || !!confirmation} onClick={() => start('send')}>Send review</Button>}
     </div>
-  </form>;
-
-  return <section aria-label="Review changes" onKeyDown={keyDown} className="min-h-0 flex-1 overflow-auto font-mono text-ui text-fg">
-    <div className="flex items-center justify-between gap-2 border-b border-edge bg-panel-2 px-3 py-1.5">
-      <span className="truncate text-meta text-dialog-hint">{snapshot?.git ? `${snapshot.git.branch} · ↑${snapshot.git.ahead} ↓${snapshot.git.behind}` : 'Session changes'}</span>
-      {actionButton('send')}
-    </div>
-    <div className="space-y-2 border-b border-edge p-3">
-      <div className="flex items-center gap-2">
-        <Select aria-label="Scope" className="min-w-0 flex-1"
-          value={selection.scope === 'checkpoint' ? `checkpoint:${selection.checkpoint}` : selection.scope}
-          disabled={busy || !!confirmation}
-          options={[
-            ...Object.entries(SCOPES).map(([value, label]) => ({ value, label })),
-            ...(snapshot?.checkpoints ?? []).map(({ id, label }) => ({ value: `checkpoint:${id}`, label: `${id} · ${label}` })),
-          ]}
-          onValueChange={(next) => {
-            if (next.startsWith('checkpoint:')) changeScope('checkpoint', next.slice(11));
-            else changeScope(next as ReviewScope);
-          }} />
-        <Button size="icon" variant="ghost" aria-label="Refresh" aria-keyshortcuts="Shift+R" title="Refresh (Shift+R)"
-          disabled={!enabled('refresh') || !!confirmation} onClick={() => start('refresh')}>
-          <RefreshIcon isBusy={pending === 'refresh'} className="size-4" />
-        </Button>
-      </div>
-      <div className="flex flex-wrap items-center gap-x-4">
-        <Checkbox variant="bare" checked={selection.full} aria-keyshortcuts="Shift+F" title="Show full files (Shift+F)"
-          disabled={busy || !!confirmation} onCheckedChange={(full) => choose({ ...selection, full })}>Show full files</Checkbox>
-        {selection.scope === 'session' && <Checkbox variant="bare" checked={selection.merged} aria-keyshortcuts="Shift+M" title="Include merged changes (Shift+M)"
-          disabled={busy || !!confirmation} onCheckedChange={(merged) => choose({ ...selection, merged })}>Include merged changes</Checkbox>}
-      </div>
-      <div className="flex flex-wrap gap-2">{ANALYZE.filter((action) => action !== 'refresh').map(actionButton)}</div>
-      {(!!snapshot?.files.length || !!selection.checkpoint || !!snapshot?.git) && <details open={confirmation ? true : undefined}>
-        <summary className="cursor-pointer text-sm">More actions</summary>
-        <div className="mt-2 flex flex-wrap gap-2">
-          {UNDO.map(actionButton)}
-          {snapshot?.git && GIT.map(actionButton)}
-        </div>
-      </details>}
+    <div ref={surface} onScroll={rememberScroll} data-app-surface="review" className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
       {confirmation && <form aria-label={actionLabel} className="space-y-2 border-l-2 border-turn-edge pl-3" onSubmit={(event) => {
         event.preventDefault();
         if (!enabled(confirmation) || ((needsMessage || needsBranch) && !value.trim())) return;
@@ -315,32 +272,26 @@ export function SessionReview({ client, sid }: { client: Client; sid: string }) 
         {snapshot && !busy && <Button type="button" size="sm" variant="outline" onClick={() => choose(selection)}>Reload snapshot</Button>}
       </div>}
       {!busy && !error && snapshot?.message && <p role="status" className="whitespace-pre-wrap text-sm">{snapshot.message}</p>}
-      {!!snapshot?.files.length && <Select aria-label="File" className="w-full"
-        value={file?.path ?? ''} disabled={busy || !!confirmation}
-        onValueChange={(path) => { setFilePath(path); setMediaPath(''); setEditing(undefined); }}
-        options={[
-          { value: '', label: `All files (${snapshot.files.length})` },
-          ...snapshot.files.map(({ path, added, removed }) => ({ value: path, label: `${path} (+${added} −${removed})` })),
-        ]} />}
-    </div>
-    {snapshot && <div className="min-w-0 space-y-3 p-3">
-      {visible.length === 0 && <p className="text-sm text-dialog-hint">No changes in this scope.</p>}
-      {visible.map((row) => <FileDiff key={row.path} file={row} notes={byPath.get(row.path)}
-        editor={editing?.path === row.path ? editor : undefined} editing={editing?.path === row.path ? editing.line : undefined}
-        disabled={busy || !!confirmation} onEdit={startEdit} mediaOpen={mediaPath === row.path} onMedia={toggleMedia} />)}
-      {(summary || unplaced.length > 0) && <section aria-label="Review notes" className="space-y-2 border border-edge bg-panel-2 p-3 text-sm">
+      <BandSlotContext value={band}>
+        <ReviewMemoryContext value={identity}>
+          <ReviewPrefsContext value={identity}>
+            <LiveViewPanel inDialog view={{
+              id: 'review', title: 'Review', seq: 1, placement: 'attachment',
+              shortcuts: Object.entries(ACTIONS).map(([node_id, [, key]]) => ({ node_id, key })),
+              nodes: [{ id: 'diff', type: 'diff', patch: patch || (snapshot ? 'No change in this range.' : ''),
+                old_revision: base, new_revision: 'now', threads: review.notes, previews: mediaPreviews, children: toolbar }],
+            }} onActivate={busy || confirmation ? undefined : activate} app={{ draft, isReadOnly: busy || !!confirmation }} />
+          </ReviewPrefsContext>
+        </ReviewMemoryContext>
+      </BandSlotContext>
+      {visible.map((row) => row.preview_note && <p key={row.path} className="px-3 text-ui text-dialog-hint">{row.path}: {row.preview_note}</p>)}
+      {summary && <section aria-label="Review notes" className="space-y-2 p-3 text-sm">
         <h3 className="font-bold">Review notes</h3>
-        {summary && <p className="whitespace-pre-wrap break-words">{summary}</p>}
-        {unplaced.map((note) => <div key={`${threadKey(note)}:${note.finding ?? false}`}>
-          <span className="break-all font-mono text-dialog-hint">{note.path}:{note.line}</span>
-          <LineNotes notes={[note]} />
-          {!note.finding && <Button type="button" size="sm" variant="ghost" disabled={!canAct || !!confirmation}
-            onClick={() => setDrafts((held) => held.filter((draft) => !sameLine(draft, note)))}>Remove comment</Button>}
-        </div>)}
+        <p className="whitespace-pre-wrap break-words">{summary}</p>
       </section>}
-      {log.length > 0 && <details className="text-sm"><summary className="cursor-pointer">Review log</summary>
+      {log.length > 0 && <details className="p-3 text-sm"><summary className="cursor-pointer">Review log</summary>
         <pre className="whitespace-pre-wrap break-words bg-panel-2 p-2 text-ui">{log.join('\n')}</pre>
       </details>}
-    </div>}
+    </div>
   </section>;
 }

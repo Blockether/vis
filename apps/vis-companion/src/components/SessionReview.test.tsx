@@ -6,14 +6,24 @@ import { SessionReview } from './SessionReview';
 it('keeps comments across tab changes and sends them on the new side of the diff', async () => {
   const sessionReview = vi.fn(async () => ({
     revision: 'now', checkpoints: [],
-    files: [{ path: 'a.txt', diff: '@@ -1 +8 @@\n-old\n+new', added: 1, removed: 1 }],
+    files: [{ path: 'a.txt', diff: '--- a/a.txt\n+++ b/a.txt\n@@ -1 +8 @@\n-old\n+new', added: 1, removed: 1 }],
   }));
   const client = { base: 'test', sessionReview };
   const review = <SessionReview client={client} sid="notes" />;
   const first = render(review);
-  fireEvent.click(await screen.findByRole('button', { name: 'Comment on a.txt line 8' }));
-  fireEvent.change(screen.getByLabelText('Line comment'), { target: { value: 'Explain this' } });
-  fireEvent.click(screen.getByText('Save comment'));
+  expect(await screen.findByRole('toolbar', { name: 'Diff display' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Split' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Wrap' })).toBeVisible();
+  expect(screen.queryByText('Run checks')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+  fireEvent.click(await screen.findByText('Run checks'));
+  await waitFor(() => expect(sessionReview).toHaveBeenLastCalledWith('notes', expect.objectContaining({
+    action: 'checks', revision: 'now',
+  }), expect.any(AbortSignal)));
+  fireEvent.click(screen.getByRole('button', { name: 'Comment on a.txt line 8' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Add comment' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Comment on a.txt line 8' }), { target: { value: 'Explain this' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
   first.unmount();
   render(review);
   await screen.findByText('Explain this');

@@ -163,7 +163,8 @@ it('does not open a disconnected session app', async () => {
   expect(within(item).getByText('Disconnected')).toBeInTheDocument();
   fireEvent.click(item);
   await act(async () => {});
-  expect(screen.queryByRole('button', { name: 'Split' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Comment on a.txt line 1' })).toBeNull();
+  expect(screen.getByRole('region', { name: 'Review changes' })).toBeInTheDocument();
   // An earlier test can leave another app to restore; only the disconnected app counts.
   expect(liveView.mock.calls.some((call) => (call as unknown[])[1] === 'lost-review')).toBe(false);
 });
