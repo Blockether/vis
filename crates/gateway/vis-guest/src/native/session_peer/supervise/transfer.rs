@@ -35,8 +35,7 @@ impl Core {
                 return Err(io::Error::from(io::ErrorKind::TimedOut).into());
             }
             let Some(pending) = state.pending.get(&id) else {
-                // An interrupt removed the eval before its header was written.
-                return Ok(());
+                return Err(wire::invalid("restore request missing").into());
             };
             if pending.sent && state.outbound.is_none() {
                 let mut bytes = Vec::with_capacity(chunk.len() + 13);

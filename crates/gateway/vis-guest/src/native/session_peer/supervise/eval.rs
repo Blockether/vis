@@ -21,8 +21,7 @@ impl Session {
         prepare: impl FnOnce(EvalKey) -> Result<()>,
     ) -> Result<EvalReport> {
         let _op = self.operation()?;
-        let source: Arc<str> = Arc::from(source);
-        let id = self.reserve_eval(Arc::clone(&source), foreground)?;
+        let id = self.reserve_eval(source, foreground)?;
         let deadline = Instant::now() + START_LIMIT;
         let revision = self.core.state().revision;
         let prepare = prepare(EvalKey {
@@ -45,7 +44,7 @@ impl Session {
         Ok(self.await_eval(id, deadline))
     }
 
-    pub(super) fn reserve_eval(&self, source: Arc<str>, foreground: Duration) -> Result<u64> {
+    pub(super) fn reserve_eval(&self, source: &str, foreground: Duration) -> Result<u64> {
         let mut state = self.core.state();
         state.check_open()?;
         if state.revision == 0 || source.len() > state.limits.source_bytes {
@@ -63,25 +62,23 @@ impl Session {
             bytes: 0,
             output: Vec::new(),
             truncated: false,
-            source,
-            bulk_ready: true,
+            source: Arc::from(source),
+            source_offset: None,
         });
         Ok(id)
     }
 
-    pub(super) fn submit_eval(&self, id: u64, source: Arc<str>, name: Option<&str>) -> Result<()> {
+    pub(super) fn submit_eval(&self, id: u64, source: &str, name: Option<&str>) -> Result<()> {
         let (revision, limits) = {
             let state = self.core.state();
             (state.revision, state.limits)
         };
-        let transfer =
-            (source.len() > limits.source_inline_bytes).then(|| bulk::seal(source.as_bytes()));
-        let reference = if let Some(seal) = &transfer {
-            json!({"blob":seal})
+        let bulk = source.len() > limits.source_inline_bytes;
+        let mut frame = if bulk {
+            json!({"id":id,"op":"eval","revision":revision,"source":{"blob":bulk::seal(source.as_bytes())}})
         } else {
-            json!({"text":source.as_ref()})
+            json!({"id":id,"op":"eval","revision":revision,"source":{"text":source}})
         };
-        let mut frame = json!({"id":id,"op":"eval","revision":revision,"source":reference});
         if let Some(name) = name {
             frame["name"] = name.into();
         }
@@ -94,35 +91,12 @@ impl Session {
             if eval.cancelled.is_some() {
                 return Ok(());
             }
-            eval.bulk_ready = transfer.is_none();
+            eval.source_offset = bulk.then_some(0);
             state.register(id, "eval_reply", bytes);
             state.used = true;
             self.core.changed.notify_all();
         }
-        if let Some(seal) = transfer {
-            self.send_eval_blob(id, seal, source);
-        }
         Ok(())
-    }
-
-    fn send_eval_blob(&self, id: u64, seal: Seal, source: Arc<str>) {
-        let core = Arc::clone(&self.core);
-        let started = thread::Builder::new()
-            .name("vis-peer-eval-blob".into())
-            .spawn(move || {
-                let deadline = Instant::now() + START_LIMIT;
-                if let Err(error) = core.send_blob(id, source.as_bytes(), &seal, deadline) {
-                    core.fail(error.to_string());
-                    return;
-                }
-                if let Some(eval) = core.state().eval.as_mut().filter(|eval| eval.id == id) {
-                    eval.bulk_ready = true;
-                }
-                core.changed.notify_all();
-            });
-        if let Err(error) = started {
-            self.core.fail(error.to_string());
-        }
     }
 
     /// First interrupt wins. An unsent ticket is removed without sending a frame.
@@ -155,16 +129,17 @@ impl Session {
                 .map(|cancelled| cancelled.expires)
                 .or_else(|| eval.clock.as_ref().map(Clock::deadline))
                 .unwrap_or(queued_deadline);
+            let sending = eval.clock.is_none() || eval.source_offset.is_some();
+            let deadline = if sending {
+                deadline.min(queued_deadline)
+            } else {
+                deadline
+            };
             if now < deadline {
                 state = core.deadline(state, deadline);
-            } else if eval.cancelled.is_some() || eval.clock.is_none() {
-                break (
-                    Err(SessionError::Lost(
-                        "no reusable eval proof before deadline".into(),
-                    )),
-                    false,
-                    true,
-                );
+            } else if eval.cancelled.is_some() || (sending && now >= queued_deadline) {
+                let error = SessionError::Lost("no reusable eval proof before deadline".into());
+                break (Err(error), false, true);
             } else if let Err(error) = cancel_eval(&mut state, InterruptReason::Deadline) {
                 break (Err(error), false, true);
             } else {
@@ -218,7 +193,7 @@ fn completed(state: &mut State, id: u64) -> Option<(Result<Value>, bool, bool)> 
             None => {}
         }
     }
-    if !eval.bulk_ready {
+    if eval.source_offset.is_some() {
         return None;
     }
     let body = state.pending.get_mut(&id)?.result.take()?;

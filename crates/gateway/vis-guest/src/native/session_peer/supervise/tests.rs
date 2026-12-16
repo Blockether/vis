@@ -31,6 +31,21 @@ impl Fake {
         let configure = self.recv("configure");
         self.send(json!({"id":configure["id"],"value":{}}));
     }
+    fn blob(&mut self, expected: u64) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        loop {
+            let mut marker = [1];
+            self.read.read_exact(&mut marker).unwrap();
+            assert_eq!(marker, [0]);
+            let (id, chunk) = bulk::read_chunk(&mut self.read).unwrap();
+            assert_eq!(id, expected);
+            if chunk.is_empty() {
+                break;
+            }
+            bytes.extend(chunk);
+        }
+        bytes
+    }
     fn terminal(&mut self, eval: &Value, seq: u64) {
         self.send(json!({"id":eval,"value":{"status":"ok","last_seq":seq,"reusable":true,"truncated":false}}));
     }
@@ -248,9 +263,9 @@ fn cancel_before_writer_commit_removes_eval_ticket() {
         let _ = peer.recv("shutdown");
     });
     let _op = session.operation().unwrap();
-    let id = session.reserve_eval(Arc::from(""), FOREGROUND).unwrap();
+    let id = session.reserve_eval("", FOREGROUND).unwrap();
     assert!(session.interrupt(InterruptReason::User).unwrap());
-    session.submit_eval(id, Arc::from(""), None).unwrap();
+    session.submit_eval(id, "", None).unwrap();
     let report = session.await_eval(id, deadline());
     assert!(report.reusable && report.result.is_err());
     let _ = session.core.enqueue("shutdown", "ack", json!({})).unwrap();
@@ -290,6 +305,12 @@ fn dispatcher_delivers_one_hundred_invokes_in_order() {
 
 #[test]
 fn stalled_writer_does_not_block_cancel() {
+    for size in [60 * 1024, 1024 * 1024] {
+        cancel_stalled_eval(size);
+    }
+}
+
+fn cancel_stalled_eval(size: usize) {
     let (tx, _) = mpsc::channel();
     let (sent, ready) = mpsc::channel();
     let (release, stalled) = mpsc::channel();
@@ -301,11 +322,7 @@ fn stalled_writer_does_not_block_cancel() {
     });
     ready.recv_timeout(Duration::from_secs(2)).unwrap();
     thread::scope(|scope| {
-        let eval = scope.spawn(|| {
-            session
-                .eval(&"\n".repeat(60 * 1024), None, FOREGROUND)
-                .unwrap()
-        });
+        let eval = scope.spawn(|| session.eval(&"\n".repeat(size), None, FOREGROUND).unwrap());
         let deadline = Instant::now() + Duration::from_secs(2);
         while !session
             .core
@@ -370,6 +387,30 @@ fn late_reply_cannot_reach_another_generation_with_same_call_ids() {
 mod capture;
 
 #[test]
+fn large_eval_streams_exact_source_then_accepts_inline_eval() {
+    let (tx, _) = mpsc::channel();
+    let source = "λ🚀".repeat(180_000);
+    let expected = bulk::seal(source.as_bytes());
+    let (session, fake) = make_session(Arc::new(Calls(tx)), move |mut peer| {
+        peer.hello(|_| {});
+        peer.configure();
+        let frame = peer.recv("eval");
+        assert_eq!(frame["source"]["blob"], json!(expected));
+        let bytes = peer.blob(frame["id"].as_u64().unwrap());
+        assert_eq!(bulk::seal(&bytes), expected);
+        peer.terminal(&frame["id"], 0);
+        let frame = peer.recv("eval");
+        assert_eq!(frame["source"]["text"], "ok");
+        peer.terminal(&frame["id"], 0);
+        let _ = peer.recv("shutdown");
+    });
+    assert!(session.eval(&source, None, FOREGROUND).unwrap().reusable);
+    assert!(session.eval("ok", None, FOREGROUND).unwrap().reusable);
+    session.core.enqueue("shutdown", "ack", json!({})).unwrap();
+    fake.join().unwrap();
+}
+
+#[test]
 fn a_reverse_invoke_stream_keeps_control_live_and_returns_a_blob() {
     let (tx, rx) = mpsc::channel();
     let (session, fake) = make_session(Arc::new(Calls(tx)), |mut peer| {
@@ -384,18 +425,7 @@ fn a_reverse_invoke_stream_keeps_control_live_and_returns_a_blob() {
         bulk::write_chunk(&mut peer.write, 1, b"").unwrap();
         let header = peer.frame();
         assert_eq!(header["id"], 1);
-        let mut bytes = Vec::new();
-        loop {
-            let mut marker = [1];
-            peer.read.read_exact(&mut marker).unwrap();
-            assert_eq!(marker, [0]);
-            let (id, chunk) = bulk::read_chunk(&mut peer.read).unwrap();
-            assert_eq!(id, 1);
-            if chunk.is_empty() {
-                break;
-            }
-            bytes.extend(chunk);
-        }
+        let bytes = peer.blob(1);
         assert_eq!(header["value_blob"], json!(bulk::seal(&bytes)));
         assert_eq!(
             serde_json::from_slice::<Value>(&bytes).unwrap(),

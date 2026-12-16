@@ -262,7 +262,7 @@ struct Eval {
     output: Vec<Output>,
     truncated: bool,
     source: Arc<str>,
-    bulk_ready: bool,
+    source_offset: Option<usize>,
 }
 
 #[derive(Clone, Copy)]

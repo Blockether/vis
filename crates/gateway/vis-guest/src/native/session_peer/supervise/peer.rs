@@ -37,6 +37,19 @@ fn write_all(core: &Core, mut pipe: impl Write) -> io::Result<()> {
     }
 }
 
+fn chunk(id: u64, data: &[u8], offset: usize) -> io::Result<(Message, Option<usize>)> {
+    let end = (offset + bulk::CHUNK_BYTES).min(data.len());
+    let mut bytes = Vec::with_capacity(end - offset + 13);
+    bulk::write_chunk(&mut bytes, id, &data[offset..end])?;
+    Ok((
+        Message {
+            request: None,
+            bytes,
+        },
+        (end != offset).then_some(end),
+    ))
+}
+
 fn take(core: &Core, active: &mut Option<ReplyBlob>) -> io::Result<Option<Message>> {
     let mut state = core.state();
     loop {
@@ -59,20 +72,28 @@ fn take(core: &Core, active: &mut Option<ReplyBlob>) -> io::Result<Option<Messag
                 bytes,
             }));
         }
+        // A source is immutable and already sealed. Stream it from the eval,
+        // checking for interrupts between chunks just like a tool reply.
+        if let Some(eval) = state.eval.as_mut()
+            && eval.clock.is_some()
+            && let Some(offset) = eval.source_offset
+        {
+            let (message, next) = chunk(eval.id, eval.source.as_bytes(), offset)?;
+            eval.source_offset = next;
+            if next.is_none() {
+                core.changed.notify_all();
+            }
+            return Ok(Some(message));
+        }
         if let Some(blob) = active {
-            let end = (blob.offset + bulk::CHUNK_BYTES).min(blob.bytes.len());
-            let mut bytes = Vec::with_capacity(end - blob.offset + 13);
-            bulk::write_chunk(&mut bytes, blob.id, &blob.bytes[blob.offset..end])?;
-            if end == blob.offset {
+            let (message, next) = chunk(blob.id, &blob.bytes, blob.offset)?;
+            if let Some(offset) = next {
+                blob.offset = offset;
+            } else {
                 state.urgent_bytes -= blob.charge;
                 *active = None;
-            } else {
-                blob.offset = end;
             }
-            return Ok(Some(Message {
-                request: None,
-                bytes,
-            }));
+            return Ok(Some(message));
         }
         if let Some(mut blob) = state.blobs.pop_front() {
             let bytes = std::mem::take(&mut blob.header);
