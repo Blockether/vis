@@ -9,12 +9,12 @@ import { CloseButton, Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Text } from '@/components/ui/text';
 import { McpServersPanel, SettingRow, settingTree } from './MachineSettings';
-import { ExtensionsPanel, hasExtensionNotice, isExtensionGroup, type SettingHead } from './ExtensionSettings';
+import { ExtensionsPanel, SkillSources, isSkillGroup, hasExtensionNotice, isExtensionGroup, type SettingHead } from './ExtensionSettings';
 import { SettingMachine } from './SettingField';
 import { hostOf } from '../../lib/endpoints';
 import { onWake } from '../../lib/wake';
 import { ScopedSettingsShell } from './ScopedSettingsShell';
-import { SettingsBandsOpen, SettingsLoading, SettingsPanel, SettingsSection } from './SettingsLayout';
+import { SettingsBandsOpen, SettingsLoading, SettingsPanel } from './SettingsLayout';
 
 type ScopedSettingsProps = {
   client: GatewayClient;
@@ -106,7 +106,7 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
   const groups = settingsSections(data?.groups ?? [])
     .map((group) => ({
       ...group,
-      toggles: group.title.toLowerCase().includes(needle)
+      toggles: group.title.toLowerCase().includes(needle) || (isSkillGroup(group) && 'skills'.includes(needle))
         ? group.toggles
         : filterSettings(group.toggles, (toggle) =>
             `${toggle.label} ${toggle.description ?? ''}`.toLowerCase().includes(needle),
@@ -118,8 +118,7 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
     );
   const matches = groups.reduce((count, group) => count + flattenSettings(group.toggles).length, 0);
   const extensions = groups.filter(isExtensionGroup);
-  // MCP servers and extensions stand in the Tools section, with any Tools rows of the gateway.
-  const tools = groups.find((group) => group.id === 'tools');
+  const skills = groups.filter(isSkillGroup);
   // A locked inherited row opens the settings that decide it, in place of this dialog (#373).
   const canOpen = (where: SettingDecidedIn) =>
     where.scope === 'global' ? Boolean(openMachine) : Boolean(openScoped && where.target_id);
@@ -193,17 +192,13 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
             <SettingsBandsOpen.Provider value={bandsOpen || Boolean(needle)}>
             {/* `divide-y` rules only between bands, so the last band gets its own rule and does not look open. */}
             <div className="divide-y divide-edge [&>:last-child]:border-b [&>:last-child]:border-edge">
-              {groups.filter((group) => !isExtensionGroup(group) && group !== tools).map((group) => <SettingsPanel key={needle ? `${group.id}:search` : group.id} title={group.title} headingLevel={3}>
+              {groups.filter((group) => !isExtensionGroup(group) && !isSkillGroup(group)).map((group) => <SettingsPanel key={needle ? `${group.id}:search` : group.id} title={group.title} headingLevel={3}>
                 {rows(group)}
               </SettingsPanel>)}
-              {(!needle || extensions.length > 0 || tools) && (
-                <SettingsSection key={needle ? 'tools:search' : 'tools'} title={tools?.title ?? 'Tools'} headingLevel={3}>
-                  {tools && rows(tools)}
-                  {!needle && <McpServersPanel client={client} target={owner} />}
-                  {(!needle || extensions.length > 0) && <ExtensionsPanel client={client} target={owner} groups={extensions} hasActions={!needle}
-                    onRefresh={reread} renderSetting={row} />}
-                </SettingsSection>
-              )}
+              <SkillSources groups={skills} rows={rows} searching={Boolean(needle)} headingLevel={3} />
+              {!needle && <McpServersPanel client={client} target={owner} />}
+              {(!needle || extensions.length > 0) && <ExtensionsPanel client={client} target={owner} groups={extensions} hasActions={!needle}
+                onRefresh={reread} renderSetting={row} />}
             </div>
             </SettingsBandsOpen.Provider>
           )}

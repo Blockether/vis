@@ -157,7 +157,8 @@ impl Catalog {
             .iter()
             .flat_map(|owner| owner.snapshot.skill_dirs())
             .collect();
-        let skills = skill_specs(&self.user, target, packages).await;
+        let (skills, sources) = skill_specs(&self.user, target, packages).await;
+        result.skill_sources = sources;
         result.specs.extend(
             skills
                 .into_iter()
@@ -246,7 +247,7 @@ async fn skill_specs(
     user: &Path,
     target: SettingTarget<'_>,
     packages: Vec<vis_gateway_core::skills::PackageDir>,
-) -> Vec<SettingSpec> {
+) -> (Vec<SettingSpec>, std::collections::BTreeMap<String, String>) {
     let root = target
         .root
         .filter(|_| target.scope != "global")
@@ -260,13 +261,57 @@ async fn skill_specs(
     };
     let user = user.to_owned();
     crate::host::spawn_blocking(move || {
-        vis_tools::native::discover_skills(root.as_deref(), &user, &view)
-            .iter()
-            .filter_map(vis_gateway_core::skills::setting_spec)
-            .collect()
+        use vis_gateway_core::skills::{Source, setting_spec};
+        let mut sources = std::collections::BTreeMap::new();
+        let mut specs = Vec::new();
+        for skill in vis_tools::native::discover_skills(root.as_deref(), &user, &view) {
+            let Some(spec) = setting_spec(&skill) else {
+                continue;
+            };
+            match skill.source {
+                Source::Package => (),
+                Source::Project => {
+                    sources.insert(spec.id.clone(), "Project".into());
+                }
+                Source::Global => {
+                    let dir = Path::new(&skill.dir);
+                    let resolved = dir.canonicalize().unwrap_or_else(|_| dir.to_owned());
+                    sources.insert(spec.id.clone(), skill_source(&resolved).into());
+                }
+            }
+            specs.push(spec);
+        }
+        (specs, sources)
     })
     .await
     .unwrap_or_default()
+}
+
+// Use the installation behind a link, never a prefix of the skill name.
+fn skill_source(dir: &Path) -> &str {
+    let Some(parent) = dir.parent().and_then(Path::parent) else {
+        return "Global";
+    };
+    let name = parent
+        .file_name()
+        .and_then(|part| part.to_str())
+        .unwrap_or_default();
+    match name.trim_start_matches('.') {
+        "" | "agents" | "claude" | "pi" | "opencode" => "Global",
+        provider => provider,
+    }
+}
+
+#[test]
+fn skill_source_uses_the_installation_not_the_skill_name() {
+    assert_eq!(
+        skill_source(Path::new("/home/.bailian/skills/web")),
+        "bailian"
+    );
+    assert_eq!(
+        skill_source(Path::new("/home/.agents/skills/bailian-cli")),
+        "Global"
+    );
 }
 
 fn has_handler(declaration: &Value, id: &str, slot: &str) -> bool {

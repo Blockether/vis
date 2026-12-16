@@ -196,7 +196,8 @@ it('keeps one phone-height sheet and shows only a loading panel until the catalo
   });
   await screen.findByRole('heading', { name: 'Agent' });
   expect(screen.queryByRole('status', { name: 'Loading settings' })).toBeNull();
-  expect(screen.getByRole('heading', { name: 'Tools' })).toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: 'Tools' })).toBeNull();
+  expect(screen.getByRole('heading', { name: 'MCP servers' })).toBeVisible();
 });
 
 it('offers a retry after a failed first read and drops the failure when the gateway answers', async () => {

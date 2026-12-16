@@ -57,6 +57,30 @@ async function openSettings() {
   return await screen.findByRole('combobox', { name: 'Sample mode' });
 }
 
+it('groups standalone skills by installation, not by a shared name prefix', async () => {
+  vi.mocked(GatewayClient.prototype.settings).mockResolvedValue({
+    revision: 'skills',
+    groups: [
+      { id: 'sandbox', title: 'Sandbox', toggles: [backend] },
+      { id: 'skills:bailian', title: 'bailian', toggles: [
+        { id: 'skills_a', label: 'bailian-cli', type: 'boolean', enabled: true },
+        { id: 'skills_b', label: 'web-search', type: 'boolean', enabled: true },
+      ] },
+      { id: 'skills:cua-driver', title: 'cua-driver', toggles: [
+        { id: 'skills_c', label: 'cua-driver', type: 'boolean', enabled: true },
+      ] },
+    ],
+  });
+  await openSettings();
+  expect(screen.queryByText('Tools')).toBeNull();
+  expect(screen.getByRole('heading', { name: 'Skills' })).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: 'Hide bailian' }));
+  expect(screen.queryByText('web-search')).toBeNull();
+  expect(screen.getByRole('switch', { name: 'cua-driver: on' })).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: 'Show bailian' }));
+  expect(screen.getByText('web-search')).toBeVisible();
+});
+
 it('reserves the same space for short and long enum values on phone and desktop', async () => {
   const trigger = await openSettings();
   expect(trigger).toHaveClass('w-28', 'sm:w-40');

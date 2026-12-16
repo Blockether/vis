@@ -499,6 +499,7 @@ struct Resolved {
     sources: ConfigSources,
     toggles: Vec<ToggleRow>,
     change_hooks: BTreeSet<String>,
+    skill_sources: BTreeMap<String, String>,
     extension_sections: Vec<Value>,
     access: Vec<Value>,
     agent: Value,
@@ -617,6 +618,7 @@ impl Resolved {
                 sources: inputs.sources,
                 toggles,
                 change_hooks: host.change_hooks,
+                skill_sources: host.skill_sources,
                 extension_sections: host.sections,
                 access,
                 agent,
@@ -714,6 +716,7 @@ impl Resolved {
             "reasoning_level"
         };
         let mut by_group: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+        let mut by_source: BTreeMap<&str, Vec<Value>> = BTreeMap::new();
         let mut by_extension: BTreeMap<String, Vec<Value>> = BTreeMap::new();
         for row in &self.toggles {
             let spec = &row.spec;
@@ -752,6 +755,10 @@ impl Resolved {
             if let Some(error) = errors.get(&spec.id) {
                 wire["change_error"] = json!(error);
             }
+            if !extension && let Some(source) = self.skill_sources.get(&spec.id) {
+                by_source.entry(source).or_default().push(wire);
+                continue;
+            }
             let target = if extension {
                 by_extension.entry(spec.owner.clone())
             } else {
@@ -774,12 +781,9 @@ impl Resolved {
         let mut access: Vec<_> = self.access.iter().map(|r| self.access_wire(g, r)).collect();
         access.extend(by_group.remove("sandbox").unwrap_or_default());
         section(&mut groups, "permissions", "Permissions", access);
-        section(
-            &mut groups,
-            "tools",
-            "Tools",
-            by_group.remove("skills").unwrap_or_default(),
-        );
+        for (source, rows) in by_source {
+            section(&mut groups, &format!("skills:{source}"), source, rows);
+        }
         for (key, rows) in by_group {
             let title = key.replace(['-', '_'], " ");
             let title = title

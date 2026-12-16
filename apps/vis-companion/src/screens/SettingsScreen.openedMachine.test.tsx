@@ -84,12 +84,12 @@ describe('machine settings disclosures', () => {
   it('opens a sole machine automatically and keeps it open when its name is pressed', async () => {
     open([{ url: URL_A, token: 't', label: 'tower' }]);
 
-    expect(await screen.findByText('Tools')).toBeVisible();
+    expect(await screen.findByText('MCP servers')).toBeVisible();
     expect(screen.getByText('Providers')).toBeVisible();
     const name = screen.getByText('tower');
     expect(name.closest('button')).toBeNull();
     fireEvent.click(name);
-    expect(screen.getByText('Tools')).toBeVisible();
+    expect(screen.getByText('MCP servers')).toBeVisible();
   });
 
   // Reported over the settings dialog: a band scrolled the machine row out of view,
@@ -192,7 +192,7 @@ describe('machine settings disclosures', () => {
 
     expect(await screen.findByRole('status', { name: 'Loading settings' }, { timeout: 2000 })).toBeVisible();
     expect(screen.queryByText('Providers')).toBeNull();
-    expect(screen.queryByText('Tools')).toBeNull();
+    expect(screen.queryByText('MCP servers')).toBeNull();
 
     await act(async () => refuse());
     await waitFor(() =>
@@ -213,7 +213,7 @@ describe('machine settings disclosures', () => {
     expect(retry).not.toHaveAttribute('aria-expanded');
     expect(screen.queryByText('Machine unreachable')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
-    expect(screen.queryByText('Tools')).toBeNull();
+    expect(screen.queryByText('MCP servers')).toBeNull();
 
     let answer!: (response: Response) => void;
     fetcher.mockImplementationOnce(
@@ -227,11 +227,11 @@ describe('machine settings disclosures', () => {
     expect(checking).toHaveAttribute('aria-busy', 'true');
     fireEvent.click(checking);
     expect(fetcher).toHaveBeenCalledTimes(2);
-    expect(screen.queryByText('Tools')).toBeNull();
+    expect(screen.queryByText('MCP servers')).toBeNull();
 
     fetcher.mockImplementation(quiet);
     await act(async () => answer(await quiet()));
-    await waitFor(() => expect(screen.getByText('Tools')).toBeVisible());
+    await waitFor(() => expect(screen.getByText('MCP servers')).toBeVisible());
     expect(screen.getByText('laptop').closest('button')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Checking connection to laptop' })).toBeNull();
     view.unmount();

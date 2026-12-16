@@ -87,7 +87,7 @@ it('keeps a failed project extension visible and runs its code only on request',
   renderOpenBands(<ScopedSettingsDialog client={client} target={target} onClose={() => {}} />);
 
   expect(await screen.findByText(/Extension failed to load/)).toHaveTextContent('SyntaxError: invalid syntax');
-  const { band, names, scope } = extensionsBand(5);
+  const { band, names, scope } = extensionsBand(4);
   expect(names).toEqual(['broken.py', 'language-rust', 'notifier']);
   expect(scope('broken.py')).toBe('project');
   expect(scope('language-rust')).toBeNull();
@@ -154,7 +154,7 @@ it('reloads machine extensions from machine settings and explains an older gatew
   );
 
   expect(await screen.findByText(/Extension failed to load/)).toBeInTheDocument();
-  const { band, names, scope } = extensionsBand(6);
+  const { band, names, scope } = extensionsBand(5);
   expect(names).toEqual(['broken.py', 'language-rust', 'notifier']);
   expect(scope('broken.py')).toBe('global');
   expect(scope('notifier')).toBe('global');

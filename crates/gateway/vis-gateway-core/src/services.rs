@@ -816,6 +816,8 @@ pub struct HostSettings {
     pub specs: Vec<vis_config::SettingSpec>,
     pub external: vis_config::settings::Values,
     pub change_hooks: std::collections::BTreeSet<String>,
+    /// Standalone skill switch IDs and their installation names.
+    pub skill_sources: std::collections::BTreeMap<String, String>,
     /// Extension states that own settings in this scope.
     pub sections: Vec<Value>,
 }

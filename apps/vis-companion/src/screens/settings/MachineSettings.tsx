@@ -59,7 +59,7 @@ import { DecisionModelsPanel } from './DecisionModelsPanel';
 import { matchesEngineModel } from './engine-model-search';
 import { SettingsItemList } from './SettingsSection';
 import { FormLabel, SettingsLoading, SettingsPanel, SettingsSection } from './SettingsLayout';
-import { ExtensionsPanel, isExtensionGroup, type SettingHead } from './ExtensionSettings';
+import { ExtensionsPanel, isExtensionGroup, isSkillGroup, SkillSources, type SettingHead } from './ExtensionSettings';
 import { ownsLegend, SettingField, SettingMachine, SettingState, SettingTag } from './SettingField';
 import { machineLabel } from '../../lib/fleet';
 import { AutomationsPanel } from './AutomationsPanel';
@@ -625,7 +625,7 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
   const shown = catalog
     .map((group) => {
       const rows = group.toggles.filter((row) => !soundRows.includes(row) && !speechRows.includes(row));
-      const toggles = hit(group.title)
+      const toggles = hit(group.title) || (isSkillGroup(group) && hit('Skills'))
         ? rows
         : filterSettings(rows, (toggle) => hit(toggle.label, toggle.description ?? ''));
       return { ...group, toggles };
@@ -637,8 +637,8 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
   const providers = section('providers');
   // Older gateways still send Voice as its own section; its rows stand in General.
   const voice = section('voice');
-  const tools = section('tools');
-  const sectionIds = ['general', 'engines', 'providers', 'voice', 'tools'];
+  const skills = shown.filter(isSkillGroup);
+  const sectionIds = ['general', 'engines', 'providers', 'voice'];
   // Panels without setting rows stand in a search only when their own name matches.
   const extensions = shown.filter(isExtensionGroup);
   const isNotificationsShown = hit('Notifications') || sounds.length > 0;
@@ -652,16 +652,15 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
   const experimentalRows = general?.toggles.filter((toggle) => toggle.is_experimental) ?? [];
   const isGeneralShown =
     generalRows.length > 0 || experimentalRows.length > 0 || Boolean(voice) || isNotificationsShown;
-  const isToolsShown = Boolean(tools) || isMcpShown || isExtensionsShown;
   const otherGroups = shown.filter(
-    (group) => group.toggles.length > 0 && !isExtensionGroup(group) && !sectionIds.includes(group.id),
+    (group) => group.toggles.length > 0 && !isExtensionGroup(group) && !isSkillGroup(group) && !sectionIds.includes(group.id),
   );
   const isEmpty =
-    Boolean(needle) && !isGeneralShown && !isEnginesShown && !isProvidersShown && otherGroups.length === 0 && !isToolsShown && !isAutomationsShown;
+    Boolean(needle) && !isGeneralShown && !isEnginesShown && !isProvidersShown && otherGroups.length === 0 && !skills.length && !isMcpShown && !isExtensionsShown && !isAutomationsShown;
   return {
-    needle, hit, general, providers, voice, tools, extensions, otherGroups, generalRows, experimentalRows,
+    needle, hit, general, providers, voice, skills, extensions, otherGroups, generalRows, experimentalRows,
     sounds, isNotificationsShown, isSpeechShown, isProvidersShown, isMcpShown, isExtensionsShown, isAutomationsShown,
-    isGeneralShown, isToolsShown, isEmpty, speechOptions, engineRows, isEnginesShown, isDecisionShown, decisionSearch,
+    isGeneralShown, isEmpty, speechOptions, engineRows, isEnginesShown, isDecisionShown, decisionSearch,
   };
 }
 
@@ -852,9 +851,9 @@ export function MachineSettings({
   const settingRows = (group: ToggleGroup) => rowList(group.toggles);
   const isReady = failure === null && groups !== null;
   const {
-    needle, hit, general, providers, voice, tools, extensions, otherGroups, generalRows, experimentalRows,
+    needle, hit, general, providers, voice, skills, extensions, otherGroups, generalRows, experimentalRows,
     sounds, isNotificationsShown, isSpeechShown, isProvidersShown, isMcpShown, isExtensionsShown, isAutomationsShown,
-    isGeneralShown, isToolsShown, isEmpty, speechOptions, engineRows, isEnginesShown, isDecisionShown, decisionSearch,
+    isGeneralShown, isEmpty, speechOptions, engineRows, isEnginesShown, isDecisionShown, decisionSearch,
   } = searchMachine(groups ?? [], search);
   // The sections mount only once this machine has answered with its catalog. On a phone the
   // sheet is as tall as its content, so a full stack of sections that a refusal then replaces
@@ -980,15 +979,11 @@ export function MachineSettings({
 
       {isReady && (
         <>
-          {isToolsShown && (
-          <SettingsSection title={tools?.title ?? 'Tools'}>
-            {tools && settingRows(tools)}
-            {isMcpShown && <McpServersPanel client={client} machine={gateway.id ?? gateway.url} />}
-            {isExtensionsShown && (
-              <ExtensionsPanel client={client} groups={hit('Extensions') ? (groups ?? []).filter(isExtensionGroup) : extensions}
-                projectExtensions={projectExtensions} hasActions={!needle} onRefresh={load} renderSetting={settingRow} />
-            )}
-          </SettingsSection>
+          <SkillSources groups={skills} rows={settingRows} searching={Boolean(needle)} />
+          {isMcpShown && <McpServersPanel client={client} machine={gateway.id ?? gateway.url} />}
+          {isExtensionsShown && (
+            <ExtensionsPanel client={client} groups={hit('Extensions') ? (groups ?? []).filter(isExtensionGroup) : extensions}
+              projectExtensions={projectExtensions} hasActions={!needle} onRefresh={load} renderSetting={settingRow} />
           )}
           {isAutomationsShown && <AutomationsPanel client={client} gatewayUrl={gateway.url} />}
         </>

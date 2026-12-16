@@ -14,7 +14,30 @@ import type {
   Toggle,
   ToggleGroup,
 } from '../../lib/types';
-import { SettingsNested, SettingsPanel } from './SettingsLayout';
+import { SettingsNested, SettingsPanel, SettingsSection } from './SettingsLayout';
+
+export function isSkillGroup(group: ToggleGroup): boolean {
+  return group.id.startsWith('skills:');
+}
+
+export function SkillSources({ groups, rows, searching, headingLevel = 4 }: {
+  groups: ToggleGroup[];
+  rows: (group: ToggleGroup) => ReactNode;
+  searching: boolean;
+  headingLevel?: 3 | 4;
+}) {
+  if (!groups.length) return null;
+  return (
+    <SettingsSection key={String(searching)} title="Skills" headingLevel={headingLevel} defaultOpen={searching || undefined}>
+      {groups.map((group) => (
+        <SettingsPanel key={group.id} title={group.title} meta={String(group.toggles.length)}
+          headingLevel={headingLevel} isFoldable defaultOpen={searching || undefined}>
+          {rows(group)}
+        </SettingsPanel>
+      ))}
+    </SettingsSection>
+  );
+}
 
 /** Extension sections stand under Extensions. Older gateways do not mark them. */
 export function isExtensionGroup(group: ToggleGroup): boolean {
