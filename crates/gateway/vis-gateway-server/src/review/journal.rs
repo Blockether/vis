@@ -26,7 +26,7 @@ use {
         collections::{BTreeMap, BTreeSet},
         path::PathBuf,
         sync::{
-            Arc, Mutex,
+            Arc, Mutex, Weak,
             atomic::{AtomicBool, Ordering},
         },
     },
@@ -214,6 +214,19 @@ static ACTIVITY: Mutex<Activity> = Mutex::new(Activity {
 });
 
 #[cfg(unix)]
+fn workspace_lock(root: &Path) -> Result<Arc<Mutex<()>>, String> {
+    static WORKSPACES: Mutex<BTreeMap<PathBuf, Weak<Mutex<()>>>> = Mutex::new(BTreeMap::new());
+    let mut locks = WORKSPACES.lock().map_err(|error| error.to_string())?;
+    if let Some(lock) = locks.get(root).and_then(Weak::upgrade) {
+        return Ok(lock);
+    }
+    locks.retain(|_, lock| lock.strong_count() > 0);
+    let lock = Arc::new(Mutex::new(()));
+    locks.insert(root.into(), Arc::downgrade(&lock));
+    Ok(lock)
+}
+
+#[cfg(unix)]
 #[derive(Clone, Debug)]
 struct Block {
     home: PathBuf,
@@ -265,6 +278,12 @@ fn overlap(activity: &Activity, root: &Path) -> bool {
 }
 
 #[cfg(unix)]
+fn busy(root: &Path) -> Result<bool, String> {
+    let activity = ACTIVITY.lock().map_err(|error| error.to_string())?;
+    Ok(overlap(&activity, root))
+}
+
+#[cfg(unix)]
 impl Step {
     pub(crate) fn begin(
         home: &Path,
@@ -274,8 +293,9 @@ impl Step {
         label: String,
         named: BTreeSet<String>,
     ) -> Result<Self, String> {
-        let mut activity = ACTIVITY.lock().map_err(|error| error.to_string())?;
         let store = Store::open(home, root)?;
+        let lock = workspace_lock(&store.root)?;
+        let _workspace = lock.lock().map_err(|error| error.to_string())?;
         let named = named
             .into_iter()
             .filter_map(|path| {
@@ -290,9 +310,9 @@ impl Step {
                     .map(str::to_owned)
             })
             .collect();
-        let overlapping = overlap(&activity, &store.root);
         let saved = store.load(&sid)?;
         let before = store.snapshot(saved.as_ref().map(Journal::latest).as_ref())?;
+        let overlapping = busy(&store.root)?;
         sync_before(&store, &sid, saved, &before, overlapping)?;
         if let Some(leader) = &leader {
             sync_before(&store, leader, store.load(leader)?, &before, overlapping)?;
@@ -302,7 +322,7 @@ impl Step {
             sid: sid.clone(),
             leader: leader.clone(),
         });
-        let (id, live) = register(&mut activity, &store.root, block, None)?;
+        let (id, live) = register(&store.root, block, None)?;
         Ok(Self {
             id,
             live,
@@ -317,18 +337,18 @@ impl Step {
     }
 
     pub(crate) fn patch(sid: &str, path: &str) -> Result<Option<Self>, String> {
-        let mut activity = ACTIVITY.lock().map_err(|error| error.to_string())?;
+        let activity = ACTIVITY.lock().map_err(|error| error.to_string())?;
         let mut blocks = activity
             .steps
-            .values()
-            .filter(|step| step.live.load(Ordering::Relaxed))
-            .filter_map(|step| {
+            .iter()
+            .filter(|(_, step)| step.live.load(Ordering::Relaxed))
+            .filter_map(|(id, step)| {
                 step.block
                     .as_ref()
                     .filter(|block| block.sid == sid)
-                    .map(|block| (&step.root, block))
+                    .map(|block| (*id, &step.root, block))
             });
-        let Some((root, block)) = blocks.next() else {
+        let Some((parent, root, block)) = blocks.next() else {
             return Ok(None);
         };
         if blocks.next().is_some() {
@@ -347,13 +367,26 @@ impl Step {
             return Ok(None);
         };
         let block = block.clone();
-        let store = Store::open(&block.home, root)?;
+        let root = root.clone();
+        drop(activity);
+        let lock = workspace_lock(&root)?;
+        let _workspace = lock.lock().map_err(|error| error.to_string())?;
+        let active = ACTIVITY
+            .lock()
+            .map_err(|error| error.to_string())?
+            .steps
+            .get(&parent)
+            .is_some_and(|step| step.live.load(Ordering::Relaxed));
+        if !active {
+            return Ok(None);
+        }
+        let store = Store::open(&block.home, &root)?;
         if !store.allowed(path) {
             return Ok(None);
         }
         let before = store.snapshot_path(path, None)?;
         // If a file is already absent, the post-patch snapshot still checks Git ignore rules.
-        let (id, live) = register(&mut activity, &store.root, None, Some(path.into()))?;
+        let (id, live) = register(&store.root, None, Some(path.into()))?;
         Ok(Some(Self {
             id,
             live,
@@ -368,13 +401,15 @@ impl Step {
     }
 
     pub(crate) fn finish(self) -> Result<(), String> {
-        let mut activity = ACTIVITY.lock().map_err(|error| error.to_string())?;
-        let Some(active) = activity.steps.remove(&self.id) else {
-            return Err("The Review step did not start.".into());
-        };
+        let lock = workspace_lock(&self.store.root)?;
+        let _workspace = lock.lock().map_err(|error| error.to_string())?;
         let after = match &self.only {
             Some(path) => self.store.snapshot_path(path, Some(&self.before))?,
             None => self.store.snapshot(Some(&self.before))?,
+        };
+        let mut activity = ACTIVITY.lock().map_err(|error| error.to_string())?;
+        let Some(active) = activity.steps.remove(&self.id) else {
+            return Err("The Review step did not start.".into());
         };
         let (owned, external) = self.classify(&active, &after);
         for step in activity
@@ -399,6 +434,7 @@ impl Step {
                         }),
                 );
         }
+        drop(activity);
         record_step(&self.store, &self.sid, &self.label, &owned, &external)?;
         if let Some(leader) = &self.leader {
             record_step(
@@ -446,11 +482,11 @@ impl Step {
 
 #[cfg(unix)]
 fn register(
-    activity: &mut Activity,
     root: &Path,
     block: Option<Block>,
     only: Option<String>,
 ) -> Result<(u64, Arc<AtomicBool>), String> {
+    let mut activity = ACTIVITY.lock().map_err(|error| error.to_string())?;
     activity
         .steps
         .retain(|_, step| step.live.load(Ordering::Relaxed));
@@ -545,9 +581,10 @@ fn record_step(
 
 #[cfg(unix)]
 pub(super) fn apply(home: &Path, root: &Path, sid: &str, request: &Value) -> Result<Value, String> {
-    let activity = ACTIVITY.lock().map_err(|error| error.to_string())?;
     let store = Store::open(home, root)?;
-    let busy = overlap(&activity, &store.root);
+    let lock = workspace_lock(&store.root)?;
+    let _workspace = lock.lock().map_err(|error| error.to_string())?;
+    let busy = busy(&store.root)?;
     let action = request["action"].as_str().ok_or("Missing Review action.")?;
     let scope = request["scope"].as_str().unwrap_or("session");
     let mutation = matches!(action, "undo_file" | "undo_checkpoint" | "restore");
@@ -574,6 +611,11 @@ pub(super) fn apply(home: &Path, root: &Path, sid: &str, request: &Value) -> Res
     let message = if mutation {
         if request["revision"].as_str() != Some(&revision(&store, sid, &journal)?) {
             return Err("Review changed. Refresh before restoring files.".into());
+        }
+        // Keep overlapping roots from registering a step during the actual restore.
+        let activity = ACTIVITY.lock().map_err(|error| error.to_string())?;
+        if overlap(&activity, &store.root) {
+            return Err("Wait for the current workspace step to finish.".into());
         }
         restore(&store, sid, &mut journal, action, scope, index, selected)?
     } else if matches!(action, "read" | "refresh") {

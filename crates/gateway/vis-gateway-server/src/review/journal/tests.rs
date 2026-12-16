@@ -124,6 +124,62 @@ fn concurrent_steps_claim_unnamed_changes_once() {
 }
 
 #[test]
+fn slow_snapshot_does_not_block_another_workspace() {
+    use std::{sync::mpsc, thread, time::Duration};
+
+    let (scanning_tx, scanning_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let (completed_tx, completed_rx) = mpsc::channel();
+    thread::scope(|scope| {
+        scope.spawn(move || {
+            let ws = Workspace::new();
+            super::state::BEFORE_SCAN.with(|hook| {
+                hook.set(Some(Box::new(move || {
+                    scanning_tx.send(()).unwrap();
+                    let _ = release_rx.recv_timeout(Duration::from_secs(8));
+                })));
+            });
+            let _ = ws.step("slow workspace", None, "").finish();
+        });
+        scanning_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        scope.spawn(move || {
+            let ws = Workspace::new();
+            let step = ws.step("independent workspace", None, "");
+            ws.write("new.txt", "independent change\n");
+            step.finish().unwrap();
+            assert_eq!(
+                paths(&ws.view("independent workspace", "session")),
+                ["new.txt"]
+            );
+            completed_tx.send(()).unwrap();
+        });
+        let completed = completed_rx.recv_timeout(Duration::from_secs(2));
+        release_tx.send(()).unwrap();
+        assert!(
+            completed.is_ok(),
+            "a snapshot stalled an independent workspace"
+        );
+    });
+}
+
+#[test]
+fn expired_snapshot_leaves_the_saved_checkpoint_intact() {
+    use std::{io::ErrorKind, time::Instant};
+
+    let ws = Workspace::new();
+    ws.write("file.txt", "before\n");
+    let step = ws.step("session", None, "");
+    ws.write("file.txt", "after\n");
+    let store = super::Store::open(&ws.home, &ws.root).unwrap();
+    let before = store.load("session").unwrap().unwrap().latest();
+    let error = store.scan(Some(&before), Instant::now()).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::TimedOut);
+    assert_eq!(store.load("session").unwrap().unwrap().latest(), before);
+    step.finish().unwrap();
+    assert_eq!(paths(&ws.view("session", "session")), ["file.txt"]);
+}
+
+#[test]
 fn undo_is_revision_checked_and_records_a_reversible_checkpoint() {
     let ws = Workspace::new();
     ws.write("fix", "old\n");
