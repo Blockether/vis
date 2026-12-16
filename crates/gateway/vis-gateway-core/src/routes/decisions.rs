@@ -3,6 +3,7 @@
 use super::{
     common::path_id,
     decisions_catalog::{DEFAULT_MODEL, OMNI, PINNED},
+    inference_media::{self, MAX_BODY as MAX_INFER_BODY},
 };
 use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
@@ -20,9 +21,6 @@ pub(super) const ROUTES: super::Area = &[
     (Method::Post, "/v1/decisions/models/:model-ref/load", load),
     (Method::Post, "/v1/systemone", decide),
 ];
-
-const MAX_IMAGES: usize = 4;
-const MAX_INFER_BODY: usize = 8 * 1024 * 1024;
 
 async fn residency(g: &Gateway, model: &str) -> Result<Residency, ApiError> {
     match g.services().inference.as_deref() {
@@ -122,38 +120,6 @@ fn load<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
         local.load_decision((*name).into(), accepted).await?;
         Ok(Response::json(200, &local_row(g, name, revision).await?))
     })
-}
-
-fn media(
-    value: Option<&Value>,
-    max_items: usize,
-    valid: fn(&str, &[u8]) -> bool,
-) -> Result<Vec<Vec<u8>>, Refusal> {
-    let Some(value) = value else {
-        return Ok(Vec::new());
-    };
-    value
-        .as_array()
-        .filter(|items| items.len() <= max_items)
-        .ok_or(Refusal::InvalidRequest)?
-        .iter()
-        .map(|item| {
-            let uri = item.as_str().ok_or(Refusal::InvalidRequest)?;
-            let (header, payload) = uri.split_once(',').ok_or(Refusal::InvalidRequest)?;
-            let mime = header
-                .strip_prefix("data:")
-                .and_then(|header| header.strip_suffix(";base64"))
-                .ok_or(Refusal::InvalidRequest)?;
-            if !payload.len().is_multiple_of(4) {
-                return Err(Refusal::InvalidRequest);
-            }
-            let bytes = vis_codec::base64::base64_decode(payload).ok_or(Refusal::InvalidRequest)?;
-            if !valid(mime, &bytes) {
-                return Err(Refusal::InvalidRequest);
-            }
-            Ok(bytes)
-        })
-        .collect()
 }
 
 fn preset(task: &Value, options: Option<&Value>) -> Result<DecisionQuestion, Refusal> {
@@ -257,20 +223,17 @@ fn input(model: String, request: &Value) -> Result<DecisionInput, Refusal> {
     {
         return Err(Refusal::InvalidRequest);
     }
-    let images = media(
-        request.get("images"),
-        MAX_IMAGES,
-        |mime, bytes| match mime {
-            "image/jpeg" => bytes.starts_with(b"\xff\xd8\xff"),
-            "image/png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
-            _ => false,
-        },
-    )?;
-    let files = media(request.get("files"), 1, |mime, bytes| {
-        mime == "audio/wav"
-            && bytes.starts_with(b"RIFF")
-            && bytes.get(8..).is_some_and(|tail| tail.starts_with(b"WAVE"))
-    })?;
+    let images = inference_media::images(request.get("images")).ok_or(Refusal::InvalidRequest)?;
+    let files = match request.get("files") {
+        None => Vec::new(),
+        Some(value) => value
+            .as_array()
+            .filter(|items| items.len() <= 1)
+            .ok_or(Refusal::InvalidRequest)?
+            .iter()
+            .map(|file| inference_media::wav(file).ok_or(Refusal::InvalidRequest))
+            .collect::<Result<Vec<_>, _>>()?,
+    };
     if (!files.is_empty() && (model != OMNI || !images.is_empty()))
         || (state.is_null() && images.is_empty() && files.is_empty())
     {

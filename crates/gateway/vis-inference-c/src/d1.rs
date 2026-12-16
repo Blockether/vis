@@ -1,4 +1,5 @@
 //! In-process D1 inference. Native pointers never escape the owning model.
+pub mod generate;
 use std::{
     ffi::{CString, c_char, c_int, c_void},
     path::Path,
@@ -95,7 +96,7 @@ fn pointers(items: &[CString]) -> Vec<*const c_char> {
     items.iter().map(|s| s.as_ptr()).collect()
 }
 impl Model {
-    pub fn open(lib: &Path, model: &Path, projector: &Path, omni: bool) -> Result<Self, Error> {
+    fn initialize(lib: &Path) -> Result<(), Error> {
         static READY: OnceLock<bool> = OnceLock::new();
         if !lib.is_absolute() {
             return Err(Error::Library);
@@ -110,6 +111,10 @@ impl Model {
         }) {
             return Err(Error::Library);
         }
+        Ok(())
+    }
+    pub fn open(lib: &Path, model: &Path, projector: &Path, omni: bool) -> Result<Self, Error> {
+        Self::initialize(lib)?;
         let model = path(model)?;
         let projector = path(projector)?;
         // SAFETY: the loader is ready and both paths live through the call.

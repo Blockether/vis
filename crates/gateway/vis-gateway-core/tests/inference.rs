@@ -15,8 +15,8 @@ use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request, Response,
     ports::{
         Audio, DecisionFuture, DecisionRefusal, Direction, Inference, JobUpdates, LiveReadiness,
-        LocalDecision, Precision, QuestionKind, Readiness, Residency, SpeechBatch, SpeechCatalog,
-        SpeechEngine, SpeechModel, SpeechWork, VoiceClip,
+        LocalDecision, LocalGeneration, Precision, QuestionKind, Readiness, Residency, SpeechBatch,
+        SpeechCatalog, SpeechEngine, SpeechModel, SpeechWork, VoiceClip,
     },
     services::{ApiFuture, LiveStart, Services, VoiceMedia, VoiceTicket},
     store::{Group, Session, SessionFacts, Store, StoreFuture},
@@ -465,6 +465,103 @@ fn live_missing_assets_preserve_protocol_auth_lease_and_readiness_order() {
         501,
         "engine-unavailable",
     );
+}
+
+#[test]
+fn generation_dispatches_validated_requests_and_lists_models() {
+    #[derive(Default)]
+    struct Generator(RefCell<Vec<LocalGeneration>>);
+    impl Inference for Generator {
+        fn generation_models(&self) -> ApiFuture<'_, Value> {
+            Box::pin(async { Ok(json!({"models":[{"id":"test_1-a","projector":true}]})) })
+        }
+        fn generate(&self, input: LocalGeneration) -> ApiFuture<'_, Value> {
+            self.0.borrow_mut().push(input);
+            Box::pin(async { Ok(json!({"text":"hello","prompt_tokens":12,"generated_tokens":1})) })
+        }
+    }
+    let generator = Rc::new(Generator::default());
+    let g = gateway(
+        Services {
+            inference: Some(generator.clone()),
+            ..Default::default()
+        },
+        false,
+    )
+    .0;
+    let catalog = check(
+        &g,
+        request("GET", "/v1/generate/models"),
+        200,
+        "generation_models",
+    );
+    assert_eq!(catalog["models"][0]["id"], "test_1-a");
+    let post = |v: &Value| body(request("POST", "/v1/generate"), v);
+    let png = "data:image/png;base64,iVBORw0KGgo=";
+    let wav = "data:audio/wav;base64,UklGRgAAAABXQVZF";
+    let base = json!({"model":"test_1-a","prompt":"Hi"});
+    for patch in [
+        json!({"model":"../bad"}),
+        json!({"model":"é"}),
+        json!({"model":"a".repeat(65)}),
+        json!({"path":"foo"}),
+        json!({"prompt":" "}),
+        json!({"prompt":"a\0"}),
+        json!({"prompt":"é".repeat(32769)}),
+        json!({"max_tokens":0}),
+        json!({"max_tokens":2049}),
+        json!({"max_tokens":1.5}),
+        json!({"temperature":-1}),
+        json!({"temperature":2.1}),
+        json!({"images":[png,png,png,png,png]}),
+        json!({"images":[wav]}),
+        json!({"audio":png}),
+        json!({"audio":wav,"images":[png]}),
+    ] {
+        let mut row = base.clone();
+        row.as_object_mut()
+            .unwrap()
+            .extend(patch.as_object().unwrap().clone());
+        refusal(&g, post(&row), 400, "invalid-request");
+    }
+    refusal(
+        &g,
+        request("POST", "/v1/generate").with_body(vec![0; 8 * 1024 * 1024 + 1]),
+        413,
+        "invalid-request",
+    );
+    assert!(generator.0.borrow().is_empty());
+    for row in [
+        base,
+        json!({"model":"test_1-a","prompt":"Hi","images":[png,"data:image/jpeg;base64,/9j/"],"temperature":2,"max_tokens":2048}),
+        json!({"model":"test_1-a","prompt":"Hi","audio":wav}),
+    ] {
+        assert_schema("gateway", "generation_request", &row);
+        assert_eq!(
+            check(&g, post(&row), 200, "generation_answer")["text"],
+            "hello"
+        );
+        let input = generator.0.borrow_mut().pop().unwrap();
+        assert_eq!(input.model, "test_1-a");
+        assert_eq!(input.prompt, "Hi");
+        assert_eq!(input.audio, row.get("audio").is_some());
+        if row.get("images").is_some() {
+            assert_eq!(input.max_tokens, 2048);
+            assert_eq!(input.temperature.to_bits(), 2.0_f32.to_bits());
+            assert_eq!(
+                input.media,
+                vec![b"\x89PNG\r\n\x1a\n".to_vec(), b"\xff\xd8\xff".to_vec()]
+            );
+        } else {
+            assert_eq!(input.max_tokens, 256);
+            assert_eq!(input.temperature.to_bits(), 0.0_f32.to_bits());
+            if input.audio {
+                assert_eq!(input.media, [b"RIFF\0\0\0\0WAVE".to_vec()]);
+            } else {
+                assert!(input.media.is_empty());
+            }
+        }
+    }
 }
 
 #[test]

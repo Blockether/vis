@@ -38,6 +38,19 @@
     X(llama_batch_ext_set_pos) \
     X(llama_process) \
     X(llama_get_embeddings_ith) \
+    X(llama_model_n_ctx_train) \
+    X(llama_model_chat_template) \
+    X(llama_chat_apply_template) \
+    X(llama_vocab_is_eog) \
+    X(llama_token_to_piece) \
+    X(llama_sampler_chain_default_params) \
+    X(llama_sampler_chain_init) \
+    X(llama_sampler_chain_add) \
+    X(llama_sampler_init_temp) \
+    X(llama_sampler_init_dist) \
+    X(llama_sampler_init_greedy) \
+    X(llama_sampler_sample) \
+    X(llama_sampler_free) \
     X(llama_get_logits_ith)
 
 #define D1_MTMD_API(X) \
@@ -45,6 +58,8 @@
     X(mtmd_helper_log_set) \
     X(mtmd_init_from_file) \
     X(mtmd_free) \
+    X(mtmd_support_audio) \
+    X(mtmd_support_vision) \
     X(mtmd_get_marker) \
     X(mtmd_helper_init_opt_default) \
     X(mtmd_helper_bitmap_init_from_buf) \
@@ -63,6 +78,7 @@
     X(mtmd_tokenize) \
     X(mtmd_encode_chunk) \
     X(mtmd_get_output_embd) \
+    X(mtmd_helper_eval_chunks) \
     X(mtmd_helper_eval_chunk_single)
 
 struct d1_api {

@@ -180,7 +180,7 @@ impl Bus {
                                         .await
                                         .map(|row| (200, row))
                                 }
-                                Door::SdkRequest if decision_route(&request.payload) => {
+                                Door::SdkRequest if inference_route(&request.payload) => {
                                     let sid = scope.ok_or_else(denied)?;
                                     let mut req =
                                         agent_request(&request.payload, sid)?.owned_stdio();
@@ -416,14 +416,14 @@ fn service_error(error: ApiError) -> HostResult {
     }
 }
 
-/// Score inputs or read the catalog. Extensions cannot install models.
-fn decision_route(frame: &Value) -> bool {
+/// Run local inference or read the catalogs. Extensions cannot install models.
+fn inference_route(frame: &Value) -> bool {
     let Some(fields) = frame.as_object() else {
         return false;
     };
     match (frame["method"].as_str(), frame["route"].as_str()) {
-        (Some("GET"), Some("/v1/decisions/models")) => fields.len() == 2,
-        (Some("POST"), Some("/v1/systemone")) => {
+        (Some("GET"), Some("/v1/decisions/models" | "/v1/generate/models")) => fields.len() == 2,
+        (Some("POST"), Some("/v1/systemone" | "/v1/generate")) => {
             fields.len() == 3 && (frame["body"].is_object() || frame["body_json"].is_string())
         }
         _ => false,
@@ -690,20 +690,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn decision_routes_allow_scoring_but_not_loading_or_custom_headers() {
+    fn inference_routes_allow_scoring_but_not_loading_or_custom_headers() {
         let mut frame = json!({"method":"POST","route":"/v1/systemone","body":{"state":"hello","task":"intent"}});
-        assert!(decision_route(&frame));
-        assert!(decision_route(
+        assert!(inference_route(&frame));
+        assert!(inference_route(
             &json!({"method":"GET","route":"/v1/decisions/models"})
         ));
+        assert!(inference_route(
+            &json!({"method":"GET","route":"/v1/generate/models"})
+        ));
+        assert!(inference_route(
+            &json!({"method":"POST","route":"/v1/generate","body_json":"{}"})
+        ));
+        frame["route"] = json!("/v1/generate");
+        assert!(inference_route(&frame));
         frame["headers"] = json!({});
-        assert!(!decision_route(&frame));
+        assert!(!inference_route(&frame));
         for route in [
             "/v1/decisions/models/d1-3B/load",
             "/v1/systemone?x",
+            "/v1/generate?x",
+            "/v1/generate/models",
             "/v1/decisions/models",
         ] {
-            assert!(!decision_route(
+            assert!(!inference_route(
                 &json!({"method":"POST","route":route,"body":{}})
             ));
         }

@@ -15,6 +15,7 @@ pub fn injection_pin() -> &'static str {
 }
 mod edge;
 mod edge_prompt;
+mod generation;
 mod injection;
 mod jobs;
 mod lexicon;
@@ -57,6 +58,7 @@ use vis_gateway_core::{
 pub struct NativeInference {
     work: Arc<speech::Worker>,
     decisions: Arc<decision::Store>,
+    generation: Arc<generation::Store>,
     idle: Arc<Mutex<ModelIdle>>,
     jobs: Arc<Jobs>,
 }
@@ -132,15 +134,18 @@ impl NativeInference {
     pub fn open(home: &Path) -> Self {
         let work = Arc::new(speech::Worker::new(home));
         let decisions = Arc::new(decision::Store::new(home));
+        let generation = Arc::new(generation::Store::new(home.join("models/generation")));
         let idle = Arc::new(Mutex::new(ModelIdle::default()));
         sweep_idle_models(
             Arc::downgrade(&work),
             Arc::downgrade(&decisions),
+            Arc::downgrade(&generation),
             Arc::clone(&idle),
         );
         Self {
             work,
             decisions,
+            generation,
             idle,
             jobs: Arc::new(Jobs::default()),
         }
@@ -151,6 +156,7 @@ impl NativeInference {
 fn sweep_idle_models(
     worker: std::sync::Weak<speech::Worker>,
     decisions: std::sync::Weak<decision::Store>,
+    generation: std::sync::Weak<generation::Store>,
     idle: Arc<Mutex<ModelIdle>>,
 ) {
     // Check often: memory pressure must unload a model before the system swaps.
@@ -169,6 +175,9 @@ fn sweep_idle_models(
                     .unwrap_or_default();
                 let now = Instant::now();
                 worker.sweep(now, &settings);
+                if let Some(store) = generation.upgrade() {
+                    store.sweep(now, &settings);
+                }
                 if let Some(decisions) = decisions.upgrade() {
                     decisions.sweep(now, |id| settings.for_model(id));
                 }
@@ -296,6 +305,18 @@ fn terms(rows: &[&Value]) -> Value {
 }
 
 impl Inference for NativeInference {
+    fn generate(&self, input: vis_gateway_core::ports::LocalGeneration) -> ApiFuture<'_, Value> {
+        Box::pin(self.generation.clone().run(input))
+    }
+    fn generation_models(&self) -> ApiFuture<'_, Value> {
+        let store = self.generation.clone();
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || store.list())
+                .await
+                .map_err(|_| failure("Generation catalog worker failed"))?
+        })
+    }
+
     fn decide(
         &self,
         request: vis_gateway_core::ports::LocalDecision,

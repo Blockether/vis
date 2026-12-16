@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use vis_gateway_core::ports::{DecisionRefusal, LocalDecision, QuestionKind};
 use vis_inference_c::d1::{self, Kind, Model, Question};
 const MAX_REQUEST: usize = 8 * 1024 * 1024;
-fn library_dir() -> Result<PathBuf, DecisionRefusal> {
+pub(crate) fn library_dir() -> Result<PathBuf, DecisionRefusal> {
     if let Some(dir) = env_path("VIS_D1_LIB_DIR") {
         return Ok(dir);
     }

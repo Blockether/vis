@@ -416,6 +416,58 @@ async fn infer_switches_models_and_media_per_call() {
 }
 
 #[tool]
+async fn generate_inputs(cx: &CallContext, _: Empty) -> Result<Value> {
+    use vis_extension::services::Generate;
+    let models = cx.generation_models().await?;
+    let model = models
+        .iter()
+        .find(|m| m.projector)
+        .ok_or(Error::InvalidResult)?;
+    let prompt = Generate::new(&model.id).prompt("describe");
+    cx.generate(
+        prompt
+            .clone()
+            .png(b"abc")
+            .jpeg(b"xyz")
+            .max_tokens(512)
+            .temperature(0.7),
+    )
+    .await?;
+    cx.generate(prompt.wav(b"RIFF")).await?;
+    let output = cx
+        .generate(Generate::new("humanizer").prompt("rewrite"))
+        .await?;
+    Ok(json!([
+        output.text,
+        output.prompt_tokens,
+        output.generated_tokens
+    ]))
+}
+
+#[tokio::test]
+async fn generate_lists_models_and_keeps_media_and_sampling_per_call() {
+    with_worker(Extension::new().tool(generate_inputs), TIMEOUT, async |mut host| {
+        host.hello().await.expect("hello");
+        host.bind(json!({"tools":[{"id":"generate_inputs"}]})).await.expect("bind");
+        let call = host.call("one","generate_inputs",json!({})).await.expect("call");
+        let generation = "eyJ0ZXh0IjoiZG9uZSIsInByb21wdF90b2tlbnMiOjMsImdlbmVyYXRlZF90b2tlbnMiOjF9";
+        for (expected, content) in [
+            (json!({"method":"GET","route":"/v1/generate/models"}), "eyJtb2RlbHMiOlt7ImlkIjoib21uaSIsInByb2plY3RvciI6dHJ1ZX1dfQ=="),
+            (json!({"method":"POST","route":"/v1/generate","body":{"model":"omni","prompt":"describe","max_tokens":512,"temperature":0.7,"images":["data:image/png;base64,YWJj","data:image/jpeg;base64,eHl6"]}}), generation),
+            (json!({"method":"POST","route":"/v1/generate","body":{"model":"omni","prompt":"describe","audio":"data:audio/wav;base64,UklGRg=="}}), generation),
+            (json!({"method":"POST","route":"/v1/generate","body":{"model":"humanizer","prompt":"rewrite"}}), generation),
+        ] {
+            let request = host.receive_control().await.expect("request");
+            assert_eq!(request["service"],"gateway-request");
+            assert_eq!(request["payload"],expected);
+            host.answer(&request,json!({"status":200,"headers":{},"content":content})).await.expect("reply");
+        }
+        assert_eq!(host.success(call).await.expect("result"),json!(["done",3,1]));
+        host.stop().await.expect("stop");
+    }).await.expect("worker exit");
+}
+
+#[tool]
 async fn start_shell(cx: &CallContext, _: Empty) -> Result<Value> {
     #[cfg(not(windows))]
     let command = cx.bash("node repl.mjs");

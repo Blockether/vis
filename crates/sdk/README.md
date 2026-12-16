@@ -33,6 +33,26 @@ Host services on the call context: files, input, messaging, shell, and speech.
 voices; give an engine and a voice in the options, and pass `language` for the
 spoken language.
 
+`cx.generation_models().await?` lists installed GGUF models. Put `model.gguf` in
+`models/generation/<id>/` under the gateway home. Use 1–64 ASCII letters, digits,
+hyphens or underscores for the ID. Add the matching `mmproj.gguf` for media.
+The gateway uses the model's chat template when present. For a completion model
+such as Humanizer, add an empty `raw` file beside the weights and supply the full
+prompt. The gateway uses the same libllama and libmtmd as D1 (`VIS_D1_LIB_DIR`).
+
+```rust
+use vis_extension::services::Generate;
+
+let answer = cx.generate(Generate::new("vision")
+    .prompt("Describe the screenshot.")
+    .png(&screenshot)
+    .max_tokens(128)).await?;
+```
+
+Send up to four PNG or JPEG images, or one WAV recording, with a prompt.
+The projector must support the input. The request limit is 8 MiB including
+base64. `answer.text` holds the output. The default is 256 tokens at temperature 0.
+
 `vis-lang` is what every language worker shares. `run` starts a project
 toolchain in the session jail and reads its whole output from files in the
 worker scratch, so a long test log is never clipped. `project_root` and

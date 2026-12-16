@@ -112,6 +112,16 @@ pub struct DecisionInput {
 }
 
 #[derive(Clone, Debug)]
+pub struct LocalGeneration {
+    pub model: String,
+    pub prompt: String,
+    pub max_tokens: i32,
+    pub temperature: f32,
+    pub media: Vec<Vec<u8>>,
+    pub audio: bool,
+}
+
+#[derive(Clone, Debug)]
 pub struct LocalDecision {
     pub input: DecisionInput,
     pub model_ref: String,
@@ -287,6 +297,14 @@ pub type LiveUpdates = Pin<Box<dyn Stream<Item = Result<LiveUpdate, ApiError>>>>
 /// Reads must not load a model or start a download. Preparation starts only on
 /// request. Work owns its inputs and returns local futures and streams.
 pub trait Inference {
+    fn generate(&self, _input: LocalGeneration) -> ApiFuture<'_, Value> {
+        unavailable()
+    }
+
+    fn generation_models(&self) -> ApiFuture<'_, Value> {
+        unavailable()
+    }
+
     fn speech_catalog(&self, _direction: Direction) -> ApiFuture<'_, SpeechCatalog> {
         Box::pin(async { Ok(SpeechCatalog::default()) })
     }

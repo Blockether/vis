@@ -39,7 +39,7 @@ static size_t max_size(size_t a, size_t b) {
     return a > b ? a : b;
 }
 
-d1_model *d1_open(const char *model, const char *projector, int omni) {
+static d1_model *open_model(const char *model, const char *projector, int omni, bool generate) {
     if (!model || !*model) return NULL;
     d1_model *d1 = calloc(1, sizeof(*d1));
     if (!d1) return NULL;
@@ -59,10 +59,10 @@ d1_model *d1_open(const char *model, const char *projector, int omni) {
     }
 
     struct llama_context_params params = LL(llama_context_default_params)();
-    params.n_ctx = D1_CONTEXT;
+    params.n_ctx = generate ? min_size(8192, LL(llama_model_n_ctx_train)(d1->model)) : D1_CONTEXT;
     params.n_batch = d1->omni ? D1_CONTEXT : 2048;
     params.n_ubatch = d1->omni ? D1_CONTEXT : 512;
-    params.n_seq_max = d1->omni ? D1_WIDTH : D1_WIDTH + 1;
+    params.n_seq_max = generate ? 1 : (d1->omni ? D1_WIDTH : D1_WIDTH + 1);
     params.kv_unified = true;
     params.embeddings = d1->omni;
     params.pooling_type = LLAMA_POOLING_TYPE_NONE;
@@ -86,6 +86,10 @@ d1_model *d1_open(const char *model, const char *projector, int omni) {
 fail:
     d1_close(d1);
     return NULL;
+}
+
+d1_model *d1_open(const char *model, const char *projector, int omni) {
+    return open_model(model, projector, omni, false);
 }
 
 void d1_close(d1_model *d1) {
@@ -337,6 +341,8 @@ static int decode_text(d1_model *d1, const llama_token *text, size_t n_text,
     }
     return 0;
 }
+
+#include "generate.h"
 
 static int grouped_scores(d1_model *d1, int32_t output, const d1_label *labels, size_t count, float *scores) {
     int32_t n_vocab = LL(llama_vocab_n_tokens)(d1->vocab);

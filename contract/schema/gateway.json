@@ -8063,6 +8063,75 @@
         "get": {
           "request": "none",
           "response": "json",
+          "response_schema": "generation_models",
+          "tag": "observation",
+          "summary": "List generation models",
+          "description": "List installed local models and whether each has a projector. Starts no download.",
+          "section": "Generation",
+          "statuses": {
+            "200": {
+              "description": "Installed models."
+            },
+            "503": {
+              "schema": "error_response",
+              "description": "Generation unavailable."
+            }
+          }
+        }
+      },
+      "path": "/v1/generate/models"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "generation_answer",
+          "tag": "mutation",
+          "summary": "Generate text",
+          "description": "Run an installed local model. Send text with up to four PNG or JPEG images or one WAV clip. The body limit is 8 MiB.",
+          "section": "Generation",
+          "statuses": {
+            "200": {
+              "description": "Generated text and token counts."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "Invalid generation request."
+            },
+            "404": {
+              "schema": "error_response",
+              "description": "Unknown model."
+            },
+            "409": {
+              "schema": "error_response",
+              "description": "Model or projector not installed."
+            },
+            "413": {
+              "schema": "error_response",
+              "description": "Request exceeds 8 MiB."
+            },
+            "422": {
+              "schema": "error_response",
+              "description": "Unsupported input."
+            },
+            "503": {
+              "schema": "error_response",
+              "description": "Generation unavailable."
+            }
+          },
+          "request_schema": "generation_request"
+        }
+      },
+      "path": "/v1/generate"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
           "response_schema": "decision_models",
           "tag": "observation",
           "summary": "List decision models",
@@ -10552,6 +10621,120 @@
         "int8"
       ],
       "default": "int8"
+    },
+    "generation_model_id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+    },
+    "generation_models": {
+      "type": "object",
+      "properties": {
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/generation_model_id"
+              },
+              "projector": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "projector"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "models"
+      ],
+      "additionalProperties": false
+    },
+    "generation_request": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "$ref": "#/$defs/generation_model_id"
+        },
+        "prompt": {
+          "type": "string",
+          "maxLength": 65536,
+          "pattern": "\\S",
+          "description": "Nonblank text, at most 65536 UTF-8 bytes, without NUL."
+        },
+        "max_tokens": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2048,
+          "default": 256
+        },
+        "temperature": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 2,
+          "default": 0
+        },
+        "images": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "type": "string",
+            "pattern": "^data:image/(jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$"
+          }
+        },
+        "audio": {
+          "type": "string",
+          "pattern": "^data:audio/wav;base64,[A-Za-z0-9+/]+={0,2}$"
+        }
+      },
+      "required": [
+        "model",
+        "prompt"
+      ],
+      "additionalProperties": false,
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "images",
+              "audio"
+            ]
+          },
+          {
+            "properties": {
+              "prompt": {
+                "pattern": "\u0000"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "generation_answer": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "prompt_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "generated_tokens": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "text",
+        "prompt_tokens",
+        "generated_tokens"
+      ],
+      "additionalProperties": false
     },
     "decision_request": {
       "type": "object",

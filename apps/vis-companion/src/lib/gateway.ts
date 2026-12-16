@@ -2361,6 +2361,10 @@ export class GatewayClient {
     return (await this.requestFull<T>(method, path, body, signal, undefined, urgent)).data as T;
   }
 
+  generationModels(signal?: AbortSignal): Promise<{ models: { id: string; projector: boolean }[] }> {
+    return this.request('GET', '/v1/generate/models', undefined, signal);
+  }
+
   decisionModels(signal?: AbortSignal): Promise<{ models: DecisionModel[] }> {
     return this.request('GET', '/v1/decisions/models', undefined, signal);
   }

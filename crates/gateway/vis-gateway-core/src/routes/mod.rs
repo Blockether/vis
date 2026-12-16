@@ -11,6 +11,8 @@ pub mod events;
 mod extensions;
 mod files;
 mod gateway;
+mod generation;
+mod inference_media;
 mod groups;
 mod health;
 mod manual;
@@ -49,6 +51,7 @@ pub(super) const AREAS: &[Area] = &[
     apps::ROUTES,
     automations::ROUTES,
     decisions::ROUTES,
+    generation::ROUTES,
     devices::ROUTES,
     docs::ROUTES,
     events::ROUTES,

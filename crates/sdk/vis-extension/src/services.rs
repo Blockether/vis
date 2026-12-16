@@ -2,6 +2,7 @@
 
 mod files;
 mod gateway;
+mod generate;
 mod infer;
 mod input;
 mod messaging;
@@ -9,6 +10,7 @@ mod shell;
 mod speech;
 
 pub use files::*;
+pub use generate::*;
 pub use infer::*;
 pub use input::*;
 pub use messaging::*;

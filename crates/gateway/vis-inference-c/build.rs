@@ -51,9 +51,10 @@ fn kernel(name: &str, source: &str, flags: &[&str], defines: &[&str]) {
 }
 
 /// The headers and kernel sources the C files include: a change in any of them rebuilds the library.
-const HEADERS: [&str; 17] = [
+const HEADERS: [&str; 18] = [
     "d1.h",
     "d1_tokens.h",
+    "generate.h",
     "d1_api.h",
     "d3.h",
     "d3_tokens.h",
