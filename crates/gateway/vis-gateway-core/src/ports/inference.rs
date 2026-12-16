@@ -106,8 +106,10 @@ pub enum QuestionKind {
 pub struct DecisionInput {
     pub model: String,
     pub state: Value,
-    pub images: Vec<String>,
-    pub files: Vec<String>,
+    /// Decoded PNG or JPEG images, in request order.
+    pub images: Vec<Vec<u8>>,
+    /// Decoded WAV files.
+    pub files: Vec<Vec<u8>>,
     pub questions: Vec<DecisionQuestion>,
 }
 

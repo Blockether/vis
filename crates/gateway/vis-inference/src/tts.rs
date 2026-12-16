@@ -48,7 +48,7 @@ impl Model {
         text: &str,
         language: &crate::LiveLanguage,
         voice: Option<&str>,
-    ) -> Result<Vec<f32>, String> {
+    ) -> Result<vis_inference_c::Samples, String> {
         self.speak(text, &language.for_sentence(text), voice)
     }
 
@@ -58,7 +58,7 @@ impl Model {
         text: &str,
         language: &str,
         voice: Option<&str>,
-    ) -> Result<Vec<f32>, String> {
+    ) -> Result<vis_inference_c::Samples, String> {
         let voice = voice.unwrap_or(DEFAULT_VOICE);
         if !VOICES.iter().any(|(id, _)| *id == voice) {
             return Err(format!("No Supertonic voice has the name {voice}"));
@@ -148,13 +148,18 @@ impl crate::speech::Worker {
             }
             let spelling = self.lexicon.spelling(sentence);
             let sentence = spelling.as_ref();
-            let (samples, rate) = match &model {
-                LiveTts::Supertonic(model) => (model.speak_live(sentence, language, voice)?, RATE),
+            let (supertonic, zonos);
+            let (samples, rate): (&[f32], _) = match &model {
+                LiveTts::Supertonic(model) => {
+                    supertonic = model.speak_live(sentence, language, voice)?;
+                    (&supertonic, RATE)
+                }
                 LiveTts::Zonos(preset) => {
-                    (self.zonos_speak(preset, sentence, 7)?, crate::zonos::RATE)
+                    zonos = self.zonos_speak(preset, sentence, 7)?;
+                    (&zonos, crate::zonos::RATE)
                 }
             };
-            let pcm = crate::asr::resample_to(samples, rate, target);
+            let pcm = crate::asr::resample_borrowed(samples, rate, target);
             if !sink(&pcm) {
                 return Ok(());
             }

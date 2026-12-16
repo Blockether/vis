@@ -58,7 +58,7 @@ impl Worker {
             return;
         }
         let Some(model) = &state.model else { return };
-        let pcm = asr::resample(samples.to_vec(), rate);
+        let pcm = asr::resample_borrowed(samples, rate, asr::RATE);
         let raw = model.raw(&pcm);
         drop(state);
         if let Some(raw) = raw

@@ -25,6 +25,8 @@
     X(llama_n_batch) \
     X(llama_n_ubatch) \
     X(llama_get_memory) \
+    X(llama_memory_seq_cp) \
+    X(llama_memory_seq_rm) \
     X(llama_memory_clear) \
     X(llama_tokenize) \
     X(llama_batch_ext_init) \

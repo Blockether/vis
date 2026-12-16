@@ -527,19 +527,14 @@ mod tests {
         let port = NativeInference::open(&home);
         let precision = Precision::Int8;
         let media = env_path("VIS_INFERENCE_TEST_MEDIA");
-        let uri = |name: &str, mime: &str| {
-            let bytes = std::fs::read(media.as_ref().unwrap().join(name)).expect("read test clip");
-            format!(
-                "data:{mime};base64,{}",
-                vis_codec::base64::base64_encode(&bytes)
-            )
-        };
+        let read_media =
+            |name: &str| std::fs::read(media.as_ref().unwrap().join(name)).expect("read test clip");
         for model in ["d1-omni-600M", "d1-3B"] {
             if media.is_none() && model == "d1-3B" {
                 continue;
             }
             assert!(port.decisions.residency(model, precision).installed);
-            let ask = |state: &str, images, files, kind, prompt: &str, criteria| {
+            let predict = |state: &str, images, files, questions| {
                 let result = port
                     .decisions
                     .predict(LocalDecision {
@@ -552,18 +547,22 @@ mod tests {
                             state: json!(state),
                             files,
                             images,
-                            questions: vec![DecisionQuestion {
-                                id: "kind".into(),
-                                kind,
-                                instructions: json!(prompt),
-                                criteria,
-                            }],
+                            questions,
                         },
                     })
                     .expect("predict with the pinned Q8 model");
                 assert_eq!(result["model"], model);
                 assert_eq!(result["usage"]["output_tokens"], 0);
-                result["answers"]["kind"].clone()
+                result
+            };
+            let ask = |state: &str, images, files, kind, prompt: &str, criteria| {
+                let q = DecisionQuestion {
+                    id: "kind".into(),
+                    kind,
+                    instructions: json!(prompt),
+                    criteria,
+                };
+                predict(state, images, files, vec![q])["answers"]["kind"].clone()
             };
             assert_eq!(
                 ask(
@@ -598,7 +597,7 @@ mod tests {
                 assert_eq!(
                     ask(
                         "Classify the attachment.",
-                        vec![uri("cats.png", "image/png")],
+                        vec![read_media("cats.png")],
                         vec![],
                         QuestionKind::Choice,
                         "What animals are in the photo?",
@@ -611,12 +610,71 @@ mod tests {
                         ask(
                             "Recording from a public event.",
                             vec![],
-                            vec![uri("jfk.wav", "audio/wav")],
+                            vec![read_media("jfk.wav")],
                             QuestionKind::Choice,
                             "What kind of utterance is this?",
                             json!({"request":"A request to do something", "question":"A question asking for information", "speech":"A speech to an audience"})
                         )["choice"],
                         "speech"
+                    );
+                }
+            }
+            // Cross a native batch boundary. Opposite questions must not attend to one another.
+            let compare = |state: &str,
+                           images: Vec<Vec<u8>>,
+                           files: Vec<Vec<u8>>,
+                           positive: &str,
+                           negative: &str| {
+                let make = |i: usize| DecisionQuestion {
+                    id: format!("q{i}"),
+                    kind: QuestionKind::Noul,
+                    instructions: json!(if i.is_multiple_of(2) {
+                        positive
+                    } else {
+                        negative
+                    }),
+                    criteria: Value::Null,
+                };
+                let single =
+                    [0, 1].map(|i| predict(state, images.clone(), files.clone(), vec![make(i)]));
+                let batch = predict(state, images, files, (0..5).map(make).collect());
+                let mut tokens = 0;
+                for i in 0..5 {
+                    let j = i % 2;
+                    let expected = single[j]["answers"][format!("q{j}")]["noul"]
+                        .as_f64()
+                        .unwrap();
+                    let actual = batch["answers"][format!("q{i}")]["noul"].as_f64().unwrap();
+                    assert!(
+                        (actual - expected).abs() < 0.01,
+                        "{model}: {actual} vs {expected}"
+                    );
+                    tokens += single[j]["usage"]["input_tokens"].as_u64().unwrap();
+                }
+                assert_eq!(batch["usage"]["input_tokens"], tokens);
+            };
+            compare(
+                "The sky is blue.",
+                vec![],
+                vec![],
+                "Is the sky blue?",
+                "Is the sky green?",
+            );
+            if media.is_some() {
+                compare(
+                    "Photo.",
+                    vec![read_media("cats.png")],
+                    vec![],
+                    "Are these cats?",
+                    "Is this a car?",
+                );
+                if model == "d1-omni-600M" {
+                    compare(
+                        "Audio.",
+                        vec![],
+                        vec![read_media("jfk.wav")],
+                        "Is someone speaking?",
+                        "Is this music?",
                     );
                 }
             }

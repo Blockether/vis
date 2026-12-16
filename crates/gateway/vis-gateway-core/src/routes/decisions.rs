@@ -73,7 +73,7 @@ fn media(
     value: Option<&Value>,
     max_items: usize,
     valid: fn(&str, &[u8]) -> bool,
-) -> Result<Vec<String>, Refusal> {
+) -> Result<Vec<Vec<u8>>, Refusal> {
     let Some(value) = value else {
         return Ok(Vec::new());
     };
@@ -89,11 +89,14 @@ fn media(
                 .strip_prefix("data:")
                 .and_then(|header| header.strip_suffix(";base64"))
                 .ok_or(Refusal::InvalidRequest)?;
+            if !payload.len().is_multiple_of(4) {
+                return Err(Refusal::InvalidRequest);
+            }
             let bytes = vis_codec::base64::base64_decode(payload).ok_or(Refusal::InvalidRequest)?;
             if !valid(mime, &bytes) {
                 return Err(Refusal::InvalidRequest);
             }
-            Ok(uri.into())
+            Ok(bytes)
         })
         .collect()
 }
@@ -327,4 +330,52 @@ fn decide<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
         };
         Ok(Response::json(200, &answer))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decision_media_arrives_as_bytes_in_request_order() {
+        let request = json!({
+            "state": null,
+            "task": "completion",
+            "images": ["data:image/png;base64,iVBORw0KGgo=", "data:image/jpeg;base64,/9j/"]
+        });
+        let images = input(DEFAULT_MODEL.into(), &request).unwrap().images;
+        assert_eq!(
+            images,
+            vec![b"\x89PNG\r\n\x1a\n".to_vec(), b"\xff\xd8\xff".to_vec()]
+        );
+
+        let request = json!({
+            "state": null,
+            "task": "completion",
+            "files": ["data:audio/wav;base64,UklGRgAAAABXQVZF"]
+        });
+        let files = input(DEFAULT_MODEL.into(), &request).unwrap().files;
+        assert_eq!(files, vec![b"RIFF\0\0\0\0WAVE".to_vec()]);
+    }
+
+    #[test]
+    fn decision_media_rejects_bad_syntax_and_mismatched_magic() {
+        for uri in [
+            "image/png;base64,iVBORw0KGgo=",
+            "data:image/png,iVBORw0KGgo=",
+            "data:image/png;base64,iVBORw0KGgo",
+            "data:image/png;base64,iVBORw0KGgo===",
+            "data:image/png;base64,iVBORw0KGg =",
+            "data:image/jpeg;base64,iVBORw0KGgo=",
+            "data:image/png;base64,UklGRgAAAABXQVZF",
+            "data:audio/wav;base64,UklGRgAAAABXQVZF",
+        ] {
+            let request = json!({"state": null, "task": "completion", "images": [uri]});
+            assert_eq!(
+                input(DEFAULT_MODEL.into(), &request).unwrap_err(),
+                Refusal::InvalidRequest,
+                "{uri}"
+            );
+        }
+    }
 }

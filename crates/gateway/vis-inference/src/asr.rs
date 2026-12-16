@@ -3,7 +3,7 @@
 //! One model serves both modes: files decode whole windows split at pauses; live audio decodes in 640 ms chunks
 //! for partial text, and the final text of an utterance decodes it again with full context.
 
-use std::path::Path;
+use std::{borrow::Cow, path::Path};
 
 use serde_json::Value;
 
@@ -208,7 +208,7 @@ fn decode(
             padded.extend(std::iter::repeat_n(0., 300 * MS));
             text = transcribe(&padded).map_err(failed)?;
         }
-        if let std::borrow::Cow::Owned(spelling) = context.lexicon.recognized(&text) {
+        if let Cow::Owned(spelling) = context.lexicon.recognized(&text) {
             text = spelling;
         }
         chunks.push((seconds(span.start, RATE), seconds(span.end, RATE), text));
@@ -293,8 +293,12 @@ impl Resampler {
         }
     }
 
-    fn sample(&self, t: f64) -> f32 {
-        let end = self.base + self.buf.len();
+    fn end(&self, input: &[f32]) -> f64 {
+        (self.base + input.len()) as f64
+    }
+
+    fn sample(&self, input: &[f32], t: f64) -> f32 {
+        let end = self.base + input.len();
         let lo = ((t - self.width).ceil().max(0.0) as usize).max(self.base);
         let hi = ((t + self.width).floor() as usize + 1).min(end);
         (lo..hi)
@@ -303,21 +307,26 @@ impl Resampler {
                 let x = std::f64::consts::PI * self.cutoff * d;
                 let sinc = if x == 0.0 { 1.0 } else { x.sin() / x };
                 let w = 0.5 + 0.5 * (std::f64::consts::PI * d / self.width).cos();
-                f64::from(self.buf[j - self.base]) * self.cutoff * sinc * w
+                f64::from(input[j - self.base]) * self.cutoff * sinc * w
             })
             .sum::<f64>() as f32
     }
 
-    fn drain(&mut self, limit: f64) -> Vec<f32> {
+    fn samples(&self, input: &[f32], limit: f64) -> Vec<f32> {
         let mut out = Vec::new();
-        loop {
-            let t = self.produced as f64 / self.ratio;
+        for index in self.produced.. {
+            let t = index as f64 / self.ratio;
             if t >= limit {
                 break;
             }
-            out.push(self.sample(t));
-            self.produced += 1;
+            out.push(self.sample(input, t));
         }
+        out
+    }
+
+    fn drain(&mut self, limit: f64) -> Vec<f32> {
+        let out = self.samples(&self.buf, limit);
+        self.produced += out.len();
         let keep = ((self.produced as f64 / self.ratio - self.width)
             .floor()
             .max(0.0) as usize)
@@ -333,8 +342,7 @@ impl Resampler {
             return input.to_vec();
         }
         self.buf.extend_from_slice(input);
-        let end = (self.base + self.buf.len()) as f64;
-        self.drain(end - self.width)
+        self.drain(self.end(&self.buf) - self.width)
     }
 
     /// Returns the remaining output; the missing input after the end counts as silence.
@@ -342,8 +350,7 @@ impl Resampler {
         if self.ratio == 1.0 {
             return Vec::new();
         }
-        let end = (self.base + self.buf.len()) as f64;
-        self.drain(end)
+        self.drain(self.end(&self.buf))
     }
 }
 
@@ -355,10 +362,22 @@ pub(crate) fn resample_to(pcm: Vec<f32>, rate: u32, target: u32) -> Vec<f32> {
     if rate == target {
         return pcm;
     }
-    let mut resampler = Resampler::new(rate, target);
-    let mut out = resampler.push(&pcm);
-    out.extend(resampler.flush());
-    out
+    resample_whole(&pcm, rate, target)
+}
+
+/// Avoids copying a complete input into the streaming buffer.
+fn resample_whole(pcm: &[f32], rate: u32, target: u32) -> Vec<f32> {
+    let sampler = Resampler::new(rate, target);
+    sampler.samples(pcm, sampler.end(pcm))
+}
+
+/// Borrow the original samples when the sink already accepts this rate.
+pub(crate) fn resample_borrowed(pcm: &[f32], rate: u32, target: u32) -> Cow<'_, [f32]> {
+    if rate == target {
+        Cow::Borrowed(pcm)
+    } else {
+        Cow::Owned(resample_whole(pcm, rate, target))
+    }
 }
 
 #[cfg(test)]
@@ -493,6 +512,43 @@ mod tests {
             )
             .unwrap();
         assert_eq!(live, file);
+    }
+
+    #[test]
+    fn whole_audio_matches_streaming_bit_for_bit() {
+        let pcm: Vec<f32> = (0..997)
+            .map(|i| (f64::from(i) * 0.13).sin() as f32)
+            .collect();
+        for (rate, target) in [
+            (24_000, RATE),
+            (44_100, RATE),
+            (44_100, 24_000),
+            (RATE, 24_000),
+        ] {
+            for input in [&pcm[..0], &pcm[..1], &pcm[..]] {
+                let mut stream = Resampler::new(rate, target);
+                let mut chunks = input
+                    .chunks(37)
+                    .flat_map(|chunk| stream.push(chunk))
+                    .collect::<Vec<_>>();
+                chunks.extend(stream.flush());
+                let whole = resample_whole(input, rate, target);
+                assert_eq!(whole.len(), chunks.len());
+                assert!(
+                    whole
+                        .iter()
+                        .zip(&chunks)
+                        .all(|(a, b)| a.to_bits() == b.to_bits())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn listen_back_at_the_recognizer_rate_reuses_the_input() {
+        let input = [0.25, -0.5];
+        let pcm = resample_borrowed(&input, RATE, RATE);
+        assert!(std::ptr::eq(pcm.as_ref(), input.as_slice()));
     }
 
     #[test]

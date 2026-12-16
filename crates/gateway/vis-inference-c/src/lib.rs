@@ -236,6 +236,32 @@ fn text(mut call: impl FnMut(*mut c_char, usize) -> c_int) -> Result<String, Err
 // Supertonic initializes its shared GEMM pool on load and reuses process-wide scratch on synthesis.
 static SUPERTONIC: Mutex<()> = Mutex::new(());
 
+/// Mono samples allocated by Supertonic. The allocation outlives the model lock.
+#[derive(Debug)]
+pub struct Samples(NonNull<[f32]>);
+
+impl std::ops::Deref for Samples {
+    type Target = [f32];
+
+    fn deref(&self) -> &[f32] {
+        // SAFETY: tstt_tts initialized this slice. Only Drop can release it.
+        unsafe { self.0.as_ref() }
+    }
+}
+
+impl PartialEq for Samples {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+
+impl Drop for Samples {
+    fn drop(&mut self) {
+        // SAFETY: the C allocation has one owner and uses the engine's allocator.
+        unsafe { tstt_pcm_free(self.0.cast().as_ptr()) };
+    }
+}
+
 impl Model {
     /// Maps and validates a `.tstt` file.
     pub fn open(path: &Path) -> Result<Self, Error> {
@@ -349,7 +375,7 @@ impl Model {
 
     /// Speaks `text` with a preset voice (`F1`..`F5`, `M1`..`M5`) in `language` (such as `pl` or `en`).
     /// Returns mono samples at [`TTS_RATE`].
-    pub fn speak(&self, text: &str, language: &str, voice: &str) -> Result<Vec<f32>, Error> {
+    pub fn speak(&self, text: &str, language: &str, voice: &str) -> Result<Samples, Error> {
         let text = cstring(text, "text")?;
         let language = cstring(language, "language")?;
         let voice = cstring(voice, "voice")?;
@@ -371,14 +397,8 @@ impl Model {
         let Ok(len) = usize::try_from(n) else {
             return Err(Error::Option("text, language or voice"));
         };
-        if pcm.is_null() {
-            return Err(Error::Decode);
-        }
-        // SAFETY: the engine wrote len samples into pcm.
-        let samples = unsafe { std::slice::from_raw_parts(pcm, len) }.to_vec();
-        // SAFETY: pcm came from tstt_tts and is released once.
-        unsafe { tstt_pcm_free(pcm) };
-        Ok(samples)
+        let data = NonNull::new(pcm).ok_or(Error::Decode)?;
+        Ok(Samples(NonNull::slice_from_raw_parts(data, len)))
     }
 
     /// Starts a live stream that decodes `chunk_ms` (160, 320 or 640) at a time.

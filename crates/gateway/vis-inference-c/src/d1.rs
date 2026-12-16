@@ -16,23 +16,28 @@ struct Label {
     forms: *const *const c_char,
     count: usize,
 }
+#[repr(C)]
+struct Request {
+    kind: c_int,
+    parts: *const *const c_char,
+    n_parts: usize,
+    labels: *const Label,
+    count: usize,
+    scores: *mut f32,
+    tokens: c_int,
+    temperature: f32,
+}
 unsafe extern "C" {
     fn d1_load_api(dir: *const c_char) -> c_int;
     fn d1_open(model: *const c_char, projector: *const c_char, omni: c_int) -> *mut c_void;
     fn d1_close(model: *mut c_void);
     fn d1_eval(
         model: *mut c_void,
-        kind: c_int,
-        parts: *const *const c_char,
-        n_parts: usize,
+        questions: *mut Request,
+        n: usize,
         media: *const Media,
         n_media: usize,
         audio: c_int,
-        labels: *const Label,
-        count: usize,
-        scores: *mut f32,
-        tokens: *mut c_int,
-        temperature: *mut f32,
     ) -> c_int;
 }
 
@@ -57,8 +62,6 @@ pub struct Question<'a> {
     pub parts: &'a [String],
     pub labels: &'a [Vec<String>],
     pub count: usize,
-    pub media: &'a [Vec<u8>],
-    pub audio: bool,
 }
 #[derive(Debug)]
 pub struct Prediction {
@@ -111,12 +114,77 @@ impl Model {
             omni,
         })
     }
-    pub fn eval(&mut self, q: &Question<'_>) -> Result<Prediction, Error> {
+    pub fn eval(
+        &mut self,
+        questions: &[Question<'_>],
+        media: &[Vec<u8>],
+        audio: bool,
+    ) -> Result<Vec<Prediction>, Error> {
+        if !(1..=16).contains(&questions.len())
+            || media.len() > 4
+            || (audio && (!self.omni || media.len() != 1))
+        {
+            return Err(Error::Invalid);
+        }
+        let media = media
+            .iter()
+            .map(|v| Media {
+                data: v.as_ptr(),
+                len: v.len(),
+            })
+            .collect::<Vec<_>>();
+        let mut buffers = questions
+            .iter()
+            .map(|q| Buffers::new(q, self.omni))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut requests = buffers
+            .iter_mut()
+            .zip(questions)
+            .map(|(b, q)| b.request(&q.kind))
+            .collect::<Vec<_>>();
+        // SAFETY: buffers owns every allocation referenced by requests. Each output is
+        // disjoint and has count floats. The synchronous C call retains no pointers.
+        let status = unsafe {
+            d1_eval(
+                self.ptr.as_ptr(),
+                requests.as_mut_ptr(),
+                requests.len(),
+                media.as_ptr(),
+                media.len(),
+                audio.into(),
+            )
+        };
+        match status {
+            0 => buffers
+                .into_iter()
+                .zip(requests)
+                .map(|(b, r)| Prediction::new(r.tokens, b.logits, r.temperature))
+                .collect(),
+            1 => Err(Error::Invalid),
+            2 => Err(Error::TooLong(
+                requests
+                    .iter()
+                    .map(|r| u64::try_from(r.tokens).unwrap_or_default())
+                    .max()
+                    .unwrap_or_default(),
+            )),
+            _ => Err(Error::Inference),
+        }
+    }
+}
+struct Buffers {
+    _parts: Vec<CString>,
+    inputs: Vec<*const c_char>,
+    _forms: Vec<Vec<CString>>,
+    _ptrs: Vec<Vec<*const c_char>>,
+    labels: Vec<Label>,
+    logits: Vec<f32>,
+}
+impl Buffers {
+    fn new(q: &Question<'_>, omni: bool) -> Result<Self, Error> {
         if q.parts.is_empty()
             || !(1..=255).contains(&q.count)
-            || (!self.omni && (q.labels.len() != q.count || q.parts.len() != 1))
-            || q.media.len() > 4
-            || (q.audio && (!self.omni || q.media.len() != 1))
+            || (!omni && (q.labels.len() != q.count || q.parts.len() > 2))
         {
             return Err(Error::Invalid);
         }
@@ -134,69 +202,42 @@ impl Model {
                 forms: v.as_ptr(),
                 count: v.len(),
             })
-            .collect::<Vec<_>>();
-        let media = q
-            .media
-            .iter()
-            .map(|v| Media {
-                data: v.as_ptr(),
-                len: v.len(),
-            })
-            .collect::<Vec<_>>();
-        let mut logits = vec![0.; q.count];
-        let mut tokens = 0;
-        let mut temperature = 0.;
-        // SAFETY: all backing buffers live through evaluation. Each slice has an explicit
-        // length; the output holds exactly count logits. C retains no request pointers.
-        let status = unsafe {
-            d1_eval(
-                self.ptr.as_ptr(),
-                match q.kind {
-                    Kind::Choice => 0,
-                    Kind::Score => 1,
-                    Kind::Noul => 2,
-                },
-                inputs.as_ptr(),
-                inputs.len(),
-                media.as_ptr(),
-                media.len(),
-                q.audio.into(),
-                if self.omni {
-                    std::ptr::null()
-                } else {
-                    labels.as_ptr()
-                },
-                q.count,
-                logits.as_mut_ptr(),
-                &mut tokens,
-                &mut temperature,
-            )
-        };
-        Prediction::from_status(status, tokens, logits, temperature)
+            .collect();
+        Ok(Self {
+            _parts: parts,
+            inputs,
+            _forms: forms,
+            _ptrs: ptrs,
+            labels,
+            logits: vec![0.; q.count],
+        })
+    }
+    fn request(&mut self, kind: &Kind) -> Request {
+        Request {
+            kind: match kind {
+                Kind::Choice => 0,
+                Kind::Score => 1,
+                Kind::Noul => 2,
+            },
+            parts: self.inputs.as_ptr(),
+            n_parts: self.inputs.len(),
+            labels: self.labels.as_ptr(),
+            count: self.logits.len(),
+            scores: self.logits.as_mut_ptr(),
+            tokens: 0,
+            temperature: 0.,
+        }
     }
 }
 impl Prediction {
-    fn from_status(
-        status: c_int,
-        tokens: c_int,
-        logits: Vec<f32>,
-        temperature: f32,
-    ) -> Result<Self, Error> {
-        let tokens = u64::try_from(tokens).map_err(|_| Error::Inference)?;
-        match status {
-            0 if temperature.is_finite()
-                && temperature > 0.
-                && logits.iter().all(|v| v.is_finite()) =>
-            {
-                Ok(Prediction {
-                    logits,
-                    tokens,
-                    temperature,
-                })
-            }
-            1 => Err(Error::Invalid),
-            2 => Err(Error::TooLong(tokens)),
-            _ => Err(Error::Inference),
+    fn new(tokens: c_int, logits: Vec<f32>, temperature: f32) -> Result<Self, Error> {
+        if !temperature.is_finite() || temperature <= 0. || !logits.iter().all(|v| v.is_finite()) {
+            return Err(Error::Inference);
         }
+        Ok(Self {
+            tokens: u64::try_from(tokens).map_err(|_| Error::Inference)?,
+            logits,
+            temperature,
+        })
     }
 }

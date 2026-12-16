@@ -36,7 +36,7 @@ pub(super) fn render(
     } else {
         let labels = label_groups(q.kind, &keys);
         let text = text_prompt(input, q, &keys, &descriptions, &labels)?;
-        (vec![text], labels)
+        (text, labels)
     };
     if parts.iter().any(|part| part.contains('\0')) {
         return Err(DecisionRefusal::InvalidRequest);
@@ -157,9 +157,10 @@ fn text_prompt(
     keys: &[String],
     descriptions: &[&Value],
     labels: &[Vec<String>],
-) -> Result<String, DecisionRefusal> {
+) -> Result<Vec<String>, DecisionRefusal> {
     let mut text = String::from("<|startoftext|><|im_start|>user\n");
     text.push_str(&MEDIA.repeat(input.images.len()));
+    let mut parts = Vec::new();
     if !input.state.is_null() {
         let state = match input.state.as_str() {
             Some(s) => s.into(),
@@ -167,7 +168,10 @@ fn text_prompt(
                 .map_err(|_| DecisionRefusal::InvalidRequest)?,
         };
         text.push_str(&state.replace(MEDIA, " "));
-        text.push_str("\n\n\nQUESTION:\n");
+        // The newline-to-word boundary separates the shared state from the cached question.
+        text.push_str("\n\n\n");
+        parts.push(std::mem::take(&mut text));
+        text.push_str("QUESTION:\n");
     }
     text.push_str(&payload(&q.instructions, false));
     match q.kind {
@@ -208,7 +212,8 @@ fn text_prompt(
         }
     }
     text.push_str("<|im_end|>\n<|im_start|>assistant\n");
-    Ok(text)
+    parts.push(text);
+    Ok(parts)
 }
 
 fn omni_parts(
@@ -378,14 +383,14 @@ mod tests {
     fn text_choice_renders_media_structured_state_and_labels_in_order() {
         let mut input = empty_input();
         input.state = json!({"animals": ["cat", "dog"]});
-        input.images.push("image".into());
+        input.images.push(b"\x89PNG\r\n\x1a\n".to_vec());
         let q = question(QuestionKind::Choice, json!(["dog_house", "cat"]));
         let prompt = render(&input, &q, false).unwrap();
 
         assert_eq!(prompt.keys, ["dog_house", "cat"]);
         assert_eq!(prompt.labels, [["A", " A"], ["B", " B"]]);
         assert_eq!(
-            prompt.parts,
+            [prompt.parts.concat()],
             [concat!(
                 "<|startoftext|><|im_start|>user\n<__media__>",
                 "{\n  \"animals\": [\n    \"cat\",\n    \"dog\"\n  ]\n}",
@@ -402,7 +407,7 @@ mod tests {
         assert_eq!(prompt.keys, ["0", "1"]);
         assert_eq!(prompt.labels, [["0"], ["1"]]);
         assert_eq!(
-            prompt.parts,
+            [prompt.parts.concat()],
             [concat!(
                 "<|startoftext|><|im_start|>user\nWhat?\n\n0 low\n1 {\"high\": true}\n",
                 "\nReply with a single digit 0-1 only.<|im_end|>\n<|im_start|>assistant\n",
@@ -429,7 +434,7 @@ mod tests {
     #[test]
     fn omni_audio_choice_uses_parts_without_media_markers() {
         let mut input = empty_input();
-        input.files.push("audio".into());
+        input.files.push(b"RIFF\0\0\0\0WAVE".to_vec());
         let q = question(QuestionKind::Choice, json!({"bird": "calls", "fish": ""}));
         let prompt = render(&input, &q, true).unwrap();
         assert_eq!(prompt.keys, ["bird", "fish"]);
@@ -471,7 +476,7 @@ mod tests {
             "<<d1omni:option>> true: yes, the statement holds"
         );
 
-        input.images.push("image".into());
+        input.images.push(b"\x89PNG\r\n\x1a\n".to_vec());
         let prompt = render(&input, &q, true).unwrap();
         assert_eq!(prompt.parts[4], "<<d1omni:option>> false: no");
         assert_eq!(prompt.parts[7], "<<d1omni:option>> true: yes");

@@ -53,24 +53,30 @@ impl Runner {
         let media = media(work)?;
         let mut answers = Map::new();
         let mut tokens = 0_u64;
-        for q in &work.input.questions {
-            let prompt = render(&work.input, q, self.omni)?;
-            let kind = match q.kind {
-                QuestionKind::Choice => Kind::Choice,
-                QuestionKind::Score => Kind::Score,
-                QuestionKind::Noul => Kind::Noul,
-            };
-            let prediction = self
-                .model
-                .eval(&Question {
-                    kind,
-                    parts: &prompt.parts,
-                    labels: &prompt.labels,
-                    count: prompt.keys.len(),
-                    media: &media,
-                    audio: !work.input.files.is_empty(),
-                })
-                .map_err(refusal)?;
+        let items = &work.input.questions;
+        let prompts = items
+            .iter()
+            .map(|q| render(&work.input, q, self.omni))
+            .collect::<Result<Vec<_>, _>>()?;
+        let questions = items
+            .iter()
+            .zip(&prompts)
+            .map(|(q, prompt)| Question {
+                kind: match q.kind {
+                    QuestionKind::Choice => Kind::Choice,
+                    QuestionKind::Score => Kind::Score,
+                    QuestionKind::Noul => Kind::Noul,
+                },
+                parts: &prompt.parts,
+                labels: &prompt.labels,
+                count: prompt.keys.len(),
+            })
+            .collect::<Vec<_>>();
+        let predictions = self
+            .model
+            .eval(&questions, media, !work.input.files.is_empty())
+            .map_err(refusal)?;
+        for ((q, prompt), prediction) in items.iter().zip(prompts).zip(predictions) {
             tokens = tokens.saturating_add(prediction.tokens);
             let value = answer(
                 q.kind,
@@ -158,7 +164,7 @@ fn answer(
         }
     })
 }
-fn media(work: &LocalDecision) -> Result<Vec<Vec<u8>>, DecisionRefusal> {
+fn media(work: &LocalDecision) -> Result<&[Vec<u8>], DecisionRefusal> {
     let input = &work.input;
     if work.precision != Precision::Int8 {
         return Err(DecisionRefusal::UnknownArtifact);
@@ -167,49 +173,28 @@ fn media(work: &LocalDecision) -> Result<Vec<Vec<u8>>, DecisionRefusal> {
         || input.files.len() > 1
         || (!input.files.is_empty()
             && (work.model_id != "d1-omni-600M" || !input.images.is_empty()))
-        || input.images.iter().any(|s| !valid_media(s, true))
-        || input.files.iter().any(|s| !valid_media(s, false))
+        || input.images.iter().any(|bytes| !valid_media(bytes, true))
+        || input.files.iter().any(|bytes| !valid_media(bytes, false))
         || embedded_media(&input.state)
     {
         return Err(DecisionRefusal::InvalidRequest);
     }
-    input
-        .images
-        .iter()
-        .chain(&input.files)
-        .map(|uri| {
-            uri.split_once(',')
-                .and_then(|(_, data)| vis_codec::base64::base64_decode(data))
-                .ok_or(DecisionRefusal::InvalidRequest)
-        })
-        .collect()
+    Ok(if input.files.is_empty() {
+        &input.images
+    } else {
+        &input.files
+    })
 }
-fn valid_media(uri: &str, image: bool) -> bool {
-    let Some((kind, data)) = uri.split_once(',') else {
-        return false;
-    };
-    if data.len() > MAX_REQUEST || !data.len().is_multiple_of(4) {
+
+fn valid_media(bytes: &[u8], image: bool) -> bool {
+    if bytes.len() > MAX_REQUEST / 4 * 3 {
         return false;
     }
-    let unpadded = data.trim_end_matches('=');
-    if data.len().saturating_sub(unpadded.len()) > 2
-        || !unpadded
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/'))
-    {
-        return false;
-    }
-    // llama.cpp sniffs bytes and treats images/files as aliases. Do not rely on the MIME label.
-    let Some(header) = data.get(..16).and_then(vis_codec::base64::base64_decode) else {
-        return false;
-    };
-    match (image, kind) {
-        (true, "data:image/png;base64") => header.starts_with(b"\x89PNG\r\n\x1a\n"),
-        (true, "data:image/jpeg;base64") => header.starts_with(b"\xff\xd8\xff"),
-        (false, "data:audio/wav;base64") => {
-            header.starts_with(b"RIFF") && header.ends_with(b"WAVE")
-        }
-        _ => false,
+    // The native reader sniffs bytes and treats images and files as aliases.
+    if image {
+        bytes.starts_with(b"\x89PNG\r\n\x1a\n") || bytes.starts_with(b"\xff\xd8\xff")
+    } else {
+        bytes.starts_with(b"RIFF") && bytes.get(8..).is_some_and(|tail| tail.starts_with(b"WAVE"))
     }
 }
 
@@ -263,16 +248,30 @@ mod tests {
     fn audio_cannot_bypass_media_policy() {
         let mut work = work(QuestionKind::Noul, Value::Null);
         let wav = "data:audio/wav;base64,UklGRgAAAABXQVZF";
-        work.input.files = vec![wav.into()];
+        work.input.files = vec![b"RIFF\0\0\0\0WAVE".to_vec()];
         work.input.state = Value::Null;
-        assert!(media(&work).is_ok());
+        assert_eq!(media(&work), Ok(work.input.files.as_slice()));
+        work.input.images = vec![b"\x89PNG\r\n\x1a\n".to_vec()];
+        assert_eq!(media(&work), Err(DecisionRefusal::InvalidRequest));
+        work.input.images.clear();
         work.model_id = "d1-3B".into();
         assert_eq!(media(&work), Err(DecisionRefusal::InvalidRequest));
         work.input.files.clear();
         work.input.state = json!({"messages": [{"content": [{"type": "input_audio", "input_audio": {"data": wav}}]}]});
         assert_eq!(media(&work), Err(DecisionRefusal::InvalidRequest));
         work.input.state = json!("sample");
-        work.input.images = vec![wav.replace("audio/wav", "image/png")];
+        work.input.images = vec![b"RIFF\0\0\0\0WAVE".to_vec()];
+        assert_eq!(media(&work), Err(DecisionRefusal::InvalidRequest));
+    }
+
+    #[test]
+    fn media_borrows_images_in_order() {
+        let mut work = work(QuestionKind::Noul, Value::Null);
+        assert!(media(&work).unwrap().is_empty());
+        work.input.images = vec![b"\x89PNG\r\n\x1a\n".to_vec(), b"\xff\xd8\xff".to_vec()];
+        let images = media(&work).unwrap();
+        assert!(std::ptr::eq(images, work.input.images.as_slice()));
+        work.input.images.resize(5, b"\xff\xd8\xff".to_vec());
         assert_eq!(media(&work), Err(DecisionRefusal::InvalidRequest));
     }
 
