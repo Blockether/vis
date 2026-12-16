@@ -5247,7 +5247,7 @@ export class GatewayClient {
    * `idempotencyKey` makes a retry safe: the gateway answers a repeated key with the
    * session that the first request made, also when that request is still running.
    */
-  createSession(opts: {
+  async createSession(opts: {
     title?: string;
     channel?: string;
     root?: string;
@@ -5258,7 +5258,7 @@ export class GatewayClient {
     runtimeId?: string;
     idempotencyKey?: string;
   }): Promise<SessionCreated> {
-    return this.request<SessionCreated>('POST', '/v1/sessions', {
+    const session = await this.request<SessionCreated & { model_settings: SessionModelAnswer }>('POST', '/v1/sessions?include=model', {
       title: opts.title,
       channel: opts.channel ?? 'web',
       root: opts.root,
@@ -5269,6 +5269,10 @@ export class GatewayClient {
       runtime_id: opts.runtimeId,
       idempotency_key: opts.idempotencyKey,
     } satisfies Partial<Record<keyof SessionCreateFields, unknown>>);
+    // Seed both routes before the caller opens the new session.
+    this.noteSessionModel(session.id, session.model_settings.model ?? null);
+    this.noteSessionDefaultModel(session.id, session.model_settings.default ?? null);
+    return session;
   }
 
   /**

@@ -54,7 +54,7 @@ afterEach(() => {
 
 it('passes an installed runtime ID and leaves it out when the gateway should select it', async () => {
   const runtimeId = 'local-runtime';
-  const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: 's1', runtime_id: runtimeId })));
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: 's1', runtime_id: runtimeId, model_settings: { model: null, default: null } })));
   vi.stubGlobal('fetch', fetchMock);
   const { GatewayClient } = await import('./gateway');
   const client = new GatewayClient(conn);
@@ -68,7 +68,7 @@ it('passes an installed runtime ID and leaves it out when the gateway should sel
 
 it('sends the group and launch options from the session create contract', async () => {
   const fields = gatewaySchema.$defs.session_create_request.properties;
-  const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ id: 's1' })));
+  const fetchMock = vi.fn().mockResolvedValue(Response.json({ id: 's1', model_settings: { model: null, default: null } }));
   vi.stubGlobal('fetch', fetchMock);
   const { GatewayClient } = await import('./gateway');
   const groupId = 'c602dd17-dc05-4d40-bd4c-9e333338b683';
@@ -80,7 +80,7 @@ it('sends the group and launch options from the session create contract', async 
     tools: ['-sample.read_*'],
   });
   const [[url, request]] = fetchMock.mock.calls;
-  expect(url).toBe(`${conn.url}/v1/sessions`);
+  expect(url).toBe(`${conn.url}/v1/sessions?include=model`);
   expect(request.method).toBe('POST');
   const sent = JSON.parse(String(request.body));
   expect(Object.keys(sent).every((key) => Object.hasOwn(fields, key))).toBe(true);

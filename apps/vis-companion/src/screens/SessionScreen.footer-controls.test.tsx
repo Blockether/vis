@@ -550,6 +550,28 @@ describe('composer response controls', () => {
     await waitFor(() => expect(chip()).toHaveTextContent('openai-codex/gpt-6-astra'));
   });
 
+  it('shows the created session model on the first frame before the open read', async () => {
+    const gateway = new GatewayClient({ url: 'http://created-model.example.com' });
+    const codex = { provider: 'openai-codex', model: 'gpt-6.3-astra' };
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({
+      id: 'created', model_settings: { model: null, default: codex },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const created = await gateway.createSession({});
+    expect(fetchMock).toHaveBeenCalledOnce();
+    renderSessionScreen({
+      fresh: true,
+      session: sessionFixture({ id: created.id }),
+      client: {
+        cachedSessionModel: gateway.cachedSessionModel.bind(gateway),
+        cachedDefaultModel: gateway.cachedDefaultModel.bind(gateway),
+        defaultModel: () => Promise.resolve(codex),
+      },
+    });
+    expect(screen.getByRole('button', { name: 'Change provider and model' }))
+      .toHaveTextContent('openai-codex/gpt-6.3-astra');
+  });
+
   // User report, session af4557e1-f87e-4f62-8328-9fd831ed807a: the chip named sol while the
   // gateway sent the turn to claude, because sol had run out of quota.
   it('reads the default model again after the router read and when a turn starts', async () => {

@@ -55,7 +55,7 @@ describe('a Talk link', () => {
         {
           label: 'laptop',
           sessions: [listSession({ id: 's1', title: 'Session one' })],
-          routes: { '/v1/sessions': { id: 's-new', sessions: [], has_more: false } },
+          routes: { '/v1/sessions': { id: 's-new', model_settings: { model: null, default: null }, sessions: [], has_more: false } },
         },
       ],
     });
