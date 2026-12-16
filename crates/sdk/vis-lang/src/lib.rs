@@ -7,12 +7,16 @@
 //! test run the same way in every language.
 
 mod changes;
+mod coordination;
 mod present;
 mod project;
 pub mod results;
 mod run;
 
 pub use changes::line_changes;
+pub use coordination::{
+    Affected, BuildStatus, acquire_build, affected, build_status, release_build,
+};
 pub use present::present;
 pub use project::{IGNORED_DIRECTORIES, OneOrMany, project_root, source_files};
 pub use results::*;

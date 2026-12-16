@@ -1,0 +1,48 @@
+//! Call-scoped language services. Only the gateway knows the caller and its grants.
+use serde::{Deserialize, Serialize};
+use vis_extension::{CallContext, Result};
+
+/// The session root's changes against HEAD, including untracked files and deleted paths.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Affected {
+    /// Opaque snapshot token. Do not compare tokens from different checkouts.
+    pub revision: String,
+    /// Slash-separated paths relative to the session root. Renames include both names.
+    pub paths: Vec<String>,
+    /// If false, do not narrow checks or rely on an old REPL snapshot.
+    pub complete: bool,
+}
+
+/// Read changes without sending source or choosing another session's root.
+pub async fn affected(cx: &CallContext) -> Result<Affected> {
+    cx.host_call("language-affected", ()).await
+}
+
+/// Aggregate counts only. No session IDs, arguments or output cross the boundary.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct BuildStatus {
+    pub active: bool,
+    pub waiting: usize,
+    pub workers: usize,
+}
+
+/// Wait for a build slot. Repeated acquisition by this call is idempotent.
+/// The gateway also releases it on cancellation or when the call ends.
+pub async fn acquire_build(cx: &CallContext, interactive: bool) -> Result<()> {
+    let op = if interactive {
+        "interactive"
+    } else {
+        "acquire"
+    };
+    cx.host_call("language-build", op).await
+}
+
+/// Yield the slot early, e.g. before waiting for interactive input.
+pub async fn release_build(cx: &CallContext) -> Result<()> {
+    cx.host_call("language-build", "release").await
+}
+
+/// Inspect the queue for the current checkout and access scope.
+pub async fn build_status(cx: &CallContext) -> Result<BuildStatus> {
+    cx.host_call("language-build", "status").await
+}

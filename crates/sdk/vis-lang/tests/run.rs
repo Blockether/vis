@@ -29,6 +29,47 @@ async fn lint(cx: &CallContext, _: Empty) -> Result<Value> {
     }
 }
 
+#[tool]
+async fn coordinate(cx: &CallContext, _: Empty) -> Result<Value> {
+    let changes = vis_lang::affected(cx).await?;
+    vis_lang::acquire_build(cx, true).await?;
+    let status = vis_lang::build_status(cx).await?;
+    vis_lang::release_build(cx).await?;
+    Ok(json!([changes, status]))
+}
+
+#[tokio::test]
+async fn language_services_use_the_bound_call() {
+    with_worker(
+        Extension::new().tool(coordinate),
+        TIMEOUT,
+        async |mut host| {
+            host.hello().await.unwrap();
+            host.bind(json!({"tools":[{"id":"coordinate"}]}))
+                .await
+                .unwrap();
+            let call = host.call("one", "coordinate", json!({})).await.unwrap();
+            let changes = json!({"revision":"r","complete":true,"paths":["gone.rs"]});
+            let status = json!({"active":true,"waiting":0,"workers":2});
+            for (service, payload, answer) in [
+                ("language-affected", Value::Null, changes.clone()),
+                ("language-build", json!("interactive"), Value::Null),
+                ("language-build", json!("status"), status.clone()),
+                ("language-build", json!("release"), Value::Null),
+            ] {
+                let request = host.receive_control().await.unwrap();
+                assert_eq!(request["service"], service);
+                assert_eq!(request["payload"], payload);
+                host.answer(&request, answer).await.unwrap();
+            }
+            assert_eq!(host.success(call).await.unwrap(), json!([changes, status]));
+            host.stop().await.unwrap();
+        },
+    )
+    .await
+    .unwrap();
+}
+
 fn base64(bytes: &[u8]) -> String {
     const ABC: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
