@@ -980,6 +980,65 @@ fn a_given_title_and_a_disabled_mode_keep_the_session_name() {
 }
 
 #[test]
+fn send_now_keeps_the_message_and_image_in_the_active_turn() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script {
+            tool_output: Some("read".into()),
+            ..Default::default()
+        });
+        script.hold("First.");
+        script.reply("Done.");
+        let h = Harness::start(
+            &home,
+            "vis.db",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            "{}",
+        )
+        .await;
+        let sid = h.session(Some("Queue")).await;
+        let first = h.submit(&sid, json!({"request":"work"})).await;
+        let first = first["turn_id"].as_str().unwrap();
+        h.until(async || script.calls.borrow().len() == 1).await;
+        let queued = h.submit(&sid, json!({"request":"check [IMAGE #1]", "attachments":[{"filename":"shot.png","media_type":"image/png","base64":"iVBORw0KGgo=","reference":"[IMAGE #1]"}]})).await;
+        let id = queued["turn_id"].as_str().unwrap();
+        let (code, _) = h
+            .call(
+                "PATCH",
+                &format!("/v1/sessions/{sid}/turns/{id}"),
+                json!({"deliver":"next_iteration"}),
+            )
+            .await;
+        assert_eq!(code, 200);
+        script.release.notify_one();
+        h.until(async || status(&h, &sid, first).await == "completed")
+            .await;
+        let (_, row) = h
+            .call(
+                "GET",
+                &format!("/v1/sessions/{sid}/turns/{first}?include=trace"),
+                Value::Null,
+            )
+            .await;
+        let messages = &row["trace"]["iterations"][1]["user_input"];
+        assert_eq!(messages[0]["queued_turn_id"], id);
+        assert_eq!(messages[0]["request"], "check [IMAGE #1]");
+        assert_eq!(
+            messages[0]["attachment_previews"][0]["filename"],
+            "shot.png"
+        );
+        assert!(!messages.to_string().contains("iVBOR"));
+        let sent = format!("{:?}", script.calls.borrow()[1]);
+        assert_eq!(sent.matches("check [IMAGE #1]").count(), 1);
+        assert!(sent.contains("data:image/png;base64,iVBORw0KGgo="));
+        h.stop().await;
+    });
+}
+
+#[test]
 fn a_queued_image_turn_lists_its_attachment_chips() {
     run(async {
         let home = Home::new();

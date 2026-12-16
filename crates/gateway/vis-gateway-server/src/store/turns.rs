@@ -796,6 +796,7 @@ impl NativeStore {
         cost_usd: Option<f64>,
         request_health: Option<crate::turns::usage::RequestHealth>,
         selected: Option<vis_llm_providers::canonical::Route>,
+        user_input: Option<Value>,
     ) -> StoreFuture<'_, (bool, Option<db::FinishTurn>, Vec<Value>)> {
         self.call(move |w| match record {
             Record::Start(_) => Ok((
@@ -869,6 +870,7 @@ impl NativeStore {
                         llm_routing,
                         attachments,
                         council_publications,
+                        user_input,
                         ..Default::default()
                     },
                     &run.run_id,

@@ -191,6 +191,7 @@ struct Session {
 
 #[derive(Default)]
 struct Observation {
+    user_input: Option<Value>,
     attachments: Vec<Value>,
     seq: Option<u64>,
     terminal_content: Option<Value>,
@@ -721,20 +722,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             let mut attachment_descriptors = Vec::new();
             if let Some(user) = base.messages.last_mut() {
                 for row in &turn.input.attachments {
-                    let media = row
-                        .get("media_type")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
-                    let data = row.get("base64").and_then(Value::as_str);
-                    if let Some(image) = data.filter(|data| image_bytes(media, data)) {
-                        user.parts.push(
-                            canonical::Content::Image {
-                                url: format!("data:{media};base64,{image}"),
-                                detail: None,
-                            }
-                            .into(),
-                        );
-                    }
+                    attach_image(user, row);
                     let descriptor = ["filename", "media_type", "reference", "kind", "size"]
                         .into_iter()
                         .filter_map(|k| row.get(k).map(|v| (k.to_owned(), v.clone())))
@@ -1123,6 +1111,23 @@ pub(crate) fn mcp_owners(facts: &SessionFacts) -> Vec<SettingOwner> {
     owners.extend(facts.session.group_id.clone().map(SettingOwner::Group));
     owners.push(SettingOwner::Session(facts.session.id.clone()));
     owners
+}
+
+fn attach_image(user: &mut Message, row: &serde_json::Map<String, Value>) {
+    let media = row
+        .get("media_type")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let data = row.get("base64").and_then(Value::as_str);
+    if let Some(image) = data.filter(|data| image_bytes(media, data)) {
+        user.parts.push(
+            canonical::Content::Image {
+                url: format!("data:{media};base64,{image}"),
+                detail: None,
+            }
+            .into(),
+        );
+    }
 }
 
 fn image_bytes(media: &str, data: &str) -> bool {
@@ -1969,16 +1974,20 @@ impl driver::Journal for NativeTurns {
 
     fn write<'a>(&'a self, run: &'a Run, record: Record) -> LocalFuture<'a, Result<(), RunError>> {
         Box::pin(async move {
-            let (mut health, side) = if matches!(&record, Record::Step(_) | Record::End { .. }) {
-                let session = self.session(&run.session_id);
-                let mut slot = session.lock().await;
-                slot.observations
-                    .get_mut(&run.turn_id)
-                    .map(|row| row.take_usage(&record))
-                    .unwrap_or_default()
-            } else {
-                Default::default()
-            };
+            let (mut health, side, user_input) =
+                if matches!(&record, Record::Step(_) | Record::End { .. }) {
+                    let session = self.session(&run.session_id);
+                    let mut slot = session.lock().await;
+                    slot.observations
+                        .get_mut(&run.turn_id)
+                        .map(|row| {
+                            let (health, side) = row.take_usage(&record);
+                            (health, side, row.user_input.take())
+                        })
+                        .unwrap_or_default()
+                } else {
+                    Default::default()
+                };
             let cost = match &record {
                 Record::Step(step) => {
                     let route = step
@@ -2040,6 +2049,7 @@ impl driver::Journal for NativeTurns {
                     cost.map(cost::Breakdown::total),
                     health,
                     selected,
+                    user_input,
                 )
                 .await;
             let (finish, attachments) = match result {
@@ -2240,7 +2250,7 @@ impl NativeTurns {
         let finish = match self
             .0
             .store
-            .turn_record(run.clone(), record, None, None, None)
+            .turn_record(run.clone(), record, None, None, None, None)
             .await
         {
             Ok((_, Some(finish), _)) => finish,
@@ -3005,12 +3015,23 @@ impl driver::Policy for TurnPolicy {
         }
         state.queue = queue;
         state.keep_committed_receipts();
+        // Save the same ordered, byte-free messages that the live transcript sees.
+        state
+            .observations
+            .entry(run.turn_id.clone())
+            .or_default()
+            .user_input = events
+            .iter()
+            .find(|event| event.kind == "turn.input")
+            .and_then(|event| event.payload.get("messages").cloned());
         let _ = self.host.effects(&run.session_id, events).await;
-        input.extend(
-            delivery
-                .into_iter()
-                .map(|d| text_message(Role::User, d.input.request)),
-        );
+        for row in delivery {
+            let mut message = text_message(Role::User, row.input.request);
+            for attachment in &row.input.attachments {
+                attach_image(&mut message, attachment);
+            }
+            input.push(message);
+        }
         input
     }
 }

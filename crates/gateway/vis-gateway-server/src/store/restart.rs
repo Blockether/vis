@@ -356,6 +356,7 @@ mod tests {
                         vis_engine::driver::Record::Step(Box::new(step.clone())),
                         None,
                         None,
+                        None,
                         None
                     )
                     .await
@@ -444,6 +445,7 @@ mod tests {
                     .turn_record(
                         run.clone(),
                         vis_engine::driver::Record::Step(Box::new(step)),
+                        None,
                         None,
                         None,
                         None

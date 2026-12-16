@@ -461,6 +461,7 @@ async fn large_tool_output_stays_in_an_expiring_log_not_the_transcript() {
             None,
             None,
             None,
+            None,
         )
         .await
         .unwrap();
@@ -3352,7 +3353,7 @@ async fn a_routing_trace_goes_to_the_log_files_and_the_trace_reads_it_back() {
         error: None,
     };
     let (saved, _, _) = store
-        .turn_record(run, Record::Step(Box::new(step)), None, None, None)
+        .turn_record(run, Record::Step(Box::new(step)), None, None, None, None)
         .await
         .unwrap();
     assert!(saved);
@@ -3553,7 +3554,7 @@ async fn the_trace_and_the_transcript_carry_the_run_of_each_step() {
             run_id: run_id.clone(),
         };
         let (saved, _, _) = store
-            .turn_record(run, Record::Step(Box::new(record)), None, None, None)
+            .turn_record(run, Record::Step(Box::new(record)), None, None, None, None)
             .await
             .unwrap();
         assert!(saved);
