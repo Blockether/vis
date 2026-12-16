@@ -18,9 +18,9 @@ const sid = fixture.session_id;
 const row = (id: string, label: string, fields: Partial<BackgroundTask> = {}) => ({
   ...fixture, id, label, name: `${id} tool`, state: 'running', started_at: Date.now(), ...fields,
 });
-const openPanel = () => fireEvent.click(screen.getByRole('button', { name: 'Processes' }));
+const openPanel = () => fireEvent.click(screen.getByRole('button', { name: 'Tasks' }));
 const chooseProcess = () => fireEvent.click(within(panel()).getByRole('button', { expanded: true }));
-const panel = () => screen.getByRole('region', { name: 'Processes' });
+const panel = () => screen.getByRole('region', { name: 'Tasks' });
 const key = (key: string, modifiers: KeyboardEventInit = {}) =>
   fireEvent.keyDown(document.activeElement ?? document.body, { key, ...modifiers });
 const chord = (last: string) => { key('x', { ctrlKey: true }); key('b'); key(last); };
@@ -51,7 +51,7 @@ async function mount(tasks: readonly BackgroundTask[], options: {
     const [open, setOpen] = useState(false);
     return <BackgroundTasks client={client} subscriptions={subscriptions} sid={sid} enabled open={open}
       views={options.views ?? []} onOpenView={onOpenView} onOpen={() => setOpen(true)} onClose={() => setOpen(false)}>
-      {(processes) => <>{processes && <button onClick={() => setOpen(true)}>Processes</button>}{open && processes}</>}
+      {(processes) => <>{processes && <button onClick={() => setOpen(true)}>Tasks</button>}{open && processes}</>}
     </BackgroundTasks>;
   }
   const ui = render(
@@ -135,7 +135,7 @@ it('shows a detached Task immediately and leaves subagents in the agent dock', a
   expect(panel()).not.toHaveTextContent('t1 tool');
   expect(panel()).not.toHaveTextContent('Review');
   chord('b');
-  expect(screen.queryByRole('region', { name: 'Processes' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Tasks' })).toBeNull();
 });
 
 it('does not bind process commands for subagents alone', async () => {
@@ -145,9 +145,9 @@ it('does not bind process commands for subagents alone', async () => {
   expect(registry.isAvailable('background-stop-all')).toBe(false);
 });
 
-it('hides Processes until the first task and leaves composer keystrokes alone', async () => {
+it('hides Tasks until the first task and leaves composer keystrokes alone', async () => {
   const { push, cancelTask } = await mount([]);
-  expect(screen.queryByRole('button', { name: 'Processes' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Tasks' })).toBeNull();
   push({ type: 'task.started', seq: 1, task: row('t1', 'Tests') });
   openPanel();
   expect(stop('Tests')).toBeEnabled();
@@ -254,7 +254,7 @@ it('opens the selected Task view with Enter', async () => {
   key('ArrowDown');
   key('Enter');
   expect(onOpenView).toHaveBeenCalledWith(view);
-  expect(screen.queryByRole('region', { name: 'Processes' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Tasks' })).toBeNull();
 });
 
 it('opens the confirmation with C-x b s and stops listed Tasks and running subagents with Enter', async () => {
@@ -283,7 +283,7 @@ it('uses Escape to leave the confirmation first and the panel second', async () 
     expect(within(panel()).queryByRole('alert')).toBeNull();
     expect(cancelTask).not.toHaveBeenCalled();
     key('Escape');
-    expect(screen.queryByRole('region', { name: 'Processes' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Tasks' })).toBeNull();
     expect(below).not.toHaveBeenCalled();
   } finally {
     window.removeEventListener('keydown', below);
@@ -348,7 +348,7 @@ it('opens output immediately and returns from the switcher with Escape', async (
   await act(async () => key('Escape'));
   expect(within(panel()).getByLabelText('Output of make')).toHaveTextContent('building done');
   key('Escape');
-  expect(screen.queryByRole('region', { name: 'Processes' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Tasks' })).toBeNull();
 });
 
 it('does not stop work when Enter activates the No button', async () => {
@@ -385,7 +385,7 @@ it.each(['already_ended', 'already_requested', 'request failure'] as const)(
         expect(panel()).toHaveTextContent('ended');
         expect(registry.isAvailable('background-tasks')).toBe(true);
         key('Escape');
-        expect(screen.queryByRole('region', { name: 'Processes' })).toBeNull();
+        expect(screen.queryByRole('region', { name: 'Tasks' })).toBeNull();
         expect(registry.isAvailable('background-tasks')).toBe(false);
       } else {
         expect(stop('Watch files')).toBeDisabled();
@@ -408,7 +408,7 @@ it('does not bring back a Task that ends while a refusal refresh is in flight', 
   expect(panel()).toHaveTextContent('ended');
   expect(within(panel()).queryByRole('button', { name: /stop all/ })).toBeNull();
   key('Escape');
-  expect(screen.queryByRole('region', { name: 'Processes' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Tasks' })).toBeNull();
   expect(screen.queryByText(/in background/)).toBeNull();
 });
 

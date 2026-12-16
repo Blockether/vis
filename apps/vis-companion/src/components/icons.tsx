@@ -14,7 +14,6 @@ import {
   FolderOpen,
   GitPullRequest,
   Radio,
-  Terminal,
   GitCommitHorizontal,
   GitBranch,
   List,
@@ -192,7 +191,7 @@ export function FolderIcon({ open }: { open: boolean }) {
   return <Mark icon={open ? FolderOpen : Folder} className="size-4 text-dialog-hint" />;
 }
 
-const sidebarMarks = { files: FolderOpen, review: GitPullRequest, processes: Terminal, live: Radio };
+const sidebarMarks = { files: FolderOpen, review: GitPullRequest, processes: Activity, live: Radio };
 
 export function SidebarTabIcon({ tab }: { tab: keyof typeof sidebarMarks }) {
   return <Mark icon={sidebarMarks[tab]} className="size-3.5" />;

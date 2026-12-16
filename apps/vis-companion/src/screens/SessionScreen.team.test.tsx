@@ -78,17 +78,19 @@ describe('a subagent that did not start', () => {
 });
 
 // User report 2026-12-02: the footer of a subagent session listed the Bash tasks of the subagent.
-describe('the Processes tab', () => {
+describe('the Tasks tab', () => {
   const rows = [
     { id: 't1', session_id: 's1', name: 't1 shell', label: 'npx vitest run', kind: 'shell', state: 'running', view_ids: [], detached: true },
   ];
-  const processes = { name: 'Processes' };
+  const processes = { name: 'Tasks' };
 
   it('lists the Tasks of a leader session', async () => {
     const session = sessionFixture();
     renderSessionScreen({ session, subscriptions: { tasks: () => rows } });
     fireEvent.click(await screen.findByRole('button', { name: 'Right sidebar' }));
-    fireEvent.click(await screen.findByRole('tab', processes));
+    const tab = await screen.findByRole('tab', processes);
+    expect(tab.querySelector('svg.lucide-activity')).toBeInTheDocument();
+    fireEvent.click(tab);
     expect(screen.getByRole('tabpanel', processes)).toHaveTextContent('npx vitest run');
     expect(screen.queryByText(/in background/i)).toBeNull();
   });
