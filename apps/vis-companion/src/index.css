@@ -1227,13 +1227,6 @@ header .icon-control:focus-visible * {
   color: var(--dialog-hint);
   white-space: nowrap;
 }
-/* The layout choice is a segmented control: the field edge and an accent fill, as `ToggleGroup`. */
-.diff-layout {
-  display: flex;
-  flex-shrink: 0;
-  border: 1px solid var(--field-edge);
-  background: var(--input-field-bg);
-}
 .diff-toolbar button:not(:where(.sr-only, [data-view-control] button)) {
   display: grid;
   flex-shrink: 0;

@@ -74,6 +74,7 @@ import { MediaNodeView } from './AppMedia';
 import { ariaShortcut } from '../lib/app-shortcuts';
 import { BandActionsContext, BandSlotContext } from '@/components/ui/band-slot';
 import { Button } from '@/components/ui/button';
+import { segmentFrame } from '@/components/ui/toggle-group-variants';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 import { CopyButton } from '@/components/ui/copy-button';
 import { DropdownMenu, type DropdownMenuEntry } from '@/components/ui/dropdown-menu';
@@ -1906,7 +1907,7 @@ function DiffToolbar({
         >
           {allFolded ? <ExpandAllIcon className="size-3.5" /> : <CollapseAllIcon className="size-3.5" />}
         </Button>
-        <div className="diff-layout" role="group" aria-label="Diff layout">
+        <div className={cn(segmentFrame, 'diff-layout bg-input')} role="group" aria-label="Diff layout">
           <Button
             type="button"
             variant="diff-action"

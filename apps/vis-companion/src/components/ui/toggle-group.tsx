@@ -43,7 +43,7 @@ function moveFocus(event: KeyboardEvent<HTMLDivElement>) {
 }
 
 /**
- * Default and pill groups move focus with arrow keys.
+ * Default and compact groups move focus with arrow keys.
  * The segments layout keeps each cell in the tab order.
  */
 export const ToggleGroup = forwardRef<HTMLDivElement, ToggleGroupProps>(function ToggleGroup({

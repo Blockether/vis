@@ -116,7 +116,7 @@ function OpenFileView({
         onFailure={read.setFailure}
       >
         {markdown && (
-          <ToggleGroup type="single" variant="pill" aria-label="Markdown view"
+          <ToggleGroup type="single" variant="compact" aria-label="Markdown view"
             value={preview ? "preview" : "source"} onValueChange={(mode) => setPreview(mode === "preview")}>
             <ToggleGroupItem value="source">Source</ToggleGroupItem>
             <ToggleGroupItem value="preview">Preview</ToggleGroupItem>
