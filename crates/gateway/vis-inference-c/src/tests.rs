@@ -2,6 +2,20 @@ use super::*;
 use std::path::PathBuf;
 
 #[test]
+fn offline_decision_loaders_can_share_libllama() {
+    let Some(lib) = std::env::var_os("VIS_INFER_LLAMA_LIB_DIR").map(PathBuf::from) else {
+        return;
+    };
+    let model = std::env::temp_dir().join(format!("missing-decision-{}.gguf", std::process::id()));
+    assert!(!model.exists());
+    // Both loaders must reach the model open, not fail at library or symbol resolution.
+    let edge = d3::Model::open(&lib, &model);
+    assert!(matches!(edge, Err(d3::Error::Model)), "{edge:?}");
+    let liquid = d1::Model::open(&lib, &model, &model, true);
+    assert!(matches!(liquid, Err(d1::Error::Model)), "{liquid:?}");
+}
+
+#[test]
 fn a_missing_file_is_a_load_error() {
     let err = Model::open(Path::new("/nonexistent/model.tstt")).unwrap_err();
     assert!(matches!(err, Error::Load(_)), "{err:?}");

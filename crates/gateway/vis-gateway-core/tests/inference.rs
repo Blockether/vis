@@ -482,7 +482,7 @@ fn decisions_expose_only_local_models_and_validate_before_dispatch() {
     .unwrap();
     assert_eq!(list, expected["answers"]["GET /v1/decisions/models"]);
     let rows = list["models"].as_array().unwrap();
-    assert_eq!(rows.len(), 1);
+    assert_eq!(rows.len(), 3);
     let edge = check(
         &g,
         request("GET", "/v1/decisions/models/d3-edge"),
@@ -515,7 +515,21 @@ fn decisions_expose_only_local_models_and_validate_before_dispatch() {
     ] {
         decision(&g, decide(value), 400, "invalid-request");
     }
-    for model in ["unregistered", "d1-omni-600M", "d1-3B"] {
+    for model in ["d1-omni-600M", "d1-3B"] {
+        decision(
+            &g,
+            request("POST", &format!("/v1/decisions/models/{model}/load")),
+            409,
+            "license-required",
+        );
+        decision(
+            &g,
+            decide(json!({"model":model,"state":"ready","task":"intent"})),
+            409,
+            "model-not-installed",
+        );
+    }
+    for model in ["unregistered", "other"] {
         decision(
             &g,
             request("GET", &format!("/v1/decisions/models/{model}")),
@@ -675,8 +689,8 @@ impl Inference for Models {
     fn forget_voice(&self, _: String, id: String) -> ApiFuture<'_, bool> {
         Box::pin(async move { Ok(id == "pocket") })
     }
-    fn load_decision(&self, model: String) -> DecisionFuture<'_, ()> {
-        assert_eq!(model, "d3-edge");
+    fn load_decision(&self, model: String, accepted: bool) -> DecisionFuture<'_, ()> {
+        assert_eq!(accepted, model != "d3-edge");
         self.record("load");
         Box::pin(async { Ok(()) })
     }
@@ -1101,7 +1115,20 @@ fn load_accepts_only_catalog_models() {
         200,
         "decision_model",
     );
-    assert_eq!(models.seen.borrow().as_slice(), ["load"]);
+    let liquid = || request("POST", "/v1/decisions/models/d1-3B/load");
+    decision(
+        &g,
+        body(liquid(), &json!({"accept_license":"yes"})),
+        400,
+        "invalid-request",
+    );
+    check(
+        &g,
+        body(liquid(), &json!({"accept_license":true})),
+        200,
+        "decision_model",
+    );
+    assert_eq!(models.seen.borrow().as_slice(), ["load", "load"]);
 }
 
 #[test]

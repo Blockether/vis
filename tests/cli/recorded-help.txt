@@ -678,27 +678,28 @@ DESCRIPTION
   Manage local decision model assets.
 
 SUBCOMMANDS
-  download        Download the D3 Edge Q8_0 model.
-  status          Show the pinned model and its installation status.
+  download        Download a pinned decision model.
+  status          Show the pinned models and their installation status.
 
 Run "vis-agent decisions models <subcommand> --help" for more details.
 
 @@ decisions models download
 USAGE
-  vis-agent decisions models download --model NAME
+  vis-agent decisions models download [--model NAME] [--accept-license]
 
 DESCRIPTION
-  Download the D3 Edge Q8_0 model.
+  Download a pinned decision model.
 
 FLAGS
-  --model MODEL       d3-edge. (required)
+  --model MODEL       d3-edge (default), d1-omni-600M or d1-3B.
+  --accept-license    Accept the LFM Open License required to download a Liquid AI model.
 
 @@ decisions models status
 USAGE
   vis-agent decisions models status
 
 DESCRIPTION
-  Show the pinned model and its installation status.
+  Show the pinned models and their installation status.
 
 @@ extension
 USAGE

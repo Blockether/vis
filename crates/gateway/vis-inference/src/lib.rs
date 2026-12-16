@@ -18,6 +18,8 @@ mod edge_prompt;
 mod injection;
 mod jobs;
 mod lexicon;
+mod liquid;
+mod liquid_prompt;
 mod live;
 mod live_language;
 pub use live_language::LiveLanguage;
@@ -306,10 +308,14 @@ impl Inference for NativeInference {
         })
     }
 
-    fn load_decision(&self, model: String) -> vis_gateway_core::ports::DecisionFuture<'_, ()> {
+    fn load_decision(
+        &self,
+        model: String,
+        accept_license: bool,
+    ) -> vis_gateway_core::ports::DecisionFuture<'_, ()> {
         let decisions = self.decisions.clone();
         Box::pin(async move {
-            tokio::task::spawn_blocking(move || decisions.load(&model))
+            tokio::task::spawn_blocking(move || decisions.load(&model, accept_license))
                 .await
                 .map_err(|_| vis_gateway_core::ports::DecisionRefusal::CapacityExceeded)?
         })
@@ -571,6 +577,8 @@ mod tests {
                     input: DecisionInput {
                         model: model.into(),
                         state: json!(state),
+                        images: Vec::new(),
+                        files: Vec::new(),
                         questions,
                     },
                 })
@@ -643,6 +651,81 @@ mod tests {
         // A non-causal sequence cannot be split at the default 512-token microbatch.
         let long = "The sky is blue. ".repeat(120);
         compare(&long, "Is the sky blue?", "Is the sky green?");
+    }
+
+    #[test]
+    fn offline_liquid() {
+        if std::env::var("VIS_INFERENCE_TEST_LIQUID").as_deref() != Ok("1") {
+            return;
+        }
+        use vis_gateway_core::ports::{
+            DecisionInput, DecisionQuestion, LocalDecision, Precision, QuestionKind,
+        };
+        let home = env_path("VIS_INFERENCE_TEST_HOME").expect("set the test home");
+        let port = NativeInference::open(&home);
+        let media = env_path("VIS_INFERENCE_TEST_MEDIA");
+        for model in ["d1-omni-600M", "d1-3B"] {
+            let predict = |state, images, files, instructions, criteria| {
+                let result = port
+                    .decisions
+                    .predict(LocalDecision {
+                        model_ref: model.to_owned(),
+                        model_id: model.to_owned(),
+                        revision: None,
+                        precision: Precision::Int8,
+                        input: DecisionInput {
+                            model: model.to_owned(),
+                            state,
+                            images,
+                            files,
+                            questions: vec![DecisionQuestion {
+                                id: "test".into(),
+                                kind: QuestionKind::Choice,
+                                instructions,
+                                criteria,
+                            }],
+                        },
+                    })
+                    .expect("predict with the installed Liquid model");
+                assert_eq!(result["model"], model);
+                assert_eq!(result["usage"]["output_tokens"], 0);
+                result["answers"]["test"]["choice"].clone()
+            };
+            assert_eq!(
+                predict(
+                    json!("A clear blue sky."),
+                    vec![],
+                    vec![],
+                    json!("Describe the weather."),
+                    json!(["sunny", "rainy"]),
+                ),
+                "sunny",
+            );
+            if let Some(media) = &media {
+                assert_eq!(
+                    predict(
+                        json!("Classify the attachment."),
+                        vec![std::fs::read(media.join("cats.png")).expect("read image fixture")],
+                        vec![],
+                        json!("What animals are in the photo?"),
+                        json!({"cats":"Domestic cats", "dogs":"Dogs", "birds":"Birds"}),
+                    ),
+                    "cats",
+                );
+                if model == "d1-omni-600M" {
+                    assert_eq!(
+                        predict(
+                            json!("Recording from a public event."),
+                            vec![],
+                            vec![std::fs::read(media.join("jfk.wav")).expect("read audio fixture")],
+                            json!("What kind of utterance is this?"),
+                            json!({"request":"A request to do something", "question":"A question asking for information", "speech":"A speech to an audience"}),
+                        ),
+                        "speech",
+                    );
+                }
+            }
+        }
     }
 
     #[test]

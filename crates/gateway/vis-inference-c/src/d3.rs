@@ -81,8 +81,11 @@ impl Model {
             return Err(Error::Library);
         }
         let dir = path(lib)?;
-        // SAFETY: initialization runs once, before any model, with a live C string.
-        if !READY.get_or_init(|| unsafe { d3_load_api(dir.as_ptr()) == 0 }) {
+        if !READY.get_or_init(|| {
+            let _guard = crate::LLAMA_INIT.lock().expect("llama loader lock");
+            // SAFETY: this loader runs once, before any of its models, with a live C string.
+            unsafe { d3_load_api(dir.as_ptr()) == 0 }
+        }) {
             return Err(Error::Library);
         }
         let model = path(model)?;

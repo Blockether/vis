@@ -1,7 +1,7 @@
-use crate::{assets, catalog, edge::Runner, env_path};
+use crate::{assets, catalog, edge, env_path, liquid};
 use serde_json::{Value, json};
 use std::{
-    fmt,
+    fmt, io,
     path::{Path, PathBuf},
     sync::Mutex,
     time::{Duration, Instant},
@@ -9,6 +9,23 @@ use std::{
 use vis_gateway_core::ports::{
     DecisionRefusal, LocalDecision, Precision, Residency, ResidencyState,
 };
+
+enum Runner {
+    Edge(edge::Runner),
+    Liquid(liquid::Runner),
+}
+
+impl Runner {
+    fn open(id: &str, path: &Path) -> Result<Self, DecisionRefusal> {
+        match id {
+            "d3-edge" => edge::Runner::open(path).map(Self::Edge),
+            "d1-omni-600M" | "d1-3B" => {
+                liquid::Runner::open(path, id == "d1-omni-600M").map(Self::Liquid)
+            }
+            _ => Err(DecisionRefusal::UnknownModel),
+        }
+    }
+}
 
 struct Loaded {
     id: &'static str,
@@ -84,6 +101,14 @@ impl Store {
             return Err(DecisionRefusal::ModelNotInstalled);
         }
         work.revision.get_or_insert_with(|| revision.to_owned());
+        let media = if work.model_id == "d3-edge" {
+            if !work.input.images.is_empty() || !work.input.files.is_empty() {
+                return Err(DecisionRefusal::InvalidRequest);
+            }
+            &[][..]
+        } else {
+            liquid::media(&work)?
+        };
         if work.input.questions.is_empty() {
             return Ok(json!({
                 "model": work.model_id,
@@ -92,19 +117,15 @@ impl Store {
                 "answers": {}, "usage": {"input_tokens": 0, "output_tokens": 0}
             }));
         }
-        self.with_runner(model, |runner| runner.predict(&work))
+        self.with_runner(model, |runner| match runner {
+            Runner::Edge(runner) => runner.predict(&work),
+            Runner::Liquid(runner) => runner.predict(&work, media),
+        })
     }
 
-    pub(crate) fn load(&self, id: &str) -> Result<(), DecisionRefusal> {
+    pub(crate) fn load(&self, id: &str, accept_license: bool) -> Result<(), DecisionRefusal> {
         let model = catalog::decision(id).ok_or(DecisionRefusal::UnknownModel)?;
-        let path = self.path(model);
-        if !assets::complete(model, &path) {
-            assets::install(model, &path, |_, _| {}).map_err(|_| {
-                DecisionRefusal::Unavailable(format!(
-                    "Could not download or verify {id}. Check the network and free disk space."
-                ))
-            })?;
-        }
+        ensure_installed(model, &self.path(model), accept_license, download)?;
         self.with_runner(model, |_| Ok(()))
     }
 
@@ -138,7 +159,7 @@ impl Store {
             self.set_state(Some((id, ResidencyState::Loading)));
             // Drop the former model before allocating the next one.
             *resident = None;
-            let runner = Runner::open(&self.path(model));
+            let runner = Runner::open(id, &self.path(model));
             self.set_state(runner.as_ref().ok().map(|_| (id, ResidencyState::Ready)));
             *resident = Some(Loaded {
                 id,
@@ -164,10 +185,96 @@ impl Store {
     }
 }
 
-/// Download and verify the pinned Edge GGUF weights.
-pub fn install(home: &Path, id: &str) -> Result<PathBuf, String> {
+fn ensure_installed(
+    model: &Value,
+    path: &Path,
+    accept_license: bool,
+    download: impl FnOnce(&Value, &Path) -> io::Result<()>,
+) -> Result<(), DecisionRefusal> {
+    if assets::complete(model, path) {
+        return Ok(());
+    }
+    if model["is-opt-in"] == true && !accept_license {
+        return Err(DecisionRefusal::LicenseRequired);
+    }
+    download(model, path).map_err(|_| {
+        let id = assets::field(model, "id");
+        DecisionRefusal::Unavailable(format!(
+            "Could not download or verify {id}. Check the network and free disk space."
+        ))
+    })
+}
+
+fn download(model: &Value, path: &Path) -> io::Result<()> {
+    assets::install(model, path, |_, _| {})
+}
+
+/// Download and verify pinned GGUF weights after any required license acceptance.
+pub fn install(home: &Path, id: &str, accept_license: bool) -> Result<PathBuf, String> {
     let model = catalog::decision(id).ok_or("Unknown decision model")?;
     let path = Store::new(home).path(model);
-    assets::install(model, &path, |_, _| {}).map_err(|err| err.to_string())?;
+    ensure_installed(model, &path, accept_license, download).map_err(|error| match error {
+        DecisionRefusal::LicenseRequired => format!(
+            "Accept the {} before downloading {id}: {}",
+            assets::field(model, "license"),
+            assets::field(model, "license-url"),
+        ),
+        DecisionRefusal::Unavailable(message) => message,
+        _ => format!("Could not install {id}: {error:?}"),
+    })?;
     Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::Cell, fs};
+
+    #[test]
+    fn downloads_require_consent_for_liquid_but_not_edge() {
+        let dir = assets::Scratch(std::env::temp_dir().join(crate::nonce().unwrap()));
+        let calls = Cell::new(0);
+        let fetch = |_: &Value, _: &Path| {
+            calls.set(calls.get() + 1);
+            Ok(())
+        };
+        for (i, id) in ["d1-omni-600M", "d1-3B"].into_iter().enumerate() {
+            let model = catalog::decision(id).unwrap();
+            assert_eq!(
+                ensure_installed(model, &dir.0, false, fetch),
+                Err(DecisionRefusal::LicenseRequired),
+            );
+            assert_eq!(calls.get(), i);
+            assert_eq!(ensure_installed(model, &dir.0, true, fetch), Ok(()));
+            assert_eq!(calls.get(), i + 1);
+        }
+        let edge = catalog::decision("d3-edge").unwrap();
+        assert_eq!(ensure_installed(edge, &dir.0, false, fetch), Ok(()));
+        assert_eq!(calls.get(), 3);
+        assert!(!dir.0.exists());
+    }
+
+    #[test]
+    fn installed_liquid_needs_no_consent_but_partial_liquid_does() {
+        let dir = assets::Scratch(std::env::temp_dir().join(crate::nonce().unwrap()));
+        fs::create_dir(&dir.0).unwrap();
+        let mut model = catalog::decision("d1-omni-600M").unwrap().clone();
+        // Keep the pinned inventory and receipt checks with tiny fixture files.
+        for file in model["sources"][0]["files"].as_array_mut().unwrap() {
+            file["bytes"] = json!(1);
+        }
+        let no_download = |_: &Value, _: &Path| panic!("would download without consent");
+        fs::write(
+            dir.0.join(".vis-verified"),
+            assets::field(&model, "revision"),
+        )
+        .unwrap();
+        fs::write(dir.0.join("model.gguf"), b"x").unwrap();
+        assert_eq!(
+            ensure_installed(&model, &dir.0, false, no_download),
+            Err(DecisionRefusal::LicenseRequired),
+        );
+        fs::write(dir.0.join("mmproj.gguf"), b"x").unwrap();
+        assert_eq!(ensure_installed(&model, &dir.0, false, no_download), Ok(()));
+    }
 }

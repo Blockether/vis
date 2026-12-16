@@ -8089,15 +8089,18 @@
       "audience": "sdk",
       "operations": {
         "post": {
-          "request": "none",
+          "request": "json",
+          "request_schema": "decision_load",
           "response": "json",
           "response_schema": "decision_model",
           "tag": "mutation",
           "summary": "Load a decision model",
-          "description": "Downloads the pinned model if missing, verifies the files and loads it for System One.",
+          "description": "Downloads the pinned model if missing and loads it. Liquid downloads require accept_license=true. Otherwise the body can be omitted.",
           "section": "Decisions",
           "statuses": {
             "200": { "description": "The loaded model." },
+            "400": { "description": "Invalid load request." },
+            "409": { "description": "Accept the licence before downloading." },
             "404": { "description": "The model is not in the catalog." },
             "503": { "description": "The model could not be downloaded or loaded." }
           }
@@ -8115,7 +8118,7 @@
           "request_schema": "decision_request",
           "tag": "mutation",
           "summary": "Answer one decision request",
-          "description": "Runs an explicit decision request on an installed local model. Omit `model` to use `d3-edge`. Send either custom `questions` or one task preset: `intent`, `routing`, `relevance`, `tool_selection`, `interruption`, or `completion`. The preset answer key is its task name. For routing and tool selection, send available names in `criteria`. Relevance rates supplied content against the query; interruption and completion answer yes or no. Put the task context in `state` as text, a JSON object or a JSON array. The body limit is 8 MiB.",
+          "description": "Runs an explicit decision request on an installed local model. Omit `model` to use `d3-edge`. Send either custom `questions` or one task preset: `intent`, `routing`, `relevance`, `tool_selection`, `interruption`, or `completion`. The preset answer key is its task name. For routing and tool selection, send available names in `criteria`. Relevance rates supplied content against the query; interruption and completion answer yes or no. Use text or JSON in `state`. Liquid also accepts up to four PNG or JPEG images, or one WAV file on Omni. With media, `state` may be null. The body limit is 8 MiB.",
           "section": "Decisions",
           "statuses": {
             "200": {
@@ -10547,7 +10550,9 @@
         "model": {
           "type": "string",
           "enum": [
-            "d3-edge"
+            "d3-edge",
+            "d1-omni-600M",
+            "d1-3B"
           ],
           "default": "d3-edge"
         },
@@ -10555,7 +10560,8 @@
           "type": [
             "string",
             "object",
-            "array"
+            "array",
+            "null"
           ]
         },
         "questions": {
@@ -10691,6 +10697,22 @@
           "items": {
             "$ref": "common.json#/$defs/non_blank_string"
           }
+        },
+        "images": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "type": "string",
+            "pattern": "^data:image/(jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$"
+          }
+        },
+        "files": {
+          "type": "array",
+          "maxItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^data:audio/wav;base64,[A-Za-z0-9+/]+={0,2}$"
+          }
         }
       },
       "required": [
@@ -10765,7 +10787,106 @@
           }
         }
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "if": {
+        "required": [
+          "model"
+        ],
+        "properties": {
+          "model": {
+            "const": "d1-3B"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "files": {
+            "maxItems": 0
+          }
+        }
+      },
+      "not": {
+        "allOf": [
+          {
+            "required": [
+              "images"
+            ],
+            "properties": {
+              "images": {
+                "minItems": 1
+              }
+            }
+          },
+          {
+            "required": [
+              "files"
+            ],
+            "properties": {
+              "files": {
+                "minItems": 1
+              }
+            }
+          }
+        ]
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "type": "null"
+              }
+            }
+          },
+          "then": {
+            "anyOf": [
+              {
+                "required": [
+                  "images"
+                ],
+                "properties": {
+                  "images": {
+                    "minItems": 1
+                  }
+                }
+              },
+              {
+                "required": [
+                  "files"
+                ],
+                "properties": {
+                  "files": {
+                    "minItems": 1
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "not": {
+              "required": [
+                "model"
+              ],
+              "properties": {
+                "model": {
+                  "enum": [
+                    "d1-omni-600M",
+                    "d1-3B"
+                  ]
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "images": false,
+              "files": false
+            }
+          }
+        }
+      ]
     },
     "mcp_auth_flow_request": {
       "type": "object",
@@ -20052,9 +20173,19 @@
       ],
       "additionalProperties": true
     },
+    "decision_load": {
+      "type": "object",
+      "properties": {
+        "accept_license": { "type": "boolean", "default": false }
+      },
+      "additionalProperties": false
+    },
     "decision_model": {
       "type": "object",
       "properties": {
+        "license": { "type": "string" },
+        "license_url": { "type": "string" },
+        "notice": { "type": "string" },
         "model_ref": {
           "type": "string",
           "minLength": 1

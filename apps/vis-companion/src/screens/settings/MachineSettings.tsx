@@ -55,7 +55,8 @@ import {
 } from '../../components/ProviderAuth';
 import { NotificationsPanel } from './NotificationSettings';
 import { SpeechEnginesPanel, type SaveSpeechPrefs } from './SpeechSettings';
-import { DecisionModelsPanel, matchesEngineModel } from './DecisionModelsPanel';
+import { DecisionModelsPanel } from './DecisionModelsPanel';
+import { matchesEngineModel } from './engine-model-search';
 import { SettingsItemList } from './SettingsSection';
 import { FormLabel, SettingsLoading, SettingsPanel, SettingsSection } from './SettingsLayout';
 import { ExtensionsPanel, isExtensionGroup, type SettingHead } from './ExtensionSettings';

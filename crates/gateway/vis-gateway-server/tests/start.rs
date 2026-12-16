@@ -137,7 +137,54 @@ fn exercise_speech_cli(home: &std::path::Path, port: u16) {
     assert!(decisions.status.success(), "{decisions:?}");
     assert_eq!(
         String::from_utf8(decisions.stdout).unwrap(),
-        "d3-edge@e59a4bd76e00c243e08f01182f55fd1893142d95: not installed\n",
+        concat!(
+            "d3-edge@e59a4bd76e00c243e08f01182f55fd1893142d95: not installed\n",
+            "d1-omni-600M@8eb2d2a1c5404bba8a34a88bd8e159c242197d51: not installed\n",
+            "d1-3B@bb1e436ea78eb96a3f1acb6da865f70c2fbeb563: not installed\n",
+        ),
+    );
+}
+
+#[test]
+fn decision_download_requires_consent_for_liquid_models() {
+    let home = TestHome {
+        root: std::env::temp_dir().join(format!("vis-decision-license-{}", std::process::id())),
+        daemon: None,
+    };
+    fs::create_dir(&home.root).unwrap();
+    // A file as the model root prevents a download even if the license check regresses.
+    let models = home.root.join("models");
+    fs::write(&models, []).unwrap();
+    let run = |args: &[&str]| {
+        let out = cli(&home.root)
+            .env("VIS_DECISION_MODELS_DIR", &models)
+            .args(["decisions", "models", "download"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    for model in ["d1-omni-600M", "d1-3B"] {
+        let stderr = run(&["--model", model]);
+        assert!(stderr.contains("LFM Open License"), "{model}: {stderr}");
+        assert!(
+            stderr.contains(&format!(
+                "https://huggingface.co/LiquidAI/{model}-GGUF/blob/"
+            )),
+            "{model}: {stderr}"
+        );
+        assert!(stderr.contains("/LICENSE"), "{model}: {stderr}");
+        let stderr = run(&["--model", model, "--accept-license"]);
+        assert!(
+            stderr.contains(&format!("Could not download or verify {model}")),
+            "{stderr}"
+        );
+    }
+    let stderr = run(&[]);
+    assert!(
+        stderr.contains("Could not download or verify d3-edge"),
+        "{stderr}"
     );
 }
 

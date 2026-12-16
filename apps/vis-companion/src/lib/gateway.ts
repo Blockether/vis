@@ -2362,10 +2362,11 @@ export class GatewayClient {
   }
 
   /** A cold install downloads the weights before this request can answer. */
-  async loadDecisionModel(modelRef: string): Promise<DecisionModel> {
+  async loadDecisionModel(modelRef: string, acceptLicense?: true): Promise<DecisionModel> {
     const path = `/v1/decisions/models/${encodeURIComponent(modelRef)}/load`;
+    const body = acceptLicense ? { accept_license: true } : undefined;
     const { data } = await this.requestFull<DecisionModel>(
-      'POST', path, undefined, undefined, undefined, false, 0, undefined, 30 * 60_000,
+      'POST', path, body, undefined, undefined, false, 0, undefined, 30 * 60_000,
     );
     return data as DecisionModel;
   }

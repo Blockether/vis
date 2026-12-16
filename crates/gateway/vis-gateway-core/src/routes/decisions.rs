@@ -2,7 +2,7 @@
 
 use super::{
     common::path_id,
-    decisions_catalog::{DEFAULT_MODEL, PINNED},
+    decisions_catalog::{DEFAULT_MODEL, OMNI, PINNED},
 };
 use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
@@ -21,6 +21,7 @@ pub(super) const ROUTES: super::Area = &[
     (Method::Post, "/v1/systemone", decide),
 ];
 
+const MAX_IMAGES: usize = 4;
 const MAX_INFER_BODY: usize = 8 * 1024 * 1024;
 
 async fn residency(g: &Gateway, model: &str) -> Result<Residency, ApiError> {
@@ -41,13 +42,23 @@ async fn local_row(g: &Gateway, name: &str, revision: &str) -> Result<Value, Api
         ResidencyState::Loading => "loading",
         ResidencyState::Ready => "ready",
     };
-    Ok(json!({
+    let mut row = json!({
         "model_ref": name,
         "revision": revision,
         "installed": installed,
         "residency": state,
         "variants": {"int8": {"installed": installed, "residency": state}},
-    }))
+    });
+    if name != DEFAULT_MODEL {
+        row["license"] = json!("LFM Open License");
+        row["license_url"] = json!(format!(
+            "https://huggingface.co/LiquidAI/{name}-GGUF/blob/{revision}/LICENSE"
+        ));
+        row["notice"] = json!(
+            "Read the LFM Open License before downloading. Commercial terms include a USD 10 million annual revenue threshold."
+        );
+    }
+    Ok(row)
 }
 
 fn models<'a>(g: &'a Gateway, _: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
@@ -71,19 +82,71 @@ fn model<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Res
     })
 }
 
-fn load<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
+fn load<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let name = path_id(p, "model-ref");
         let (name, revision) = PINNED
             .iter()
             .find(|row| row.0 == name)
             .ok_or(Refusal::UnknownModel)?;
+        let bytes = req.body_prefix(1025).await?;
+        let accepted = if bytes.is_empty() {
+            false
+        } else {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Load {
+                #[serde(default)]
+                accept_license: bool,
+            }
+            if bytes.len() > 1024 {
+                return Err(Refusal::InvalidRequest.into());
+            }
+            serde_json::from_slice::<Load>(&bytes)
+                .map_err(|_| Refusal::InvalidRequest)?
+                .accept_license
+        };
+        if *name != DEFAULT_MODEL && !accepted && !residency(g, name).await?.installed {
+            return Err(Refusal::LicenseRequired.into());
+        }
         let local = g.services().inference.as_deref().ok_or_else(|| {
             Refusal::Unavailable("Decision model runtime is not available".into())
         })?;
-        local.load_decision((*name).into()).await?;
+        local.load_decision((*name).into(), accepted).await?;
         Ok(Response::json(200, &local_row(g, name, revision).await?))
     })
+}
+
+fn media(
+    value: Option<&Value>,
+    max_items: usize,
+    valid: fn(&str, &[u8]) -> bool,
+) -> Result<Vec<Vec<u8>>, Refusal> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    value
+        .as_array()
+        .filter(|items| items.len() <= max_items)
+        .ok_or(Refusal::InvalidRequest)?
+        .iter()
+        .map(|item| {
+            let uri = item.as_str().ok_or(Refusal::InvalidRequest)?;
+            let (header, payload) = uri.split_once(',').ok_or(Refusal::InvalidRequest)?;
+            let mime = header
+                .strip_prefix("data:")
+                .and_then(|header| header.strip_suffix(";base64"))
+                .ok_or(Refusal::InvalidRequest)?;
+            if !payload.len().is_multiple_of(4) {
+                return Err(Refusal::InvalidRequest);
+            }
+            let bytes = vis_codec::base64::base64_decode(payload).ok_or(Refusal::InvalidRequest)?;
+            if !valid(mime, &bytes) {
+                return Err(Refusal::InvalidRequest);
+            }
+            Ok(bytes)
+        })
+        .collect()
 }
 
 fn preset(task: &Value, options: Option<&Value>) -> Result<DecisionQuestion, Refusal> {
@@ -162,7 +225,7 @@ fn text(value: &Value) -> String {
 
 fn input(model: String, request: &Value) -> Result<DecisionInput, Refusal> {
     let state = request.get("state").ok_or(Refusal::InvalidRequest)?;
-    if !(state.is_string() || state.is_array() || state.is_object()) {
+    if !(state.is_null() || state.is_string() || state.is_array() || state.is_object()) {
         return Err(Refusal::InvalidRequest);
     }
     let state_text = text(state);
@@ -178,9 +241,34 @@ fn input(model: String, request: &Value) -> Result<DecisionInput, Refusal> {
         (None, Some(questions), None) => custom_questions(questions)?,
         _ => return Err(Refusal::InvalidRequest),
     };
+    if model == DEFAULT_MODEL && (request.get("images").is_some() || request.get("files").is_some())
+    {
+        return Err(Refusal::InvalidRequest);
+    }
+    let images = media(
+        request.get("images"),
+        MAX_IMAGES,
+        |mime, bytes| match mime {
+            "image/jpeg" => bytes.starts_with(b"\xff\xd8\xff"),
+            "image/png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+            _ => false,
+        },
+    )?;
+    let files = media(request.get("files"), 1, |mime, bytes| {
+        mime == "audio/wav"
+            && bytes.starts_with(b"RIFF")
+            && bytes.get(8..).is_some_and(|tail| tail.starts_with(b"WAVE"))
+    })?;
+    if (!files.is_empty() && (model != OMNI || !images.is_empty()))
+        || (state.is_null() && images.is_empty() && files.is_empty())
+    {
+        return Err(Refusal::InvalidRequest);
+    }
     Ok(DecisionInput {
         model,
         state: state.clone(),
+        images,
+        files,
         questions,
     })
 }
@@ -259,7 +347,14 @@ fn decide<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
         if fields.keys().any(|key| {
             !matches!(
                 key.as_str(),
-                "model" | "precision" | "state" | "questions" | "task" | "criteria"
+                "model"
+                    | "precision"
+                    | "state"
+                    | "questions"
+                    | "task"
+                    | "criteria"
+                    | "images"
+                    | "files"
             )
         }) || fields.get("precision").is_some_and(|value| value != "int8")
         {
@@ -301,4 +396,52 @@ fn decide<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
         };
         Ok(Response::json(200, &answer))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decision_media_arrives_as_bytes_in_request_order() {
+        let request = json!({
+            "state": null,
+            "task": "completion",
+            "images": ["data:image/png;base64,iVBORw0KGgo=", "data:image/jpeg;base64,/9j/"]
+        });
+        let images = input(OMNI.into(), &request).unwrap().images;
+        assert_eq!(
+            images,
+            vec![b"\x89PNG\r\n\x1a\n".to_vec(), b"\xff\xd8\xff".to_vec()]
+        );
+
+        let request = json!({
+            "state": null,
+            "task": "completion",
+            "files": ["data:audio/wav;base64,UklGRgAAAABXQVZF"]
+        });
+        let files = input(OMNI.into(), &request).unwrap().files;
+        assert_eq!(files, vec![b"RIFF\0\0\0\0WAVE".to_vec()]);
+    }
+
+    #[test]
+    fn decision_media_rejects_bad_syntax_and_mismatched_magic() {
+        for uri in [
+            "image/png;base64,iVBORw0KGgo=",
+            "data:image/png,iVBORw0KGgo=",
+            "data:image/png;base64,iVBORw0KGgo",
+            "data:image/png;base64,iVBORw0KGgo===",
+            "data:image/png;base64,iVBORw0KGg =",
+            "data:image/jpeg;base64,iVBORw0KGgo=",
+            "data:image/png;base64,UklGRgAAAABXQVZF",
+            "data:audio/wav;base64,UklGRgAAAABXQVZF",
+        ] {
+            let request = json!({"state": null, "task": "completion", "images": [uri]});
+            assert_eq!(
+                input(OMNI.into(), &request).unwrap_err(),
+                Refusal::InvalidRequest,
+                "{uri}"
+            );
+        }
+    }
 }

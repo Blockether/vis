@@ -3,19 +3,16 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { CollapsibleContent } from '@/components/ui/collapsible';
+import { ItemConfirm } from '@/components/ui/item';
 import { Text } from '@/components/ui/text';
 import type { GatewayClient } from '../../lib/gateway';
 import type { DecisionModel } from '../../lib/types';
+import { LicenceNotice } from './LicenceNotice';
+import { matchesEngineModel } from './engine-model-search';
 import { SettingsPanel } from './SettingsLayout';
 import { SettingsChoiceDisclosure, SettingsItemList } from './SettingsSection';
 
 const RESIDENCY_POLL_MS = 5_000;
-
-export function matchesEngineModel(model: string, search: string) {
-  const words = (value: string) => value.toLowerCase().replace(/[-_]+/g, ' ').trim();
-  const needle = words(search);
-  return !search || (Boolean(needle) && words(model).includes(needle));
-}
 
 function residencyLabel(model: DecisionModel) {
   if (model.residency === 'ready') return 'Loaded';
@@ -23,7 +20,7 @@ function residencyLabel(model: DecisionModel) {
   return model.installed ? 'Installed · not loaded' : 'Not installed';
 }
 
-type ModelActivity = { kind: 'load' | 'test' } | { error: string } | { choice: string };
+type ModelActivity = { kind: 'load' | 'test' } | { confirmLicense: true } | { error: string } | { choice: string };
 
 export function DecisionModelsPanel({ client, search }: {
   client: Pick<GatewayClient, 'decisionModels' | 'loadDecisionModel' | 'testDecisionModel'>;
@@ -49,22 +46,33 @@ export function DecisionModelsPanel({ client, search }: {
   useEffect(() => {
     const controller = new AbortController();
     let timer: number | undefined;
+    let cancelled = false;
     async function read() {
       const version = modelWrite.current;
+      let answer;
       try {
-        const answer = await client.decisionModels(controller.signal);
-        if (controller.signal.aborted) return;
-        if (!Array.isArray(answer?.models)) throw new Error('Invalid decision model catalog.');
-        // A list request started before a load finished must not overwrite its result.
-        if (modelWrite.current === version) setModels(answer.models);
-        setCatalogError(null);
-        timer = window.setTimeout(() => void read(), RESIDENCY_POLL_MS);
+        answer = await client.decisionModels(controller.signal);
       } catch (cause) {
-        if (!controller.signal.aborted) setCatalogError((cause as Error).message);
+        if (cancelled) return;
+        setCatalogError((cause as Error).message);
+        return;
       }
+      if (cancelled) return;
+      if (!Array.isArray(answer?.models)) {
+        setCatalogError('Invalid decision model catalog.');
+        return;
+      }
+      // A list request started before a load finished must not overwrite its result.
+      if (modelWrite.current === version) setModels(answer.models);
+      setCatalogError(null);
+      timer = window.setTimeout(() => void read(), RESIDENCY_POLL_MS);
     }
     void read();
-    return () => { controller.abort(); window.clearTimeout(timer); };
+    return () => {
+      cancelled = true;
+      controller.abort();
+      window.clearTimeout(timer);
+    };
   }, [client, refresh]);
 
   function updateActivity(ref: string, status: ModelActivity | null) {
@@ -76,30 +84,36 @@ export function DecisionModelsPanel({ client, search }: {
     });
   }
 
-  async function load(modelRef: string) {
+  async function load(modelRef: string, acceptLicense?: true) {
     updateActivity(modelRef, { kind: 'load' });
+    let row: DecisionModel;
     try {
-      const row = await client.loadDecisionModel(modelRef);
-      modelWrite.current += 1;
-      setModels((current) => current?.map((model) => model.model_ref === modelRef ? row : model) ?? [row]);
-      updateActivity(modelRef, null);
+      if (acceptLicense) row = await client.loadDecisionModel(modelRef, true);
+      else row = await client.loadDecisionModel(modelRef);
     } catch (cause) {
       updateActivity(modelRef, { error: (cause as Error).message });
+      return;
     }
+    modelWrite.current += 1;
+    setModels((current) => current?.map((model) => model.model_ref === modelRef ? row : model) ?? [row]);
+    updateActivity(modelRef, null);
   }
 
   async function test(modelRef: string) {
     updateActivity(modelRef, { kind: 'test' });
+    let intent: unknown;
     try {
       const answer = await client.testDecisionModel(modelRef);
-      const intent = answer.answers.intent;
-      if (!intent || typeof intent !== 'object' || !('choice' in intent) || typeof intent.choice !== 'string') {
-        throw new Error('System One did not return an intent choice.');
-      }
-      updateActivity(modelRef, { choice: intent.choice });
+      intent = answer.answers.intent;
     } catch (cause) {
       updateActivity(modelRef, { error: (cause as Error).message });
+      return;
     }
+    if (!intent || typeof intent !== 'object' || !('choice' in intent) || typeof intent.choice !== 'string') {
+      updateActivity(modelRef, { error: 'System One did not return an intent choice.' });
+      return;
+    }
+    updateActivity(modelRef, { choice: intent.choice });
   }
 
   const matches = models?.filter((model) => matchesEngineModel(model.model_ref, search));
@@ -126,6 +140,10 @@ export function DecisionModelsPanel({ client, search }: {
           const kind = stage && 'kind' in stage ? stage.kind : null;
           const busy = Boolean(kind) || model.residency === 'loading';
           const loadLabel = model.installed ? 'Load' : 'Download and load';
+          const hasLicense = Boolean(model.license || model.license_url || model.notice);
+          const needsConsent = !model.installed && model.model_ref !== 'd3-edge' && hasLicense;
+          const isConfirming = needsConsent && stage && 'confirmLicense' in stage;
+          const question = `Accept ${model.license ?? 'these terms'} and download ${model.model_ref}?`;
           const isOpen = openModels.has(model.model_ref);
           const detailId = `${listId}-${model.model_ref}`;
           const status = kind === 'load'
@@ -138,13 +156,34 @@ export function DecisionModelsPanel({ client, search }: {
                 sub={status}
                 isOpen={isOpen}
                 controls={detailId}
-                onToggle={() => toggleModel(model.model_ref)}
+                onToggle={() => {
+                  if (isOpen && isConfirming) updateActivity(model.model_ref, null);
+                  toggleModel(model.model_ref);
+                }}
               />
               <CollapsibleContent open={isOpen} id={detailId} className="space-y-2 border-t border-edge-strong px-3 py-3 sm:px-4">
-                <div className="flex flex-wrap gap-2">
-                  {model.residency !== 'ready' && (
+                {hasLicense && (
+                  <LicenceNotice notice={model.notice} licence={model.license} licenceUrl={model.license_url} />
+                )}
+                {model.residency !== 'ready' && isConfirming && (
+                  <ItemConfirm
+                    question={question}
+                    cost={question}
+                    keepLabel="Cancel"
+                    confirmLabel="Accept and download"
+                    confirmOnEnter={false}
+                    isBusy={busy}
+                    onKeep={() => updateActivity(model.model_ref, null)}
+                    onConfirm={() => void load(model.model_ref, true)}
+                  />
+                )}
+                <div className="flex flex-wrap gap-2 empty:hidden">
+                  {model.residency !== 'ready' && !isConfirming && (
                     <Button aria-label={`${loadLabel} ${model.model_ref}`}
-                      aria-busy={kind === 'load'} disabled={busy} onClick={() => void load(model.model_ref)}>
+                      aria-busy={kind === 'load'} disabled={busy} onClick={() => {
+                        if (needsConsent) updateActivity(model.model_ref, { confirmLicense: true });
+                        else void load(model.model_ref);
+                      }}>
                       {loadLabel}
                     </Button>
                   )}

@@ -16,4 +16,4 @@ Vis includes the unchanged [fastText language identification model](https://fast
 
 The macOS build added 1,743,904 bytes on macOS arm64 for this crate, its dependencies and media commands together.
 
-Downloads use host `curl` for model files and `tar` for speech archives. `vis-inference-c` builds the D3 Edge adapter against headers from llama.cpp 1.1.1 (1579b0254) and loads `libllama` to run the model in process. The shared libraries and model weights add no bytes to the gateway binary.
+Downloads use host `curl` for model files and `tar` for speech archives. `vis-inference-c` builds the D3 Edge and Liquid D1 adapters against headers from llama.cpp 1.1.1 (1579b0254) and loads `libllama` (plus `libmtmd` for D1) to run the model in process. The shared libraries and model weights add no bytes to the gateway binary.

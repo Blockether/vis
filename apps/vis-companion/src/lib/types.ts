@@ -968,6 +968,9 @@ export type DecisionResidency = 'cold' | 'loading' | 'ready';
 export interface DecisionModel {
   model_ref: string;
   revision: string;
+  license?: string;
+  license_url?: string;
+  notice?: string;
   installed: boolean;
   residency: DecisionResidency;
   variants: { int8: { installed: boolean; residency: DecisionResidency } };

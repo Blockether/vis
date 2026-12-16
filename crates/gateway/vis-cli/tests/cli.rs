@@ -207,6 +207,33 @@ fn runnable_parent_refuses_an_unknown_subcommand() {
 }
 
 #[test]
+fn decision_download_accepts_an_optional_model_and_license_flag() {
+    for (tail, model, accepted) in [
+        (&[][..], None, false),
+        (&["--model", "d1-3B"][..], Some("d1-3B"), false),
+        (
+            &["--model", "d1-omni-600M", "--accept-license"][..],
+            Some("d1-omni-600M"),
+            true,
+        ),
+    ] {
+        let (_, command) = parse(
+            ["decisions", "models", "download"]
+                .into_iter()
+                .chain(tail.iter().copied())
+                .map(str::to_owned),
+        );
+        let Command::Local(LocalCommand::Domain(["decisions", "models", "download"]), args) =
+            command
+        else {
+            panic!("expected local decision download, got {command:?}");
+        };
+        assert_eq!(args.value("model"), model);
+        assert_eq!(args.flag("accept-license"), accepted);
+    }
+}
+
+#[test]
 fn gateway_only_manages_the_daemon() {
     let help = invoke(&["gateway", "--help"]);
     assert_eq!(help.code, 0);

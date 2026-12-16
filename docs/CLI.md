@@ -126,9 +126,13 @@ Vis runs speech and decision models locally. Install pinned weights before using
 | Gateway speech models | `vis speech models download --gigaam` or `vis speech models download --supertonic --accept-license` after reviewing the [license](https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE) |
 | Gateway batch speech | `vis speech say "Hello" --out hello.wav` or `vis speech transcribe hello.wav` |
 | Cloned voices (ZONOS3-Mini) | `vis speech import clip.wav --name Example` or `vis speech forget example` |
-| Local decision model (Q8_0) | `vis decisions models download --model d3-edge`, then `vis decisions models status` |
+| Default decision model (Q8_0) | `vis decisions models download`, then `vis decisions models status` |
+| Liquid AI decision models (Q8_0) | `vis decisions models download --model d1-omni-600M --accept-license` or `vis decisions models download --model d1-3B --accept-license` |
 
-`d3-edge` is the only decision model. It accepts text and JSON. See [Decision models](../resources/vis-docs/decision-models.md) for request examples.
+`d3-edge` is the default and accepts text and JSON. Review the LFM Open License for
+[`d1-omni-600M`](https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/8eb2d2a1c5404bba8a34a88bd8e159c242197d51/LICENSE)
+or [`d1-3B`](https://huggingface.co/LiquidAI/d1-3B-GGUF/blob/bb1e436ea78eb96a3f1acb6da865f70c2fbeb563/LICENSE)
+before passing `--accept-license`. See [Decision models](../resources/vis-docs/decision-models.md) for request examples.
 
 `--voice` selects a Supertonic preset (`M1`-`M5`, `F1`-`F5`). The Vis C engine runs GigaAM ASR and Supertonic speech. See [model and live media support](subsystems/inference.md#live-media).
 

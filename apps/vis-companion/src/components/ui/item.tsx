@@ -53,6 +53,8 @@ export const ItemConfirm = forwardRef<HTMLDivElement, Omit<HTMLAttributes<HTMLDi
   cost?: ReactNode;
   keepLabel?: string;
   confirmLabel: string;
+  /** When false, Enter activates the focused button instead of confirming by default. */
+  confirmOnEnter?: boolean;
   isBusy?: boolean;
   /** The height of the replaced row, including its divider. */
   rowHeight?: number;
@@ -63,6 +65,7 @@ export const ItemConfirm = forwardRef<HTMLDivElement, Omit<HTMLAttributes<HTMLDi
   cost,
   keepLabel = 'No, keep',
   confirmLabel,
+  confirmOnEnter = true,
   isBusy = false,
   rowHeight,
   onKeep,
@@ -76,7 +79,7 @@ export const ItemConfirm = forwardRef<HTMLDivElement, Omit<HTMLAttributes<HTMLDi
   const focusChosenRef = useRef(false);
   const answerOnEnter = (event: KeyboardEvent<HTMLDivElement>) => {
     onKeyDown?.(event);
-    if (event.defaultPrevented) return;
+    if (event.defaultPrevented || !confirmOnEnter) return;
     if (event.key === 'Tab') {
       focusChosenRef.current = true;
       return;

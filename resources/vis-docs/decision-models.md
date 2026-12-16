@@ -1,12 +1,12 @@
 # Decision models
 
-D3 Edge classifies text or JSON on the gateway. Send a task or a set of questions to `POST /v1/systemone`. Vis returns scores, not generated text. A request never runs a tool, routes a message or interrupts work.
+Choose D3 Edge for text or JSON, or Liquid D1 for text, images or audio. Send a task or a set of questions to `POST /v1/systemone`. Vis returns scores, not generated text. A request never runs a tool, routes a message or interrupts work.
 
 ## Install on the gateway
 
 Install the shared libraries from [llama.cpp 1.1.1](https://github.com/ggml-org/llama.cpp/tree/1579b0254) together with their GGML backends. Set `VIS_D3_LIB_DIR` to the absolute path of the directory containing `libllama` before starting Vis. Without it, Vis looks in `inference/` next to the executable, then in the Homebrew `llama.cpp` library directory on macOS. Vis runs D3 Edge in process. You do not need a model server.
 
-Install [`d3-edge`](https://huggingface.co/ggml-org/vllm-d3-edge-GGUF), the only supported decision model. The [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) download is one Q8_0 GGUF file (int8, 806,232,480 bytes). Vis does not download the projector:
+Install [`d3-edge`](https://huggingface.co/ggml-org/vllm-d3-edge-GGUF), the default decision model. The [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) download is one Q8_0 GGUF file (int8, 806,232,480 bytes). Vis does not download the projector:
 
 ```sh
 vis decisions models download --model d3-edge
@@ -16,6 +16,12 @@ vis decisions models status
 Vis verifies the file against the pinned digest and stores it under `<vis-home>/models/decisions`. Set `VIS_DECISION_MODELS_DIR` for both the download and the gateway to use another directory. `GET /v1/decisions/models` reports installation and load state.
 
 In Companion, open **Settings** → **Engines** → **Decision models**. Choose **Download and load** for `d3-edge`. **Test** sends a sample intent request to System One. To do the same preparation from a client, send `POST /v1/decisions/models/d3-edge/load` without a body.
+
+## Liquid AI models
+
+Choose `d1-omni-600M` (670 MB) or `d1-3B` (3.46 GB). Both need `libllama` and `libmtmd` from the same llama.cpp build. Set `VIS_D1_LIB_DIR` if they are in a custom directory.
+
+Read the [LFM Open License](https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/main/LICENSE). Its commercial terms include a USD 10 million annual revenue threshold. In **Decision models**, expand the model and confirm the licence before downloading. From the CLI, add `--accept-license` to `vis decisions models download --model d1-3B` only if you agree. From the API, send `{"accept_license":true}` to `POST /v1/decisions/models/d1-3B/load`. Replace the model ID for Omni. Loading an installed model does not require another download.
 
 **D3 Edge idle timeout** defaults to one hour. Set it separately from speech models. After the timeout, the gateway releases memory but keeps the verified weights on disk. The next request loads them again.
 
@@ -31,7 +37,7 @@ Send this JSON to `POST /v1/systemone` on the gateway:
 }
 ```
 
-Read `answers.routing.choice`. The key under `answers` is the task name. `state` is required: send a string, array or object, not `null`. The endpoint does not accept `images` or `files` fields.
+Read `answers.routing.choice`. The key under `answers` is the task name. `state` is required. Send a string, array or object. For Liquid models, `images` accepts up to four JPEG or PNG data URLs. Omni also accepts one WAV data URL in `files` instead of images. Use base64. With media you can set `state` to `null`.
 
 | `task` | Result |
 | --- | --- |
@@ -72,4 +78,4 @@ The request body limit is 8 MiB. Send up to 65,536 UTF-16 units for `state`, at 
 
 ## Switch from older models
 
-Remove the Decisions training extension from `vis.yml`. Download `d3-edge` and use that ID in place of any previously explicit model, checkpoint or alias. Update requests to send non-null `state` and omit `images` and `files`. The gateway no longer trains or imports models. Old checkpoints are not converted or deleted.
+Remove the Decisions training extension from `vis.yml`. Download `d3-edge` and use that ID in place of any previously explicit model, checkpoint or alias. For D3 Edge, send non-null `state` and omit `images` and `files`. The gateway no longer trains or imports models. Old checkpoints are not converted or deleted.

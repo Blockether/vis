@@ -35,6 +35,7 @@ import { Input } from '@/components/ui/input';
 import { ItemChoiceCell, ItemConfirm } from '@/components/ui/item';
 import { Text } from '@/components/ui/text';
 import { SwipeActions } from '../../components/SwipeActions';
+import { LicenceNotice } from './LicenceNotice';
 import { FormLabel, SettingsPanel } from './SettingsLayout';
 
 function speechVoiceLabel(voice: SpeechVoice): string {
@@ -750,44 +751,6 @@ function engineWord(reading: EngineReading | null): string {
     default:
       return 'unavailable';
   }
-}
-
-function LicenceNotice({ notice, licence, source }: {
-  notice?: string | null;
-  licence?: string | null;
-  source?: string | null;
-}) {
-  const links = new Map<string, URL>();
-  const addLink = (address: string) => {
-    try {
-      const url = new URL(address);
-      if (url.protocol !== 'https:' && url.protocol !== 'http:') return false;
-      links.set(url.href, url);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  const description = notice?.replace(/https?:\/\/[^\s<>"']+/gi, (address) => (
-    addLink(address.replace(/[),.;!?]+$/, '')) ? '' : address
-  )).replace(/ {2,}/g, ' ').trim();
-  // The notice may link to the licence itself. Prefer it to the repository URL.
-  if (links.size === 0 && source) addLink(source);
-  return (
-    <div className="space-y-1">
-      {description && <Text as="p" variant="description">{description}</Text>}
-      {links.size === 0 && licence && <Text as="p" variant="section">{licence}</Text>}
-      {[...links.values()].map((url) => (
-        <p key={url.href}>
-          <a className="text-accent-ink underline underline-offset-2" href={url.href} target="_blank" rel="noopener noreferrer">
-            <Text variant="description" ink="inherit">
-              {links.size === 1 ? licence || 'Read the source and licence' : url.hostname}
-            </Text>
-          </a>
-        </p>
-      ))}
-    </div>
-  );
 }
 
 /** One engine's preparation action and exceptional detail, directly under its own row. */

@@ -106,6 +106,8 @@ pub enum QuestionKind {
 pub struct DecisionInput {
     pub model: String,
     pub state: Value,
+    pub images: Vec<Vec<u8>>,
+    pub files: Vec<Vec<u8>>,
     pub questions: Vec<DecisionQuestion>,
 }
 
@@ -125,6 +127,7 @@ pub enum DecisionRefusal {
     UnknownModel,
     UnknownArtifact,
     ModelNotInstalled,
+    LicenseRequired,
     InvalidBundle,
     CapacityExceeded,
     Unavailable(String),
@@ -148,6 +151,11 @@ impl From<DecisionRefusal> for ApiError {
                 409,
                 "unknown-artifact",
                 "Select an available precision for the decision model.",
+            ),
+            LicenseRequired => (
+                409,
+                "license-required",
+                "Read and accept the LFM Open License before downloading this model.",
             ),
             ModelNotInstalled => (409, "model-not-installed", "Install the decision model."),
             InvalidBundle => (
@@ -341,7 +349,7 @@ pub trait Inference {
     }
 
     /// Install a pinned model if needed and make it ready for inference.
-    fn load_decision(&self, _model: String) -> DecisionFuture<'_, ()> {
+    fn load_decision(&self, _model: String, _accept_license: bool) -> DecisionFuture<'_, ()> {
         Box::pin(async {
             Err(DecisionRefusal::Unavailable(
                 "Decision model runtime is not available".into(),

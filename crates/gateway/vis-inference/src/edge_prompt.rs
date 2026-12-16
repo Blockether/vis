@@ -231,6 +231,8 @@ mod tests {
         DecisionInput {
             model: "d3-edge".into(),
             state,
+            images: Vec::new(),
+            files: Vec::new(),
             questions: Vec::new(),
         }
     }

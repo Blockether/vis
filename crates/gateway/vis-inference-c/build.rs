@@ -2,7 +2,9 @@
 
 use std::env;
 
-const SOURCES: [&str; 12] = [
+const SOURCES: [&str; 14] = [
+    "d1.c",
+    "d1_api.c",
     "d3.c",
     "d3_api.c",
     "frontend.c",
@@ -49,7 +51,10 @@ fn kernel(name: &str, source: &str, flags: &[&str], defines: &[&str]) {
 }
 
 /// The headers and kernel sources the C files include: a change in any of them rebuilds the library.
-const HEADERS: [&str; 14] = [
+const HEADERS: [&str; 17] = [
+    "d1.h",
+    "d1_tokens.h",
+    "d1_api.h",
     "d3.h",
     "d3_tokens.h",
     "d3_api.h",

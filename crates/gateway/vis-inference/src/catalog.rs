@@ -90,8 +90,22 @@ mod tests {
     }
 
     #[test]
-    fn decisions_pin_only_edge_without_a_projector() {
-        assert_eq!(decisions().len(), 1);
+    fn decisions_pin_edge_as_the_only_default_without_a_projector() {
+        assert_eq!(decisions().len(), 3);
+        assert_eq!(
+            decisions()
+                .iter()
+                .filter(|row| row["default"] == true)
+                .count(),
+            1
+        );
+        assert_eq!(
+            decisions()
+                .iter()
+                .filter(|row| row["is-opt-in"] == true)
+                .count(),
+            2
+        );
         let row = decision("d3-edge").unwrap();
         assert_eq!(row["precision"], "int8");
         assert_eq!(row["default"], true);
@@ -108,6 +122,43 @@ mod tests {
         );
         assert_eq!(file["bytes"], 806232480);
         assert_eq!(file["sha256"].as_str().unwrap().len(), 64);
+    }
+
+    #[test]
+    fn liquid_pins_models_projectors_and_license_terms() {
+        for (id, model_len, projector_len) in [
+            ("d1-omni-600M", 407_207_584, 262_791_232),
+            ("d1-3B", 2_874_781_280_u64, 583_109_728),
+        ] {
+            let row = decision(id).unwrap();
+            assert_eq!(row["precision"], "int8");
+            assert_eq!(row["default"], false);
+            assert_eq!(row["is-opt-in"], true);
+            assert_eq!(row["license"], "LFM Open License 1.0");
+            let revision = row["revision"].as_str().unwrap();
+            let root = format!("https://huggingface.co/LiquidAI/{id}-GGUF");
+            assert_eq!(
+                row["license-url"],
+                format!("{root}/blob/{revision}/LICENSE")
+            );
+            let files = row["sources"][0]["files"].as_array().unwrap();
+            let requires = row["requires"].as_array().unwrap();
+            assert_eq!(files.len(), 2);
+            assert_eq!(requires.len(), 2);
+            for (file, (path, prefix, bytes)) in files.iter().zip([
+                ("model.gguf", "", model_len),
+                ("mmproj.gguf", "mmproj-", projector_len),
+            ]) {
+                assert!(requires.iter().any(|name| name == path));
+                assert_eq!(file["path"], path);
+                assert_eq!(
+                    file["url"],
+                    format!("{root}/resolve/{revision}/{prefix}{id}-Q8_0.gguf")
+                );
+                assert_eq!(file["bytes"], bytes);
+                assert_eq!(file["sha256"].as_str().unwrap().len(), 64);
+            }
+        }
     }
 
     #[test]

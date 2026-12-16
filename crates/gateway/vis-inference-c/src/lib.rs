@@ -9,6 +9,7 @@
 //! A [`Vad`] loads one `.vvad` voice activity detector: a [`VadStream`] returns the speech probability of each
 //! 10 ms of live audio.
 
+pub mod d1;
 pub mod d3;
 
 use std::alloc::{Layout, alloc, dealloc};
@@ -18,6 +19,9 @@ use std::ops::Range;
 use std::path::Path;
 use std::ptr::NonNull;
 use std::sync::{Arc, Mutex, PoisonError};
+
+// D1 and D3 may load the same libllama and register its backends.
+static LLAMA_INIT: Mutex<()> = Mutex::new(());
 
 /// Sample rate of all audio passed to the engine.
 pub const SAMPLE_RATE: u32 = 16_000;

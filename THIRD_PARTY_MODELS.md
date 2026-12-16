@@ -12,6 +12,8 @@ The gateway includes the unchanged [fastText lid.176.ftz model](https://fasttext
 | `supertonic-3` | OpenRAIL-M | yes, subject to use restrictions | the Vis assets release | after license acceptance |
 | `zonos3-mini` | Apache-2.0 | yes | the Vis assets release | automatically |
 | `d3-edge` | Apache-2.0 | yes | ggml-org on Hugging Face | on request |
+| `d1-omni-600M` | LFM Open License 1.0 | subject to revenue threshold | Liquid AI on Hugging Face | on request |
+| `d1-3B` | LFM Open License 1.0 | subject to revenue threshold | Liquid AI on Hugging Face | on request |
 
 ## `gigaam-multilingual-v2-q8`
 
@@ -70,3 +72,15 @@ Decision 3.0 Edge by vLLM Semantic Router is licensed under [Apache-2.0](https:/
 - Source: [vllm-d3-edge-GGUF at revision `e59a4bd76e00c243e08f01182f55fd1893142d95`](https://huggingface.co/ggml-org/vllm-d3-edge-GGUF/tree/e59a4bd76e00c243e08f01182f55fd1893142d95)
 - Download: one Q8_0 GGUF file (int8, 806,232,480 bytes). Vis does not download the projector.
 - Integrity: `crates/gateway/vis-inference/decisions-manifest.json` pins the SHA-256 digest.
+
+## Liquid AI D1
+
+Liquid AI publishes both models under the LFM Open License 1.0. Check the
+commercial use terms before downloading. The license sets an annual revenue
+threshold of USD 10 million. The weights are not part of the Vis distribution.
+
+Each download includes a Q8_0 model and its Q8_0 multimodal projector.
+`crates/gateway/vis-inference/decisions-manifest.json` pins their SHA-256 digests.
+
+- [d1-omni-600M](https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/tree/8eb2d2a1c5404bba8a34a88bd8e159c242197d51) ([license](https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/8eb2d2a1c5404bba8a34a88bd8e159c242197d51/LICENSE))
+- [d1-3B](https://huggingface.co/LiquidAI/d1-3B-GGUF/tree/bb1e436ea78eb96a3f1acb6da865f70c2fbeb563) ([license](https://huggingface.co/LiquidAI/d1-3B-GGUF/blob/bb1e436ea78eb96a3f1acb6da865f70c2fbeb563/LICENSE))
