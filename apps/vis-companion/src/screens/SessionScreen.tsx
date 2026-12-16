@@ -78,7 +78,7 @@ import { holdWidthWhileResizing } from '../lib/settled-width';
 import { dropOverlayHandovers } from '../lib/sticky-overlay';
 import { BrandLogo } from '../components/BrandLogo';
 import { Alert } from '@/components/ui/alert';
-import { Button, LoadMore } from '@/components/ui/button';
+import { Button, CloseButton, LoadMore } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { ArrowDownIcon, MicIcon, SendIcon, StopIcon } from '../components/icons';
 import { useCommands } from '../lib/commands';
@@ -1673,7 +1673,8 @@ export function SessionScreen({
   // The paste editor is absolute inside this screen's positioned root, so it
   // inherits the app shell's keyboard pin without a second viewport listener or
   // a lagging fixed WebKit layer.
-  const [composerNotice, setComposerNotice] = useState<string | null>(null);
+  const [notice, setComposerNotice] = useState<string | { settingId: string; message: string } | null>(null);
+  const composerNotice = typeof notice === 'string' ? notice : notice?.message;
   // A drag carrying files is over the composer: the box has to say so, or the
   // reader is guessing where to let go with a file already in hand.
   const [dropActive, setDropActive] = useState(false);
@@ -2196,6 +2197,10 @@ export function SessionScreen({
     if (isRecovery) reconnectControls.current();
   }, [connected]);
 
+  function clearSettingNotice(id: string) {
+    setComposerNotice((current) => typeof current === 'object' && current?.settingId === id ? null : current);
+  }
+
   // Optimistic: the switch shows the new state at once. The write names the exact value,
   // so a repeated tap ends in the state that the switch shows.
   async function flipSwitch(
@@ -2211,11 +2216,14 @@ export function SessionScreen({
     writes.set(id, (writes.get(id) ?? 0) + 1);
     try {
       const saved = await client.setSetting(id, 'value', !shown, settingsTarget);
-      if (activeSettingsTarget.current === settingsTarget && switchTaps.current.get(id) === tap) receive(saved);
+      if (activeSettingsTarget.current === settingsTarget && switchTaps.current.get(id) === tap) {
+        receive(saved);
+        clearSettingNotice(id);
+      }
     } catch (e) {
       if (activeSettingsTarget.current === settingsTarget && switchTaps.current.get(id) === tap) {
         receive(setting);
-        setComposerNotice((e as Error).message);
+        setComposerNotice({ settingId: id, message: (e as Error).message });
       }
     }
     const left = (writes.get(id) ?? 1) - 1;
@@ -2237,9 +2245,10 @@ export function SessionScreen({
       if (activeSettingsTarget.current !== settingsTarget) return;
       if (setting.id === 'reasoning_effort') setReasoningEffort(saved);
       else setReasoning(saved);
+      clearSettingNotice(setting.id);
     } catch (e) {
       if (activeSettingsTarget.current !== settingsTarget) return;
-      setComposerNotice((e as Error).message);
+      setComposerNotice({ settingId: setting.id, message: (e as Error).message });
     }
     setPendingLevel(null);
     setReasoningBusy(false);
@@ -2256,9 +2265,10 @@ export function SessionScreen({
       const saved = await client.setSetting(setting.id, 'cycle', undefined, settingsTarget);
       if (activeSettingsTarget.current !== settingsTarget) return;
       setReasoning(saved);
+      clearSettingNotice(setting.id);
     } catch (e) {
       if (activeSettingsTarget.current !== settingsTarget) return;
-      setComposerNotice((e as Error).message);
+      setComposerNotice({ settingId: setting.id, message: (e as Error).message });
     }
     setPendingLevel(null);
     setReasoningBusy(false);
@@ -2277,9 +2287,14 @@ export function SessionScreen({
     setPendingCycles((current) => ({ ...current, [id]: { target: settingsTarget, value } }));
     try {
       const saved = await client.setSetting(setting.id, 'cycle', undefined, settingsTarget);
-      if (activeSettingsTarget.current === settingsTarget) receive(saved);
+      if (activeSettingsTarget.current === settingsTarget) {
+        receive(saved);
+        clearSettingNotice(setting.id);
+      }
     } catch (e) {
-      if (activeSettingsTarget.current === settingsTarget) setComposerNotice((e as Error).message);
+      if (activeSettingsTarget.current === settingsTarget) {
+        setComposerNotice({ settingId: setting.id, message: (e as Error).message });
+      }
     } finally {
       setPendingCycles((current) => current[id]?.target === settingsTarget
         ? { ...current, [id]: undefined }
@@ -7240,7 +7255,17 @@ export function SessionScreen({
                   (voiceRequested && voiceModel?.status !== 'ready')) && (
                   <div className="pointer-events-none absolute bottom-full left-0 mb-3 flex max-w-full items-center gap-1.5 whitespace-pre-line border border-dialog-edge bg-panel px-2 py-1 font-mono text-chip text-dialog-hint shadow-float transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none">
                     {composerNotice ? (
-                      composerNotice
+                      <>
+                        <span className="min-w-0 break-words">{composerNotice}</span>
+                        <CloseButton
+                          type="button"
+                          size="sm"
+                          className="pointer-events-auto shrink-0"
+                          aria-label="Dismiss notice"
+                          onMouseDown={keepKeyboard}
+                          onClick={() => setComposerNotice(null)}
+                        />
+                      </>
                     ) : voiceStarting ? (
                       <>Starting microphone…</>
                     ) : voiceModel?.status === 'downloading' ? (

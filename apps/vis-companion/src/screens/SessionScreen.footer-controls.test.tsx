@@ -317,6 +317,28 @@ describe('composer response controls', () => {
       expect(await screen.findByText('Gateway refused the setting')).toBeInTheDocument();
     });
 
+    it('clears the failed setting notice after a successful retry', async () => {
+      const user = userEvent.setup();
+      const save = vi.fn().mockRejectedValueOnce(new Error('Storage is full.'))
+        .mockResolvedValue({ ...thinking, enabled: false });
+      renderWithThinking(save);
+      await user.click(await screen.findByRole('button', { name: /thinking summary — on/i }));
+      expect(await screen.findByText('Storage is full.')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /thinking summary — on/i }));
+      await waitFor(() => expect(screen.queryByText('Storage is full.')).not.toBeInTheDocument());
+    });
+
+    it('lets the user dismiss a notice without retrying the write', async () => {
+      const user = userEvent.setup();
+      const save = vi.fn().mockRejectedValue(new Error('Storage is full.'));
+      renderWithThinking(save);
+      await user.click(await screen.findByRole('button', { name: /thinking summary — on/i }));
+      expect(await screen.findByText('Storage is full.')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Dismiss notice' }));
+      expect(screen.queryByText('Storage is full.')).not.toBeInTheDocument();
+      expect(save).toHaveBeenCalledTimes(1);
+    });
+
     // Regression, user report: switching summarized and omitted was very slow. Each tap
     // also read every response control again, and each answer painted the whole screen.
     it('reads no control again after its own switch write', async () => {
