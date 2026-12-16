@@ -8130,7 +8130,7 @@
           "request_schema": "decision_request",
           "tag": "mutation",
           "summary": "Answer one decision request",
-          "description": "Runs an explicit decision request on an installed local model. Omit `model` to use `d3-edge`. Send either custom `questions` or one task preset: `intent`, `routing`, `relevance`, `tool_selection`, `interruption`, or `completion`. The preset answer key is its task name. For routing and tool selection, send available names in `criteria`. Relevance rates supplied content against the query; interruption and completion answer yes or no. Use text or JSON in `state`. Liquid also accepts up to four PNG or JPEG images, or one WAV file on Omni. With media, `state` may be null. The body limit is 8 MiB.",
+          "description": "Runs an explicit decision request on an installed local model. Omit `model` to use `d3-edge`. Send either custom `questions` or one task preset: `intent`, `routing`, `relevance`, `tool_selection`, `interruption`, or `completion`. The preset answer key is its task name. For routing and tool selection, send available names in `criteria`. Relevance rates supplied content against the query; interruption and completion answer yes or no. Use text or JSON in `state`. Send up to four PNG or JPEG images on D3 Edge with its optional projector or either Liquid model. Omni accepts one WAV file instead of images. With media, `state` may be null. The body limit is 8 MiB.",
           "section": "Decisions",
           "statuses": {
             "200": {
@@ -10893,7 +10893,7 @@
           },
           "then": {
             "properties": {
-              "images": false,
+              "images": { "minItems": 1 },
               "files": false
             }
           }
@@ -20200,6 +20200,10 @@
     "decision_model": {
       "type": "object",
       "properties": {
+        "projector_installed": {
+          "type": "boolean",
+          "description": "On D3 Edge, whether the optional image projector is installed."
+        },
         "license": { "type": "string" },
         "license_url": { "type": "string" },
         "notice": { "type": "string" },

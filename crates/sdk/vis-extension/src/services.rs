@@ -1,12 +1,15 @@
 //! Call-scoped host services. The host checks scope and permissions on every request.
 
 mod files;
+mod gateway;
+mod infer;
 mod input;
 mod messaging;
 mod shell;
 mod speech;
 
 pub use files::*;
+pub use infer::*;
 pub use input::*;
 pub use messaging::*;
 pub use shell::*;

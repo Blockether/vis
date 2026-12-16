@@ -180,9 +180,20 @@ impl Bus {
                                         .await
                                         .map(|row| (200, row))
                                 }
+                                Door::SdkRequest if decision_route(&request.payload) => {
+                                    let sid = scope.ok_or_else(denied)?;
+                                    let mut req =
+                                        agent_request(&request.payload, sid)?.owned_stdio();
+                                    req.headers.insert(
+                                        "x-vis-protocol",
+                                        gateway.protocol()["protocol"].to_string(),
+                                    );
+                                    req.headers.insert("content-type", "application/json");
+                                    forward_json(&gateway, req).await
+                                }
                                 Door::SdkRequest if audit_route(&request.payload) => {
                                     let sid = scope.ok_or_else(denied)?;
-                                    forward(&gateway, audit_request(&request.payload, sid)?).await
+                                    forward(&gateway, agent_request(&request.payload, sid)?).await
                                 }
                                 Door::SdkRequest if own_session_read(&request.payload, scope) => {
                                     let route = request
@@ -405,6 +416,20 @@ fn service_error(error: ApiError) -> HostResult {
     }
 }
 
+/// Score inputs or read the catalog. Extensions cannot install models.
+fn decision_route(frame: &Value) -> bool {
+    let Some(fields) = frame.as_object() else {
+        return false;
+    };
+    match (frame["method"].as_str(), frame["route"].as_str()) {
+        (Some("GET"), Some("/v1/decisions/models")) => fields.len() == 2,
+        (Some("POST"), Some("/v1/systemone")) => {
+            fields.len() == 3 && (frame["body"].is_object() || frame["body_json"].is_string())
+        }
+        _ => false,
+    }
+}
+
 /// A session Shell route: `/v1/sessions/<sid>/shell[/...]`.
 fn shell_route(frame: &Value) -> bool {
     frame["route"]
@@ -487,8 +512,8 @@ fn audit_route(frame: &Value) -> bool {
         && text("route").is_some_and(audit)
 }
 
-/// Forward an audit call of the bound session, marked as a call of an agent.
-fn audit_request(frame: &Value, sid: &str) -> Result<vis_gateway_core::Request, ApiError> {
+/// Forward a guarded call of the bound session, marked as a call of an agent.
+fn agent_request(frame: &Value, sid: &str) -> Result<vis_gateway_core::Request, ApiError> {
     let method = frame["method"].as_str().ok_or_else(invalid)?;
     let route = frame["route"].as_str().ok_or_else(invalid)?;
     let body = match (frame.get("body"), frame.get("body_json")) {
@@ -515,35 +540,33 @@ fn audit_request(frame: &Value, sid: &str) -> Result<vis_gateway_core::Request, 
 }
 
 /// Forward a request admitted by the guards above and read its JSON answer.
-async fn forward(
+async fn forward_json(
     gateway: &Gateway,
     req: vis_gateway_core::Request,
 ) -> Result<(u16, Value), ApiError> {
     let reply = gateway.handle(req).await;
-    let failed = || {
-        ApiError::new(
-            502,
-            "invalid-reply",
-            "The gateway did not return a session.",
-        )
-    };
+    let failed = || ApiError::new(502, "invalid-reply", "The gateway did not return JSON.");
     let vis_gateway_core::Body::Bytes(bytes) = reply.body else {
         return Err(failed());
     };
     let value: Value = serde_json::from_slice(&bytes).map_err(|_| failed())?;
-    if (200..300).contains(&reply.status) {
-        Ok((reply.status, value))
+    Ok((reply.status, value))
+}
+
+async fn forward(
+    gateway: &Gateway,
+    req: vis_gateway_core::Request,
+) -> Result<(u16, Value), ApiError> {
+    let (status, value) = forward_json(gateway, req).await?;
+    if (200..300).contains(&status) {
+        Ok((status, value))
     } else {
         let message = value
             .get("error")
             .and_then(|error| error.get("message"))
             .and_then(Value::as_str)
             .unwrap_or("Cannot read the session.");
-        Err(ApiError::new(
-            reply.status,
-            "session-read",
-            message.to_owned(),
-        ))
+        Err(ApiError::new(status, "session-read", message.to_owned()))
     }
 }
 
@@ -667,6 +690,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn decision_routes_allow_scoring_but_not_loading_or_custom_headers() {
+        let mut frame = json!({"method":"POST","route":"/v1/systemone","body":{"state":"hello","task":"intent"}});
+        assert!(decision_route(&frame));
+        assert!(decision_route(
+            &json!({"method":"GET","route":"/v1/decisions/models"})
+        ));
+        frame["headers"] = json!({});
+        assert!(!decision_route(&frame));
+        for route in [
+            "/v1/decisions/models/d1-3B/load",
+            "/v1/systemone?x",
+            "/v1/decisions/models",
+        ] {
+            assert!(!decision_route(
+                &json!({"method":"POST","route":route,"body":{}})
+            ));
+        }
+    }
+
+    #[test]
     fn a_package_can_read_only_its_own_session() {
         // User report: the vis-review hook failed with Gateway HTTP 403.
         let read = |route: &str| serde_json::json!({"method": "GET", "route": route});
@@ -736,7 +779,7 @@ mod tests {
             "route": "/v1/sessions/own/prompt-audit/decisions",
             "body": {"variant":"alpha/leader/interactive","key":"vis | Rules","verdict":"keep"},
         });
-        let request = audit_request(&frame, "own").unwrap();
+        let request = agent_request(&frame, "own").unwrap();
         assert_eq!(request.method, "POST");
         assert_eq!(request.path, "/v1/sessions/own/prompt-audit/decisions");
         assert_eq!(request.headers.get("x-vis-caller"), Some("agent"));

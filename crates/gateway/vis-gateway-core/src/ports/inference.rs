@@ -356,6 +356,10 @@ pub trait Inference {
             ))
         })
     }
+    /// Whether this gateway has the optional D3 Edge image weights.
+    fn d3_projector_installed(&self) -> bool {
+        false
+    }
     fn decision_residency(
         &self,
         _model: String,

@@ -487,6 +487,7 @@
       "models": [
         {
           "model_ref": "d3-edge",
+          "projector_installed": false,
           "revision": "e59a4bd76e00c243e08f01182f55fd1893142d95",
           "installed": false,
           "residency": "cold",

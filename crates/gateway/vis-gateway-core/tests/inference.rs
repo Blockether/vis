@@ -505,7 +505,7 @@ fn decisions_expose_only_local_models_and_validate_before_dispatch() {
         json!({"task":"intent"}),
         json!({"state":"ready","task":"intent","images":[]}),
         json!({"state":"ready","task":"intent","files":[]}),
-        json!({"state":"ready","task":"intent","images":["data:image/png;base64,iVBORw0KGgo="]}),
+        json!({"state":"ready","task":"intent","images":["data:image/png;base64,/9j/"]}),
         json!({"state":"ready","task":"intent","files":["data:audio/wav;base64,UklGRgAAAABXQVZF"]}),
         json!({"state":"ready","questions":{"q":{"type":"score","instructions":"Rate","criteria":["one"]}}}),
         json!({"state":"ready","questions":{"q":{"type":"score","instructions":"Rate","criteria":["low",42]}}}),
@@ -515,6 +515,14 @@ fn decisions_expose_only_local_models_and_validate_before_dispatch() {
     ] {
         decision(&g, decide(value), 400, "invalid-request");
     }
+    decision(
+        &g,
+        decide(
+            json!({"state":null,"task":"intent","images":["data:image/png;base64,iVBORw0KGgo="]}),
+        ),
+        409,
+        "model-not-installed",
+    );
     for model in ["d1-omni-600M", "d1-3B"] {
         decision(
             &g,

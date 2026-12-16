@@ -375,6 +375,47 @@ async fn host_exec_round_trip() {
 }
 
 #[tool]
+async fn score_inputs(cx: &CallContext, _: Empty) -> Result<Value> {
+    use vis_extension::services::{DecisionModel, DecisionTask, Infer};
+    cx.decision_models().await?;
+    cx.infer(Infer::new("hello", DecisionTask::Intent)).await?;
+    cx.infer(
+        Infer::new(
+            Value::Null,
+            DecisionTask::Routing(vec!["a".into(), "b".into()]),
+        )
+        .png(b"abc")
+        .jpeg(b"xyz")
+        .model(DecisionModel::D1ThreeB),
+    )
+    .await?;
+    cx.infer(Infer::new(Value::Null, DecisionTask::Completion).wav(b"RIFF"))
+        .await
+}
+
+#[tokio::test]
+async fn infer_switches_models_and_media_per_call() {
+    with_worker(Extension::new().tool(score_inputs), TIMEOUT, async |mut host| {
+        host.hello().await.expect("hello");
+        host.bind(json!({"tools":[{"id":"score_inputs"}]})).await.expect("bind");
+        let call = host.call("one","score_inputs",json!({})).await.expect("call");
+        for expected in [
+            json!({"method":"GET","route":"/v1/decisions/models"}),
+            json!({"method":"POST","route":"/v1/systemone","body":{"state":"hello","task":"intent","model":"d3-edge"}}),
+            json!({"method":"POST","route":"/v1/systemone","body":{"state":null,"task":"routing","criteria":["a","b"],"model":"d1-3B","images":["data:image/png;base64,YWJj","data:image/jpeg;base64,eHl6"]}}),
+            json!({"method":"POST","route":"/v1/systemone","body":{"state":null,"task":"completion","model":"d1-omni-600M","files":["data:audio/wav;base64,UklGRg=="]}}),
+        ] {
+            let request = host.receive_control().await.expect("request");
+            assert_eq!(request["service"],"gateway-request");
+            assert_eq!(request["payload"],expected);
+            host.answer(&request,json!({"status":200,"headers":{},"content":"eyJhbnN3ZXJzIjp7fX0="})).await.expect("reply");
+        }
+        assert_eq!(host.success(call).await.expect("result"),json!({"answers":{}}));
+        host.stop().await.expect("stop");
+    }).await.expect("worker exit");
+}
+
+#[tool]
 async fn start_shell(cx: &CallContext, _: Empty) -> Result<Value> {
     #[cfg(not(windows))]
     let command = cx.bash("node repl.mjs");

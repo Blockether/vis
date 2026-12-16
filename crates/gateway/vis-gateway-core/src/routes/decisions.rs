@@ -49,7 +49,14 @@ async fn local_row(g: &Gateway, name: &str, revision: &str) -> Result<Value, Api
         "residency": state,
         "variants": {"int8": {"installed": installed, "residency": state}},
     });
-    if name != DEFAULT_MODEL {
+    if name == DEFAULT_MODEL {
+        row["projector_installed"] = json!(
+            g.services()
+                .inference
+                .as_deref()
+                .is_some_and(|local| local.d3_projector_installed())
+        );
+    } else {
         row["license"] = json!("LFM Open License");
         row["license_url"] = json!(format!(
             "https://huggingface.co/LiquidAI/{name}-GGUF/blob/{revision}/LICENSE"
@@ -241,7 +248,12 @@ fn input(model: String, request: &Value) -> Result<DecisionInput, Refusal> {
         (None, Some(questions), None) => custom_questions(questions)?,
         _ => return Err(Refusal::InvalidRequest),
     };
-    if model == DEFAULT_MODEL && (request.get("images").is_some() || request.get("files").is_some())
+    if model == DEFAULT_MODEL
+        && (request
+            .get("images")
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty)
+            || request.get("files").is_some())
     {
         return Err(Refusal::InvalidRequest);
     }
@@ -410,6 +422,10 @@ mod tests {
             "images": ["data:image/png;base64,iVBORw0KGgo=", "data:image/jpeg;base64,/9j/"]
         });
         let images = input(OMNI.into(), &request).unwrap().images;
+        assert_eq!(
+            input(DEFAULT_MODEL.into(), &request).unwrap().images,
+            images
+        );
         assert_eq!(
             images,
             vec![b"\x89PNG\r\n\x1a\n".to_vec(), b"\xff\xd8\xff".to_vec()]

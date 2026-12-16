@@ -3,9 +3,10 @@
 //! The gateway starts and supervises each command. Await a command to start it:
 //! it waits up to ten seconds, then gives a task that keeps running.
 
+use super::gateway::request;
 use crate::{CallContext, Error, Result};
 use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::{
     future::{Future, IntoFuture},
     pin::Pin,
@@ -382,56 +383,6 @@ fn snapshot(value: Value) -> Value {
         | Value::Number(_)
         | Value::String(_)
         | Value::Array(_)) => other,
-    }
-}
-
-async fn request(
-    cx: &CallContext,
-    method: &str,
-    route: String,
-    query: Option<String>,
-    body: Option<Value>,
-) -> Result<Value> {
-    let mut request = Map::new();
-    request.insert("method".into(), json!(method));
-    request.insert("route".into(), json!(route));
-    if let Some(query) = query {
-        request.insert("query".into(), Value::String(query));
-    }
-    if let Some(body) = body {
-        request.insert("body".into(), body);
-    }
-    let reply: GatewayReply = cx
-        .host_call("gateway-request", Value::Object(request))
-        .await?;
-    reply.json()
-}
-
-#[derive(Deserialize)]
-struct GatewayReply {
-    status: u16,
-    #[serde(default)]
-    content: String,
-}
-
-impl GatewayReply {
-    fn json(self) -> Result<Value> {
-        let bytes = crate::base64::decode(&self.content).ok_or(Error::InvalidResult)?;
-        let body: Value = if bytes.is_empty() {
-            Value::Null
-        } else {
-            serde_json::from_slice(&bytes).map_err(|_| Error::InvalidResult)?
-        };
-        if (200..300).contains(&self.status) {
-            return Ok(body);
-        }
-        let error = body.get("error").unwrap_or(&body);
-        let text = |key: &str| error.get(key).and_then(Value::as_str).map(str::to_owned);
-        Err(Error::fault(
-            text("code").unwrap_or_else(|| format!("http-{}", self.status)),
-            text("message").unwrap_or_else(|| format!("The gateway answered {}.", self.status)),
-            Some(body),
-        ))
     }
 }
 
