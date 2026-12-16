@@ -22,8 +22,8 @@ use vis_guest::{
         session_peer::{
             bulk::Seal,
             supervise::{
-                Call, CallHandler, CallReply, EvalReport, InterruptReason, Launch, Offer, Session,
-                SessionError,
+                Call, CallHandler, CallReply, EvalKey, EvalReport, InterruptReason, Launch, Offer,
+                Session, SessionError,
             },
             wire::{Codec, Limits, PeerError},
         },
@@ -69,9 +69,9 @@ impl CallHandler for Relay {
         }
     }
 
-    fn cancel(&self, call: &Call) {
+    fn cancel(&self, key: EvalKey, id: u64) {
         if let Some(bridge) = self.current() {
-            CallHandler::cancel(bridge.as_ref(), call);
+            CallHandler::cancel(bridge.as_ref(), key, id);
         }
     }
 }
@@ -441,24 +441,25 @@ impl RuntimeWorker for Worker {
                 .ok_or_else(|| fault("Missing peer bindings."))?;
             let _guard = ScopeGuard(binding.scope.clone());
             let source = eval.source;
-            let input = source.clone();
             let session = self.0.session.clone();
             let (ticket_tx, ticket_rx) = tokio::sync::oneshot::channel();
             let (admit_tx, admit_rx) = mpsc::sync_channel(1);
             let pending = blocking(move || {
-                session.eval_with(&input, None, FOREGROUND, move |key| {
-                    ticket_tx
-                        .send(key)
-                        .map_err(|_| SessionError::Lost("eval scope closed".into()))?;
-                    admit_rx
-                        .recv_timeout(CONTROL_LIMIT)
-                        .map_err(|_| SessionError::Lost("eval scope not installed".into()))
-                })
+                session
+                    .eval_with(&source, None, FOREGROUND, move |key| {
+                        ticket_tx
+                            .send(key)
+                            .map_err(|_| SessionError::Lost("eval scope closed".into()))?;
+                        admit_rx
+                            .recv_timeout(CONTROL_LIMIT)
+                            .map_err(|_| SessionError::Lost("eval scope not installed".into()))
+                    })
+                    .map(|report| evaluate(report, source))
             });
             tokio::pin!(pending);
             let key = tokio::select! {
                 key = ticket_rx => key.ok(),
-                result = &mut pending => return result.map(|report| evaluate(report, &source)).map_err(fault),
+                result = &mut pending => return result.map_err(fault),
             };
             if let Some(key) = key {
                 // Cancellation can race ticket reservation on the blocking lane.
@@ -474,10 +475,7 @@ impl RuntimeWorker for Worker {
                 }));
                 admit_tx.send(()).unwrap_or_default();
             }
-            pending
-                .await
-                .map(|report| evaluate(report, &source))
-                .map_err(fault)
+            pending.await.map_err(fault)
         })
     }
 }
@@ -511,7 +509,7 @@ fn fault(error: impl std::fmt::Display) -> Fault {
     }
 }
 
-fn evaluate(report: EvalReport, source: &str) -> (Evaluation, Option<String>) {
+fn evaluate(report: EvalReport, source: String) -> (Evaluation, Option<String>) {
     let mut stdout: String = report
         .output
         .into_iter()
@@ -538,27 +536,30 @@ fn evaluate(report: EvalReport, source: &str) -> (Evaluation, Option<String>) {
     let mut value = None;
     let mut repaired = None;
     match report.result {
-        Ok(mut result) => {
-            if let Some(display) = result.get("display").and_then(Value::as_str) {
-                stdout.push_str(display);
+        Ok(Value::Object(mut row)) => {
+            if let Some(Value::String(display)) = row.remove("display") {
+                append_display(&mut stdout, display);
             }
-            value = result.as_object_mut().and_then(|row| row.remove("value"));
+            value = row.remove("value");
             if error.is_none() {
-                error = result.get("fault").map(|fault_value| Fault {
-                    code: fault_value["code"].as_str().unwrap_or("eval-error").into(),
-                    message: fault_value["message"]
-                        .as_str()
+                error = row.remove("fault").map(|fault_value| Fault {
+                    code: fault_value
+                        .get("code")
+                        .and_then(Value::as_str)
+                        .unwrap_or("eval-error")
+                        .into(),
+                    message: fault_value
+                        .get("message")
+                        .and_then(Value::as_str)
                         .unwrap_or("The block failed.")
                         .into(),
-                    data: Some(fault_value.clone()),
+                    data: Some(fault_value),
                 });
             }
-            repaired = result
-                .get("repair")
-                .and_then(|change| repair(source, change));
+            repaired = row.get("repair").and_then(|change| repair(source, change));
         }
         Err(lost) if error.is_none() => error = Some(fault(lost)),
-        Err(_) => (),
+        Ok(_) | Err(_) => (),
     }
     (
         Evaluation {
@@ -571,14 +572,64 @@ fn evaluate(report: EvalReport, source: &str) -> (Evaluation, Option<String>) {
     )
 }
 
-fn repair(source: &str, change: &Value) -> Option<String> {
+fn append_display(stdout: &mut String, display: String) {
+    if stdout.is_empty() {
+        *stdout = display;
+    } else {
+        stdout.push_str(&display);
+    }
+}
+
+fn repair(mut source: String, change: &Value) -> Option<String> {
     let start = usize::try_from(change["start"].as_u64()?).ok()?;
     let end = usize::try_from(change["end"].as_u64()?).ok()?;
     let text = change["text"].as_str()?;
     source.get(start..end)?;
-    Some(format!(
-        "{}{text}{}",
-        source.get(..start)?,
-        source.get(end..)?
-    ))
+    source.replace_range(start..end, text);
+    Some(source)
+}
+
+#[cfg(test)]
+mod evaluation_tests {
+    use super::*;
+
+    #[test]
+    fn repair_checks_byte_boundaries_and_reuses_source() {
+        let mut source = String::with_capacity(64);
+        source.push_str("λ(");
+        let buffer = source.as_ptr();
+        let repaired = repair(source, &json!({"start":3,"end":3,"text":")"})).unwrap();
+        assert_eq!(repaired, "λ()");
+        assert_eq!(repaired.as_ptr(), buffer);
+        assert_eq!(
+            repair("x".into(), &json!({"start":1,"end":0,"text":""})),
+            None
+        );
+        assert_eq!(
+            repair("x".into(), &json!({"start":0,"end":2,"text":""})),
+            None
+        );
+        assert_eq!(
+            repair(repaired, &json!({"start":1,"end":2,"text":""})),
+            None
+        );
+    }
+
+    #[test]
+    fn display_only_reuses_the_peer_buffer() {
+        let result = json!({"display": "λ".repeat(65536), "value": 42});
+        let display = result["display"].as_str().unwrap().as_ptr();
+        let report = EvalReport {
+            result: Ok(result),
+            cancelled: None,
+            reusable: true,
+            output: Vec::new(),
+            truncated: false,
+            incomplete: false,
+        };
+        let (evaluation, repaired) = evaluate(report, "".into());
+        assert_eq!(evaluation.stdout.as_ptr(), display);
+        assert_eq!(evaluation.value, Some(json!(42)));
+        assert_eq!(repaired, None);
+    }
 }

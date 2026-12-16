@@ -16,19 +16,11 @@ impl From<EvalKey> for Ticket {
     }
 }
 
-fn ticket(call: &Call) -> Ticket {
-    Ticket {
-        generation: call.generation,
-        eval: call.eval,
-        revision: call.revision,
-    }
-}
-
 impl CallHandler for Bridge {
     fn invoke(&self, call: Call, reply: CallReply) {
         self.invoke(
             Invoke {
-                ticket: ticket(&call),
+                ticket: call.key.into(),
                 id: call.id,
                 tool: call.tool,
                 args: call.args,
@@ -37,8 +29,8 @@ impl CallHandler for Bridge {
         );
     }
 
-    fn cancel(&self, call: &Call) {
-        self.cancel(ticket(call), call.id);
+    fn cancel(&self, key: EvalKey, id: u64) {
+        self.cancel(key.into(), id);
     }
 }
 

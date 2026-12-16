@@ -99,6 +99,35 @@ fn make_session(
 }
 
 #[test]
+fn dispatcher_moves_decoded_arguments_to_handler() {
+    let (tx, rx) = mpsc::channel();
+    let (ready, start) = mpsc::channel();
+    let (session, fake) = make_session(Arc::new(Calls(tx)), move |mut peer| {
+        peer.hello(|_| {});
+        peer.configure();
+        let eval = peer.recv("eval")["id"].clone();
+        ready.send(eval.clone()).unwrap();
+        assert_eq!(peer.frame(), json!({"id":1,"value":null}));
+        peer.terminal(&eval, 0);
+        let _ = peer.frame();
+    });
+    thread::scope(|scope| {
+        let eval = scope.spawn(|| session.eval("", None, FOREGROUND).unwrap());
+        let id = start.recv_timeout(Duration::from_secs(1)).unwrap();
+        let frame = json!({"id":1,"op":"invoke","eval":id,"revision":1,"tool":"echo","args":{"data":"x".repeat(65536)}});
+        let original = frame["args"]["data"].as_str().unwrap().as_ptr();
+        calls::invoke(&session.core, frame, 66000).unwrap();
+        let (call, reply) = rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        let delivered = call.args["data"].as_str().unwrap().as_ptr();
+        assert!(reply.finish(Ok(Value::Null)));
+        assert!(eval.join().unwrap().reusable);
+        assert_eq!(original, delivered);
+    });
+    session.core.enqueue("shutdown", "ack", json!({})).unwrap();
+    fake.join().unwrap();
+}
+
+#[test]
 fn reader_admits_independent_invokes_and_fences_retained_output() {
     let (tx, rx) = mpsc::channel();
     let (session, fake) = make_session(Arc::new(Calls(tx)), |mut peer| {

@@ -848,7 +848,7 @@ impl driver::Tools for Session {
                 lease: Arc::clone(&lease),
                 finished: false,
             };
-            let source = invocation.source.clone();
+            let source = repair_source(invocation.call.input, &invocation.source);
             let result = self.evaluate(lease.id.0.clone(), invocation.source).await;
             let (mut result, repaired) = match result {
                 Ok((result, repaired)) if result.settled => (result, repaired),
@@ -916,6 +916,21 @@ fn unavailable() -> ApiError {
         "shell-unavailable",
         "The Bash session actor is not available.",
     )
+}
+
+// The engine already put the source in the call input under a runtime-specific key.
+// Direct callers may omit it. Keep an exact original for the repair note either way.
+fn repair_source(input: Value, source: &str) -> String {
+    if let Value::Object(fields) = input {
+        for (_, value) in fields {
+            if let Value::String(text) = value
+                && text == source
+            {
+                return text;
+            }
+        }
+    }
+    source.to_owned()
 }
 
 /// The line that opens the output of a block that the runtime repaired. The model
@@ -1015,6 +1030,17 @@ mod evaluation_tests {
             unsettled(evaluation(serde_json::json!({"start": 2, "end": 1})))
                 .result_detail
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn repair_source_reuses_only_an_exact_input_match() {
+        let input = serde_json::json!({"other": "λ", "script": "λ()"});
+        let buffer = input["script"].as_str().unwrap().as_ptr();
+        assert_eq!(repair_source(input, "λ()").as_ptr(), buffer);
+        assert_eq!(
+            repair_source(serde_json::json!({"script":"λ"}), "λ()"),
+            "λ()"
         );
     }
 

@@ -10,7 +10,8 @@ use std::{
 };
 use vis_guest::native::session_peer::{
     supervise::{
-        Call, CallHandler, CallReply, InterruptReason, Launch, Offer, Session, SessionError,
+        Call, CallHandler, CallReply, EvalKey, InterruptReason, Launch, Offer, Session,
+        SessionError,
     },
     wire::{Codec, Limits},
 };
@@ -47,7 +48,7 @@ impl CallHandler for Calls {
         }
     }
 
-    fn cancel(&self, _: &Call) {
+    fn cancel(&self, _: EvalKey, _: u64) {
         self.held.lock().unwrap().take();
     }
 }

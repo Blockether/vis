@@ -1,10 +1,8 @@
 use super::*;
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Call {
-    pub generation: u64,
-    pub eval: u64,
-    pub revision: u64,
+    pub key: EvalKey,
     pub id: u64,
     pub tool: String,
     pub args: Map<String, Value>,
@@ -14,14 +12,15 @@ pub struct Call {
 /// Cancel must return promptly and must not wait on the peer or another call.
 pub trait CallHandler: Send + Sync + 'static {
     fn invoke(&self, call: Call, reply: CallReply);
-    fn cancel(&self, _call: &Call) {}
+    fn cancel(&self, _key: EvalKey, _id: u64) {}
 }
 
 pub(super) struct Lease {
     core: Weak<Core>,
     _permit: Arc<Permit>,
     charge: usize,
-    call: Call,
+    key: EvalKey,
+    id: u64,
     cancelled: AtomicBool,
 }
 
@@ -59,7 +58,7 @@ impl CallReply {
             .eval
             .as_mut()
             .and_then(|eval| eval.clock.as_mut())
-            .is_some_and(|clock| clock.waiting(lease.call.id, waiting, Instant::now()));
+            .is_some_and(|clock| clock.waiting(lease.id, waiting, Instant::now()));
         core.changed.notify_all();
         alive
     }
@@ -86,7 +85,7 @@ fn current(state: &State, lease: &Arc<Lease>) -> bool {
     state.closed.is_none()
         && state
             .calls
-            .get(&lease.call.id)
+            .get(&lease.id)
             .is_some_and(|current| Arc::ptr_eq(current, lease))
 }
 
@@ -94,7 +93,7 @@ fn finish(lease: &Arc<Lease>, result: Reply) -> bool {
     let Some(core) = lease.core.upgrade() else {
         return false;
     };
-    let id = lease.call.id;
+    let id = lease.id;
     let limits = {
         let state = core.state();
         if !current(&state, lease) {
@@ -201,7 +200,7 @@ fn end_wait(state: &mut State, id: u64) -> bool {
 }
 
 pub(super) enum Work {
-    Invoke(Arc<Lease>),
+    Invoke(Arc<Lease>, Call),
     Cancel(Arc<Lease>),
 }
 
@@ -219,7 +218,7 @@ pub(super) fn dispatch(handler: Arc<dyn CallHandler>) -> io::Result<mpsc::SyncSe
 
 fn run(handler: &dyn CallHandler, work: Work) {
     match work {
-        Work::Invoke(lease) => {
+        Work::Invoke(lease, call) => {
             let reply = CallReply {
                 lease: Some(Arc::clone(&lease)),
             };
@@ -230,13 +229,13 @@ fn run(handler: &dyn CallHandler, work: Work) {
             {
                 // The reply guard supplies a terminal error even if the handler unwinds.
                 drop(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-                    || handler.invoke(lease.call.clone(), reply),
+                    || handler.invoke(call, reply),
                 )));
             }
         }
         Work::Cancel(lease) => {
             drop(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-                || handler.cancel(&lease.call),
+                || handler.cancel(lease.key, lease.id),
             )));
             lease.cancelled.store(true, Ordering::Release);
         }
@@ -298,10 +297,13 @@ pub(super) fn invoke(core: &Arc<Core>, mut frame: Value, charge: usize) -> io::R
     let Value::Object(args) = args else {
         return Err(wire::invalid("named invoke arguments required"));
     };
-    let call = Call {
+    let key = EvalKey {
         generation: core.generation,
         eval,
         revision,
+    };
+    let call = Call {
+        key,
         id,
         tool,
         args,
@@ -318,7 +320,8 @@ pub(super) fn invoke(core: &Arc<Core>, mut frame: Value, charge: usize) -> io::R
             core: Arc::downgrade(core),
             _permit: Arc::clone(&core.permit),
             charge,
-            call,
+            key,
+            id,
             cancelled: AtomicBool::new(false),
         });
         state.calls.insert(id, Arc::clone(&lease));
@@ -326,7 +329,7 @@ pub(super) fn invoke(core: &Arc<Core>, mut frame: Value, charge: usize) -> io::R
             .dispatch
             .as_ref()
             .ok_or_else(|| wire::invalid("no invoke dispatcher"))?
-            .try_send(Work::Invoke(lease))
+            .try_send(Work::Invoke(lease, call))
             .map_err(|_| wire::invalid("invoke dispatcher overloaded"))?;
     }
     Ok(())
@@ -343,10 +346,10 @@ fn admission(
         .eval
         .as_mut()
         .filter(|eval| {
-            eval.clock.is_some() && eval.id == call.eval && eval.revision == call.revision
+            eval.clock.is_some() && eval.id == call.key.eval && eval.revision == call.key.revision
         })
         .ok_or_else(|| wire::invalid("invoke has no matching eval and revision"))?;
-    if state.pending[&call.eval].result.is_some() {
+    if state.pending[&call.key.eval].result.is_some() {
         return Err(wire::invalid("invoke after terminal"));
     }
     if state.closed.is_some()
