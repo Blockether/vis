@@ -529,6 +529,7 @@ impl Factories for NativeExecution {
             );
             let limits = turn_limits(&self.configuration, facts).await;
             Ok(Execution {
+                extension_command: None,
                 limits,
                 provider: Rc::new(provider.warming(warmer, crate::server::spawn_local)),
                 tools,

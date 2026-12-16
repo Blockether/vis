@@ -1663,6 +1663,203 @@ fn cli_settings_mcp_files_and_print_checks_follow_vis() {
 }
 
 /// Start `vis` for `root` and return it with its port once it is ready.
+#[test]
+#[ignore = "Set VIS_TEST_SLASH_RUNTIME, VIS_TEST_SLASH_INTERPRETER and VIS_TEST_EXTENSION_RESOURCES"]
+fn installed_slash_runs_without_a_model_and_binds_view_actions() {
+    use serde_json::{Value, json};
+    let input = |key| PathBuf::from(std::env::var_os(key).unwrap());
+    let runtime = input("VIS_TEST_SLASH_RUNTIME");
+    let interpreter = input("VIS_TEST_SLASH_INTERPRETER");
+    let descriptor: Value =
+        serde_json::from_slice(&fs::read(runtime.join("vis-runtime.json")).unwrap()).unwrap();
+    let id = descriptor["id"].as_str().unwrap();
+    let resources = input("VIS_TEST_EXTENSION_RESOURCES");
+    let mut test = TestHome {
+        root: std::env::temp_dir().join(format!("vis-installed-slash-{}", std::process::id())),
+        daemon: None,
+    };
+    let home = test.root.join("vis-home");
+    let package = home.join("runtimes").join(id);
+    fs::create_dir_all(&package).unwrap();
+    for (from, to) in [
+        (&runtime, &package),
+        (&resources.join("vis-jail"), &test.root),
+    ] {
+        assert!(
+            Command::new("/bin/cp")
+                .arg("-R")
+                .arg(from)
+                .arg(to)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    fs::write(home.join("config.yml"), json!({
+        "runtime_settings":{(id):{"interpreter":interpreter}},
+        "providers":[{"id":"offline","base_url":"http://127.0.0.1:1/v1","api_style":"openai","models":["test-model"]}]
+    }).to_string()).unwrap();
+    let source = test.root.join("fixture");
+    let project = test.root.join("project");
+    fs::create_dir(&source).unwrap();
+    fs::create_dir(&project).unwrap();
+    fs::write(
+        source.join("extension.py"),
+        include_str!("fixtures/slash_extension.py"),
+    )
+    .unwrap();
+    fs::write(source.join("vis-extension.json"), json!({
+        "contract_version":2,"name":"slash-fixture","version":"1.0.0",
+        "description":"A slash callback regression fixture.","category":"tools","tools":[],
+        "implementations":{(id):"extension.py"},
+        "slash_commands":[{"name":"slash-test","handler":"run","doc":"Open the test view.","usage":"[check]"}],
+        "apps":[{"placement":"session","key":"slash-test","title":"Slash test","roles":["leader"],"handler":"open_app"}],
+        "app_actions":[{"id":"clicked","handler":"clicked"}]
+    }).to_string()).unwrap();
+    let installed = cli(&test.root)
+        .current_dir(&project)
+        .env("VIS_GATEWAY_RESOURCES", &test.root)
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .args([
+            "--runtime",
+            id,
+            "extension",
+            "install",
+            "--project",
+            "--trust",
+        ])
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert!(
+        installed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&installed.stderr)
+    );
+    let (daemon, port) = start_ready(&test.root, &project);
+    test.daemon = Some(daemon);
+    let session = send_json(
+        port,
+        "POST",
+        "/v1/sessions",
+        json!({"root":project,"runtime_id":id}),
+        201,
+    );
+    let sid = session["id"].as_str().unwrap();
+    let base = format!("/v1/sessions/{sid}");
+    let catalog = || {
+        send_json(
+            port,
+            "GET",
+            &format!("{base}?include=slashes"),
+            Value::Null,
+            200,
+        )
+    };
+    let views = || {
+        send_json(
+            port,
+            "GET",
+            &format!("{base}?include=live_views"),
+            Value::Null,
+            200,
+        )["live_views"]["views"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let call = |request, status| {
+        let turn = send_json(
+            port,
+            "POST",
+            &format!("{base}/turns"),
+            json!({"request":request}),
+            202,
+        );
+        let id = turn["turn_id"].as_str().unwrap();
+        for _ in 0..250 {
+            let row = send_json(port, "GET", &format!("{base}/turns/{id}"), Value::Null, 200);
+            if matches!(row["status"].as_str(), Some("completed" | "failed")) {
+                assert_eq!(row["status"], status, "{row}");
+                assert_eq!(row["tokens"]["input"], 0, "{row}");
+                return row;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        panic!("slash turn did not finish: {request}");
+    };
+    assert!(
+        catalog()["slashes"]["commands"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({"name":"/slash-test","doc":"Open the test view.","usage":"[check]"}))
+    );
+    assert_eq!(
+        call("/slash-test check", "completed")["content"][0]["markdown"],
+        "Static check\n\nDone"
+    );
+    assert!(views().is_empty());
+    assert!(
+        call("/slash-test fail", "failed")
+            .to_string()
+            .contains("Fixture callback failed")
+    );
+    assert_eq!(
+        call("/slash-test", "completed")["content"][0]["markdown"],
+        "Opened 1"
+    );
+    let opened = views();
+    assert_eq!(opened.len(), 1, "{opened:?}");
+    let view = opened[0]["id"].as_str().unwrap();
+    assert_eq!(
+        call("/slash-test", "completed")["content"][0]["markdown"],
+        "Opened 2"
+    );
+    assert_eq!(
+        views()
+            .iter()
+            .map(|row| row["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [view]
+    );
+    let action = |view, expected| {
+        let answer = send_json(
+            port,
+            "POST",
+            &format!("{base}/views/{view}/actions"),
+            json!({"action":"activate","node_id":"go"}),
+            200,
+        );
+        assert_eq!(answer["is_accepted"], true, "{answer}");
+        for _ in 0..100 {
+            let row = send_json(
+                port,
+                "GET",
+                &format!("{base}/views/live/{view}"),
+                Value::Null,
+                200,
+            );
+            if row["view"]["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|node| node["text"] == expected)
+            {
+                return;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        panic!("action did not reach the owning worker: {expected}");
+    };
+    action(view, "Delivered 2");
+    call("/reload", "completed");
+    assert_eq!(
+        call("/slash-test", "completed")["content"][0]["markdown"],
+        "Opened 1"
+    );
+    action(views()[0]["id"].as_str().unwrap(), "Delivered 1");
+}
+
 fn start_ready(root: &std::path::Path, root_dir: &std::path::Path) -> (Child, u16) {
     let mut daemon = cli(root)
         .current_dir(root_dir)

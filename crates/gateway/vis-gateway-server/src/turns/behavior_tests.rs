@@ -242,6 +242,7 @@ impl Factories for Scripted {
     ) -> ApiFuture<'a, Execution> {
         Box::pin(async move {
             Ok(Execution {
+                extension_command: None,
                 provider: Rc::new(Model(self.script.clone())),
                 tools: Rc::new(ScriptTools(self.script.tool_output.clone())),
                 request: CanonicalRequest {

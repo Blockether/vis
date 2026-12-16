@@ -91,6 +91,38 @@ impl extensions::Host for NativeExtensions {
         ),
         all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
+    fn commands<'a>(
+        &'a self,
+        facts: &'a SessionFacts,
+        _: extensions::Channel,
+    ) -> ApiFuture<'a, Vec<serde_json::Value>> {
+        Box::pin(self.runtime.command_rows(facts))
+    }
+
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+    ))]
+    fn resolve_command<'a>(
+        &'a self,
+        facts: &'a SessionFacts,
+        name: &'a str,
+        raw: &'a str,
+        args: &'a str,
+    ) -> ApiFuture<'a, Option<extensions::CommandCall>> {
+        Box::pin(self.runtime.resolve_command(facts, name, raw, args))
+    }
+
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+    ))]
     fn automation_runner(&self) -> Option<&dyn vis_gateway_core::automation::AutomationRunner> {
         Some(self.runtime.as_ref())
     }

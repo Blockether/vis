@@ -146,6 +146,7 @@ pub(crate) trait Factories {
 }
 pub(crate) use vis_engine::title::Titler;
 pub(crate) struct Execution {
+    pub(crate) extension_command: Option<host_commands::ExtensionCommand>,
     pub provider: Rc<dyn driver::Provider>,
     pub tools: Rc<dyn driver::Tools>,
     pub request: canonical::CanonicalRequest,
@@ -806,6 +807,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 folds,
                 images: RefCell::default(),
                 context_failed,
+                extension_command: RefCell::new(execution.extension_command.take()),
                 prior,
             };
             let mut running = json!({
@@ -1002,6 +1004,33 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
         }
         Ok(())
     }
+    async fn prepare_execution(
+        &self,
+        facts: &SessionFacts,
+        mut turn: Turn,
+    ) -> Result<(Turn, Execution), ApiError> {
+        if goals::local_only(&turn) {
+            return Ok((turn, host_commands::execution()));
+        }
+        if let Some(gateway) = self.gateway() {
+            if host_commands::accepts(&turn) {
+                return Ok((turn, host_commands::execution()));
+            }
+            if let Some(command) = host_commands::resolve(&gateway, facts, &turn).await? {
+                let mut execution = host_commands::execution();
+                execution.extension_command = Some(command);
+                return Ok((turn, execution));
+            }
+        }
+        self.apply_priority(facts, &mut turn).await?;
+        let execution = self
+            .0
+            .factories
+            .build(facts, &turn, self.warmer(&facts.session.id))
+            .await?;
+        Ok((turn, execution))
+    }
+
     async fn transition(
         &self,
         slot: &mut Session,
@@ -1021,21 +1050,8 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
         let rooted = launch.and_then(|turn| turn_facts(facts, turn));
         let facts = rooted.as_ref().unwrap_or(facts);
         let execution = match launch.cloned() {
-            Some(turn)
-                if !self.0.draining.get()
-                    && (goals::local_only(&turn)
-                        || (self.gateway().is_some() && host_commands::accepts(&turn))) =>
-            {
-                Some((turn, host_commands::execution()))
-            }
-            Some(mut turn) if !self.0.draining.get() => {
-                self.apply_priority(facts, &mut turn).await?;
-                let execution = self
-                    .0
-                    .factories
-                    .build(facts, &turn, self.warmer(sid))
-                    .await?;
-                Some((turn, execution))
+            Some(turn) if !self.0.draining.get() => {
+                Some(self.prepare_execution(facts, turn).await?)
             }
             _ => None,
         };
@@ -2319,6 +2335,7 @@ struct TurnPolicy {
     images: RefCell<crate::store::ImageReplay>,
     /// Stop before the provider if any required context could not be read.
     context_failed: Option<&'static str>,
+    extension_command: RefCell<Option<host_commands::ExtensionCommand>>,
     prior: Option<crate::store::folds::Prior>,
 }
 impl TurnPolicy {
@@ -2522,6 +2539,12 @@ impl driver::Policy for TurnPolicy {
         run: &Run,
         turn: &Turn,
     ) -> Result<Option<vis_engine::reducer::Outcome>, RunError> {
+        let command = self.extension_command.borrow_mut().take();
+        if let Some(command) = command {
+            return host_commands::run_extension(self, run, turn, command)
+                .await
+                .map(Some);
+        }
         if let Some(local) = host_commands::run(&self.host, run, turn).await? {
             return Ok(Some(local));
         }

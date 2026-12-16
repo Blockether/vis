@@ -1,6 +1,7 @@
 //! Bind approved packages for the selected session runtime.
 
 mod automation;
+mod commands;
 pub(in crate::host::extensions) mod grants;
 pub(in crate::host) mod loose;
 mod native_packages;
@@ -120,6 +121,7 @@ pub(in crate::host) struct Extensions {
     prompts: Vec<Prompt>,
     context_workers: Vec<usize>,
     hooks: Vec<OpHook>,
+    commands: BTreeMap<String, commands::Command>,
     pub(in crate::host) guidance_roots: Vec<PathBuf>,
     pub(in crate::host) project_names: BTreeSet<String>,
 }
@@ -1888,8 +1890,10 @@ impl Extensions {
     ) {
         let index = self.workers.len();
         let loose = worker.discovered;
-        self.workers.push(Rc::new(worker));
+        let worker = Rc::new(worker);
+        self.workers.push(worker.clone());
         self.add_providers(index, &bound, decl);
+        self.add_commands(&worker, &bound, decl);
         let grouped = items(&decl["groups"]).next().is_some();
         let alias = decl["alias"]
             .as_str()

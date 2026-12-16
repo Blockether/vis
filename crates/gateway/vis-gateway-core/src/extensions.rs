@@ -111,6 +111,9 @@ pub trait ProviderBindings {
     }
 }
 
+/// A resolved callback, not polled until the turn is admitted.
+pub type CommandCall = ApiFuture<'static, Value>;
+
 /// The host controls package trust, loading and code execution. A catalog read
 /// never evaluates a declaration. Errors must not include package credentials.
 pub trait Host {
@@ -125,6 +128,15 @@ pub trait Host {
         _channel: Channel,
     ) -> ApiFuture<'a, Vec<Value>> {
         Box::pin(async { Ok(Vec::new()) })
+    }
+    fn resolve_command<'a>(
+        &'a self,
+        _session: &'a SessionFacts,
+        _name: &'a str,
+        _raw: &'a str,
+        _args: &'a str,
+    ) -> ApiFuture<'a, Option<CommandCall>> {
+        Box::pin(async { Ok(None) })
     }
     fn keybindings<'a>(&'a self, _session: &'a SessionFacts) -> ApiFuture<'a, Vec<Value>> {
         Box::pin(async { Ok(Vec::new()) })

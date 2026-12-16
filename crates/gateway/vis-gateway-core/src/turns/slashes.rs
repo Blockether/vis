@@ -28,10 +28,25 @@ impl Command {
     }
 }
 
-pub fn parse(input: &str) -> Option<(Command, &str)> {
+pub fn split(input: &str) -> (&str, &str) {
     let input = input.trim();
     let end = input.find(char::is_whitespace).unwrap_or(input.len());
     let (head, rest) = input.split_at_checked(end).unwrap_or((input, ""));
+    (head, rest.trim())
+}
+
+/// Gateway and client verbs cannot be claimed by an extension.
+pub fn reserved(name: &str) -> bool {
+    parse(name).is_some()
+        || matches!(
+            name,
+            "/goal" | "/help" | "/new-session" | "/sessions" | "/prompt-audit"
+        )
+        || name.starts_with(crate::skills::SLASH)
+}
+
+pub fn parse(input: &str) -> Option<(Command, &str)> {
+    let (head, args) = split(input);
     let cmd = match head {
         "/cd" => Command::Cd,
         "/rename" => Command::Rename,
@@ -40,7 +55,7 @@ pub fn parse(input: &str) -> Option<(Command, &str)> {
         "/usage" => Command::Usage,
         _ => return None,
     };
-    Some((cmd, rest.trim()))
+    Some((cmd, args))
 }
 
 pub async fn catalog(

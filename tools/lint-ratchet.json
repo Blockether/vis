@@ -543,7 +543,7 @@
       "vis-engine": 47,
       "vis-events": 11,
       "vis-gateway-core": 204,
-      "vis-gateway-server": 241,
+      "vis-gateway-server": 240,
       "vis-guest": 22,
       "vis-inference": 15,
       "vis-llm": 89,
@@ -568,7 +568,7 @@
       "xtask": 35
     },
     "clippy::if_not_else": {
-      "vis-gateway-server": 2
+      "vis-gateway-server": 1
     },
     "clippy::indexing_slicing": {
       "vis-cli": 1,
@@ -587,7 +587,7 @@
       "vis-config": 35,
       "vis-engine": 81,
       "vis-events": 29,
-      "vis-gateway-core": 658,
+      "vis-gateway-core": 657,
       "vis-gateway-server": 453,
       "vis-guest": 3,
       "vis-inference": 13,
@@ -717,7 +717,7 @@
       "vis-engine": 13,
       "vis-events": 1,
       "vis-gateway-core": 69,
-      "vis-gateway-server": 94,
+      "vis-gateway-server": 93,
       "vis-guest": 11,
       "vis-inference": 3,
       "vis-llm": 20,

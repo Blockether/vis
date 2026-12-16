@@ -339,6 +339,49 @@ impl Installed {
         })
     }
 
+    async fn command_scope(&self, facts: &SessionFacts) -> Result<Option<Rc<Catalog>>, ApiError> {
+        let id = &facts.session.runtime_id;
+        let Some(package) = self.package(id) else {
+            return Ok(None);
+        };
+        if self.resources.is_none() {
+            return Ok(None);
+        }
+        let sources = self.prompt_sources(facts).await?;
+        self.extension_scope(
+            &facts.session.id,
+            facts.root.as_ref().map(PathBuf::from),
+            sources,
+            package,
+        )
+        .await
+        .map(Some)
+        .map_err(|_| runtime_unavailable(id))
+    }
+
+    pub(in crate::host) async fn command_rows(
+        &self,
+        facts: &SessionFacts,
+    ) -> Result<Vec<Value>, ApiError> {
+        Ok(self
+            .command_scope(facts)
+            .await?
+            .map_or_else(Vec::new, |scope| scope.workers.command_rows()))
+    }
+
+    pub(in crate::host) async fn resolve_command(
+        &self,
+        facts: &SessionFacts,
+        name: &str,
+        raw: &str,
+        args: &str,
+    ) -> Result<Option<vis_gateway_core::extensions::CommandCall>, ApiError> {
+        Ok(self
+            .command_scope(facts)
+            .await?
+            .and_then(|scope| scope.workers.resolve_command(facts, name, raw, args)))
+    }
+
     pub(crate) async fn reload_session(
         &self,
         sid: String,

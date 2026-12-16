@@ -99,6 +99,7 @@ impl Factories for Fixture {
                 model: "script-chat".into(),
             };
             Ok(Execution {
+                extension_command: None,
                 provider: self.0.clone(),
                 tools: self.1.clone(),
                 route: Some(route.clone()),

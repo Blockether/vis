@@ -8,9 +8,36 @@ pub(super) fn accepts(turn: &Turn) -> bool {
     turn.council_entry_id.is_none() && slashes::parse(&turn.presentation.request).is_some()
 }
 
+pub(crate) struct ExtensionCommand {
+    name: String,
+    call: vis_gateway_core::extensions::CommandCall,
+}
+
+pub(super) async fn resolve(
+    gateway: &Gateway,
+    facts: &SessionFacts,
+    turn: &Turn,
+) -> Result<Option<ExtensionCommand>, ApiError> {
+    let raw = &turn.presentation.request;
+    let (name, args) = slashes::split(raw);
+    if turn.council_entry_id.is_some() || !name.starts_with('/') || slashes::reserved(name) {
+        return Ok(None);
+    }
+    let call = gateway
+        .services()
+        .extensions
+        .resolve_command(facts, name, raw, args)
+        .await?;
+    Ok(call.map(|call| ExtensionCommand {
+        name: name.into(),
+        call,
+    }))
+}
+
 pub(super) fn execution() -> Execution {
     let ports = Rc::new(LocalOnly);
     Execution {
+        extension_command: None,
         provider: ports.clone(),
         tools: ports,
         request: canonical::CanonicalRequest::default(),
@@ -139,6 +166,56 @@ pub(super) async fn run(
         }
     };
     audit(host, run, turn, markdown).await.map(Some)
+}
+
+fn command_answer(reply: Value) -> Result<String, String> {
+    if let Value::String(text) = reply {
+        return Ok(text);
+    }
+    let field = |key| reply.get(key).and_then(Value::as_str);
+    if field("marker") == Some("slash_result")
+        && let Some(title) = field("title")
+    {
+        let text = field("body")
+            .filter(|body| !body.is_empty())
+            .map_or_else(|| title.into(), |body| format!("{title}\n\n{body}"));
+        match field("status") {
+            Some("ok") => return Ok(text),
+            Some("error") => return Err(text),
+            _ => (),
+        }
+    }
+    Err("The callback returned an invalid slash command result.".into())
+}
+
+pub(super) async fn run_extension(
+    policy: &TurnPolicy,
+    run: &Run,
+    turn: &Turn,
+    command: ExtensionCommand,
+) -> Result<Outcome, RunError> {
+    let host = &policy.host;
+    progress(host, run, turn, &command.name).await?;
+    let answer = match command.call.await {
+        Ok(reply) => command_answer(reply),
+        Err(error) => Err(error
+            .envelope()
+            .pointer("/error/message")
+            .and_then(Value::as_str)
+            .unwrap_or("The extension callback did not complete.")
+            .into()),
+    };
+    let (markdown, failed) = match answer {
+        Ok(text) => (text, false),
+        Err(text) => (format!("**{} failed**\n\n{text}", command.name), true),
+    };
+    let markdown = driver::Policy::mask(policy, &run.session_id, &markdown).await;
+    let mut outcome = audit(host, run, turn, markdown.clone()).await?;
+    if failed {
+        outcome.status = Status::Failed;
+        outcome.error = Some(markdown);
+    }
+    Ok(outcome)
 }
 
 pub(super) async fn progress(
