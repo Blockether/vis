@@ -114,25 +114,11 @@ pub(super) fn control<'a>(
         let handle = hub
             .attach_handle(
                 params.get("stream_id").unwrap_or_default(),
-                request.attach_owner()?,
+                request.attach_owner()?.as_ref(),
             )
             // Reject before reading the body. Do not promise to reuse this socket.
             .ok_or_else(|| closed().closing())?;
-        let body = request
-            .body_prefix(ATTACH_CONTROL_BODY_BYTES + 1)
-            .await
-            .map_err(|_| bad_body())?;
-        if body.len() > ATTACH_CONTROL_BODY_BYTES {
-            return Err(ApiError::new(
-                413,
-                "payload-too-large",
-                "The attachment request exceeds the control body limit.",
-            ));
-        }
-        let (attach, detach) = serde_json::from_slice::<Value>(&body)
-            .ok()
-            .and_then(|body| parse_body(&body))
-            .ok_or_else(bad_body)?;
+        let (attach, detach) = control_body(request).await?;
         // Authorize the whole batch before beginning any change to the stream.
         for sid in attach.iter().map(|row| &row.session_id).chain(&detach) {
             request.require_session(sid)?;
@@ -195,6 +181,24 @@ fn parse_attach_row(row: &Value, seen: &mut HashSet<String>) -> Option<AttachReq
         attach_id,
         resume,
     })
+}
+
+async fn control_body(request: &Request) -> Result<(Vec<AttachRequest>, Vec<String>), ApiError> {
+    let body = request
+        .body_prefix(ATTACH_CONTROL_BODY_BYTES + 1)
+        .await
+        .map_err(|_| bad_body())?;
+    if body.len() > ATTACH_CONTROL_BODY_BYTES {
+        return Err(ApiError::new(
+            413,
+            "payload-too-large",
+            "The attachment request exceeds the control body limit.",
+        ));
+    }
+    serde_json::from_slice::<Value>(&body)
+        .ok()
+        .and_then(|body| parse_body(&body))
+        .ok_or_else(bad_body)
 }
 
 fn parse_body(body: &Value) -> Option<(Vec<AttachRequest>, Vec<String>)> {

@@ -497,15 +497,15 @@ impl Hub {
         })
     }
 
-    pub fn attach_handle(&self, key: &str, owner: Option<AttachOwner>) -> Option<AttachHandle> {
+    pub fn attach_handle(&self, key: &str, owner: Option<&AttachOwner>) -> Option<AttachHandle> {
         let state = self.state.borrow();
         let queue = state.attach.get(key)?;
         let live = queue.upgrade()?;
         let live = live.borrow();
         // A private unleased stream accepts a lease, never an unrelated actor.
-        let matches = match (&live.owner, &owner) {
+        let matches = match (&live.owner, owner) {
             (None, None | Some(AttachOwner::Lease(_))) => true,
-            _ => live.owner == owner,
+            _ => live.owner.as_ref() == owner,
         };
         (!live.closed && matches).then(|| AttachHandle {
             queue: queue.clone(),

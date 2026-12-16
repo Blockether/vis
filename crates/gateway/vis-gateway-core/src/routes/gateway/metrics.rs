@@ -126,11 +126,9 @@ pub(super) fn get<'a>(
 }
 
 fn datum(value: &Value) -> String {
-    if let Some(flag) = value.as_bool() {
-        (flag as u8).to_string()
-    } else if value.is_number() {
-        value.to_string()
-    } else {
-        "0".into()
+    match value {
+        Value::Bool(flag) => u8::from(*flag).to_string(),
+        Value::Number(number) => number.to_string(),
+        Value::Null | Value::String(_) | Value::Object(_) | Value::Array(_) => "0".into(),
     }
 }

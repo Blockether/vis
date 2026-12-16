@@ -454,7 +454,7 @@
       "vis-config": 3,
       "vis-engine": 40,
       "vis-events": 11,
-      "vis-gateway-core": 88,
+      "vis-gateway-core": 87,
       "vis-gateway-server": 111,
       "vis-guest": 20,
       "vis-inference": 30,
@@ -467,7 +467,6 @@
     },
     "clippy::cast_lossless": {
       "vis-engine": 6,
-      "vis-gateway-core": 1,
       "vis-gateway-server": 1,
       "vis-inference": 1,
       "vis-tools": 1

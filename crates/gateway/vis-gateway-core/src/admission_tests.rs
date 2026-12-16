@@ -346,7 +346,7 @@ fn a_stream_id_is_not_authority_to_control_it() {
     }
     let id = path.strip_prefix("/v1/attach/").unwrap();
     let lease = vis_events::AttachOwner::Lease("phone".into());
-    assert!(gw.events().attach_handle(id, Some(lease)).is_none());
+    assert!(gw.events().attach_handle(id, Some(&lease)).is_none());
     assert!(gw.events().attach_handle(id, None).is_none());
     assert_eq!(source.reads.get(), 0);
 }
