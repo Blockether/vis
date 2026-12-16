@@ -5,7 +5,7 @@ This is the acceptance plan, not a list of shipped features.
 
 ## Prototype and known gaps
 
-The [fork](https://github.com/Blockether/micropython/tree/8ca8a3e2921eed5630328ce0e9f37d4a0ab7852e)
+The [fork](https://github.com/Blockether/micropython/tree/3a018266be8cbf284d4e476e309a166e054ee0cf)
 contains the Unix standard and WebAssembly PyScript changes, `examples/vis` host bindings
 and `tools/vis-check.mjs`. Build both ports, then run the check from the fork root:
 
@@ -14,9 +14,18 @@ node tools/vis-check.mjs ports/unix/build-standard/micropython ports/webassembly
 ```
 
 Against `vis-python-runtime` commit `b4f2ea313c35c9224547609d5ff3f7909ed9df8b`, both ports compiled
-118 of 131 Python sources under `resources/vis-python`, `package/session` and `sdk/src`, up
-from 80. That measures syntax only. The SDK still fails to import `importlib`. The prototype
-has no gateway confinement, wire cancellation or checkpoint restore. It is not a fallback yet.
+all 131 Python sources under `resources/vis-python`, `package/session` and `sdk/src`. Both import
+`blockether.vis`, but loading `Extension` still needs `ast`. The unchanged `vis-greeter` example
+runs on Unix and WebAssembly through a separate adapter, not the SDK.
+
+The fork's [Unix session package](https://github.com/Blockether/micropython/tree/3a018266be8cbf284d4e476e309a166e054ee0cf/examples/vis)
+passed all three gateway `session_peer::tests::jailed` tests on macOS. They exercise context and
+grant changes, parallel calls, cancellation, JSON checkpoint restore and deadlines. A synchronous
+CPU loop can be interrupted without losing globals. A blocking native call costs the worker.
+
+Use trusted test blocks only. The peer captures bound `print` calls, not arbitrary writes. It does
+not isolate guest tasks or threads. A CPU loop after `await` can still cost the worker. Checkpoints
+do not transfer to CPython. Vis does not bundle this package or select it automatically.
 
 The WebAssembly build has no Python worker threads. `asyncio.to_thread` raises
 `NotImplementedError` there. Regex capture names are ASCII. Patterns do not cover complex
