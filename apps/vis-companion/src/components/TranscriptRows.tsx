@@ -15,12 +15,9 @@ import type { TranscriptTurn } from '../lib/types';
 export const TRANSCRIPT_SCROLLER_CLASS =
   '@container/transcript min-h-0 flex-1 overflow-x-hidden overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden overscroll-contain supports-[-webkit-touch-callout:none]:overscroll-y-auto scroll-pb-8 [overflow-anchor:none]';
 
-/**
- * The reading column inside the scroller. `outline` keeps the gutter of the outline rail
- * beside the text, and `empty` centres the new-session cue instead of the turns.
- */
-export function transcriptColumnClass({ outline, empty }: { outline: boolean; empty: boolean }): string {
-  return `transcript-column mx-auto min-h-full w-full max-w-3xl mouse:max-w-6xl ${outline ? 'has-outline' : ''} ${
+/** Centre the new-session cue instead of the turns. */
+export function transcriptColumnClass({ empty }: { empty: boolean }): string {
+  return `transcript-column mx-auto min-h-full w-full max-w-3xl mouse:max-w-6xl ${
     empty ? 'flex flex-col py-4 sm:py-6' : 'flex flex-col justify-end pb-10'
   }`;
 }
@@ -28,11 +25,7 @@ export function transcriptColumnClass({ outline, empty }: { outline: boolean; em
 /** The transcript shows its outline rail from two turns. */
 export const OUTLINE_MIN_TURNS = 2;
 
-/**
- * The layer of the outline rail over the transcript. The rail stands in the gutter that
- * `has-outline` keeps beside the text, centred on the transcript, and never in the unsafe edge
- * of a notched phone. A narrow screen has no gutter, so it hides the rail.
- */
+/** Overlay the right edge of the column, inside the safe area. */
 export const OUTLINE_RAIL_CLASS =
   'pointer-events-none absolute inset-0 z-10 mx-auto hidden sm:flex max-w-3xl items-center justify-end pr-[env(safe-area-inset-right)] mouse:max-w-6xl';
 

@@ -6605,7 +6605,6 @@ export function SessionScreen({
     runningStatus,
   ]);
   const outlineTotal = earlierRemaining + outlineEntries.length;
-  // Reserve the gutter from the start so the second turn never rewraps the first.
   const showsOutline = !loading && outlineTotal >= OUTLINE_MIN_TURNS;
   const readOutline = (signal: AbortSignal) =>
     client
@@ -7021,7 +7020,7 @@ export function SessionScreen({
                 aria-label="Session turns"
                 aria-busy={loading || loadingEarlier || jumpTarget !== null || revealTarget !== null}
                 onKeyDown={handleFeedKey}
-                className={transcriptColumnClass({ outline: true, empty: !turns.length && !runningTurn })}
+                className={transcriptColumnClass({ empty: !turns.length && !runningTurn })}
               >
                 {error && <Alert variant="destructive">{error}</Alert>}
 

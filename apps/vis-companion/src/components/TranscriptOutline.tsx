@@ -1,7 +1,7 @@
 /**
  * THE TRANSCRIPT OUTLINE (Blockether/vis#316).
  *
- * A short rail of thin lines stands in a gutter beside the transcript, one line for
+ * A short rail of thin lines overlays the transcript’s right edge, one line for
  * each turn. The line of the turn on screen is darker. The rail opens a small card
  * that names each turn of the session by the words that opened it, oldest first.
  * Picking a row puts that turn at the top of the transcript.
@@ -15,7 +15,6 @@
  * through the turns. The preview follows the finger, and each held turn comes to the
  * top of the transcript at once. The release jumps to the last turn that it named.
  *
- * A NARROW SCREEN has no room for a gutter, so the rail overlays the text.
  * Scrolling or tapping brightens it for `RAIL_SHOW_MS`.
  */
 import {
@@ -234,7 +233,7 @@ export function TranscriptOutline({
   const scrubRef = useRef<Scrub | null>(null);
   // Some browsers end a scrub with a click on the rail. That click is not a press.
   const scrubbedRef = useRef(false);
-  // The rail of a narrow screen brightens for a time after each scroll or tap.
+  // The rail brightens for a time after each scroll or tap.
   const [shown, setShown] = useState(false);
   const shownRef = useRef(false);
   const hideRef = useRef<number | null>(null);
@@ -611,7 +610,7 @@ export function TranscriptOutline({
   }, [preview]);
   const previewPlace = preview && previewPosition(preview.anchor, previewHeight, preview.viewport);
   const previewStatus = preview?.entry.status ? STATUS_TEXT[preview.entry.status] : null;
-  const railLayout = cn(!shown && !isOpen && !preview && 'max-sm:opacity-35', className);
+  const railLayout = cn(!shown && !isOpen && !preview && 'opacity-35', className);
 
   return (
     <>

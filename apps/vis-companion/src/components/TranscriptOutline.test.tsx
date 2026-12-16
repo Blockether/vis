@@ -55,29 +55,29 @@ function tap(rail: HTMLElement) {
   fireEvent.click(rail, { detail: 1 });
 }
 
-describe('TranscriptOutline rail on a narrow screen', () => {
+describe('TranscriptOutline rail', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
-  it('brightens the dim rail while scrolling and dims it after momentum stops', () => {
+  it.each(['wheel', 'touchMove'] as const)('brightens on %s and dims after momentum stops', (gesture) => {
     vi.useFakeTimers();
-    narrowScreen();
+    if (gesture === 'touchMove') narrowScreen();
     const { container } = render(<Outline />);
     const scroller = container.firstElementChild as HTMLElement;
     const rail = screen.getByRole('button', { name: 'Jump to a message' });
-    expect(rail).toHaveClass('max-sm:opacity-35');
+    expect(rail).toHaveClass('opacity-35');
 
-    fireEvent.touchMove(scroller);
-    expect(rail).not.toHaveClass('max-sm:opacity-35');
+    fireEvent[gesture](scroller);
+    expect(rail).not.toHaveClass('opacity-35');
     act(() => vi.advanceTimersByTime(RAIL_SHOW_MS - 1));
     // Momentum scrolls on after the finger lifts and keeps the rail on screen.
     fireEvent.scroll(scroller);
     act(() => vi.advanceTimersByTime(RAIL_SHOW_MS - 1));
-    expect(rail).not.toHaveClass('max-sm:opacity-35');
+    expect(rail).not.toHaveClass('opacity-35');
     act(() => vi.advanceTimersByTime(1));
-    expect(rail).toHaveClass('max-sm:opacity-35');
+    expect(rail).toHaveClass('opacity-35');
   });
 
   it('brightens the dim rail on the first tap, and opens the card on the next', () => {
@@ -86,7 +86,7 @@ describe('TranscriptOutline rail on a narrow screen', () => {
     const rail = screen.getByRole('button', { name: 'Jump to a message' });
 
     tap(rail);
-    expect(rail).not.toHaveClass('max-sm:opacity-35');
+    expect(rail).not.toHaveClass('opacity-35');
     expect(screen.queryByRole('dialog', { name: 'Jump to a message' })).not.toBeInTheDocument();
 
     tap(rail);
