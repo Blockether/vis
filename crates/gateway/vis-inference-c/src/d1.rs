@@ -102,7 +102,9 @@ impl Model {
         }
         let dir = path(lib)?;
         if !READY.get_or_init(|| {
-            let _guard = crate::LLAMA_INIT.lock().expect("llama loader lock");
+            let Ok(_guard) = crate::LLAMA_INIT.lock() else {
+                return false;
+            };
             // SAFETY: this loader runs once, before any of its models, with a live C string.
             unsafe { d1_load_api(dir.as_ptr()) == 0 }
         }) {
