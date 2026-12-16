@@ -106,7 +106,8 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
     } catch (err) {
       if (version !== epoch.current) return;
       if (!background) throw err;
-      setError((current) => current ?? (err as Error).message);
+      const message = (err as Error).message;
+      setError((current) => current ?? message);
     }
   };
   const retry = async () => {
