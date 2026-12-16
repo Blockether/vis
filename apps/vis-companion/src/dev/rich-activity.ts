@@ -62,7 +62,7 @@ export const NODE_TESTS = run('node-tests', 'js.run_tests', 630, {
   }],
 });
 
-export const LINT_RESULT = run('lint-result', 'rs.lint_code', 800, {
+export const LINT_RESULT = run('lint-result', 'rs.check', 800, {
   headline: 'Lint', summary: '', verdict: 'failed',
   content: [{ type: 'badge', badges: [
     { id: 'errors', label: '2 errors', tone: 'error' }, { id: 'warnings', label: '3 warnings', tone: 'warn' },

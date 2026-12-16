@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 pub const VERBS: &[&str] = &[
-    "format_code",
-    "lint_code",
+    "format",
+    "check",
     "run_tests",
     "build",
     "repl_start",
@@ -125,8 +125,8 @@ fn signature(alias: &str, verb: &str, tools: &[ToolSignature<'_>]) -> Result<Str
 
 fn work(verb: &str) -> Option<&'static str> {
     match verb {
-        "format_code" => Some("format"),
-        "lint_code" => Some("lint"),
+        "format" => Some("format"),
+        "check" => Some("check"),
         "run_tests" => Some("test"),
         "build" => Some("build"),
         _ => None,

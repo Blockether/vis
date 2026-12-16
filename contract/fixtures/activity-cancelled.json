@@ -111,7 +111,7 @@
       }],
     "name": "Lint, Task cancelled",
     "extension": "clj",
-    "operation": "clj.lint_code",
+    "operation": "clj.check",
     "task": "t658",
     "projection": 
     {
@@ -130,7 +130,7 @@
           "summary": "Task cancelled",
           "signal": "verification",
           "sequence": 1,
-          "operation": "clj.lint_code",
+          "operation": "clj.check",
           "presentation": 
           {
             "summary": "",

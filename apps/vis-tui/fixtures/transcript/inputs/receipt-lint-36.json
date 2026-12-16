@@ -10,7 +10,7 @@
               {
                 "evidence": [],
                 "id": "copy-code",
-                "operation": "clj.lint_code",
+                "operation": "clj.check",
                 "presentation":
                 {
                   "content": [],

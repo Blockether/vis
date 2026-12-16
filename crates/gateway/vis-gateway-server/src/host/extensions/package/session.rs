@@ -309,7 +309,7 @@ fn declared_binding(loose: bool, group: Option<&str>, id: &str, tool: &Value) ->
 }
 
 /// The call contract that the runtime binds for one tool. A namespaced tool such as
-/// `py.format_code` gets its `path`, so that a runtime with namespaces binds `py.format_code`
+/// `py.format` gets its `path`, so that a runtime with namespaces binds `py.format`
 /// and not a flat name.
 fn binding_contract(name: &str, row: &Value, declared: bool) -> Object {
     if !declared {
@@ -2565,9 +2565,9 @@ mod tests {
             json!({"parameters":[{"name":"limit","required":false}]})
         );
         assert_eq!(
-            Value::Object(binding_contract("py.format_code", &tool, false)),
+            Value::Object(binding_contract("py.format", &tool, false)),
             json!({"parameters":[{"name":"limit","required":false}],
-                "path":["py","format_code"]})
+                "path":["py","format"]})
         );
     }
 

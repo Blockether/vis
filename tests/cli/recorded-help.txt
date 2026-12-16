@@ -29,7 +29,7 @@ ONE-SHOT FLAGS
   --no-project                   Skip project config, extensions, AGENTS.md and skills.
   --vanilla                      Both --no-global and --no-project. Providers stay.
   --extensions LIST              Only these (gh,py), all but these (-spel) or none.
-  --tools LIST                   Only these tools (py.lint_code) or all but these (-py.repl_stop).
+  --tools LIST                   Only these tools (py.check) or all but these (-py.repl_stop).
   --debug, --verbose, -v         Enable verbose debug logging.
   --                             End flags: every later word is prompt text.
   --help, -h                     Show help.

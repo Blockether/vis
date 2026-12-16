@@ -507,7 +507,7 @@ mod build_tests {
 
     #[test]
     fn an_installed_package_without_the_jail_finds_its_approved_programs() {
-        // User report: clj_format_code said that java is not on PATH.
+        // User report: clj_format said that java is not on PATH.
         let mut command = std::process::Command::new("worker");
         let programs = BTreeMap::from([("java".to_owned(), PathBuf::from("/opt/jdk/bin/java"))]);
         Launch::environment(&mut command, None, None, &programs, None);

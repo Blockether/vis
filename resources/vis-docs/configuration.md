@@ -169,12 +169,12 @@ Edits to skipped files return 409. [Create a session by API](sessions-api.md#cre
 ### Choose single tools
 
 ```bash
-vis-agent tui --tools py.lint_code,py.repl_eval   # only these two tools of py
+vis-agent tui --tools py.check,py.repl_eval   # only these two tools of py
 vis-agent tui --tools -py.repl_stop               # every tool except py.repl_stop
 vis-agent tui --tools 'py.repl_*'                 # only the REPL tools of py
 ```
 
-`--tools` takes callable names such as `py.lint_code`. `*` matches any part of a name.
+`--tools` takes callable names such as `py.check`. `*` matches any part of a name.
 Give either names to keep or `-names` to skip. A keep list affects only named extensions.
 Unknown names fail at startup and list available tools. `--tools` overrides `VIS_TOOLS`.
 
@@ -188,7 +188,7 @@ extensions with **Auto**, **On**, and **Off** support selection.
 
 ```bash
 vis-agent -p --session-id 6d78b3f2 --tools -py.repl_stop "Run the tests"
-vis-agent tui --continue --tools py.lint_code,py.repl_eval
+vis-agent tui --continue --tools py.check,py.repl_eval
 vis-agent tui --resume --tools '*'                # every tool on again
 ```
 
@@ -207,7 +207,7 @@ tools:
   deny:
     - py.repl_*          # no Python REPL tools
   allow:
-    - clj.lint_code      # of clj, keep only these two tools
+    - clj.check      # of clj, keep only these two tools
     - clj.run_tests
 ```
 

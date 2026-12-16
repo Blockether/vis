@@ -386,7 +386,7 @@
         {
           "id": "copy-code",
           "sequence": 1,
-          "operation": "rs.lint_code",
+          "operation": "rs.check",
           "presenter": "generic",
           "signal": "observation",
           "state": "failed",
@@ -419,6 +419,6 @@
         }
       ]
     },
-    "text": "ACTIVITY\n\nrs.lint_code [failed]\n  1 warning\n  Lint Rust\n  1 warning\n  unused variable sid\n  runtime.rs:41\n  fn restore(sid: Sid) -> Result<()> {\n      let sid = read_manifest()?;\n      commit(sid)"
+    "text": "ACTIVITY\n\nrs.check [failed]\n  1 warning\n  Lint Rust\n  1 warning\n  unused variable sid\n  runtime.rs:41\n  fn restore(sid: Sid) -> Result<()> {\n      let sid = read_manifest()?;\n      commit(sid)"
   }
 ]

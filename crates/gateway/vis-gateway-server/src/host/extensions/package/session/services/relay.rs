@@ -372,7 +372,7 @@ mod tests {
         };
         let mut cx = Context::from_waker(Waker::noop());
         let mut tests = Box::pin(peer.request(tool("run_tests")));
-        let mut lint = Box::pin(peer.request(tool("lint_code")));
+        let mut lint = Box::pin(peer.request(tool("check")));
         assert!(tests.as_mut().poll(&mut cx).is_pending());
         assert!(lint.as_mut().poll(&mut cx).is_pending());
         assert_eq!(count.get(), 2);

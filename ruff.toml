@@ -2,7 +2,7 @@
 #
 # This file sets the rules for the scripts and fixtures in this repository.
 #
-# This file is what `format_code` / `lint_code` for Python discover: the Python
+# This file is what `format` / `check` for Python discover: the Python
 # language pack runs ruff and lets it resolve the nearest config exactly as the
 # `ruff` CLI would, so `ruff check` and the tools agree.
 # Without this file both fall back to ruff's own defaults and say so in a `hint`.

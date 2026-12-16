@@ -5,7 +5,7 @@ fn groups_verbs_in_order_and_routes_only_for_the_work_named() {
     let block = routing(
         "Clojure",
         "clj",
-        &["run_tests", "format_code", "run_tests"],
+        &["run_tests", "format", "run_tests"],
         &[],
         None,
     )
@@ -14,14 +14,14 @@ fn groups_verbs_in_order_and_routes_only_for_the_work_named() {
         block,
         concat!(
             "clj surface active — Clojure through its own toolchain:\n",
-            "  clj.format_code · clj.run_tests\n",
+            "  clj.format · clj.run_tests\n",
             "Use these verbs, not a shell command, to format and test Clojure, and read the typed result.",
         )
     );
     let block = routing(
         "Go",
         "py",
-        &["repl_eval", "repl_start", "lint_code"],
+        &["repl_eval", "repl_start", "check"],
         &[" note ", "  ", ""],
         None,
     )
@@ -29,17 +29,17 @@ fn groups_verbs_in_order_and_routes_only_for_the_work_named() {
     let lines: Vec<_> = block.lines().collect();
     assert_eq!(
         lines[1..3],
-        ["  py.lint_code", "  py.repl_start · py.repl_eval"]
+        ["  py.check", "  py.repl_start · py.repl_eval"]
     );
-    assert!(lines[3].contains("to lint Go"));
+    assert!(lines[3].contains("to check Go"));
     assert!(lines[4].contains("nothing in the context"));
     assert!(lines[4].contains("`py.repl_status` tells you"));
     assert_eq!(lines[5], "note");
     let all = routing("Go", "go", VERBS, &[], None).unwrap();
-    assert!(all.contains("to format, lint, test and build Go"));
+    assert!(all.contains("to format, check, test and build Go"));
     let test_only = routing("JavaScript", "js", &["run_tests", "repl_start"], &[], None).unwrap();
     assert!(test_only.contains("to test JavaScript"));
-    assert!(!test_only.contains("format") && !test_only.contains("lint"));
+    assert!(!test_only.contains("js.format") && !test_only.contains("js.check"));
     let repl_only = routing("Go", "go", &["repl_stop"], &[], None).unwrap();
     assert!(!repl_only.contains("not a shell command"));
 }
@@ -89,6 +89,12 @@ fn rejects_empty_unknown_or_unserved_verbs() {
         routing("Go", "py", &[], &[], None),
         Err(RoutingError::NoVerbs)
     );
+    for old in ["format_code", "lint_code"] {
+        assert!(matches!(
+            routing("Go", "go", &[old], &[], None),
+            Err(RoutingError::UnknownVerbs(_))
+        ));
+    }
     let err = routing(
         "Go",
         "py",
@@ -102,7 +108,7 @@ fn rejects_empty_unknown_or_unserved_verbs() {
         "unknown language verbs: check_syntax, coverage, repl_restart"
     );
     assert_eq!(
-        routing("Go", "py", &["run_tests", "lint_code"], &[], Some(TOOLS)),
-        Err(RoutingError::MissingTool("py.lint_code".into()))
+        routing("Go", "py", &["run_tests", "check"], &[], Some(TOOLS)),
+        Err(RoutingError::MissingTool("py.check".into()))
     );
 }

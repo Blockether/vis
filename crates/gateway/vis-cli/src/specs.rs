@@ -112,7 +112,7 @@ pub(super) const RUN_HELP: &[&str] = &[
     "                       (-spel,-uplink) or none. Env: VIS_EXTENSIONS,",
     "                       VIS_SOURCES=global|project|none.",
     "  --tools LIST         Keep only these tools of their extensions",
-    "                       (py.lint_code,py.repl_*) or turn these off",
+    "                       (py.check,py.repl_*) or turn these off",
     "                       (-py.repl_stop). Env: VIS_TOOLS. With --session-id,",
     "                       replace the saved list of that session.",
     "  --debug, --verbose, -v",
