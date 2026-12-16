@@ -797,6 +797,19 @@ describe('a gallery in the viewer', () => {
   });
 });
 
+it('dismisses the composer keyboard when opening a transcript image', () => {
+  act(() => root.render(<>
+    <div contentEditable />
+    <ExpandableImage src="blob:chart" alt="chart.png" className="size-8" />
+  </>));
+  const composer = host.querySelector<HTMLElement>('[contenteditable]')!;
+  composer.focus();
+  expect(document.activeElement).toBe(composer);
+  act(() => control('Open chart.png full screen').click());
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  expect(document.activeElement).not.toBe(composer);
+});
+
 describe('the grid is the gallery', () => {
   it('hands a tapped tile the pictures laid out beside it', () => {
     act(() =>

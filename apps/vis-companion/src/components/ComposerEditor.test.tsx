@@ -7,7 +7,7 @@ import { ComposerEditor, type ComposerEditorElement } from './ComposerEditor';
 import type { ComposerMark } from './ComposerMarks';
 
 const commands = { openPaste: () => {}, removePaste: () => {}, editAttachment: () => {}, removeAttachment: () => {} };
-const image: ComposerMark = { token: '[IMAGE #1]', name: 'image.png', kind: 'image', id: 'a', src: '' };
+const image: ComposerMark = { token: '[IMAGE #1]', name: 'image.png', kind: 'image', id: 'a', src: 'blob:image' };
 
 const chips: ComposerMark[] = [image, { kind: 'paste', token: '[Pasted #1]', id: 1, name: 'paste' }];
 
@@ -44,6 +44,15 @@ function mount(text: string, props: Parameters<typeof Composer>[0] = {}) {
 }
 
 describe('ComposerEditor', () => {
+  it('dismisses the keyboard when opening an image chip', () => {
+    const { editor, getByRole } = mount(image.token);
+    act(() => editor.focus());
+    expect(document.activeElement).toBe(editor);
+    fireEvent.click(getByRole('button', { name: 'Open image.png full screen' }));
+    expect(getByRole('dialog')).toBeTruthy();
+    expect(document.activeElement).not.toBe(editor);
+  });
+
   // User report: the chip was drawn over the marker's unseen characters, so a long
   // marker left a gap and a wide chip covered the words beside it.
   it('puts the chip in the text in place of its marker', () => {

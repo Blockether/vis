@@ -2,6 +2,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -12,6 +13,7 @@ import { AttachImageContext } from '../lib/attach-image';
 import { PEN_COLORS, flattenAnnotations, type PenToken } from '../lib/annotate';
 import { copyImage } from '../lib/image-share';
 import { editedFilename } from '../lib/image-file';
+import { isAppForeground, isKeyboardInputElement } from '../lib/viewport';
 import { partPixels, visiblePart } from '../lib/zoom-pan';
 import { useZoomPan, ZOOM_FRAME_CLASS, ZOOMED_CLASS } from '../lib/zoom-surface';
 import { AnnotationLayer, PenToolbar, type AnnotationSurface } from './AnnotationLayer';
@@ -168,6 +170,12 @@ export function ImageViewer({
   pictures,
   at,
 }: ImageViewerProps) {
+  // Image taps can leave the composer focused. Dismiss its keyboard before paint.
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (isAppForeground() && isKeyboardInputElement(active)) active.blur();
+  }, []);
+
   const imageRef = useRef<HTMLImageElement | null>(null);
   const annotationRef = useRef<AnnotationSurface | null>(null);
   const [drawingRequested, setDrawing] = useState(false);
