@@ -504,7 +504,7 @@ export function LoadingIcon({ className }: { className?: string }) {
   );
 }
 
-export function HiddenFilesIcon({ shown, className }: { shown: boolean; className?: string }) {
+export function VisibilityIcon({ shown, className }: { shown: boolean; className?: string }) {
   return <Mark icon={shown ? Eye : EyeOff} className={className} />;
 }
 

@@ -2,7 +2,7 @@ import { useVisitState } from '../lib/review-memory';
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import type { GatewayClient } from '../lib/gateway';
 import type { FileSuggestion } from '../lib/types';
-import { ChevronIcon, CircleSlashIcon, CollapseAllIcon, ExpandAllIcon, FileTreeIcon, FileTypeIcon, FolderIcon, HiddenFilesIcon, RefreshIcon } from './icons';
+import { ChevronIcon, CircleSlashIcon, CollapseAllIcon, ExpandAllIcon, FileTreeIcon, FileTypeIcon, FolderIcon, RefreshIcon, VisibilityIcon } from './icons';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 
@@ -183,7 +183,7 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
           aria-keyshortcuts="Meta+Shift+. Control+Shift+." title="Show hidden files (⌘⇧. / Ctrl+Shift+.)"
           className="aria-pressed:bg-accent aria-pressed:text-accent-foreground aria-pressed:enabled:hover:text-accent-foreground"
           onClick={toggleHidden}>
-          <HiddenFilesIcon shown={hidden} />
+          <VisibilityIcon shown={hidden} />
         </Button>
         {hasFiles && !query ? (
           <Button variant="ghost" size="icon" aria-label="Browse files" aria-expanded={visible} className={toggleClass}

@@ -6,6 +6,7 @@
  * between the files. A press on an open file moves its tab to the new line.
  */
 
+import { createPortal } from "react-dom";
 import { useState, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import type { GatewayClient } from "../lib/gateway";
@@ -14,10 +15,9 @@ import type { OpenFile } from "../lib/open-files";
 import { homeifyPath } from "../lib/path";
 import { fileName, useSessionFile, type SessionFileRead } from "../lib/session-file";
 import { FileBody, type LineComments } from "./FileView";
-import { FileTypeIcon } from "./icons";
+import { FileTypeIcon, VisibilityIcon } from "./icons";
 import { OpenInMenu } from "./OpenInMenu";
 import { Button, CloseButton } from "@/components/ui/button";
-import { ToggleGroup, ToggleGroupItem } from "./ui/toggle-group";
 import { isMarkdownMedia } from "../lib/artifacts";
 import { cn } from "@/lib/utils";
 
@@ -30,7 +30,7 @@ function splitPath(path: string): [string, string] {
 }
 
 /**
- * The row above a file: its folder and name, the line, Preview and Open in. The side
+ * The row above a file: Preview, the path, the line and Open in. The side
  * panel and the phone sheet share it, so a file looks the same in both.
  */
 function FilePathBar({
@@ -56,6 +56,7 @@ function FilePathBar({
   return (
     <div className={cn("flex min-h-8 shrink-0 items-center gap-2 border-b border-edge pl-3 font-mono text-chip mouse:min-h-7", onClose ? "pr-0" : "pr-2")}>
       <div className="flex min-w-0 flex-1 items-center gap-1">
+        {children}
         <p className="flex min-w-0 items-baseline" title={homeifyPath(path)}>
           <span className="min-w-0 truncate text-dialog-hint [direction:rtl]">
             <bdi>{folder}</bdi>
@@ -67,7 +68,6 @@ function FilePathBar({
             </span>
           )}
         </p>
-        {children}
       </div>
       <OpenInMenu
         client={client}
@@ -91,15 +91,17 @@ function OpenFileView({
   client,
   sid,
   file,
+  previewSlot,
   notes,
 }: {
   client: GatewayClient;
   sid: string;
   file: OpenFile;
+  previewSlot: HTMLElement | null;
   notes: LineComments;
 }) {
   const read = useSessionFile(client, sid, file.path, file.line);
-  return <SessionFileView client={client} sid={sid} file={file} read={read} notes={notes} />;
+  return <SessionFileView client={client} sid={sid} file={file} read={read} previewSlot={previewSlot} notes={notes} />;
 }
 
 export function SessionFileView({
@@ -107,6 +109,7 @@ export function SessionFileView({
   sid,
   file,
   read,
+  previewSlot,
   notes,
   onClose,
 }: {
@@ -114,11 +117,24 @@ export function SessionFileView({
   sid: string;
   file: OpenFile;
   read: SessionFileRead;
+  previewSlot?: HTMLElement | null;
   notes?: LineComments;
   onClose?: () => void;
 }) {
   const [preview, setPreview] = useState(false);
   const markdown = read.file?.kind === "text" && read.file.lines.length > 0 && isMarkdownMedia(undefined, file.path);
+  const toggle = markdown && (
+    <Button
+      variant="plain"
+      aria-label="Markdown preview"
+      aria-pressed={preview}
+      title={preview ? "Show source" : "Show preview"}
+      className="grid size-8 shrink-0 place-items-center text-dialog-hint hover:text-white aria-pressed:text-accent-ink mouse:size-7"
+      onClick={() => setPreview(!preview)}
+    >
+      <VisibilityIcon shown={preview} />
+    </Button>
+  );
   return (
     <>
       <FilePathBar
@@ -129,14 +145,7 @@ export function SessionFileView({
         line={file.line}
         onFailure={read.setFailure}
       >
-        {markdown && (
-          <ToggleGroup type="single" variant="compact" aria-label="Markdown view"
-            className="ml-auto h-5 [&>button]:relative [&>button]:px-1.5 [&>button]:after:absolute [&>button]:after:-inset-y-1.5 [&>button]:after:inset-x-0 mouse:[&>button]:px-2"
-            value={preview ? "preview" : "source"} onValueChange={(mode) => setPreview(mode === "preview")}>
-            <ToggleGroupItem value="source">Source</ToggleGroupItem>
-            <ToggleGroupItem value="preview">Preview</ToggleGroupItem>
-          </ToggleGroup>
-        )}
+        {previewSlot ? createPortal(toggle, previewSlot) : onClose && toggle}
       </FilePathBar>
       <div className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", preview ? "bg-panel" : "bg-code py-1 font-mono text-chip")}>
         <FileBody
@@ -180,6 +189,7 @@ export function FilePanel({
   /** Put one prompt with every comment into the composer. */
   onPrompt?: (text: string) => void;
 }) {
+  const [previewSlot, setPreviewSlot] = useState<HTMLDivElement | null>(null);
   const shown = files.find((file) => file.path === active) ?? files[0];
   const counts = new Map<string, number>();
   for (const comment of comments)
@@ -222,6 +232,7 @@ export function FilePanel({
                     : "text-dialog-hint hover:text-white",
                 )}
               >
+                {isSelected && <div ref={setPreviewSlot} className="peer empty:hidden" />}
                 <Button
                   variant="plain"
                   role="tab"
@@ -229,7 +240,7 @@ export function FilePanel({
                   aria-selected={isSelected}
                   tabIndex={isSelected ? 0 : -1}
                   title={homeifyPath(file.path)}
-                  className="flex h-full min-w-0 items-center gap-1.5 pl-3 font-mono text-meta focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
+                  className="flex h-full min-w-0 items-center gap-1.5 pl-3 peer-[:not(:empty)]:pl-0 peer-[:not(:empty)]:[&>svg]:hidden font-mono text-meta focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
                   onClick={() => onSelect(file.path)}
                 >
                   <FileTypeIcon path={file.path} />
@@ -277,6 +288,7 @@ export function FilePanel({
             client={client}
             sid={sid}
             file={shown}
+            previewSlot={previewSlot}
             notes={{
               comments: comments.filter(
                 (comment) => comment.path === shown.path,

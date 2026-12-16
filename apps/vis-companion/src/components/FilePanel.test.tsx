@@ -91,20 +91,21 @@ describe("FilePanel", () => {
     show(gateway(), [{ path: APP }], APP);
     expect(screen.queryByLabelText("Copy path")).toBeNull();
     expect(await screen.findByLabelText("Mark line 1")).toHaveClass("flex", "items-start");
-    expect(screen.queryByText("Preview")).toBeNull();
+    expect(screen.queryByLabelText("Markdown preview")).toBeNull();
   });
 
   it("renders Markdown and keeps a pending line comment when returning to source", async () => {
     show(gateway(), [{ path: NOTES }], NOTES);
-    const modes = await screen.findByRole("radiogroup", { name: "Markdown view" });
-    expect(modes).toHaveClass("rounded-none", "border", "divide-x", "divide-field-edge", "mouse:h-5");
+    const toggle = await screen.findByRole("button", { name: "Markdown preview" });
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(toggle.closest('[role="tablist"]')).toBeInTheDocument();
     fireEvent.click(await screen.findByLabelText("Mark line 1"));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Draft" } });
-    fireEvent.click(screen.getByRole("radio", { name: "Preview" }));
-    expect(screen.getByRole("radio", { name: "Preview" })).toBeChecked();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
     expect(await screen.findByRole("heading", { name: "Notes" })).toBeVisible();
     expect(screen.getByRole("article")).toHaveClass("w-full", "max-w-none");
-    fireEvent.click(screen.getByRole("radio", { name: "Source" }));
+    fireEvent.click(toggle);
     expect(screen.getByRole("textbox")).toHaveValue("Draft");
   });
 
