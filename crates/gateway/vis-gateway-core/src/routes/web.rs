@@ -13,7 +13,7 @@ const TTL_MS: u64 = 5 * 60 * 1000;
 
 fn mint<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        if !g.authenticated(req, true) {
+        if !matches!(req.admission, Some(crate::Admission::Gateway { .. })) {
             return Err(ApiError::new(
                 401,
                 "unauthorized",

@@ -1032,6 +1032,17 @@ async fn connection(
     }
 }
 
+// Check before copying to the single-value core header map.
+fn ambiguous_credentials(headers: &hyper::HeaderMap) -> bool {
+    ["authorization", "x-vis-gateway-secret", "x-vis-client-id"]
+        .iter()
+        .any(|name| {
+            let values = headers.get_all(*name);
+            let mut values = values.iter();
+            values.next().is_some_and(|v| v.to_str().is_err()) || values.next().is_some()
+        })
+}
+
 async fn answer(
     raw: HttpRequest<Incoming>,
     peer: Peer,
@@ -1045,6 +1056,13 @@ async fn answer(
             crate::site::web_asset(raw.uri().path(), raw.method() == hyper::Method::HEAD).await
     {
         return Ok(into_http(response));
+    }
+    if raw.method() != hyper::Method::OPTIONS && ambiguous_credentials(raw.headers()) {
+        return Ok(into_http(
+            vis_gateway_core::ApiError::new(400, "invalid-request", "Invalid credential headers")
+                .closing()
+                .response(),
+        ));
     }
     let (raw, upgrade) = {
         let mut raw = raw;
@@ -1194,6 +1212,22 @@ impl HttpBody for WireBody {
 #[cfg(test)]
 mod detached_tests {
     use super::*;
+
+    #[test]
+    fn credential_headers_must_be_single_and_readable() {
+        for name in ["authorization", "x-vis-gateway-secret", "x-vis-client-id"] {
+            let mut headers = hyper::HeaderMap::new();
+            headers.insert(name, "one".parse().unwrap());
+            assert!(!ambiguous_credentials(&headers));
+            headers.append(name, "one".parse().unwrap());
+            assert!(ambiguous_credentials(&headers));
+            headers.insert(
+                name,
+                hyper::header::HeaderValue::from_bytes(&[0xff]).unwrap(),
+            );
+            assert!(ambiguous_credentials(&headers));
+        }
+    }
 
     #[test]
     fn shutdown_drops_a_detached_task_that_holds_a_value() {

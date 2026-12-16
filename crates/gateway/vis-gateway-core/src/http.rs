@@ -4,7 +4,7 @@ use crate::{coding, ports::LocalBoxFuture};
 use futures_core::Stream;
 use serde_json::{Map, Value};
 use std::{
-    cell::{Cell, OnceCell, RefCell},
+    cell::{OnceCell, RefCell},
     collections::BTreeMap,
     fmt,
     future::poll_fn,
@@ -82,7 +82,7 @@ pub struct Request {
     pub headers: Headers,
     pub peer: Peer,
     owned_stdio: bool,
-    pub(crate) voice_claimed: Cell<bool>,
+    pub(super) admission: Option<crate::Admission>,
     body: InputBody,
     gzip: bool,
     decoded: OnceCell<BodyRead>,
@@ -111,7 +111,7 @@ impl Request {
             headers: Headers::default(),
             peer: Peer::default(),
             owned_stdio: false,
-            voice_claimed: Cell::new(false),
+            admission: None,
             body: InputBody::Absent,
             gzip: false,
             decoded: OnceCell::new(),
@@ -127,6 +127,17 @@ impl Request {
 
     pub(crate) fn is_owned_stdio(&self) -> bool {
         self.owned_stdio
+    }
+
+    pub(super) fn can_use_lease(&self) -> bool {
+        matches!(
+            self.admission,
+            Some(
+                crate::Admission::Gateway { .. }
+                    | crate::Admission::Host
+                    | crate::Admission::Private
+            )
+        )
     }
 
     pub fn with_body(mut self, body: Vec<u8>) -> Self {

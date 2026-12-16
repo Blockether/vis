@@ -44,7 +44,12 @@ pub(super) fn register<'a>(
                     "Invalid SDK owner name",
                 ));
             }
-            if !request.is_owned_stdio() && !gateway.authenticated(request, false) {
+            if !request.is_owned_stdio()
+                && !matches!(
+                    request.admission,
+                    Some(crate::Admission::Gateway { exact: true })
+                )
+            {
                 return Err(ApiError::new(
                     403,
                     "permission-denied",

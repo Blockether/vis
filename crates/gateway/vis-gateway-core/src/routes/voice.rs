@@ -210,7 +210,7 @@ fn session<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
 
 fn media<'a>(_: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        if !req.voice_claimed.get() {
+        if !matches!(req.admission, Some(crate::Admission::Voice)) {
             return Err(invalid_ticket());
         }
         let mut response = Response::empty(101);

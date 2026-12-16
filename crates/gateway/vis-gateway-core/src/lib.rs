@@ -143,6 +143,20 @@ pub struct Gateway {
     secrets_redact: Cell<bool>,
 }
 
+// Single-user admission only. No transport or gateway secret identifies a person.
+enum Admission {
+    Public,
+    PendingContent,
+    Voice,
+    Host,
+    Private,
+    Gateway { exact: bool },
+}
+
+fn unauthorized() -> ApiError {
+    ApiError::new(401, "unauthorized", "missing or invalid bearer token")
+}
+
 impl Gateway {
     pub fn new(config: Config, ports: Ports, readiness: Readiness) -> Self {
         Self::with_services(config, ports, readiness, services::Services::default())
@@ -219,11 +233,12 @@ impl Gateway {
     }
 
     pub fn has_named_lease(&self, request: &Request) -> bool {
-        request.headers.get("x-vis-client-id").is_some_and(|id| {
-            self.leases
-                .borrow()
-                .named(id, self.ports.clock.monotonic_ms())
-        })
+        request.can_use_lease()
+            && request.headers.get("x-vis-client-id").is_some_and(|id| {
+                self.leases
+                    .borrow()
+                    .named(id, self.ports.clock.monotonic_ms())
+            })
     }
 
     pub async fn release_lease_resources(&self, ids: Vec<String>) {
@@ -294,18 +309,28 @@ impl Gateway {
                     >= 30_000)
     }
 
-    fn authenticated(&self, request: &Request, trim: bool) -> bool {
-        if self.config.token.is_empty() {
-            return false;
+    // The CLI and TUI send both forms of the same proof. Neither may override the other.
+    fn gateway_proof(&self, request: &Request) -> Result<Option<bool>, ApiError> {
+        let bearer = request.headers.get("authorization");
+        let secret = request.headers.get("x-vis-gateway-secret");
+        // A proxy can join repeated fields before the HTTP adapter sees them.
+        if [bearer, secret, request.headers.get("x-vis-client-id")]
+            .into_iter()
+            .flatten()
+            .any(|value| value.contains(','))
+        {
+            return Err(unauthorized());
         }
-        let test = |name, expected: &str| {
-            request
-                .headers
-                .get(name)
-                .is_some_and(|s| secret_eq(expected, if trim { s.trim() } else { s }))
-        };
-        test("authorization", &format!("Bearer {}", self.config.token))
-            || test("x-vis-gateway-secret", &self.config.token)
+        let token = &self.config.token;
+        let matches =
+            |expected: &str, value: &str| !token.is_empty() && secret_eq(expected, value.trim());
+        let auth = bearer.map(|s| matches(&format!("Bearer {token}"), s));
+        let key = secret.map(|s| matches(token, s));
+        if auth.is_some() && key.is_some() && (auth != Some(true) || key != Some(true)) {
+            return Err(unauthorized());
+        }
+        Ok((auth == Some(true) || key == Some(true))
+            .then(|| bearer.into_iter().chain(secret).all(|s| s == s.trim())))
     }
 
     /// Answers one request. Only the host knows how to send the bytes.
@@ -322,10 +347,10 @@ impl Gateway {
             .trim()
             .to_ascii_lowercase();
         let mut response = match coding.as_str() {
-            "" | "identity" => self.admit(&request).await,
+            "" | "identity" => self.admit(&mut request).await,
             "gzip" => {
                 request.use_gzip();
-                self.admit(&request).await
+                self.admit(&mut request).await
             }
             other => ApiError::new(
                 415,
@@ -354,7 +379,7 @@ impl Gateway {
         response
     }
 
-    async fn admit(&self, request: &Request) -> Response {
+    async fn admit(&self, request: &mut Request) -> Response {
         let path = request.path.as_str();
         let method = Method::parse(&request.method);
         let hook = path.starts_with("/v1/hooks/");
@@ -371,12 +396,10 @@ impl Gateway {
                 return verdict.refusal(self.protocol());
             }
         }
-        if let Some(params) = media {
-            if !routes::voice::claim(self, request, params).await {
-                return routes::voice::invalid_ticket().response();
-            }
-            request.voice_claimed.set(true);
-        }
+        let proof = match self.gateway_proof(request) {
+            Ok(proof) => proof,
+            Err(error) => return error.response(),
+        };
         let open = hook
             || path.starts_with("/docs/")
             || ROUTES.iter().any(|route| {
@@ -384,20 +407,30 @@ impl Gateway {
                     && (route.audience == Audience::Public
                         || (Some(route.method) == method && route.security == Security::Public))
             });
-        if self.requires_token()
-            && !open
-            && !content_ticket
-            && !request.voice_claimed.get()
-            && !request.is_owned_stdio()
-            && !self.authenticated(request, true)
-        {
-            return ApiError::new(401, "unauthorized", "missing or invalid bearer token")
-                .response();
-        }
+        let admission = if let Some(params) = media {
+            if !routes::voice::claim(self, request, params).await {
+                return routes::voice::invalid_ticket().response();
+            }
+            Admission::Voice
+        } else if content_ticket {
+            // The route still has to verify the signature, path and expiry.
+            Admission::PendingContent
+        } else if open {
+            Admission::Public
+        } else if let Some(exact) = proof {
+            Admission::Gateway { exact }
+        } else if request.is_owned_stdio() {
+            Admission::Host
+        } else if !self.requires_token() {
+            Admission::Private
+        } else {
+            return unauthorized().response();
+        };
+        request.admission = Some(admission);
         let lost = request
             .headers
             .get("x-vis-client-id")
-            .filter(|id| !id.is_empty())
+            .filter(|id| request.can_use_lease() && !id.is_empty())
             .filter(|id| {
                 self.leases
                     .borrow_mut()

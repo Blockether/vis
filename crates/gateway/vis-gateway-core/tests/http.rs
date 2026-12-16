@@ -658,6 +658,44 @@ fn leases_reap_only_after_timeout_and_never_resurrect() {
 }
 
 #[test]
+fn conflicting_credentials_do_not_refresh_a_lease() {
+    let (gateway, clock) = open();
+    let id = data(&register(&gateway, b"{}", true))["client_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let request = |bearer: &str, secret: &str| {
+        let mut req = call("GET", "/v1/admin/status");
+        req.headers
+            .insert("authorization", format!("Bearer {bearer}"));
+        req.headers.insert("x-vis-gateway-secret", secret);
+        req.headers.insert("x-vis-client-id", &id);
+        req.headers.insert("x-vis-owner", "owner");
+        req.headers.insert("x-vis-role", "admin");
+        ready(gateway.handle(req))
+    };
+    assert_eq!(request(TOKEN, TOKEN).status, 200);
+    clock.advance(5001);
+    for (bearer, secret) in [(TOKEN, "other"), ("other", TOKEN), ("other", "other")] {
+        let response = request(bearer, secret);
+        assert_eq!(response.status, 401);
+        assert_eq!(response.headers.get("x-vis-client-lease-unknown"), None);
+    }
+    for (name, value) in [
+        ("authorization", "Bearer sekret, Bearer other"),
+        ("x-vis-gateway-secret", "sekret, other"),
+    ] {
+        let req = header(call("GET", "/v1/events"), name, value);
+        let response = ready(gateway.handle(header(req, "x-vis-client-id", &id)));
+        assert_eq!(response.status, 401);
+    }
+    let req = header(call("GET", "/v1/events"), "x-vis-client-id", "one, two");
+    assert_eq!(ready(gateway.handle(req)).status, 401);
+    clock.advance(115_000);
+    assert_eq!(gateway.reap_leases(&|_| true), [id]);
+}
+
+#[test]
 fn protocol_and_auth_refusals_do_not_touch_leases() {
     let (gateway, clock) = fixture(
         Config {
@@ -969,7 +1007,12 @@ fn media_tickets_admit_only_the_signed_action_and_path() {
     assert_eq!(valid.status, 206);
     assert_eq!(valid.headers.get("content-range"), Some("bytes 1-3/9"));
     assert!(matches!(valid.body, Body::Bytes(bytes) if bytes == b"D3 "));
-    let wrong = ready(gateway.handle(Request::new("GET", &url.replace("a%2Bb", "x"))));
+    let wrong = ready(gateway.handle(header(
+        Request::new("GET", &url.replace("a%2Bb", "x")),
+        "x-vis-client-id",
+        "unknown",
+    )));
+    assert_eq!(wrong.headers.get("x-vis-client-lease-unknown"), None);
     assert_eq!(data(&wrong)["error"]["type"], "invalid-ticket");
     let wrong = ready(gateway.handle(call("PUT", url)));
     assert_eq!(data(&wrong)["error"]["type"], "unauthorized");
