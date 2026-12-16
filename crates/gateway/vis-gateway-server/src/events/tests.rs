@@ -262,7 +262,12 @@ async fn extension_stream_replays_only_the_bound_session_after_the_cursor() {
             ..Default::default()
         },
     );
-    let mut stream = g.extension_session_stream(sid, 1).await.unwrap();
+    let mut stream = g
+        .extension_session(sid, Rc::new(|| true))
+        .unwrap()
+        .stream(1)
+        .await
+        .unwrap();
     let mut cx = Context::from_waker(Waker::noop());
     let mut read = || {
         let Poll::Ready(Some(frame)) = stream.as_mut().poll_next(&mut cx) else {

@@ -47,7 +47,19 @@ struct Request {
     payload: Value,
     cancel: CallbackCancel,
     closed: std::sync::Weak<AtomicBool>,
+    generation: std::sync::Weak<AtomicBool>,
     reply: oneshot::Sender<HostResult>,
+}
+
+impl Request {
+    fn current(&self) -> bool {
+        !self.cancel.is_cancelled() && generation_current(&self.generation)
+    }
+}
+
+fn generation_current(flag: &std::sync::Weak<AtomicBool>) -> bool {
+    flag.upgrade()
+        .is_some_and(|flag| !flag.load(Ordering::Acquire))
 }
 
 enum Event {
@@ -107,12 +119,20 @@ impl Bus {
                     }
                 };
                 let Some(gateway) = gw.upgrade() else { break };
-                if request.cancel.is_cancelled() {
+                if !request.current() {
                     continue;
                 }
                 let (binding, streams) = (binding.clone(), streams.clone());
                 // A long poll does not block a publish, a close, or call cleanup.
                 crate::server::spawn_local(Box::pin(async move {
+                    if !request.current() {
+                        return;
+                    }
+                    let current: Rc<dyn Fn() -> bool> = {
+                        let generation = request.generation.clone();
+                        let cancel = request.cancel.clone();
+                        Rc::new(move || generation_current(&generation) && !cancel.is_cancelled())
+                    };
                     if matches!(request.door, Door::SpeechWorkflow) {
                         // Let the workflow delete its job after cancellation.
                         let reply = speech::workflow::call(
@@ -133,9 +153,13 @@ impl Bus {
                         } = binding.as_ref();
                         let scope = session.as_deref();
                         if let Door::GatewayStream(door) = request.door {
+                            let scope = match gateway.extension_session(scope?, current.clone()) {
+                                Ok(scope) => scope,
+                                Err(error) => return Some(service_error(error)),
+                            };
                             return Some(
                                 streams
-                                    .call(&gateway, scope?, request.call?, door, request.payload)
+                                    .call(scope, request.call?, door, request.payload)
                                     .await,
                             );
                         }
@@ -196,25 +220,15 @@ impl Bus {
                                     forward(&gateway, agent_request(&request.payload, sid)?).await
                                 }
                                 Door::SdkRequest if own_session_read(&request.payload, scope) => {
-                                    let route = request
-                                        .payload
-                                        .get("route")
-                                        .and_then(Value::as_str)
-                                        .ok_or_else(invalid)?;
-                                    let mut req =
-                                        vis_gateway_core::Request::new("GET", route).owned_stdio();
-                                    forward(&gateway, {
-                                        req.headers.insert(
-                                            "x-vis-protocol",
-                                            gateway
-                                                .protocol()
-                                                .get("protocol")
-                                                .map(Value::to_string)
-                                                .unwrap_or_default(),
-                                        );
-                                        req
-                                    })
-                                    .await
+                                    let sid = scope.ok_or_else(denied)?;
+                                    let route =
+                                        request.payload["route"].as_str().ok_or_else(invalid)?;
+                                    let scope = gateway.extension_session(sid, current.clone())?;
+                                    let answer = scope
+                                        .read(route)
+                                        .await
+                                        .unwrap_or_else(|error| error.response());
+                                    session_answer(json_answer(answer)?)
                                 }
                                 Door::SdkRequest if request.payload["route"] != "/v1/events" => {
                                     let (sid, upload) = sdk_upload(request.payload, scope)?;
@@ -257,12 +271,21 @@ impl Bus {
                             })
                         })
                     };
+                    let mut result = std::pin::pin!(result);
                     let reply = tokio::select! {
                         biased;
-                        () = crate::host::callbacks::cancelled(&request.cancel) => return,
-                        reply = result => reply,
+                        () = async {
+                            while current() {
+                                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                            }
+                        } => return,
+                        reply = std::future::poll_fn(|cx| {
+                            if current() { result.as_mut().poll(cx) } else { std::task::Poll::Ready(None) }
+                        }) => reply,
                     };
-                    if let Some(reply) = reply {
+                    if let Some(reply) = reply
+                        && current()
+                    {
                         let _ = request.reply.send(reply);
                     }
                 }));
@@ -363,6 +386,7 @@ impl Bus {
                 payload,
                 cancel,
                 closed,
+                generation: Arc::downgrade(&flag),
                 reply,
             }))
             .map_err(|_| HostFailure)?;
@@ -544,7 +568,10 @@ async fn forward_json(
     gateway: &Gateway,
     req: vis_gateway_core::Request,
 ) -> Result<(u16, Value), ApiError> {
-    let reply = gateway.handle(req).await;
+    json_answer(gateway.handle(req).await)
+}
+
+fn json_answer(reply: vis_gateway_core::Response) -> Result<(u16, Value), ApiError> {
     let failed = || ApiError::new(502, "invalid-reply", "The gateway did not return JSON.");
     let vis_gateway_core::Body::Bytes(bytes) = reply.body else {
         return Err(failed());
@@ -557,7 +584,10 @@ async fn forward(
     gateway: &Gateway,
     req: vis_gateway_core::Request,
 ) -> Result<(u16, Value), ApiError> {
-    let (status, value) = forward_json(gateway, req).await?;
+    session_answer(forward_json(gateway, req).await?)
+}
+
+fn session_answer((status, value): (u16, Value)) -> Result<(u16, Value), ApiError> {
     if (200..300).contains(&status) {
         Ok((status, value))
     } else {
@@ -688,6 +718,62 @@ fn attachment_upload(payload: Value) -> Result<vis_gateway_core::Request, ApiErr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn reset_fences_queued_call_owned_requests() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                use vis_gateway_core::{
+                    Config, Ports,
+                    ports::Readiness,
+                    testing::{CountedIds, InlineSpawner, ManualClock},
+                };
+                let gateway = Rc::new(Gateway::new(
+                    Config::default(),
+                    Ports {
+                        clock: Rc::new(ManualClock::default()),
+                        random: Rc::new(CountedIds::default()),
+                        spawner: Rc::new(InlineSpawner),
+                    },
+                    Readiness::Ready,
+                ));
+                let bus = Bus::start(
+                    Rc::downgrade(&gateway),
+                    "test".into(),
+                    "peer".into(),
+                    Some("session".into()),
+                    false,
+                    ExtensionShell::default(),
+                );
+                let cancel = CallbackCancel::default();
+                let enqueue = || {
+                    let (reply, result) = oneshot::channel();
+                    bus.send
+                        .send(Event::Call(Request {
+                            door: Door::ContextDetached,
+                            call: Some(CallId("call".into())),
+                            payload: Value::Null,
+                            closed: cancel.weak_flag(),
+                            generation: Arc::downgrade(&bus.peer_closed.lock().unwrap()),
+                            cancel: cancel.clone(),
+                            reply,
+                        }))
+                        .unwrap();
+                    result
+                };
+                let old = enqueue();
+                bus.reset();
+                assert!(old.await.is_err());
+                assert!(matches!(
+                    enqueue().await.unwrap(),
+                    HostResult::Value {
+                        value: Value::Bool(false)
+                    }
+                ));
+                crate::server::stop_detached().await;
+            })
+            .await;
+    }
 
     #[test]
     fn inference_routes_allow_scoring_but_not_loading_or_custom_headers() {

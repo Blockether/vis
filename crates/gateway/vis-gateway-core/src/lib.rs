@@ -153,6 +153,7 @@ enum Admission {
     Actor(admission_tests::Principal),
     Public,
     PendingContent,
+    ExtensionRead,
     Voice,
     Host,
     Private,

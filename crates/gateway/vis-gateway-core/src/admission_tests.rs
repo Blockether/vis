@@ -94,6 +94,9 @@ fn bob(audience: &str) -> Principal {
 struct Source {
     reads: Cell<usize>,
     pause: Cell<bool>,
+    context_reads: Cell<usize>,
+    pause_notice: Cell<bool>,
+    published: Cell<usize>,
 }
 
 impl Source {
@@ -152,12 +155,42 @@ impl events::Sources for Source {
     }
 }
 
+impl store::Store for Source {
+    fn session_context(&self, id: String) -> store::StoreFuture<'_, Option<Value>> {
+        self.context_reads.set(self.context_reads.get() + 1);
+        Box::pin(async move { Ok(Some(json!({"session_id": id}))) })
+    }
+}
+
 #[derive(Default)]
 struct Bus {
     hub: vis_events::Hub,
     source: Rc<Source>,
 }
 impl Events for Bus {
+    fn publish_view<'a>(
+        &'a self,
+        _: Option<&'a str>,
+        _: vis_events::Kind,
+        _: u64,
+        _: vis_events::Fields,
+        _: bool,
+    ) -> services::ApiFuture<'a, ()> {
+        Box::pin(async move {
+            poll_fn(|cx| {
+                if self.source.pause_notice.replace(false) {
+                    cx.waker().wake_by_ref();
+                    Poll::Pending
+                } else {
+                    Poll::Ready(())
+                }
+            })
+            .await;
+            self.source.published.set(self.source.published.get() + 1);
+            Ok(())
+        })
+    }
+
     fn load_session<'a>(&'a self, sid: &'a str) -> services::ApiFuture<'a, bool> {
         self.source.reads.set(self.source.reads.get() + 1);
         Box::pin(async move { Ok(self.hub.head(sid).is_some()) })
@@ -183,6 +216,7 @@ fn fixture() -> (Gateway, Rc<Source>) {
         Readiness::Ready,
         Services {
             events: bus,
+            store: source.clone(),
             ..Services::default()
         },
     );
@@ -308,6 +342,79 @@ fn replay_checks_the_session_before_loading_or_subscribing() {
             assert_eq!(source.reads.get(), before + 1);
         }
     }
+}
+
+#[test]
+fn extension_reader_is_limited_to_one_live_session() {
+    let (gw, source) = sessions();
+    let live = Rc::new(Cell::new(true));
+    let scope = gw
+        .extension_session(A, {
+            let live = live.clone();
+            Rc::new(move || live.get())
+        })
+        .unwrap();
+    for path in [
+        format!("/v1/sessions/{B}/context"),
+        format!("/v1/sessions/{A}/events-since"),
+        format!("/v1/sessions/{A}/prompt?runtime=other"),
+    ] {
+        assert_eq!(ready(scope.read(&path)).unwrap_err().status, 401);
+    }
+    let own = format!("/v1/sessions/{A}/context");
+    assert_eq!(source.context_reads.get(), 0);
+    let Body::Bytes(bytes) = ready(scope.read(&own)).unwrap().body else {
+        panic!("expected context")
+    };
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap()["session_id"],
+        A
+    );
+    assert_eq!(source.context_reads.get(), 1);
+    let mut stream = ready(scope.stream(0)).unwrap();
+    assert_eq!(source.reads.get(), 1);
+    assert_eq!(gw.events().activity_counts().0, 1);
+    live.set(false);
+    assert_eq!(ready(scope.read(&own)).unwrap_err().status, 401);
+    assert_eq!(source.context_reads.get(), 1);
+    assert!(matches!(ready(scope.stream(0)), Err(error) if error.status == 401));
+    assert_eq!(source.reads.get(), 1);
+    assert_eq!(
+        stream
+            .as_mut()
+            .poll_next(&mut Context::from_waker(Waker::noop())),
+        Poll::Ready(None)
+    );
+    assert_eq!(gw.events().activity_counts().0, 0);
+}
+
+#[test]
+fn revocation_stops_a_suspended_extension_stream_open() {
+    let (gw, source) = sessions();
+    let live = Rc::new(Cell::new(true));
+    let scope = gw
+        .extension_session(A, {
+            let live = live.clone();
+            Rc::new(move || live.get())
+        })
+        .unwrap();
+    assert!(
+        gw.events()
+            .hold_notice(A, vis_events::Fields::new())
+            .is_none()
+    );
+    source.pause_notice.set(true);
+    let mut open = std::pin::pin!(scope.stream(0));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(open.as_mut().poll(&mut cx).is_pending());
+    assert_eq!(source.published.get(), 0);
+    live.set(false);
+    assert!(matches!(open.as_mut().poll(&mut cx), Poll::Ready(Err(error)) if error.status == 401));
+    assert_eq!(source.published.get(), 0);
+    assert_eq!(gw.events().activity_counts().0, 0);
+    let next = gw.extension_session(A, Rc::new(|| true)).unwrap();
+    let _stream = ready(next.stream(0)).unwrap();
+    assert_eq!(source.published.get(), 1);
 }
 
 fn open_stream(gw: &Gateway) -> (events::ByteStream, String) {

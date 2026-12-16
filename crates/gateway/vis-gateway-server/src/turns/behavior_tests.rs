@@ -1943,7 +1943,9 @@ fn idle_reaping_preserves_a_watched_session_then_repairs_from_the_store() {
         let cursor = h.gateway.events().head(&sid).unwrap();
         let watched = h
             .gateway
-            .extension_session_stream(&sid, i64::try_from(cursor).unwrap())
+            .extension_session(&sid, Rc::new(|| true))
+            .unwrap()
+            .stream(i64::try_from(cursor).unwrap())
             .await
             .unwrap();
 
@@ -1969,7 +1971,13 @@ fn idle_reaping_preserves_a_watched_session_then_repairs_from_the_store() {
                 .is_some_and(|rows| rows.contains_key(&sid))
         );
 
-        let mut reconnected = h.gateway.extension_session_stream(&sid, 0).await.unwrap();
+        let mut reconnected = h
+            .gateway
+            .extension_session(&sid, Rc::new(|| true))
+            .unwrap()
+            .stream(0)
+            .await
+            .unwrap();
         let mut next = async || {
             let bytes = std::future::poll_fn(|cx| reconnected.as_mut().poll_next(cx))
                 .await

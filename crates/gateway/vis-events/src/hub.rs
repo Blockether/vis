@@ -201,6 +201,24 @@ impl Hub {
             .unwrap_or_default()
     }
 
+    /// Return notices whose flush was interrupted. Newer notices win by ID.
+    pub fn restore_notices(&self, sid: &str, mut pending: Vec<Fields>) {
+        let mut state = self.state.borrow_mut();
+        if pending.is_empty() || !state.sessions.contains_key(sid) {
+            return;
+        }
+        let held = state.held_notices.entry(sid.into()).or_default();
+        pending.retain(|row| {
+            !held
+                .iter()
+                .any(|new| new.get("notice_id") == row.get("notice_id"))
+        });
+        pending.append(held);
+        let excess = pending.len().saturating_sub(20);
+        pending.drain(..excess);
+        *held = pending;
+    }
+
     /// A live client has the session open: an attach watch or a session stream.
     pub fn is_watched(&self, sid: &str) -> bool {
         Self::watched(&self.state.borrow(), sid)

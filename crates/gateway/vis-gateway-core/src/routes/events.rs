@@ -226,27 +226,139 @@ impl Request {
     }
 }
 
+/// A host-authorized read of one extension session. Not a user credential.
+pub struct ExtensionSession<'a> {
+    gateway: &'a Gateway,
+    sid: &'a str,
+    current: Rc<dyn Fn() -> bool>,
+}
+
 impl Gateway {
-    /// Open the internal event source for the session bound by the extension host.
-    /// The caller checks the worker's ownership before opening the source.
-    pub async fn extension_session_stream(
-        &self,
-        sid: &str,
-        cursor: i64,
-    ) -> Result<ByteStream, ApiError> {
-        if !self.services().events.load_session(sid).await? {
-            return Err(unknown_session(Some(sid)));
+    /// The host must supply its bound session and the liveness of that activation.
+    /// Never construct this authority from guest arguments or transport metadata.
+    pub fn extension_session<'a>(
+        &'a self,
+        sid: &'a str,
+        current: Rc<dyn Fn() -> bool>,
+    ) -> Result<ExtensionSession<'a>, ApiError> {
+        if !crate::routes::common::valid_uuid(sid) || !current() {
+            return Err(crate::unauthorized());
         }
-        let clock = Rc::new(EventClock(self.ports().clock.clone()));
-        let subscription =
-            self.events()
-                .subscribe_raw((sid.to_owned(), cursor), clock.wall_ms(), None);
-        self.flush_session_notices(sid, clock.wall_ms()).await?;
-        Ok(Box::pin(Sse::raw(subscription, clock)))
+        Ok(ExtensionSession {
+            gateway: self,
+            sid,
+            current,
+        })
+    }
+}
+
+impl std::fmt::Debug for ExtensionSession<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ExtensionSession(..)")
+    }
+}
+
+impl ExtensionSession<'_> {
+    fn check(&self) -> Result<(), ApiError> {
+        if (self.current)() {
+            Ok(())
+        } else {
+            Err(crate::unauthorized())
+        }
     }
 
+    async fn while_current<T>(
+        &self,
+        work: impl std::future::Future<Output = T>,
+    ) -> Result<T, ApiError> {
+        let mut work = std::pin::pin!(work);
+        std::future::poll_fn(|cx| match self.check() {
+            Ok(()) => work.as_mut().poll(cx).map(Ok),
+            Err(error) => Poll::Ready(Err(error)),
+        })
+        .await
+    }
+
+    /// Forward only the three session reads exposed by the package SDK.
+    pub async fn read(&self, path: &str) -> Result<Response, ApiError> {
+        self.check()?;
+        let tail = path
+            .strip_prefix("/v1/sessions/")
+            .and_then(|path| path.strip_prefix(self.sid));
+        if !matches!(tail, Some("" | "/context" | "/prompt")) {
+            return Err(crate::unauthorized());
+        }
+        if !self.gateway.ready() {
+            return Err(ApiError::new(
+                503,
+                "store-starting",
+                "The gateway store is starting.",
+            ));
+        }
+        let mut req = Request::new("GET", path);
+        req.admission = Some(crate::Admission::ExtensionRead);
+        let result = self
+            .while_current(self.gateway.route(&req, Some(Method::Get)))
+            .await?;
+        self.check()?;
+        result
+    }
+
+    pub async fn stream(&self, cursor: i64) -> Result<ByteStream, ApiError> {
+        self.check()?;
+        let gw = self.gateway;
+        let known = self
+            .while_current(gw.services().events.load_session(self.sid))
+            .await??;
+        self.check()?;
+        if !known {
+            return Err(unknown_session(Some(self.sid)));
+        }
+        let clock = Rc::new(EventClock(gw.ports().clock.clone()));
+        let subscription =
+            gw.events()
+                .subscribe_raw((self.sid.to_owned(), cursor), clock.wall_ms(), None);
+        self.while_current(gw.flush_session_notices(self.sid, clock.wall_ms()))
+            .await??;
+        self.check()?;
+        let mut stream = Some(Sse::raw(subscription, clock));
+        let current = self.current.clone();
+        let Body::Stream(stream) = Body::from_poll(move |cx| {
+            if !current() {
+                stream = None;
+            }
+            stream
+                .as_mut()
+                .map_or(Poll::Ready(None), |stream| Pin::new(stream).poll_next(cx))
+        }) else {
+            unreachable!()
+        };
+        Ok(stream)
+    }
+}
+
+struct NoticeBatch<'a> {
+    hub: &'a vis_events::Hub,
+    sid: &'a str,
+    pending: VecDeque<vis_events::Fields>,
+}
+
+impl Drop for NoticeBatch<'_> {
+    fn drop(&mut self) {
+        self.hub
+            .restore_notices(self.sid, std::mem::take(&mut self.pending).into());
+    }
+}
+
+impl Gateway {
     async fn flush_session_notices(&self, sid: &str, stamp: u64) -> Result<(), ApiError> {
-        for notice in self.events().take_notices(sid) {
+        let hub = self.events();
+        let mut batch = NoticeBatch {
+            hub,
+            sid,
+            pending: hub.take_notices(sid).into(),
+        };
+        while let Some(notice) = batch.pending.front().cloned() {
             self.services()
                 .events
                 .publish_view(
@@ -257,6 +369,7 @@ impl Gateway {
                     false,
                 )
                 .await?;
+            batch.pending.pop_front();
         }
         Ok(())
     }

@@ -10,7 +10,10 @@ use std::{
 };
 use tokio::time::{Instant, sleep_until, timeout};
 use vis_codec::base64::base64_encode;
-use vis_gateway_core::{Gateway, events::ByteStream, ports::LocalBoxFuture};
+use vis_gateway_core::{
+    events::{ByteStream, ExtensionSession},
+    ports::LocalBoxFuture,
+};
 use vis_guest::{CallId, HostResult};
 
 const MAX_STREAMS: usize = 4;
@@ -192,14 +195,13 @@ impl Drop for Reservation<'_> {
 impl Streams {
     pub(super) async fn call(
         &self,
-        gateway: &Gateway,
-        session: &str,
+        scope: ExtensionSession<'_>,
         call: CallId,
         door: Door,
         payload: Value,
     ) -> HostResult {
         self.command(call, door, payload, |cursor| async move {
-            match gateway.extension_session_stream(session, cursor).await {
+            match scope.stream(cursor).await {
                 Ok(stream) => (200, "text/event-stream", Source::Events(stream)),
                 Err(error) => (
                     error.status,
