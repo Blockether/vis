@@ -746,7 +746,7 @@ export function TranscriptOutline({
             </div>
             <JustifiedProse
               enabled={!preview.entry.isCouncilNote}
-              className={`mt-1 text-body text-dialog-foreground ${preview.entry.isCouncilNote ? 'truncate font-semibold' : 'line-clamp-3 italic'}`}
+              className={`mt-1 text-body text-dialog-foreground ${preview.entry.isCouncilNote ? 'truncate font-semibold' : 'line-clamp-3 text-justify italic'}`}
             >
               {preview.entry.label}
             </JustifiedProse>
