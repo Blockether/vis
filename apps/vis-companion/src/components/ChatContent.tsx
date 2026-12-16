@@ -5443,6 +5443,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   turn,
   agentName = 'Vis',
   streaming = false,
+  awaitingFooter = false,
   progressLabel,
   providerWait,
   blockBusy,
@@ -5462,6 +5463,8 @@ export const AssistantMessage = memo(function AssistantMessage({
   turn: TranscriptTurn;
   agentName?: string;
   streaming?: boolean;
+  /** Keep the phase line’s space until the saved turn supplies its footer. */
+  awaitingFooter?: boolean;
   progressLabel?: string;
   /** The silence of the model in the running provider attempt. */
   providerWait?: ProviderWait;
@@ -5641,6 +5644,8 @@ export const AssistantMessage = memo(function AssistantMessage({
             startedAt={turn.created_at}
             still={settled}
           />
+        ) : awaitingFooter && !meta ? (
+          <div className="mt-5 h-(--text-ui--line-height)" aria-hidden="true" />
         ) : null}
         {meta && (
           <footer className="mt-5 min-w-0 text-right font-mono text-chip text-footer-muted mouse:text-meta">

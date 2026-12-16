@@ -2709,6 +2709,20 @@ export function SessionScreen({
     };
   }, [syncJump]);
 
+  // WebKit can lay out the transcript while React is replacing an answer's DOM.
+  // Hold the old scroll range through that commit so it cannot clamp the reader
+  // to the end of the history before the replacement has been laid out.
+  const holdTranscriptHeight = useCallback(() => {
+    const column = transcriptRef.current;
+    if (column && !column.style.minHeight) column.style.minHeight = `${column.offsetHeight}px`;
+  }, []);
+  useLayoutEffect(() => {
+    const column = transcriptRef.current;
+    if (!column?.style.minHeight) return;
+    void column.offsetHeight;
+    column.style.minHeight = '';
+  }, [runningTurn, settlingTurn, turns]);
+
   const handOverSettledRow = useCallback(
     (row: TranscriptTurn) => {
       const streamed = runningTurnRef.current;
@@ -2717,6 +2731,7 @@ export function SessionScreen({
       if (stoppedTurnRow(row)) {
         setCancelledTurnSnapshots((current) => withStoppedWork(current, streamed));
       }
+      holdTranscriptHeight();
       endedTurnIdsRef.current.add(tid);
       runningTurnRef.current = null;
       client.rememberRunningTurn(sid, null);
@@ -2727,17 +2742,18 @@ export function SessionScreen({
       setRunningTurn(null);
       followThroughHandover();
     },
-    [client, sid, widenWindowForHandover, followThroughHandover],
+    [client, sid, holdTranscriptHeight, widenWindowForHandover, followThroughHandover],
   );
 
   const handOverRetainedRow = useCallback((row: TranscriptTurn) => {
     const held = settlingTurnRef.current;
     if (!held || held.id !== row.turn_id) return;
     if (stoppedTurnRow(row)) setCancelledTurnSnapshots((current) => withStoppedWork(current, held));
+    holdTranscriptHeight();
     setHandedOverRowId(row.turn_id);
     settlingTurnRef.current = null;
     setSettlingTurn(null);
-  }, []);
+  }, [holdTranscriptHeight]);
 
   const proveHistory = useCallback((rows: readonly TranscriptTurn[] | null) => {
     const recovery = subscriptions.recovery(sid);
@@ -3450,6 +3466,7 @@ export function SessionScreen({
       // The terminal frame IS the end of the turn; that claim needs no transcript.
       // Mirrors the TUI's independent terminal path.
       if (streamedTurn && ownsTerminal(streamedTurn) && !streamedTurn.terminalConfirmed) {
+        holdTranscriptHeight();
         const next: ScreenRunningTurn = {
           ...streamedTurn,
           status: terminalStatus(type),
@@ -3933,6 +3950,7 @@ export function SessionScreen({
     restoreCancelledQueued,
     handOverSettledRow,
     handOverRetainedRow,
+    holdTranscriptHeight,
     rememberAttachmentRows,
     updateRunningTurn,
   ]);
@@ -5971,6 +5989,7 @@ export function SessionScreen({
           agentName={sessionAgentName}
           turn={runningTurnAsTranscriptTurn(paintedRunningTurn ?? runningTurn)}
           streaming={runningTurn.status === 'running'}
+          awaitingFooter={runningTurn.status === 'completed'}
           progressLabel={runningTurnPhase(
             paintedRunningTurn ?? runningTurn,
             connected,
@@ -7157,11 +7176,6 @@ export function SessionScreen({
                   </div>
                 )}
 
-                {showPrediction && (
-                  <Button type="button" className="max-w-full truncate" onClick={acceptPrediction}>
-                    {prediction}
-                  </Button>
-                )}
                 {/* ONE pitch for the whole strip: 32px boxes 4px apart, which is exactly
                   the invisible touch reach every ComposerButton carries, so the controls
                   sit close together and no two targets overlap. */}
@@ -7387,6 +7401,12 @@ export function SessionScreen({
                     }}
                   />
                   </div>
+                  {/* An arriving suggestion must not take a line from the transcript. */}
+                  {showPrediction && (
+                    <Button type="button" className="h-8 min-w-0 max-w-1/3 shrink-0 px-2 mouse:h-7" title={prediction} onClick={acceptPrediction}>
+                      <span className="truncate">{prediction}</span>
+                    </Button>
+                  )}
 
                   {/* The action rail keeps a CONSTANT footprint. Send and stop used to
                     mount and unmount independently, so starting a turn, typing during

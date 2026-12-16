@@ -123,6 +123,7 @@ function makeGateway(protocol, capabilityFixture, frameTemplates, files, { turns
   let firstPageReads = 0;
   let forkPosts = 0;
   let target;
+  let completed;
   let origin;
   const send = (stream, event) => stream.write(`data: ${JSON.stringify(event)}\n\n`);
   const server = createServer((request, response) => {
@@ -191,6 +192,7 @@ function makeGateway(protocol, capabilityFixture, frameTemplates, files, { turns
     });
     if (path === '/v1/router') return json({ providers: [] });
     if (path === '/v1/apps') return json({ views: [] });
+    if (path === `${API}/app-launchers`) return json({ apps: [] });
     if (path === '/v1/session-groups') return json({
       project_id: null, groups: [], total: 0, session_total: 0, has_more: false,
       limit: url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : null,
@@ -231,6 +233,10 @@ function makeGateway(protocol, capabilityFixture, frameTemplates, files, { turns
       return json({ message: 'Fork recorded by benchmark' }, 409);
     }
     if (path === `${API}/forks`) return json({ turns: turns.map(({ iterations, ...point }) => point) });
+    if (path === `${API}/turns/${LIVE}` && completed && url.searchParams.has('wait_ms')) {
+      await sleep(350);
+      return json(completed);
+    }
     if (path.startsWith(`${API}/turns/`) && url.searchParams.get('include') === 'trace') {
       const turn = turns.find(({ turn_id }) => path.endsWith(`/${turn_id}`));
       return json({ trace: { iterations: turn?.iterations ?? [] } });
@@ -269,7 +275,7 @@ function makeGateway(protocol, capabilityFixture, frameTemplates, files, { turns
       await closed;
     },
     get attached() { return Boolean(target); },
-    startReplay({ countdown = 0 } = {}) {
+    startReplay({ countdown = 0, separator = () => ' ' } = {}) {
       const stream = target;
       assert(stream && !stream.destroyed, 'No active subscription for the benchmark session');
       const [start, block, delta] = frameTemplates;
@@ -284,13 +290,25 @@ function makeGateway(protocol, capabilityFixture, frameTemplates, files, { turns
       };
       emit({ ...start, position: turns.at(-1).position + 1, request: 'Benchmark live request', created_at: now, started_at: now + countdown });
       emit({ ...block, block: { ...block.block, id: block_id } });
-      return (count) => {
+      let markdown = '';
+      const step = (count) => {
         for (let n = 0; n < count; n++) {
-          const text = deltaToken(++index) + ' ';
+          const text = deltaToken(++index) + separator(index);
           emit({ ...delta, block_id, offset, text });
           offset += text.length;
+          markdown += text;
         }
       };
+      step.finish = () => {
+        const content = [{ id: 'final-prose', type: 'prose', markdown }];
+        completed = { turn_id: LIVE, status: 'completed', position: turns.length + 1,
+          created_at: now, completed_at: clock(), duration_ms: clock() - now,
+          request: 'Benchmark live request', content, iteration_count: 1,
+          trace: { iterations: [{ position: 1, assistant_prose: markdown, forms: [] }] } };
+        emit({ schema: 1, type: 'turn.completed', status: 'completed', content });
+      };
+      step.suggest = () => emit({ schema: 1, type: 'session.prompt_suggested', text: 'Try another example' });
+      return step;
     },
     async replay() {
       const step = this.startReplay();
