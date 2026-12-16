@@ -33,6 +33,18 @@ struct GatewayReply {
     content: String,
 }
 
+#[cfg(test)]
+#[test]
+fn decision_refusal_keeps_the_gateway_reason() {
+    let reply = GatewayReply {
+        status: 409,
+        content: crate::base64::encode(br#"{"error":{"type":"error","reason":"model-not-installed","message":"Install the projector."}}"#),
+    };
+    assert!(
+        matches!(reply.json(), Err(Error::Handler(fault)) if fault.code == "model-not-installed")
+    );
+}
+
 impl GatewayReply {
     fn json(self) -> Result<Value> {
         let bytes = crate::base64::decode(&self.content).ok_or(Error::InvalidResult)?;
@@ -48,6 +60,7 @@ impl GatewayReply {
         let text = |key: &str| error.get(key).and_then(Value::as_str).map(str::to_owned);
         Err(Error::fault(
             text("code")
+                .or_else(|| text("reason"))
                 .or_else(|| text("type"))
                 .unwrap_or_else(|| format!("http-{}", self.status)),
             text("message").unwrap_or_else(|| format!("The gateway answered {}.", self.status)),

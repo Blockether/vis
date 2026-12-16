@@ -127,6 +127,7 @@ pub enum DecisionRefusal {
     UnknownModel,
     UnknownArtifact,
     ModelNotInstalled,
+    ProjectorNotInstalled,
     LicenseRequired,
     InvalidBundle,
     CapacityExceeded,
@@ -158,6 +159,11 @@ impl From<DecisionRefusal> for ApiError {
                 "Read and accept the LFM Open License before downloading this model.",
             ),
             ModelNotInstalled => (409, "model-not-installed", "Install the decision model."),
+            ProjectorNotInstalled => (
+                409,
+                "model-not-installed",
+                "D3 images require the projector. Run `vis decisions models download --model d3-edge --projector`.",
+            ),
             InvalidBundle => (
                 422,
                 "invalid-bundle",

@@ -382,6 +382,9 @@ fn decide<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
             .ok_or(Refusal::UnknownModel)?;
         let input = input((*name).into(), &body)?;
         if !residency(g, name).await?.installed {
+            if *name == DEFAULT_MODEL && !input.images.is_empty() {
+                return Err(Refusal::ProjectorNotInstalled.into());
+            }
             return Err(Refusal::ModelNotInstalled.into());
         }
         let answer = if input.questions.is_empty() {

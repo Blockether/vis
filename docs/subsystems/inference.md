@@ -55,4 +55,4 @@ The pinned speech manifest lists exact revisions, checksums, licenses and voice 
 
 Status endpoints report readiness. Curl file sampling and tar buffering can make progress jump.
 
-For local decisions, `vis-inference-c` loads `libllama` on demand. One model is resident at a time. D3 Edge accepts text and JSON. Liquid D1 also accepts images, and Omni accepts WAV. Send requests to `POST /v1/systemone`. See [Decision models](../../resources/vis-docs/decision-models.md) for installation, limits and examples.
+For local decisions, `vis-inference-c` loads `libllama` on demand. One model is resident at a time. D3 Edge accepts text and JSON, plus images with the optional projector. Liquid D1 also accepts images, and Omni accepts WAV. Send requests to `POST /v1/systemone`. See [Decision models](../../resources/vis-docs/decision-models.md) for installation, limits and examples.

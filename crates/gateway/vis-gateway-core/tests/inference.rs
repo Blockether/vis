@@ -715,6 +715,10 @@ impl Inference for Models {
             assert_eq!(work.model_id, "d3-edge");
             assert_eq!(work.precision, Precision::Int8);
 
+            if !work.input.images.is_empty() {
+                assert_eq!(work.input.images, vec![b"\x89PNG\r\n\x1a\n".to_vec()]);
+                return Err(DecisionRefusal::ProjectorNotInstalled);
+            }
             let q = &work.input.questions[0];
             match q.id.as_str() {
                 "routing" => {
@@ -1155,6 +1159,11 @@ fn decision_ports_keep_json_state_and_typed_local_refusals() {
         decide(json!({"model":"d3-edge","state":state,
         "questions":{"check":{"type":"score","criteria":["off","on"], "instructions":"Judge the state"}}}))
     };
+    let photo = json!({"model":"d3-edge", "state":null,"task":"intent","images":["data:image/png;base64,iVBORw0KGgo="]});
+    assert_schema("gateway", "decision_request", &photo);
+    let missing = decision(&g, decide(photo), 409, "model-not-installed");
+    assert_eq!(missing["is_public"], true);
+    assert!(missing["message"].as_str().unwrap().contains("--projector"));
     decision(&g, local("shutdown"), 503, "unavailable");
     let long = refusal(&g, local("too large"), 400, "input-too-long");
     assert_eq!(long["is_public"], true);
