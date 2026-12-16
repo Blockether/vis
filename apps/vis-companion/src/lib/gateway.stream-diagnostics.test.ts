@@ -215,6 +215,25 @@ describe('attach stream diagnostics', () => {
     expect(onClosed).toHaveBeenCalledOnce();
   });
 
+  it.each(['AbortError', 'NetworkError'])('handles %s when cancelling a retired reader', async (name) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = new DOMException('reader stopped', name);
+    const cancel = vi.fn(async () => { throw error; });
+    const body = new ReadableStream<Uint8Array>({ cancel });
+    vi.stubGlobal('fetch', async () => ({ ok: true, status: 200, body }));
+    try {
+      subscribe();
+      await vi.advanceTimersByTimeAsync(0);
+      stop?.();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(cancel).toHaveBeenCalledOnce();
+      if (name === 'AbortError') expect(warn).not.toHaveBeenCalled();
+      else expect(warn).toHaveBeenCalledWith('Gateway attach reader cancellation failed', error);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('releases the old reader without waiting for a stuck cancel', async () => {
     const cancel = vi.fn(() => new Promise<never>(() => {}));
     const body = new ReadableStream<Uint8Array>({

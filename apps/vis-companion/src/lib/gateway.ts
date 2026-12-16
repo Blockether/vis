@@ -7496,9 +7496,10 @@ export class GatewayClient {
           if (stallTimer) clearTimeout(stallTimer);
           attempt.abort();
           // WebKit can leave cancel pending after a handoff. Release without waiting.
-          void reader?.cancel?.().catch((error: unknown) =>
-            console.warn('Gateway attach reader cancellation failed', error),
-          );
+          void reader?.cancel?.().catch((error: unknown) => {
+            if (error instanceof DOMException && error.name === 'AbortError') return;
+            console.warn('Gateway attach reader cancellation failed', error);
+          });
           try {
             reader?.releaseLock?.();
           } catch (error) {
