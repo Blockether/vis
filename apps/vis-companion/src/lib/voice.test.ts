@@ -123,6 +123,24 @@ function dictationAudio() {
   });
 }
 
+it('skips superseded previews but not their audio when recognition falls behind', async () => {
+  const feed = dictationAudio();
+  let done!: () => void;
+  const onPreview = vi.fn((_wav: Blob) => new Promise<void>((resolve) => { done = resolve; }));
+  const recording = await startWavRecording({ onSegment: async () => {}, onPreview });
+  feed(1);
+  for (let i = 0; i < 8; i++) feed(0.75);
+  expect(onPreview).toHaveBeenCalledTimes(1);
+  done();
+  await vi.waitFor(() => expect(onPreview).toHaveBeenCalledTimes(2));
+  expect(onPreview.mock.calls.map(([wav]) => wav.size)).toEqual([44 + 32000, 44 + 7 * 32000]);
+  const tail = recording.stop();
+  feed(0.25);
+  done();
+  expect((await tail).size).toBe(44 + 7.25 * 32000);
+  expect(onPreview).toHaveBeenCalledTimes(2);
+});
+
 it('starts previewing at one second and catches up without waiting for another frame', async () => {
   const feed = dictationAudio();
   let done!: () => void;

@@ -3074,8 +3074,7 @@ export function SessionScreen({
   }, [voicePreview, voicePhase, prompt, revealComposerEnd]);
   const dictatedRef = useRef(false);
   const appendDictation = useCallback((words: string) => {
-    // An empty final pass must not erase words already visible in the editor.
-    const text = words.trim() || provisional.current?.words;
+    const text = words.trim();
     if (!text) return;
     setPrompt((current) => withDictation(current, text));
     dictatedRef.current = true;
@@ -3113,7 +3112,9 @@ export function SessionScreen({
         // A transcript that comes back empty is a REAL outcome (a muted or
         // hijacked mic records perfect silence), so it has to say so: dropping it
         // silently is what makes the button feel dead.
-        appendDictation(text);
+        // Stop covers the entire unfinished phrase. A retry owns a separate recording.
+        const fallback = options.isOutboxRetry ? '' : provisional.current?.words ?? '';
+        appendDictation(text || fallback);
         if (!dictatedRef.current) {
           setComposerNotice('No speech recognised — nothing was captured.');
         }
@@ -4597,6 +4598,7 @@ export function SessionScreen({
     voiceAcquisitionRef.current = operation;
     setVoiceStarting(true);
     let recording: WavRecording | null = null;
+    let latest: { bytes: number; words: string } | undefined;
     const decode = async (wav: Blob, signal: AbortSignal, preview: boolean) => {
       // Frames can arrive while the voice model is still being checked.
       await acquisition;
@@ -4605,12 +4607,19 @@ export function SessionScreen({
       const engine = await chosenAsrEngine(capabilities);
       const transcript = await client.transcribeVoice(sid, wav, { signal, engine });
       if (stale()) throw new DOMException('Dictation ended', 'AbortError');
+      const words = transcript.text.trim();
       if (preview) {
-        if (transcript.text.trim()) setVoicePreview(transcript.text.trim());
-      } else {
-        appendDictation(transcript.text);
-        setVoicePreview('');
+        if (words) {
+          latest = { bytes: wav.size, words };
+          setVoicePreview(words);
+        }
+        return;
       }
+      // Same PCM origin and format. A pause can put the cut before the preview's
+      // end, in which case some of its words still belong to the next window.
+      appendDictation(words || (latest && latest.bytes <= wav.size ? latest.words : ''));
+      latest = undefined;
+      setVoicePreview('');
     };
     const acquire = async () => {
       recording = await startWavRecording({

@@ -80,6 +80,36 @@ describe('a press on the microphone during dictation', () => {
     expect(voice.stop).not.toHaveBeenCalled();
   });
 
+  it('ignores a superseded preview that returns after the final text', async () => {
+    const { transcribeVoice, mic } = await startDictation();
+    const options = vi.mocked(startWavRecording).mock.calls.at(-1)?.[0];
+    const preview = deferred<{ text: string }>();
+    const controller = new AbortController();
+    transcribeVoice.mockReturnValueOnce(preview.promise);
+    const pending = options!.onPreview!(new Blob(['partial']), controller.signal);
+    await waitFor(() => expect(transcribeVoice).toHaveBeenCalledTimes(1));
+    controller.abort();
+    fireEvent.click(mic);
+    await waitFor(() => expect(editor().value).toBe('Spoken words'));
+    preview.resolve({ text: 'Old reading' });
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(editor().value).toBe('Spoken words');
+  });
+
+  it('never commits a longer preview as the result of a shorter cut', async () => {
+    const { transcribeVoice, mic } = await startDictation();
+    const options = vi.mocked(startWavRecording).mock.calls.at(-1)?.[0];
+    const signal = new AbortController().signal;
+    transcribeVoice.mockResolvedValueOnce({ text: 'Tak, tak.' });
+    await act(async () => options!.onPreview!(new Blob(['silence, speech']), signal));
+    transcribeVoice.mockResolvedValueOnce({ text: '' });
+    await act(async () => options!.onSegment!(new Blob(['silence']), signal));
+    transcribeVoice.mockResolvedValueOnce({ text: 'Tak, tak.' });
+    fireEvent.click(mic);
+    await screen.findByRole('button', { name: /^Dictate message/ });
+    expect(editor().value).toBe('Tak, tak.');
+  });
+
   it('keeps recognised speech if the final decode returns no words', async () => {
     const { transcribeVoice, mic } = await startDictation();
     const options = vi.mocked(startWavRecording).mock.calls.at(-1)?.[0];

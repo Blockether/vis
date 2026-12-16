@@ -276,7 +276,34 @@ impl Outcome {
 
 enum Piece {
     Chunk(Vec<i16>),
+    WholeRecording,
     Broken,
+}
+
+/// The queue holds disjoint samples, not hypotheses. Decode its backlog once,
+/// without waiting for more speech or discarding a repeated word.
+async fn next_piece(
+    rx: &mut tokio::sync::mpsc::Receiver<Piece>,
+    control: &Control,
+    jobs: usize,
+) -> Option<Piece> {
+    let first = rx.recv().await?;
+    // A lone short chunk carries the padding required by the recognizer.
+    if control.stop.load(Ordering::Acquire) && (jobs > 0 || !rx.is_empty()) {
+        // The stopped WAV includes this unread tail. Skip obsolete preview jobs.
+        return Some(Piece::WholeRecording);
+    }
+    let Piece::Chunk(mut pcm) = first else {
+        return Some(first);
+    };
+    for _ in 0..rx.len() {
+        match rx.try_recv() {
+            Ok(Piece::Chunk(next)) => pcm.extend(next),
+            Ok(other) => return Some(other),
+            Err(_) => break,
+        }
+    }
+    Some(Piece::Chunk(pcm))
 }
 
 /// Transcribe the recording chunk by chunk and send each result to the app queue.
@@ -309,13 +336,13 @@ pub(super) async fn run(
         ..VoiceOptions::default()
     };
     let mut preview = Preview::default();
-    while let Some(piece) = rx.recv().await {
+    while let Some(piece) = next_piece(&mut rx, &control, outcome.jobs).await {
         let Piece::Chunk(pcm) = piece else {
             outcome.complete = false;
-            outcome
-                .error
-                .get_or_insert_with(|| "The recorder wrote no readable WAV audio".into());
-            continue;
+            if matches!(piece, Piece::Broken) {
+                outcome.error = Some("The recorder wrote no readable WAV audio".into());
+            }
+            break;
         };
         if !outcome.complete || control.cancel.load(Ordering::Acquire) {
             continue;
@@ -427,6 +454,44 @@ fn feed(path: &Path, stop: &AtomicBool, tx: &Sender<Piece>) {
 mod tests {
     use super::*;
     use std::io::Write as _;
+
+    #[tokio::test]
+    async fn a_slow_recognizer_gets_one_update_with_all_queued_samples() {
+        let (tx, mut rx) = channel(QUEUE);
+        for chunk in [vec![1, 2], vec![1, 2], vec![3]] {
+            tx.try_send(Piece::Chunk(chunk)).unwrap();
+        }
+        drop(tx);
+        let control = Control::default();
+        let Some(Piece::Chunk(samples)) = next_piece(&mut rx, &control, 1).await else {
+            panic!("missing audio");
+        };
+        assert_eq!(samples, [1, 2, 1, 2, 3]);
+        assert!(next_piece(&mut rx, &control, 2).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn stop_prefers_the_whole_file_to_pending_previews() {
+        let (tx, mut rx) = channel(QUEUE);
+        tx.try_send(Piece::Chunk(vec![1])).unwrap();
+        let control = Control::default();
+        control.stop.store(true, Ordering::Release);
+        assert!(matches!(
+            next_piece(&mut rx, &control, 1).await,
+            Some(Piece::WholeRecording)
+        ));
+    }
+
+    #[tokio::test]
+    async fn stop_keeps_the_padding_of_a_single_short_word() {
+        let (tx, mut rx) = channel(QUEUE);
+        tx.try_send(Piece::Chunk(ready(speech(MIN_TAIL)).unwrap()))
+            .unwrap();
+        let control = Control::default();
+        control.stop.store(true, Ordering::Release);
+        assert!(matches!(next_piece(&mut rx, &control, 0).await,
+            Some(Piece::Chunk(pcm)) if pcm.len() == MIN_TRANSCRIBE));
+    }
 
     #[test]
     fn live_corrections_replace_only_the_current_phrase() {
