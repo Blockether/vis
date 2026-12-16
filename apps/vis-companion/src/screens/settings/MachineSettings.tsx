@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { reserveAuthTab, watchAuth, type AuthTab, type AuthWatch } from '../../lib/oauth';
 import { homeifyPath } from '../../lib/path';
+import { Tabs } from '@/components/ui/tabs';
 import { SwipeActions, type SwipeAction } from '../../components/SwipeActions';
 
 import {
@@ -597,7 +598,7 @@ export function SettingRow({ toggle, busy, preview, head, error, onToggle, onPic
   );
 }
 
-const PROVIDERS_TITLE = 'LLM Providers';
+const MODELS_TITLE = 'Models';
 
 function routingLabel(row: Toggle) {
   if (row.id === 'model_routing') return 'Agents';
@@ -615,7 +616,7 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
   // A search keeps the rows that match by name or description, and a whole group that matches by title.
   const sections = settingsSections(groups);
   const modelRows = sections.find((group) => group.id === 'providers')?.toggles.filter((row) =>
-    row.editor === 'models' && hit(PROVIDERS_TITLE, 'Routing', routingLabel(row), row.label),
+    row.editor === 'models' && hit(MODELS_TITLE, 'Routing', routingLabel(row), row.label),
   ) ?? [];
   const catalog = sections.map((group) => group.id === 'providers'
     ? { ...group, toggles: group.toggles.filter((row) => row.editor !== 'models') }
@@ -643,7 +644,7 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
   const shown = catalog
     .map((group) => {
       const rows = group.toggles.filter((row) => !soundRows.includes(row) && !speechRows.includes(row));
-      const toggles = hit(group.title) || (isSkillGroup(group) && hit('Skills'))
+      const toggles = (group.id === 'providers' ? hit(MODELS_TITLE, 'Behavior') : hit(group.title)) || (isSkillGroup(group) && hit('Skills'))
         ? rows
         : filterSettings(rows, (toggle) => hit(toggle.label, toggle.description ?? ''));
       return { ...group, toggles };
@@ -662,7 +663,7 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
   const isNotificationsShown = hit('Notifications') || sounds.length > 0;
   const isSpeechShown = showSpeechGroup || speechOptions.length > 0;
   const isEnginesShown = isSpeechShown || isDecisionShown || engineRows.length > 0;
-  const isProvidersShown = hit(PROVIDERS_TITLE) || Boolean(providers?.toggles.length) || modelRows.length > 0;
+  const isProvidersShown = hit(MODELS_TITLE, 'Providers') || Boolean(providers?.toggles.length) || modelRows.length > 0;
   const isMcpShown = hit('MCP servers');
   const generalRows = general?.toggles.filter((toggle) => !toggle.is_experimental) ?? [];
   const experimentalRows = general?.toggles.filter((toggle) => toggle.is_experimental) ?? [];
@@ -928,21 +929,16 @@ export function MachineSettings({
           )}
           {/* Only a route from the model picker opens the band; else the bands context decides. */}
           {isProvidersShown && (
-            <ProvidersPanel
-              title={PROVIDERS_TITLE}
+            <ModelsPanel
+              showAccounts={!needle || 'models providers'.includes(needle)}
               defaultOpen={isProvidersOpen || undefined}
               client={client}
               machine={gateway.id ?? gateway.url}
               contextSessionId={contextSessionId}
               focusProviderId={focusProviderId}
-            >
-              {providers && settingRows(providers)}
-              {modelRows.length > 0 && (
-                <SettingsPanel title="Routing">
-                  {rowList(modelRows.map((row) => ({ ...row, label: routingLabel(row) })))}
-                </SettingsPanel>
-              )}
-            </ProvidersPanel>
+              routing={rowList(modelRows.map((row) => ({ ...row, label: routingLabel(row) })))}
+              behavior={providers && settingRows(providers)}
+            />
           )}
         </>
       )}
@@ -1907,16 +1903,17 @@ function maskedQuery(url: string): string {
  * and asks for verdicts, but never holds a token, verifier, or device code.
  * The exchange itself is `useProviderAuth`, shared with the router dialog.
  */
-function ProvidersPanel({
-  title,
+function ModelsPanel({
+  showAccounts,
   defaultOpen,
   client,
   machine,
   contextSessionId,
   focusProviderId,
-  children,
+  routing,
+  behavior,
 }: {
-  title: string;
+  showAccounts: boolean;
   defaultOpen?: boolean;
   client: GatewayClient;
   /** The paired machine's id. A new client of the same machine keeps a sign-in. */
@@ -1924,7 +1921,8 @@ function ProvidersPanel({
   /** The open session: its project decides the providers that only projects register (#410). */
   contextSessionId?: string;
   focusProviderId?: string;
-  children?: ReactNode;
+  routing: ReactNode;
+  behavior: ReactNode;
 }) {
   const auth = useProviderAuth(client, contextSessionId, machine);
   const { providers, err, note } = auth;
@@ -1933,22 +1931,14 @@ function ProvidersPanel({
   // `ProviderNotice`; only what has no row left to live in surfaces here.
   const fleetErr = unscopedMessage(err, providers);
   const fleetNote = unscopedMessage(note, providers);
-
-  return (
-    <SettingsSection
-      title={title}
-      defaultOpen={defaultOpen}
-      /* THE VERB RIDES THE BAND THAT NAMES WHAT IT ADDS, and it renders nothing
-         until the gateway has said something is addable — so the band asks for it
-         unconditionally and `AddProviderButton` answers with its own silence. */
-      action={
-        <AddProviderButton
-          auth={auth}
-          isOpen={isAdding}
-          onToggle={() => setIsAdding((open) => !open)}
-        />
-      }
-    >
+  const [tab, setTab] = useState('providers');
+  const choices = [];
+  if (showAccounts) choices.push({ id: 'providers', label: 'Providers' });
+  if (routing) choices.push({ id: 'routing', label: 'Routing' });
+  if (behavior) choices.push({ id: 'behavior', label: 'Behavior' });
+  const active = choices.some(({ id }) => id === tab) ? tab : choices[0]?.id;
+  const accounts = (
+    <div className="divide-y divide-edge">
       {(fleetErr || fleetNote) && (
         <div className="space-y-2 p-3 sm:p-4">
           {fleetErr && <Alert variant="destructive">{fleetErr.text}</Alert>}
@@ -1974,7 +1964,28 @@ function ProvidersPanel({
       )}
 
       <ProviderRows auth={auth} focusId={focusProviderId} />
-      {children}
+    </div>
+  );
+
+  return (
+    <SettingsSection
+      title={MODELS_TITLE}
+      defaultOpen={defaultOpen}
+      /* THE VERB RIDES THE BAND THAT NAMES WHAT IT ADDS, and it renders nothing
+         until the gateway has said something is addable — so the band asks for it
+         unconditionally and `AddProviderButton` answers with its own silence. */
+      action={active === 'providers' && (
+        <AddProviderButton
+          auth={auth}
+          isOpen={isAdding}
+          onToggle={() => setIsAdding((open) => !open)}
+        />
+      )}
+    >
+      <Tabs label={MODELS_TITLE} choices={choices} selected={active} onSelect={setTab}
+        className="space-y-0" bar={{ className: 'flex min-h-9 items-stretch border-b border-edge-strong bg-panel-2' }}>
+        {active === 'routing' ? routing : active === 'behavior' ? behavior : accounts}
+      </Tabs>
     </SettingsSection>
   );
 }

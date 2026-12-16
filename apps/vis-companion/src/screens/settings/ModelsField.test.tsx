@@ -52,25 +52,31 @@ it('shows subagent models separately even when the parent switches are off', () 
   expect(searchMachine(groups, 'Routing').modelRows).toEqual([models]);
   expect(searchMachine(groups, 'Subagents').modelRows).toEqual([models]);
   expect(result.isProvidersShown).toBe(true);
-  expect(searchMachine(groups, 'LLM Providers').modelRows).toEqual([models]);
+  expect(searchMachine(groups, 'Models').modelRows).toEqual([models]);
   expect(result.isEmpty).toBe(false);
 });
 
-it('groups routing under LLM Providers without an extra fold', async () => {
+it('separates provider accounts, routing and behavior in Models', async () => {
   const user = userEvent.setup();
   const routing = { ...fixture.row, id: 'model_routing', label: 'Model routing' } as unknown as Toggle;
   vi.spyOn(GatewayClient.prototype, 'cachedSettings').mockReturnValue(null);
   vi.spyOn(GatewayClient.prototype, 'settings').mockResolvedValue({
-    revision: 'models-1', groups: [{ id: 'providers', title: 'Providers', toggles: [routing, fixture.row as unknown as Toggle] }],
+    revision: 'models-1', groups: [{ id: 'providers', title: 'Providers', toggles: [routing, fixture.row as unknown as Toggle,
+      { id: 'fallback', type: 'boolean', label: 'Automatic provider fallback', enabled: true }] }],
   });
   vi.spyOn(GatewayClient.prototype, 'router').mockResolvedValue(fleet);
   vi.spyOn(GatewayClient.prototype, 'mcpServers').mockResolvedValue([]);
   render(<MachineSettings gateway={{ id: 'routing', url: 'http://127.0.0.1:7890', token: 'test' }}
     speechPrefs={DEFAULT_SPEECH_PREFS} onSpeechChange={async () => DEFAULT_SPEECH_PREFS} />);
-  const providers = await screen.findByRole('button', { name: 'Show LLM Providers' });
+  const providers = await screen.findByRole('button', { name: 'Show Models' });
   expect(screen.queryByText('Routing')).toBeNull();
   await user.click(providers);
-  expect(screen.getByRole('heading', { name: 'Routing' })).toBeVisible();
+  expect(screen.getByRole('tab', { name: 'Providers', selected: true })).toBeVisible();
+  expect(screen.queryByText('Automatic provider fallback')).toBeNull();
+  await user.click(screen.getByRole('tab', { name: 'Behavior' }));
+  expect(screen.getByText('Automatic provider fallback')).toBeVisible();
+  await user.click(screen.getByRole('tab', { name: 'Routing' }));
+  expect(screen.queryByText('Automatic provider fallback')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Show Routing' })).toBeNull();
   for (const name of ['Agents', 'Subagents']) {
     const button = screen.getByRole('button', { name: `Show ${name}` });
