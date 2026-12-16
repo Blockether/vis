@@ -2,13 +2,13 @@ import { useVisitState } from '../lib/review-memory';
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import type { GatewayClient } from '../lib/gateway';
 import type { FileSuggestion } from '../lib/types';
-import { ChevronIcon, CircleSlashIcon, CollapseAllIcon, ExpandAllIcon, FileTreeIcon, FileTypeIcon, HiddenFilesIcon, RefreshIcon } from './icons';
+import { ChevronIcon, CircleSlashIcon, CollapseAllIcon, ExpandAllIcon, FileTreeIcon, FileTypeIcon, FolderIcon, HiddenFilesIcon, RefreshIcon } from './icons';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 
 const TREE_LIMIT = 1000;
 const toggleClass = 'aria-expanded:bg-accent aria-expanded:text-accent-foreground aria-expanded:enabled:hover:text-accent-foreground';
-const rowClass = 'flex min-h-11 w-full items-center gap-1.5 rounded-md px-2 text-left hover:bg-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent mouse:min-h-7';
+const rowClass = 'flex min-h-8 w-full items-center gap-1.5 rounded-md px-2 text-left hover:bg-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent mouse:min-h-6';
 
 const badges = new Map([
   ['untracked', ['U', 'Untracked', 'text-ok']],
@@ -156,7 +156,8 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
                   if (open) next.delete(path); else next.add(path);
                   setExpanded(next);
                 }}>
-                <ChevronIcon open={open} className="size-4 shrink-0 text-dialog-hint" />
+                <ChevronIcon open={open} className="size-3 shrink-0 text-dialog-hint" />
+                <FolderIcon open={open} />
                 <span className="truncate">{name}</span>
                 <GitBadge status={folder.folders.get(name)?.status} />
               </Button>

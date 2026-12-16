@@ -186,6 +186,10 @@ function Mark({
  */
 export const MARK_NUDGE = 'translate-y-[2px]';
 
+export function FolderIcon({ open }: { open: boolean }) {
+  return <Mark icon={open ? FolderOpen : Folder} className="size-4 text-dialog-hint" />;
+}
+
 const sidebarMarks = { files: FolderOpen, review: GitPullRequest, processes: Terminal, live: Radio };
 
 export function SidebarTabIcon({ tab }: { tab: keyof typeof sidebarMarks }) {
