@@ -1,7 +1,7 @@
 import type { VariantProps } from 'class-variance-authority';
 import { forwardRef, type ComponentPropsWithoutRef, type CSSProperties } from 'react';
 import { cn } from '@/lib/utils';
-import { CloseButton } from './button';
+import { ButtonBase, CloseButton } from './button';
 import { toastFillVariants, toastTrackVariants, toastVariants } from './toast-variants';
 
 type ToastProps = ComponentPropsWithoutRef<'div'> & VariantProps<typeof toastVariants> & {
@@ -63,15 +63,15 @@ export const Toast = forwardRef<HTMLDivElement, ToastProps>(function Toast({
       )}
       {isPaged ? (
         <div className="flex items-center justify-end text-muted tabular-nums">
-          <button type="button" aria-label="Previous notice" title="Previous notice" className={turn} onClick={page.onPrevious}>
+          <ButtonBase type="button" aria-label="Previous notice" title="Previous notice" className={turn} onClick={page.onPrevious}>
             ‹
-          </button>
+          </ButtonBase>
           <span aria-label={`Notice ${page.index + 1} of ${page.total}`}>
             {page.index + 1}/{page.total}
           </span>
-          <button type="button" aria-label="Next notice" title="Next notice" className={turn} onClick={page.onNext}>
+          <ButtonBase type="button" aria-label="Next notice" title="Next notice" className={turn} onClick={page.onNext}>
             ›
-          </button>
+          </ButtonBase>
         </div>
       ) : null}
       {countdown ? (

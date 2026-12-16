@@ -1,3 +1,7 @@
+// The button owns the whole hit area, including the ink of its icon.
+export const buttonControlClass =
+  'cursor-pointer disabled:cursor-not-allowed aria-disabled:cursor-not-allowed [&_svg]:pointer-events-none';
+
 export const settingsRowHeight = 'min-h-11 mouse:min-h-8';
 
 // Icon controls never draw an enclosing border, ring or circular face. Keyboard

@@ -25,12 +25,44 @@
  */
 import { Slot } from '@radix-ui/react-slot';
 import type { VariantProps } from 'class-variance-authority';
-import { forwardRef, type ButtonHTMLAttributes, type ReactNode, type Ref } from 'react';
+import { forwardRef, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode, type Ref, type SyntheticEvent } from 'react';
 
 import { holdPageSelection, useTapPress } from '@/lib/use-tap-press';
 import { cn } from '@/lib/utils';
 import { ChevronIcon, CloseIcon, SidebarIcon } from '../icons';
+import { buttonControlClass } from './classes';
 import { buttonVariants, getButtonBehavior } from './button-variants';
+
+// Controls with their own gestures use the native event handlers unchanged.
+export const ButtonBase = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButtonElement> & {
+  asChild?: boolean;
+}>(function ButtonBase({ asChild, className, ...props }, ref) {
+  const Component = asChild ? Slot : 'button';
+  return <Component ref={ref} className={cn(buttonControlClass, className)} {...props} />;
+});
+
+// A native button is an atomic box. File paths in prose must wrap with the line.
+export function InlineButton({ onPress, className, ...props }: HTMLAttributes<HTMLSpanElement> & {
+  onPress: () => void;
+}) {
+  const press = (event: SyntheticEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    onPress();
+  };
+  return (
+    <span
+      {...props}
+      role="button"
+      tabIndex={0}
+      className={cn(buttonControlClass, className)}
+      onClick={press}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') press(event);
+      }}
+    />
+  );
+}
 
 type ButtonStyle = VariantProps<typeof buttonVariants>;
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & ButtonStyle & {
@@ -77,10 +109,10 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   );
   const handlers = asChild || nativeClick || behavior === 'native' ? { onClick, onPointerDown, onPointerUp } : tapPress;
   const defaultType = asChild || behavior === 'form' ? undefined : 'button';
-  const Component = asChild ? Slot : 'button';
 
   return (
-    <Component
+    <ButtonBase
+      asChild={asChild}
       ref={ref}
       data-slot="button"
       type={type ?? defaultType}
@@ -90,7 +122,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       {...props}
     >
       {asChild ? children : renderButtonContent(face, size, behavior === 'composer', holding, children)}
-    </Component>
+    </ButtonBase>
   );
 });
 Button.displayName = 'Button';

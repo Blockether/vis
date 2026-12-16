@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { cn } from '@/lib/utils';
+import { ButtonBase } from './button';
 import { iconControlClass } from './classes';
 import { IsNestedChoice } from './item-context';
 import { Text } from '@/components/ui/text';
@@ -26,9 +27,9 @@ export const Item = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButto
   size?: 'default' | 'sm';
   inset?: 'regular' | 'live-view';
 }>(function Item({ asChild = false, selected, variant, size, inset, className, ...props }, ref) {
-  const Component = asChild ? Slot : 'button';
   return (
-    <Component
+    <ButtonBase
+      asChild={asChild}
       ref={ref}
       type={asChild ? undefined : 'button'}
       data-slot="item"
@@ -122,22 +123,22 @@ export const ItemConfirm = forwardRef<HTMLDivElement, Omit<HTMLAttributes<HTMLDi
       <div
         className={cn('flex flex-1 items-stretch', (rowHeight === undefined || cost !== undefined) && 'min-h-12 mouse:min-h-8')}
       >
-        <button
+        <ButtonBase
           type="button"
           autoFocus
           className="flex flex-1 items-center justify-center bg-panel-2 font-mono text-ui font-bold text-dialog-hint transition-colors duration-150 enabled:hover:text-fg enabled:active:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 motion-reduce:transition-none"
           onClick={onKeep}
         >
           {keepLabel}
-        </button>
-        <button
+        </ButtonBase>
+        <ButtonBase
           type="button"
           disabled={isBusy}
           className="flex flex-1 items-center justify-center border-l border-err-edge bg-err-surface font-mono text-ui font-bold text-err-ink transition-colors duration-150 active:bg-err active:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-err/70 disabled:opacity-60 motion-reduce:transition-none"
           onClick={onConfirm}
         >
           {confirmLabel}
-        </button>
+        </ButtonBase>
       </div>
     </div>
   );
@@ -154,7 +155,6 @@ export const ItemChoice = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTM
   mark: ReactNode;
   variant?: 'row' | 'card' | 'bare';
 }>(function ItemChoice({ asChild = false, checked, mark, variant, className, children, ...props }, ref) {
-  const Component = asChild ? Slot : 'button';
   // An empty mark takes no space so the labels keep their alignment.
   const glyph = mark == null ? null : (
     <span aria-hidden="true" className="flex h-[1lh] shrink-0 items-center">
@@ -168,7 +168,8 @@ export const ItemChoice = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTM
     </span>
   );
   return (
-    <Component
+    <ButtonBase
+      asChild={asChild}
       ref={ref}
       type={asChild ? undefined : 'button'}
       data-slot="item-choice"
@@ -176,7 +177,7 @@ export const ItemChoice = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTM
       {...props}
     >
       {asChild ? <Slottable child={children}>{label}</Slottable> : label(children)}
-    </Component>
+    </ButtonBase>
   );
 });
 ItemChoice.displayName = 'ItemChoice';
@@ -202,9 +203,9 @@ export const ItemOption = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTM
   asChild?: boolean;
   selected?: boolean;
 }>(function ItemOption({ asChild = false, selected = false, className, ...props }, ref) {
-  const Component = asChild ? Slot : 'button';
   return (
-    <Component
+    <ButtonBase
+      asChild={asChild}
       ref={ref}
       type={asChild ? undefined : 'button'}
       data-slot="item-option"
@@ -257,7 +258,7 @@ export const ItemChoiceCell = forwardRef<HTMLButtonElement, ButtonHTMLAttributes
     : isNested ? 'pl-6 pr-3'
       : variant === 'list' ? 'px-3 sm:px-4' : 'px-3';
   const choice = (
-    <button
+    <ButtonBase
       ref={ref}
       type="button"
       data-slot="item-choice-cell"
@@ -307,13 +308,13 @@ export const ItemChoiceCell = forwardRef<HTMLButtonElement, ButtonHTMLAttributes
           {selected ? '●' : '○'}
         </span>
       )}
-    </button>
+    </ButtonBase>
   );
   if (!leadingAction) return choice;
 
   return (
     <div data-slot="item-choice-cell-layout" className="grid min-w-0 grid-cols-[2.5rem_minmax(0,1fr)]">
-      <button
+      <ButtonBase
         type="button"
         aria-label={leadingAction.label}
         disabled={leadingAction.disabled}
@@ -321,7 +322,7 @@ export const ItemChoiceCell = forwardRef<HTMLButtonElement, ButtonHTMLAttributes
         className={cn(iconControlClass, 'grid min-h-11 place-items-center transition-[background-color,color,transform,translate,scale,rotate] duration-150 active:scale-[0.99] disabled:opacity-45 motion-reduce:transition-none mouse:min-h-8', fill)}
       >
         {leadingAction.icon}
-      </button>
+      </ButtonBase>
       {choice}
     </div>
   );

@@ -12,19 +12,19 @@ const dimmed = 'disabled:border-edge disabled:bg-panel-2 disabled:text-muted';
 const textReach =
   'relative after:absolute after:inset-x-0 after:-top-[7px] after:-bottom-[7px] after:content-[""] mouse:after:content-none';
 const textBox =
-  'rounded-none border py-0.5 font-bold transition-[background-color,border-color,color,opacity,transform,translate,scale,rotate] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:cursor-not-allowed disabled:opacity-100 motion-reduce:transition-none';
+  'rounded-none border py-0.5 font-bold transition-[background-color,border-color,color,opacity,transform,translate,scale,rotate] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-100 motion-reduce:transition-none';
 const colorTransition = 'transition-colors duration-150 motion-reduce:transition-none';
 const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60';
 const iconBox =
   'grid size-8 shrink-0 place-items-center self-center after:absolute after:-inset-1.5 after:content-[""] mouse:after:content-none';
 const metaBox =
   'relative inline-flex min-h-8 min-w-11 items-center gap-1 py-1 text-left font-mono text-meta font-semibold uppercase tracking-normal after:absolute after:inset-x-0 after:-top-1.5 after:-bottom-1.5 after:content-[""] enabled:hover:text-accent-ink focus-visible:text-accent-ink focus-visible:outline-none mouse:min-h-7 mouse:min-w-7 mouse:after:content-none';
-const linkBox = 'min-w-0 text-left font-mono focus-visible:outline-none disabled:cursor-not-allowed';
+const linkBox = 'min-w-0 text-left font-mono focus-visible:outline-none';
 const proseLink = 'px-1 text-dialog-foreground enabled:hover:text-accent-ink focus-visible:bg-hover';
 const inlineLink =
   'relative select-none whitespace-nowrap after:absolute after:inset-x-0 after:-inset-y-3.5 after:content-[""] enabled:hover:underline focus-visible:underline mouse:after:content-none';
 const bandBox =
-  'grid shrink-0 place-items-center self-stretch whitespace-nowrap font-mono text-meta font-bold focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60 sm:text-ui mouse:text-meta';
+  'grid shrink-0 place-items-center self-stretch whitespace-nowrap font-mono text-meta font-bold focus-visible:outline-none disabled:opacity-60 sm:text-ui mouse:text-meta';
 const teamFocus = 'rounded-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent';
 
 // Button and IconButton: primary → default, secondary → outline, quiet → ghost,
@@ -67,7 +67,7 @@ export const buttonVariants = cva('', {
         colorTransition,
         focusRing,
       ],
-      close: [iconControlClass, colorTransition, 'grid shrink-0 items-center bg-transparent text-current disabled:cursor-not-allowed disabled:opacity-40'],
+      close: [iconControlClass, colorTransition, 'grid shrink-0 items-center bg-transparent text-current disabled:opacity-40'],
       sidebar: BAND_EDGE_CLASS,
       'load-more': 'text-dialog-hint',
       'load-more-error': 'text-err-ink',
@@ -80,7 +80,7 @@ export const buttonVariants = cva('', {
       // A compact agent row uses the same focus ring as a wide row.
       'agent-row': ['group py-1 text-left', teamFocus],
       // A 24px by 32px pager cell has a 36px by 44px target.
-      'pdf-pager': 'relative grid h-8 place-items-center bg-transparent font-bold text-current transition-colors duration-150 after:absolute after:-inset-1.5 after:content-[""] enabled:hover:bg-current/10 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-55 motion-reduce:transition-none',
+      'pdf-pager': 'relative grid h-8 place-items-center bg-transparent font-bold text-current transition-colors duration-150 after:absolute after:-inset-1.5 after:content-[""] enabled:hover:bg-current/10 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:opacity-55 motion-reduce:transition-none',
       // Month navigation keeps the same box for the arrows and Today.
       'calendar-nav': 'grid h-9 min-w-9 shrink-0 place-items-center px-1.5 text-dialog-hint outline-none transition-colors duration-150 hover:text-accent-ink focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent motion-reduce:transition-none mouse:h-7 mouse:min-w-7',
     },
@@ -134,7 +134,7 @@ export const buttonVariants = cva('', {
     },
     {
       variant: [...textFaces], size: [...iconSizes],
-      class: [iconControlClass, iconBox, colorTransition, 'items-center text-ui font-bold disabled:cursor-not-allowed disabled:text-muted'],
+      class: [iconControlClass, iconBox, colorTransition, 'items-center text-ui font-bold disabled:text-muted'],
     },
     // Align a header glyph with row chevrons. Keep its extra reach inside the edge.
     {

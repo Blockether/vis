@@ -1882,7 +1882,7 @@ function DiffToolbar({
         </span>
       )}
       <div className="diff-toolbar-controls">
-        <button
+        <Button variant="plain" nativeClick
           type="button"
           className="sr-only"
           data-diff-find
@@ -1892,7 +1892,7 @@ function DiffToolbar({
           onClick={onFind}
         />
         {actionsSlot ? createPortal(
-          <div className="flex items-center gap-2 text-dialog-hint [&_button]:grid [&_button]:size-8 [&_button]:place-items-center [&_button]:border-0 [&_button]:p-0 [&_button:enabled]:cursor-pointer [&_button:disabled]:cursor-not-allowed [&_button:enabled:hover]:bg-hover [&_button:enabled:hover]:text-white [&_button_svg]:pointer-events-none">
+          <div className="flex items-center gap-2 text-dialog-hint [&_button]:grid [&_button]:size-8 [&_button]:place-items-center [&_button]:border-0 [&_button]:p-0 [&_button:enabled:hover]:bg-hover [&_button:enabled:hover]:text-white">
             {[...iconActions, ...iconMenus].map((node) => <DiffCommand key={node.id} node={node} commands={commands} />)}
           </div>, actionsSlot,
         ) : iconActions.map((node) => (

@@ -2,6 +2,7 @@ import { memo, type ReactElement, type ReactNode, useEffect, useState } from 're
 
 import { diffHeaderAnchors, diffHeaderPath } from '../lib/diff';
 import { useOpenPath } from '../lib/open-path';
+import { InlineButton } from './ui/button';
 import { Markdown } from './ChatContent';
 import { readArtifactText } from './TextArtifact';
 import { Text } from '@/components/ui/text';
@@ -123,27 +124,17 @@ function lineTone(line: string): string {
 function DiffPath({ path, line, words }: { path: string; line?: number; words: string }) {
   const openPath = useOpenPath();
   if (!openPath) return <>{words}</>;
-  const press = (event: { preventDefault: () => void; stopPropagation: () => void }) => {
-    event.preventDefault();
-    event.stopPropagation();
-    openPath(path, line);
-  };
   return (
-    <span
-      role="button"
-      tabIndex={0}
+    <InlineButton
       aria-label={`Open ${path}`}
       title={path}
-      className="cursor-pointer underline-offset-2 hover:underline"
+      className="underline-offset-2 hover:underline"
       onPointerDown={(event) => event.stopPropagation()}
       onPointerUp={(event) => event.stopPropagation()}
-      onClick={press}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter' || event.key === ' ') press(event);
-      }}
+      onPress={() => openPath(path, line)}
     >
       {words}
-    </span>
+    </InlineButton>
   );
 }
 

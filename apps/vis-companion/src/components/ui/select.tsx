@@ -1,4 +1,3 @@
-import { Slot } from '@radix-ui/react-slot';
 import {
   forwardRef,
   useId,
@@ -10,6 +9,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
+import { ButtonBase } from './button';
 import { useBackLayer } from '../../lib/edge-back';
 import { CheckIcon, ChevronIcon } from '../icons';
 import { selectVariants } from './select-variants';
@@ -231,10 +231,10 @@ export const Select = forwardRef<
     }
   };
 
-  const Trigger = asChild ? Slot : 'button';
   return (
     <>
-      <Trigger
+      <ButtonBase
+        asChild={asChild}
         {...props}
         ref={triggerRef}
         type={type}
@@ -302,7 +302,7 @@ export const Select = forwardRef<
             <ChevronIcon open className={cn('size-3 shrink-0', isOpen && 'rotate-180')} />
           </>
         )}
-      </Trigger>
+      </ButtonBase>
       {isOpen &&
         createPortal(
           <div

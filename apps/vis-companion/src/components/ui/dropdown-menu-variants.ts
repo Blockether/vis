@@ -37,7 +37,7 @@ export const dropdownMenuItemVariants = cva('', {
   variants: {
     variant: { default: null, destructive: null, back: null },
     size: {
-      default: 'group/menu-item flex min-h-11 items-center gap-2 pl-3 pt-2 text-left transition-colors duration-150 focus-visible:outline-none disabled:cursor-default disabled:opacity-50 motion-reduce:transition-none mouse:min-h-9',
+      default: 'group/menu-item flex min-h-11 items-center gap-2 pl-3 pt-2 text-left transition-colors duration-150 focus-visible:outline-none disabled:opacity-50 motion-reduce:transition-none mouse:min-h-9',
       sm: 'flex min-h-10 w-full items-center gap-2 rounded-none px-2 text-left outline-none focus-visible:bg-hover mouse:min-h-7',
     },
     hasAction: { true: null, false: null },

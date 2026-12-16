@@ -1,4 +1,4 @@
-import { Slot, Slottable } from '@radix-ui/react-slot';
+import { Slottable } from '@radix-ui/react-slot';
 import {
   forwardRef,
   useCallback,
@@ -12,6 +12,7 @@ import {
   type ReactNode,
 } from 'react';
 import { cn } from '@/lib/utils';
+import { ButtonBase } from './button';
 import { ChevronIcon } from '../icons';
 import { collapsibleTriggerVariants } from './collapsible-variants';
 
@@ -52,10 +53,10 @@ export const CollapsibleTrigger = forwardRef<HTMLButtonElement, ButtonHTMLAttrib
   onClick,
   ...props
 }, ref) {
-  const Component = asChild ? Slot : 'button';
   const trailingChevron = inlineChevron || variant === 'execution' || variant === 'thinking';
   return (
-    <Component
+    <ButtonBase
+      asChild={asChild}
       ref={ref}
       type={asChild ? undefined : 'button'}
       data-slot="collapsible-trigger"
@@ -73,7 +74,7 @@ export const CollapsibleTrigger = forwardRef<HTMLButtonElement, ButtonHTMLAttrib
       {asChild ? <Slottable>{children}</Slottable> : children}
       {trailingChevron && <ChevronIcon open={open} className="size-3 shrink-0" />}
       {tally}
-    </Component>
+    </ButtonBase>
   );
 });
 CollapsibleTrigger.displayName = 'CollapsibleTrigger';

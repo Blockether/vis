@@ -243,7 +243,7 @@ export function FileLines({
                   title="Comment on this line. Shift marks a range."
                   aria-label={`Mark line ${number}`}
                   aria-pressed={isMarked}
-                  className={`${numberClass} ${numberColour} flex items-start justify-end cursor-pointer hover:text-accent-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent`}
+                  className={`${numberClass} ${numberColour} flex items-start justify-end hover:text-accent-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent`}
                   style={{ width: `calc(${width}ch + 1.25rem + 1px)` }}
                 >
                   {number}

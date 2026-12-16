@@ -1,5 +1,6 @@
 import { useId, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
+import { ButtonBase } from './button';
 
 type Choice = { id: string; label: string; icon?: ReactNode; hint?: string };
 
@@ -20,7 +21,7 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
   const list = (
     <div role="tablist" aria-label={label || 'Tabs'} className={bar ? 'flex min-w-0 flex-1 overflow-x-auto' : 'flex gap-1 overflow-x-auto border-b border-edge-strong'}>
       {choices.map((choice, index) => (
-        <button
+        <ButtonBase
           key={choice.id}
           id={`${id}-${index}`}
           type="button"
@@ -56,7 +57,7 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
         >
           {choice.icon}
           {choice.label}
-        </button>
+        </ButtonBase>
       ))}
     </div>
   );

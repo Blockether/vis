@@ -1488,11 +1488,11 @@ function TableHeading({ column, index, minWidth, order, sort }: {
   const direction = typeof order !== 'string' && order.by === column.id ? order.dir ?? 'asc' : undefined;
   const label = <InlineMarkdown>{column.label}</InlineMarkdown>;
   const heading = sort ? (
-    <button type="button" className="w-full cursor-pointer text-inherit" onClick={() => {
+    <Button variant="plain" nativeClick type="button" className="w-full text-inherit" onClick={() => {
       sort(flipSort(direction ? { by: column.id, dir: direction } : order, column.id));
     }}>
       {label}{direction && <span aria-hidden="true"> {direction === 'asc' ? '↑' : '↓'}</span>}
-    </button>
+    </Button>
   ) : label;
   return (
     <th scope="col" aria-sort={direction ? (direction === 'asc' ? 'ascending' : 'descending') : undefined}

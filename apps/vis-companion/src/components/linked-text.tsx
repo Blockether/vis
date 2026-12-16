@@ -4,6 +4,7 @@ import { messageLinkParts } from "../lib/message-links";
 import { fileLocation } from "../lib/file-links";
 import { homeifyPath } from "../lib/path";
 import { forgeLabel, isGitHubUrl, longUrlLabel, repeatsUrl } from "../lib/web-links";
+import { InlineButton } from "./ui/button";
 import { FileTypeIcon, GitHubMark, WebLinkIcon } from "./icons";
 
 /** The colour and underline of every link in running text. */
@@ -60,33 +61,19 @@ export function fileUrlLink(
   line?: number,
 ) {
   if (!openPath) return <span key={key}>{label}</span>;
-  const press = (event: {
-    preventDefault: () => void;
-    stopPropagation: () => void;
-  }) => {
-    event.preventDefault();
-    event.stopPropagation();
-    if (line === undefined) openPath(path);
-    else openPath(path, line);
-  };
   return (
-    <span
+    <InlineButton
       key={key}
-      role="button"
-      tabIndex={0}
       title={homeifyPath(path)}
       aria-label={typeof label === "string" ? label : undefined}
       // A file name moves to the next line whole. It breaks inside only when it is wider than a line.
-      className={`${LINK_LOOK} cursor-pointer hyphens-none [overflow-wrap:anywhere]`}
+      className={`${LINK_LOOK} hyphens-none [overflow-wrap:anywhere]`}
       onPointerDown={(event) => event.stopPropagation()}
       onPointerUp={(event) => event.stopPropagation()}
-      onClick={press}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") press(event);
-      }}
+      onPress={() => line === undefined ? openPath(path) : openPath(path, line)}
     >
       {withMark(<FileTypeIcon path={path} className={LINK_MARK} />, label)}
-    </span>
+    </InlineButton>
   );
 }
 

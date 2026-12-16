@@ -57,7 +57,7 @@ import { cn } from '@/lib/utils';
 
 // The current transcript line uses the accent fill.
 const TRANSCRIPT_LINE_CLASS =
-  'block w-full min-w-0 cursor-pointer whitespace-pre-wrap break-words border-0 bg-transparent py-0.5 text-left text-meta italic text-dialog-hint mouse:hover:text-accent aria-[current=true]:bg-accent aria-[current=true]:text-accent-foreground mouse:aria-[current=true]:hover:text-accent-foreground';
+  'block w-full min-w-0 whitespace-pre-wrap break-words border-0 bg-transparent py-0.5 text-left text-meta italic text-dialog-hint mouse:hover:text-accent aria-[current=true]:bg-accent aria-[current=true]:text-accent-foreground mouse:aria-[current=true]:hover:text-accent-foreground';
 
 /**
  * ONE picture on its own plate: the reserved frame from `lib/media-frame` with

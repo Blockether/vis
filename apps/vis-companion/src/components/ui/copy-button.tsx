@@ -1,4 +1,4 @@
-import { Slot, Slottable } from '@radix-ui/react-slot';
+import { Slottable } from '@radix-ui/react-slot';
 import {
   forwardRef,
   useEffect,
@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils';
 import { useTapPress } from '../../lib/use-tap-press';
 import { AlertIcon, CheckIcon, CopyIcon, ImageIcon } from '../icons';
 import { copyEdgeClass, copyValueVariants } from './copy-button-variants';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonBase } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 
 /** Read the injected Capacitor global to avoid loading a plugin. */
@@ -195,14 +195,14 @@ export const CopyButton = forwardRef<HTMLButtonElement, Omit<ButtonHTMLAttribute
     );
   }
 
-  const Component = asChild ? Slot : 'button';
   // The edge reaches into the outer gutter. The visible value keeps its narrower face.
   const face = iconOnly ? copyEdgeClass : copyValueVariants({ size, status });
   const valueLabel = (content: ReactNode) => (
     <span className={cn('min-w-0 truncate', compact && 'hidden sm:inline')}>{content}</span>
   );
   return (
-    <Component
+    <ButtonBase
+      asChild={asChild}
       ref={ref}
       type={asChild ? undefined : 'button'}
       aria-label={statusLabel}
@@ -216,7 +216,7 @@ export const CopyButton = forwardRef<HTMLButtonElement, Omit<ButtonHTMLAttribute
         ? <Slottable child={children}>{valueLabel}</Slottable>
         : valueLabel(children))}
       {failure}
-    </Component>
+    </ButtonBase>
   );
 });
 CopyButton.displayName = 'CopyButton';

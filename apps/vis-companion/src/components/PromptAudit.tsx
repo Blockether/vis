@@ -393,7 +393,7 @@ function PromptParts({
                 ref={openKey === part.key ? expanded : undefined}
                 className="border-b border-edge"
               >
-                <button
+                <Button variant="plain" nativeClick
                   type="button"
                   aria-expanded={openKey === part.key}
                   className="flex min-h-12 w-full items-center gap-3 px-3 py-1.5 text-left hover:bg-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent focus-visible:outline-none"
@@ -413,7 +413,7 @@ function PromptParts({
                   <span className="shrink-0 font-mono text-ui text-dialog-hint tabular-nums">
                     {formatTokens(part.tokens)}
                   </span>
-                </button>
+                </Button>
                 {openKey === part.key && (
                   <PromptPartDetail
                     part={part}

@@ -155,7 +155,7 @@ function LogEntryRow({ entry }: { entry: LiveLogEntry }) {
             variant="plain"
             nativeClick
             // The detail action uses the same columns as a passive log row.
-            className={cn('cursor-pointer select-none app-focus-ring', ROW)}
+            className={cn('select-none app-focus-ring', ROW)}
           >
             <span className="grid h-4 w-3 shrink-0 place-items-center text-dialog-hint">
               <ChevronIcon open={isOpen} className="size-3 opacity-70" />

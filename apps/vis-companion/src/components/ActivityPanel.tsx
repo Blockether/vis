@@ -3,7 +3,7 @@ import { BadgeRow, CompareGrid, NumberedCode, StepsRows, TallyBar } from './View
 import { ToneMark } from './ViewTone';
 import { TONE_WORD } from '../lib/view-ink';
 import { InlineMarkdown, Markdown, SyntaxCodeBlock } from './ChatContent';
-import { LoadMore } from '@/components/ui/button';
+import { InlineButton, LoadMore } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import { CopyButton } from '@/components/ui/copy-button';
@@ -270,30 +270,20 @@ function ActivityPath({ id, label, note }: { id: string; label?: string; note?: 
       <span className="max-w-full shrink-0 truncate">{name}</span>
     </>
   );
-  const press = (event: { preventDefault: () => void; stopPropagation: () => void }) => {
-    event.preventDefault();
-    event.stopPropagation();
-    openPath?.(id);
-  };
   const path = !openPath ? (
     <span className="flex min-w-0 max-w-full" data-path={id} title={id}>
       {words}
     </span>
   ) : (
-    <span
-      role="button"
-      tabIndex={0}
+    <InlineButton
       aria-label={`Open ${id}`}
-      className="flex min-w-0 max-w-full cursor-pointer hover:underline"
+      className="flex min-w-0 max-w-full hover:underline"
       data-path={id}
       title={id}
-      onClick={press}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter' || event.key === ' ') press(event);
-      }}
+      onPress={() => openPath?.(id)}
     >
       {words}
-    </span>
+    </InlineButton>
   );
   return note ? (
     <span className="flex min-w-0 max-w-full">

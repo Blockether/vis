@@ -1,3 +1,4 @@
+import { Button } from './ui/button';
 import { keepKeyboard } from '../lib/keyboard';
 import { CloseIcon, ImageIcon, PasteIcon } from './icons';
 
@@ -34,27 +35,27 @@ export function MarkChip({
     // One line of the box, border and all, so a line with a chip is no taller than one
     // without. Both glyphs are 10px in the 14px inside: 2px of room above, below and at the ends.
     <span className="box-border inline-flex h-4 items-center whitespace-nowrap border border-field-edge bg-code align-top font-mono text-meta font-semibold leading-[14px] text-accent-ink">
-      <button
+      <Button variant="plain" nativeClick
         type="button"
         aria-label={mark.kind === 'image' ? `Open ${mark.name} full screen` : `Edit ${mark.name}`}
         title={mark.kind === 'image' ? 'Open and edit this picture' : 'Edit this paste'}
         onMouseDown={keepKeyboard}
         onClick={mark.kind === 'image' ? onView : () => commands.openPaste(mark.id)}
-        className="inline-flex h-full cursor-pointer items-center gap-1 pl-0.5 hover:text-dialog-foreground"
+        className="inline-flex h-full items-center gap-1 pl-0.5 hover:text-dialog-foreground"
       >
         <Icon className="size-2.5 text-dialog-hint" />
         {label}
-      </button>
-      <button
+      </Button>
+      <Button variant="plain" nativeClick
         type="button"
         aria-label={`Remove ${mark.name}`}
         title="Remove"
         onMouseDown={keepKeyboard}
         onClick={() => (mark.kind === 'image' ? commands.removeAttachment(mark.id) : commands.removePaste(mark.id))}
-        className="inline-flex h-full cursor-pointer items-center pl-1 pr-0.5 text-dialog-hint hover:text-err"
+        className="inline-flex h-full items-center pl-1 pr-0.5 text-dialog-hint hover:text-err"
       >
         <CloseIcon className="size-2.5" />
-      </button>
+      </Button>
     </span>
   );
 }

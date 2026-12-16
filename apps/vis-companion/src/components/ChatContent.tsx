@@ -5252,7 +5252,7 @@ function TapTime({ date }: { date: Date }) {
   const [at, setAt] = useState<MenuPosition | null>(null);
   return (
     <>
-      <button
+      <Button variant="plain" nativeClick
         type="button"
         className="min-h-11"
         aria-haspopup="dialog"
@@ -5260,7 +5260,7 @@ function TapTime({ date }: { date: Date }) {
         onClick={(event) => setAt(menuPosition(event.currentTarget.getBoundingClientRect(), MENU_WIDTH))}
       >
         <time dateTime={date.toISOString()}>{clockFormat.format(date)}</time>
-      </button>
+      </Button>
       {at && (
         <Popover open onOpenChange={(open) => !open && setAt(null)}>
           <PopoverContent size="menu" label="Turn time" at={at} className="p-3 text-center">
@@ -6006,15 +6006,15 @@ function CouncilReply({ turn, client, compact }: { turn: TranscriptTurn; client?
       {linked && (
         <>
           {' '}
-          <button
+          <Button variant="plain" nativeClick
             type="button"
             title={sender.full}
-            className="ml-0.5 inline-flex min-w-0 cursor-pointer items-center gap-1 font-semibold text-accent-ink hover:underline focus-visible:outline-accent"
+            className="ml-0.5 inline-flex min-w-0 items-center gap-1 font-semibold text-accent-ink hover:underline focus-visible:outline-accent"
             onClick={() => openSession(sid)}
           >
             <span className="truncate">{compact ? sender.full : sender.short}</span>
             <ArrowOutIcon className="size-3" />
-          </button>
+          </Button>
           {!compact && client && <CouncilStatus key={sid} client={client} sid={sid} />}
         </>
       )}
@@ -6299,7 +6299,7 @@ function InlineChip({
   };
   return (
     <span data-paste={kind === 'paste' ? '' : undefined} data-image={kind === 'image' ? '' : undefined} data-council={kind === 'council' ? '' : undefined} className={kind === 'council' && !muted ? 'inline max-sm:min-w-0' : 'inline'}>
-      <button
+      <Button variant="plain" nativeClick
         aria-label={replyIcon ? label : undefined}
         ref={chipRef}
         type="button"
@@ -6326,12 +6326,12 @@ function InlineChip({
           setPinned(true);
         }}
         className={kind === 'council'
-          ? `cursor-pointer whitespace-nowrap max-sm:max-w-full max-sm:truncate max-sm:min-h-11 hover:underline focus-visible:outline-accent ${muted ? 'font-normal text-you-role' : 'font-semibold text-accent-ink'}`
-          : "mx-0.5 inline-block cursor-pointer whitespace-nowrap border border-field-edge bg-code px-1 align-baseline font-mono text-meta font-semibold leading-[12px] text-accent-ink transition-colors hover:border-accent-ink aria-expanded:border-accent-ink focus-visible:outline-2 focus-visible:outline-accent"}
+          ? `whitespace-nowrap max-sm:max-w-full max-sm:truncate max-sm:min-h-11 hover:underline focus-visible:outline-accent ${muted ? 'font-normal text-you-role' : 'font-semibold text-accent-ink'}`
+          : "mx-0.5 inline-block whitespace-nowrap border border-field-edge bg-code px-1 align-baseline font-mono text-meta font-semibold leading-[12px] text-accent-ink transition-colors hover:border-accent-ink aria-expanded:border-accent-ink focus-visible:outline-2 focus-visible:outline-accent"}
       >
         {icon}
         {replyIcon ? '↩' : label}
-      </button>
+      </Button>
       {hidden}
       <Popover open={at !== null} onOpenChange={(open) => !open && close()}>
         <PopoverContent

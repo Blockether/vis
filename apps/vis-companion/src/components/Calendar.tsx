@@ -25,7 +25,7 @@ const CALENDAR_DAY_CLASS =
 
 // The date and time field keeps its frame marked while the panel is open.
 const DATE_TIME_TRIGGER_CLASS =
-  "relative flex h-8 w-full min-w-0 items-center gap-2 rounded-none border border-field-edge bg-input px-2.5 text-left font-mono text-ui text-white after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] enabled:hover:text-accent-ink focus-visible:border-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30 disabled:cursor-not-allowed disabled:text-muted data-[state=open]:border-accent sm:px-3 mouse:h-7 mouse:after:content-none";
+  "relative flex h-8 w-full min-w-0 items-center gap-2 rounded-none border border-field-edge bg-input px-2.5 text-left font-mono text-ui text-white after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] enabled:hover:text-accent-ink focus-visible:border-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30 disabled:text-muted data-[state=open]:border-accent sm:px-3 mouse:h-7 mouse:after:content-none";
 
 // Center two digits in a fixed box with no side padding.
 const TIME_SEGMENT_CLASS =
@@ -241,7 +241,7 @@ export function Calendar({
               const dayFace = isChosen
                 ? 'bg-accent font-bold text-accent-foreground'
                 : isUnavailable
-                  ? 'cursor-not-allowed text-muted opacity-50'
+                  ? 'text-muted opacity-50'
                   : isToday
                     ? 'font-bold text-accent-ink'
                     : 'text-white hover:text-accent-ink';

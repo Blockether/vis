@@ -2,7 +2,7 @@ import { cva } from 'class-variance-authority';
 
 // The row and bare variants keep their names and frames.
 export const checkboxVariants = cva(
-  'relative flex min-h-11 min-w-0 items-center gap-2 border text-left font-mono text-ui transition-colors duration-150 focus-visible:z-[2] focus-visible:border-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30 disabled:cursor-not-allowed disabled:text-muted motion-reduce:transition-none mouse:min-h-7',
+  'relative flex min-h-11 min-w-0 items-center gap-2 border text-left font-mono text-ui transition-colors duration-150 focus-visible:z-[2] focus-visible:border-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30 disabled:text-muted motion-reduce:transition-none mouse:min-h-7',
   {
     variants: {
       variant: {

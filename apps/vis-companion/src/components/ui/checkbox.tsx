@@ -3,6 +3,7 @@ import { Slottable } from '@radix-ui/react-slot';
 import type { VariantProps } from 'class-variance-authority';
 import { forwardRef, type ComponentPropsWithoutRef, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
+import { buttonControlClass } from './classes';
 import { CheckIcon, MinusIcon } from '../icons';
 import { checkboxVariants } from './checkbox-variants';
 
@@ -42,7 +43,7 @@ export const Checkbox = forwardRef<HTMLButtonElement, CheckboxProps>(function Ch
       asChild={asChild}
       data-slot="checkbox"
       checked={checked}
-      className={cn(checkboxVariants({ variant, checked: checked !== false }), className)}
+      className={cn(buttonControlClass, checkboxVariants({ variant, checked: checked !== false }), className)}
       {...props}
       onKeyDown={(event) => {
         onKeyDown?.(event);

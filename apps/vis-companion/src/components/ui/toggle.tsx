@@ -1,6 +1,6 @@
-import { Slot } from '@radix-ui/react-slot';
 import { forwardRef, useState, type ButtonHTMLAttributes } from 'react';
 import { cn } from '@/lib/utils';
+import { ButtonBase } from './button';
 import { toggleVariants } from './toggle-variants';
 
 /** The resting frame matches fields and switches. Amber marks the pressed state. */
@@ -25,9 +25,9 @@ export const Toggle = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLBut
 }, ref) {
   const [uncontrolled, setUncontrolled] = useState(defaultPressed);
   const isPressed = pressed ?? uncontrolled;
-  const Component = asChild ? Slot : 'button';
   return (
-    <Component
+    <ButtonBase
+      asChild={asChild}
       ref={ref}
       type={asChild ? undefined : 'button'}
       data-slot="toggle"

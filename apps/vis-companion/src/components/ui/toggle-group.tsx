@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 import { cn } from '@/lib/utils';
+import { ButtonBase } from './button';
 import { ToggleGroupContext, type ToggleGroupVariant } from './toggle-group-context';
 import { toggleGroupItemVariants, toggleGroupVariants } from './toggle-group-variants';
 
@@ -123,9 +124,9 @@ export const ToggleGroupItem = forwardRef<HTMLButtonElement, ToggleGroupItemProp
   const single = group.type === 'single';
   const roving = single && group.variant !== 'segments';
   const isDisabled = disabled || group.disabled;
-  const Component = asChild ? Slot : 'button';
   return (
-    <Component
+    <ButtonBase
+      asChild={asChild}
       ref={ref}
       type={asChild ? undefined : 'button'}
       data-slot="toggle-group-item"

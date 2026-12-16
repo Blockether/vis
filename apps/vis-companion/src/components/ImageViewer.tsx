@@ -121,7 +121,7 @@ export function ExpandableImage({
         variant="plain"
         nativeClick
         // The image fills the control that opens it.
-        className={cn('max-w-full cursor-zoom-in appearance-none border-0 bg-transparent p-0 text-left', imageFrame)}
+        className={cn('max-w-full appearance-none border-0 bg-transparent p-0 text-left', imageFrame)}
         onClick={() => setOpen(true)}
         aria-label={`Open ${alt} full screen`}
       >

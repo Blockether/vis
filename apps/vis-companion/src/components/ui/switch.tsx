@@ -3,6 +3,7 @@ import * as SwitchPrimitive from '@radix-ui/react-switch';
 import type { VariantProps } from 'class-variance-authority';
 import { forwardRef, type ComponentPropsWithoutRef } from 'react';
 import { cn } from '@/lib/utils';
+import { buttonControlClass } from './classes';
 import { switchThumbVariants, switchVariants } from './switch-variants';
 
 type SwitchProps = Omit<ComponentPropsWithoutRef<typeof SwitchPrimitive.Root>, 'defaultChecked'> & {
@@ -27,7 +28,7 @@ export const Switch = forwardRef<HTMLButtonElement, SwitchProps>(function Switch
       checked={checked}
       aria-label={`${label}: ${checked ? 'on' : 'off'}`}
       aria-busy={isBusy}
-      className={cn(switchVariants({ size, checked }), className)}
+      className={cn(buttonControlClass, switchVariants({ size, checked }), className)}
       {...props}
     >
       <SwitchPrimitive.Thumb

@@ -17,7 +17,7 @@ import { cn } from '@/lib/utils';
 import { EDGE_MARGIN, type MenuPosition } from '../../lib/anchored-menu';
 import { useBackLayer } from '../../lib/edge-back';
 import { CheckIcon, ChevronIcon } from '../icons';
-import { Button, CloseButton } from './button';
+import { Button, ButtonBase, CloseButton } from './button';
 import {
   dropdownMenuContentVariants,
   dropdownMenuItemIconVariants,
@@ -417,7 +417,7 @@ export const DropdownMenuItem = forwardRef<HTMLElement, DropdownMenuItemProps>(
     action, isCurrent, onSelect, onClick, disabled, className, tooltip, type = 'button', ...props
   }, ref) {
     const isButton = size === 'sm' || Boolean(onClick || onSelect);
-    const Row = asChild ? Slot : isButton ? 'button' : 'div';
+    const Row = asChild ? Slot : isButton ? ButtonBase : 'div';
     const row = (
       <Row
         {...props}
