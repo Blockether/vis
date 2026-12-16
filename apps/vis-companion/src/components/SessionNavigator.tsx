@@ -29,7 +29,7 @@ const PROJECT_DISCLOSURE_CLASS =
 
 // The strip clips the tab, so put the focus outline inside its frame.
 const MACHINE_TAB_CLASS =
-  "relative inline-flex h-8 shrink-0 items-center gap-1.5 rounded-none px-3 font-mono text-meta transition-colors duration-150 after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] focus-visible:outline-2 focus-visible:-outline-offset-1 motion-reduce:transition-none mouse:h-7 mouse:after:content-none";
+  "relative inline-flex h-8 shrink-0 items-center gap-1.5 rounded-none px-2 first:pl-0 font-mono text-meta transition-colors duration-150 after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] focus-visible:outline-2 focus-visible:-outline-offset-1 motion-reduce:transition-none mouse:h-7 mouse:after:content-none";
 
 const HEADER_TYPE = 'text-title';
 
@@ -707,8 +707,7 @@ export function MachineSwitcher({ children }: { children: ReactNode }) {
 const MACHINE_AGE_TICK_MS = 30_000;
 
 /**
- * One tab of the machine switch: square solid paper, no frame. The chosen machine has a darker
- * paper, bold ink and a green mark; the others a faint paper, muted ink and a grey mark.
+ * The chosen machine has bold ink and a green mark; the others use muted ink and a grey mark.
  * Yellow means news only: a square counts the conversations with unread answers, full amber
  * on the chosen machine and pale on the others. The age of the newest activity is in the
  * tooltip and the description, not on the tab. A machine known down becomes a retry action
@@ -762,10 +761,10 @@ export function MachineTab({
         // The status mark is a pseudo-element, so the name stays the tab's first child.
         "before:size-1.5 before:shrink-0 before:content-['']",
         isDown
-          ? 'bg-machine-tab before:bg-err text-err-ink focus-visible:outline-err-ink'
+          ? 'before:bg-err text-err-ink focus-visible:outline-err-ink'
           : isOn
-            ? 'bg-machine-tab-on before:bg-ok font-bold text-white focus-visible:outline-white'
-            : 'bg-machine-tab before:bg-machine-tab-mark font-medium text-muted hover:bg-machine-tab-hover hover:text-white focus-visible:outline-white',
+            ? 'before:bg-ok font-bold text-white focus-visible:outline-white'
+            : 'before:bg-machine-tab-mark font-medium text-muted hover:bg-machine-tab-hover hover:text-white focus-visible:outline-white',
       )}
       type="button"
       aria-pressed={isDown ? undefined : isOn}
@@ -855,7 +854,7 @@ export function NewSessionButton({
  * no inventory behind it: each project's own menu renames it, moves it to another
  * folder or deletes it, so the list itself is the inventory.
  *
- * It wears a plus: the strip's one verb adds a project. It names the machine for assistive technology and anchors the
+ * It names the machine for assistive technology and anchors the
  * sheet without changing the measured box on press.
  */
 export function MachineProjectsButton({
@@ -870,12 +869,12 @@ export function MachineProjectsButton({
   return (
     <Button
       size="icon"
-      variant="outline"
+      variant="ghost"
       aria-label={label}
       title={title}
       onClick={(event) => onPress(event.currentTarget)}
     >
-      <PlusIcon className="size-4" />
+      <PlusIcon className="size-5" />
     </Button>
   );
 }

@@ -4,7 +4,9 @@ import { searchTerms } from '../lib/search-highlight';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Alert } from '@/components/ui/alert';
-import { LoadMore } from '@/components/ui/button';
+import { SettingsIcon } from '../components/icons';
+import { OpenMachineSettings } from '../lib/open-settings';
+import { Button, LoadMore } from '@/components/ui/button';
 import { overlayLayer } from '@/components/ui/layers';
 import { Text } from '@/components/ui/text';
 import { NoticeToast } from '../components/NoticeToast';
@@ -2245,6 +2247,7 @@ export function SessionsScreen({
   // row answers its width to the list it is in (`@container`), not to the window.
   const isDesk = useDeskRail();
 
+  const openMachineSettings = useContext(OpenMachineSettings);
   const showStrip = machines.length > 0;
 
   // ONE VERB, ONE PLACE: the strip beside the switch, on the row that names the
@@ -2559,6 +2562,18 @@ export function SessionsScreen({
             )}
             {/* Open the selected machine's projects from the named action beside it. */}
             {projectsVerb}
+            {scopeMachine && openMachineSettings && (
+              <Button
+                size="icon"
+                variant="ghost"
+                type="button"
+                aria-label={`Machine settings for ${machineLabel(scopeMachine.conn)}`}
+                title="Machine settings"
+                onClick={() => openMachineSettings(scopeMachine.conn.url)}
+              >
+                <SettingsIcon className="size-5" />
+              </Button>
+            )}
           </div>
         </div>
       )}
