@@ -104,14 +104,14 @@ describe('swiping in from the edge of a transcript', () => {
     // Frames go by before the pop.
     await act(() => new Promise((done) => setTimeout(done, 50)));
 
-    expect(screen.getByLabelText('Vis')).toBeVisible();
+    expect(view.baseElement.querySelector('[data-app-header]')).toBeVisible();
     expect(list.getAttribute('aria-hidden')).toBeNull();
     expect(pane.style.transform).toBe(`translateX(${window.innerWidth}px)`);
 
     act(() => pop());
 
     await waitFor(() => expect(screen.queryByLabelText('Message Vis')).toBeNull());
-    expect(screen.getByLabelText('Vis')).toBeVisible();
+    expect(view.baseElement.querySelector('[data-app-header]')).toBeVisible();
     await waitFor(() => expect(list.style.transform).toBe(''));
     view.unmount();
   });

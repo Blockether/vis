@@ -1812,19 +1812,14 @@ export function Header({ sidebar, onSearch, globalApps }: HeaderProps) {
   // Reserve the iPhone island inside the header background so every action sits
   // below it. iPad has no island; browsers keep their visible status-bar inset.
   const nativeIos = isIosNativeApp();
-  // A white label replaces the mark, the name and the address behind them. A brand
-  // logo without a name stands alone: such a logo often holds the name already.
   const brand = useBrand();
   const name = brand.name ?? VIS_NAME;
-  const word = brand.name ?? (brand.logo ? null : 'VIS');
-  const mark = (
+  const mark = (brand.logo || brand.name) && (
     <>
-      <BrandLogo
-        className={brand.logo ? 'h-8 w-auto max-w-32 object-contain' : 'h-8 w-9 -translate-y-px object-contain'}
-      />
-      {word && (
+      {brand.logo && <BrandLogo className="h-8 w-auto max-w-32 object-contain" />}
+      {brand.name && (
         <span className="truncate font-mono text-head font-extrabold tracking-[0.14em] text-white">
-          {word}
+          {brand.name}
         </span>
       )}
     </>
@@ -1840,19 +1835,8 @@ export function Header({ sidebar, onSearch, globalApps }: HeaderProps) {
         data-tauri-drag-region
         className="flex w-full items-center gap-3 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] titlebar:pl-24"
       >
-        {/* THE MARK IS AN ILLUSTRATION, NOT A GLYPH. An eye outline, an iris, a
-            pupil, a highlight, a smile and seven rays share the box, so barely a
-            third of it is ink and it reads smaller than it measures; under 24px a
-            1x screen washes the pupil to grey and closes the smile. It takes the
-            scale's own rung, two thirds of the bar's height, never a pixel fitted
-            by hand to the file's proportion. Five sixths outweighed the wordmark. */}
-        {/* AND ITS CANVAS IS NOT ITS CENTRE. The ink's centre of mass sits about
-            1px under the box's centre at this rung, so the nudge is exactly 1px.
-            A larger nudge pushes the mark against the bar's top edge and leaves
-            uneven space above and below it. The nudge moves the ink only: the box
-            stays where the row put it. */}
         {/* `data-wordmark` places the memory overlay's dot just after the wordmark. */}
-        {brand.href ? (
+        {mark && (brand.href ? (
           <a
             href={brand.href}
             target="_blank"
@@ -1872,7 +1856,7 @@ export function Header({ sidebar, onSearch, globalApps }: HeaderProps) {
           >
             {mark}
           </div>
-        )}
+        ))}
         {sidebar && <SidebarToggle open={sidebar.isShown} onOpenChange={sidebar.onToggle} />}
         {/* Global destinations share the same labelled icon controls. The negative margin
             takes back the empty face beside the last 16px glyph, so it ends on the bar's
