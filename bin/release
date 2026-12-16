@@ -290,7 +290,8 @@ def release(args):
 
 RUNTIME_LOCK = ROOT / "contract/engine/runtimes.lock"
 # These exact runtime revisions have no checked package for a Windows platform.
-WINDOWS_UNAVAILABLE = {
+POSIX_ONLY = {"3e2d608429f30c496d512aa7902b10a8bdd07fa5"}
+WINDOWS_UNAVAILABLE = POSIX_ONLY | {
     "c4431a442e0b96e485644aa5db7761a5179db90c",
     "1cf47bc14364ba152c96e1d1e90f28532798386e",
     "dd563735a0f0090acd5a088891f37f9e95a601aa",
@@ -302,7 +303,7 @@ WINDOWS_UNAVAILABLE = {
     "d5a52c23d97f57e6bf973d5fd924c85abcf5fd82",
     "04ba524998034a34d6e2d70d875d5b3615b0e215",
 }
-WINDOWS_ARM64_UNAVAILABLE = {
+WINDOWS_ARM64_UNAVAILABLE = POSIX_ONLY | {
     "c9b652d240ca9708cfc1351ee21107a2387964ba",
 }
 UNAVAILABLE_RUNTIMES = {"windows-x64": WINDOWS_UNAVAILABLE, "windows-arm64": WINDOWS_ARM64_UNAVAILABLE}

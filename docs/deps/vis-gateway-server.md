@@ -2,7 +2,7 @@
 
 | Dependency | Use | Size cost |
 | --- | --- | --- |
-| `vis-python` | Check the system CPython probe | Probe text and decoder only |
+| `vis-interpreter-probe` | Check the system interpreter probe | Probe text and decoder only |
 | `vis-cli` | Parse commands and render pinned help | CLI text and validation alone |
 | `vis-codec` | Discovery record JSON and key digest | Shared with `vis-gateway-core` |
 | `vis-store` | Route all store calls through `Store` | Rows and trait only |

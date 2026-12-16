@@ -1,6 +1,6 @@
 [package]
-name = "vis-python"
-description = "Host-side CPython interpreter probe."
+name = "vis-interpreter-probe"
+description = "Host-side system interpreter probe."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

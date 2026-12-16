@@ -53,6 +53,52 @@ fn installed_package(source: &Path, home: &Path) -> Arc<Package> {
 }
 
 #[tokio::test]
+#[cfg(unix)]
+#[ignore = "Needs both staged session packages and jail resources"]
+async fn staged_fallback_is_saved_only_for_new_extension_free_sessions() {
+    let path = |name| PathBuf::from(env::var_os(name).expect("Set the session proof paths"));
+    let temp = Scratch(env::temp_dir().join(NativeRandom.uuid().unwrap()));
+    let home = &temp.0;
+    let primary = installed_package(&path("VIS_TEST_PRIMARY_PACKAGE"), home);
+    let portable = installed_package(&path("VIS_TEST_SESSION_PACKAGE"), home);
+    // Make the installed system version insufficient without changing the host.
+    let file = primary.root().join("vis-runtime.json");
+    let mut descriptor: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    descriptor["interpreter"]["min_version"] = json!("999.0");
+    fs::write(file, descriptor.to_string()).unwrap();
+    let (store, opened, worker) = NativeStore::start(":memory:".into(), home.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let mut host = Installed::discover(home.clone(), Default::default(), store).await;
+    host.resources = Some(path("VIS_GATEWAY_RESOURCES"));
+    host.resources_error = None;
+    let request = || NewSession {
+        extensions: Some(vec![]),
+        ..Default::default()
+    };
+    assert!(host.prepare_session(request()).await.is_err());
+    let id = primary.descriptor().id.clone();
+    let alternative = &portable.descriptor().id;
+    fs::write(
+        home.join("config.yml"),
+        format!("runtime_settings:\n  {id}:\n    fallback: {alternative}\n"),
+    )
+    .unwrap();
+    let selected = host.prepare_session(request()).await.unwrap();
+    assert_eq!(selected.runtime_id.as_ref(), Some(alternative));
+    assert!(host.prepare_session(NewSession::default()).await.is_err());
+    assert!(
+        host.prepare_session(NewSession {
+            runtime_id: Some(id),
+            ..request()
+        })
+        .await
+        .is_err()
+    );
+    drop(host);
+    worker.join().unwrap();
+}
+
+#[tokio::test]
 #[ignore = "Needs a released runtime package and staged jail resources"]
 async fn restored_session_loads_providers_from_its_new_root() {
     use vis_gateway_core::{

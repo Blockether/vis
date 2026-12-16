@@ -62,7 +62,7 @@ static CACHE: LazyLock<Mutex<BTreeMap<Key, Selection>>> = LazyLock::new(Mutex::d
 
 fn setting(kind: Kind, raw: &Value) -> io::Result<Option<PathBuf>> {
     let key = match kind {
-        Kind::Python => "python",
+        Kind::Python => SYSTEM,
         Kind::Bb => "bb",
     };
     let Some(value) = raw
@@ -94,18 +94,71 @@ pub(in crate::host) fn bind(package: Package, raw: &Value) -> io::Result<Package
     Ok(package)
 }
 
+const SYSTEM: &str = "python";
+const IMPLEMENTATION: &str = "cpython";
+pub(super) const PORTABLE: &str = "micropython";
+
+// Only new, extension-free sessions can opt in. Never retry a failed launch,
+// change a stored session, or bypass a machine interpreter override.
+fn bind_new(
+    primary: Package,
+    raw: &Value,
+    portable: Option<Arc<Package>>,
+) -> io::Result<Arc<Package>> {
+    let Some(portable) = portable.filter(|candidate| {
+        let d = primary.descriptor();
+        let alt = candidate.descriptor();
+        d.id == SYSTEM
+            && d.interpreter
+                .as_ref()
+                .is_some_and(|spec| spec.token == d.id)
+            && raw
+                .get("runtime_settings")
+                .and_then(|settings| settings.get(&d.id))
+                .and_then(|options| options.get("fallback"))
+                .and_then(Value::as_str)
+                == Some(PORTABLE)
+            && matches!(setting(Kind::Python, raw), Ok(None))
+            && alt.id == PORTABLE
+            && alt.language == d.language
+            && alt.interpreter.is_none()
+            && alt.session.is_some()
+            && super::can_run(candidate)
+    }) else {
+        return bind(primary, raw).map(Arc::new);
+    };
+    match bind(primary, raw) {
+        Ok(package) => Ok(Arc::new(package)),
+        Err(error)
+            if error
+                .get_ref()
+                .is_some_and(|cause| cause.is::<Unavailable>()) =>
+        {
+            Ok(portable)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 pub(in crate::host) async fn bind_scope(
     package: Arc<Package>,
     home: &Path,
+) -> io::Result<Arc<Package>> {
+    bind_session(package, home, None).await
+}
+
+pub(super) async fn bind_session(
+    package: Arc<Package>,
+    home: &Path,
+    portable: Option<Arc<Package>>,
 ) -> io::Result<Arc<Package>> {
     if package.descriptor().interpreter.is_none() || package.interpreter().is_some() {
         return Ok(package);
     }
     let raw = machine_config(home).await?;
-    let bound = crate::host::spawn_blocking(move || bind(package.as_ref().clone(), &raw))
+    crate::host::spawn_blocking(move || bind_new(package.as_ref().clone(), &raw, portable))
         .await
-        .map_err(io::Error::other)??;
-    Ok(Arc::new(bound))
+        .map_err(io::Error::other)?
 }
 
 /// Bind from the machine config in a synchronous CLI or rebuild thread.
@@ -395,9 +448,9 @@ fn probe_python(candidate: &Candidate) -> io::Result<PythonInterpreter> {
     if candidate.launcher {
         command.arg("-3");
     }
-    command.args(["-I", "-S", "-c", vis_python::PROBE]);
+    command.args(["-I", "-S", "-c", vis_interpreter_probe::PROBE]);
     let probe_json = probe_output(&mut command)?;
-    let info = vis_python::decode(&probe_json)?;
+    let info = vis_interpreter_probe::decode(&probe_json, IMPLEMENTATION)?;
     Ok(PythonInterpreter {
         executable: real_path(&info.executable, Path::is_file)?,
         prefix: real_path(&info.prefix, Path::is_dir)?,
@@ -518,9 +571,9 @@ pub(in crate::host) fn approval_version(package: &Package) -> String {
 }
 
 pub(in crate::host) fn abi(package: &Package) -> Option<String> {
-    let python = package.python()?;
-    let [major, minor, _] = python.version;
-    Some(format!("{major}.{minor}-gil-{}", python.gil))
+    let info = package.python()?;
+    let [major, minor, _] = info.version;
+    Some(format!("{major}.{minor}-gil-{}", info.gil))
 }
 
 pub(in crate::host) fn bb_version(package: &Package) -> Option<String> {
@@ -541,9 +594,9 @@ mod tests {
 
     fn info(version: [u32; 3], gil: bool) -> SystemInterpreter {
         SystemInterpreter::Python(PythonInterpreter {
-            executable: "/system/python/bin/python".into(),
-            prefix: "/system/python-env".into(),
-            base_prefix: "/system/python".into(),
+            executable: "/system/bin/interpreter".into(),
+            prefix: "/system/env".into(),
+            base_prefix: "/system".into(),
             version,
             gil,
             probe_json: "{}".into(),
@@ -594,12 +647,12 @@ mod tests {
 
     #[test]
     #[cfg(unix)]
-    fn explicit_python_rejects_another_implementation_without_fallback() {
+    fn explicit_path_rejects_another_implementation_without_fallback() {
         use crate::host::runtime::ScratchDir;
         use std::os::unix::fs::PermissionsExt as _;
-        let (_, directory) = crate::host::runtime::scratch::create("vis-test-python-").unwrap();
+        let (_, directory) = crate::host::runtime::scratch::create("vis-test-probe-").unwrap();
         let scratch = ScratchDir(directory);
-        let path = scratch.0.join("python");
+        let path = scratch.0.join(SYSTEM);
         let reply = json!({
             "implementation":"pypy", "version":[3, 12, 1], "gil":true,
             "executable":path, "prefix":scratch.0, "base_prefix":scratch.0
@@ -607,14 +660,14 @@ mod tests {
         fs::write(&path, format!("#!/bin/sh\ncat <<'EOF'\n{reply}\nEOF\n")).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
         let spec = Interpreter {
-            token: "python".into(),
+            token: SYSTEM.into(),
             min_version: "3.12".into(),
         };
-        let configured = json!({"runtime_settings":{"python":{"interpreter":path}}});
+        let configured = json!({"runtime_settings":{(SYSTEM):{"interpreter":path}}});
         let error = resolve(&spec, &configured).unwrap_err().to_string();
         for part in [
             path.to_str().unwrap(),
-            "CPython",
+            IMPLEMENTATION,
             "pypy",
             Kind::Python.setting(),
         ] {
@@ -623,11 +676,65 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
+    fn new_session_prefers_system_and_respects_override() {
+        use crate::host::runtime::ScratchDir;
+        use std::os::unix::fs::PermissionsExt as _;
+        use vis_guest::native::Target;
+
+        let (_, directory) = crate::host::runtime::scratch::create("vis-select-").unwrap();
+        let scratch = ScratchDir(directory);
+        let package = |id: &str, minimum: Option<&str>| {
+            let root = scratch.0.join(id);
+            fs::create_dir(&root).unwrap();
+            let exe = root.join("peer");
+            fs::write(&exe, "#!/bin/sh\nexit 1\n").unwrap();
+            fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
+            let mut descriptor = json!({
+                "descriptor_version":3,"id":id,"display_name":id,"version":"1.0.0",
+                "language":SYSTEM,"protocols":{"session":2},"roles":["session"],
+                "commands":{"session":["peer"]},
+                "session":{"tool":{"name":"py3","source_parameter":"code","description":"Run code"},
+                "state":{"format_id":"test-data","format_version":1},
+                "prompts":{"core":"Run code","capabilities":"Print results"}}
+            });
+            if let Some(version) = minimum {
+                descriptor["interpreter"] = json!({"token":id,"min_version":version});
+                descriptor["commands"]["session"] =
+                    json!([format!("${{{id}}}"), "${runtime_dir}/peer"]);
+            }
+            fs::write(root.join("vis-runtime.json"), descriptor.to_string()).unwrap();
+            Package::read_at(&root, Target::host().unwrap()).unwrap()
+        };
+        let primary = package(SYSTEM, Some("999.0"));
+        let portable = Arc::new(package(PORTABLE, None));
+        let raw = json!({"runtime_settings":{(SYSTEM):{"fallback":PORTABLE}}});
+        let select = |config: &Value| bind_new(primary.clone(), config, Some(portable.clone()));
+        assert!(select(&json!({})).is_err());
+        assert!(bind_new(primary.clone(), &raw, None).is_err());
+        let mut explicit = raw.clone();
+        explicit["runtime_settings"][SYSTEM]["interpreter"] = json!(scratch.0.join("missing"));
+        assert!(select(&explicit).is_err());
+        assert!(Arc::ptr_eq(&select(&raw).unwrap(), &portable));
+        let exe = scratch.0.join("system");
+        let probe = json!({
+            "implementation":IMPLEMENTATION, "version":[999,0,1], "gil":true,
+            "executable":exe, "prefix":scratch.0, "base_prefix":scratch.0
+        });
+        fs::write(&exe, format!("#!/bin/sh\ncat <<'EOF'\n{probe}\nEOF\n")).unwrap();
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
+        explicit["runtime_settings"][SYSTEM]["interpreter"] = json!(exe);
+        let bound = select(&explicit).unwrap();
+        assert_eq!(bound.descriptor().id, primary.descriptor().id);
+        assert!(bound.interpreter().is_some());
+    }
+
+    #[test]
     fn a_relative_override_is_not_executed() {
         assert!(
             setting(
                 Kind::Python,
-                &json!({"runtime_settings":{"python":{"interpreter":"./python"}}})
+                &json!({"runtime_settings":{(SYSTEM):{"interpreter":"./relative"}}})
             )
             .is_err()
         );
@@ -797,10 +904,10 @@ mod tests {
     fn probes_the_configured_interpreter_and_caches_the_result() {
         let path = PathBuf::from(env::var_os("VIS_TEST_SYSTEM_PYTHON").unwrap());
         let spec = Interpreter {
-            token: "python".into(),
+            token: SYSTEM.into(),
             min_version: "3.12".into(),
         };
-        let configured = json!({"runtime_settings":{"python":{"interpreter":path}}});
+        let configured = json!({"runtime_settings":{(SYSTEM):{"interpreter":path}}});
         let first = resolve(&spec, &configured).unwrap();
         let second = resolve(&spec, &configured).unwrap();
         assert!(Arc::ptr_eq(&first, &second));

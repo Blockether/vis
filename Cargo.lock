@@ -4530,11 +4530,11 @@ dependencies = [
  "vis-guest",
  "vis-inference",
  "vis-injection-guard",
+ "vis-interpreter-probe",
  "vis-llm",
  "vis-llm-providers",
  "vis-mcp",
  "vis-policy",
- "vis-python",
  "vis-schema",
  "vis-store",
  "vis-store-sqlite",
@@ -4591,6 +4591,13 @@ dependencies = [
  "vis-gateway-core",
  "vis-inference-c",
  "vis-llm-providers",
+]
+
+[[package]]
+name = "vis-interpreter-probe"
+version = "1.9.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
@@ -4665,13 +4672,6 @@ name = "vis-policy"
 version = "1.9.0"
 dependencies = [
  "regex-lite",
-]
-
-[[package]]
-name = "vis-python"
-version = "1.9.0"
-dependencies = [
- "serde_json",
 ]
 
 [[package]]

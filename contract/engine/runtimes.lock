@@ -1,3 +1,4 @@
 # Git URL and full commit for each bundled runtime.
 https://github.com/Blockether/vis-runtime-babashka 45fe9dc1013a344a3e406e806aff71fc37e79733
 https://github.com/Blockether/vis-python-runtime b4f2ea313c35c9224547609d5ff3f7909ed9df8b
+https://github.com/Blockether/micropython 3e2d608429f30c496d512aa7902b10a8bdd07fa5

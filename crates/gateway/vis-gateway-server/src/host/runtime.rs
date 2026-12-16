@@ -321,23 +321,22 @@ impl Installed {
         rows.into_values().collect()
     }
 
-    pub(crate) async fn prepare_session(
-        &self,
-        mut input: NewSession,
-    ) -> Result<NewSession, ApiError> {
-        let mut paths = self.configuration.paths.clone();
-        if input.root.is_some() {
-            paths.root.clone_from(&input.root);
+    fn session_fallback(&self, input: &NewSession) -> Option<Arc<Package>> {
+        if input.runtime_id.is_none()
+            && input.client_extensions.is_none()
+            && input.extensions.as_ref().is_some_and(Vec::is_empty)
+        {
+            self.package(interpreter::PORTABLE)
+        } else {
+            None
         }
-        let raw_sources = input.sources.as_ref().map(|value| json!(value));
-        let sources = ConfigSources::from_saved(raw_sources.as_ref());
-        let config = Config::read(self.configuration.files.clone(), paths, sources)
-            .await
-            .map_err(|error| config_read_error(&error))?;
-        let id = match input.runtime_id.take() {
-            Some(id) => id,
-            None => config.runtime().map_err(|_| config_error())?,
-        };
+    }
+
+    async fn bind_session_package(
+        &self,
+        id: String,
+        portable: Option<Arc<Package>>,
+    ) -> Result<Arc<Package>, ApiError> {
         let package = if let Some(package) = self.package(&id) {
             if !can_run(&package) {
                 return Err(runtime_unavailable(&id));
@@ -359,12 +358,34 @@ impl Installed {
             )
             .extra("runtime_id", id));
         };
-        let package = interpreter::bind_scope(package, &self.home)
+        interpreter::bind_session(package, &self.home, portable)
             .await
             .map_err(|error| {
                 ApiError::new(400, "runtime-unavailable", error.to_string())
                     .extra("runtime_id", id.as_str())
-            })?;
+            })
+    }
+
+    pub(crate) async fn prepare_session(
+        &self,
+        mut input: NewSession,
+    ) -> Result<NewSession, ApiError> {
+        let mut paths = self.configuration.paths.clone();
+        if input.root.is_some() {
+            paths.root.clone_from(&input.root);
+        }
+        let raw_sources = input.sources.as_ref().map(|value| json!(value));
+        let sources = ConfigSources::from_saved(raw_sources.as_ref());
+        let config = Config::read(self.configuration.files.clone(), paths, sources)
+            .await
+            .map_err(|error| config_read_error(&error))?;
+        let portable = self.session_fallback(&input);
+        let id = match input.runtime_id.take() {
+            Some(id) => id,
+            None => config.runtime().map_err(|_| config_error())?,
+        };
+        let package = self.bind_session_package(id, portable).await?;
+        let id = package.descriptor().id.clone();
         let mut names = super::extensions::builtin_names();
         let root = input.root.as_deref().map(PathBuf::from);
         if let Some(resources) = &self.resources
