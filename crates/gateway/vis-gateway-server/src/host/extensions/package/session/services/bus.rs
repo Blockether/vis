@@ -221,8 +221,11 @@ impl Bus {
                                 }
                                 Door::SdkRequest if own_session_read(&request.payload, scope) => {
                                     let sid = scope.ok_or_else(denied)?;
-                                    let route =
-                                        request.payload["route"].as_str().ok_or_else(invalid)?;
+                                    let route = request
+                                        .payload
+                                        .get("route")
+                                        .and_then(Value::as_str)
+                                        .ok_or_else(invalid)?;
                                     let scope = gateway.extension_session(sid, current.clone())?;
                                     let answer = scope
                                         .read(route)

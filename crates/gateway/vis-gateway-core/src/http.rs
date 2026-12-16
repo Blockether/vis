@@ -360,15 +360,21 @@ impl Body {
     pub fn from_poll(
         poll: impl FnMut(&mut Context<'_>) -> Poll<Option<Vec<u8>>> + Unpin + 'static,
     ) -> Self {
-        struct StreamBody<F>(F);
-        impl<F: FnMut(&mut Context<'_>) -> Poll<Option<Vec<u8>>> + Unpin> Stream for StreamBody<F> {
-            type Item = Vec<u8>;
-            fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Vec<u8>>> {
-                (self.0)(cx)
-            }
-        }
-        Self::Stream(Box::pin(StreamBody(poll)))
+        Self::Stream(poll_stream(poll))
     }
+}
+
+pub(crate) fn poll_stream(
+    poll: impl FnMut(&mut Context<'_>) -> Poll<Option<Vec<u8>>> + Unpin + 'static,
+) -> Pin<Box<dyn Stream<Item = Vec<u8>>>> {
+    struct StreamBody<F>(F);
+    impl<F: FnMut(&mut Context<'_>) -> Poll<Option<Vec<u8>>> + Unpin> Stream for StreamBody<F> {
+        type Item = Vec<u8>;
+        fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Vec<u8>>> {
+            (self.0)(cx)
+        }
+    }
+    Box::pin(StreamBody(poll))
 }
 
 impl fmt::Debug for Body {

@@ -196,6 +196,30 @@ impl std::fmt::Debug for VerifiedBlock {
     }
 }
 
+async fn block_session(g: &Gateway, id: &str, verified: bool) -> Result<SessionFacts, ApiError> {
+    let facts = lookup(g, id)
+        .await?
+        .ok_or_else(|| not_found("session", id))?;
+    if verified && facts.session.id != id.to_ascii_lowercase() {
+        return Err(crate::unauthorized());
+    }
+    let store = &g.services().store;
+    let archived = if let Some(group) = &facts.session.group_id {
+        store
+            .group_get(group.clone())
+            .await?
+            .is_some_and(|group| group.archived_at.is_some())
+    } else {
+        false
+    };
+    if facts.session.archived_at.is_some() || archived {
+        return Err(
+            ApiError::new(409, "session-archived", "session is archived").extra("session_id", id),
+        );
+    }
+    Ok(facts)
+}
+
 fn run_block<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let id = path_id(p, "sid");
@@ -216,27 +240,7 @@ fn run_block<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a,
             return Err(crate::services::verified_blocks_unavailable());
         }
         let body = r.body_json().await?;
-        let facts = lookup(g, &id)
-            .await?
-            .ok_or_else(|| not_found("session", &id))?;
-        if actor.is_some() && facts.session.id != id.to_ascii_lowercase() {
-            return Err(crate::unauthorized());
-        }
-        let store = &g.services().store;
-        let archived = if let Some(group) = &facts.session.group_id {
-            store
-                .group_get(group.clone())
-                .await?
-                .is_some_and(|group| group.archived_at.is_some())
-        } else {
-            false
-        };
-        if facts.session.archived_at.is_some() || archived {
-            return Err(
-                ApiError::new(409, "session-archived", "session is archived")
-                    .extra("session_id", id),
-            );
-        }
+        let facts = block_session(g, &id, actor.is_some()).await?;
         let code = body["code"]
             .as_str()
             .filter(|s| !s.trim().is_empty())

@@ -267,10 +267,7 @@ impl ExtensionSession<'_> {
         }
     }
 
-    async fn while_current<T>(
-        &self,
-        work: impl std::future::Future<Output = T>,
-    ) -> Result<T, ApiError> {
+    async fn while_current<T>(&self, work: impl Future<Output = T>) -> Result<T, ApiError> {
         let mut work = std::pin::pin!(work);
         std::future::poll_fn(|cx| match self.check() {
             Ok(()) => work.as_mut().poll(cx).map(Ok),
@@ -323,17 +320,14 @@ impl ExtensionSession<'_> {
         self.check()?;
         let mut stream = Some(Sse::raw(subscription, clock));
         let current = self.current.clone();
-        let Body::Stream(stream) = Body::from_poll(move |cx| {
+        Ok(crate::http::poll_stream(move |cx| {
             if !current() {
                 stream = None;
             }
             stream
                 .as_mut()
                 .map_or(Poll::Ready(None), |stream| Pin::new(stream).poll_next(cx))
-        }) else {
-            unreachable!()
-        };
-        Ok(stream)
+        }))
     }
 }
 
