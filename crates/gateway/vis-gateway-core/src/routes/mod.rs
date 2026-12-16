@@ -12,9 +12,9 @@ mod extensions;
 mod files;
 mod gateway;
 mod generation;
-mod inference_media;
 mod groups;
 mod health;
+mod inference_media;
 mod manual;
 mod mcp;
 mod models;
@@ -26,6 +26,7 @@ mod review;
 mod routing;
 mod secrets;
 mod sessions;
+pub use sessions::VerifiedBlock;
 
 pub(crate) use sessions::session_usage;
 pub(crate) mod settings;

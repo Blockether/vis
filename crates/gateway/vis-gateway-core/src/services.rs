@@ -240,6 +240,23 @@ pub trait SessionHost {
         })
     }
 
+    /// Verified blocks need a host that preserves the authority through native callbacks.
+    /// A host without this support must not fall back to the single-user executor.
+    fn run_verified_block(
+        &self,
+        _authority: crate::VerifiedBlock,
+        _session: SessionFacts,
+        _code: String,
+    ) -> ApiFuture<'_, (String, bool)> {
+        Box::pin(async {
+            Err(ApiError::new(
+                403,
+                "permission-denied",
+                "Verified block execution is unavailable.",
+            ))
+        })
+    }
+
     fn canonical_root(&self, root: String) -> ApiFuture<'_, String> {
         Box::pin(async { Ok(root) })
     }

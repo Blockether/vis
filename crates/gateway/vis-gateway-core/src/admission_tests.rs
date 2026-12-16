@@ -26,7 +26,9 @@ fn verify(req: &Request) -> Result<Principal, ApiError> {
                 || match_path("/v1/sessions/:sid/events-since", &req.path).is_some()
         }
         "POST" => {
-            req.path == "/v1/events" || match_path("/v1/attach/:stream_id", &req.path).is_some()
+            req.path == "/v1/events"
+                || match_path("/v1/attach/:stream_id", &req.path).is_some()
+                || match_path("/v1/sessions/:sid/run", &req.path).is_some()
         }
         _ => false,
     };
@@ -60,6 +62,15 @@ impl Principal {
             B => self == &bob("local"),
             _ => false,
         }
+    }
+
+    pub(super) fn binding_fields(&self) -> (String, String, String, String) {
+        (
+            self.audience.clone(),
+            self.subject.into(),
+            self.client.into(),
+            self.binding.into(),
+        )
     }
 
     pub(super) fn stream_owner(&self) -> vis_events::AttachOwner {
@@ -97,6 +108,7 @@ struct Source {
     context_reads: Cell<usize>,
     pause_notice: Cell<bool>,
     published: Cell<usize>,
+    block_scope: RefCell<Option<VerifiedBlock>>,
 }
 
 impl Source {
@@ -156,6 +168,43 @@ impl events::Sources for Source {
 }
 
 impl store::Store for Source {
+    fn session_get(&self, id: String) -> store::StoreFuture<'_, Option<store::SessionFacts>> {
+        Box::pin(async move {
+            Ok(Some(store::SessionFacts {
+                session: store::Session {
+                    id,
+                    kind: "main".into(),
+                    channel: "tui".into(),
+                    runtime_id: "fixture".into(),
+                    external_id: None,
+                    title: None,
+                    goal: None,
+                    model: None,
+                    version: 1,
+                    created_at: 0,
+                    owner_id: None,
+                    project_id: None,
+                    project_position: 0,
+                    group_id: None,
+                    favorite_rank: None,
+                    archived_at: None,
+                    origin: None,
+                    imported_from: None,
+                    provider: None,
+                    project_name: None,
+                    model_pref: None,
+                    forked_from: None,
+                },
+                root: None,
+                last_activity_ms: 0,
+                answer_count: 0,
+                turn_count: 0,
+                is_claimed: false,
+                was_failed: false,
+                was_interrupted: false,
+            }))
+        })
+    }
     fn session_context(&self, id: String) -> store::StoreFuture<'_, Option<Value>> {
         self.context_reads.set(self.context_reads.get() + 1);
         Box::pin(async move { Ok(Some(json!({"session_id": id}))) })
@@ -204,6 +253,33 @@ impl Events for Bus {
 }
 
 fn fixture() -> (Gateway, Rc<Source>) {
+    fixture_with(false)
+}
+
+impl services::SessionHost for Source {
+    fn run_block(
+        &self,
+        _: store::SessionFacts,
+        _: String,
+        _: String,
+    ) -> services::ApiFuture<'_, (String, bool)> {
+        panic!("a verified actor fell back to the single-user host");
+    }
+
+    fn run_verified_block(
+        &self,
+        authority: VerifiedBlock,
+        facts: store::SessionFacts,
+        code: String,
+    ) -> services::ApiFuture<'_, (String, bool)> {
+        assert_eq!(authority.session(), facts.session.id);
+        assert_eq!(code, "pass");
+        self.block_scope.replace(Some(authority));
+        Box::pin(async { Ok(("fixture block".into(), false)) })
+    }
+}
+
+fn fixture_with(blocks: bool) -> (Gateway, Rc<Source>) {
     let bus = Rc::new(Bus::default());
     let source = bus.source.clone();
     let mut gateway = Gateway::with_services(
@@ -217,6 +293,11 @@ fn fixture() -> (Gateway, Rc<Source>) {
         Services {
             events: bus,
             store: source.clone(),
+            sessions: if blocks {
+                source.clone()
+            } else {
+                Services::default().sessions
+            },
             ..Services::default()
         },
     );
@@ -415,6 +496,51 @@ fn revocation_stops_a_suspended_extension_stream_open() {
     let next = gw.extension_session(A, Rc::new(|| true)).unwrap();
     let _stream = ready(next.stream(0)).unwrap();
     assert_eq!(source.published.get(), 1);
+}
+
+#[test]
+fn a_foreign_actor_cannot_start_a_direct_block() {
+    let (gw, _) = sessions();
+    let mut req = event_request("POST", &format!("/v1/sessions/{A}/run"), "b");
+    req.headers.insert("x-vis-owner", "alice");
+    req.headers.insert("x-vis-caller-session", A);
+    let req = req.with_body_reader(Box::pin(async { panic!("foreign block body was read") }));
+    assert_eq!(ready(gw.handle(req)).status, 401);
+}
+
+#[test]
+fn a_direct_block_carries_only_the_admitted_actor() {
+    let (gw, source) = fixture_with(true);
+    let mut previous = None;
+    for (proof, sid, subject, client, key) in [
+        ("a", A, "alice", "phone", "key-a"),
+        ("b", B, "bob", "desktop", "key-b"),
+    ] {
+        let res = ready(gw.handle(block_request(sid, proof)));
+        assert_eq!(res.status, 200);
+        let authority = source.block_scope.take().unwrap();
+        assert_eq!(
+            (
+                authority.gateway(),
+                authority.subject(),
+                authority.client(),
+                authority.credential_id(),
+                authority.session()
+            ),
+            ("local", subject, client, key, sid)
+        );
+        assert!(!authority.activation().is_empty());
+        assert_ne!(previous.as_deref(), Some(authority.activation()));
+        previous = Some(authority.activation().to_owned());
+    }
+    let (gw, _) = fixture();
+    assert_eq!(ready(gw.handle(block_request(A, "a"))).status, 403);
+}
+
+fn block_request(sid: &str, proof: &str) -> Request {
+    let mut req = event_request("POST", &format!("/v1/sessions/{sid}/run"), proof);
+    req.headers.insert("x-vis-client-id", "forged");
+    req.with_body(br#"{"code":"pass"}"#.to_vec())
 }
 
 fn open_stream(gw: &Gateway) -> (events::ByteStream, String) {

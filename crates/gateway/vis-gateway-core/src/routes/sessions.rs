@@ -132,13 +132,66 @@ fn runtimes<'a>(g: &'a Gateway, _: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
     })
 }
 
+/// Authority for one direct block. Only request admission can produce it.
+/// The binding identifies a credential; it never contains the credential itself.
+pub struct VerifiedBlock {
+    gateway: String,
+    subject: String,
+    client: String,
+    credential_id: String,
+    session: String,
+    activation: String,
+}
+
+impl VerifiedBlock {
+    pub fn gateway(&self) -> &str {
+        &self.gateway
+    }
+    pub fn subject(&self) -> &str {
+        &self.subject
+    }
+    pub fn client(&self) -> &str {
+        &self.client
+    }
+    pub fn credential_id(&self) -> &str {
+        &self.credential_id
+    }
+    pub fn session(&self) -> &str {
+        &self.session
+    }
+    pub fn activation(&self) -> &str {
+        &self.activation
+    }
+}
+
+impl std::fmt::Debug for VerifiedBlock {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("VerifiedBlock(..)")
+    }
+}
+
 fn run_block<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let id = path_id(p, "sid");
+        let actor: Option<(String, String, String, String)> = match &r.admission {
+            #[cfg(test)]
+            Some(crate::Admission::Actor(actor)) if actor.owns(&id.to_ascii_lowercase()) => {
+                Some(actor.binding_fields())
+            }
+            Some(
+                crate::Admission::Private
+                | crate::Admission::Host
+                | crate::Admission::Gateway { .. },
+            ) => None,
+            _ => return Err(crate::unauthorized()),
+        };
         let body = r.body_json().await?;
         let facts = lookup(g, &id)
             .await?
             .ok_or_else(|| not_found("session", &id))?;
+        if actor.is_some() && facts.session.id != id.to_ascii_lowercase() {
+            return Err(crate::unauthorized());
+        }
         let store = &g.services().store;
         let archived = if let Some(group) = &facts.session.group_id {
             store
@@ -171,11 +224,22 @@ fn run_block<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a,
             sid: &sid,
             activation: &activation,
         };
-        let (result, is_error) = g
-            .services()
-            .sessions
-            .run_block(facts, activation.clone(), code.to_owned())
-            .await?;
+        let host = &g.services().sessions;
+        let (result, is_error) = if let Some((gateway, subject, client, credential_id)) = actor {
+            let authority = VerifiedBlock {
+                gateway,
+                subject,
+                client,
+                credential_id,
+                session: sid.clone(),
+                activation: activation.clone(),
+            };
+            host.run_verified_block(authority, facts, code.to_owned())
+                .await?
+        } else {
+            host.run_block(facts, activation.clone(), code.to_owned())
+                .await?
+        };
         answer(200, json!({"result":result,"is_error":is_error}))
     })
 }
