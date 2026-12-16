@@ -14,7 +14,7 @@ describe('the header of a white label', () => {
   it('shows the brand, its address and its icon links', () => {
     render(<Header onSearch={null} />);
     expect(screen.queryByText('VIS')).toBeNull();
-    expect(screen.getByRole('banner').querySelector('img')).toBeNull();
+    expect(screen.queryByRole('banner')).toBeNull();
 
     act(() => {
       setGatewayBrand({

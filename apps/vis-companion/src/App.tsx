@@ -1855,12 +1855,16 @@ export function Header({ sidebar, previousSession, nextSession, onSearch, global
       )}
     </>
   );
+  const inset = `shrink-0 pt-[env(safe-area-inset-top)] ${nativeIos ? 'sm:pt-0' : ''}`;
+  if (!sidebar && !mark && !globalApps?.apps.length && !brand.links?.length) {
+    return <div aria-hidden="true" className={inset} />;
+  }
   return (
     // On the macOS desktop the bar is also the title bar: its empty parts drag the window.
     <header
       data-app-header
       data-tauri-drag-region
-      className={`relative z-30 shrink-0 border-b border-edge-strong bg-panel-2 pt-[env(safe-area-inset-top)] ${nativeIos ? 'sm:pt-0' : ''}`}
+      className={`relative z-30 border-b border-edge-strong bg-panel-2 ${inset}`}
     >
       <div
         data-tauri-drag-region

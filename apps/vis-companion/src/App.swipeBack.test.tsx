@@ -81,7 +81,7 @@ describe('swiping in from the edge of a transcript', () => {
   // entry, so leaving it is a pop, and WebKit delivers the pop a round trip after the call.
   // The stroke stood down at the lift, so until the pop arrived the app bar went away, the
   // list was laid out again and the transcript came back over it.
-  it('keeps the list and the app bar on the glass until the pop arrives', async () => {
+  it('keeps the list visible without an empty app bar during and after the swipe', async () => {
     window.location.hash = '';
     const view = renderApp({ machines: fleet() });
     // Hold the pop the way WebKit does: it lands only when this test lets it.
@@ -104,14 +104,14 @@ describe('swiping in from the edge of a transcript', () => {
     // Frames go by before the pop.
     await act(() => new Promise((done) => setTimeout(done, 50)));
 
-    expect(view.baseElement.querySelector('[data-app-header]')).toBeVisible();
+    expect(view.baseElement.querySelector('[data-app-header]')).toBeNull();
     expect(list.getAttribute('aria-hidden')).toBeNull();
     expect(pane.style.transform).toBe(`translateX(${window.innerWidth}px)`);
 
     act(() => pop());
 
     await waitFor(() => expect(screen.queryByLabelText('Message Vis')).toBeNull());
-    expect(view.baseElement.querySelector('[data-app-header]')).toBeVisible();
+    expect(view.baseElement.querySelector('[data-app-header]')).toBeNull();
     await waitFor(() => expect(list.style.transform).toBe(''));
     view.unmount();
   });
