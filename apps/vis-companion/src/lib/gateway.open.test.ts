@@ -2,6 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { GatewayClient } from './gateway';
+import { formatCost, turnUsage } from './usage';
 import type { SseEvent } from './types';
 
 const session = { id: 'opened', status: 'idle' };
@@ -76,6 +77,20 @@ it('does not restore an archive flag from a cold read that crossed an unarchive'
     live_views: { views: [] }, input_views: { requests: [] }, model_settings: { model: null, default: null } }));
   expect((await opened).session.archived_at).toBeNull();
   expect(client.cachedSession(sid)?.archived_at).toBeNull();
+});
+
+it.each([0, 0.01])('replaces a running transcript cost of %s with the finished turn cost', async (total_cost) => {
+  const sid = `settle-cost-${total_cost}`;
+  const turn = { turn_id: 'fifth', position: 5 };
+  vi.stubGlobal('fetch', vi.fn(async (input: string) => new URL(input).pathname.endsWith('/transcript')
+    ? json({ turns: [{ ...turn, status: 'running', total_cost }], offset: 4, total: 5 })
+    : json({ ...turn, status: 'completed', completed_at: 20, content: [], iteration_count: 1,
+      cost: { total_cost: 0.0367 }, trace: { iterations: [{ position: 1 }] } })));
+  const client = new GatewayClient({ url });
+  await client.transcript(sid);
+  const row = await client.turnForSettle(sid, turn.turn_id);
+  const settled = client.rememberSettledTurn(sid, row!);
+  expect(formatCost(turnUsage(settled![0]!).cost)).toBe('~$0.0367');
 });
 
 it('settles an adjoining turn and its trace without re-reading history', async () => {

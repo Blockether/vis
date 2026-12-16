@@ -75,9 +75,9 @@ export function turnUsage(turn: TranscriptTurn): Usage {
     cached: finiteNumber(turn.tokens?.cached, turn.input_cache_read_tokens) ?? 0,
     cost:
       finiteNumber(
+        // A settled turn can still carry the running transcript's flat total.
+        typeof turn.cost === 'number' ? turn.cost : costMap?.total_cost,
         turn.total_cost,
-        typeof turn.cost === 'number' ? turn.cost : undefined,
-        costMap?.total_cost,
       ) ?? 0,
   };
   turnTotals.set(turn, usage);
