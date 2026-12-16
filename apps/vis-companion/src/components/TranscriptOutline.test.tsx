@@ -97,7 +97,7 @@ describe('TranscriptOutline rail', () => {
     expect(screen.queryByRole('tooltip')).toBeNull();
     act(() => vi.advanceTimersByTime(100));
     const tooltip = screen.getByRole('tooltip');
-    expect(tooltip).toHaveTextContent('T2 / 2');
+    expect(tooltip.querySelector('p')).toHaveTextContent(/^T2$/);
     expect(tooltip.querySelector('.italic')).toHaveTextContent(ENTRIES[1].label);
     expect(tooltip.querySelector('.italic')).toHaveClass('text-justify');
     expect(tooltip.querySelector('.line-clamp-6')).toHaveClass('text-justify');

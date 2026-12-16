@@ -412,8 +412,6 @@ export function TranscriptOutline({
         ? entries
         : mergeOutline(listing, entries);
   const base = rows === entries ? offset : 0;
-  // The number of turns that the preview counts: the whole session, once it is read.
-  const count = rows && rows !== entries ? rows.length : total;
 
   // THE PREVIEW OF A ROW stands left of the card, level with the row.
   const showRow = (row: HTMLElement, entry: OutlineEntry, index: number) => {
@@ -736,7 +734,7 @@ export function TranscriptOutline({
           >
             <div className="flex items-baseline justify-between gap-3 text-meta uppercase tracking-[0.08em]">
               <p className="min-w-0 text-dialog-hint">
-                {turnNumber(preview.index)} / {count}
+                {turnNumber(preview.index)}
                 {preview.entry.isCouncil && ' · council'}
               </p>
               {preview.entry.status === 'running' && (
