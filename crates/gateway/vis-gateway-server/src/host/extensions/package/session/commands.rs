@@ -1,7 +1,13 @@
 //! Register and call installed slash commands in their admitting scope.
 
 use super::*;
+use std::future::Future;
 use vis_gateway_core::{ApiError, extensions::CommandCall, store::SessionFacts, turns::slashes};
+
+/// One command call. A hung call must not hold its slash command turn.
+const CALL_MS: u64 = 60_000;
+/// The whole command. It also covers a wait for a running tool and a worker restart.
+const COMMAND_SECONDS: u64 = 90;
 
 pub(super) struct Command {
     worker: Rc<Worker>,
@@ -75,7 +81,6 @@ impl Extensions {
         let raw = raw.to_owned();
         let target = command.target.clone();
         Some(Box::pin(async move {
-            let _hold = hold;
             let session_root = root
                 .clone()
                 .or_else(|| {
@@ -97,9 +102,42 @@ impl Extensions {
             let request = views::callback(target, &session, arguments).ok_or_else(|| {
                 ApiError::new(500, "internal-error", "Cannot generate a callback ID.")
             })?;
-            peer.timed_call(request, 60_000)
-                .await
-                .map_err(|fault| ApiError::new(502, "extension-command", fault.message))
+            let limit = Duration::from_secs(COMMAND_SECONDS);
+            bounded(hold, peer.timed_call(request, CALL_MS), limit).await
         }))
+    }
+}
+
+/// Without `limit`, a wait before the call holds the old workers.
+async fn bounded(
+    hold: Hold,
+    call: impl Future<Output = Result<Value, vis_guest::runtime::Fault>>,
+    limit: Duration,
+) -> Result<Value, ApiError> {
+    let _hold = hold;
+    let Ok(reply) = tokio::time::timeout(limit, call).await else {
+        let text = format!("The command did not end in {} seconds.", limit.as_secs());
+        return Err(ApiError::new(504, "extension-command", text));
+    };
+    reply.map_err(|fault| ApiError::new(502, "extension-command", fault.message))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_stuck_command_ends_and_frees_the_old_workers() {
+        let extensions = Rc::new(Extensions::default());
+        let call = bounded(
+            extensions.hold(),
+            std::future::pending(),
+            Duration::from_millis(20),
+        );
+        extensions.retire();
+        assert!(extensions.is_held());
+        let error = call.await.unwrap_err();
+        assert_eq!(error.status, 504);
+        assert!(!extensions.is_held());
     }
 }

@@ -342,3 +342,22 @@ def test_tool_activity_accepts_the_public_presentation():
     with testing.LocalBackend() as backend, backend.bind(call={}):
         assert tool["fn"]("Ada") == "Hello, Ada!"
         assert [row["headline"] for row in backend.activities] == ["Hello, Ada!"]
+
+
+def test_a_discovered_automation_loads_without_jsonschema(monkeypatch):
+    # The Python of an extension worker may not have it. The host checks the declaration.
+    from blockether.vis._symbols import Automation
+
+    def build():
+        triggers = [{"kind": "every", "seconds": 3600}]
+        return Automation(key="tick", run=print, triggers=triggers, doc="Tick.")
+
+    _contracts._validator.cache_clear()
+    monkeypatch.setitem(sys.modules, "jsonschema", None)
+    with pytest.raises(ImportError):
+        build()
+    token = _contracts.host_checks.set(True)
+    try:
+        assert build().triggers == ({"kind": "every", "seconds": 3600},)
+    finally:
+        _contracts.host_checks.reset(token)

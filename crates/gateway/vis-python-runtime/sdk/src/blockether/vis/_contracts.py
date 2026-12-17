@@ -8,6 +8,7 @@ import os
 import re
 import uuid
 from collections.abc import Iterable, Iterator
+from contextvars import ContextVar
 from functools import cache, lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, TypeGuard, TypeVar, cast
@@ -318,6 +319,20 @@ def problems(name: str, definition: str | None, value: Any) -> list[str]:
             )
         )
     return _local_problems(name, definition, value)
+
+
+host_checks: ContextVar[bool] = ContextVar("blockether.vis.host_checks", default=False)
+"""True while the host discovers a source file. It then checks the whole declaration."""
+
+
+def declaration_problems(name: str, definition: str | None, value: Any) -> list[str]:
+    """Check one part of a declaration, unless the host checks the whole.
+
+    The host has its own validator. An extension worker may not have `jsonschema`.
+    """
+    if host_checks.get():
+        return [] if _json_value(value) else ["the value is not JSON data."]
+    return problems(name, definition, value)
 
 
 def _local_problems(name: str, definition: str | None, value: Any) -> list[str]:

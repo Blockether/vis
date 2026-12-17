@@ -1654,7 +1654,9 @@ class Automation:
                     f"vis.Automation {self.key}: a trigger kind must be one of "
                     + ", ".join(rules["kinds"])
                 )
-            found = _contracts.problems("automations", f"{kind}_trigger", dict(trigger))
+            found = _contracts.declaration_problems(
+                "automations", f"{kind}_trigger", dict(trigger)
+            )
             if found:
                 raise ValueError(
                     f"vis.Automation {self.key}: {kind} trigger: " + " ".join(found)

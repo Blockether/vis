@@ -239,10 +239,16 @@ async fn declaration(
 }
 
 fn validate(runtime: &str, entry: &str, declaration: &Value) -> io::Result<()> {
-    if !rules::accepts(declaration)
-        || declaration
-            .get("runtime")
-            .is_some_and(|value| value != runtime)
+    if !rules::accepts(declaration) {
+        let part = rules::broken_part(declaration);
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{part} does not follow the extension contract."),
+        ));
+    }
+    if declaration
+        .get("runtime")
+        .is_some_and(|value| value != runtime)
         || declaration["implementations"]
             .as_object()
             .is_none_or(|rows| rows.len() != 1 || rows.get(runtime).is_none_or(|e| e != entry))

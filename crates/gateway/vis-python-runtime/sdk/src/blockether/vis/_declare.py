@@ -213,9 +213,9 @@ def _validate_extension(
             "vis.Extension permissions executables must map program names to entries"
         )
     if self.executables:
-        from blockether.vis._contracts import problems
+        from blockether.vis._contracts import declaration_problems
 
-        if faults := problems(
+        if faults := declaration_problems(
             "extension", "permissions", {"executables": dict(self.executables)}
         ):
             raise ValueError(
@@ -516,10 +516,10 @@ class Extension:
         if declaration is not None:
             if package is not None:
                 raise TypeError("Vis already supplies the package declaration")
-            from ._contracts import problems
+            from ._contracts import declaration_problems
 
             data = _extension_bindings.to_wire(declaration)
-            if faults := problems("extension", None, data):
+            if faults := declaration_problems("extension", None, data):
                 raise ValueError(f"Invalid package declaration: {' '.join(faults)}")
             package = _extension_bindings.PackageBindings(data)
         self._package = package

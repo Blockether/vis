@@ -255,6 +255,19 @@ fn native_declaration_rules_match_the_shared_contract_fixtures() {
     assert!(validate("toy", "example.toy", &value).is_err());
     value["runtime"] = "toy".into();
     assert!(validate("toy", "example.toy", &value).is_ok());
+    let every = |seconds| {
+        json!([{"key":"tick", "name":"Tick", "handler":"tick",
+            "triggers":[{"kind":"every", "seconds":seconds}]}])
+    };
+    value["automations"] = every(3600);
+    assert!(validate("toy", "example.toy", &value).is_ok());
+    value["automations"] = every(5);
+    let error = validate("toy", "example.toy", &value).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Entry 1 of \"automations\" does not follow the extension contract."
+    );
+    value["automations"] = json!([]);
     value["tools"] =
         json!([{"id":"tool","doc":"Explain.","parameters":[],"result":{"type":"unknown"}}]);
     assert!(validate("toy", "example.toy", &value).is_err());

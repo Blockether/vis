@@ -18,6 +18,28 @@ pub(in crate::host::extensions::package) fn accepts(value: &Value) -> bool {
     check(&SCHEMA["body"], value)
 }
 
+/// Name the part of a refused declaration that breaks its rule, without its value.
+pub(super) fn broken_part(value: &Value) -> String {
+    let rules = &SCHEMA["body"]["properties"];
+    for (field, part) in value.as_object().into_iter().flatten() {
+        let Some(rule) = rules.get(field) else {
+            return format!("The field {field:?}");
+        };
+        if check(rule, part) {
+            continue;
+        }
+        let rows = part.as_array().map_or(&[][..], Vec::as_slice);
+        let row = rows
+            .iter()
+            .position(|row| rule.get("items").is_some_and(|rule| !check(rule, row)));
+        return match row {
+            Some(index) => format!("Entry {} of {field:?}", index.saturating_add(1)),
+            None => format!("The field {field:?}"),
+        };
+    }
+    "The declaration".into()
+}
+
 fn bounds(rule: &Value, size: usize, low: &str, high: &str) -> bool {
     rule[low].as_u64().is_none_or(|n| size as u64 >= n)
         && rule[high].as_u64().is_none_or(|n| size as u64 <= n)

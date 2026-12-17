@@ -26,14 +26,19 @@ def discover_loose(path, load_module, source_dir=None, name="__vis_extension__")
         )
     sdk = Path(__file__).resolve().with_name("sdk")
     sys.path[0:0] = [str(sdk), str(origin)]
+    from blockether.vis._contracts import host_checks
     from blockether.vis._declare import _module_extension
     from blockether.vis._extension_contract import project
     from blockether.vis._logging import install as install_logging
 
     install_logging()
     # Each lane of a shared worker gives its own module name.
-    module = load_module(path, origin / path.name, name=name)
-    compiled = _module_extension(module)._compile(setting_declarations=setting_rows)
+    token = host_checks.set(True)
+    try:
+        module = load_module(path, origin / path.name, name=name)
+        compiled = _module_extension(module)._compile(setting_declarations=setting_rows)
+    finally:
+        host_checks.reset(token)
     declaration, handlers = project(compiled._spec())
     declaration["implementations"] = {"python": path.name}
     # The active-runtime form of the declaration retains legacy names and does

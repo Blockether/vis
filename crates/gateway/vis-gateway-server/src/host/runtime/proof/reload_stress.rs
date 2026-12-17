@@ -320,6 +320,42 @@ async fn a_session_reload_refreshes_the_automations() {
     .await;
 }
 
+/// The worker checks no trigger itself: its Python has no `jsonschema`.
+#[tokio::test]
+#[ignore = "Needs the pinned runtime package and OS jail resources"]
+async fn a_loose_file_registers_its_automation() {
+    run(Box::pin(async {
+        let rig = Rig::new().await;
+        let file = rig.host.home.join("extensions/clock.py");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let text = |trigger: &str| {
+            format!("from blockether import vis\next = vis.Extension(\"clock\", description=\"Run on time.\")\n@ext.automation(key=\"tick\", triggers=[{trigger}])\ndef tick(event):\n    \"\"\"Do one tick.\"\"\"\n")
+        };
+        let known = || {
+            let rows = rig.host.automation_runtimes.borrow();
+            rows.get("").map_or(0, |rows| rows.len())
+        };
+        for trigger in [
+            "{'kind': 'every', 'seconds': 3600}",
+            "{'kind': 'cron', 'expression': '0 9 * * 1', 'timezone': 'Europe/Warsaw'}",
+        ] {
+            fs::write(&file, text(trigger)).unwrap();
+            let report = rig.reload_session().await;
+            assert_eq!((report.failed, known()), (0, 1), "{:?}", report.scopes);
+        }
+        fs::write(&file, text("{'kind': 'every', 'seconds': 5}")).unwrap();
+        rig.reload_session().await;
+        rig.block("print('next')").await;
+        let failure = {
+            let scope = rig.turn.scope.borrow();
+            let rows = &scope.catalog.as_ref().unwrap().failed;
+            rows.iter().map(|row| row.error.clone()).collect::<String>()
+        };
+        assert!(failure.contains("Entry 1 of"), "{failure}");
+    }))
+    .await;
+}
+
 /// The block is settled; a stop during its `after` hook keeps its result.
 #[tokio::test]
 #[ignore = "Needs the pinned runtime package and OS jail resources"]
