@@ -2935,6 +2935,8 @@ export const AttachmentRail = memo(function AttachmentRail({
 // the rest a chunk per frame, holding the reader's pixel while the page grows
 // above them (`overflow-anchor` is off on this scroller, so nobody else will).
 const SEGMENT_FIRST_PAINT = 8;
+// Bound synchronous top-ups even when some steps render no visible content.
+const SEGMENT_VIEWPORT_LIMIT = 64;
 // Ramp whole trace segments with a measured end-to-end budget. Grow quickly under the
 // target and halve only after a genuinely long step.
 const SEGMENT_RAMP_START = 16;
@@ -3076,6 +3078,10 @@ function joinsDigest(open: TraceSegmentData, entry: TraceEntry): boolean {
   );
 }
 
+function traceEntryKey(entry: TraceEntry): string {
+  return String(entry.iteration.id ?? entry.iteration.position ?? entry.index);
+}
+
 // The gateway puts the steps of a turn into runs (`run` on each step,
 // `contract/fixtures/trace-runs.json`). Adjacent visible steps of one run are one
 // segment with one digest. The client has no grouping rule of its own. With Compact
@@ -3108,7 +3114,7 @@ function buildSegments(
     if (open && (head === lastHead || (summarize && joinsDigest(open, entry)))) open.items.push(entry);
     else {
       segments.push({
-        key: String(entry.iteration.id ?? entry.iteration.position ?? entry.index),
+        key: traceEntryKey(entry),
         head: entry,
         items: [entry],
       });
@@ -3822,7 +3828,7 @@ export const IterationTrace = memo(function IterationTrace({
   );
 
   // How many segments at the START of the trace are still held back. The ramp
-  // only ever SHRINKS it, which is what makes it safe on a turn that is still
+  // shrinks it unless history grows at the start. On a turn that is still
   // being written: counted from the END instead, every segment the agent
   // streams would slide the mounted window down by one and DROP the oldest
   // segment on screen — content above the reader leaving the scroller for a
@@ -3833,25 +3839,50 @@ export const IterationTrace = memo(function IterationTrace({
   // segments in every mounted trace, so it starts the ramp again, also in a whole trace.
   // Regression, user report: turning off Compact mode mounted every separate step at once.
   const mode = `${summarize}/${showCode}`;
+  const first = segments[0]?.key;
+  const initialHeld = Math.max(0, segments.length - SEGMENT_FIRST_PAINT);
   const [ramp, setRamp] = useState(() => ({
     mode,
-    held: whole ? 0 : Math.max(0, segments.length - SEGMENT_FIRST_PAINT),
+    first,
+    held: whole ? 0 : initialHeld,
     restarted: false,
   }));
   const remounting = ramp.mode !== mode;
 
-  // `whole` also arrives LATE, and it has to count then too. WHICH reconcile
-  // tick retires the running-turn bubble is not this trace's business: the settled row
-  // can mount a tick BEFORE the bubble is dropped — the registry still calls the
-  // turn running when its finished row lands — and read only as the initial
-  // state, `whole` changed nothing for exactly those handovers. The collapse
-  // documented above came back for them. Derived per render, it costs no commit
-  // and no frame. A mode change derives its first paint the same way.
-  const hidden = remounting
-    ? Math.max(0, segments.length - SEGMENT_FIRST_PAINT)
-    : whole && !ramp.restarted
-      ? 0
-      : ramp.held;
+  // The settled row can mount before the running bubble leaves. Honor `whole`
+  // on that later handover too, and keep the steps mounted when the flag leaves.
+  const shifted = first !== ramp.first;
+  let hidden = Math.min(initialHeld, ramp.held);
+  if (remounting) hidden = initialHeld;
+  else if (whole && !ramp.restarted) hidden = 0;
+  else if (shifted) {
+    // A page can prepend history and append live steps in the same commit. Locate the
+    // previous start (possibly inside a joined digest), not the change in length.
+    const prefix = segments.findIndex((segment) =>
+      segment.items.some((entry) => traceEntryKey(entry) === ramp.first),
+    );
+    hidden = prefix < 0 ? initialHeld : Math.min(initialHeld, ramp.held + prefix);
+  }
+
+  // Eight short digests may not cover the reader. Fill the missing height before
+  // paint, then let the frame queue handle only the older, offscreen prefix.
+  const rail = useRef<HTMLDivElement>(null);
+  const mounted = segments.length - hidden;
+  useLayoutEffect(() => {
+    let held = hidden;
+    if (held && mounted < SEGMENT_VIEWPORT_LIMIT && rail.current) {
+      const port = scrollerOf(rail.current)?.clientHeight ?? 0;
+      const height = port && rail.current.offsetHeight;
+      if (height > 0 && height < port) {
+        const need = Math.max(SEGMENT_FIRST_PAINT, Math.ceil(mounted * (port / height - 1)));
+        held = Math.max(0, held - Math.min(need, SEGMENT_VIEWPORT_LIMIT - mounted));
+      }
+    }
+    if (remounting || shifted || held !== ramp.held) {
+      stepRef.current = { size: SEGMENT_RAMP_START, startedAt: 0 };
+      setRamp({ mode, first, held, restarted: remounting || ramp.restarted });
+    }
+  }, [first, hidden, mode, mounted, ramp, remounting, shifted]);
 
   // The ramp mounts every segment: no trace folds its earlier steps. Digests keep a long
   // Compact turn short, and separate steps show every step, as in the TUI.
@@ -3860,22 +3891,6 @@ export const IterationTrace = memo(function IterationTrace({
   // A chunk per frame, so the work the first paint skipped never lands as one
   // long frame either.
   useEffect(() => {
-    // Bank the first paint of a new mode. Its first step must not price the old ramp's span.
-    if (remounting) {
-      stepRef.current.startedAt = 0;
-      setRamp({ mode, held: hidden, restarted: true });
-      return;
-    }
-    // A late `whole` also has to STICK. It arrives as a prop and can leave the
-    // same way — the NEXT turn's handover moves the flag to its own row — so a
-    // trace that showed everything only because the flag was up would collapse
-    // the moment it left. Bank it in the ramp's own state, which never hands
-    // a segment back.
-    if (whole && !ramp.restarted) {
-      setRamp((current) => (current.held === 0 ? current : { ...current, held: 0 }));
-      releaseRamp(rampId);
-      return;
-    }
     if (rampDone) {
       releaseRamp(rampId);
       return;
@@ -3909,7 +3924,7 @@ export const IterationTrace = memo(function IterationTrace({
     };
     frame = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(frame);
-  }, [hidden, mode, rampDone, rampId, remounting, ramp.restarted, whole]);
+  }, [hidden, rampDone, rampId]);
 
   const shown = hidden > 0 ? segments.slice(hidden) : segments;
   // A live view belongs to the form that owns it, also while the ramp still holds that form
@@ -3933,7 +3948,7 @@ export const IterationTrace = memo(function IterationTrace({
   }, [liveViews, segments, showCode]);
   if (!segments.length) return null;
   const list = (
-      <div className="mb-2.5 flex flex-col gap-2.5" data-trace-ramping={hidden > 0 || undefined} data-before-card={beforeCard || undefined}>
+      <div ref={rail} className="mb-2.5 flex flex-col gap-2.5" data-trace-ramping={hidden > 0 || undefined} data-before-card={beforeCard || undefined}>
         {shown.map((segment, index) => (
           <TraceSegment
             key={segment.key}
@@ -5388,6 +5403,7 @@ function WindowedTurnTrace({ turn, searching, ...props }: TurnTraceProps) {
   // A trace that an earlier visit read paints the whole turn at once, so the turn never grows in view.
   const [history, setHistory] = useState(() =>
     cachedHistory(turn, props.client, props.sid));
+  const [cachedAtMount] = useState(history !== null);
   const [historyError, setHistoryError] = useState('');
   const markRef = useRef<HTMLDivElement>(null);
   const reading = useRef(false);
@@ -5450,7 +5466,7 @@ function WindowedTurnTrace({ turn, searching, ...props }: TurnTraceProps) {
       )}
       {canRead && !isArmed && <EarlierStepsButton failed={!!historyError} onClick={() => void readHistory()} />}
       {historyError && <p role="alert" className="text-ui text-err-ink">{historyError}</p>}
-      <IterationTrace {...props} iterations={iterations} whole={props.whole || history !== null} />
+      <IterationTrace {...props} iterations={iterations} whole={props.whole || cachedAtMount} />
     </>
   );
 }

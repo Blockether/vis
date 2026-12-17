@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setCodeShown, setStepsSummarized } from '../lib/transcript-display';
 import type { TranscriptIteration } from '../lib/types';
 
-const { IterationTrace } = await import('./ChatContent');
+const { AssistantMessage, IterationTrace } = await import('./ChatContent');
 
 // Regression, user report ("scrolling up, the python blocks are still white"):
 // pressing "Load earlier" on a big session left the transcript filling in for
@@ -109,6 +109,58 @@ describe('a trace backfilling the turns a reader is scrolling into', () => {
     expect(folded).toBe(false);
     expect(frames).toBeLessThanOrEqual(20);
   }, 20_000);
+
+  it('fills the viewport before paint but ramps a late prefix above the mounted tail', () => {
+    const rows = Array.from({ length: 120 }, (_, index) => iteration(index + 1));
+    const trace = (iterations: TranscriptIteration[]) => (
+      <div data-keeps-reading-position="">
+        <IterationTrace iterations={iterations} live client={client} sid="s1" />
+      </div>
+    );
+    const view = render(trace(rows.slice(-2)));
+    const reader = view.container.firstElementChild!;
+    const rail = reader.firstElementChild!;
+    const suffix = [...rail.children];
+    const count = () => rail.children.length;
+    const pump = frameQueue(count);
+    Object.defineProperty(reader, 'clientHeight', { value: 720 });
+    Object.defineProperty(rail, 'offsetHeight', { get: () => count() * 40 });
+
+    view.rerender(trace(rows));
+    expect(count()).toBeGreaterThanOrEqual(18);
+    expect(count()).toBeLessThan(60);
+    const mounted = [...rail.children];
+    expect(mounted.at(-2)).toBe(suffix[0]);
+    expect(mounted.at(-1)).toBe(suffix[1]);
+
+    view.rerender(trace([iteration(0), ...rows, iteration(121)]));
+    expect(rail.children[0]).toBe(mounted[0]);
+    expect(count()).toBe(mounted.length + 1);
+    pump();
+    expect(count()).toBe(122);
+    view.unmount();
+  });
+
+  it('ramps a newly fetched history page instead of treating it as a cached trace', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined);
+    const rows = Array.from({ length: 120 }, (_, index) => iteration(index + 1));
+    const gateway = { cachedTurnTrace: () => null, turnTrace: async () => rows } as never;
+    const view = render(
+      <AssistantMessage
+        turn={{ turn_id: 't1', status: 'done', iterations: rows.slice(-2), iterations_offset: 118 }}
+        client={gateway}
+        sid="s1"
+      />,
+    );
+    const count = () => view.container.querySelectorAll('section[data-search-parts]').length;
+    const pump = frameQueue(count);
+    await act(async () => view.getByRole('button', { name: 'Load earlier steps' }).click());
+    await act(async () => pump()); // Allow the scroll-rest check to release history.
+    expect(count()).toBe(8);
+    pump();
+    expect(count()).toBe(120);
+    view.unmount();
+  });
 
   it('keeps the first paint small, so opening a session is not the whole turn', () => {
     const queue: FrameRequestCallback[] = [];
