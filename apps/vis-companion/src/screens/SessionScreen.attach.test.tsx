@@ -183,6 +183,44 @@ it.each(['cuts the entries', 'cuts all optional keys'])('reads the Council batch
   }
 });
 
+it('keeps a slow history read alive as the attached turn advances', async () => {
+  const subscriptions = subscriptionHub();
+  let finish!: () => void;
+  const turnTrace = vi.fn((_sid: string, _tid: string, _signal: AbortSignal) => new Promise((resolve) => {
+    finish = () => resolve([{ position: 1, assistant_prose: 'Earlier progress' }]);
+  }));
+  renderSessionScreen({ subscriptions, client: { turnTrace } });
+  const tid = 'long-turn';
+  await act(async () => subscriptions.emit(attached('s1', { seq: 4, turn: {
+    turn_id: tid, iteration: 2, is_truncated: false, frames: [
+      { type: 'turn.started', turn_id: tid, request: 'Keep working' },
+    ],
+  } })));
+  expect(turnTrace).toHaveBeenCalledTimes(1);
+  await act(async () => subscriptions.emit({ type: 'iteration.completed', turn_id: tid, iteration: 2, seq: 5 }));
+  expect(turnTrace.mock.calls[0][2].aborted).toBe(false);
+  expect(turnTrace).toHaveBeenCalledTimes(1);
+  await act(async () => finish());
+  expect(await screen.findByText('Earlier progress')).toBeVisible();
+});
+
+it('retries a failed history read on the next completion', async () => {
+  const subscriptions = subscriptionHub();
+  const turnTrace = vi.fn(async () => [{ position: 1, assistant_prose: 'Recovered progress' }])
+    .mockRejectedValueOnce(new Error('Offline'));
+  renderSessionScreen({ subscriptions, client: { turnTrace } });
+  const tid = 'retry-turn';
+  await act(async () => subscriptions.emit(attached('s1', { seq: 4, turn: {
+    turn_id: tid, iteration: 2, is_truncated: false, frames: [
+      { type: 'turn.started', turn_id: tid, request: 'Keep working' },
+    ],
+  } })));
+  expect(turnTrace).toHaveBeenCalledTimes(1);
+  await act(async () => subscriptions.emit({ type: 'iteration.completed', turn_id: tid, iteration: 2, seq: 5 }));
+  expect(await screen.findByText('Recovered progress')).toBeVisible();
+  expect(turnTrace).toHaveBeenCalledTimes(2);
+});
+
 it('shows a partial step and reads it from the trace after it ends', async () => {
   const subscriptions = subscriptionHub();
   const turnTrace = vi.fn(async () => [{ position: 1, assistant_prose: 'The full stored step' }]);

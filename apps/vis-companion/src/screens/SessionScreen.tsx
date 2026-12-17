@@ -2983,6 +2983,7 @@ export function SessionScreen({
   const [prefixRead, setPrefixRead] = useState<{
     sid: string; tid: string; before: number; replace: ReadonlySet<number>;
   } | null>(null);
+  const pendingPrefix = useRef<typeof prefixRead>(null);
   useEffect(() => {
     if (!prefixRead || prefixRead.sid !== sid) return;
     const held = runningTurnRef.current;
@@ -2994,6 +2995,7 @@ export function SessionScreen({
     }));
     if (complete.size === before - 1 && [...replace].every((position) => complete.has(position))) return;
     const controller = new AbortController();
+    pendingPrefix.current = prefixRead;
     void client.turnTrace(sid, tid, controller.signal).then((rows) => {
       if (controller.signal.aborted || runningTurnRef.current?.id !== tid) return;
       updateRunningTurn((turn) => turn?.id === tid ? mergeStoredPrefix(turn, rows, before, replace) : turn);
@@ -3002,8 +3004,13 @@ export function SessionScreen({
         if (!row.partial && position > 0 && position < before) complete.add(position);
       }
       subscriptions.recovery(sid)?.proveSteps(tid, complete);
-    }).catch(() => undefined);
-    return () => controller.abort();
+    }).catch(() => undefined).finally(() => {
+      if (!controller.signal.aborted) pendingPrefix.current = null;
+    });
+    return () => {
+      pendingPrefix.current = null;
+      controller.abort();
+    };
   }, [client, prefixRead, sid, subscriptions, updateRunningTurn]);
 
   // The composer and the session menu share the session’s command list.
@@ -3404,7 +3411,7 @@ export function SessionScreen({
     transcriptProofSignal.current = attachmentReads.signal;
     let coldReads: AbortController | undefined;
     let requestRead: AbortController | undefined;
-    let prefix: { sid: string; tid: string; before: number; replace: ReadonlySet<number> } | null = null;
+    let prefix: typeof prefixRead = null;
     const elidedSteps = new Set<number>();
     let labels: { sid: string; agentName?: string; goal?: Session['goal'] } = { sid };
     const applyLabels = (event: SseEvent) => {
@@ -3939,8 +3946,13 @@ export function SessionScreen({
         const completed = Number(event.iteration ?? 0);
         const replace = new Set([...elidedSteps].filter((step) => step <= completed));
         if (tid && (replace.size || prefix?.tid === tid)) {
-          prefix = { sid, tid, before: Math.max(prefix?.tid === tid ? prefix.before : 0, replace.size ? completed + 1 : 0), replace };
-          setPrefixRead(prefix);
+          // A slow trace can span many completions. Only a new gap needs a wider read.
+          const before = Math.max(prefix?.tid === tid ? prefix.before : 0, ...Array.from(replace, (step) => step + 1));
+          if (!prefix || prefix.tid !== tid || prefix.before !== before || pendingPrefix.current !== prefix) {
+            if (prefix?.tid === tid) for (const step of prefix.replace) replace.add(step);
+            prefix = { sid, tid, before, replace };
+            setPrefixRead(prefix);
+          }
         }
       }
       if (event.type === 'turn.started') {
