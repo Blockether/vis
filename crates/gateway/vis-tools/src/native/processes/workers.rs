@@ -177,7 +177,7 @@ mod tests {
             inner: Arc::new(Plain),
             registry: registry.clone(),
             session: "s1".into(),
-            label: "Python runtime".into(),
+            label: "Session runtime".into(),
         }
     }
 
@@ -200,7 +200,7 @@ mod tests {
         let roots = registry.roots();
         assert_eq!(roots.len(), 1);
         assert_eq!(roots[0].session_id, "s1");
-        assert_eq!(roots[0].label, "Python runtime");
+        assert_eq!(roots[0].label, "Session runtime");
         assert_eq!(roots[0].pid, worker.id());
         assert!(roots[0].live());
         worker.signal(StopScope::Worker, true).unwrap();
