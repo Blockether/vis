@@ -446,7 +446,7 @@
       "vis-mcp": 5,
       "vis-policy": 5,
       "vis-schema": 64,
-      "vis-store-sqlite": 19,
+      "vis-store-sqlite": 18,
       "vis-tools": 39
     },
     "clippy::as_conversions": {
@@ -455,7 +455,7 @@
       "vis-engine": 40,
       "vis-events": 11,
       "vis-gateway-core": 87,
-      "vis-gateway-server": 111,
+      "vis-gateway-server": 104,
       "vis-guest": 20,
       "vis-inference": 30,
       "vis-llm": 42,
@@ -463,7 +463,7 @@
       "vis-mcp": 1,
       "vis-schema": 24,
       "vis-store-sqlite": 6,
-      "vis-tools": 45
+      "vis-tools": 43
     },
     "clippy::cast_lossless": {
       "vis-engine": 6,
@@ -476,7 +476,7 @@
       "vis-engine": 7,
       "vis-events": 5,
       "vis-gateway-core": 30,
-      "vis-gateway-server": 29,
+      "vis-gateway-server": 26,
       "vis-guest": 3,
       "vis-inference": 9,
       "vis-llm": 15,
@@ -484,12 +484,12 @@
       "vis-mcp": 1,
       "vis-schema": 4,
       "vis-store-sqlite": 1,
-      "vis-tools": 9
+      "vis-tools": 8
     },
     "clippy::cast_possible_wrap": {
       "vis-engine": 2,
       "vis-gateway-core": 13,
-      "vis-gateway-server": 12,
+      "vis-gateway-server": 11,
       "vis-guest": 4,
       "vis-llm": 3,
       "vis-llm-providers": 2,
@@ -505,21 +505,21 @@
       "vis-inference": 8,
       "vis-llm": 1,
       "vis-llm-providers": 2,
-      "vis-tools": 6
+      "vis-tools": 5
     },
     "clippy::cast_sign_loss": {
       "vis-codec": 4,
       "vis-engine": 7,
       "vis-events": 1,
       "vis-gateway-core": 18,
-      "vis-gateway-server": 11,
+      "vis-gateway-server": 9,
       "vis-guest": 1,
       "vis-inference": 3,
       "vis-llm": 4,
       "vis-llm-providers": 5,
       "vis-mcp": 1,
       "vis-schema": 2,
-      "vis-tools": 11
+      "vis-tools": 10
     },
     "clippy::cognitive_complexity": {
       "vis-cli": 1,
@@ -527,7 +527,7 @@
       "vis-dev": 1,
       "vis-engine": 3,
       "vis-gateway-core": 9,
-      "vis-gateway-server": 13,
+      "vis-gateway-server": 12,
       "vis-guest": 1,
       "vis-llm": 4,
       "vis-llm-providers": 9,
@@ -539,14 +539,14 @@
       "vis-cli": 5,
       "vis-codec": 7,
       "vis-config": 18,
-      "vis-dev": 10,
+      "vis-dev": 9,
       "vis-engine": 47,
       "vis-events": 11,
       "vis-gateway-core": 203,
-      "vis-gateway-server": 240,
+      "vis-gateway-server": 239,
       "vis-guest": 19,
       "vis-inference": 15,
-      "vis-llm": 89,
+      "vis-llm": 74,
       "vis-llm-providers": 37,
       "vis-mcp": 22,
       "vis-policy": 5,
@@ -574,7 +574,7 @@
       "vis-codec": 19,
       "vis-dev": 10,
       "vis-events": 1,
-      "vis-gateway-core": 33,
+      "vis-gateway-core": 32,
       "vis-guest": 6,
       "vis-inference": 39,
       "vis-policy": 2,
@@ -587,11 +587,11 @@
       "vis-dev": 34,
       "vis-engine": 81,
       "vis-events": 29,
-      "vis-gateway-core": 656,
-      "vis-gateway-server": 453,
+      "vis-gateway-core": 652,
+      "vis-gateway-server": 438,
       "vis-guest": 3,
       "vis-inference": 13,
-      "vis-llm": 50,
+      "vis-llm": 39,
       "vis-llm-providers": 136,
       "vis-mcp": 31,
       "vis-store-sqlite": 8,
@@ -615,7 +615,7 @@
       "vis-engine": 2,
       "vis-events": 11,
       "vis-gateway-core": 39,
-      "vis-gateway-server": 186,
+      "vis-gateway-server": 185,
       "vis-guest": 16,
       "vis-inference": 16,
       "vis-llm": 15,
@@ -661,7 +661,7 @@
       "vis-engine": 3,
       "vis-events": 1,
       "vis-gateway-core": 17,
-      "vis-gateway-server": 19,
+      "vis-gateway-server": 17,
       "vis-guest": 1,
       "vis-llm": 1,
       "vis-llm-providers": 4,
@@ -718,7 +718,7 @@
       "vis-events": 1,
       "vis-gateway-core": 69,
       "vis-gateway-server": 93,
-      "vis-guest": 11,
+      "vis-guest": 10,
       "vis-inference": 3,
       "vis-llm": 20,
       "vis-llm-providers": 19,
@@ -733,7 +733,7 @@
       "vis-tools": 1
     },
     "clippy::undocumented_unsafe_blocks": {
-      "vis-guest": 8
+      "vis-guest": 3
     },
     "clippy::unnecessary_wraps": {
       "vis-events": 1,
@@ -783,18 +783,17 @@
     },
     "unreachable_pub": {
       "vis-events": 13,
-      "vis-gateway-server": 30,
+      "vis-gateway-server": 29,
       "vis-llm": 3,
       "vis-schema": 5,
-      "vis-store-sqlite": 65,
+      "vis-store-sqlite": 53,
       "vis-tools": 7
     },
     "unused_qualifications": {
       "vis-engine": 2,
       "vis-gateway-core": 3,
-      "vis-gateway-server": 30,
+      "vis-gateway-server": 29,
       "vis-guest": 3,
-      "vis-llm": 1,
       "vis-llm-providers": 1
     }
   },
