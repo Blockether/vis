@@ -5288,6 +5288,8 @@ function TapTime({ date }: { date: Date }) {
   );
 }
 
+const phoneMessageAction = 'max-sm:-ml-5 max-sm:min-h-11 max-sm:min-w-8 max-sm:justify-end max-sm:pr-0';
+
 function MessageCopy({ text, compact }: { text: string; compact: boolean }) {
   if (!text) return null;
   return (
@@ -5297,7 +5299,7 @@ function MessageCopy({ text, compact }: { text: string; compact: boolean }) {
         value={text}
         label="Copy message"
         size="sm"
-        className={buttonVariants({ variant: 'meta', size: 'inline', className: 'border-0 px-0' })}
+        className={buttonVariants({ variant: 'meta', size: 'inline', className: `border-0 px-0 ${phoneMessageAction}` })}
       >
         {compact ? undefined : 'Copy message'}
       </CopyButton>
@@ -5594,7 +5596,7 @@ export const AssistantMessage = memo(function AssistantMessage({
                 size="inline"
                 onClick={onFork}
                 disabled={isForking}
-                className="max-sm:-ml-5 max-sm:min-h-11 max-sm:min-w-8 max-sm:justify-end max-sm:pr-0"
+                className={phoneMessageAction}
                 aria-label="Fork from this turn"
               >
                 <span className="fork-mark size-3" aria-hidden />
