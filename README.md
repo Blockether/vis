@@ -16,8 +16,6 @@
   </h2>
 </div>
 
-# Vis
-
 Vis is an agent harness you adapt to your project and workflow.
 
 <p align="center">
