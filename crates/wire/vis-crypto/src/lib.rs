@@ -1,6 +1,8 @@
-//! Structural checks only. The caller chooses the expected algorithm from trusted
+//! Key imports are structural only. The caller chooses the expected algorithm from trusted
 //! policy. A matching tag and length do not validate a key or prove ownership.
 #![forbid(unsafe_code)]
+
+pub mod jws;
 
 use sha2::{Digest, Sha256};
 use std::{fmt, marker::PhantomData};
@@ -158,7 +160,7 @@ impl<A: Scheme> Fingerprint<A> {
 /// fn wrong(seed: &SecretSeed<Ed25519>) { seed.fingerprint(); }
 /// ```
 pub struct SecretSeed<A: Scheme> {
-    _bytes: Zeroizing<Vec<u8>>,
+    bytes: Zeroizing<Vec<u8>>,
     _scheme: PhantomData<A>,
 }
 
@@ -169,7 +171,7 @@ impl<A: Scheme> SecretSeed<A> {
         bytes: Vec<u8>,
     ) -> Result<Self, ImportError> {
         import::<A>(algorithm, material, bytes, Material::Seed).map(|data| Self {
-            _bytes: data,
+            bytes: data,
             _scheme: PhantomData,
         })
     }
