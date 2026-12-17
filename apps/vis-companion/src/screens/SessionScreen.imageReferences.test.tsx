@@ -126,11 +126,11 @@ it("keeps and sends the payload when dictation replaces the composer text", asyn
 
 it("keeps the payload when a slash command rewrites the composer", async () => {
   renderSessionScreen();
-  fireEvent.input(editor(), { target: { value: "/help" } });
+  fireEvent.input(editor(), { target: { value: "/sessions" } });
   await pasteImage();
-  expect(editor().value).toBe("/help [IMAGE #1]");
+  expect(editor().value).toBe("/sessions [IMAGE #1]");
   fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-  expect(editor().value).toBe("/");
+  expect(editor().value).toBe("");
   expect(
     screen.getByRole("button", { name: "Remove photo-1.png" }),
   ).toBeInTheDocument();

@@ -865,7 +865,6 @@ function runningTurnPhase(
 }
 
 const FALLBACK_SLASHES: SlashCommand[] = [
-  { name: '/help', doc: 'Show the available slash commands.' },
   {
     name: '/new-session',
     doc: 'Create a new session. Optional text starts its first turn.',
@@ -884,7 +883,9 @@ const FALLBACK_SLASHES: SlashCommand[] = [
 
 function mergeSlashCommands(remote: SlashCommand[]): SlashCommand[] {
   const byName = new Map<string, SlashCommand>();
-  for (const command of [...FALLBACK_SLASHES, ...remote]) byName.set(command.name, command);
+  for (const command of [...FALLBACK_SLASHES, ...remote]) {
+    if (command.name !== '/help') byName.set(command.name, command);
+  }
   return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -4924,13 +4925,6 @@ export function SessionScreen({
     const [command = '', ...argParts] = authoredRequest.split(/\s+/);
     const args = argParts.join(' ');
 
-    if (command === '/help') {
-      setPrompt('/');
-      setSlashDismissed(false);
-      setSlashIndex(0);
-      return;
-    }
-
     const visit = intakeGenerationRef.current;
     const submitEnded = (id: string) => endedTurnIdsRef.current.has(id) ||
       cachedTerminalTurn(client.base, sid, id) || settledTurnRow(turnsRef.current, id);
@@ -5427,11 +5421,11 @@ export function SessionScreen({
   const selectedSlash = slashMatches[Math.min(slashIndex, Math.max(0, slashMatches.length - 1))];
 
   function completeSlash(command: SlashCommand) {
-    const noArgs = new Set(['/help', '/sessions']);
-    const completed = command.name + (noArgs.has(command.name) ? '' : ' ');
+    const noArgs = command.name === '/sessions';
+    const completed = command.name + (noArgs ? '' : ' ');
     setPrompt(completed);
     setSlashIndex(0);
-    setSlashDismissed(noArgs.has(command.name));
+    setSlashDismissed(noArgs);
     requestAnimationFrame(() => {
       const element = composerRef.current;
       if (!element) return;

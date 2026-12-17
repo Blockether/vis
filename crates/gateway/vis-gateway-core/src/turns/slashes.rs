@@ -66,7 +66,6 @@ pub async fn catalog(
     let mut commands = Vec::new();
     if channel == Channel::Web {
         for (name, doc) in [
-            ("/help", "Show the available slash commands."),
             (
                 "/new-session",
                 "Create and open a new session. Optional text starts its first turn.",

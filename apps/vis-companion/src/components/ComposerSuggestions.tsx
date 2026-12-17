@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 
 import type { FileSuggestion, SlashCommand } from '../lib/types';
+import { commandLabel } from './CommandChip';
 import { ItemOption } from '@/components/ui/item';
 
 type FileSuggestions = {
@@ -106,7 +107,7 @@ export function ComposerSuggestions(props: ComposerSuggestionsProps) {
                   index === selectedIndex ? 'text-accent-foreground' : 'text-accent-ink'
                 }`}
               >
-                {command.name}
+                {commandLabel(command.name)}
               </code>
               <span
                 className={`line-clamp-2 text-meta ${
