@@ -5,6 +5,25 @@ import { expect, it } from 'vitest';
 import { embedOAuthPage, prepareAndroidOAuth } from './oauth-native.mjs';
 import { createHash } from 'node:crypto';
 
+it('uses the Companion auto palettes and primary button on the standalone page', () => {
+  const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8');
+  const catalog = read('../src/lib/themes.generated.css');
+  const page = read('../../../resources/oauth-loopback.html');
+  const [light, dark] = page.split('@media (prefers-color-scheme: dark)');
+  for (const [mode, css] of [['light', light], ['dark', dark]]) {
+    const palette = catalog.split(`[data-theme='blockether-${mode}'] {`)[1].split('}')[0];
+    const root = css.split(':root {')[1].split('}')[0];
+    for (const token of ['bg', 'fg', 'dialog-hint', 'line', 'primary', 'primary-fg', 'code-error']) {
+      const declaration = palette.split('\n').find((line) => line.trim().startsWith(`--${token}:`));
+      expect(root).toContain(declaration.trim());
+    }
+  }
+  const button = page.split('button, a {')[1].split('}')[0];
+  expect(button).toContain('background: var(--primary)');
+  expect(button).toContain('color: var(--primary-fg)');
+  expect(button).toContain('border-radius: 0');
+});
+
 it('returns to the app without replaying the authorization callback', () => {
   const page = JSON.parse(embedOAuthPage('"Sign-in received. Return to Vis."'));
   expect(page).toContain('href="com.blockether.viscompanion://return/vis"');
