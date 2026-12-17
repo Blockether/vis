@@ -103,22 +103,43 @@ pub(super) async fn read(
     let (id, fields) = arguments(args)?;
     let page = vis_gateway_core::read_agent_history(gw, actor, id.as_deref(), &fields).await?;
     // A tool reply has its own byte limit, even when sent as a blob.
-    check_size(
-        &page,
+    fit(
+        page,
         vis_guest::native::session_peer::wire::Limits::default().tool_result_bytes,
-    )?;
-    Ok(page)
+    )
 }
 
-fn check_size(page: &Value, bytes: usize) -> Result<(), ApiError> {
-    if serde_json::to_vec(page).is_ok_and(|data| data.len() <= bytes) {
-        Ok(())
-    } else {
-        Err(ApiError::new(
-            413,
-            "history-too-large",
-            "History is too large. Use view=\"blocks\" with turn and iteration, or narrow the search.",
-        ))
+/// Halve the longest text until the page fits the reply limit, so a read never
+/// fails on size. A shortened page carries `truncated: true`.
+fn fit(mut page: Value, bytes: usize) -> Result<Value, ApiError> {
+    const MARK: &str = "… [cut to fit]";
+    loop {
+        let size = serde_json::to_vec(&page).map_or(usize::MAX, |data| data.len());
+        if size <= bytes {
+            return Ok(page);
+        }
+        let text = longest(&mut page)
+            .filter(|text| text.chars().count() > 2 * MARK.len())
+            .ok_or_else(|| ApiError::new(413, "history-too-large", "History page is too large."))?;
+        let keep = text.chars().count() / 2;
+        let cut = text
+            .char_indices()
+            .nth(keep)
+            .map_or(text.len(), |(at, _)| at);
+        text.truncate(cut);
+        text.push_str(MARK);
+        if let Some(map) = page.as_object_mut() {
+            map.insert("truncated".into(), Value::Bool(true));
+        }
+    }
+}
+
+fn longest(value: &mut Value) -> Option<&mut String> {
+    match value {
+        Value::String(text) => Some(text),
+        Value::Array(items) => items.iter_mut().filter_map(longest).max_by_key(|t| t.len()),
+        Value::Object(map) => map.values_mut().filter_map(longest).max_by_key(|t| t.len()),
+        _ => None,
     }
 }
 
@@ -137,10 +158,19 @@ mod tests {
     }
 
     #[test]
-    fn large_pages_return_an_error_before_the_frame_is_written() {
-        let page = json!("one");
-        assert!(check_size(&page, 5).is_ok());
-        assert_eq!(check_size(&page, 4).unwrap_err().status, 413);
+    // User report: view="blocks" with turn and iteration failed with
+    // "History is too large", the same hint it gave.
+    #[test]
+    fn large_pages_shrink_to_fit_instead_of_failing() {
+        let small = json!({"code": "print(1)"});
+        assert_eq!(fit(small.clone(), 1000).unwrap(), small);
+        let page = json!({"code": "x".repeat(5000), "output": "y".repeat(20000), "turn": 6});
+        let fitted = fit(page, 4000).unwrap();
+        assert!(serde_json::to_vec(&fitted).unwrap().len() <= 4000);
+        assert_eq!(fitted["truncated"], true);
+        assert_eq!(fitted["turn"], 6);
+        assert!(fitted["output"].as_str().unwrap().ends_with("[cut to fit]"));
+        assert_eq!(fit(json!(vec![1; 100]), 10).unwrap_err().status, 413);
     }
 
     #[test]

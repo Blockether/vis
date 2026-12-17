@@ -3029,7 +3029,7 @@ mod file_gate_tests {
         let state = Path::new("/home/test/.vis");
         let mut policy = Policy::default();
         let roots = worker_temp(state, &policy);
-        assert_eq!(roots, [(tmp.clone(), RootMode::ReadOnly)]);
+        assert!(matches!(&roots[..], [(path, RootMode::ReadOnly)] if *path == tmp));
         policy.deny_read.push(Rule::literal(tmp.clone()).unwrap());
         assert!(worker_temp(state, &policy).is_empty());
     }
@@ -3054,9 +3054,11 @@ mod file_gate_tests {
             policy.read_write.push(tmp.clone());
         }
         let elsewhere = Path::new("/home/test/.vis");
-        assert_eq!(worker_temp(elsewhere, &policy), [(tmp.clone(), RootMode::ReadWrite)]);
+        let open = worker_temp(elsewhere, &policy);
+        assert!(matches!(&open[..], [(path, RootMode::ReadWrite)] if *path == tmp));
         policy.deny_write.push(Rule::literal(tmp.clone()).unwrap());
-        assert_eq!(worker_temp(elsewhere, &policy), [(tmp, RootMode::ReadOnly)]);
+        let closed = worker_temp(elsewhere, &policy);
+        assert!(matches!(&closed[..], [(path, RootMode::ReadOnly)] if *path == tmp));
     }
 
     #[test]
