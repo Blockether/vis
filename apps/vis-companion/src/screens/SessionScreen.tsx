@@ -288,7 +288,7 @@ import { App } from '@capacitor/app';
 import { OpenPathContext, ReviewPathContext } from '../lib/open-path';
 import { OpenSessionContext, SessionLinksContext } from '../lib/open-session';
 import { projectPath, sessionIsArchived } from '../lib/fleet';
-import { rootRelativePath } from '../lib/path';
+import { projectName, rootRelativePath } from '../lib/path';
 import { SessionRootsContext } from '../lib/session-roots';
 import { randomUuid } from '../lib/uuid';
 import { cn } from '@/lib/utils';
@@ -7134,11 +7134,11 @@ export function SessionScreen({
                     <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-3 text-center transition-[opacity,transform,translate,scale,rotate] duration-300 starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none">
                       <BrandLogo className="h-14 max-w-full object-contain sm:h-16" />
                       <div className="mt-4 max-w-md">
-                        <h2 className="text-head font-semibold text-dialog-foreground">
-                          What would you like to work on?
+                        <h2 className="text-head font-semibold text-balance text-dialog-foreground">
+                          {projectName(session?.root) ? `What's next in ${projectName(session?.root)}?` : "What's next?"}
                         </h2>
-                        <p className="mt-1 text-body text-dialog-hint">
-                          Describe a task, ask a question, or add a screenshot to get started.
+                        <p className="mt-1 text-body text-balance text-dialog-hint">
+                          Describe a change, ask about the code, or paste a screenshot.
                         </p>
                       </div>
                     </div>

@@ -57,7 +57,15 @@ it('does not show the session runtime in the header', () => {
 // User report 2026-12-02: a new session showed one plain line instead of the Vis mark and its prompt.
 it('shows the brand mark and the prompt in a new session', async () => {
   renderSessionScreen({ client: { transcript: () => Promise.resolve([]) } });
-  expect(await screen.findByText('What would you like to work on?')).toBeInTheDocument();
+  expect(await screen.findByText("What's next?")).toBeInTheDocument();
+});
+
+it('names the project in the new-session prompt', async () => {
+  renderSessionScreen({
+    session: sessionFixture({ root: '/Users/ana/vis/' }),
+    client: { transcript: () => Promise.resolve([]) },
+  });
+  expect(await screen.findByText("What's next in vis?")).toBeInTheDocument();
 });
 
 describe('composer response controls', () => {

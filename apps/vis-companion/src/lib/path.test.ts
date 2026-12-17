@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
-import { homeifyPath, rootRelativePath } from './path';
+import { homeifyPath, projectName, rootRelativePath } from './path';
+
+describe('projectName', () => {
+  it.each([
+    ['/Users/ana/vis', 'vis'],
+    ['/Users/ana/vis/', 'vis'],
+    ['C:\\code\\app', 'app'],
+    [undefined, ''],
+    ['', ''],
+  ])('names %s as %s', (root, name) => {
+    expect(projectName(root)).toBe(name);
+  });
+});
 
 describe('path labels', () => {
   it.each([

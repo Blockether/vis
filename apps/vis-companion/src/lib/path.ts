@@ -11,6 +11,11 @@ export function homeifyPath(value: string | null | undefined): string {
   return windowsHome.test(windowsPath) ? windowsPath.replace(windowsHome, '~') : path;
 }
 
+/** The last folder of a session root, as the project's name: `/Users/ana/vis` -> `vis`. */
+export function projectName(root: string | null | undefined): string {
+  return root?.trim().replaceAll('\\', '/').replace(/\/+$/, '').split('/').pop() ?? '';
+}
+
 /**
  * Render a tool path relative to a session root, with a compact home-relative fallback.
  *
