@@ -7,7 +7,7 @@ import { UsageBar } from './UsageBar';
 
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
-function setup() {
+function setup(supported = true) {
   const client = new GatewayClient({ url: 'http://usage.example.com' });
   const provider: RouterProvider = {
     id: 'openai-codex', label: 'Codex', is_managed: false, models: [],
@@ -30,7 +30,7 @@ function setup() {
     ...provider, id: 'openrouter', label: 'OpenRouter',
     limits: { dynamic: { limits: [{ label: 'Credits', is_unlimited: true }] } },
   }]);
-  const status = vi.spyOn(client, 'status').mockResolvedValue({ keep_awake: 'inactive' });
+  const status = vi.spyOn(client, 'status').mockResolvedValue(supported ? { keep_awake: 'inactive' } : {});
   const setting = vi.spyOn(client, 'setting').mockResolvedValue({ id: 'keep_awake', type: 'enum', label: 'Keep computer awake', value: 'off' });
   const save = vi.spyOn(client, 'setSetting').mockImplementation(async (id, _, value) => {
     const row = { id, type: 'enum' as const, label: 'Keep computer awake', value };
@@ -42,9 +42,15 @@ function setup() {
   return { router, manage, status, save };
 }
 
+it('omits the sleep control when the gateway has no sleep support', async () => {
+  setup(false);
+  await screen.findByText('40%');
+  expect(screen.queryByLabelText('Keep computer awake')).toBeNull();
+});
+
 it('controls sleep from the footer and distinguishes mode from the system hold', async () => {
   const { status, save } = setup();
-  const coffee = screen.getByRole('button', { name: 'Keep computer awake' });
+  const coffee = await screen.findByRole('button', { name: 'Keep computer awake' });
   fireEvent.click(coffee);
   expect(await screen.findByText('Off · Inactive')).toBeTruthy();
   expect(screen.getByRole('button', { name: /Off Allow normal system sleep behavior/, pressed: true })).toBeTruthy();
