@@ -1486,16 +1486,17 @@ impl NativeTurns {
             slot.queue.restore(turns, paused);
             slot.loaded = true;
         }
-        if let Some(active) = slot.queue.running() {
-            self.0
-                .store
-                .bind_council(sid.clone(), active.into(), entry_id)
-                .await?;
-            return Ok(true);
-        }
-        if slot.queue.is_paused() {
-            return Ok(false);
-        }
+        let key = match slot.queue.council_target(entry_id) {
+            queue::CouncilTarget::Bind(active) => {
+                self.0
+                    .store
+                    .bind_council(sid.clone(), active.into(), entry_id)
+                    .await?;
+                return Ok(true);
+            }
+            queue::CouncilTarget::Wait => return Ok(false),
+            queue::CouncilTarget::Submit(key) => key,
+        };
         if self
             .0
             .store
@@ -1519,7 +1520,7 @@ impl NativeTurns {
                     previews: Default::default(),
                     input: Submission {
                         request: entry["content"].as_str().unwrap_or_default().into(),
-                        idempotency_key: Some(format!("council:{entry_id}")),
+                        idempotency_key: Some(key),
                         provider: facts.session.provider.clone(),
                         model: facts.session.model.clone(),
                         ..Default::default()

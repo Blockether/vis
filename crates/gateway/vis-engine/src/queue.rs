@@ -596,6 +596,14 @@ impl QueueError {
     }
 }
 
+/// How a Council wake enters this session while the caller holds its lock.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CouncilTarget<'a> {
+    Bind(&'a str),
+    Wait,
+    Submit(String),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Landing {
     Completed,
@@ -804,6 +812,16 @@ impl SessionQueue {
     /// During drain, use a copy and discard it if the durable write fails.
     pub fn submit(&mut self, admission: Admission) -> Result<Accepted, AdmissionError> {
         self.submit_with_source(admission, None)
+    }
+
+    pub fn council_target(&self, entry: i64) -> CouncilTarget<'_> {
+        if let Some(active) = self.running() {
+            CouncilTarget::Bind(active)
+        } else if self.is_paused() {
+            CouncilTarget::Wait
+        } else {
+            CouncilTarget::Submit(format!("council:{entry}"))
+        }
     }
 
     /// Admit a host-owned Council request. HTTP user submissions cannot set its source.
