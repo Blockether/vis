@@ -75,6 +75,29 @@ impl ShellContext {
             .collect()
     }
 
+    /// Copy the senders before awaiting any actor. Include non-model owners too.
+    pub async fn processes(&self) -> Result<Value, ApiError> {
+        let owners: Vec<_> = self
+            .sessions()
+            .values()
+            .flat_map(|session| session.owners.values())
+            .map(|owner| owner.sender.clone())
+            .collect();
+        let mut processes = Vec::new();
+        for owner in owners {
+            match Dispatcher::ask(&owner, ActorCall::Work(WorkCall::Processes)).await {
+                Ok(mut answer) => {
+                    if let Some(rows) = answer["processes"].as_array_mut() {
+                        processes.append(rows);
+                    }
+                }
+                Err(error) if error.status == 503 => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(json!({"processes":processes}))
+    }
+
     pub async fn owner_ended(&self, session: &str) -> Result<Value, ApiError> {
         let mut failure = None;
         for owner in self.owners(session, false) {
@@ -320,6 +343,33 @@ mod tests {
         );
         registry.sent("s", &next);
         assert!(registry.update("s").finished.is_empty());
+    }
+
+    #[test]
+    fn processes_include_every_session_and_non_model_owner() {
+        let registry = ShellContext::default();
+        let (first, a) = mpsc::channel();
+        let (second, b) = mpsc::channel();
+        let _first = registry.register("a", &first, true);
+        let _second = registry.register("b", &second, false);
+        let mut read = pin!(registry.processes());
+        let mut cx = Context::from_waker(Waker::noop());
+        for (sid, actor) in [("a", a), ("b", b)] {
+            assert!(read.as_mut().poll(&mut cx).is_pending());
+            let Command::Sdk(reply) = actor.try_recv().unwrap() else {
+                panic!("expected a shell call");
+            };
+            assert!(matches!(reply.call, ActorCall::Work(WorkCall::Processes)));
+            reply.reply.lock().unwrap().answer =
+                Some(Ok(json!({"processes":[{"session_id":sid}]})));
+        }
+        let Poll::Ready(Ok(answer)) = read.as_mut().poll(&mut cx) else {
+            panic!("expected both owners");
+        };
+        assert_eq!(
+            answer["processes"],
+            json!([{"session_id":"a"},{"session_id":"b"}])
+        );
     }
 
     #[test]

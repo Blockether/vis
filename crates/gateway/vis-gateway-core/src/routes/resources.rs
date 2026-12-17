@@ -5,9 +5,14 @@ use crate::{
 };
 
 pub(super) const ROUTES: super::Area = &[
+    (Method::Get, "/v1/resources", processes),
     (Method::Get, "/v1/sessions/:sid/resources", list),
     (Method::Post, "/v1/sessions/:sid/resources/stop", stop),
 ];
+
+fn processes<'a>(g: &'a Gateway, _: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(async move { answer(200, g.services().shell.processes().await?) })
+}
 
 fn work<'a>(g: &'a Gateway, p: Params<'a>, call: WorkCall) -> ApiFuture<'a, Response> {
     let id = path_id(p, "sid");

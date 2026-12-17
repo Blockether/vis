@@ -39,6 +39,10 @@ fn idle(call: ShellCall) -> Result<Value, ApiError> {
 }
 
 impl ShellHost for Installed {
+    fn processes(&self) -> ApiFuture<'_, Value> {
+        Box::pin(self.shell_context.processes())
+    }
+
     fn sample_shells<'a>(
         &'a self,
         session: &'a str,

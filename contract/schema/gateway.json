@@ -6022,6 +6022,26 @@
       "path": "/v1/sessions/:sid/release"
     },
     {
+      "audience": "administration",
+      "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "response_schema": "running_processes",
+          "tag": "observation",
+          "summary": "List running shell processes",
+          "description": "Read live shell processes across sessions, including terminals and extension shells. CPU and resident memory are null when unavailable.",
+          "section": "Resources",
+          "statuses": {
+            "200": {
+              "description": "The running processes."
+            }
+          }
+        }
+      },
+      "path": "/v1/resources"
+    },
+    {
       "audience": "sdk",
       "operations": {
         "get": {
@@ -16638,6 +16658,59 @@
         "model",
         "default"
       ]
+    },
+    "running_processes": {
+      "type": "object",
+      "required": [
+        "processes"
+      ],
+      "properties": {
+        "processes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "session_id",
+              "id",
+              "label",
+              "pid",
+              "is_tty",
+              "cpu_percent",
+              "rss_bytes"
+            ],
+            "properties": {
+              "session_id": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "pid": {
+                "type": "integer"
+              },
+              "is_tty": {
+                "type": "boolean"
+              },
+              "cpu_percent": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "rss_bytes": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
     },
     "session_resources": {
       "type": "object",

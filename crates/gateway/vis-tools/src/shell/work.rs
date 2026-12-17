@@ -98,6 +98,22 @@ pub(crate) fn call(tools: &Tools<'_>, session: &str, request: WorkCall) -> Resul
             }
             failure.map_or_else(|| Ok(json!({})), Err)
         }
+        WorkCall::Processes => {
+            let mut live = Vec::new();
+            for task in rows {
+                let snap = processes
+                    .usage_snapshot(&task.started.process)
+                    .map_err(sdk_error)?;
+                if running(&snap) {
+                    live.push(json!({
+                        "id":task.id, "session_id":task.owner, "label":task_label(task,120),
+                        "pid":task.started.pid, "is_tty":task.request.tty,
+                        "cpu_percent":snap.cpu_percent, "rss_bytes":snap.rss_bytes,
+                    }));
+                }
+            }
+            Ok(json!({"processes":live}))
+        }
         WorkCall::Tasks => {
             let tasks = rows
                 .into_iter()

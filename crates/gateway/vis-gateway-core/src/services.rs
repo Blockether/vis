@@ -504,6 +504,7 @@ impl ShellCall {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum WorkCall {
+    Processes,
     Resources,
     ResourceLogs(String),
     ResourceStop(String),
@@ -523,6 +524,7 @@ impl WorkCall {
     /// A valid session with no live task or resource owner.
     pub fn offline(self) -> Result<Value, ApiError> {
         match self {
+            Self::Processes => Ok(json!({"processes":[]})),
             Self::Resources => Ok(json!({"resources":[]})),
             Self::ResourceLogs(_) => Ok(json!({"lines":null})),
             Self::ResourceStop(id) => Ok(
@@ -558,6 +560,10 @@ pub struct ShellUpdate {
 }
 
 pub trait ShellHost {
+    fn processes(&self) -> ApiFuture<'_, Value> {
+        Box::pin(async { WorkCall::Processes.offline() })
+    }
+
     fn sample_shells<'a>(&'a self, _session: &'a str) -> LocalBoxFuture<'a, ()> {
         Box::pin(async {})
     }

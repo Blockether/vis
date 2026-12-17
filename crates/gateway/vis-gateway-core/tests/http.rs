@@ -1036,6 +1036,16 @@ fn media_tickets_admit_only_the_signed_action_and_path() {
 }
 
 #[test]
+fn resources_without_live_owners_are_empty() {
+    let (gateway, _) = open();
+    let response = ready(gateway.handle(call("GET", "/v1/resources")));
+    assert_eq!(response.status, 200);
+    let body = data(&response);
+    validate("running_processes", &body, &schema_registry());
+    assert_eq!(body, json!({"processes":[]}));
+}
+
+#[test]
 fn metrics_count_registrations_and_negotiate_prometheus() {
     let (gateway, _) = open();
     let r = ready(

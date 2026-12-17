@@ -1631,6 +1631,16 @@ export function sessionTeamFromWire(raw: unknown): SessionTeam | null {
   return count(active) && count(total) ? { active: active as number, total: total as number } : null;
 }
 
+export interface RunningProcess {
+  id: string;
+  session_id: string;
+  label: string;
+  pid: number;
+  is_tty: boolean;
+  cpu_percent: number | null;
+  rss_bytes: number | null;
+}
+
 export interface BackgroundTask {
   origin?: { turn?: number | null; iteration?: number | null; block?: string; extension?: string };
   id: string;
@@ -6969,6 +6979,11 @@ export class GatewayClient {
     return this.request('POST', `/v1/sessions/${encodeURIComponent(sid)}/cancel-current`, {
       idempotency_key: this.submissionKeys.get(sid),
     });
+  }
+
+  async runningProcesses(signal: AbortSignal): Promise<RunningProcess[]> {
+    const { processes } = await this.request<{ processes: RunningProcess[] }>('GET', '/v1/resources', undefined, signal);
+    return processes;
   }
 
   cancelTask(sid: string, id: string): Promise<TaskCancelOutcome> {

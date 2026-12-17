@@ -7,6 +7,7 @@ import opencode from '@lobehub/icons-static-svg/icons/opencode.svg';
 import openrouter from '@lobehub/icons-static-svg/icons/openrouter.svg';
 import zai from '@lobehub/icons-static-svg/icons/zai.svg';
 import { useEffect, useRef, useState } from 'react';
+import { ResourcePanel } from './ResourcePanel';
 import { useClock } from '../lib/clock';
 import type { GatewayClient } from '../lib/gateway';
 import type { ProviderLimitRow, RouterProvider } from '../lib/types';
@@ -97,6 +98,7 @@ export function UsageBar({ client, sessionId, onManage }: {
         {(err || failed.length > 0) && <AlertIcon className="size-3.5 text-warn" />}
         {!rows.some(({ lowest }) => lowest) && !err && <span>{providers ? '—' : '…'}</span>}
       </ButtonBase>
+      <ResourcePanel client={client} />
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverContent ref={panel} tabIndex={-1} onKeyDown={keyDown} label="Usage" size="browse"
           at={{ left: 10, bottom: 32 }} className="w-[min(26rem,calc(100vw-24px))] text-ui text-fg outline-none">

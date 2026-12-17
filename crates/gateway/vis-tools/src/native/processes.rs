@@ -606,6 +606,72 @@ fn open_log(path: &std::path::Path) -> io::Result<File> {
 }
 
 impl NativeProcesses<'_> {
+    fn read_snapshot(&self, process: &str, output: bool) -> Result<ProcessSnapshot, Error> {
+        let (log, streams, state, pid, tty, usage) = {
+            let active = self.active.lock().map_err(|_| unavailable())?;
+            let found = active.get(process).ok_or_else(missing)?;
+            (
+                found.log.clone(),
+                found.streams.clone(),
+                Arc::clone(&found.state),
+                found.pid,
+                found.tty,
+                Arc::clone(&found.usage),
+            )
+        };
+        let mut usage = usage.lock().map_err(|_| unavailable())?;
+        let live = matches!(*state.lock().map_err(|_| unavailable())?, Life::Running);
+        if live
+            && usage
+                .as_ref()
+                .is_none_or(|(sampled, _)| sampled.elapsed() >= USAGE_TTL)
+        {
+            *usage = Some((Instant::now(), process_usage::sample(pid, tty)));
+        }
+        // The supervisor can reap during ps. Never expose a sample from a PID
+        // that is no longer owned by this generation.
+        let (state, sample) = match &*state.lock().map_err(|_| unavailable())? {
+            Life::Settled(state) => (state.clone(), None),
+            Life::StopRequested if live => (ProcessState::Running, None),
+            _ => (
+                ProcessState::Running,
+                usage.as_ref().and_then(|(_, sample)| sample.as_ref()),
+            ),
+        };
+        let waiting_for_input = live && sample.is_some_and(Sample::waiting_for_input);
+        let usage = sample.map(|sample| sample.usage);
+        let (log, stdout, stderr, last_output_at) = if output {
+            let file = open_log(&log).map_err(log_error)?;
+            let last_output_at = file
+                .metadata()
+                .ok()
+                .and_then(|meta| meta.modified().ok())
+                .map(epoch_ms);
+            let log = read_bounded(file)?;
+            // A terminal merges both streams into the log.
+            let (stdout, stderr) = if tty {
+                (log.clone(), Vec::new())
+            } else {
+                let [out, err] = &streams;
+                (read_stream(out)?, read_stream(err)?)
+            };
+            (log, stdout, stderr, last_output_at)
+        } else {
+            Default::default()
+        };
+        Ok(ProcessSnapshot {
+            state,
+            last_output_at: last_output_at.filter(|_| !log.is_empty()),
+            log,
+            stdout,
+            stderr,
+            cpu_ms: usage.map(|s| s.cpu_ms),
+            cpu_percent: usage.map(|s| s.cpu_percent),
+            rss_bytes: usage.map(|s| s.rss_bytes),
+            waiting_for_input,
+        })
+    }
+
     /// A stop request is not an exit. Do not read logs or sample process usage.
     pub(super) fn is_idle(&self) -> bool {
         self.active.lock().is_ok_and(|active| {
@@ -766,66 +832,12 @@ impl Processes for NativeProcesses<'_> {
     }
 
     fn snapshot(&self, process: &str) -> Result<ProcessSnapshot, Error> {
-        let (log, streams, state, pid, tty, usage) = {
-            let active = self.active.lock().map_err(|_| unavailable())?;
-            let found = active.get(process).ok_or_else(missing)?;
-            (
-                found.log.clone(),
-                found.streams.clone(),
-                Arc::clone(&found.state),
-                found.pid,
-                found.tty,
-                Arc::clone(&found.usage),
-            )
-        };
-        let mut usage = usage.lock().map_err(|_| unavailable())?;
-        let live = matches!(*state.lock().map_err(|_| unavailable())?, Life::Running);
-        if live
-            && usage
-                .as_ref()
-                .is_none_or(|(sampled, _)| sampled.elapsed() >= USAGE_TTL)
-        {
-            *usage = Some((Instant::now(), process_usage::sample(pid, tty)));
-        }
-        // The supervisor can reap during ps. Never expose a sample from a PID
-        // that is no longer owned by this generation.
-        let (state, sample) = match &*state.lock().map_err(|_| unavailable())? {
-            Life::Settled(state) => (state.clone(), None),
-            Life::StopRequested if live => (ProcessState::Running, None),
-            _ => (
-                ProcessState::Running,
-                usage.as_ref().and_then(|(_, sample)| sample.as_ref()),
-            ),
-        };
-        let waiting_for_input = live && sample.is_some_and(Sample::waiting_for_input);
-        let usage = sample.map(|sample| sample.usage);
-        let file = open_log(&log).map_err(log_error)?;
-        let last_output_at = file
-            .metadata()
-            .ok()
-            .and_then(|meta| meta.modified().ok())
-            .map(epoch_ms);
-        let log = read_bounded(file)?;
-        // A terminal merges both streams into the log.
-        let (stdout, stderr) = if tty {
-            (log.clone(), Vec::new())
-        } else {
-            let [out, err] = &streams;
-            (read_stream(out)?, read_stream(err)?)
-        };
-        Ok(ProcessSnapshot {
-            state,
-            last_output_at: last_output_at.filter(|_| !log.is_empty()),
-            log,
-            stdout,
-            stderr,
-            cpu_ms: usage.map(|s| s.cpu_ms),
-            cpu_percent: usage.map(|s| s.cpu_percent),
-            rss_bytes: usage.map(|s| s.rss_bytes),
-            waiting_for_input,
-        })
+        self.read_snapshot(process, true)
     }
 
+    fn usage_snapshot(&self, process: &str) -> Result<ProcessSnapshot, Error> {
+        self.read_snapshot(process, false)
+    }
     fn process_state(&self, process: &str) -> Result<ProcessState, Error> {
         let active = self.active.lock().map_err(|_| unavailable())?;
         let Some(found) = active.get(process) else {

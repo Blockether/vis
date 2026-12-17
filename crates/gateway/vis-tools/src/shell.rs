@@ -115,6 +115,9 @@ pub trait Processes {
     fn detach(&self, caller: &Caller, request: &ShellRequest) -> Result<(), Error>;
     fn start(&self, caller: &Caller, request: &ShellRequest) -> Result<Started, Error>;
     fn snapshot(&self, process: &str) -> Result<ProcessSnapshot, Error>;
+    fn usage_snapshot(&self, process: &str) -> Result<ProcessSnapshot, Error> {
+        self.snapshot(process)
+    }
     fn process_state(&self, process: &str) -> Result<ProcessState, Error> {
         Ok(self.context_snapshot(process)?.state)
     }
