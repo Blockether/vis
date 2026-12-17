@@ -45,27 +45,33 @@ fn throttled_status(report: &Value) -> Option<u64> {
 
 /// Alibaba can return HTTP 200 with only some quota windows. Never mix readings.
 pub fn incomplete_console_read(report: &Value, previous: Option<&Value>) -> bool {
-    if report["status"] == "error" {
-        return matches!(report["error"]["data"]["status"].as_u64(), None | Some(200..=299 | 408 | 500 | 502..=504));
+    fn windows(value: &Value) -> Option<&[Value]> {
+        value
+            .pointer("/dynamic/limits")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
     }
-    if report["status"] != "ok" {
-        return false;
+    match report.get("status").and_then(Value::as_str) {
+        Some("error") => {
+            let code = report.pointer("/error/data/status").and_then(Value::as_u64);
+            return matches!(code, None | Some(200..=299 | 408 | 500 | 502..=504));
+        }
+        Some("ok") => {}
+        _ => return false,
     }
-    let rows = report["dynamic"]["limits"]
-        .as_array()
-        .map_or(&[][..], Vec::as_slice);
+    let rows = windows(report).unwrap_or_default();
+    let has_reset = |row: &Value| {
+        row.pointer("/window/resets_at_ms")
+            .is_some_and(|v| !v.is_null())
+    };
     rows.is_empty()
-        || previous
-            .and_then(|old| old["dynamic"]["limits"].as_array())
-            .is_some_and(|old| {
-                old.iter().any(|prior| {
-                    !rows.iter().any(|row| {
-                        row["id"] == prior["id"]
-                            && (prior["window"]["resets_at_ms"].is_null()
-                                || !row["window"]["resets_at_ms"].is_null())
-                    })
+        || previous.and_then(windows).is_some_and(|old| {
+            old.iter().any(|prior| {
+                !rows.iter().any(|row| {
+                    row.get("id") == prior.get("id") && (!has_reset(prior) || has_reset(row))
                 })
             })
+        })
 }
 
 /// What one fetched `report` becomes in the cache.
@@ -84,15 +90,20 @@ pub fn settle(
     let throttled = throttled_status(&report);
     if throttled.is_none()
         && matches!(
-            report["provider_id"].as_str(),
+            report.get("provider_id").and_then(Value::as_str),
             Some("alibaba-token-plan" | "alibaba-coding-plan")
         )
         && incomplete_console_read(&report, last_good.as_ref())
     {
         let mut served = last_good.clone().unwrap_or(report);
-        if last_good.is_some() {
-            served["dynamic"]["note"] = json!(
-                "Showing the last known usage; the Alibaba quota read failed or was incomplete."
+        if last_good.is_some()
+            && let Some(dynamic) = served.get_mut("dynamic").and_then(Value::as_object_mut)
+        {
+            dynamic.insert(
+                "note".into(),
+                json!(
+                    "Showing the last known usage; the Alibaba quota read failed or was incomplete."
+                ),
             );
         }
         return CachedReport {

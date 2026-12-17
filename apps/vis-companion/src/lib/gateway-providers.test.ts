@@ -129,6 +129,14 @@ describe('fleet membership', () => {
     expect(calls[0].url).toBe('http://gateway.example.com:7777/v1/providers/lm%20studio%2F1');
   });
 
+  it('rejects a missing provider list without caching it as a fleet', async () => {
+    const client = new GatewayClient({ url: 'http://missing-fleet.example.com' });
+    answerWith({}, { providers: [] });
+    await expect(client.router()).rejects.toThrow(/provider list/i);
+    expect(await client.router()).toEqual([]);
+    expect(calls).toHaveLength(2);
+  });
+
   it('drops the shared router cache, so the next read is not the fleet from before the add', async () => {
     const client = new GatewayClient(CONN);
     answerWith(

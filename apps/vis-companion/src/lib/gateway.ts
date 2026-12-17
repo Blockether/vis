@@ -3831,6 +3831,7 @@ export class GatewayClient {
       const read: Promise<RouterProvider[]> = this.request<{ providers: RouterProvider[] }>('GET', path)
         .then((response) => {
           const rows = response.providers;
+          if (!Array.isArray(rows)) throw new Error('Gateway returned no provider list.');
           // A newer read replaced this one, for example after an extension reload.
           if (routerInflight.get(key) !== read) return rows;
           routerCache.set(key, { at: Date.now(), rows, live: !changedOnly });
