@@ -87,40 +87,38 @@ impl Parser<'_> {
     fn array(&mut self, depth: usize) -> Result<String, Invalid> {
         self.take('[');
         let mut out = String::from("[");
-        if !self.take(']') {
-            loop {
-                out.push_str(&self.value(depth)?);
-                if self.take(']') {
-                    break;
-                }
-                if !self.take(',') {
-                    return Err(Invalid);
-                }
-                out.push(',');
-            }
+        if self.take(']') {
+            out.push(']');
+            return Ok(out);
         }
-        out.push(']');
-        Ok(out)
+        loop {
+            out.push_str(&self.value(depth)?);
+            if self.take(']') {
+                out.push(']');
+                return Ok(out);
+            }
+            if !self.take(',') {
+                return Err(Invalid);
+            }
+            out.push(',');
+        }
     }
 
     fn object(&mut self, depth: usize) -> Result<String, Invalid> {
         self.take('{');
         let mut members = BTreeMap::new();
-        if !self.take('}') {
-            loop {
-                let key = self.string()?;
-                let order: Vec<_> = key.encode_utf16().collect();
-                if members.contains_key(&order) || !self.take(':') {
-                    return Err(Invalid);
-                }
-                let name = serde_json::to_string(&key).map_err(|_| Invalid)?;
-                members.insert(order, format!("{name}:{}", self.value(depth)?));
-                if self.take('}') {
-                    break;
-                }
-                if !self.take(',') {
-                    return Err(Invalid);
-                }
+        let mut closed = self.take('}');
+        while !closed {
+            let key = self.string()?;
+            let order: Vec<_> = key.encode_utf16().collect();
+            if members.contains_key(&order) || !self.take(':') {
+                return Err(Invalid);
+            }
+            let name = serde_json::to_string(&key).map_err(|_| Invalid)?;
+            members.insert(order, format!("{name}:{}", self.value(depth)?));
+            closed = self.take('}');
+            if !closed && !self.take(',') {
+                return Err(Invalid);
             }
         }
         Ok(format!(
