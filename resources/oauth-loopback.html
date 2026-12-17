@@ -82,23 +82,26 @@ a::after { content: '↗'; font-size: 1rem }
   :is(button, a):active { transform: scale(.98) }
   a:hover::after { transform: translate(2px, -2px) }
   button:hover::after { transform: rotate(90deg) }
-  .bloom { animation: unfurl 1.25s cubic-bezier(.16,.85,.25,1) both }
-  #sector ellipse { animation: trace 1.1s ease-out both }
-  .disc { animation: pop .55s .42s cubic-bezier(.2,1.7,.35,1) both }
-  .symbol { animation: trace .45s .7s ease-out both }
-  .satellite { animation: orbit 3.8s .4s cubic-bezier(.65,0,.2,1) both }
-  @keyframes unfurl { from { transform: rotate(-95deg) scale(.25) } }
-  @keyframes pop { from { transform: scale(0) } }
+  .plate { animation: assemble .72s cubic-bezier(.2,.8,.25,1.12) both }
+  .middle { animation-delay: .14s }
+  .top { animation-delay: .28s }
+  .symbol { animation: trace .45s .85s ease-out both }
+  @keyframes assemble {
+    from { transform: translate(var(--dx), -32px); opacity: 0 }
+    to { transform: translate(0, 0); opacity: 1 }
+  }
   @keyframes trace {
     from { stroke-dasharray: 1 1; stroke-dashoffset: 1; opacity: 0 }
     to { stroke-dasharray: 1 1; stroke-dashoffset: 0; opacity: 1 }
   }
-  @keyframes orbit { to { transform: rotate(360deg) } }
 }
+.base { --dx: -64px }
+.middle { --dx: 64px }
+.top { --dx: 0px; fill: var(--primary) }
 .figure { display: block; width: min(100%, 62svh); margin: 1.25rem auto 0 }
 .symbol { display: none }
 .success .check, .received .arrow, .error .cross { display: block }
-.error .disc { fill: var(--code-error) }
+.error .top { fill: var(--code-error) }
 h1 { margin: .5rem 0 0; font-size: clamp(1.5rem, 7vw, 2.5rem); line-height: 1.15; letter-spacing: -.055em }
 p { color: var(--dialog-hint); margin: .8rem auto 0; max-width: 42ch; overflow-wrap: anywhere; text-wrap: pretty }
 </style>
@@ -112,37 +115,30 @@ p { color: var(--dialog-hint); margin: .8rem auto 0; max-width: 42ch; overflow-w
     Vis
   </header>
   <svg class="figure" aria-hidden="true" viewBox="-240 -142 480 284" fill="none" stroke="currentColor">
-    <g stroke-width=".8">
-      <circle r="125" opacity=".55" stroke-dasharray="1 5.545"/>
-      <path opacity=".4" d="M-235 0H235M0-136V136M-89-89 89 89M-89 89 89-89"/>
-      <path d="M-238 0h8m-4-4v8M230 0h8m-4-4v8M-130 0h10m240 0h10M0-130v10M0 120v10"/>
-    </g>
-    <!-- 36 ellipses, spaced five degrees apart over a half turn. -->
-    <g class="bloom" stroke-width=".75">
-      <g id="sector">
-        <ellipse id="orbit" pathLength="1" rx="113" ry="48"/>
-        <use href="#orbit" transform="rotate(5)"/>
-        <use href="#orbit" transform="rotate(10)"/>
-        <use href="#orbit" transform="rotate(15)"/>
-        <use href="#orbit" transform="rotate(20)"/>
-        <use href="#orbit" transform="rotate(25)"/>
+    <defs>
+      <g id="slab" stroke-width="1.5">
+        <path fill="var(--bg)" d="M-108 0v10L0 72l108-62V0"/>
+        <path fill="currentColor" d="M0 62v10l108-62V0Z"/>
+        <path d="M-108 0 0-62 108 0 0 62Z"/>
       </g>
-      <use href="#sector" transform="rotate(30)"/>
-      <use href="#sector" transform="rotate(60)"/>
-      <use href="#sector" transform="rotate(90)"/>
-      <use href="#sector" transform="rotate(120)"/>
-      <use href="#sector" transform="rotate(150)"/>
+    </defs>
+    <path opacity=".35" stroke-dasharray="3 5" d="M-180 -96 180 110M180 -96 -180 110M-108-84V84M108-84V84"/>
+    <g class="plate base" fill="var(--bg)">
+      <use href="#slab" y="46"/>
+      <path d="M-90 46 0 98 90 46" stroke-dasharray="3 4"/>
     </g>
-    <g class="satellite" fill="var(--primary)">
-      <circle cx="100" cy="-75" r="5"/>
-      <circle cx="-100" cy="75" r="3"/>
+    <g class="plate middle" fill="var(--bg)">
+      <use href="#slab"/>
+      <path d="M-90 0 0 52 90 0"/>
+      <path stroke="var(--primary)" stroke-width="4" d="M-34 48-12 61"/>
     </g>
-    <circle r="44" fill="var(--bg)" stroke="none"/>
-    <circle class="disc" r="37" fill="var(--primary)" stroke="none"/>
-    <g stroke="var(--primary-fg)" stroke-width="5" stroke-linejoin="round" stroke-linecap="round">
-      <path pathLength="1" class="symbol check" d="m-15 0 10 10 20-21"/>
-      <path pathLength="1" class="symbol arrow" d="M-15 0h30M3-12 15 0 3 12"/>
-      <path pathLength="1" class="symbol cross" d="M-11-11 11 11M-11 11 11-11"/>
+    <g class="plate top">
+      <use href="#slab" y="-46"/>
+      <g transform="translate(0 -46) scale(1.7 1.15)" stroke="var(--primary-fg)" stroke-width="6">
+        <path pathLength="1" class="symbol check" d="M-21-1-7 13 21-15"/>
+        <path pathLength="1" class="symbol arrow" d="M-21 0H19M5-15 20 0 5 15"/>
+        <path pathLength="1" class="symbol cross" d="M-14-14 14 14M-14 14 14-14"/>
+      </g>
     </g>
   </svg>
   <h1>{{title}}</h1>
