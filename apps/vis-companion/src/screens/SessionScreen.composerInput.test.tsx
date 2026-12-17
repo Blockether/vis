@@ -38,6 +38,8 @@ describe('native composer input', () => {
     });
     const hint = await screen.findByRole('button', { name: `Suggestion: ${suggestion}` });
     expect(hint.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText('Suggestion').parentElement).toHaveClass('border-accent');
+    expect(hint.querySelector('svg')).toBeNull();
     expect(screen.getByText(suggestion)).toHaveClass('italic', 'line-clamp-2', 'mouse:line-clamp-1');
     expect(screen.getByText('Tab')).toHaveClass('hidden', 'mouse:inline');
     expect(composer.value).toBe('');

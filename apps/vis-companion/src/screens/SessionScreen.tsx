@@ -7307,13 +7307,15 @@ export function SessionScreen({
                 {showPrediction && (
                   <ButtonBase
                     type="button"
-                    className="app-focus-ring flex min-h-8 w-full items-baseline gap-2 border-b border-edge px-3 py-2 text-left text-meta leading-4 text-muted hover:bg-hover mouse:min-h-7 mouse:py-1.5"
+                    className="app-focus-ring flex w-full items-center gap-2 border-b border-edge px-2.5 py-2 text-left text-muted hover:bg-hover mouse:py-1.5"
                     aria-label={`Suggestion: ${prediction}`}
                     title={prediction}
                     onClick={acceptPrediction}
                   >
-                    <span className="shrink-0 font-semibold">Suggestion:</span>
-                    <span className="line-clamp-2 min-w-0 flex-1 break-words italic text-fg mouse:line-clamp-1">{prediction}</span>
+                    <span className="min-w-0 flex-1 border-l-[3px] border-accent pl-2">
+                      <span className="block text-chip font-semibold text-accent-ink">Suggestion</span>
+                      <span className="line-clamp-2 break-words text-ui italic leading-4 text-fg mouse:line-clamp-1">{prediction}</span>
+                    </span>
                     <kbd aria-hidden="true" className="hidden border border-edge px-1 text-chip mouse:inline">Tab</kbd>
                   </ButtonBase>
                 )}
