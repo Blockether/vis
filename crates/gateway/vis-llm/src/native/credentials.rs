@@ -454,7 +454,7 @@ fn legacy_files(copilot_file: String) -> Vec<(String, Vec<Target>)> {
 /// next start and does not stop the others. Returns how many old files moved.
 pub async fn migrate_auth(home: &Path, copilot_domain: Option<&str>) -> Result<usize> {
     let domain = copilot_domain.map(|d| d.trim().to_ascii_lowercase());
-    let mut moved = 0;
+    let mut moved = 0_usize;
     let mut failed = None;
     let mut table: Vec<(String, Vec<Move<'_>>)> =
         legacy_files(copilot_legacy_file(domain.as_deref()))
@@ -495,7 +495,7 @@ pub async fn migrate_auth(home: &Path, copilot_domain: Option<&str>) -> Result<u
     }
     for (file, targets) in table {
         match migrate_file(home, &file, targets).await {
-            Ok(true) => moved += 1,
+            Ok(true) => moved = moved.saturating_add(1),
             Ok(false) => {}
             Err(e) => {
                 failed.get_or_insert(e);
@@ -503,6 +503,19 @@ pub async fn migrate_auth(home: &Path, copilot_domain: Option<&str>) -> Result<u
         }
     }
     failed.map_or(Ok(moved), Err)
+}
+
+/// Whether a Copilot API host belongs to GitHub, or to the Enterprise `domain`.
+fn copilot_host(domain: Option<&str>, host: &str) -> bool {
+    if let Some(domain) = domain {
+        return host.strip_prefix("copilot-api.") == Some(domain);
+    }
+    matches!(
+        host,
+        "api.githubcopilot.com"
+            | "api.individual.githubcopilot.com"
+            | "api.business.githubcopilot.com"
+    )
 }
 
 /// Whether `a` was written after `b`.
@@ -542,7 +555,7 @@ async fn migrate_file(home: &Path, file: &str, targets: Vec<Move<'_>>) -> Result
         let written = fs::metadata(&old)
             .and_then(|m| m.modified())
             .map_err(unavailable)?;
-        fs::File::options()
+        File::options()
             .write(true)
             .open(&new)
             .and_then(|f| f.set_modified(written))
@@ -748,14 +761,15 @@ impl NativeCredentials {
         let _lock = lock(lock_path(&path)).await?;
         let existing = read(&path).map_err(unavailable)?;
         let book = auth::KeyBook { plan: None, ..book };
-        match book.update(
+        book.update(
             existing.as_deref().unwrap_or_default(),
             key,
             self.time.wall_ms(),
-        ) {
-            Some(bytes) => write(&path, &bytes).map(|()| true).map_err(unavailable),
-            None => remove(&path).map_err(unavailable),
-        }
+        )
+        .map_or_else(
+            || remove(&path).map_err(unavailable),
+            |bytes| write(&path, &bytes).map(|()| true).map_err(unavailable),
+        )
     }
     /// Remove the sign-in of one account (`None`: the primary).
     pub(crate) async fn logout(&self, provider: &str, account: Option<&str>) -> Result<bool> {
@@ -807,7 +821,7 @@ impl NativeCredentials {
         );
         token.ok_or(CredentialError::Missing)
     }
-    fn read_oauth(&self, a: OAuth, path: &Path) -> Result<OAuthToken> {
+    fn read_oauth(a: OAuth, path: &Path) -> Result<OAuthToken> {
         let bytes = read(path)
             .map_err(unavailable)?
             .ok_or(CredentialError::Missing)?;
@@ -827,12 +841,12 @@ impl NativeCredentials {
         let usable = |token: &OAuthToken| {
             token.usable_at(self.time.wall_ms()) && rejected != Some(&token.access_token)
         };
-        let previous = self.read_oauth(a, path)?;
+        let previous = Self::read_oauth(a, path)?;
         if usable(&previous) {
             return Ok(previous);
         }
         let _lock = lock(lock_path(path)).await?;
-        let previous = self.read_oauth(a, path)?;
+        let previous = Self::read_oauth(a, path)?;
         if usable(&previous) {
             return Ok(previous);
         }
@@ -843,7 +857,7 @@ impl NativeCredentials {
             .await
             .map_err(unavailable)?;
         if matches!(status, 400 | 401) && value["error"] == "invalid_grant" {
-            let current = self.read_oauth(a, path)?;
+            let current = Self::read_oauth(a, path)?;
             if current.refresh_token == previous.refresh_token {
                 let bytes = read(path)
                     .map_err(unavailable)?
@@ -928,15 +942,7 @@ impl NativeCredentials {
                 .map_err(unavailable)?;
             let lease =
                 CopilotLease::parse(status, &v, account, domain, self.time.wall_ms(), |host| {
-                    if let Some(domain) = domain {
-                        return host.strip_prefix("copilot-api.") == Some(domain);
-                    }
-                    matches!(
-                        host,
-                        "api.githubcopilot.com"
-                            | "api.individual.githubcopilot.com"
-                            | "api.business.githubcopilot.com"
-                    )
+                    copilot_host(domain, host)
                 })
                 .map_err(unavailable)?;
             self.copilot

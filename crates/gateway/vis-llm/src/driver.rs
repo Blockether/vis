@@ -926,6 +926,23 @@ impl Drop for Claim<'_> {
 }
 
 /// Whether a quota refusal names the model, so it holds that model and not the account.
+/// A success clears the account and, when it has state, the model on it.
+fn accept_route(health: &mut Health, key: &str, model_key: &str) {
+    health.accepted(key);
+    if health.knows(model_key) {
+        health.accepted(model_key);
+    }
+}
+
+/// A refusal that names the model blocks only that model; any other blocks the account.
+fn quota_scope<'k>(message: &str, model: &str, key: &'k str, model_key: &'k str) -> &'k str {
+    if names_model(message, model) {
+        model_key
+    } else {
+        key
+    }
+}
+
 fn names_model(message: &str, model: &str) -> bool {
     !model.is_empty()
         && message
@@ -1260,13 +1277,12 @@ impl ModelDriver {
                     },
                     standby.is_some(),
                     || {
-                        if let Some((from, elapsed)) = pending.take()
-                            && let Some(failed) = &last
-                            && let Some(event) =
+                        let event = pending.take().zip(last.as_ref()).and_then(
+                            |((from, elapsed), failed)| {
                                 fallback_event(from, pick, failed, self.0.clock.wall_ms(), elapsed)
-                        {
-                            trace.push(event);
-                        }
+                            },
+                        );
+                        trace.extend(event);
                     },
                 )
                 .await
@@ -1439,6 +1455,22 @@ impl ModelDriver {
                 "transport",
             )),
         }
+    }
+
+    /// A new credential for `id` after a rejection, or None when it did not change.
+    async fn changed_credential(
+        &self,
+        id: &str,
+        account: Option<&str>,
+        resolved: &Resolved,
+        headers_ms: u64,
+    ) -> Option<Resolved> {
+        let previous = resolved.credential.as_deref()?;
+        let next = self
+            .resolve(id, account, Some(previous), headers_ms)
+            .await
+            .ok()?;
+        (next.credential.as_deref() != Some(previous)).then_some(next)
     }
 
     async fn run_pick(
@@ -1662,13 +1694,7 @@ impl ModelDriver {
                         .borrow_mut()
                         .record(prediction, input);
                     reply.continuation.exact_input_count = exact_count;
-                    {
-                        let mut learned = health.borrow_mut();
-                        learned.accepted(key);
-                        if learned.knows(model_key) {
-                            learned.accepted(model_key);
-                        }
-                    }
+                    accept_route(&mut health.borrow_mut(), key, model_key);
                     if can_replay {
                         self.plan_warm(
                             slot.warm_generation,
@@ -1708,26 +1734,31 @@ impl ModelDriver {
                 self.notice(call, id, id, &failed, 1, 0);
                 continue;
             }
+            // The first rejection forces one credential refresh. An unchanged credential ends the route.
+            let forced = category == Category::Auth
+                && !failed.failure.reached_output
+                && auth_retries == 0
+                && health.borrow_mut().grant_forced_refresh(key, now);
+            let fresh = if forced {
+                self.changed_credential(id, account, &resolved, timeouts.headers)
+                    .await
+            } else {
+                None
+            };
+            if forced && fresh.is_none() {
+                health.borrow_mut().auth_failure(key, now);
+                return Err(failed);
+            }
+            if let Some(next) = fresh {
+                resolved = next;
+                style = style_for(&resolved);
+                facts = facts_for(style, &resolved);
+                request.cache_account.clone_from(&resolved.account);
+                needs_preflight = true;
+                health.borrow_mut().refreshed(key, now);
+            }
             if category == Category::Auth && !failed.failure.reached_output {
                 let delay = [0, 2400, 3600, 4800].get(auth_retries).copied();
-                if auth_retries == 0 && health.borrow_mut().grant_forced_refresh(key, now) {
-                    let previous = resolved.credential.as_deref();
-                    if previous.is_some()
-                        && let Ok(next) =
-                            self.resolve(id, account, previous, timeouts.headers).await
-                        && next.credential.as_deref() != previous
-                    {
-                        resolved = next;
-                        style = style_for(&resolved);
-                        facts = facts_for(style, &resolved);
-                        request.cache_account.clone_from(&resolved.account);
-                        needs_preflight = true;
-                        health.borrow_mut().refreshed(key, now);
-                    } else {
-                        health.borrow_mut().auth_failure(key, now);
-                        return Err(failed);
-                    }
-                }
                 if let Some(delay) = delay
                     && health.borrow().propagation(key, now)
                 {
@@ -1747,11 +1778,7 @@ impl ModelDriver {
                     .retry_after_ms
                     .filter(|ms| *ms > 0)
                     .unwrap_or(60_000);
-                let scope = if names_model(&failed.failure.message, &model.name) {
-                    model_key
-                } else {
-                    key
-                };
+                let scope = quota_scope(&failed.failure.message, &model.name, key, model_key);
                 health
                     .borrow_mut()
                     .quota_exhausted(scope, now.saturating_add(delay));

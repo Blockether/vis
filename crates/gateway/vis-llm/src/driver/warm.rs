@@ -97,17 +97,12 @@ impl ModelDriver {
             .resolve(id, None, None, replay.timeouts.headers)
             .await
             .ok()?;
-        let style = replay.style;
-        let facts = def.facts(style, &resolved);
+        let facts = def.facts(replay.style, &resolved);
         if scope(&facts, &resolved) != replay.scope {
             return None;
         }
         let mut wire = replay.wire.clone();
-        wire.headers
-            .extend(facts.headers.iter().filter_map(|(name, value)| {
-                let name = name.to_ascii_lowercase();
-                auth_header(&name).then(|| (name, value.clone()))
-            }));
+        wire.headers.extend(signing_headers(&facts));
         let request = CanonicalRequest {
             model: replay.route.model.clone(),
             ..Default::default()
@@ -115,7 +110,7 @@ impl ModelDriver {
         let reply = self
             .send_wire(
                 wire,
-                style,
+                replay.style,
                 &request,
                 &facts,
                 &Slot::silent(),
@@ -291,6 +286,14 @@ fn body_ttl(body: &Value) -> Option<CacheTtl> {
                 CacheTtl::FiveMinutes
             }
         })
+}
+
+/// The auth headers of `facts` with lowercase names, to sign a replayed request.
+fn signing_headers(facts: &ProviderFacts) -> impl Iterator<Item = (String, String)> + '_ {
+    facts.headers.iter().filter_map(|(name, value)| {
+        let name = name.to_ascii_lowercase();
+        auth_header(&name).then(|| (name, value.clone()))
+    })
 }
 
 fn auth_header(name: &str) -> bool {

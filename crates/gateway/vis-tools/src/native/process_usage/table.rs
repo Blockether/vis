@@ -210,7 +210,8 @@ fn host_used() -> Option<u64> {
         fn mach_port_deallocate(task: u32, name: u32) -> i32;
     }
     let mut stats = VmStatistics64::default();
-    let mut count = u32::try_from(size_of::<VmStatistics64>() / size_of::<i32>()).ok()?;
+    let mut count =
+        u32::try_from(size_of::<VmStatistics64>().checked_div(size_of::<i32>())?).ok()?;
     // SAFETY: mach_host_self has no preconditions and returns a send right we release below.
     let host = unsafe { mach_host_self() };
     // SAFETY: `count` gives the size of `stats` in 32-bit words, as HOST_VM_INFO64 requires.
@@ -229,7 +230,9 @@ fn host_used() -> Option<u64> {
     }
     let page = sysctl_u64(c"vm.pagesize")?;
     let app = u64::from(stats.internal.saturating_sub(stats.purgeable));
-    let pages = app + u64::from(stats.wire) + u64::from(stats.compressor);
+    let pages = app
+        .checked_add(u64::from(stats.wire))?
+        .checked_add(u64::from(stats.compressor))?;
     pages.checked_mul(page)
 }
 
@@ -257,7 +260,7 @@ fn host_swap() -> Option<(u64, u64)> {
             0,
         )
     };
-    (status == 0 && len >= 3 * size_of::<u64>()).then_some((usage.total, usage.used))
+    (status == 0 && len >= size_of::<[u64; 3]>()).then_some((usage.total, usage.used))
 }
 
 #[cfg(target_os = "linux")]

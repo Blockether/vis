@@ -38,6 +38,14 @@ pub(super) struct Flow {
 }
 
 struct Job(JoinHandle<()>);
+
+/// A started sign-in: its kind, lifetime and poll wait in ms, and its loopback listener.
+struct Started {
+    kind: Kind,
+    lifetime: u64,
+    wait: u64,
+    listener: Option<TcpListener>,
+}
 impl Drop for Job {
     fn drop(&mut self) {
         self.0.abort();
@@ -163,6 +171,57 @@ impl Routes {
         if console {
             return self.start_console(id).await;
         }
+        self.check_headless(id)?;
+        let flow_id = random_tag().map_err(|_| failed())?;
+        let mut result = json!({"flow_id":flow_id,"provider_id":id});
+        let Started {
+            kind,
+            lifetime,
+            wait,
+            listener,
+        } = self.start_kind(id, account, &mut result).await?;
+        let end = self
+            .time
+            .wall_ms()
+            .saturating_add(lifetime.try_into().unwrap_or(i64::MAX));
+        result["expires_at"] = json!(end);
+        let job = self.flow_job(&flow_id, &kind, wait, listener);
+        self.flows.borrow_mut().insert(
+            flow_id,
+            Flow {
+                owner: id.into(),
+                account: account.map(str::to_owned),
+                end,
+                kind,
+                job,
+            },
+        );
+        Ok(result)
+    }
+    /// The task that polls a device sign-in or waits for its loopback callback.
+    fn flow_job(
+        &self,
+        flow_id: &str,
+        kind: &Kind,
+        wait: u64,
+        listener: Option<TcpListener>,
+    ) -> Option<Job> {
+        let weak = self.weak.clone();
+        let job_id = flow_id.to_owned();
+        match (kind, listener) {
+            (Kind::Device(..), _) => Some(Job(tokio::task::spawn_local(device_loop(
+                weak, job_id, wait,
+            )))),
+            (Kind::Pkce(a, _), Some(listener)) => redirect_uri(*a).map(|redirect| {
+                Job(tokio::task::spawn_local(callback_loop(
+                    weak, job_id, redirect, listener,
+                )))
+            }),
+            _ => None,
+        }
+    }
+    /// Refuse a provider without a sign-in flow Vis can run headless.
+    fn check_headless(&self, id: &str) -> Result<(), ApiError> {
         if self
             .current()
             .providers
@@ -185,112 +244,119 @@ impl Routes {
                 "This provider has no headless auth flow.",
             ));
         }
-        let flow_id = random_tag().map_err(|_| failed())?;
-        let mut result = json!({"flow_id":flow_id,"provider_id":id});
-        let mut lifetime = 900_000u64;
-        let mut wait = 0u64;
-        let mut listener = None;
-        let kind = if let Some(a) = adapter(id) {
-            let client = self.credentials.client(id).ok_or_else(|| {
-                sdk_error(
+        Ok(())
+    }
+    /// Start the sign-in kind of `id` and describe it in `result`.
+    async fn start_kind(
+        &self,
+        id: &str,
+        account: Option<&str>,
+        result: &mut Value,
+    ) -> Result<Started, ApiError> {
+        let Some(a) = adapter(id) else {
+            if account.is_some() && auth::key_book(id).is_none() {
+                return Err(sdk_error(
                     "auth-unsupported",
-                    "This provider has no OAuth client configuration.",
-                )
-            })?;
-            if matches!(a, OAuth::Codex | OAuth::Copilot) {
-                let request =
-                    auth::device_start(a, client.id, self.credentials.copilot_domain.as_deref())
-                        .map_err(|_| failed())?;
-                let (code, body) = self.exchange(request, 15_000).await.map_err(|_| failed())?;
-                let device = DeviceCode::parse(a, code, &body).map_err(|_| failed())?;
-                result["kind"] = json!("device");
-                result["url"] = json!(device.verification_uri);
-                result["verification_uri"] = json!(device.verification_uri);
-                result["user_code"] = json!(device.user_code);
-                result["interval_ms"] = json!(device.interval_ms);
-                lifetime = device.expires_in_ms.clamp(1, 900_000);
-                wait = device.interval_ms;
-                Kind::Device(a, device)
-            } else {
-                let challenge =
-                    Pkce::new(self.time.as_ref() as &dyn EntropyPort).map_err(|_| failed())?;
-                let app = self.app_callbacks.contains(id);
-                let challenge = if app {
-                    challenge.with_app_callback()
-                } else {
-                    challenge
-                };
-                result["kind"] = json!("pkce");
-                result["url"] = json!(
-                    challenge
-                        .authorize(a, client.id, None)
-                        .map_err(|_| failed())?
-                );
-                result["redirect_uri"] = json!(challenge.redirect_uri(a).map_err(|_| failed())?);
-                if !app && let Some(port) = callback_port(a) {
-                    listener = (self.bind_callback)(port).await;
-                }
-                result["callback_mode"] = json!(if app {
-                    "app"
-                } else if listener.is_some() {
-                    "loopback"
-                } else {
-                    "manual"
-                });
-                let instruction = if a == OAuth::Antigravity {
-                    "Sign in with Google in the browser, then return to Vis."
-                } else {
-                    "Sign in to Anthropic in the browser, then return to Vis."
-                };
-                result["instructions"] = if app {
-                    json!([instruction])
-                } else {
-                    json!([
-                        instruction,
-                        "If automatic return is unavailable, paste the final browser URL."
-                    ])
-                };
-                Kind::Pkce(a, challenge)
+                    "Only the primary account of this provider takes a key.",
+                ));
             }
-        } else if account.is_some() && auth::key_book(id).is_none() {
-            return Err(sdk_error(
-                "auth-unsupported",
-                "Only the primary account of this provider takes a key.",
-            ));
-        } else {
             result["kind"] = json!("api-key");
-            api_key_prompt(&mut result);
-            Kind::ApiKey
+            api_key_prompt(result);
+            return Ok(Started {
+                kind: Kind::ApiKey,
+                lifetime: 900_000,
+                wait: 0,
+                listener: None,
+            });
         };
-        let end = self
-            .time
-            .wall_ms()
-            .saturating_add(lifetime.try_into().unwrap_or(i64::MAX));
-        result["expires_at"] = json!(end);
-        let weak = self.weak.clone();
-        let job_id = flow_id.clone();
-        let job = match (&kind, listener) {
-            (Kind::Device(..), _) => Some(Job(tokio::task::spawn_local(device_loop(
-                weak, job_id, wait,
-            )))),
-            (Kind::Pkce(a, _), Some(listener)) => redirect_uri(*a).map(|redirect| {
-                Job(tokio::task::spawn_local(callback_loop(
-                    weak, job_id, redirect, listener,
-                )))
-            }),
-            _ => None,
+        let client = self.credentials.client(id).ok_or_else(|| {
+            sdk_error(
+                "auth-unsupported",
+                "This provider has no OAuth client configuration.",
+            )
+        })?;
+        if matches!(a, OAuth::Codex | OAuth::Copilot) {
+            self.start_device(a, client.id, result).await
+        } else {
+            self.start_pkce(id, a, client.id, result).await
+        }
+    }
+    /// Start a device-code sign-in.
+    async fn start_device(
+        &self,
+        a: OAuth,
+        client_id: &str,
+        result: &mut Value,
+    ) -> Result<Started, ApiError> {
+        let request = auth::device_start(a, client_id, self.credentials.copilot_domain.as_deref())
+            .map_err(|_| failed())?;
+        let (code, body) = self.exchange(request, 15_000).await.map_err(|_| failed())?;
+        let device = DeviceCode::parse(a, code, &body).map_err(|_| failed())?;
+        result["kind"] = json!("device");
+        result["url"] = json!(device.verification_uri);
+        result["verification_uri"] = json!(device.verification_uri);
+        result["user_code"] = json!(device.user_code);
+        result["interval_ms"] = json!(device.interval_ms);
+        Ok(Started {
+            lifetime: device.expires_in_ms.clamp(1, 900_000),
+            wait: device.interval_ms,
+            kind: Kind::Device(a, device),
+            listener: None,
+        })
+    }
+    /// Start a browser sign-in with PKCE, on the app callback, a loopback port or a pasted URL.
+    async fn start_pkce(
+        &self,
+        id: &str,
+        a: OAuth,
+        client_id: &str,
+        result: &mut Value,
+    ) -> Result<Started, ApiError> {
+        let challenge = Pkce::new(self.time.as_ref() as &dyn EntropyPort).map_err(|_| failed())?;
+        let app = self.app_callbacks.contains(id);
+        let challenge = if app {
+            challenge.with_app_callback()
+        } else {
+            challenge
         };
-        self.flows.borrow_mut().insert(
-            flow_id,
-            Flow {
-                owner: id.into(),
-                account: account.map(str::to_owned),
-                end,
-                kind,
-                job,
-            },
+        result["kind"] = json!("pkce");
+        result["url"] = json!(
+            challenge
+                .authorize(a, client_id, None)
+                .map_err(|_| failed())?
         );
-        Ok(result)
+        result["redirect_uri"] = json!(challenge.redirect_uri(a).map_err(|_| failed())?);
+        let listener = if !app && let Some(port) = callback_port(a) {
+            (self.bind_callback)(port).await
+        } else {
+            None
+        };
+        result["callback_mode"] = json!(if app {
+            "app"
+        } else if listener.is_some() {
+            "loopback"
+        } else {
+            "manual"
+        });
+        let instruction = if a == OAuth::Antigravity {
+            "Sign in with Google in the browser, then return to Vis."
+        } else {
+            "Sign in to Anthropic in the browser, then return to Vis."
+        };
+        result["instructions"] = if app {
+            json!([instruction])
+        } else {
+            json!([
+                instruction,
+                "If automatic return is unavailable, paste the final browser URL."
+            ])
+        };
+        Ok(Started {
+            kind: Kind::Pkce(a, challenge),
+            lifetime: 900_000,
+            wait: 0,
+            listener,
+        })
     }
     /// Start the Alibaba Cloud sign-in of the console site of `id`. It belongs to
     /// the primary account of that plan.
@@ -583,6 +649,19 @@ impl Routes {
         self.flow(flow)?;
         self.save_or_ask(flow, a, token).await
     }
+    /// Save the token of flow `id`, then end the flow when the token is stored.
+    async fn save_and_settle(
+        &self,
+        id: &str,
+        owner: &str,
+        a: OAuth,
+        token: OAuthToken,
+    ) -> Result<(), ApiError> {
+        if self.save_or_ask(id, a, token).await? {
+            self.settle(id, owner);
+        }
+        Ok(())
+    }
     fn settle(&self, id: &str, owner: &str) {
         if let Some(flow) = self.flows.borrow_mut().get_mut(id) {
             flow.kind = Kind::Done;
@@ -662,9 +741,7 @@ impl Routes {
                         .token(a, grant.exchange(&client).map_err(|_| failed())?)
                         .await?;
                     self.flow(id)?;
-                    if self.save_or_ask(id, a, token).await? {
-                        self.settle(id, &owner);
-                    }
+                    self.save_and_settle(id, &owner, a, token).await?;
                     return Ok(None);
                 }
                 DevicePoll::Pending { extra_wait_ms } => extra_wait_ms,

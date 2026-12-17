@@ -170,6 +170,7 @@ impl Jail {
     /// A process loads the library once: the pinned hash allows one set of bytes, and
     /// macOS checks the signature of each new copy while the event loop waits.
     pub fn load(resources: &Path, scratch: &Path) -> io::Result<Self> {
+        static LOADED: Mutex<Option<Jail>> = Mutex::new(None);
         #[cfg(target_os = "linux")]
         if fs::read_to_string("/proc/sys/kernel/osrelease").is_ok_and(|r| {
             let r = r.to_ascii_lowercase();
@@ -187,7 +188,6 @@ impl Jail {
         if stamp.trim() != PLATFORM.1 {
             return Err(invalid("Unexpected jail library digest sidecar"));
         }
-        static LOADED: Mutex<Option<Jail>> = Mutex::new(None);
         let mut loaded = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(jail) = &*loaded {
             return Ok(jail.clone());
@@ -225,20 +225,26 @@ impl Jail {
         drop(stage);
         // SAFETY: initialization uses the signatures from the pinned ABI header.
         let version: AbiVersion = unsafe { library.symbol(c"visjail_abi_version")? };
+        // SAFETY: the capabilities symbol has the signature of the pinned ABI header.
         let caps: Capabilities = unsafe { library.symbol(c"visjail_capabilities")? };
+        // SAFETY: the version function takes no arguments and only returns a number.
         let v2 = has_spawn_v2(unsafe { version() })?;
+        // SAFETY: the capabilities function takes no arguments; the null check follows.
         let json = unsafe { caps() };
         if json.is_null() {
             return Err(invalid("The process jail did not report capabilities"));
         }
         // SAFETY: this ABI owns a live terminated JSON string for the library lifetime.
         capabilities(unsafe { CStr::from_ptr(json) }.to_bytes())?;
+        // SAFETY: the spawn symbol has the signature of the pinned ABI header.
         let spawn: Spawn = unsafe { library.symbol(c"visjail_spawn")? };
         let spawn_v2: Option<SpawnV2> = if v2 {
+            // SAFETY: an ABI version with spawn v2 exports it with the header's signature.
             Some(unsafe { library.symbol(c"visjail_spawn_v2")? })
         } else {
             None
         };
+        // SAFETY: the macOS library exports this symbol with the header's signature.
         #[cfg(target_os = "macos")]
         let end: EndConfined = unsafe { library.symbol(c"visjail_end_confined")? };
         Ok(Self(Arc::new(Symbols {

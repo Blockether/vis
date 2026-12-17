@@ -48,10 +48,10 @@ impl Pick {
 /// Health and quota key of one account: the provider id for the primary,
 /// `provider@account` for a fallback account.
 pub fn account_key(provider: &str, account: Option<&str>) -> String {
-    match account {
-        Some(account) => format!("{provider}@{account}"),
-        None => provider.to_owned(),
-    }
+    account.map_or_else(
+        || provider.to_owned(),
+        |account| format!("{provider}@{account}"),
+    )
 }
 
 /// The provider id of a health key.
@@ -141,9 +141,6 @@ pub fn candidates(fleet: &[Provider], tags: Tags<'_>, policy: &RoutePolicy<'_>) 
         if policy.excluded_providers.contains(&p.id) {
             continue;
         }
-        let accounts: Vec<Option<&String>> = core::iter::once(None)
-            .chain(p.accounts.iter().map(Some))
-            .collect();
         for (mi, m) in p.models.iter().enumerate() {
             // Custom models can omit capability metadata. Only an explicit
             // refusal excludes them from turns that offer tools.
@@ -173,44 +170,15 @@ pub fn candidates(fleet: &[Provider], tags: Tags<'_>, policy: &RoutePolicy<'_>) 
             if policy.excluded_models.contains(&group) {
                 continue;
             }
-            let pinned_model = first.is_some_and(|pin| pin.same_model(&group));
-            let pin_account = first.and_then(|pin| pin.account.as_ref());
             let score = policy.scores.get(&group).copied().unwrap_or(0);
             let preferred = policy
                 .prefer_providers
                 .iter()
                 .position(|v| *v == p.id)
                 .unwrap_or(usize::MAX);
-            for (ai, account) in accounts.iter().enumerate() {
-                let pick = Pick {
-                    account: account.cloned(),
-                    ..group.clone()
-                };
-                let pinned = pinned_model && pick.account.as_ref() == pin_account;
-                if policy.fallback == Some(false) && !pinned {
-                    continue;
-                }
-                // An entry that names an account lists only that account.
-                let listed = policy.models.iter().position(|m| *m == pick).or_else(|| {
-                    policy
-                        .models
-                        .iter()
-                        .position(|m| m.account.is_none() && m.same_model(&pick))
-                });
-                if !policy.models.is_empty() && !pinned_model && listed.is_none() {
-                    continue;
-                }
-                let root = if pinned_model {
-                    0
-                } else if let Some(at) = listed {
-                    at.saturating_add(1)
-                } else if fallback.as_ref().is_some_and(|f| f.same_model(&pick)) {
-                    usize::MAX - 1
-                } else {
-                    usize::MAX
-                };
-                // Rule 2: the same model on the next account before the next model.
-                let account_rank = if pinned { 0 } else { ai.saturating_add(1) };
+            for (root, account_rank, pick) in
+                account_routes(&group, &p.accounts, first, fallback.as_ref(), policy)
+            {
                 ranked.push((
                     (
                         root,
@@ -227,6 +195,53 @@ pub fn candidates(fleet: &[Provider], tags: Tags<'_>, policy: &RoutePolicy<'_>) 
     }
     ranked.sort_by_key(|(key, _)| *key);
     ranked.into_iter().map(|(_, pick)| pick).collect()
+}
+
+/// The routes of one model, one per account, each with its root rank and account rank.
+fn account_routes(
+    group: &Pick,
+    accounts: &[String],
+    first: Option<&Pick>,
+    fallback: Option<&Pick>,
+    policy: &RoutePolicy<'_>,
+) -> Vec<(usize, usize, Pick)> {
+    let pinned_model = first.is_some_and(|pin| pin.same_model(group));
+    let pin_account = first.and_then(|pin| pin.account.as_ref());
+    let mut routes = Vec::new();
+    let all = core::iter::once(None).chain(accounts.iter().map(Some));
+    for (ai, account) in all.enumerate() {
+        let pick = Pick {
+            account: account.cloned(),
+            ..group.clone()
+        };
+        let pinned = pinned_model && pick.account.as_ref() == pin_account;
+        if policy.fallback == Some(false) && !pinned {
+            continue;
+        }
+        // An entry that names an account lists only that account.
+        let listed = policy.models.iter().position(|m| *m == pick).or_else(|| {
+            policy
+                .models
+                .iter()
+                .position(|m| m.account.is_none() && m.same_model(&pick))
+        });
+        if !policy.models.is_empty() && !pinned_model && listed.is_none() {
+            continue;
+        }
+        let root = if pinned_model {
+            0
+        } else if let Some(at) = listed {
+            at.saturating_add(1)
+        } else if fallback.is_some_and(|f| f.same_model(&pick)) {
+            usize::MAX - 1
+        } else {
+            usize::MAX
+        };
+        // Rule 2: the same model on the next account before the next model.
+        let account_rank = if pinned { 0 } else { ai.saturating_add(1) };
+        routes.push((root, account_rank, pick));
+    }
+    routes
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -310,6 +325,14 @@ pub enum Admission {
     Busy,
 }
 
+/// A refusal or a report blocked the route. Once its deadline passes, one request tries
+/// it before the others follow.
+#[derive(Debug, Default)]
+struct QuotaProbe {
+    refusal: bool,
+    report: bool,
+}
+
 #[derive(Debug, Default)]
 struct ProviderHealth {
     recent: VecDeque<u64>,
@@ -318,10 +341,7 @@ struct ProviderHealth {
     limited_until: u64,
     quota_until: u64,
     report_until: u64,
-    /// A refusal or a report blocked the route. Once its deadline passes, one request tries
-    /// it before the others follow.
-    quota_probe: bool,
-    report_probe: bool,
+    quota_probe: QuotaProbe,
     forced_refreshes: VecDeque<u64>,
     refreshed_at: Option<u64>,
     auth_until: u64,
@@ -440,7 +460,7 @@ impl Health {
         if limit > now {
             return Admission::WaitUntil(limit);
         }
-        let probe = p.opened_until.is_some() || p.quota_probe || p.report_probe;
+        let probe = p.opened_until.is_some() || p.quota_probe.refusal || p.quota_probe.report;
         match (probe, p.trial) {
             (false, _) => Admission::Ready,
             (true, true) => Admission::Busy,
@@ -542,7 +562,7 @@ impl Health {
     pub fn quota_exhausted(&mut self, provider: &str, until: u64) {
         let p = self.entry(provider);
         p.quota_until = p.quota_until.max(until);
-        p.quota_probe = true;
+        p.quota_probe.refusal = true;
         p.trial = false;
     }
 
@@ -551,7 +571,7 @@ impl Health {
     pub fn report_quota(&mut self, provider: &str, until: u64, now: u64) {
         let p = self.entry(provider);
         p.report_until = until;
-        p.report_probe = until > now;
+        p.quota_probe.report = until > now;
     }
 
     /// Drop the state of a key and of the models on it.
@@ -570,8 +590,7 @@ impl Health {
         p.auth_until = 0;
         p.auth_strikes = 0;
         p.refreshed_at = None;
-        p.quota_probe = false;
-        p.report_probe = false;
+        p.quota_probe = QuotaProbe::default();
     }
 
     pub fn grant_forced_refresh(&mut self, provider: &str, now: u64) -> bool {

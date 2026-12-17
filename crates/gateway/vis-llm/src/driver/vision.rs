@@ -276,7 +276,7 @@ impl ModelDriver {
             let response = Box::pin(self.run_pick(
                 input,
                 &slot,
-                super::Target {
+                Target {
                     def,
                     model,
                     account: pick.account.as_deref(),

@@ -154,7 +154,9 @@ fn apply_launch_op(op: crate::ShellLaunchOp) -> std::io::Result<()> {
             // SAFETY: getpriority and setpriority are async-signal-safe.
             let now = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
             let value = now.saturating_add(step).min(19);
-            check(unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, value) })
+            // SAFETY: setpriority is async-signal-safe and takes no pointers.
+            let set = unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, value) };
+            check(set)
         }
         ShellLaunchOp::Setrlimit {
             resource,

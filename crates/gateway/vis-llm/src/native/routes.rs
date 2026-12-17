@@ -204,34 +204,7 @@ impl Routes {
                 // prove authentication. Only local presets use a liveness probe.
                 unknown_status()
             }
-            Ok(resolved) => {
-                let preset = def.preset_or_custom();
-                let facts = def.facts(preset.style, &resolved);
-                let checked = if let Some(req) =
-                    catalog::model_request(preset, &facts, resolved.cloud_project.as_deref())
-                {
-                    self.exchange(req, 4000).await.ok()
-                } else {
-                    None
-                };
-                if let Some((code, body)) = checked {
-                    if let Ok(rows) = catalog::parse_models(preset.catalog, code, &body) {
-                        self.driver.live_models(&def.id, rows);
-                        self.catalog_at
-                            .borrow_mut()
-                            .insert(def.id.clone(), self.time.monotonic_ms());
-                    }
-                    if matches!(code, 401 | 403) {
-                        json!({"auth_state":"rejected","is_authenticated":false})
-                    } else if (200..300).contains(&code) {
-                        json!({"auth_state":"verified","is_authenticated":true})
-                    } else {
-                        json!({"auth_state":"degraded","is_authenticated":resolved.credential.is_some()})
-                    }
-                } else {
-                    json!({"auth_state":"degraded","is_authenticated":resolved.credential.is_some()})
-                }
-            }
+            Ok(resolved) => self.probe_status(def, &resolved).await,
             Err(crate::CredentialError::ReauthenticationRequired) => reauthentication_status(),
             Err(crate::CredentialError::Missing) if account.is_some() => signed_out_status(),
             Err(_) => unknown_status(),
@@ -246,6 +219,34 @@ impl Routes {
             status.clone(),
         );
         status
+    }
+    /// Ask the provider for its models with `resolved` and read the sign-in state from the answer.
+    async fn probe_status(&self, def: &Definition, resolved: &Resolved) -> Value {
+        let preset = def.preset_or_custom();
+        let facts = def.facts(preset.style, resolved);
+        let checked = if let Some(req) =
+            catalog::model_request(preset, &facts, resolved.cloud_project.as_deref())
+        {
+            self.exchange(req, 4000).await.ok()
+        } else {
+            None
+        };
+        let Some((code, body)) = checked else {
+            return json!({"auth_state":"degraded","is_authenticated":resolved.credential.is_some()});
+        };
+        if let Ok(rows) = catalog::parse_models(preset.catalog, code, &body) {
+            self.driver.live_models(&def.id, rows);
+            self.catalog_at
+                .borrow_mut()
+                .insert(def.id.clone(), self.time.monotonic_ms());
+        }
+        if matches!(code, 401 | 403) {
+            json!({"auth_state":"rejected","is_authenticated":false})
+        } else if (200..300).contains(&code) {
+            json!({"auth_state":"verified","is_authenticated":true})
+        } else {
+            json!({"auth_state":"degraded","is_authenticated":resolved.credential.is_some()})
+        }
     }
     async fn models(&self, def: &Definition, all: bool) -> Value {
         let fresh = self.catalog_at.borrow().get(&def.id).is_some_and(|at| {
@@ -526,18 +527,17 @@ impl Routes {
                 Probe::Changed => router::Probe::Changed,
                 Probe::None => router::Probe::Cached,
             };
-            let mut accounts: Vec<Option<String>> = vec![None];
-            accounts.extend(self.fallbacks(&def.id).into_iter().map(Some));
-            for account in accounts {
+            let stale = self.account_ids(&def.id).into_iter().filter(|account| {
                 let key = router::account_key(&def.id, account.as_deref());
-                if self.driver.needs_probe(&key, &definition_key(def), mode) {
-                    work.push(Box::pin(async move {
-                        self.status_of(def, account.as_deref()).await;
-                        self.usage_of(def, account.as_deref(), limits::FLEET_LIMITS_BUDGET_MS)
-                            .await;
-                    }));
-                }
-            }
+                self.driver.needs_probe(&key, &definition_key(def), mode)
+            });
+            work.extend(stale.map(|account| {
+                Box::pin(async move {
+                    self.status_of(def, account.as_deref()).await;
+                    self.usage_of(def, account.as_deref(), limits::FLEET_LIMITS_BUDGET_MS)
+                        .await;
+                })
+            }));
         }
         poll_rows(work).await;
         let mut fleet = self.driver.fleet();
@@ -578,7 +578,9 @@ impl Routes {
                     &status,
                     &self.cached(&self.definition(&row.id)),
                 );
-                wire["accounts"] = self.account_rows(&row.id, &status);
+                if let Some(fields) = wire.as_object_mut() {
+                    fields.insert("accounts".into(), self.account_rows(&row.id, &status));
+                }
                 wire
             })
             .collect::<Vec<_>>();
@@ -896,6 +898,12 @@ impl Routes {
         json!(rows)
     }
     /// The fallback account ids of `id`, in order.
+    /// The accounts of `id`: the primary (`None`) first, then the fallbacks in order.
+    fn account_ids(&self, id: &str) -> Vec<Option<String>> {
+        let mut accounts = vec![None];
+        accounts.extend(self.fallbacks(id).into_iter().map(Some));
+        accounts
+    }
     fn fallbacks(&self, id: &str) -> Vec<String> {
         self.credentials
             .ordered_accounts(id)
@@ -937,14 +945,15 @@ impl ProviderRoutes for Routes {
             let account = if input.get("account").is_some() {
                 Some(self.account(id, &input)?)
             } else {
-                if let Some(result) = self
-                    .project_operation(op, id, context.as_deref(), &input)
-                    .await?
-                {
-                    return Ok(result);
-                }
                 None
             };
+            if account.is_none()
+                && let Some(result) = self
+                    .project_operation(op, id, context.as_deref(), &input)
+                    .await?
+            {
+                return Ok(result);
+            }
             if let Some(Some(account)) = &account {
                 return self.account_operation(op, id, account, &input).await;
             }
@@ -1018,13 +1027,14 @@ impl Routing for Routes {
                 .iter()
                 .filter(|def| preset(&def.id).is_some())
                 .flat_map(|def| {
-                    let mut accounts: Vec<Option<String>> = vec![None];
-                    accounts.extend(self.fallbacks(&def.id).into_iter().map(Some));
-                    accounts.into_iter().map(move |account| {
-                        Box::pin(async move {
-                            self.usage_of(def, account.as_deref(), limits::FLEET_LIMITS_BUDGET_MS)
-                                .await;
-                        })
+                    self.account_ids(&def.id)
+                        .into_iter()
+                        .map(move |account| (def, account))
+                })
+                .map(|(def, account)| {
+                    Box::pin(async move {
+                        self.usage_of(def, account.as_deref(), limits::FLEET_LIMITS_BUDGET_MS)
+                            .await;
                     })
                 })
                 .collect();
@@ -1040,15 +1050,12 @@ impl Routing for Routes {
         self.driver.account_available(provider, Some(account))
     }
 
-    fn project_blocked<'a>(
-        &'a self,
-        session: &'a str,
-    ) -> ApiFuture<'a, std::collections::BTreeSet<String>> {
+    fn project_blocked<'a>(&'a self, session: &'a str) -> ApiFuture<'a, BTreeSet<String>> {
         Box::pin(async move {
-            Ok(match self.hooks.project_key(session).await? {
-                Some(project) => self.driver.project_blocked(&project).into_iter().collect(),
-                None => std::collections::BTreeSet::new(),
-            })
+            let project = self.hooks.project_key(session).await?;
+            Ok(project.map_or_else(BTreeSet::new, |project| {
+                self.driver.project_blocked(&project).into_iter().collect()
+            }))
         })
     }
 

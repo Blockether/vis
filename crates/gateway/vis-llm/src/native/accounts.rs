@@ -131,7 +131,7 @@ pub fn ordered(provider: &str, rows: &[AccountEntry], files: &[String]) -> Vec<A
         push(&mut out, &legacy_id(provider), PRIMARY_LABEL);
     }
     for (n, id) in files.iter().enumerate() {
-        push(&mut out, id, &format!("account {}", n + 1));
+        push(&mut out, id, &format!("account {}", n.saturating_add(1)));
     }
     out
 }

@@ -84,7 +84,7 @@ impl FdChannel {
         {
             return Err(refused("the handoff was truncated."));
         }
-        let sequence = <[u8; 8]>::try_from(&payload[..message.bytes.min(9)])
+        let sequence = <[u8; 8]>::try_from(payload.get(..message.bytes.min(9)).unwrap_or_default())
             .map(u64::from_le_bytes)
             .map_err(|_| refused("the handoff has no 8-byte sequence number."))?;
         if fds.len() != count {
