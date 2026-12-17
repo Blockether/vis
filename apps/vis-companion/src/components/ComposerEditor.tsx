@@ -261,9 +261,11 @@ class Box {
       this.composing = false;
       this.edited();
     });
-    listen('pointerdown', () => {
+    listen('pointerdown', (event) => {
       this.rowEnd = undefined;
-      this.pointer = true;
+      // A chip opens a dialog. Its return focus must restore the typing position.
+      const chip = event.target instanceof Element && event.target.closest('[data-mark]');
+      this.pointer = !this.focused() && !chip;
     });
     listen('focus', () => {
       // A tap or a click puts the caret where it lands; focus from code restores the old one.

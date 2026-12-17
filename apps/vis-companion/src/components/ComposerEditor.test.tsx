@@ -96,6 +96,22 @@ describe('ComposerEditor', () => {
     expect(editor.selectionStart).toBe(text.length);
   });
 
+  it.each(chips)('restores the typing position after pressing the $kind chip', (mark) => {
+    const { editor, getByRole } = mount(`${mark.token} more text`, { marks: [mark] });
+    const at = mark.token.length + 5;
+    editor.focus();
+    editor.setSelectionRange(at, at);
+    const button = getByRole('button', { name: /^(Open|Edit) / });
+    fireEvent.pointerDown(button);
+    fireEvent.mouseDown(button);
+    // The dialog takes focus and the browser drops the editable selection.
+    editor.blur();
+    document.getSelection()?.removeAllRanges();
+    editor.focus();
+    expect(document.getSelection()?.anchorNode).toBe(editor.lastChild);
+    expect(editor.selectionStart).toBe(at);
+  });
+
   it('dismisses the keyboard when opening an image chip', () => {
     const { editor, getByRole } = mount(image.token);
     act(() => editor.focus());
