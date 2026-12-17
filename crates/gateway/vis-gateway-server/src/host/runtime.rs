@@ -2232,6 +2232,7 @@ impl LazyWorker {
                     scope: scope.clone(),
                     authority: authority.clone(),
                     environment: Box::new(ShellEnv::new(scope.home.clone())),
+                    descriptors: None,
                 },
                 host: vis_tools::native::HostShell {
                     scope: scope.clone(),
