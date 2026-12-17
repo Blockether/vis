@@ -148,7 +148,16 @@ pub enum Editor {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Owner {
     Provider(String),
-    Mcp { name: String, target: Target },
+    /// One account of a provider that the person chose. `label` names it in messages.
+    Account {
+        provider: String,
+        account: String,
+        label: String,
+    },
+    Mcp {
+        name: String,
+        target: Target,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -163,6 +172,10 @@ pub enum ProviderOp {
     CheckReset,
     Reset {
         account: String,
+    },
+    /// Add an account with this label.
+    AddAccount {
+        label: String,
     },
 }
 
@@ -1068,6 +1081,34 @@ fn provider_verb(state: &SettingsState, row: &Row, verb: provider::Verb) -> Effe
             },
         },
         Verb::Status => Effect::OpenEditor(Box::new(Editor::Provider { row: row.clone() })),
+        Verb::AddAccount => {
+            let mut ask = row.clone();
+            ask.label = format!("New {} account label", row.label);
+            ask.data = json!({"add_account": true});
+            Effect::OpenEditor(Box::new(Editor::Text {
+                row: ask,
+                initial: String::new(),
+                secret: false,
+            }))
+        }
+        Verb::Account(i) => {
+            let Some(account) = provider::accounts(data).get(usize::from(i)) else {
+                return message(&row.label, "That account is gone. Open the provider again.");
+            };
+            Effect::Auth {
+                target,
+                owner: Owner::Account {
+                    provider: row.id.clone(),
+                    account: catalog::text(account, "account").into(),
+                    label: catalog::text(account, "label").into(),
+                },
+                op: if account["status"]["is_authenticated"] == true {
+                    AuthOp::Logout
+                } else {
+                    AuthOp::Start
+                },
+            }
+        }
         Verb::ResetLimits => op(ProviderOp::CheckReset),
         Verb::Remove => Effect::OpenEditor(Box::new(Editor::Confirm {
             title: format!("Remove {}?", row.label),
@@ -1470,7 +1511,23 @@ pub fn update(state: &mut SettingsState, msg: SettingsMsg) -> Vec<Effect> {
             }
         }
         SettingsMsg::Submit { row, value } => {
-            if row.data["type"] == "number" {
+            if row.kind == Kind::Provider && row.data["add_account"] == true {
+                let label = value.trim();
+                Some(if label.is_empty() || label.contains(['/', '@']) {
+                    message(
+                        &row.label,
+                        "Enter a label without / or @, such as work or private.",
+                    )
+                } else {
+                    Effect::Provider {
+                        target: state.target.clone(),
+                        id: row.id.clone(),
+                        op: ProviderOp::AddAccount {
+                            label: label.into(),
+                        },
+                    }
+                })
+            } else if row.data["type"] == "number" {
                 let number = value
                     .trim()
                     .parse::<i64>()

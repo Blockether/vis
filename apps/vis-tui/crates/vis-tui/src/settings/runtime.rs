@@ -49,6 +49,9 @@ fn now_ms() -> u64 {
 fn auth_owner(owner: &Owner) -> AuthOwner<'_> {
     match owner {
         Owner::Provider(id) => AuthOwner::Provider(id),
+        Owner::Account {
+            provider, account, ..
+        } => AuthOwner::Account(provider, account),
         Owner::Mcp { name, target } => AuthOwner::Mcp(name, scope(target)),
     }
 }
@@ -56,6 +59,7 @@ fn auth_owner(owner: &Owner) -> AuthOwner<'_> {
 fn owner_label(owner: &Owner) -> &str {
     match owner {
         Owner::Provider(id) | Owner::Mcp { name: id, .. } => id,
+        Owner::Account { label, .. } => label,
     }
 }
 
@@ -147,13 +151,30 @@ pub async fn run(
                 let read = |kind| client.provider_info(&row.id, session.as_deref(), kind);
                 let (status, limits) =
                     tokio::join!(read(ProviderRead::Status), read(ProviderRead::Limits));
+                // The primary account's limits are the provider's; read the others by account.
+                let reads = futures::future::join_all(provider::accounts(&row.data).iter().map(
+                    |account| async {
+                        let id = account["account"].as_str().unwrap_or_default();
+                        if account["is_primary"] == true || id.is_empty() {
+                            return None;
+                        }
+                        Some(
+                            client
+                                .provider_account_limits(&row.id, id)
+                                .await
+                                .map_err(|e| account_error(&e)),
+                        )
+                    },
+                ))
+                .await;
                 let now = now_ms();
-                let lines = provider::report(
+                let mut lines = provider::report(
                     &row.data,
                     status.map_err(|e| e.to_string()),
                     limits.map_err(|e| e.to_string()),
                     now,
                 );
+                lines.extend(provider::account_lines(&row.data, &reads, now));
                 Ok(Reply::Editor(Box::new(Editor::Message {
                     title: row.label,
                     body: lines.join("\n"),
@@ -278,6 +299,16 @@ async fn provider_op(
                 }),
             })))
         }
+        ProviderOp::AddAccount { label } => match client.add_provider_account(id, &label).await {
+            Ok(_) => Ok(Reply::Done {
+                inventory: Box::new(load_inventory(client, target, session).await),
+                editor: message(
+                    "Account added",
+                    format!("{label} was added. Sign in to it from the provider commands."),
+                ),
+            }),
+            Err(error) => Ok(Reply::Editor(message(label, account_error(&error)))),
+        },
         ProviderOp::Reset { account } => {
             let result = consume_reset(client, home, id, &account).await?;
             Ok(Reply::Done {
@@ -288,6 +319,15 @@ async fn provider_op(
                 ),
             })
         }
+    }
+}
+
+/// The text of a failed account command. A gateway without the account routes says 501.
+fn account_error(error: &Error) -> String {
+    if error.is_not_implemented() {
+        provider::ACCOUNTS_NOT_AVAILABLE.to_owned()
+    } else {
+        error.to_string()
     }
 }
 
@@ -321,7 +361,15 @@ async fn auth(
         AuthOp::Redirect { flow_id, url } => AuthStep::Redirect { flow_id, url },
         AuthOp::Cancel { flow_id } => AuthStep::Cancel { flow_id },
     };
-    let answer = client.settings_auth(who, step).await?;
+    let answer = match client.settings_auth(who, step).await {
+        Err(error) if matches!(owner, Owner::Account { .. }) && error.is_not_implemented() => {
+            return Ok(Reply::Editor(message(
+                label,
+                provider::ACCOUNTS_NOT_AVAILABLE,
+            )));
+        }
+        answer => answer?,
+    };
     match op {
         AuthOp::Cancel { .. } => Ok(load(client, target, session).await),
         AuthOp::Logout => Ok(Reply::Done {

@@ -4,9 +4,11 @@ Status: partly built. Built: the shared quota router (`f80ffbfcc`), rule 3 for s
 and subagents, account ids and order (step 1, `aa2acb874`) and per-account auth files,
 locks, leases, projects and the migration (step 2, `30fb2e6a6`). Step 3 in part: account
 order and per-account health in the router and driver. Not built: the account on the turn
-row, rule 4, one health map for projects, the gateway handlers for the account paths, and
-the TUI and Companion screens.
-Step 4 so far: the contract (`fdd9cfc33`) and the SDK routes (`83b004e24`).
+row, rule 4, one health map for projects, and the gateway handlers for the account paths.
+Step 4 so far: the contract (`fdd9cfc33`), the SDK routes (`83b004e24`), and the TUI and
+Companion screens: accounts per provider with status and limits, add with a label, sign in
+and out per account, pin text `provider@label/model`. Until the handlers land, a 501 shows
+"Accounts are not available yet on this gateway."
 
 ## Goal
 

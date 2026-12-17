@@ -72,8 +72,48 @@ pub enum ProviderChange<'a> {
 
 #[derive(Clone, Copy)]
 pub enum AuthOwner<'a> {
+    /// The primary account of a provider.
     Provider(&'a str),
+    /// One account of a provider that the person chose: provider id, account id.
+    Account(&'a str, &'a str),
     Mcp(&'a str, Scope<'a>),
+}
+
+/// A session pin as text: `provider/model` or `provider@label/model`.
+/// The model may hold `/`; a label never holds `/` or `@`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pin {
+    pub provider: String,
+    /// The account label, or `None` when the router picks the account.
+    pub label: Option<String>,
+    pub model: String,
+}
+
+impl Pin {
+    /// Read pin text; `None` when the text is not a pin.
+    pub fn parse(text: &str) -> Option<Self> {
+        let (head, model) = text.split_once('/')?;
+        let (provider, label) = match head.split_once('@') {
+            Some((provider, label)) => (provider, Some(label)),
+            None => (head, None),
+        };
+        let word = |s: &str| !s.is_empty() && !s.contains(char::is_whitespace);
+        let trimmed = |s: &str| !s.is_empty() && s.trim() == s;
+        (word(provider) && trimmed(model) && label.is_none_or(trimmed)).then(|| Self {
+            provider: provider.to_owned(),
+            label: label.map(str::to_owned),
+            model: model.to_owned(),
+        })
+    }
+}
+
+impl std::fmt::Display for Pin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.label {
+            Some(label) => write!(f, "{}@{label}/{}", self.provider, self.model),
+            None => write!(f, "{}/{}", self.provider, self.model),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -414,6 +454,30 @@ impl Client {
         self.settings_json(req, MUTATE).await
     }
 
+    /// Add an account with a label. It starts signed out, last in the account order.
+    pub async fn add_provider_account(&self, id: &str, label: &str) -> Result<Value, Error> {
+        let req = self
+            .request(
+                Method::POST,
+                &format!("/v1/providers/{}/accounts", encoded(id)),
+            )
+            .json(&json!({"label":label}));
+        self.settings_json(req, MUTATE).await
+    }
+
+    /// The limits of one account that the person chose.
+    pub async fn provider_account_limits(&self, id: &str, account: &str) -> Result<Value, Error> {
+        let req = self.request(
+            Method::GET,
+            &format!(
+                "/v1/providers/{}/accounts/{}/limits",
+                encoded(id),
+                encoded(account)
+            ),
+        );
+        self.settings_json(req, MUTATE).await
+    }
+
     pub async fn provider_reset(
         &self,
         id: &str,
@@ -492,6 +556,14 @@ impl Client {
     ) -> Result<Value, Error> {
         let (root, scope) = match owner {
             AuthOwner::Provider(id) => (format!("/v1/providers/{}", encoded(id)), None),
+            AuthOwner::Account(id, account) => (
+                format!(
+                    "/v1/providers/{}/accounts/{}",
+                    encoded(id),
+                    encoded(account)
+                ),
+                None,
+            ),
             AuthOwner::Mcp(name, scope) => {
                 (format!("/v1/mcp/servers/{}", encoded(name)), Some(scope))
             }

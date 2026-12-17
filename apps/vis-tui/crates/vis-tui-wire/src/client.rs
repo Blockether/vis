@@ -51,6 +51,13 @@ pub enum Error {
     Decode,
 }
 
+impl Error {
+    /// The gateway does not serve this route yet (501).
+    pub fn is_not_implemented(&self) -> bool {
+        matches!(self, Self::Status { status, .. } if *status == StatusCode::NOT_IMPLEMENTED)
+    }
+}
+
 pub struct Client {
     http: reqwest::Client,
     target: Target,

@@ -617,6 +617,59 @@ fn enter_on_a_provider_offers_its_commands_and_each_command_reaches_the_gateway(
     ));
 }
 
+// Provider accounts: a command names the account the person chose; add asks for a label.
+#[test]
+fn an_account_command_names_that_account_and_add_asks_for_a_label() {
+    use settings::{AuthOp, Owner, ProviderOp, provider::Verb};
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../../../contract/fixtures/provider-accounts.json"
+    ))
+    .unwrap();
+    let mut state = fleet_settings();
+    let mut codex = row_of(&state, "openai-codex");
+    codex.data["accounts"] = fixture["row"]["accounts"].clone();
+    let mut verb = |verb| {
+        update(
+            &mut state,
+            SettingsMsg::ProviderVerb {
+                row: codex.clone(),
+                verb,
+            },
+        )
+    };
+    assert!(matches!(
+        &verb(Verb::Account(1))[..],
+        [Effect::Auth { owner: Owner::Account { provider, account, label }, op: AuthOp::Start, .. }]
+            if provider == "openai-codex" && account == "9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d" && label == "private"
+    ));
+    assert!(matches!(
+        &verb(Verb::Account(0))[..],
+        [Effect::Auth { owner: Owner::Account { account, .. }, op: AuthOp::Logout, .. }]
+            if account == "5f1c2a3e-8d4b-4c6a-9e1f-0a2b3c4d5e6f"
+    ));
+    let [Effect::OpenEditor(ask)] = &verb(Verb::AddAccount)[..] else {
+        panic!("Add Account asked nothing")
+    };
+    let Editor::Text { row, .. } = ask.as_ref() else {
+        panic!("Add Account asked for no label")
+    };
+    let mut submit = |value: &str| {
+        update(
+            &mut state,
+            SettingsMsg::Submit {
+                row: Box::new(row.clone()),
+                value: value.into(),
+            },
+        )
+    };
+    assert!(matches!(
+        &submit(" home ")[..],
+        [Effect::Provider { id, op: ProviderOp::AddAccount { label }, .. }]
+            if id == "openai-codex" && label == "home"
+    ));
+    assert!(matches!(&submit("a/b")[..], [Effect::OpenEditor(_)]));
+}
+
 // User report: Enter on an MCP server in Settings did nothing, and Edit was missing.
 #[test]
 fn enter_on_an_mcp_server_offers_its_commands() {

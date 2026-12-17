@@ -789,3 +789,110 @@ async fn alibaba_sign_ins_send_the_purpose_and_the_access_key_fields() {
     })
     .await;
 }
+
+const ACCOUNTS: &str = include_str!("../../../../../contract/fixtures/provider-accounts.json");
+
+#[test]
+fn pin_text_reads_and_prints_as_the_contract_says() {
+    use vis_tui_wire::settings::Pin;
+    let fixture: Value = serde_json::from_str(ACCOUNTS).unwrap();
+    for case in fixture["pins"].as_array().unwrap() {
+        let text = case["text"].as_str().unwrap();
+        let pin = Pin::parse(text);
+        let want = &case["pin"];
+        if want.is_null() {
+            assert_eq!(pin, None, "{text}");
+            continue;
+        }
+        let pin = pin.unwrap_or_else(|| panic!("{text} is a pin"));
+        assert_eq!(pin.provider, want["provider"], "{text}");
+        assert_eq!(pin.label.as_deref(), want["label"].as_str(), "{text}");
+        assert_eq!(pin.model, want["model"], "{text}");
+        assert_eq!(pin.to_string(), text);
+    }
+}
+
+#[tokio::test]
+async fn account_routes_name_the_chosen_account_and_never_retry_on_another() {
+    use vis_tui_wire::settings::{AuthOwner, AuthStep};
+    let fixture: Value = serde_json::from_str(ACCOUNTS).unwrap();
+    let account = fixture["row"]["accounts"][1]["account"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let root = format!("/v1/providers/openai-codex/accounts/{account}");
+    let mut refused = Exchange::json(
+        "POST /v1/providers/openai-codex/accounts",
+        fixture["add"].clone(),
+        &json!({"error":{"code":"not_implemented","message":"Not Implemented"}}),
+    );
+    refused.status = 501;
+    let steps = vec![
+        Exchange::json(
+            "POST /v1/providers/openai-codex/accounts",
+            fixture["add"].clone(),
+            &fixture["row"]["accounts"][1],
+        ),
+        Exchange::json(
+            &format!("POST {root}/auth/start"),
+            Value::Null,
+            &json!({"kind":"device","flow_id":"f1"}),
+        ),
+        Exchange::json(
+            &format!("POST {root}/auth/poll"),
+            json!({"flow_id":"f1"}),
+            &json!({"status":"ok"}),
+        ),
+        Exchange::json(
+            &format!("POST {root}/logout"),
+            Value::Null,
+            &json!({"status":"logged-out"}),
+        ),
+        Exchange::json(
+            &format!("GET {root}/limits"),
+            Value::Null,
+            &json!({"report":{"dynamic":{"limits":[]}}}),
+        ),
+        refused,
+    ];
+    mock_calls(steps, async move |client| {
+        let added = client
+            .add_provider_account("openai-codex", "private")
+            .await
+            .unwrap();
+        assert_eq!(added["account"], account.as_str());
+        let owner = AuthOwner::Account("openai-codex", &account);
+        let start = AuthStep::Start {
+            session: None,
+            purpose: None,
+        };
+        assert_eq!(
+            client.settings_auth(owner, start).await.unwrap()["flow_id"],
+            "f1"
+        );
+        let poll = AuthStep::Poll { flow_id: "f1" };
+        assert_eq!(
+            client.settings_auth(owner, poll).await.unwrap()["status"],
+            "ok"
+        );
+        let logout = AuthStep::Logout {
+            session: None,
+            purpose: None,
+        };
+        assert_eq!(
+            client.settings_auth(owner, logout).await.unwrap()["status"],
+            "logged-out"
+        );
+        let limits = client
+            .provider_account_limits("openai-codex", &account)
+            .await
+            .unwrap();
+        assert!(limits["report"]["dynamic"]["limits"].is_array());
+        let error = client
+            .add_provider_account("openai-codex", "private")
+            .await
+            .unwrap_err();
+        assert!(error.is_not_implemented(), "{error:?}");
+    })
+    .await;
+}

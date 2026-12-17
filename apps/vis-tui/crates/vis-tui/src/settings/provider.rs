@@ -104,6 +104,7 @@ pub fn rows(fleet: &Value) -> Vec<Row> {
                     matches!(
                         name.as_str(),
                         "id" | "label"
+                            | "accounts"
                             | "display_name"
                             | "models"
                             | "model_details"
@@ -195,25 +196,7 @@ pub fn report(
             return out;
         }
     };
-    let mut rows: Vec<_> = list(&report["dynamic"], "limits")
-        .iter()
-        .filter(|row| row["presentation"].is_object())
-        .collect();
-    rows.sort_by_key(|row| row["presentation"]["rank"].as_i64());
-    for row in &rows {
-        let p = &row["presentation"];
-        let mut line = format!("{}: {}", text(p, "label"), text(p, "value"));
-        if let Some(reset) = row["window"]["resets_at_ms"].as_u64() {
-            line.push_str(&format!(" · resets in {}", until(reset, now_ms)));
-        }
-        out.push(line);
-    }
-    let message = text(&report["error"], "message");
-    if !message.is_empty() {
-        out.push(format!("Error: {message}"));
-    } else if rows.is_empty() {
-        out.push("None reported".into());
-    }
+    out.extend(limit_lines(&report, now_ms));
     let note = text(&report["dynamic"], "note");
     if !note.is_empty() {
         out.push(note.into());
@@ -263,6 +246,85 @@ pub enum Verb {
     Status,
     ResetLimits,
     Remove,
+    /// Add an account with a label.
+    AddAccount,
+    /// Sign in to or out of the account at this place in the account list.
+    Account(u8),
+}
+
+/// What an account verb says when the gateway does not serve the account routes (501).
+pub const ACCOUNTS_NOT_AVAILABLE: &str = "Accounts are not available yet on this gateway.";
+
+/// The accounts of a provider row in router order, primary first.
+pub fn accounts(entry: &Value) -> &[Value] {
+    list(entry, "accounts")
+}
+
+fn account_name(account: &Value) -> String {
+    let label = text(account, "label");
+    let name = if label.is_empty() {
+        text(account, "account")
+    } else {
+        label
+    };
+    if account["is_primary"] == true {
+        format!("{name} (primary)")
+    } else {
+        name.to_owned()
+    }
+}
+
+/// Lines of the accounts block: label, primary, status and limits of each account.
+/// `limits` holds a read per account in list order; a missing read uses the row's own.
+pub fn account_lines(
+    entry: &Value,
+    limits: &[Option<Result<Value, String>>],
+    now_ms: u64,
+) -> Vec<String> {
+    let rows = accounts(entry);
+    if rows.is_empty() {
+        return Vec::new();
+    }
+    let mut out = vec![String::new(), "Accounts".to_owned()];
+    for (i, account) in rows.iter().enumerate() {
+        out.push(format!(
+            "{} · {}",
+            account_name(account),
+            verdict(false, &account["status"])
+        ));
+        let lines = match limits.get(i).cloned().flatten() {
+            Some(Ok(answer)) => limit_lines(&answer["report"], now_ms),
+            Some(Err(error)) => vec![format!("Limits unavailable: {error}")],
+            None if account["limits"].is_object() => limit_lines(&account["limits"], now_ms),
+            None => Vec::new(),
+        };
+        out.extend(lines.into_iter().map(|line| format!("  {line}")));
+    }
+    out
+}
+
+fn limit_lines(report: &Value, now_ms: u64) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rows: Vec<_> = list(&report["dynamic"], "limits")
+        .iter()
+        .filter(|row| row["presentation"].is_object())
+        .collect();
+    rows.sort_by_key(|row| row["presentation"]["rank"].as_i64());
+    for row in &rows {
+        let p = &row["presentation"];
+        let mut line = format!("{}: {}", text(p, "label"), text(p, "value"));
+        if let Some(reset) = row["window"]["resets_at_ms"].as_u64() {
+            line.push_str(&format!(" · resets in {}", until(reset, now_ms)));
+        }
+        out.push(line);
+    }
+    let message = text(&report["error"], "message");
+    if !message.is_empty() {
+        out.push(format!("Error: {message}"));
+    } else if rows.is_empty() {
+        out.push("None reported".into());
+    }
+    out
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -327,6 +389,24 @@ pub fn actions(entry: &Value, available_resets: Option<u64>) -> Vec<Action> {
         );
         add(ResetLimits, 'r', account, &label);
     }
+    // Only a gateway that lists accounts serves the account commands.
+    if entry["accounts"].is_array() {
+        for (i, row) in accounts(entry).iter().enumerate().take(9) {
+            let verb = if row["status"]["is_authenticated"] == true {
+                "Sign out of"
+            } else {
+                "Sign in to"
+            };
+            let key = char::from_digit(i as u32 + 1, 10).unwrap_or('9');
+            add(
+                Account(i as u8),
+                key,
+                "Accounts",
+                &format!("{verb} {}", account_name(row)),
+            );
+        }
+        add(AddAccount, 'n', "Accounts", "Add Account...");
+    }
     add(Remove, 'x', account, "Remove Provider");
     out
 }
@@ -366,6 +446,7 @@ pub fn session_model_entries(fleet: &Value, answer: &Value) -> Vec<ModelEntry> {
     let pinned = &answer["model"];
     let current_provider = text(pinned, "provider");
     let current_model = text(pinned, "model");
+    let pin_label = pin_text(fleet, pinned);
     let mut items = vec![ModelEntry {
         label: "* router default".into(),
         choice: None,
@@ -387,18 +468,51 @@ pub fn session_model_entries(fleet: &Value, answer: &Value) -> Vec<ModelEntry> {
             .map(model_name)
             .filter(|name| !name.is_empty())
         {
+            let current = current_provider == id && current_model == model;
+            let mut label = format!("{} / {model}", display(provider));
+            if current && let Some(pin) = pin_label.as_deref().filter(|p| p.contains('@')) {
+                label.push_str(&format!(" · {pin}"));
+            }
             items.push(ModelEntry {
-                label: format!("{} / {model}", display(provider)),
+                label,
                 choice: Some(ModelPick {
                     provider: id.into(),
                     model: model.into(),
                 }),
                 router_default: None,
-                current: current_provider == id && current_model == model,
+                current,
             });
         }
     }
     items
+}
+
+/// Pin text of a session pin, with the label of its account read from the fleet.
+/// An account that the fleet does not list shows its id, never a guess.
+pub fn pin_text(fleet: &Value, pin: &Value) -> Option<String> {
+    let provider = text(pin, "provider");
+    let model = text(pin, "model");
+    if provider.is_empty() || model.is_empty() {
+        return None;
+    }
+    let account = text(pin, "account");
+    let label = (!account.is_empty()).then(|| {
+        list(fleet, "providers")
+            .iter()
+            .filter(|p| text(p, "id") == provider)
+            .flat_map(accounts)
+            .find(|a| text(a, "account") == account)
+            .map_or(account, |a| text(a, "label"))
+            .to_owned()
+    });
+    Some(
+        vis_tui_wire::settings::Pin {
+            provider: provider.into(),
+            label,
+            model: model.into(),
+        }
+        .to_string(),
+    )
 }
 
 pub fn session_choice(answer: &Value) -> Option<ModelPick> {
@@ -618,6 +732,91 @@ mod tests {
         assert_eq!(
             (&*pick.provider, &*pick.model),
             ("test-provider", "model-beta")
+        );
+    }
+
+    fn accounts_fixture() -> Value {
+        serde_json::from_str(include_str!(
+            "../../../../../../contract/fixtures/provider-accounts.json"
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_provider_with_accounts_offers_sign_in_or_out_per_account_and_add() {
+        let fixture = accounts_fixture();
+        let mut row = fixture["row"].clone();
+        row["status"] = json!({"is_authenticated":true});
+        row["auth_kind"] = json!("oauth");
+        let keys: Vec<_> = actions(&row, None)
+            .into_iter()
+            .filter(|a| a.group == "Accounts")
+            .map(|a| (a.id, a.key, a.label))
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                (Verb::Account(0), '1', "Sign out of work (primary)".into()),
+                (Verb::Account(1), '2', "Sign in to private".into()),
+                (Verb::AddAccount, 'n', "Add Account...".to_owned()),
+            ]
+        );
+        row.as_object_mut().unwrap().remove("accounts");
+        assert!(actions(&row, None).iter().all(|a| a.group != "Accounts"));
+        let fleet = json!({"providers":[fixture["row"].clone()]});
+        assert_eq!(rows(&fleet)[0].data["accounts"], fixture["row"]["accounts"]);
+    }
+
+    #[test]
+    fn account_lines_show_status_and_limits_and_a_501_as_not_available_yet() {
+        let fixture = accounts_fixture();
+        let limits = json!({"report":{"dynamic":{"limits":[
+            {"window":{"resets_at_ms":120_000},"presentation":{"rank":0,"label":"5h","value":"40% left"}}]}}});
+        assert_eq!(
+            account_lines(
+                &fixture["row"],
+                &[Some(Ok(limits)), Some(Err(ACCOUNTS_NOT_AVAILABLE.into()))],
+                0
+            ),
+            [
+                "",
+                "Accounts",
+                "work (primary) · saved, not verified",
+                "  5h: 40% left · resets in 2m",
+                "private · not signed in",
+                "  Limits unavailable: Accounts are not available yet on this gateway.",
+            ]
+        );
+        assert!(account_lines(&json!({}), &[], 0).is_empty());
+    }
+
+    #[test]
+    fn a_pin_on_an_account_shows_pin_text_with_its_label() {
+        let fixture = accounts_fixture();
+        let mut row = fixture["row"].clone();
+        row["models"] = json!(["gpt-5"]);
+        let fleet = json!({"providers":[row]});
+        let work = "5f1c2a3e-8d4b-4c6a-9e1f-0a2b3c4d5e6f";
+        let pin = json!({"provider":"openai-codex","model":"gpt-5","account":work});
+        assert_eq!(
+            pin_text(&fleet, &pin).as_deref(),
+            Some("openai-codex@work/gpt-5")
+        );
+        let unknown = json!({"provider":"openai-codex","model":"gpt-5","account":"gone"});
+        assert_eq!(
+            pin_text(&fleet, &unknown).as_deref(),
+            Some("openai-codex@gone/gpt-5")
+        );
+        let plain = json!({"provider":"openai-codex","model":"gpt-5"});
+        assert_eq!(
+            pin_text(&fleet, &plain).as_deref(),
+            Some("openai-codex/gpt-5")
+        );
+        let entries = session_model_entries(&fleet, &json!({"model":pin}));
+        let current: Vec<_> = entries.iter().filter(|e| e.current).collect();
+        assert_eq!(
+            current[0].label,
+            "openai-codex / gpt-5 · openai-codex@work/gpt-5"
         );
     }
 
