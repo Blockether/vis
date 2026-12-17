@@ -7146,7 +7146,20 @@ export function SessionScreen({
                       <BrandLogo className="h-14 max-w-full object-contain sm:h-16" />
                       <div className="mt-4 max-w-md">
                         <h2 className="text-head font-semibold text-balance text-dialog-foreground">
-                          {projectName(session?.root) ? `What's next in ${projectName(session?.root)}?` : "What's next?"}
+                          {projectName(session?.root) ? (
+                            <>
+                              What's next in{' '}
+                              <span
+                                data-project-name=""
+                                className="underline decoration-[#ffda00] decoration-4 underline-offset-4 [text-decoration-skip-ink:none]"
+                              >
+                                {projectName(session?.root)}
+                              </span>
+                              ?
+                            </>
+                          ) : (
+                            "What's next?"
+                          )}
                         </h2>
                         <p className="mt-1 text-body text-balance text-dialog-hint">
                           Describe a change, ask about the code, or paste a screenshot.

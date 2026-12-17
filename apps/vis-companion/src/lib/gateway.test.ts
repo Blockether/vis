@@ -66,6 +66,19 @@ it('passes an installed runtime ID and leaves it out when the gateway should sel
   expect(JSON.parse(String(requests[1][1].body))).toEqual({ channel: 'web' });
 });
 
+// User report: a new session showed "What's next?" first and named its project only
+// after a second read, though the creation receipt already carried the root.
+it('keeps the full row the creation receipt carries', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({
+    id: 's1', root: '/Users/ana/vis', title: null, model_settings: { model: null, default: null },
+  })));
+  const { GatewayClient } = await import('./gateway');
+  const client = new GatewayClient(conn);
+  await client.createSession({ root: '/Users/ana/vis' });
+  expect(client.cachedSession('s1')?.root).toBe('/Users/ana/vis');
+  expect(client.cachedSession('s1')).not.toHaveProperty('model_settings');
+});
+
 it('sends the group and launch options from the session create contract', async () => {
   const fields = gatewaySchema.$defs.session_create_request.properties;
   const fetchMock = vi.fn().mockResolvedValue(Response.json({ id: 's1', model_settings: { model: null, default: null } }));

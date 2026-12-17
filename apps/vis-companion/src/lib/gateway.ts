@@ -5413,6 +5413,12 @@ export class GatewayClient {
         if (creationControls.get(key) === controls) creationControls.delete(key);
       }, 10_000);
     }
+    // With a section asked for, the receipt is the full row. Keep it, so the new
+    // session opens knowing its project instead of reading it again.
+    if ('root' in session) {
+      const { model_settings: _model, response_controls: _controls, ...row } = session as typeof session & Session;
+      this.absorbSessionRow(session.id, row);
+    }
     // Seed both routes before the caller opens the new session.
     this.noteSessionModel(session.id, session.model_settings.model ?? null);
     this.noteSessionDefaultModel(session.id, session.model_settings.default ?? null);
