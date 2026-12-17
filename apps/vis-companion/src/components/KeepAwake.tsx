@@ -90,10 +90,10 @@ export function KeepAwake({ client }: { client: GatewayClient }) {
         <div className="flex min-h-10 shrink-0 items-center justify-between gap-2 border-b border-edge px-3 text-muted">
           <span className="font-medium text-fg">{label}</span>
           {about && <ButtonBase type="button" aria-label="What is this?" aria-expanded={isAboutShown} aria-controls="keep-awake-about"
-            className="app-focus-ring flex size-6 shrink-0 items-center justify-center border border-edge hover:bg-hover hover:text-fg aria-expanded:bg-hover aria-expanded:text-fg"
+            className="app-focus-ring flex size-6 shrink-0 items-center justify-center hover:text-fg aria-expanded:text-fg"
             onClick={() => setAboutShown((shown) => !shown)}>?</ButtonBase>}
         </div>
-        {about && isAboutShown && <p id="keep-awake-about" className="border-b border-edge px-3 py-2 text-meta text-muted">{about}</p>}
+        {about && isAboutShown && <p id="keep-awake-about" className="border-b border-edge px-3 py-2 text-justify text-meta text-muted">{about}</p>}
         <div className="overflow-y-auto">
           {!selected && <p role="status" className="px-3 py-2 text-muted">{error || 'Loading…'}</p>}
           {selected && choices.map(([id, name, hint]) => (
