@@ -118,24 +118,17 @@ const client = () =>
   }) as unknown as GatewayClient;
 
 describe('the side panel', () => {
-  it('leaves 560 px for the chat when widening the panel', () => {
-    const row = document.createElement('div');
-    Object.defineProperty(row, 'clientWidth', { value: 1000 });
-    document.body.append(row);
-    const { getByRole } = render(<ResizablePanel>body</ResizablePanel>, { container: row });
-    const edge = getByRole('separator');
-    fireEvent.keyDown(edge, { key: 'ArrowLeft' });
-    expect(edge.getAttribute('aria-valuenow')).toBe('440');
-  });
-
-  // User report: in a narrow row the docked panel squeezed the chat to a sliver.
-  it('lies over the chat when the row has no room for both', () => {
+  // User report: the docked panel took width from the chat and squeezed it to a sliver.
+  it('lies over the chat, never wider than its row, so the chat keeps its width', () => {
     const row = document.createElement('div');
     Object.defineProperty(row, 'clientWidth', { value: 700 });
     document.body.append(row);
     const { getByRole } = render(<ResizablePanel>body</ResizablePanel>, { container: row });
-    const box = getByRole('separator').parentElement!;
-    expect(box).toHaveClass('absolute');
+    const edge = getByRole('separator');
+    const box = edge.parentElement!;
+    expect(box).toHaveClass('absolute', 'right-0');
+    expect(box).not.toHaveClass('shrink-0');
+    for (let i = 0; i < 60; i += 1) fireEvent.keyDown(edge, { key: 'ArrowLeft' });
     expect(parseInt(box.style.width, 10)).toBeLessThanOrEqual(700);
   });
 
