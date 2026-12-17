@@ -81,7 +81,11 @@ def test_council_changed_reads_an_already_open_child_request(asynchronous):
 
     from blockether.vis import AsyncClient, aio
 
-    request = {"cursor": "next", "requests": [{"session_id": "child", "entry_id": 7}]}
+    request = {
+        "cursor": "next",
+        "requests": [{"session_id": "child", "entry_id": 7}],
+        "pings": [],
+    }
 
     def respond(method, path, body):
         if result := council_compatible(method, path, body):
@@ -119,7 +123,11 @@ def test_council_changed_reads_an_already_open_child_request(asynchronous):
 def test_council_changed_observes_a_later_request():
     from urllib.parse import urlsplit
 
-    request = {"cursor": "next", "requests": [{"session_id": "child", "entry_id": 7}]}
+    request = {
+        "cursor": "next",
+        "requests": [{"session_id": "child", "entry_id": 7}],
+        "pings": [],
+    }
     row = {**task_status("w1", "done", {})["task"], "kind": "tool"}
     reads = 0
 

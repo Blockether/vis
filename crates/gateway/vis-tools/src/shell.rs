@@ -110,8 +110,8 @@ pub enum ShellLaunchOp {
     ResetSignal(i32),
 }
 
-pub const MAX_LAUNCH_OPS: usize = 16;
-pub const MAX_PASS_FDS: usize = 64;
+pub(crate) const MAX_LAUNCH_OPS: usize = 16;
+pub(crate) const MAX_PASS_FDS: usize = 64;
 
 fn launch_ops(value: Option<&Value>) -> Result<Vec<ShellLaunchOp>, Error> {
     let Some(value) = value.filter(|v| !v.is_null()) else {
@@ -207,7 +207,7 @@ fn pass_fds(value: Option<&Value>) -> Result<Vec<i32>, Error> {
                 .ok_or_else(bad)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    if fds.windows(2).any(|pair| pair[0] >= pair[1]) {
+    if !fds.is_sorted_by(|a, b| a < b) {
         return Err(bad());
     }
     Ok(fds)
@@ -1818,11 +1818,9 @@ pub(crate) fn invoke(
             if name == "logs" {
                 return logs(tools, caller, &task, opts);
             }
-            if matches!(name, "wait" | "result") {
-                if !request.arg(1).is_null() {
-                    let millis = seconds(request.arg(1), "Give a time limit in seconds or nil.")?;
-                    opts.insert("timeout_ms".into(), json!(millis));
-                }
+            if matches!(name, "wait" | "result") && !request.arg(1).is_null() {
+                let millis = seconds(request.arg(1), "Give a time limit in seconds or nil.")?;
+                opts.insert("timeout_ms".into(), json!(millis));
             }
             handle_operation(tools, caller, &task, name, &opts)?
         }

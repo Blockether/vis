@@ -904,25 +904,8 @@ fn stage_versions(bundle: &Path, home: &Path, id: &str, replace: bool) -> io::Re
             .uuid()
             .ok_or_else(|| io::Error::other("Cannot make a staging name."))?;
         let scratch = parent.join(format!(".stage-{id}"));
-        let result = copy_tree(&entry.path(), &scratch).and_then(|()| {
-            let old = if is_old {
-                store_cleanup::tombstone(&destination)?
-            } else {
-                None
-            };
-            let moved = fs::rename(&scratch, &destination);
-            if let Some(old) = old {
-                if moved.is_err() {
-                    fs::rename(&old, &destination)?;
-                } else if let Err(error) = fs::remove_dir_all(&old) {
-                    glog!(
-                        "Cannot remove the replaced runtime {}: {error}",
-                        old.display()
-                    );
-                }
-            }
-            moved
-        });
+        let result = copy_tree(&entry.path(), &scratch)
+            .and_then(|()| swap_in(&scratch, &destination, is_old));
         if result.is_err() {
             let _ = fs::remove_dir_all(&scratch);
         }
@@ -930,6 +913,28 @@ fn stage_versions(bundle: &Path, home: &Path, id: &str, replace: bool) -> io::Re
         staged = true;
     }
     Ok(staged)
+}
+
+/// Move `scratch` to `destination`. An old tree is set aside first and comes back if the move fails.
+fn swap_in(scratch: &Path, destination: &Path, is_old: bool) -> io::Result<()> {
+    let old = if is_old {
+        store_cleanup::tombstone(destination)?
+    } else {
+        None
+    };
+    let moved = fs::rename(scratch, destination);
+    let Some(old) = old else {
+        return moved;
+    };
+    if moved.is_err() {
+        fs::rename(&old, destination)?;
+    } else if let Err(error) = fs::remove_dir_all(&old) {
+        glog!(
+            "Cannot remove the replaced runtime {}: {error}",
+            old.display()
+        );
+    }
+    moved
 }
 
 /// True when `to` holds each file of `from` with the same bytes. `to` can hold
