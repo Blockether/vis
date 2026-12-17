@@ -358,10 +358,10 @@ export function SettingsDialog({
     !isDiagnosticsShown;
 
   return (
-    // The app's ONE dialog: `Modal` + `DialogFrame`, the same outer component
-    // "Manage projects" and every ask already open in. `wide` is the one size that
-    // holds two columns of settings side by side; the height is every dialog's.
-    <Dialog variant="wide" onOpenChange={onClose}>
+    // The app's ONE dialog component, as a screen over the whole window: Settings has
+    // its own search, two columns and drill-in panels, so a framed box over the chat
+    // only took room from them.
+    <Dialog variant="screen" onOpenChange={onClose}>
       <DialogContent title="Settings" onClose={onClose}>
         <div className="sticky top-0 z-10 shrink-0 border-b border-edge-strong bg-panel-2 px-3 py-3 sm:px-4">
           <Input

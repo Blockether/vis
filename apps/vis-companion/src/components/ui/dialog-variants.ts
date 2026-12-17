@@ -12,6 +12,8 @@ export const dialogVariants = cva('flex w-full flex-col', {
       fit: ['sm:max-w-xl', phoneCeiling, 'sm:h-auto'],
       wide: [wide, phoneCeiling, desktopHeight],
       split: [wide, desktopHeight],
+      // The whole window: no margin, frame or shadow, for a screen with its own navigation.
+      screen: 'sm:max-w-none sm:h-full',
     },
     fillsPane: {
       true: 'sm:max-w-none sm:h-full',

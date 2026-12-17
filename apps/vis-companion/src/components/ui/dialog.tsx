@@ -23,6 +23,8 @@ import { CompactText } from './text-context';
 
 // A sheet that starts below the top edge has no notch above its header.
 const IsContentSheet = createContext(false);
+// A screen covers the whole window, so its frame draws no border or shadow.
+const IsScreen = createContext(false);
 
 type DialogLayerProps = ComponentPropsWithoutRef<'div'> & {
   onOpenChange: (open: boolean) => void;
@@ -30,6 +32,7 @@ type DialogLayerProps = ComponentPropsWithoutRef<'div'> & {
    * Full and split use the full phone height. Fit and wide stop at their content.
    * On a desktop, fit keeps its content height. The others have a fixed height
    * so new content does not resize the dialog. Wide and split give two columns more room.
+   * Screen fills the whole window on a desktop too.
    */
   variant?: NonNullable<VariantProps<typeof dialogVariants>['variant']>;
   /** Use the session pane to keep the session list and header available. */
@@ -83,6 +86,7 @@ const DialogLayer = forwardRef<HTMLDivElement, DialogLayerProps>(function Dialog
         position,
         'inset-0 z-50 flex justify-center transition-opacity duration-200 starting:opacity-0 motion-reduce:transition-none sm:items-center sm:pb-[max(1rem,env(safe-area-inset-bottom))] sm:pl-[max(1rem,env(safe-area-inset-left))] sm:pr-[max(1rem,env(safe-area-inset-right))] sm:pt-[max(1rem,env(safe-area-inset-top))]',
         stopsAtContent ? 'items-end' : 'items-stretch',
+        variant === 'screen' && 'sm:p-0',
         className,
       )}
       onPointerDown={(event) => {
@@ -101,7 +105,9 @@ const DialogLayer = forwardRef<HTMLDivElement, DialogLayerProps>(function Dialog
         role="presentation"
         onClick={(event) => event.stopPropagation()}
       >
-        <IsContentSheet.Provider value={stopsAtContent}>{children}</IsContentSheet.Provider>
+        <IsScreen.Provider value={variant === 'screen'}>
+          <IsContentSheet.Provider value={stopsAtContent}>{children}</IsContentSheet.Provider>
+        </IsScreen.Provider>
       </div>
     </div>,
     portalHost,
@@ -309,6 +315,7 @@ export const DialogContent = forwardRef<HTMLElement, DialogContentProps>(functio
   const dialogKey = useDialogFocus(frame, onClose, onKeyDown, manageFocus);
 
   const isContentSheet = useContext(IsContentSheet);
+  const isScreen = useContext(IsScreen);
   return (
     <section
       role="dialog"
@@ -324,6 +331,7 @@ export const DialogContent = forwardRef<HTMLElement, DialogContentProps>(functio
         'flex min-h-0 flex-1 flex-col overflow-hidden rounded-none border-t border-accent bg-panel',
         !isContentSheet && 'pt-[env(safe-area-inset-top)]',
         'pb-[env(safe-area-inset-bottom)] transition-[opacity,transform,translate,scale,rotate] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)] starting:translate-y-full starting:opacity-0 motion-reduce:transition-none sm:border sm:border-dialog-edge sm:pt-0 sm:pb-0 sm:shadow-float sm:duration-200 sm:starting:translate-y-2',
+        isScreen && 'sm:border-0 sm:shadow-none',
         manageFocus && 'outline-none',
         wrapActions && 'app-header-container',
         className,
@@ -336,6 +344,7 @@ export const DialogContent = forwardRef<HTMLElement, DialogContentProps>(functio
         subtitleId={description}
         wrapActions={wrapActions}
         isTitleHidden={isTitleHidden}
+        isWindowTop={isScreen}
         actions={actions}
         {...closeWith(onClose, closeLabel ?? `Close ${title}`)}
       />
