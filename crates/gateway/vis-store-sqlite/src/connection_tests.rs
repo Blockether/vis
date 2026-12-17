@@ -1,6 +1,9 @@
 use super::*;
 use vis_store::{SessionStore as _, Store as _, TurnStore as _};
 
+#[path = "persistence_faults.rs"]
+mod persistence_faults;
+
 struct Temp(PathBuf);
 impl Temp {
     fn new() -> Self {

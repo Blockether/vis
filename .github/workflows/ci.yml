@@ -29,6 +29,7 @@ jobs:
       - run: cargo run --bin vis-gen -- --check
       - run: cargo test --locked -p vis-testkit --test schedules
       - run: cargo test --locked -p vis-gateway-core --test simulation
+      - run: cargo test --locked -p vis-store-sqlite --lib persistence_faults
       - run: cargo run --bin vis-runtime-names
       - run: cargo run --bin vis-lint-ratchet
       - run: bin/check-reasons
