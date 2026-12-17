@@ -422,9 +422,1466 @@ impl Installed {
         if let Some(resources) = &self.resources
             && package.descriptor().roles.contains(&Role::Extension)
             && (input.client_extensions.is_some()
-                || package.descriptor().discovery.is_som
-… stdout clipped …
- let root = root_dir.clone();
+                || package.descriptor().discovery.is_some()
+                    && input.model.is_none()
+                    && input.model_pref.is_none()
+                    && default_needs_extensions(config.providers().default_provider.as_deref()))
+        {
+            let (installed, extensions, _) = super::extensions::Installed::load_report(
+                self.home.clone(),
+                root,
+                resources,
+                sources,
+                package,
+                super::extensions::InstalledContext {
+                    store: self.store.clone(),
+                    session: String::new(),
+                    attachments: Default::default(),
+                    gateway: Weak::new(),
+                },
+            )
+            .await
+            .map_err(|_| config_error())?;
+            if input.client_extensions.is_some() {
+                names.extensions = extensions
+                    .iter()
+                    .filter_map(|row| row["name"].as_str().map(str::to_owned))
+                    .collect();
+                names
+                    .symbols
+                    .extend(installed.names().map(|name| name.replace('/', ".")));
+            }
+            if input.model.is_none() && input.model_pref.is_none() {
+                let config = config.providers();
+                let provider = config.default_provider.as_deref().or_else(|| {
+                    installed.provider_ids().find(|id| {
+                        installed
+                            .provider(id)
+                            .is_some_and(|row| row["is_managed"] == true)
+                            || config.providers.iter().any(|entry| entry.id == *id)
+                    })
+                });
+                if let Some(provider) = provider
+                    && let Some(row) = installed.provider(provider)
+                    && let Some(model) = config.default_model.as_deref().or_else(|| {
+                        row["preset"]["default_models"]
+                            .get(0)
+                            .and_then(Value::as_str)
+                    })
+                {
+                    input.model = Some(ModelPin {
+                        provider: provider.into(),
+                        model: model.into(),
+                    });
+                }
+            }
+        }
+        if let Some(wire) = input.client_extensions.as_ref() {
+            vis_gateway_core::extensions::client::Manifest::check(wire.clone(), &names)?;
+        }
+        input.runtime_id = Some(id);
+        Ok(input)
+    }
+
+    pub(super) async fn session_extension_names(
+        &self,
+        facts: &SessionFacts,
+        names: &mut vis_gateway_core::extensions::Names,
+    ) -> Result<(), ApiError> {
+        let Some(resources) = &self.resources else {
+            return Ok(());
+        };
+        let id = &facts.session.runtime_id;
+        let selected = self.package(id);
+        let Some(package) = selected else {
+            return Ok(());
+        };
+        let settings = self
+            .store
+            .settings_read(vis_gateway_core::store::SettingOwner::Session(
+                facts.session.id.clone(),
+            ))
+            .await?;
+        super::extensions::loose_names(
+            &self.home,
+            facts.root.as_deref().map(Path::new),
+            &package,
+            resources,
+            ConfigSources::from_saved(settings.get(vis_config::SESSION_SOURCES)),
+            names,
+        )
+        .await
+        .map_err(|_| config_error())
+    }
+
+    pub(crate) async fn run_block(
+        &self,
+        facts: SessionFacts,
+        id: String,
+        source: String,
+    ) -> Result<(String, bool), ApiError> {
+        let (worker, definition, _, _, _) =
+            self.tool(&facts, &id, None, None).await?.ok_or_else(|| {
+                ApiError::new(
+                    503,
+                    "runtime-unavailable",
+                    "Select an available session runtime.",
+                )
+            })?;
+        let result = worker
+            .evaluate(
+                Invocation {
+                    run: vis_engine::driver::Run {
+                        session_id: facts.session.id,
+                        turn_id: id.clone(),
+                        run_id: id.clone(),
+                    },
+                    iteration: 0,
+                    index: 0,
+                    call: vis_llm_providers::canonical::ToolCall {
+                        id,
+                        name: definition.name,
+                        input: Value::Null,
+                    },
+                    source,
+                    provider: None,
+                },
+                None,
+            )
+            .await;
+        let mut output = result.stdout.unwrap_or_default();
+        output.truncate(output.trim_end().len());
+        let is_error = result.error.is_some();
+        if let Some(error) = result.error {
+            if !output.is_empty() {
+                output.push('\n');
+            }
+            output.push_str(&error);
+        }
+        Ok((output, is_error))
+    }
+
+    fn package(&self, id: &str) -> Option<Arc<Package>> {
+        self.packages
+            .iter()
+            .find(|p| p.descriptor().id == id)
+            .cloned()
+    }
+
+    pub(super) async fn tool(
+        &self,
+        facts: &SessionFacts,
+        activation: &str,
+        turn: Option<&vis_engine::queue::Turn>,
+        sampling: Option<Rc<super::mcp::SamplingModel>>,
+    ) -> Result<Option<Tool>, ApiError> {
+        let id = &facts.session.runtime_id;
+        let Some(package) = self.package(id) else {
+            return Ok(None);
+        };
+        if !can_run(&package) {
+            return Err(runtime_unavailable(id));
+        }
+        let Some(resources) = &self.resources else {
+            return Ok(None);
+        };
+        let (mut definition, source_key, language, prompt) =
+            package_tool(package.descriptor(), self.shell_on(&facts.session.id).await)
+                .ok_or_else(|| runtime_unavailable(id))?;
+        let gateway = self.gateway.borrow().clone();
+
+        let base = self.prompt_base(facts).await?;
+        let (lease, prior) = self.retained.checkout(&facts.session.id);
+        // A block run without a turn uses the kept worker too. Each run saves the state.
+        let sources = base.sources;
+        let catalog = if package.descriptor().roles.contains(&Role::Extension) {
+            self.extension_scope(
+                &facts.session.id,
+                facts.root.as_ref().map(PathBuf::from),
+                sources,
+                package.clone(),
+            )
+            .await
+            .ok()
+        } else {
+            None
+        };
+        let (extensions, attachment_owner) = if let Some(catalog) = &catalog {
+            (catalog.workers.clone(), catalog.attachments.clone())
+        } else {
+            (
+                Default::default(),
+                prior
+                    .as_ref()
+                    .map_or_else(AttachmentOwner::default, |entry| entry.owner.clone()),
+            )
+        };
+        if let Some(text) = &mut definition.description {
+            extensions.description(text);
+        }
+        let live = Rc::new(RefCell::new(None));
+        let folds = Rc::default();
+        let extension_facts = extensions.context_facts(facts).await;
+        let lazy = LazyWorker {
+            extension_facts,
+            store: self.store.clone(),
+            attachment_owner,
+            home: self.home.clone(),
+            configuration: self.configuration.clone(),
+            facts: facts.clone(),
+            package,
+            resources: resources.clone(),
+            tool_name: definition.name.clone(),
+            worker: Mutex::new(None),
+            lease,
+            prior: RefCell::new(prior),
+            extensions,
+            catalog,
+            gateway,
+            activation: activation.into(),
+            turn_id: turn.map(|turn| turn.turn_id.clone()),
+            live_turn: turn.is_some(),
+            position: turn.and_then(|turn| turn.position),
+            session_context: Default::default(),
+            shell_context: self.shell_context.clone(),
+            live: live.clone(),
+            folds: Rc::clone(&folds),
+            fold_count: Rc::default(),
+            sampling,
+            skills: self.skill_gate(&facts.session.id),
+        };
+        let (base, mut input, mut standing) = self
+            .prompt_parts(facts, &lazy.extensions.guidance_roots)
+            .await?;
+        if !lazy.extension_facts.is_empty() {
+            standing.insert(
+                "extensions".into(),
+                Value::Object(lazy.extension_facts.clone()),
+            );
+        }
+        input.standing_baseline = Some(standing.clone());
+        let child = standing
+            .get("agent")
+            .is_some_and(|agent| agent.get("role").and_then(Value::as_str) == Some("subagent"));
+        input.extensions = lazy.extensions.prompts(facts, child).await;
+        if let Some(catalog) = &lazy.catalog {
+            catalog.prompts.replace(Some(input.extensions.clone()));
+        }
+        base.guides.add(&mut input, &prompt, &standing, false);
+        prompt_inspector::apply_standing(&mut input, &standing, &prompt);
+        let mut active = self.active_prompts.borrow_mut();
+        active.retain(|_, entry| entry.strong_count() != 0);
+        active.insert(facts.session.id.clone(), Rc::downgrade(&live));
+        let lazy = Rc::new(lazy);
+        if lazy.live_turn {
+            lazy.prestart();
+        }
+        Ok(Some((
+            lazy,
+            definition,
+            source_key,
+            language,
+            crate::turns::RuntimePrompt {
+                runtime: prompt,
+                input,
+                live,
+                folds,
+            },
+        )))
+    }
+}
+
+fn discovery_enabled(scope: &str, sources: ConfigSources) -> bool {
+    if scope == "global" {
+        sources.global
+    } else {
+        sources.project
+    }
+}
+
+fn can_run(package: &Package) -> bool {
+    session_peer::available(package.descriptor())
+        && !package.operation_unavailable(package::PackageOperation::Session)
+}
+
+fn config_read_error(error: &vis_config::ConfigError) -> ApiError {
+    if let vis_config::ConfigError::Invalid { .. } = error {
+        let message = error.to_string();
+        return ApiError::new(400, "invalid-config", &message).public(message);
+    }
+    config_error()
+}
+
+fn config_error() -> ApiError {
+    ApiError::new(
+        400,
+        "invalid-runtime",
+        "Select a valid session runtime in the configuration.",
+    )
+}
+
+fn runtime_unavailable(id: &str) -> ApiError {
+    ApiError::new(
+        400,
+        "runtime-unavailable",
+        format!("Session runtime is not available: {}", json!(id)),
+    )
+    .extra("runtime_id", id)
+}
+
+fn public_descriptor(d: &Descriptor, tool_name: &str, persistent: bool, available: bool) -> Value {
+    json!({"id":d.id,"display_name":d.display_name,"language":d.language,"version":d.version,
+        "guest_protocol":d.protocol_for(Role::Session),"tool_name":tool_name,
+        "persistence":if persistent { "persistent" } else { "ephemeral" },"available":available})
+}
+
+/// The session setting `bash` of each session, kept until the configuration changes.
+#[derive(Default)]
+struct ShellStates {
+    rows: RefCell<BTreeMap<String, (u64, bool)>>,
+}
+
+impl ShellStates {
+    /// The kept value for this configuration generation, if the session has one.
+    fn kept(&self, sid: &str, generation: u64) -> Option<bool> {
+        self.rows
+            .borrow()
+            .get(sid)
+            .filter(|(kept, _)| *kept == generation)
+            .map(|(_, value)| *value)
+    }
+
+    fn keep(&self, sid: &str, generation: u64, value: bool) {
+        self.rows
+            .borrow_mut()
+            .insert(sid.into(), (generation, value));
+    }
+}
+
+impl Installed {
+    /// Whether the session setting `bash` lets the model run shell commands.
+    /// Unknown means on. Resolving the setting reads every setting, so the
+    /// answer is kept until a write that can change the prompt ends.
+    async fn shell_on(&self, sid: &str) -> bool {
+        let generation = crate::host::prompt_watch::generation();
+        if let Some(value) = self.shell_states.kept(sid, generation) {
+            return value;
+        }
+        let gateway = self.gateway.borrow().clone();
+        let value = read_shell_on(&gateway, sid).await;
+        self.shell_states.keep(sid, generation, value);
+        value
+    }
+}
+
+async fn read_shell_on(gateway: &Weak<vis_gateway_core::Gateway>, sid: &str) -> bool {
+    let Some(gateway) = gateway.upgrade() else {
+        return true;
+    };
+    vis_gateway_core::session_setting(&gateway, sid, "bash")
+        .await
+        .ok()
+        .and_then(|value| value.as_bool())
+        .unwrap_or(true)
+}
+
+fn package_tool(
+    desc: &Descriptor,
+    shell_on: bool,
+) -> Option<(ToolDefinition, String, String, prompt::Runtime)> {
+    let session = desc.session.as_ref()?;
+    let tool = &session.tool;
+    let core = bindings::core_rules(&session.prompts.core);
+    let prompt = prompt::Runtime {
+        id: desc.id.clone(),
+        display_name: desc.display_name.clone(),
+        tool_name: tool.name.clone(),
+        core: [core.clone(), core],
+        sandbox_tag: "sandbox-shims".into(),
+        sandbox_body: sandbox_rules::render(
+            &session.prompts.capabilities,
+            sandbox_rules::Facts { shell_on },
+        ),
+        presentation: session
+            .presentation
+            .as_ref()
+            .map_or_else(Default::default, |value| {
+                use prompt::Guide;
+                let mut guides: [Option<String>; 8] = Default::default();
+                #[expect(
+                    clippy::indexing_slicing,
+                    reason = "Guide has eight values and the array has eight slots"
+                )]
+                if let Some(value) = &value.guides {
+                    guides[Guide::CouncilLead as usize] = value.council_lead.clone();
+                    guides[Guide::CouncilChild as usize] = value.council_child.clone();
+                    guides[Guide::ParentHistory as usize] = value.parent_history_hint.clone();
+                    guides[Guide::Shell as usize] = value.shell.clone();
+                    guides[Guide::CouncilMessages as usize] = value.council_messages.clone();
+                    guides[Guide::CouncilReply as usize] = value.council_reply.clone();
+                    guides[Guide::History as usize] = value.history.clone();
+                    guides[Guide::Mcp as usize] = value.mcp.clone();
+                }
+                prompt::Presentation {
+                    context_intro: value.context_intro.clone(),
+                    fold_call: value.fold_call.clone(),
+                    guides,
+                }
+            }),
+    };
+    let key = tool.source_parameter.clone();
+    let definition = ToolDefinition {
+        name: tool.name.clone(),
+        description: Some(tool.description.clone()),
+        schema: json!({"type":"object","properties":{(&key):{"type":"string"}}, "required":[key], "additionalProperties":false}),
+    };
+    Some((definition, key, desc.language.clone(), prompt))
+}
+
+/// The jail resources of the running gateway bundle.
+#[cfg(unix)]
+pub(crate) fn gateway_resources() -> io::Result<PathBuf> {
+    let exe = env::current_exe()?;
+    bundle_resources(exe.parent().unwrap_or(&exe))
+}
+
+pub(super) fn bundle_resources(bundle: &Path) -> io::Result<PathBuf> {
+    let path = env::var_os("VIS_GATEWAY_RESOURCES")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            if bundle.join("vis-jail").is_dir() {
+                bundle.to_owned()
+            } else {
+                bundle.join("resources")
+            }
+        });
+    path.canonicalize().map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!(
+                "Cannot find the gateway resources {}: {error}. Set VIS_GATEWAY_RESOURCES.",
+                path.display()
+            ),
+        )
+    })
+}
+
+/// Copy each version of the runtime `id` that the gateway bundle carries to
+/// `home/runtimes/<id>/<version>`. Staging does not replace existing bytes.
+/// Return true when a version was copied. A clean Vis home can then install
+/// extensions without a separate runtime install.
+pub(super) fn stage_bundled(bundle: &Path, home: &Path, id: &str) -> io::Result<bool> {
+    let source = bundle.join("runtimes").join(id);
+    if !package::valid_id(id) || !source.is_dir() {
+        return Ok(false);
+    }
+    let parent = home.join("runtimes").join(id);
+    let mut staged = false;
+    for entry in fs::read_dir(&source)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() || !entry.path().join("vis-runtime.json").is_file() {
+            continue;
+        }
+        let destination = parent.join(entry.file_name());
+        if destination.exists() {
+            continue;
+        }
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&parent)?;
+        let id = NativeRandom
+            .uuid()
+            .ok_or_else(|| io::Error::other("Cannot make a staging name."))?;
+        let scratch = parent.join(format!(".stage-{id}"));
+        let result =
+            copy_tree(&entry.path(), &scratch).and_then(|()| fs::rename(&scratch, &destination));
+        if result.is_err() {
+            let _ = fs::remove_dir_all(&scratch);
+        }
+        result?;
+        staged = true;
+    }
+    Ok(staged)
+}
+
+/// Copy a runtime package. A link in a package is an error.
+fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let target = to.join(entry.file_name());
+        if kind.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else if kind.is_symlink() {
+            return Err(io::Error::other(format!(
+                "Invalid file in a runtime package: {}",
+                entry.path().display()
+            )));
+        } else {
+            fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
+fn discover(home: &Path) -> (Vec<Package>, Result<PathBuf, String>) {
+    let exe = env::current_exe();
+    let bundle = exe.as_ref().ok().and_then(|path| path.parent());
+    let resources = exe.as_ref().map_err(ToString::to_string).and_then(|path| {
+        bundle_resources(path.parent().unwrap_or(path)).map_err(|error| error.to_string())
+    });
+    let packages = store_cleanup::selected_packages(home, bundle).unwrap_or_default();
+    (packages, resources)
+}
+
+fn discover_at_startup(home: &Path) -> (Vec<Package>, Result<PathBuf, String>, Option<fs::File>) {
+    if let Ok(exe) = env::current_exe()
+        && let Some(bundle) = exe.parent()
+    {
+        store_cleanup::at_startup(home, bundle);
+    }
+    scratch::sweep_at_startup();
+    let locked = match store_cleanup::hold(home) {
+        Ok(lock) => lock,
+        Err(error) => {
+            return (Vec::new(), Err(error.to_string()), None);
+        }
+    };
+    let (packages, resources) = discover(home);
+    (packages, resources, Some(locked))
+}
+
+pub(super) struct LazyWorker {
+    store: NativeStore,
+    attachment_owner: AttachmentOwner,
+    home: PathBuf,
+    configuration: Configuration,
+    facts: SessionFacts,
+    package: Arc<Package>,
+    resources: PathBuf,
+    tool_name: String,
+    worker: Mutex<Option<(retained::Worker, Value)>>,
+    lease: retained::Lease,
+    prior: RefCell<Option<retained::Entry>>,
+    extensions: Rc<super::extensions::Installed>,
+    catalog: Option<Rc<extension_scope::Catalog>>,
+    gateway: Weak<vis_gateway_core::Gateway>,
+    activation: String,
+    turn_id: Option<String>,
+    live_turn: bool,
+    position: Option<u64>,
+    extension_facts: Object,
+    session_context: RefCell<SessionContext>,
+    shell_context: vis_tools::native::ShellContext,
+    live: Rc<crate::turns::LiveCapabilities>,
+    folds: Rc<vis_engine::fold::Ledger>,
+    fold_count: Rc<Cell<u64>>,
+    /// The model of the turn, for an MCP sampling request.
+    sampling: Option<Rc<super::mcp::SamplingModel>>,
+    skills: vis_tools::native::SkillGate,
+}
+
+impl Drop for LazyWorker {
+    fn drop(&mut self) {
+        let entry = if let Some((mut worker, _)) = self.worker.get_mut().take() {
+            if let Some(saved) = &mut worker.continuity {
+                saved.capabilities.clone_from(&self.live.borrow());
+            }
+            worker.retire(self.attachment_owner.clone())
+        } else {
+            self.prior.get_mut().take()
+        };
+        if let Some(entry) = entry {
+            self.lease.park(entry);
+            self.lease.arm();
+        }
+    }
+}
+
+impl Tools for LazyWorker {
+    fn preflight(&self, call: &Invocation) -> Option<String> {
+        (call.run.session_id != self.facts.session.id || call.call.name != self.tool_name)
+            .then(|| "This tool cannot run in this session.".into())
+    }
+    fn cancelled_activity(&self, run: &Run, iteration: u64, index: usize) -> Option<Value> {
+        self.extensions.cancelled_activity(run, iteration, index)
+    }
+    fn run(&self, call: Invocation) -> LocalFuture<'_, ToolResult> {
+        self.evaluate(call, None)
+    }
+
+    fn run_cancellable<'a>(
+        &'a self,
+        call: Invocation,
+        cancel: &'a Cancel,
+    ) -> LocalFuture<'a, Option<ToolResult>> {
+        Box::pin(async move {
+            let interrupt = EvalInterrupt::default();
+            let mut run = self.evaluate(call, Some(&interrupt));
+            if let Some(result) = cancel.race(&mut run).await {
+                return Some(result);
+            }
+            // Keep the invocation and activation alive for the peer's unwind fence.
+            // Keep a finished block's result even when its checkpoint is cancelled.
+            if cancel.parking() || !interrupt.send() {
+                // Close the invocation before waiting for its detached saves.
+                drop(run);
+                drop(crate::store::folds::publication(&self.folds).await);
+                return None;
+            }
+            let settled = interrupt.settled.get();
+            let result = run.await;
+            settled.then_some(result)
+        })
+    }
+}
+
+async fn take_fold_count(ledger: &Rc<vis_engine::fold::Ledger>, count: &Cell<u64>) -> u64 {
+    let _guard = crate::store::folds::publication(ledger).await;
+    count.replace(0)
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn settlement_counts_only_committed_folds_after_callback_cancellation() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let ledger = Rc::new(vis_engine::fold::Ledger::default());
+            let count = Rc::new(Cell::new(0));
+            for commit in [true, false] {
+                let (release, wait) = tokio::sync::oneshot::channel();
+                let guard = crate::store::folds::publication(&ledger).await;
+                let reply = guard.publish(Some(count.clone()), async move {
+                    wait.await.unwrap();
+                    let intent = vis_engine::fold::Intent {
+                        issued_turn: 2,
+                        issued_iteration: Some(1),
+                        turns: [1].into(),
+                        scopes: Default::default(),
+                        gist: None,
+                    };
+                    let snapshot = vis_engine::fold::FoldSnapshot::new(1, vec![intent]);
+                    commit.then_some((String::new(), snapshot)).ok_or(())
+                });
+                drop(reply);
+                let mut settlement = Box::pin(take_fold_count(&ledger, &count));
+                tokio::select! {
+                    biased;
+                    _ = &mut settlement => panic!("settled with a save in flight"),
+                    () = std::future::ready(()) => {}
+                }
+                release.send(()).unwrap();
+                assert_eq!(settlement.await, u64::from(commit));
+                assert_eq!(ledger.revision(), 1);
+                assert_eq!(ledger.snapshot().intents().len(), 1);
+                assert_eq!(take_fold_count(&ledger, &count).await, 0);
+            }
+        })
+        .await;
+}
+
+#[derive(Default)]
+struct EvalInterrupt {
+    sent: Cell<bool>,
+    settled: Cell<bool>,
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    capture_cancel: tokio::sync::Notify,
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    peer: Cell<Option<Rc<session_peer::live::Peer>>>,
+}
+
+impl EvalInterrupt {
+    fn bind(&self, worker: &retained::Worker) {
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        self.peer
+            .set(worker.peer.as_ref().map(|live| live.peer.clone()));
+        #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+        let _ = worker;
+    }
+
+    fn unbind(&self) -> bool {
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        self.peer.take();
+        self.sent.get()
+    }
+
+    fn send(&self) -> bool {
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        if let Some(peer) = self.peer.take() {
+            self.sent.set(true);
+            if self.settled.get() {
+                self.capture_cancel.notify_one();
+            } else {
+                peer.interrupt();
+            }
+            return true;
+        }
+        false
+    }
+}
+
+impl LazyWorker {
+    /// Start the session worker while the model writes its first reply, so the
+    /// first tool call does not wait for the start. The tool call takes the same
+    /// slot: it waits for a start in progress, and it starts the worker again
+    /// when this start failed or the file grants changed.
+    fn prestart(self: &Rc<Self>) {
+        let lazy = Rc::downgrade(self);
+        crate::server::spawn_local(Box::pin(async move {
+            let Some(lazy) = lazy.upgrade() else { return };
+            let mut slot = lazy.worker.lock().await;
+            if slot.is_some() {
+                return;
+            }
+            let Ok(files) = lazy.files().await else {
+                return;
+            };
+            lazy.live.replace(None);
+            match lazy.start(&files).await {
+                Ok(worker) => *slot = Some((worker, files)),
+                Err(error) => lazy.log_start_failure("prestart", &error),
+            }
+        }));
+    }
+
+    fn log_start_failure(&self, phase: &str, error: &io::Error) {
+        let session = &self.facts.session;
+        glog!(session = session.id; "Cannot start the confined worker: phase={phase} runtime={} root={:?} {error}", session.runtime_id, self.facts.root);
+    }
+
+    /// Put the values of the secret markers in the source of `call` back.
+    async fn restore_secrets(&self, call: &mut Invocation) -> Result<(), String> {
+        if !super::callbacks::secrets::has_marker(&call.source) {
+            return Ok(());
+        }
+        let Some(gw) = self.gateway.upgrade() else {
+            return Ok(());
+        };
+        let sid = call.run.session_id.clone();
+        call.source =
+            super::callbacks::secrets::restore(&gw, &sid, &call.source, "block", None).await?;
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    async fn review_step(&self, call: &Invocation) -> Option<crate::review::journal::Step> {
+        let root = self
+            .facts
+            .root
+            .as_ref()
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())?;
+        let sid = self.facts.session.id.clone();
+        let leader = self.review_leader(&sid).await;
+        let label = if self.live_turn {
+            format!("Block · iteration {}", call.iteration)
+        } else {
+            "Block".into()
+        };
+        let named = crate::review::journal::named_paths(&call.source);
+        let home = self.home.clone();
+        match tokio::task::spawn_blocking(move || {
+            let leader = leader
+                .filter(|(_, path)| {
+                    path.is_absolute()
+                        && root
+                            .canonicalize()
+                            .ok()
+                            .zip(path.canonicalize().ok())
+                            .is_some_and(|(own, leader)| own == leader)
+                })
+                .map(|(id, _)| id);
+            crate::review::journal::Step::begin(&home, &root, sid, leader, label, named)
+        })
+        .await
+        {
+            Ok(Ok(step)) => Some(step),
+            Ok(Err(error)) => {
+                glog!(session = self.facts.session.id; "Cannot start Review checkpoint: {error}");
+                None
+            }
+            Err(error) => {
+                glog!(session = self.facts.session.id; "Review checkpoint task failed: {error}");
+                None
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    async fn review_leader(&self, sid: &str) -> Option<(String, PathBuf)> {
+        let agent = self.store.agent_get(sid.to_owned()).await.ok().flatten()?;
+        let id = agent.get("leader_id")?.as_str().filter(|id| *id != sid)?;
+        let facts = self.store.session_get(id.into()).await.ok().flatten()?;
+        if facts.session.owner_id != self.facts.session.owner_id {
+            return None;
+        }
+        Some((facts.session.id, PathBuf::from(facts.root?)))
+    }
+
+    #[cfg(unix)]
+    async fn finish_review_step(&self, review: Option<crate::review::journal::Step>) {
+        let Some(review) = review else { return };
+        match tokio::task::spawn_blocking(move || review.finish()).await {
+            Ok(Ok(())) => (),
+            Ok(Err(error)) => {
+                glog!(session = self.facts.session.id; "Cannot finish Review checkpoint: {error}");
+            }
+            Err(error) => {
+                glog!(session = self.facts.session.id; "Review checkpoint task failed: {error}");
+            }
+        }
+    }
+
+    async fn evaluation_worker<'a>(
+        &self,
+        slot: &'a mut Option<(retained::Worker, Value)>,
+        call: &Invocation,
+    ) -> Result<&'a mut retained::Worker, Box<ToolResult>> {
+        let Ok(files) = self.files().await else {
+            self.prior.replace(None);
+            *slot = None;
+            return Err(Box::new(failed(
+                "Cannot load the session file grants.".into(),
+            )));
+        };
+        if slot
+            .as_ref()
+            .is_none_or(|(worker, applied)| worker.is_stopped() || applied != &files)
+        {
+            *slot = None;
+            self.live.replace(None);
+            match self.start(&files).await {
+                Ok(worker) => *slot = Some((worker, files)),
+                Err(error) => {
+                    self.log_start_failure("evaluate", &error);
+                    return Err(Box::new(worker_start_failure(&error)));
+                }
+            }
+        }
+        let (worker, _) = slot
+            .as_mut()
+            .ok_or_else(|| Box::new(failed("Session worker is unavailable.".into())))?;
+        worker.saved = false;
+        if let Err(error) = self.refresh_session_context(worker, call).await {
+            glog!(session = self.facts.session.id; "Cannot bind the session context: {error}");
+            *slot = None;
+            self.live.replace(None);
+            return Err(Box::new(bind_failure(&error)));
+        }
+        slot.as_mut()
+            .map(|(worker, _)| worker)
+            .ok_or_else(|| Box::new(failed("Session worker is unavailable.".into())))
+    }
+
+    async fn prepare_evaluation(
+        &self,
+        call: &mut Invocation,
+    ) -> Result<(String, Option<Object>), Box<ToolResult>> {
+        let op = call.call.name.clone();
+        let hook = self
+            .extensions
+            .has_op_hooks(&op)
+            .then(|| hook_payload(call));
+        if let Some(payload) = &hook
+            && let Some(reason) = self.extensions.before_op(&op, payload).await
+        {
+            return Err(Box::new(failed(reason)));
+        }
+        // A model writes markers, never values: the block runs with the values back,
+        // after the hooks saw the markers. Values go only into a jailed worker; a
+        // secret with a host list keeps its marker, since a block reaches any host.
+        if let Err(error) = self.restore_secrets(call).await {
+            return Err(Box::new(failed(error)));
+        }
+        // A dropped evaluation may have left a save in flight.
+        take_fold_count(&self.folds, &self.fold_count).await;
+        Ok((op, hook))
+    }
+
+    async fn run_evaluation(
+        &self,
+        worker: &mut retained::Worker,
+        call: Invocation,
+        interrupt: Option<&EvalInterrupt>,
+    ) -> (ToolResult, bool) {
+        if let Some(interrupt) = interrupt {
+            interrupt.bind(worker);
+        }
+        let mut result = worker.run(call).await;
+        if let Some(interrupt) = interrupt {
+            interrupt.settled.set(true);
+        }
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        let capture_cancel = interrupt
+            .filter(|interrupt| !interrupt.sent.get())
+            .map(|interrupt| &interrupt.capture_cancel);
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        let retire_peer = self.settle_peer(worker, &mut result, capture_cancel).await;
+        #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+        let retire_peer = false;
+        (result, retire_peer)
+    }
+
+    fn evaluate<'a>(
+        &'a self,
+        mut call: Invocation,
+        interrupt: Option<&'a EvalInterrupt>,
+    ) -> LocalFuture<'a, ToolResult> {
+        Box::pin(async move {
+            if let Some(error) = self.preflight(&call) {
+                return failed(error);
+            }
+            let mut slot = self.worker.lock().await;
+            let worker = match self.evaluation_worker(&mut slot, &call).await {
+                Ok(worker) => worker,
+                Err(result) => return *result,
+            };
+            let (op, mut hook) = match self.prepare_evaluation(&mut call).await {
+                Ok(prepared) => prepared,
+                Err(result) => return *result,
+            };
+            #[cfg(unix)]
+            let review = self.review_step(&call).await;
+            let owner = self.attachment_owner.begin(&call);
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+            if let Some(peer) = worker.peer.as_mut()
+                && let Err(error) = peer.before_eval()
+            {
+                glog!(session = self.facts.session.id; "Cannot begin a session checkpoint: {error}");
+                *slot = None;
+                self.live.replace(None);
+                return failed("Cannot start a block in this session peer.".into());
+            }
+            let (mut result, retire_peer) = self.run_evaluation(worker, call, interrupt).await;
+            #[cfg(unix)]
+            self.finish_review_step(review).await;
+            result.fold_count = take_fold_count(&self.folds, &self.fold_count).await;
+            if interrupt.is_some_and(EvalInterrupt::unbind) {
+                hook = None;
+            }
+            if let Some(payload) = &mut hook {
+                hook_result(payload, &result);
+            }
+            self.extensions.finish_activity(&mut result.activity);
+            drop(owner);
+            if retire_peer || !result.fatal && worker.is_stopped() {
+                // The worker is no longer safe to reuse, but the block already settled.
+                *slot = None;
+                self.live.replace(None);
+            } else if result.fatal {
+                self.live.replace(None);
+            } else {
+                worker.saved = true;
+            }
+            if let Some(payload) = &hook {
+                self.extensions.after_op(&op, payload).await;
+            }
+            result
+        })
+    }
+}
+
+/// Seconds since the Unix epoch, as the hook payload of the extension host gives them.
+fn epoch_seconds() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |elapsed| elapsed.as_secs_f64())
+}
+
+/// Add the result of the operation to the `after` hook payload.
+fn hook_result(payload: &mut Object, result: &ToolResult) {
+    let value = if result.fatal {
+        Value::Null
+    } else {
+        json!({"output": result.stdout, "error": result.error})
+    };
+    payload.insert("result".into(), value);
+    payload.insert("ended_at".into(), json!(epoch_seconds()));
+}
+
+/// The `before` payload of an operation hook: the operation, its arguments and
+/// the call identity (`extension-host.json#/$defs/hook_payload`).
+fn hook_payload(call: &Invocation) -> Object {
+    Object::from_iter([
+        ("op".into(), json!(call.call.name)),
+        ("args".into(), json!([call.source])),
+        ("session_id".into(), json!(call.run.session_id)),
+        ("iteration".into(), json!(call.iteration)),
+        ("call_id".into(), json!(call.call.id)),
+        ("started_at".into(), json!(epoch_seconds())),
+    ])
+}
+
+/// A new directory for the output logs and hang evidence of one session worker:
+/// `logs/<UTC date>/runtime-<uuid>` under the Vis home.
+pub(crate) fn worker_log_dir(home: &Path) -> Option<PathBuf> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_millis() as u64;
+    let id = NativeRandom.uuid()?;
+    Some(
+        crate::runtime_dir::logs(home)
+            .join(crate::client::utc_date(now))
+            .join(format!("runtime-{id}")),
+    )
+}
+
+/// Add the boolean settings of one runtime to its worker hello limits. Other
+/// values can hold credentials or host paths, so they stay in the host.
+pub(crate) fn worker_settings(raw: &Value, runtime: &str, limits: &mut Object) {
+    let Some(settings) = raw["runtime_settings"]
+        .get(runtime)
+        .and_then(Value::as_object)
+    else {
+        return;
+    };
+    let flags: Object = settings
+        .iter()
+        .filter(|(_, value)| value.is_boolean())
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    if !flags.is_empty() {
+        limits.insert("settings".into(), Value::Object(flags));
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+const CHECKPOINT_WARNING: &str = "The runtime checkpoint did not advance. This live session keeps its state, but a restart would lose changes since the last saved checkpoint.";
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+const CHECKPOINT_RESTART_WARNING: &str = "The runtime checkpoint did not advance. The next block starts from the last saved state, if any.";
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+const INTERRUPT_RESTART_WARNING: &str = "The session runtime could not resume after interruption. The next block starts from the last checkpoint, if any. Unsaved changes were lost.";
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn checkpoint_failure(result: &mut ToolResult, warning: &str) {
+    let text = result.replay_text();
+    let separator = if text.is_empty() { "" } else { "\n\n" };
+    result.model_text = Some(format!("{text}{separator}Warning: {warning}"));
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn settle_notice(
+    result: &mut ToolResult,
+    checkpoint_failed: bool,
+    retire: bool,
+    interrupted: bool,
+) -> Option<(&'static str, &'static str)> {
+    if checkpoint_failed {
+        let warning = if retire {
+            CHECKPOINT_RESTART_WARNING
+        } else {
+            CHECKPOINT_WARNING
+        };
+        checkpoint_failure(result, warning);
+        return None;
+    }
+    (retire && interrupted).then_some(("runtime-interrupt", INTERRUPT_RESTART_WARNING))
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "linux", windows)))]
+#[test]
+fn checkpoint_failure_keeps_the_settled_block_result() {
+    let mut result = ToolResult {
+        stdout: Some("printed before capture".into()),
+        error: Some("block error".into()),
+        attachments: vec![json!({"id": "attachment"})],
+        ..ToolResult::default()
+    };
+    let original = result.clone();
+    checkpoint_failure(&mut result, CHECKPOINT_WARNING);
+    let report = result.replay_text();
+    assert!(report.contains("checkpoint did not advance"));
+    assert!(report.contains("block error"));
+    assert!(report.contains("printed before capture"));
+    result.model_text = original.model_text.clone();
+    assert_eq!(result, original);
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "linux", windows)))]
+#[test]
+fn checkpoint_failures_only_inform_the_model() {
+    for retire in [false, true] {
+        let mut result = ToolResult::default();
+        assert_eq!(settle_notice(&mut result, true, retire, false), None);
+        assert!(result.replay_text().contains("checkpoint did not advance"));
+    }
+    assert_eq!(
+        settle_notice(&mut ToolResult::default(), false, true, true),
+        Some(("runtime-interrupt", INTERRUPT_RESTART_WARNING))
+    );
+}
+
+fn bind_failure(error: &io::Error) -> ToolResult {
+    // Host errors can include private paths or context. Keep the detail in the log.
+    let cause = bind_cause(error);
+    failed(format!(
+        "Cannot bind the session context: {cause}. The block did not run. The runtime stopped. The next block starts from the last checkpoint, if any."
+    ))
+}
+
+fn bind_cause(error: &io::Error) -> String {
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    {
+        use vis_guest::native::session_peer::supervise::SessionError;
+        if let Some(peer) = error
+            .get_ref()
+            .and_then(|e| e.downcast_ref::<SessionError>())
+        {
+            return match peer {
+                SessionError::Io(e) => e.kind().to_string(),
+                SessionError::Lost(_) => "runtime connection lost".into(),
+                SessionError::Busy => "runtime busy".into(),
+                SessionError::Peer(_) => "runtime rejected the context".into(),
+            };
+        }
+    }
+    error.kind().to_string()
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+#[test]
+fn lost_runtime_reports_only_the_cause() {
+    use vis_guest::native::session_peer::supervise::SessionError;
+    let error = io::Error::other(SessionError::Lost("private host details".into()));
+    assert_eq!(bind_cause(&error), "runtime connection lost");
+}
+
+#[test]
+fn bind_failure_names_the_reset_without_exposing_host_details() {
+    let error = io::Error::new(io::ErrorKind::TimedOut, "private host details");
+    let report = bind_failure(&error).replay_text();
+    assert!(report.contains("timed out"));
+    assert!(report.contains("did not run"));
+    assert!(report.contains("checkpoint"));
+    assert!(!report.contains("private host details"));
+}
+
+fn failed(error: String) -> ToolResult {
+    ToolResult {
+        error: Some(error),
+        ..Default::default()
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn start_fault(phase: &'static str, fault: runtime::Fault) -> io::Error {
+    let kind = if fault.code == "runtime-timeout" {
+        io::ErrorKind::TimedOut
+    } else {
+        io::ErrorKind::Other
+    };
+    io::Error::new(kind, format!("{phase} ({}): {}", fault.code, fault.message))
+}
+
+#[cold]
+#[inline(never)]
+fn failed_start(error: &io::Error) -> ToolResult {
+    if error.kind() == io::ErrorKind::TimedOut {
+        return ToolResult {
+            is_timeout: true,
+            ..failed("Cannot start the confined session worker before its deadline.".into())
+        };
+    }
+    failed("Cannot start the confined session worker.".into())
+}
+
+/// End the turn when neither Linux jail can run the worker policy.
+fn worker_start_failure(error: &io::Error) -> ToolResult {
+    if error
+        .get_ref()
+        .is_some_and(|cause| cause.is::<interpreter::Unavailable>())
+    {
+        return ToolResult {
+            fatal: true,
+            ..failed(error.to_string())
+        };
+    }
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ))]
+    if error
+        .get_ref()
+        .is_some_and(|cause| cause.is::<vis_guest::jail::LinuxPolicyRefusal>())
+    {
+        return ToolResult {
+            fatal: true,
+            ..failed(error.to_string())
+        };
+    }
+    let namespaces = if cfg!(target_os = "linux") {
+        vis_guest::jail::userns::probe()
+    } else {
+        vis_guest::jail::userns::Namespaces::Available
+    };
+    start_failure(
+        error,
+        &namespaces,
+        vis_guest::jail::userns::landlock_available(),
+        &env::current_exe().unwrap_or_default(),
+    )
+}
+
+fn start_failure(
+    error: &io::Error,
+    namespaces: &vis_guest::jail::userns::Namespaces,
+    landlock: bool,
+    exe: &Path,
+) -> ToolResult {
+    match vis_guest::jail::userns::diagnose(namespaces, landlock) {
+        Some(found) => ToolResult {
+            fatal: true,
+            ..failed(format!(
+                "Cannot start the confined session worker. {}\n{}",
+                found.problem, found.fix
+            ))
+        },
+        None => removed_program_folder(exe).map_or_else(
+            || failed_start(error),
+            |folder| ToolResult {
+                fatal: true,
+                ..failed(format!(
+                    "Cannot start the confined session worker: the folder of the gateway \
+                     program, {}, was removed. An install or update replaced it. Restart the \
+                     gateway: vis-agent gateway stop, then start it again.",
+                    folder.display()
+                ))
+            },
+        ),
+    }
+}
+
+/// Linux adds " (deleted)" to an unlinked file's name. Its parent stays the same.
+fn removed_program_folder(exe: &Path) -> Option<&Path> {
+    let folder = exe.parent()?;
+    (!folder.as_os_str().is_empty() && matches!(folder.try_exists(), Ok(false))).then_some(folder)
+}
+
+async fn configure_public(
+    lease: &retained::Lease,
+    events: &vis_events::Hub,
+    sid: &str,
+    configure: impl Future<Output = io::Result<()>>,
+    publish: impl FnOnce(),
+) -> io::Result<()> {
+    configure.await?;
+    // Deletion clears the cache before the host releases the lease.
+    if lease.current() && !events.attach_fenced(sid) {
+        publish();
+    }
+    Ok(())
+}
+
+impl LazyWorker {
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    async fn settle_peer(
+        &self,
+        worker: &mut retained::Worker,
+        result: &mut ToolResult,
+        capture_cancel: Option<&tokio::sync::Notify>,
+    ) -> bool {
+        let fatal = result.fatal;
+        let reusable = |worker: &retained::Worker| {
+            self.lease.current() && !fatal && !worker.is_stopped() && worker.worker().is_active()
+        };
+        let reusable_before_capture = reusable(worker);
+        let Some(peer) = worker.peer.as_mut() else {
+            return false;
+        };
+        let saved = peer
+            .settle(self, reusable_before_capture, capture_cancel)
+            .await;
+        let interrupted = peer.peer.interrupted();
+        let retire = !reusable_before_capture || !reusable(worker);
+        if let Err(error) = &saved {
+            glog!(session = self.facts.session.id; "Cannot save the session peer state: {error}");
+        }
+        if let Some((id, warning)) = settle_notice(result, saved.is_err(), retire, interrupted) {
+            self.warn_runtime(id, warning).await;
+        }
+        retire
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    async fn warn_runtime(&self, id: &str, warning: &str) {
+        let Some(gw) = self.gateway.upgrade() else {
+            return;
+        };
+        let sid = &self.facts.session.id;
+        let fields = vis_events::Fields::from_iter([
+            ("text".into(), json!(warning)),
+            ("level".into(), json!("warn")),
+            ("scope".into(), json!("session")),
+            ("notice_id".into(), json!(id)),
+        ]);
+        if let Some(fields) = gw.events().hold_notice(sid, fields)
+            && let Err(error) = gw
+                .services()
+                .events
+                .publish_view(
+                    Some(sid),
+                    vis_events::Kind::Notification,
+                    gw.ports().clock.wall_ms(),
+                    fields,
+                    false,
+                )
+                .await
+        {
+            glog!(session = sid; "Cannot publish the session runtime warning: {error:?}");
+        }
+    }
+
+    async fn refresh_session_context(
+        &self,
+        worker: &retained::Worker,
+        call: &Invocation,
+    ) -> io::Result<()> {
+        let Some(gw) = self.gateway.upgrade() else {
+            return Ok(());
+        };
+        let sid = &self.facts.session.id;
+        let snapshot = self
+            .store
+            .session_context(sid.clone())
+            .await
+            .map_err(|error| io::Error::other(format!("{error:?}")))?;
+        let mut data = snapshot
+            .as_ref()
+            .and_then(Value::as_object)
+            .map(SessionContext::from_snapshot)
+            .unwrap_or_default()
+            .with_worker(&self.session_context.borrow());
+        let root = data.project_root().map(PathBuf::from);
+        data.extensions.clone_from(&self.extension_facts);
+        self.shell_context.sample(sid).await;
+        data.set_shells(self.shell_context.current(sid))?;
+        if let Some(position) = self.position {
+            data.set_scope(position, call.iteration, call.index.saturating_add(1));
+        }
+        let child = self.store.agent_get(sid.clone()).await.ok().flatten();
+        data.set_agent(self.facts.session.channel != "cli", child.as_ref());
+        if let Ok(group) = vis_gateway_core::council::group(&gw, sid, None).await {
+            let mut pending = self
+                .store
+                .guest_council_replies(sid.clone(), self.activation.clone(), group.clone())
+                .await
+                .map_err(|error| io::Error::other(format!("{error:?}")))?;
+            for reply in &mut pending {
+                reply["due_iteration"] = call.iteration.saturating_add(1).into();
+            }
+            data.set_council(group, pending);
+        }
+        data.set_environment(
+            session_facts::environment(root, ToolClock(Instant::now()).wall_ms()).await,
+            extension_scope::context_digest(self.catalog.as_deref()),
+        )?;
+        if !self.live_turn {
+            return worker.configure_context(data.runtime()).await;
+        }
+        let fields = data.public_update();
+        let configure = worker.configure_context(data.runtime());
+        configure_public(&self.lease, gw.events(), sid, configure, || {
+            self.store.set_session_public(sid, fields);
+        })
+        .await
+    }
+
+    async fn files(&self) -> Result<Value, ApiError> {
+        let Some(gw) = self.gateway.upgrade() else {
+            return Ok(Value::Null);
+        };
+        Ok(gw
+            .services()
+            .store
+            .agent_get(self.facts.session.id.clone())
+            .await?
+            .map_or(Value::Null, |mut row| row["files"].take()))
+    }
+
+    async fn bindings(&self) -> super::callbacks::Bindings {
+        let mut bindings = super::callbacks::Bindings::default();
+        if let Some(gw) = self.gateway.upgrade() {
+            let sid = &self.facts.session.id;
+            let owners = super::mcp::owners(&self.facts);
+            let configured = gw
+                .services()
+                .mcp
+                .effective(&owners)
+                .await
+                .is_ok_and(|rows| !rows.is_empty());
+            bindings = super::callbacks::Bindings::from_client(&gw, sid);
+            bindings.council = true;
+            bindings.subagents = true;
+            bindings.history = true;
+            bindings.manual_history = (!self.live_turn).then(|| self.attachment_owner.clone());
+            bindings.goal = true;
+            bindings.task_door = true;
+            bindings.fold = Some(super::callbacks::FoldBinding {
+                store: self.store.clone(),
+                active: self.attachment_owner.clone(),
+                ledger: Rc::clone(&self.folds),
+                count: Rc::clone(&self.fold_count),
+            });
+            bindings.mcp = configured.then_some(owners);
+            bindings.mcp_sampling.clone_from(&self.sampling);
+        }
+        bindings.installed = Some(self.extensions.clone());
+        bindings
+    }
+
+    async fn start(&self, files: &Value) -> io::Result<retained::Worker> {
+        let mut paths = self.configuration.paths.clone();
+        paths.root = self.facts.root.clone();
+        let config = Config::read(
+            self.configuration.files.clone(),
+            paths,
+            ConfigSources::default(),
+        )
+        .await
+        .map_err(io::Error::other)?;
+        let global = config.global_raw();
+        let raw = config.raw();
+        let package = interpreter::bind_scope(self.package.clone(), &self.home).await?;
+        let interpreter = package.interpreter_executable().map(Path::to_owned);
+        let resources = self.resources.clone();
+        let home = self.home.clone();
+        let root_dir = self.facts.root.as_ref().map(PathBuf::from);
+        let sid = self.facts.session.id.clone();
+        let files = files.clone();
+        {
+            let package = self.package.clone();
+            let store = self.home.join("runtimes");
+            crate::host::spawn_blocking(move || session_peer::review(&package, &store))
+                .await
+                .map_err(io::Error::other)??
+        };
+        let mut bindings = self.bindings().await;
+        let declarations = bindings.declarations();
+        let shell_on = read_shell_on(&self.gateway, &sid).await;
+        let reusable = files.is_null();
+        let prior = self.prior.take();
+        if let Some(mut entry) = prior
+            && reusable
+            && entry.live()
+            // The worker reads attachments through the owner it started with.
+            && entry.owner.same(&self.attachment_owner)
+            && let Some(saved) = entry.worker.continuity.as_mut()
+        {
+            let key = &saved.key;
+            if key.runtime_id == self.facts.session.runtime_id
+                && key.interpreter == interpreter
+                && key.tool == self.tool_name
+                && key.declarations == declarations
+                && key.shell_on == shell_on
+                && key.session_root.as_deref() == self.facts.root.as_deref()
+            {
+                let root = root_dir.clone();
                 let saved_root = key.root.clone();
                 let state = home.clone();
                 let global = global.clone();
