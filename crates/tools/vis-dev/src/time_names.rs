@@ -42,13 +42,7 @@ pub(crate) fn check(root: &Path) -> std::io::Result<()> {
 fn walk(node: &Value, at: &str, problems: &mut Vec<String>) {
     match node {
         Value::Object(map) => {
-            if let Some(Value::Object(properties)) = map.get("properties") {
-                for (key, schema) in properties {
-                    if let Some(why) = problem(key, schema) {
-                        problems.push(format!("{at}/properties/{key}: {why}"));
-                    }
-                }
-            }
+            check_properties(map.get("properties"), at, problems);
             for (key, child) in map {
                 walk(child, &format!("{at}/{key}"), problems);
             }
@@ -58,7 +52,19 @@ fn walk(node: &Value, at: &str, problems: &mut Vec<String>) {
                 walk(child, &format!("{at}/{index}"), problems);
             }
         }
-        _ => {}
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+    }
+}
+
+/// Record a problem for each badly named property of one schema object.
+fn check_properties(properties: Option<&Value>, at: &str, problems: &mut Vec<String>) {
+    let Some(Value::Object(properties)) = properties else {
+        return;
+    };
+    for (key, schema) in properties {
+        if let Some(why) = problem(key, schema) {
+            problems.push(format!("{at}/properties/{key}: {why}"));
+        }
     }
 }
 

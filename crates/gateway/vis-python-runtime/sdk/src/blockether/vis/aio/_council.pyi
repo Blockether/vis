@@ -46,7 +46,7 @@ class Council(Entity):
         *,
         thread_id: int | None = ...,
         title: str | None = ...,
-        ping: list[str] | dict[str, list[str]] | str | None = ...,
+        ping: list[str] | str | None = ...,
         idempotency_key: str | None = ...,
         reply_required: bool = ...,
         reply_to: int | None = ...,

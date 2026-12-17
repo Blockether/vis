@@ -277,10 +277,19 @@ fn git_ignores_untracked_files_but_keeps_tracked_files() {
     );
 }
 
-fn owners_of(ws: &Workspace, sessions: &[&str], paths: Option<&[&str]>, revision: Option<&str>) -> Value {
+fn owners_of(
+    ws: &Workspace,
+    sessions: &[&str],
+    paths: Option<&[&str]>,
+    revision: Option<&str>,
+) -> Value {
     let root = ws.root.to_str().unwrap().to_owned();
-    let sessions: Vec<_> = sessions.iter().map(|sid| ((*sid).to_owned(), root.clone())).collect();
-    let paths: Option<Vec<String>> = paths.map(|paths| paths.iter().map(|p| (*p).to_owned()).collect());
+    let sessions: Vec<_> = sessions
+        .iter()
+        .map(|sid| ((*sid).to_owned(), root.clone()))
+        .collect();
+    let paths: Option<Vec<String>> =
+        paths.map(|paths| paths.iter().map(|p| (*p).to_owned()).collect());
     super::owners(&ws.home, &ws.root, &sessions, paths.as_deref(), revision).unwrap()
 }
 
@@ -293,7 +302,12 @@ fn rows(owners: &Value) -> Vec<(Option<&str>, &str, Vec<&str>)> {
             (
                 row["session_id"].as_str(),
                 row["source"].as_str().unwrap(),
-                row["paths"].as_array().unwrap().iter().map(|p| p.as_str().unwrap()).collect(),
+                row["paths"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| p.as_str().unwrap())
+                    .collect(),
             )
         })
         .collect()
@@ -312,7 +326,12 @@ fn owners_name_the_session_that_changed_each_file_without_git() {
     let second = ws.step("second", None, "b.txt");
     ws.write("b.txt", "second\n");
     second.finish().unwrap();
-    let owners = owners_of(&ws, &["first", "second"], Some(&["a.txt", "./b.txt", "c.txt"]), None);
+    let owners = owners_of(
+        &ws,
+        &["first", "second"],
+        Some(&["a.txt", "./b.txt", "c.txt"]),
+        None,
+    );
     assert_eq!(
         rows(&owners),
         [
@@ -322,8 +341,14 @@ fn owners_name_the_session_that_changed_each_file_without_git() {
         ]
     );
     assert_eq!(owners[0]["confidence"], 0.9);
-    assert!(owners[0]["last_change_at"].as_i64().unwrap() >= owners[1]["last_change_at"].as_i64().unwrap());
-    assert_eq!(rows(&owners_of(&ws, &["first", "second"], None, None)).len(), 2);
+    assert!(
+        owners[0]["last_change_at"].as_i64().unwrap()
+            >= owners[1]["last_change_at"].as_i64().unwrap()
+    );
+    assert_eq!(
+        rows(&owners_of(&ws, &["first", "second"], None, None)).len(),
+        2
+    );
     // A session outside the given scope is never named.
     assert_eq!(
         rows(&owners_of(&ws, &["first"], Some(&["b.txt"]), None)),
@@ -348,7 +373,11 @@ fn owners_find_uncommitted_changes_and_read_git_signals() {
             .args(args)
             .output()
             .unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     };
     git(&["init", "-q"]);
     ws.write("kept.txt", "old\n");
@@ -372,12 +401,27 @@ fn owners_find_uncommitted_changes_and_read_git_signals() {
             (None, "unknown", vec!["loose.txt"]),
         ]
     );
-    let before = owners_of(&ws, &["editor", "committer"], Some(&["done.txt"]), Some("HEAD~1"));
-    assert!(rows(&before).iter().all(|(_, source, _)| *source == "journal"));
+    let before = owners_of(
+        &ws,
+        &["editor", "committer"],
+        Some(&["done.txt"]),
+        Some("HEAD~1"),
+    );
+    assert!(
+        rows(&before)
+            .iter()
+            .all(|(_, source, _)| *source == "journal")
+    );
     let root = ws.root.to_str().unwrap().to_owned();
     assert!(
-        super::owners(&ws.home, &ws.root, &[("editor".into(), root)], None, Some("missing"))
-            .unwrap_err()
-            .contains("Unknown Git revision")
+        super::owners(
+            &ws.home,
+            &ws.root,
+            &[("editor".into(), root)],
+            None,
+            Some("missing")
+        )
+        .unwrap_err()
+        .contains("Unknown Git revision")
     );
 }

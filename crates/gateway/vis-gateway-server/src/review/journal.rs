@@ -489,13 +489,7 @@ impl Step {
         drop(activity);
         record_step(&self.store, &self.sid, &self.label, &owned, &external)?;
         if let Some(leader) = &self.leader {
-            record_step(
-                &self.store,
-                leader,
-                RELAYED,
-                &owned,
-                &Changes::new(),
-            )?;
+            record_step(&self.store, leader, RELAYED, &owned, &Changes::new())?;
         }
         Ok(())
     }

@@ -16,8 +16,10 @@ impl driver::Provider for NoModel {
     fn request(
         &self,
         _: driver::CallRequest,
-    ) -> LocalFuture<'_, Result<std::pin::Pin<Box<dyn driver::ProviderStream>>, canonical::StreamFailure>>
-    {
+    ) -> LocalFuture<
+        '_,
+        Result<std::pin::Pin<Box<dyn driver::ProviderStream>>, canonical::StreamFailure>,
+    > {
         Box::pin(async {
             Err(canonical::StreamFailure {
                 code: Some("invalid_request".into()),
@@ -44,7 +46,15 @@ fn change(journals: &Path, root: &Path, sid: &str, path: &str, text: &str) {
     let (journals, root) = (journals.to_owned(), root.to_owned());
     let (sid, path, text) = (sid.to_owned(), path.to_owned(), text.to_owned());
     std::thread::spawn(move || {
-        let step = Step::begin(&journals, &root, sid, None, "Block".into(), named_paths(&path)).unwrap();
+        let step = Step::begin(
+            &journals,
+            &root,
+            sid,
+            None,
+            "Block".into(),
+            named_paths(&path),
+        )
+        .unwrap();
         std::fs::write(root.join(&path), text).unwrap();
         step.finish().unwrap();
     })
@@ -55,7 +65,15 @@ fn change(journals: &Path, root: &Path, sid: &str, path: &str, text: &str) {
 async fn publish(g: &Gateway, sid: &str, mut body: Value, status: u16) -> Value {
     body["activation_id"] = format!("act-{sid}").into();
     let path = format!("/v1/sessions/{sid}/council/entries");
-    call(g, "POST", &path, body, status, (status == 200).then_some("council_entry")).await
+    call(
+        g,
+        "POST",
+        &path,
+        body,
+        status,
+        (status == 200).then_some("council_entry"),
+    )
+    .await
 }
 
 #[tokio::test]
@@ -107,12 +125,26 @@ async fn a_path_ping_reaches_the_sessions_that_changed_the_path() {
     change(&journals, &root, &ids[2], "b.txt", "two\n");
 
     let path = format!("/v1/sessions/{}/council/owners", ids[0]);
-    let owners = call(&g, "POST", &path, json!({"paths":["a.txt","c.txt"]}), 200, Some("council_owners")).await;
+    let owners = call(
+        &g,
+        "POST",
+        &path,
+        json!({"paths":["a.txt","c.txt"]}),
+        200,
+        Some("council_owners"),
+    )
+    .await;
     let rows: Vec<_> = owners
         .as_array()
         .unwrap()
         .iter()
-        .map(|row| (row["session_id"].clone(), row["source"].clone(), row["paths"].clone()))
+        .map(|row| {
+            (
+                row["session_id"].clone(),
+                row["source"].clone(),
+                row["paths"].clone(),
+            )
+        })
         .collect();
     assert_eq!(
         rows,
@@ -123,10 +155,22 @@ async fn a_path_ping_reaches_the_sessions_that_changed_the_path() {
         "{owners}"
     );
 
-    let entry = publish(&g, &ids[0], json!({"content":"Check a.txt","ping":{"paths":["a.txt"]}}), 200).await;
+    let entry = publish(
+        &g,
+        &ids[0],
+        json!({"content":"Check a.txt","ping":{"paths":["a.txt"]}}),
+        200,
+    )
+    .await;
     assert_eq!(entry["ping"], json!([ids[1]]), "{entry}");
     // The author's own change pings nobody: it must name the sessions instead.
-    publish(&g, &ids[1], json!({"content":"Mine","ping":{"paths":["a.txt"]}}), 409).await;
+    publish(
+        &g,
+        &ids[1],
+        json!({"content":"Mine","ping":{"paths":["a.txt"]}}),
+        409,
+    )
+    .await;
     drop(g);
     drop(store);
     worker.join().unwrap();

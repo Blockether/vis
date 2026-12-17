@@ -2087,9 +2087,7 @@ pub async fn host_call_observed(
             council::publish(gw, sid, opts, false, "host").await
         }
         "council.read" | "council.get" | "council.members" | "council.owners"
-        | "council.threads" => {
-            host_council_read(gw, sid, name, args).await
-        }
+        | "council.threads" => host_council_read(gw, sid, name, args).await,
         "council.cancel" => cancel_by_id(gw, sid, args).await,
         "council.changed" => {
             allowed_fields(&args, &["after"])?;

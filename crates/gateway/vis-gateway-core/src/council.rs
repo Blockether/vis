@@ -258,43 +258,31 @@ pub async fn members(gw: &Gateway, gid: &str) -> Result<Vec<(Member, SessionFact
 pub async fn owners(gw: &Gateway, sid: &str, opts: &Map<String, Value>) -> Result<Value, ApiError> {
     fields(opts, &["group_id", "paths", "revision"])?;
     let gid = group(gw, sid, opts.get("group_id").and_then(Value::as_str)).await?;
-    let paths = match opts.get("paths").filter(|v| !v.is_null()) {
-        Some(value) => {
-            let items = value
-                .as_array()
-                .ok_or_else(|| field_error(&[], "paths", "type \"array\""))?;
-            if items.is_empty() || items.len() > 256 {
-                return Err(invalid("paths takes 1 to 256 workspace paths"));
-            }
-            Some(
-                items
-                    .iter()
-                    .map(|item| nonempty(item, "paths").map(str::to_owned))
-                    .collect::<Result<Vec<_>, _>>()?,
-            )
-        }
-        None => None,
-    };
-    let revision = opts
-        .get("revision")
-        .filter(|v| !v.is_null())
-        .map(|v| nonempty(v, "revision"))
-        .transpose()?;
-    if revision.is_some_and(|rev| rev.starts_with('-') || rev.len() > 256) {
-        return Err(invalid("revision must be a Git revision, such as HEAD or a commit"));
-    }
+    let paths = owner_paths(opts)?;
+    let revision = owner_revision(opts)?;
     let store = &gw.services().store;
     let facts = store
         .session_scope(sid.into())
         .await?
         .ok_or_else(|| error(404, "group-not-found", "Unknown session"))?;
-    let root = facts.root.clone().filter(|r| !r.is_empty()).ok_or_else(|| {
-        error(409, "no-workspace", "council.owners needs a session with a workspace folder")
-    })?;
-    let review =
-        gw.services().review.clone().ok_or_else(|| {
-            error(409, "unavailable", "Review journals are not available in this gateway")
+    let root = facts
+        .root
+        .clone()
+        .filter(|r| !r.is_empty())
+        .ok_or_else(|| {
+            error(
+                409,
+                "no-workspace",
+                "council.owners needs a session with a workspace folder",
+            )
         })?;
+    let review = gw.services().review.clone().ok_or_else(|| {
+        error(
+            409,
+            "unavailable",
+            "Review journals are not available in this gateway",
+        )
+    })?;
     let mut sessions = Vec::new();
     for other in store.session_list(Default::default()).await? {
         if other.session.owner_id != facts.session.owner_id {
@@ -307,9 +295,40 @@ pub async fn owners(gw: &Gateway, sid: &str, opts: &Map<String, Value>) -> Resul
             sessions.push((other.session.id, other_root));
         }
     }
-    review
-        .owners(root, sessions, paths, revision.map(str::to_owned))
-        .await
+    review.owners(root, sessions, paths, revision).await
+}
+
+/// The `paths` option of `council.owners`: 1 to 256 workspace paths, or none.
+fn owner_paths(opts: &Map<String, Value>) -> Result<Option<Vec<String>>, ApiError> {
+    let Some(value) = opts.get("paths").filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let items = value
+        .as_array()
+        .ok_or_else(|| field_error(&[], "paths", "type \"array\""))?;
+    if items.is_empty() || items.len() > 256 {
+        return Err(invalid("paths takes 1 to 256 workspace paths"));
+    }
+    items
+        .iter()
+        .map(|item| nonempty(item, "paths").map(str::to_owned))
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
+}
+
+/// The `revision` option of `council.owners`, refused when it looks like a Git flag.
+fn owner_revision(opts: &Map<String, Value>) -> Result<Option<String>, ApiError> {
+    let revision = opts
+        .get("revision")
+        .filter(|v| !v.is_null())
+        .map(|v| nonempty(v, "revision"))
+        .transpose()?;
+    if revision.is_some_and(|rev| rev.starts_with('-') || rev.len() > 256) {
+        return Err(invalid(
+            "revision must be a Git revision, such as HEAD or a commit",
+        ));
+    }
+    Ok(revision.map(str::to_owned))
 }
 
 /// The sessions to ping for `ping={"paths": [...]}`: other owners, not own subagents.

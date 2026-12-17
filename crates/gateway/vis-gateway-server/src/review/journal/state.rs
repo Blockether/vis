@@ -377,11 +377,8 @@ impl WorkTree<'_> {
     pub(super) fn run(&self, args: &[&str]) -> io::Result<Output> {
         safe::check_deadline(self.deadline)?;
         self.runtime.block_on(async {
-            tokio::time::timeout_at(
-                self.deadline.into(),
-                self.store.git().args(args).output(),
-            )
-            .await?
+            tokio::time::timeout_at(self.deadline.into(), self.store.git().args(args).output())
+                .await?
         })
     }
 }

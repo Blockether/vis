@@ -1053,6 +1053,14 @@ class Routes:
         query: Query = ...,
         timeout: float | None = ...,
     ) -> _types.CouncilEntryRecord: ...
+    def post_session_council_owners(
+        self,
+        session_id: str,
+        *,
+        body: JSONValue = ...,
+        query: Query = ...,
+        timeout: float | None = ...,
+    ) -> _types.CouncilOwners: ...
     def post_session_council_wake(
         self,
         session_id: str,
@@ -2523,6 +2531,14 @@ class AsyncRoutes:
         query: Query = ...,
         timeout: float | None = ...,
     ) -> _types.CouncilEntryRecord: ...
+    async def post_session_council_owners(
+        self,
+        session_id: str,
+        *,
+        body: JSONValue = ...,
+        query: Query = ...,
+        timeout: float | None = ...,
+    ) -> _types.CouncilOwners: ...
     async def post_session_council_wake(
         self,
         session_id: str,

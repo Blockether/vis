@@ -153,13 +153,20 @@ fn publish<'a>(
     })
 }
 
-fn owners<'a>(gw: &'a Gateway, request: &'a Request, params: Params<'a>) -> ApiFuture<'a, Response> {
+fn owners<'a>(
+    gw: &'a Gateway,
+    request: &'a Request,
+    params: Params<'a>,
+) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let sid = path_id(params, "sid");
         let Value::Object(opts) = request.body_json().await.unwrap_or_default() else {
             return Err(council::invalid("Expected a Council owners object"));
         };
-        Ok(Response::json(200, &council::owners(gw, &sid, &opts).await?))
+        Ok(Response::json(
+            200,
+            &council::owners(gw, &sid, &opts).await?,
+        ))
     })
 }
 
