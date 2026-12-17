@@ -588,7 +588,8 @@ async fn spawn(
             "Spawn requires an active parent with Council enabled",
         ));
     };
-    let pair = match subagent_routes(gw, sid)
+    // A new child starts at the top of `subagent_models`, not on the leader's last route.
+    let pair = match configured_routes(gw, sid, "subagent_models")
         .await?
         .and_then(|r| r.into_iter().next())
     {

@@ -158,6 +158,10 @@ pub trait TurnStore {
     fn session_context_tail(&self, sid: &str) -> Result<Option<ContextTail>>;
     /// The route of the newest turn, when that turn started after the last model choice.
     fn session_route(&self, sid: &str) -> Result<Option<TurnRoute>>;
+    /// The person chose the session's model. A spawn's own model is not a choice.
+    fn session_pinned(&self, _sid: &str) -> Result<bool> {
+        Ok(false)
+    }
     /// Session token and external change counter for the lifetime of this store.
     fn context_revision(&self, _sid: &str) -> Result<Option<(u64, u64)>> {
         Ok(None)

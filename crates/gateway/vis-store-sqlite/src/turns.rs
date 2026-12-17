@@ -512,6 +512,19 @@ impl TurnStore for SqliteStore {
         })
     }
 
+    fn session_pinned(&self, sid: &str) -> vis_store::Result<bool> {
+        self.read(|db| {
+            Ok(one(
+                db,
+                "SELECT 1 FROM session_soul WHERE id=?1 AND llm_pref_at IS NOT NULL
+                    AND coalesce(llm_pref_model,'')<>''",
+                [sid],
+                |r| r.get::<_, i64>(0),
+            )?
+            .is_some())
+        })
+    }
+
     fn session_route(&self, sid: &str) -> vis_store::Result<Option<TurnRoute>> {
         self.read(|db| {
             let route = one(

@@ -985,7 +985,10 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
         };
         let sid = &facts.session.id;
         let child = self.0.store.agent_get(sid.clone()).await?.is_some();
-        let routes = if child {
+        // A spawn writes the child's model without a choice time; only a person's pick pins it.
+        let pinned = facts.session.model_pref.is_some()
+            && self.0.store.session_pinned(sid.clone()).await?;
+        let routes = if child && !pinned {
             agents::subagent_routes(&gw, sid).await?
         } else if facts.session.model_pref.is_none() {
             agents::session_routes(&gw, sid).await?

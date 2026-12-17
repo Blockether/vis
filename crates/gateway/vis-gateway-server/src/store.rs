@@ -878,6 +878,9 @@ impl Store for NativeStore {
             }))
         })
     }
+    fn session_pinned(&self, sid: String) -> StoreFuture<'_, bool> {
+        self.call(move |w| w.db.session_pinned(&sid))
+    }
     fn session_scope(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
         self.call(move |w| {
             w.session_page(&id)?

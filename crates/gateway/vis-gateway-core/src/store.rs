@@ -377,6 +377,11 @@ pub trait Store {
         Box::pin(async { Ok(None) })
     }
 
+    /// The person chose the session's model, as `vis_store` `session_pinned`.
+    fn session_pinned(&self, _sid: String) -> StoreFuture<'_, bool> {
+        Box::pin(async { Ok(false) })
+    }
+
     /// Read the original answer for a retry, before any create-only work.
     fn session_create_replay(&self, _key: String) -> StoreFuture<'_, Option<SessionFacts>> {
         Box::pin(async { Ok(None) })

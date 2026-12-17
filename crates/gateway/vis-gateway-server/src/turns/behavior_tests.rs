@@ -820,6 +820,37 @@ fn a_child_follow_up_stays_on_the_route_it_ran_on() {
     });
 }
 
+/// Rule 5 for a child: a model the person picks wins over `subagent_models`.
+#[test]
+fn a_pinned_child_runs_on_its_pin() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        let h = Harness::start(&home, "pinned-child", Scripted { script: script.clone(), titles:false },
+            "toggles:\n  subagent_models: {mode: custom, preset: balanced, custom: [{provider: test, model: first}, {provider: test, model: second}]}\n").await;
+        let parent = h.session(Some("Parent")).await;
+        let checkpoint = serde_json::to_value(DelegationCheckpoint::from(vec![text_message(
+            Role::User,
+            "Inherited.",
+        )]))
+        .unwrap();
+        let child = child_of(&h, &parent, checkpoint).await;
+        // PATCH /v1/sessions/:sid/model writes this.
+        let pin = ModelPin {
+            provider: "test".into(),
+            model: "second".into(),
+        };
+        h.store.set_model_pin(child.clone(), Some(pin)).await.unwrap();
+        script.reply("one");
+        h.submit(&child, json!({"request":"Try."})).await;
+        h.until(async || script.calls.borrow().len() == 1).await;
+        // Without a priority list the host runs the session's pin (`host.rs` `build`).
+        let features = script.calls.borrow()[0].turn_features.clone().unwrap_or_default();
+        assert!(features.get("model_priority").is_none(), "{features:?}");
+        h.stop().await;
+    });
+}
+
 /// A child of `parent` that stores `checkpoint` as its parent context.
 pub(super) async fn child_of(h: &Harness, parent: &str, checkpoint: Value) -> String {
     let child = NativeRandom.uuid().unwrap();
