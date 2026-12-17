@@ -4,6 +4,7 @@
 //! The one tool runs code in a Vis session for the current folder. The first call
 //! creates the session and later calls use it again. The gateway runs each block
 //! (`POST /v1/sessions/:sid/run`), and no model is called. Logs go to stderr.
+//! Two resources tell the client to read again: workspace changes and Council pings.
 
 use super::super::{Endpoint, Reply, attached, set};
 use crate::argument;
@@ -33,13 +34,46 @@ struct Server<'a> {
     globals: &'a Globals,
     args: &'a Arguments,
     endpoint: Option<std::sync::Arc<Endpoint>>,
-    subscription: Option<Subscription>,
+    subscriptions: std::collections::BTreeMap<&'static str, Subscription>,
     tool: Option<Tool>,
     root: String,
     sid: Option<String>,
+    /// The Council entry cursor of the last `vis://council/changes` read.
+    council_after: Option<i64>,
 }
 
 const CHANGES: &str = "vis://workspace/changes";
+const COUNCIL: &str = "vis://council/changes";
+
+/// The entries of one Council page that ping `sid`.
+fn pinged(page: &Value, sid: &str) -> Vec<Value> {
+    at(page, "entries")
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| {
+            at(entry, "ping")
+                .as_array()
+                .is_some_and(|ping| ping.iter().any(|id| id == sid))
+        })
+        .cloned()
+        .collect()
+}
+
+/// Council entries after the cursor that ping `sid`, and the cursor after the last entry.
+fn pings(endpoint: &Endpoint, sid: &str, mut after: i64) -> io::Result<(Vec<Value>, i64)> {
+    let mut found = Vec::new();
+    loop {
+        let path = format!("/v1/sessions/{sid}/council/entries?after={after}&limit=50");
+        let page = endpoint.request(Method::GET, &path, None)?;
+        found.extend(pinged(&page, sid));
+        let next = at(&page, "after").as_i64().unwrap_or(after);
+        if at(&page, "has_more") != true || next <= after {
+            return Ok((found, next));
+        }
+        after = next;
+    }
+}
 
 // A refresh hint, not a revision. Ask the language journal for the scoped delta.
 fn change_hint(endpoint: &Endpoint, path: &str) -> io::Result<Value> {
@@ -53,15 +87,15 @@ struct Subscription {
 }
 
 impl Subscription {
+    /// Polls once a second. `changed` answers whether `uri` has news for the client.
     fn start(
-        endpoint: std::sync::Arc<Endpoint>,
-        path: String,
-        previous: Value,
+        uri: &'static str,
+        mut changed: impl FnMut() -> bool + Send + 'static,
     ) -> io::Result<Self> {
         let (stop, receiver) = std::sync::mpsc::channel();
         let thread = std::thread::Builder::new()
-            .name("mcp-workspace".into())
-            .spawn(move || Self::watch(&endpoint, &path, previous, &receiver))?;
+            .name("mcp-resource".into())
+            .spawn(move || Self::watch(uri, &mut changed, &receiver))?;
         Ok(Self {
             stop,
             thread: Some(thread),
@@ -69,22 +103,17 @@ impl Subscription {
     }
 
     fn watch(
-        endpoint: &Endpoint,
-        path: &str,
-        mut previous: Value,
+        uri: &str,
+        changed: &mut dyn FnMut() -> bool,
         receiver: &std::sync::mpsc::Receiver<()>,
     ) {
-        let notice = json!({"jsonrpc":"2.0","method":"notifications/resources/updated","params":{"uri":CHANGES}});
+        let notice = json!({"jsonrpc":"2.0","method":"notifications/resources/updated","params":{"uri":uri}});
         while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
             receiver.recv_timeout(Duration::from_secs(1))
         {
-            let Ok(current) = change_hint(endpoint, path) else {
-                continue;
-            };
-            if previous == current {
+            if !changed() {
                 continue;
             }
-            previous = current;
             let mut out = io::stdout().lock();
             if writeln!(out, "{notice}")
                 .and_then(|()| out.flush())
@@ -133,7 +162,7 @@ fn failure(reply: &Reply) -> String {
 
 impl Drop for Server<'_> {
     fn drop(&mut self) {
-        drop(self.subscription.take());
+        self.subscriptions.clear();
         if let Some(endpoint) = &self.endpoint
             && let Some(id) = &endpoint.lease
         {
@@ -270,26 +299,76 @@ impl Server<'_> {
             .unwrap_or_else(|e| tool_result(&e.to_string(), true)))
     }
 
-    fn resource(&mut self, method: &str) -> io::Result<Value> {
+    fn shared_endpoint(&mut self) -> io::Result<std::sync::Arc<Endpoint>> {
+        self.endpoint()?;
+        self.endpoint
+            .clone()
+            .ok_or_else(|| io::Error::other("no gateway"))
+    }
+
+    fn resource(&mut self, uri: &'static str, method: &str) -> io::Result<Value> {
         if method == "resources/unsubscribe" {
-            self.subscription = None;
+            self.subscriptions.remove(uri);
             return Ok(json!({}));
         }
-        let path = format!("/v1/sessions/{}/vc", self.session()?);
-        let hint = change_hint(self.endpoint()?, &path)?;
+        let (text, changed) = if uri == COUNCIL {
+            self.council(method == "resources/read")?
+        } else {
+            self.workspace()?
+        };
         if method == "resources/read" {
             return Ok(
-                json!({"contents":[{"uri":CHANGES,"mimeType":"application/json","text":hint.to_string()}]}),
+                json!({"contents":[{"uri":uri,"mimeType":"application/json","text":text.to_string()}]}),
             );
         }
-        if self.subscription.is_none() {
-            let endpoint = self
-                .endpoint
-                .clone()
-                .ok_or_else(|| io::Error::other("no gateway"))?;
-            self.subscription = Some(Subscription::start(endpoint, path, hint)?);
+        if !self.subscriptions.contains_key(uri) {
+            self.subscriptions
+                .insert(uri, Subscription::start(uri, changed)?);
         }
         Ok(json!({}))
+    }
+
+    /// The workspace hint and a poll that sees a new one.
+    fn workspace(&mut self) -> io::Result<(Value, Box<dyn FnMut() -> bool + Send>)> {
+        let path = format!("/v1/sessions/{}/vc", self.session()?);
+        let endpoint = self.shared_endpoint()?;
+        let mut previous = change_hint(&endpoint, &path)?;
+        let hint = previous.clone();
+        let changed = move || match change_hint(&endpoint, &path) {
+            Ok(current) if current != previous => {
+                previous = current;
+                true
+            }
+            _ => false,
+        };
+        Ok((hint, Box::new(changed)))
+    }
+
+    /// The pings to this session since the last read, and a poll that sees a new ping.
+    /// The first contact starts at the newest entry, so old pings stay out.
+    fn council(&mut self, read: bool) -> io::Result<(Value, Box<dyn FnMut() -> bool + Send>)> {
+        let sid = self.session()?;
+        let endpoint = self.shared_endpoint()?;
+        let start = match self.council_after {
+            Some(after) => after,
+            None => pings(&endpoint, &sid, 0)?.1,
+        };
+        let (found, after) = if read {
+            pings(&endpoint, &sid, start)?
+        } else {
+            (Vec::new(), start)
+        };
+        self.council_after = Some(after);
+        let text = json!({"session_id":sid,"after":after,"pings":found});
+        let mut cursor = after;
+        let changed = move || match pings(&endpoint, &sid, cursor) {
+            Ok((found, next)) => {
+                cursor = next;
+                !found.is_empty()
+            }
+            Err(_) => false,
+        };
+        Ok((text, Box::new(changed)))
     }
 
     fn handle(&mut self, message: &Value) -> Option<Value> {
@@ -306,13 +385,14 @@ impl Server<'_> {
                     "serverInfo":{"name":"vis","version":crate::release_version()}}))
             }
             "ping" => Ok(json!({})),
-            "resources/list" => Ok(json!({"resources":[{"uri":CHANGES,"name":"Workspace changes","description":"Refresh hint only. Check affected paths before using loaded code.","mimeType":"application/json"}]})),
+            "resources/list" => Ok(json!({"resources":[
+                {"uri":CHANGES,"name":"Workspace changes","description":"Refresh hint only. Check affected paths before using loaded code.","mimeType":"application/json"},
+                {"uri":COUNCIL,"name":"Council pings","description":"Council entries that ping this session since the last read. Answer with council.publish(reply_to=entry_id) in the tool.","mimeType":"application/json"}]})),
             "resources/templates/list" => Ok(json!({"resourceTemplates":[]})),
             method @ ("resources/read" | "resources/subscribe" | "resources/unsubscribe") => {
-                if at(params,"uri") == CHANGES {
-                    self.resource(method).map_err(|e|(-32603,e.to_string()))
-                } else {
-                    Err((-32002,"Unknown resource".into()))
+                match [CHANGES, COUNCIL].into_iter().find(|uri| at(params,"uri") == *uri) {
+                    Some(uri) => self.resource(uri, method).map_err(|e|(-32603,e.to_string())),
+                    None => Err((-32002,"Unknown resource".into())),
                 }
             }
             "tools/list" => self
@@ -388,10 +468,11 @@ pub(in crate::client) fn run(globals: &Globals, args: &Arguments) -> io::Result<
         globals,
         args: &resolved,
         endpoint: None,
-        subscription: None,
+        subscriptions: std::collections::BTreeMap::new(),
         tool: None,
         root,
         sid: None,
+        council_after: None,
     };
     let log = |text: &str| {
         if debug {
@@ -424,10 +505,11 @@ mod tests {
             globals,
             args,
             endpoint: None,
-            subscription: None,
+            subscriptions: std::collections::BTreeMap::new(),
             tool: None,
             root: "/".into(),
             sid: None,
+            council_after: None,
         }
     }
 
@@ -465,10 +547,16 @@ mod tests {
             s.answer(r#"{"jsonrpc":"2.0","id":3,"method":"ping"}"#),
             Some(json!({"jsonrpc":"2.0","id":3,"result":{}}))
         );
+        let list = s
+            .answer(r#"{"jsonrpc":"2.0","id":6,"method":"resources/list"}"#)
+            .unwrap();
         assert_eq!(
-            s.answer(r#"{"jsonrpc":"2.0","id":6,"method":"resources/list"}"#)
-                .unwrap()["result"]["resources"][0]["uri"],
+            list["result"]["resources"][0]["uri"],
             "vis://workspace/changes"
+        );
+        assert_eq!(
+            list["result"]["resources"][1]["uri"],
+            "vis://council/changes"
         );
         assert_eq!(
             s.answer(r#"{"jsonrpc":"2.0","id":7,"method":"resources/subscribe","params":{"uri":"vis://another"}}"#).unwrap()["error"]["code"],
@@ -478,6 +566,21 @@ mod tests {
             s.answer(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#),
             None
         );
+    }
+
+    #[test]
+    fn council_resource_keeps_only_pings_to_this_session() {
+        let page = json!({"entries":[
+            {"entry_id":1,"ping":["a"]},
+            {"entry_id":2,"ping":["b","a"]},
+            {"entry_id":3,"ping":[]},
+            {"entry_id":4}],"after":4,"has_more":false});
+        let ids: Vec<_> = pinged(&page, "a")
+            .iter()
+            .map(|e| e["entry_id"].clone())
+            .collect();
+        assert_eq!(ids, [json!(1), json!(2)]);
+        assert!(pinged(&page, "c").is_empty());
     }
 
     #[test]
