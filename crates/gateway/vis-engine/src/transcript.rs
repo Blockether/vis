@@ -111,7 +111,10 @@ pub struct Form {
     pub code: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_language: Option<String>,
+    // A step saved before the rename must still resume its turn after an update.
+    #[serde(alias = "started_at_ms")]
     pub started_at: Option<u64>,
+    #[serde(alias = "finished_at_ms")]
     pub finished_at: u64,
     pub result: ToolResult,
 }
@@ -754,6 +757,19 @@ mod tests {
             "forms": [{"call": call, "code": "", "finished_at": 1, "result": ToolResult::default()}]
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn a_step_saved_before_the_time_rename_still_loads() {
+        let mut saved = serde_json::to_value(tool_step()).unwrap();
+        let form = saved["forms"][0].as_object_mut().unwrap();
+        form.remove("finished_at");
+        form.remove("started_at");
+        form.insert("started_at_ms".into(), json!(5));
+        form.insert("finished_at_ms".into(), json!(9));
+        let step: Step = serde_json::from_value(saved).unwrap();
+        let form = step.forms.first().unwrap();
+        assert_eq!((form.started_at, form.finished_at), (Some(5), 9));
     }
 
     #[test]
