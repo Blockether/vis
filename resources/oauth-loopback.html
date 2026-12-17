@@ -77,26 +77,28 @@ button::after { content: '×'; font-size: 1rem }
   button, a, button::after { transition: transform 150ms }
   :is(button, a):active { transform: scale(.98) }
   button:hover::after { transform: rotate(90deg) }
-  .plate { animation: assemble .72s cubic-bezier(.2,.8,.25,1.12) both }
-  .middle { animation-delay: .14s }
-  .top { animation-delay: .28s }
-  .symbol { animation: trace .45s .85s ease-out both }
-  @keyframes assemble {
-    from { transform: translate(var(--dx), -32px); opacity: 0 }
-    to { transform: translate(0, 0); opacity: 1 }
+  body:not(.error) .trail { animation: climb 2.2s .95s cubic-bezier(.45,0,.25,1) both }
+  body:not(.error) .impulse { animation: pulse .85s .35s both }
+  @supports (offset-path: url(#route)) {
+    body:not(.error) .point {
+      transform: none;
+      offset-path: url(#route);
+      animation: climb 2.2s .95s cubic-bezier(.45,0,.25,1) both;
+    }
   }
-  @keyframes trace {
-    from { stroke-dasharray: 1 1; stroke-dashoffset: 1; opacity: 0 }
-    to { stroke-dasharray: 1 1; stroke-dashoffset: 0; opacity: 1 }
+  @keyframes climb {
+    from { stroke-dashoffset: 1; offset-distance: 0% }
+    to { stroke-dashoffset: 0; offset-distance: 100% }
+  }
+  @keyframes pulse {
+    from { r: 5px; opacity: 1 }
+    to { r: 30px; opacity: 0 }
   }
 }
-.base { --dx: -64px }
-.middle { --dx: 64px }
-.top { --dx: 0px; fill: var(--primary) }
-.figure { display: block; width: min(100%, 62svh); margin: 1.25rem auto 0 }
-.symbol { display: none }
-.success .check, .received .arrow, .error .cross { display: block }
-.error .top { fill: var(--code-error) }
+.figure { display: block; width: min(100%, 78svh); margin: 1.25rem auto 0 }
+.point { transform: translate(360px, 44px); fill: var(--primary) }
+.error .point { transform: translate(112px, 112px); fill: var(--code-error) }
+.error .trail { display: none }
 h1 { margin: .5rem 0 0; font-size: clamp(1.5rem, 7vw, 2.5rem); line-height: 1.15; letter-spacing: -.055em }
 p { color: var(--dialog-hint); margin: .8rem auto 0; max-width: 42ch; overflow-wrap: anywhere; text-wrap: pretty }
 </style>
@@ -105,31 +107,29 @@ p { color: var(--dialog-hint); margin: .8rem auto 0; max-width: 42ch; overflow-w
   <header>
     <svg role="img" aria-label="Vis" width="82" height="40" viewBox="0 -5 243 118" fill="#101216"><path d="M0 0H34L39 16L9 26Z M23 66L52 56L59 78L84 0H118L78 110H39Z"/><circle cx="138" cy="10" r="15"/><path d="M123 29H153V110H123Z M242 37C230 28 217 25 203 25C179 25 165 36 165 53C165 83 213 76 213 87C213 95 189 94 174 82L161 101C173 110 188 113 203 113C229 113 243 102 243 85C243 54 195 61 195 50C195 43 215 44 230 54Z"/><g fill="#ffda00"><path d="M11 32L41 22L50 50L21 60Z"/></g></svg>
   </header>
-  <svg class="figure" aria-hidden="true" viewBox="-240 -142 480 284" fill="none" stroke="currentColor">
+  <svg class="figure" aria-hidden="true" viewBox="0 0 480 252" fill="none" stroke="currentColor">
     <defs>
-      <g id="slab" stroke-width="1.5">
-        <path fill="var(--bg)" d="M-108 0v10L0 72l108-62V0"/>
-        <path fill="currentColor" d="M0 62v10l108-62V0Z"/>
-        <path d="M-108 0 0-62 108 0 0 62Z"/>
-      </g>
+      <path id="route" pathLength="1" d="M112 112C158 112 158 178 210 178S297 44 360 44"/>
+      <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse">
+        <path d="M0 6 6 0" opacity=".22"/>
+      </pattern>
     </defs>
-    <path opacity=".35" stroke-dasharray="3 5" d="M-180 -96 180 110M180 -96 -180 110M-108-84V84M108-84V84"/>
-    <g class="plate base" fill="var(--bg)">
-      <use href="#slab" y="46"/>
-      <path d="M-90 46 0 98 90 46" stroke-dasharray="3 4"/>
+    <path d="M20 212H460M20 112H460M20 44H460M112 112V212M360 44V212"
+          stroke-dasharray="3 5" opacity=".36"/>
+    <path d="M24 194C56 194 64 112 112 112M360 44C406 44 412 148 456 148" stroke-width="2"/>
+    <path d="M24 194C56 194 64 112 112 112C158 112 158 178 210 178S297 44 360 44C406 44 412 148 456 148V212H24Z"
+          stroke="none" fill="url(#hatch)"/>
+    <use href="#route" stroke-width="2"/>
+    <use class="trail" href="#route" stroke="var(--primary)" stroke-width="4" stroke-dasharray="1 1"/>
+    <g fill="var(--bg)" stroke-width="2">
+      <circle cx="112" cy="112" r="5"/>
+      <circle cx="360" cy="44" r="5"/>
     </g>
-    <g class="plate middle" fill="var(--bg)">
-      <use href="#slab"/>
-      <path d="M-90 0 0 52 90 0"/>
-      <path stroke="var(--primary)" stroke-width="4" d="M-34 48-12 61"/>
-    </g>
-    <g class="plate top">
-      <use href="#slab" y="-46"/>
-      <g transform="translate(0 -46) scale(1.7 1.15)" stroke="var(--primary-fg)" stroke-width="6">
-        <path pathLength="1" class="symbol check" d="M-21-1-7 13 21-15"/>
-        <path pathLength="1" class="symbol arrow" d="M-21 0H19M5-15 20 0 5 15"/>
-        <path pathLength="1" class="symbol cross" d="M-14-14 14 14M-14 14 14-14"/>
-      </g>
+    <circle class="impulse" cx="112" cy="112" stroke="var(--primary)" stroke-width="2"/>
+    <circle class="point" r="9" stroke-width="2"/>
+    <g fill="currentColor" stroke="none" text-anchor="middle" font-size="14">
+      <text x="112" y="239">x₀</text>
+      <text x="360" y="239">x*</text>
     </g>
   </svg>
   <h1>{{title}}</h1>
