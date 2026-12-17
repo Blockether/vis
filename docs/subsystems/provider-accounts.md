@@ -78,7 +78,13 @@ and account.
 - The driver skips an account after a failure, not the whole provider.
 - Built without `account`: the route of the newest turn goes first while `ordered_routes`
   keeps it, that is while the router can use it. `model_pref` cannot hold it: setting
-  `model_pref` turns priority routing off. Still open: store `account` on the turn row.
+  `model_pref` turns priority routing off.
+- Built (store generation 44): `session_turn_state.llm_root_account` holds the account of the
+  route, NULL = primary. `Store::session_route` returns `{provider, account, model}`. The
+  driver does not report an account yet, so the column stays NULL.
+- Built: choosing a model or Auto stamps `session_soul.llm_pref_at`. A turn sticks only to a
+  route of a turn that started after that choice, so Auto starts at the top of
+  `model_routing`.
 - Thread cursors (`threads.plan` and `accept`) and Codex sockets key on session and account.
   Today they key on session only, so account B would get the thread state of account A.
 - Test: `astra@A -> astra@B -> opus@A`, and a second turn that stays on `astra@B`.
