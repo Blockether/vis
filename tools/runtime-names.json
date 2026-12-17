@@ -118,7 +118,9 @@
     "contract/schema/media.json": {
       "fd965f73d8cf820e0570ec3ceb45cbc32ab4b7f5052790f5bb80bc69d2411b2b": 1,
       "14e413687a7babb639c3ee03ec3d78c0e31cbbf3de8646a2ffd16f2073fea134": 1,
-      "a1833979b4f0f9a2e53ae1ac752b63c202efd1301c5a62cc4ee8b84bce5cbc77": 1
+      "a1833979b4f0f9a2e53ae1ac752b63c202efd1301c5a62cc4ee8b84bce5cbc77": 1,
+      "bc0cdb38d6a531188f1b87184b48dec97269b9adc0ea73a4681d9b45da10db61": 4,
+      "01346bc826099e9e5c4cebc137f3f128b9752e180e2d2b79c316cde9329abeaa": 4
     },
     "contract/schema/runtime-package.json": {
       "7b7a54eca0e7fab4254770bea5245fb39f997e5e4c457b8c2cb07deaeb5a0fae": 1
@@ -249,7 +251,8 @@
     "crates/wire/vis-contract/src/media_gen.rs": {
       "90be65bf050bc565eb934eadf26bc153c1651607aa6d3d9ba71b8a9bde34db88": 1,
       "eb80109dd8a46b8ac031df824b0a3d04ec44df6f272265ccbe68e5accc8bb403": 1,
-      "599aee43e418ac632a642c77a89b7277d1321a137f9ea752a8dfcafe01653cbe": 1
+      "599aee43e418ac632a642c77a89b7277d1321a137f9ea752a8dfcafe01653cbe": 1,
+      "f12b4ab9187fc1e70d5db0c2bc7d91e5e9798639f357967ae7b5409120465896": 1
     }
   },
   "other": {
@@ -272,11 +275,13 @@
     "apps/vis-companion/src/components/ChatContent.ramp.test.tsx": 1,
     "apps/vis-companion/src/components/ChatContent.test.tsx": 23,
     "apps/vis-companion/src/components/ChatContent.tsx": 13,
+    "apps/vis-companion/src/components/CodeArtifact.test.tsx": 1,
     "apps/vis-companion/src/components/ExecutionTrace.test.tsx": 15,
     "apps/vis-companion/src/components/LivePrimitives.test.tsx": 1,
     "apps/vis-companion/src/components/ViewDetail.test.tsx": 1,
     "apps/vis-companion/src/dev/rich-activity.ts": 5,
     "apps/vis-companion/src/dev/story-data.ts": 4,
+    "apps/vis-companion/src/lib/artifacts.test.ts": 1,
     "apps/vis-companion/src/lib/attachments.test.ts": 1,
     "apps/vis-companion/src/lib/private-links.ts": 1,
     "apps/vis-companion/src/lib/running-turn.test.ts": 7,
