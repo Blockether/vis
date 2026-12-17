@@ -31,8 +31,8 @@ pub(crate) fn task_label(request: &crate::ShellRequest, max: usize) -> String {
     command_label(&request.command, max)
 }
 
-fn row(task: &Task, snapshot: &ProcessSnapshot) -> Value {
-    let (state, ended, failed) = match &snapshot.state {
+fn row(task: &Task, state: &ProcessState) -> Value {
+    let (state, ended, failed) = match state {
         ProcessState::Running => ("running", None, false),
         ProcessState::Exited {
             exit: 0,
@@ -81,6 +81,8 @@ pub(crate) fn call(tools: &Tools<'_>, session: &str, request: WorkCall) -> Resul
     rows.sort_by_key(|task| task.started.started_at);
     let snapshot = |task: &Task| processes.snapshot(&task.started.process).map_err(sdk_error);
     let running = |snap: &ProcessSnapshot| matches!(snap.state, ProcessState::Running);
+    // A list needs the state alone. A snapshot reads whole logs.
+    let state = |task: &Task| processes.process_state(&task.started.process).map_err(sdk_error);
     match request {
         WorkCall::OwnerEnded => {
             let mut failure = None;
@@ -101,14 +103,14 @@ pub(crate) fn call(tools: &Tools<'_>, session: &str, request: WorkCall) -> Resul
             let tasks = rows
                 .into_iter()
                 .filter(|task| !task.ack)
-                .map(|task| snapshot(task).map(|snap| row(task, &snap)))
+                .map(|task| state(task).map(|state| row(task, &state)))
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(json!({"tasks":tasks}))
         }
         WorkCall::Resources => {
             let mut resources = std::collections::BTreeMap::new();
             for task in rows {
-                if !task.resource_stopped && running(&snapshot(task)?) {
+                if !task.resource_stopped && matches!(state(task)?, ProcessState::Running) {
                     resources.insert(&task.alias, json!({
                         "id":task.alias,"kind":"shell","label":task_label(&task.request,48),
                         "detail":task.request.command,"pid":task.started.pid,"owner":"foundation-core",
@@ -149,7 +151,7 @@ pub(crate) fn call(tools: &Tools<'_>, session: &str, request: WorkCall) -> Resul
             };
             let snap = snapshot(task)?;
             match request {
-                WorkCall::Task { .. } => Ok(json!({"task":row(task,&snap)})),
+                WorkCall::Task { .. } => Ok(json!({"task":row(task,&snap.state)})),
                 WorkCall::TaskLog(_) => Ok(json!({"lines":lines(&snap)})),
                 WorkCall::TaskAcknowledge(_) => {
                     let ended = !running(&snap);
