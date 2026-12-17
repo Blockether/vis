@@ -262,6 +262,7 @@ describe('native composer input', () => {
       });
     });
     expect(composer.value).toMatch(/^Before \[Pasted #1[^\]]*\] after$/);
+    expect(composer.querySelector('[data-mark]')?.textContent).toBe('Pasted #1');
   });
 
   it('keeps consecutive pastes together before the suffix and preserves authored spaces on removal', () => {

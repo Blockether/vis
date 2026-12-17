@@ -87,7 +87,7 @@ describe('a queued message delivered into the turn', () => {
     expect(band?.textContent).not.toContain('vis-paste');
     expect(band?.querySelector('details')).toBeNull();
     const chip = band?.querySelector('[data-paste] button');
-    expect(chip?.textContent).toBe('Pasted #1 · 1 line · 40B');
+    expect(chip?.textContent).toBe('Pasted #1');
     expect(chip?.getAttribute('aria-expanded')).toBe('false');
     expect(band?.querySelector('[data-paste] code')?.textContent).toBe(paste);
     expect(band?.textContent).toContain('PIN THE SDK!');
@@ -119,7 +119,7 @@ describe('a queued message delivered into the turn', () => {
     expect(chip.parentElement?.querySelectorAll('p')).toHaveLength(0);
     fireEvent.click(chip.querySelector('button') as HTMLElement);
     const panel = document.body.querySelector('[data-slot="popover-content"]') as HTMLElement;
-    expect(panel.getAttribute('aria-label')).toBe('Pasted #1 · 2 lines · 36B');
+    expect(panel.getAttribute('aria-label')).toBe('Pasted #1');
     // No header and no copy: the chip names the paste, and close is the one control.
     expect(panel.textContent).not.toContain('Pasted #1');
     expect(panel.querySelector('[data-slot="copy-button"]')).toBeNull();

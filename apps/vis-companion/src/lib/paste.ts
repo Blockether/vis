@@ -197,9 +197,8 @@ function selectedText(node: Node, range: Range): string {
   return Array.from(node.childNodes, (child) => selectedText(child, range)).join('');
 }
 
-/** The chip label of a `[Pasted #1: 4 lines, 545B]` summary: `Pasted #1 · 4 lines · 545B`. */
 export function pasteChipLabel(summary: string): string {
-  return summary.replace(/^\[|\]$/g, '').replace(/: |, /g, ' · ');
+  return summary.replace(/^\[|\]$/g, '').replace(/: .*/, '');
 }
 
 function formatBytes(bytes: number): string {
