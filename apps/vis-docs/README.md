@@ -55,7 +55,7 @@ URLs at `https://vis.blockether.com`. Embedded/live docs keep their own metadata
 | Output | Contents |
 | --- | --- |
 | Public HTML | Canonical URL, page description, Open Graph, Twitter, Blockether publisher JSON-LD, shared PNG favicons, Apple touch icon and web manifest. Titles name Vis and Blockether. Extension titles include the owner and details describe the repository in JSON-LD. Catalog navigation updates titles and canonical and social metadata. HTML is server-rendered. |
-| Icons | Run `node apps/vis-docs/brand.mjs` from the repo root to rebuild the Vis logos, native icons and launch screens. The browser, touch and manifest icons reuse `apps/vis-companion/public/vis-logo.png` with the same proportions and transparency. `vis-icon-*` PNGs, `vis-icon.ico`, `vis.webmanifest` and the default `/favicon.ico` use local artwork. |
+| Icons | Run `node apps/vis-docs/brand.mjs` from the repo root to rebuild the Vis logos, native icons and launch screens. The browser, touch and manifest icons reuse `apps/vis-companion/public/vis-logo.png` with the same proportions and transparency. `vis-cut-*` browser PNGs, `vis-icon-*` manifest PNGs, `vis-cut.ico`, `vis.webmanifest` and the default `/favicon.ico` use local artwork. |
 | Link previews | Separate opaque 1200×630 PNG with margins and declared dimensions. |
 | `/robots.txt` | Points to `/sitemap.xml`, which lists generated `/sitemap-docs.xml`, `/sitemap-python-sdk.xml` and live `/extensions/sitemap.xml`. Filter URLs and duplicate index pages are excluded. |
 | `/llms.txt` | Indexes manual Markdown and generated API HTML. Each manual page has a `.md` URL and HTML alternate link. |

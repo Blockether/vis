@@ -126,7 +126,7 @@ for (const size of [16, 32, 48, 180, 192, 512]) {
   await sharp(companionIcon)
     .resize(size, size, { fit: 'contain', background: '#00000000' })
     .png()
-    .toFile(fileURLToPath(new URL(`vis-icon-${size}.png`, dist)));
+    .toFile(fileURLToPath(new URL(`${size < 192 ? 'vis-cut' : 'vis-icon'}-${size}.png`, dist)));
 }
 
 // Only link previews use opaque, full-resolution artwork.
@@ -141,7 +141,7 @@ await sharp(logo)
   .extend({ left: 200, right: 200, top: 75, bottom: 75, background: '#ffffff' })
   .png()
   .toFile(fileURLToPath(new URL('assets/social-preview.png', dist)));
-const favicon = await readFile(new URL('vis-icon-32.png', dist));
+const favicon = await readFile(new URL('vis-cut-32.png', dist));
 const ico = Buffer.alloc(22);
 ico.writeUInt16LE(1, 2);
 ico.writeUInt16LE(1, 4);
@@ -151,9 +151,9 @@ ico.writeUInt16LE(1, 10);
 ico.writeUInt16LE(32, 12);
 ico.writeUInt32LE(favicon.length, 14);
 ico.writeUInt32LE(22, 18);
-await writeFile(new URL('vis-icon.ico', dist), Buffer.concat([ico, favicon]));
+await writeFile(new URL('vis-cut.ico', dist), Buffer.concat([ico, favicon]));
 // Keep the standard fallback for browsers that request it without a link declaration.
-await cp(new URL('vis-icon.ico', dist), new URL('favicon.ico', dist));
+await cp(new URL('vis-cut.ico', dist), new URL('favicon.ico', dist));
 await writeFile(
   new URL('vis.webmanifest', dist),
   JSON.stringify({

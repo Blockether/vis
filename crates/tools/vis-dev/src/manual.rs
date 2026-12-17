@@ -787,6 +787,19 @@ fn extension_center(site: &Site) -> Option<(&str, &str)> {
     ))
 }
 
+fn quickstart_links(out: &mut String, page: &Page, mode: Mode, links: &Value) {
+    let href = mode.href(&page.slug);
+    for heading in &page.toc {
+        if let Some(label) = string(links, &heading.id) {
+            out.push_str(&format!(
+                "<a data-step href=\"{href}#{}\">{}</a>",
+                heading.id,
+                esc(&label)
+            ));
+        }
+    }
+}
+
 fn nav_html(site: &Site, active: &str, mode: Mode) -> String {
     let mut sections: Vec<Option<&str>> = vec![None];
     for page in &site.pages {
@@ -819,10 +832,9 @@ fn nav_html(site: &Site, active: &str, mode: Mode) -> String {
             } else {
                 ""
             };
-            let _ = write!(
-                out,
-                "<details class=\"more-guides\"{open}><summary>More guides</summary>"
-            );
+            out.push_str("<details class=\"more-guides\"");
+            out.push_str(open);
+            out.push_str("><summary>More guides</summary>");
         }
         if let Some(section) = section {
             let _ = write!(out, "<div class=\"nav-sec\">{}</div>", esc(section));
@@ -854,17 +866,7 @@ fn nav_html(site: &Site, active: &str, mode: Mode) -> String {
                 if page.slug == "quickstart"
                     && let Some(links) = site.info.get("quickstart-links")
                 {
-                    for heading in &page.toc {
-                        if let Some(label) = string(links, &heading.id) {
-                            let _ = write!(
-                                out,
-                                "<a data-step href=\"{}#{}\">{}</a>",
-                                mode.href(&page.slug),
-                                heading.id,
-                                esc(&label)
-                            );
-                        }
-                    }
+                    quickstart_links(&mut out, page, mode, links);
                     continue;
                 }
                 let class = if page.slug == active {
@@ -966,7 +968,7 @@ fn page_html(site: &Site, chrome: &Chrome, page: &Page) -> String {
             let _ = write!(
                 out,
                 "<link rel=\"icon\" href=\"{}\"><style>{}</style>",
-                asset("favicon.png"),
+                asset("favicon.png?cut"),
                 chrome.css
             );
         }

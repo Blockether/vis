@@ -78,12 +78,12 @@ export function metadataHead({
     meta('description', description) +
     meta('robots', noindex ? 'noindex, follow' : 'index, follow, max-image-preview:large') +
     `<link data-discovery rel="canonical" href="${escape(url)}">` +
-    // New filenames avoid cached white-backed icons, including Safari's touch-icon cache.
-    '<link data-discovery rel="icon" type="image/x-icon" sizes="32x32" href="/vis-icon.ico">' +
-    '<link data-discovery rel="icon" type="image/png" sizes="48x48" href="/vis-icon-48.png">' +
-    '<link data-discovery rel="icon" type="image/png" sizes="32x32" href="/vis-icon-32.png">' +
-    '<link data-discovery rel="icon" type="image/png" sizes="16x16" href="/vis-icon-16.png">' +
-    '<link data-discovery rel="apple-touch-icon" sizes="180x180" href="/vis-icon-180.png">' +
+    // Distinct CUT filenames avoid cached pre-rebrand icons, including Safari's touch-icon cache.
+    '<link data-discovery rel="icon" type="image/x-icon" sizes="32x32" href="/vis-cut.ico">' +
+    '<link data-discovery rel="icon" type="image/png" sizes="48x48" href="/vis-cut-48.png">' +
+    '<link data-discovery rel="icon" type="image/png" sizes="32x32" href="/vis-cut-32.png">' +
+    '<link data-discovery rel="icon" type="image/png" sizes="16x16" href="/vis-cut-16.png">' +
+    '<link data-discovery rel="apple-touch-icon" sizes="180x180" href="/vis-cut-180.png">' +
     '<link data-discovery rel="manifest" href="/vis.webmanifest">' +
     '<link data-discovery rel="sitemap" type="application/xml" href="/sitemap.xml">' +
     '<link data-discovery rel="alternate" type="text/plain" title="LLM documentation index" href="/llms.txt">' +

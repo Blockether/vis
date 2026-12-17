@@ -79,11 +79,11 @@ export async function verifyDeployment(hostname) {
       }
       for (const path of [
         '/favicon.ico',
-        '/vis-icon.ico',
-        '/vis-icon-16.png',
-        '/vis-icon-32.png',
-        '/vis-icon-48.png',
-        '/vis-icon-180.png',
+        '/vis-cut.ico',
+        '/vis-cut-16.png',
+        '/vis-cut-32.png',
+        '/vis-cut-48.png',
+        '/vis-cut-180.png',
         '/vis-icon-192.png',
         '/vis-icon-512.png',
         '/assets/social-preview.png',

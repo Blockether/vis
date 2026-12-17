@@ -36,10 +36,10 @@ test('every generated document has canonical metadata, an accessible icon and a 
       descriptions.add(description);
       expect(d.title).toMatch(/ · Vis · Blockether$/);
       expect(d.querySelector('link[rel="icon"][sizes="48x48"]').getAttribute('href')).toBe(
-        '/vis-icon-48.png',
+        '/vis-cut-48.png',
       );
       expect(d.querySelector('link[rel="icon"][type="image/x-icon"]').getAttribute('href')).toBe(
-        '/vis-icon.ico',
+        '/vis-cut.ico',
       );
       expect(d.querySelector('a[href="https://blockether.com"]')).not.toBeNull();
       expect(d.querySelector('meta[property="og:url"]').content).toBe(canonical);
@@ -106,7 +106,7 @@ test.each([16, 32, 48, 180, 192, 512])(
     try {
       const href = companion.window.document.querySelector('link[rel="icon"]').getAttribute('href');
       const source = readFileSync('../vis-companion/public' + href);
-      const name = `vis-icon-${size}.png`;
+      const name = `${size < 192 ? 'vis-cut' : 'vis-icon'}-${size}.png`;
       const actual = readFileSync('dist/' + name);
       expect(await sharp(actual).metadata()).toMatchObject({
         width: size,
@@ -133,7 +133,7 @@ test.each([16, 32, 48, 180, 192, 512])(
 );
 
 test('the ICO embeds the transparent 32-bit favicon with a matching directory', async () => {
-  const ico = readFileSync('dist/vis-icon.ico');
+  const ico = readFileSync('dist/vis-cut.ico');
   expect(readFileSync('dist/favicon.ico')).toEqual(ico);
   expect(ico.readUInt16LE(2)).toBe(1);
   expect(ico.readUInt16LE(4)).toBe(1);
@@ -142,7 +142,7 @@ test('the ICO embeds the transparent 32-bit favicon with a matching directory', 
   expect(ico.readUInt16LE(12)).toBe(32);
   expect(ico.readUInt32LE(14)).toBe(ico.length - 22);
   expect(ico.readUInt32LE(18)).toBe(22);
-  expect(ico.subarray(22)).toEqual(readFileSync('dist/vis-icon-32.png'));
+  expect(ico.subarray(22)).toEqual(readFileSync('dist/vis-cut-32.png'));
   expect(await sharp(ico.subarray(22)).metadata()).toMatchObject({ channels: 4, hasAlpha: true });
 });
 
@@ -173,11 +173,11 @@ test('docs, SDK and catalog pages replace every cached icon URL, including the t
           ),
         ].map((node) => node.getAttribute('href')),
       ).toEqual([
-        '/vis-icon.ico',
-        '/vis-icon-48.png',
-        '/vis-icon-32.png',
-        '/vis-icon-16.png',
-        '/vis-icon-180.png',
+        '/vis-cut.ico',
+        '/vis-cut-48.png',
+        '/vis-cut-32.png',
+        '/vis-cut-16.png',
+        '/vis-cut-180.png',
         '/vis.webmanifest',
       ]);
     } finally {
@@ -254,7 +254,7 @@ test('catalog SSR supplies item-specific metadata and never turns metadata into 
     expect(d.title).toBe(item.repository.toLowerCase() + ' · Vis · Blockether');
     expect(d.querySelectorAll('head script')).toHaveLength(1);
     expect(d.querySelector('link[rel="icon"][sizes="48x48"]').getAttribute('href')).toBe(
-      '/vis-icon-48.png',
+      '/vis-cut-48.png',
     );
   } finally {
     dom.window.close();
