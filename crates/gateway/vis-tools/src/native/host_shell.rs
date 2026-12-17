@@ -144,7 +144,8 @@ fn apply_launch_op(op: crate::ShellLaunchOp) -> std::io::Result<()> {
         // SAFETY: async-signal-safe calls with plain integer arguments.
         ShellLaunchOp::Setpgid => check(unsafe { libc::setpgid(0, 0) }),
         ShellLaunchOp::Umask(mask) => {
-            let mask = libc::mode_t::try_from(mask).map_err(|_| std::io::ErrorKind::InvalidInput)?;
+            let mask =
+                libc::mode_t::try_from(mask).map_err(|_| std::io::ErrorKind::InvalidInput)?;
             // SAFETY: umask cannot fail.
             unsafe { libc::umask(mask) };
             Ok(())
@@ -155,7 +156,11 @@ fn apply_launch_op(op: crate::ShellLaunchOp) -> std::io::Result<()> {
             let value = now.saturating_add(step).min(19);
             check(unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, value) })
         }
-        ShellLaunchOp::Setrlimit { resource, soft, hard } => {
+        ShellLaunchOp::Setrlimit {
+            resource,
+            soft,
+            hard,
+        } => {
             let resource = match resource {
                 RlimitResource::As => libc::RLIMIT_AS,
                 RlimitResource::Core => libc::RLIMIT_CORE,
