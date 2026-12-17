@@ -10034,7 +10034,7 @@
         },
         "timeout_ms": {
           "type": [
-            "number",
+            "integer",
             "null"
           ],
           "description": "The process deadline in milliseconds, when it expired."
