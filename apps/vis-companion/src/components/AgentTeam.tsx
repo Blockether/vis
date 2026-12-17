@@ -4,7 +4,6 @@ import {
   useCallback,
   useContext,
   useMemo,
-  useState,
   useId,
   useSyncExternalStore,
 } from 'react';
@@ -14,6 +13,7 @@ import type { Subagent, TeamClock, TranscriptIteration, TranscriptTurn } from '.
 import { councilLine, councilMarkdown, escapeMarkdown, leadLine } from '../lib/council-markdown';
 import { answerMarkdown, outlineStatus } from '../lib/transcript-outline';
 import { SessionEventsContext } from '../lib/session-events';
+import { useChunkDisclosure } from '../lib/chunk-hold';
 import { useClock } from '../lib/clock';
 import { axisLabel, axisMarks, formatDuration as formatAgentTime } from '../lib/time-axis';
 export { axisMarks, formatAgentTime };
@@ -832,8 +832,8 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
   /** The dock owns the timeline switch of its teams; the transcript owns its own. */
   isTimeline?: boolean;
 }) {
-  const [isOwnTimeline, setOwnTimeline] = useState(false);
-  const [isOpen, setOpen] = useState(false);
+  const [isOwnTimeline, setOwnTimeline] = useChunkDisclosure('team-timeline');
+  const [isOpen, setOpen] = useChunkDisclosure('team-open');
   const body = useId();
   const line = useId();
   const now = useClock(agents.some((agent) => agent.status === 'running') || (leader != null && leader.end == null));

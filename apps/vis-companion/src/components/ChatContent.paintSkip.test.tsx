@@ -2,6 +2,7 @@ import { useChunkDisclosure } from '../lib/chunk-hold';
 // @vitest-environment jsdom
 import { act, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TurnAgents } from './AgentTeam';
 import { AssistantMessage, TranscriptChunk } from './ChatContent';
 import type { TranscriptTurn } from '../lib/types';
 
@@ -679,6 +680,29 @@ describe('the turn beside the one being read is never skipped', () => {
     } finally {
       selection.removeAllRanges();
     }
+  });
+
+  it('restores the team timeline when its turn scrolls back into view', () => {
+    const member = {
+      session_id: 'a', team_id: 'turn', task: 'Task', status: 'completed' as const,
+      parent_id: 'p', leader_id: 'p', iteration_budget: 4, iterations_used: 1,
+      created_at: 1_700_000_000_000, finished_at: 1_700_000_005_000,
+    };
+    const { container, getByRole } = render(
+      <TranscriptChunk live={false}>
+        <TurnAgents agents={[member, { ...member, session_id: 'b' }]} onOpen={vi.fn()} />
+      </TranscriptChunk>,
+    );
+    const chunk = container.firstElementChild as HTMLElement;
+    layout(chunk, 600, 300);
+    const timeline = () => getByRole('button', { name: 'Timeline' });
+    const first = timeline();
+    act(() => first.click());
+    expect(first).toHaveAttribute('aria-pressed', 'true');
+    act(() => nearby(chunk, false));
+    expect(first.isConnected).toBe(false);
+    act(() => nearby(chunk, true));
+    expect(timeline()).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('restores a turn disclosure after its entire chunk unmounts', () => {
