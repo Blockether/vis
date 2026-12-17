@@ -13,6 +13,7 @@ it('renders a leading command beside a paste without changing the text', () => {
   expect(chips).toHaveLength(2);
   for (const chip of chips) {
     expect(chip).toHaveClass('inline-flex', 'h-4', 'border-transparent', 'py-px', 'items-center');
+    expect(chip).not.toHaveClass('mx-0.5');
     expect(chip.querySelector('svg')).toHaveClass('size-3');
   }
   expect(container.querySelector('[data-paste] button')?.textContent).toContain('Pasted #2');
@@ -92,6 +93,7 @@ describe('a queued message delivered into the turn', () => {
     expect(band?.textContent).toContain('Compare with this [paste 3 lines]');
     expect(band?.textContent).not.toContain('raw paste');
     expect(band?.textContent).toContain('Image #1');
+    expect(band?.querySelector('[data-image] button')).not.toHaveClass('mx-0.5');
     expect(band?.querySelector('[data-image] button')).toHaveClass('h-4', 'border-transparent', 'align-top');
   });
 

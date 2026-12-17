@@ -6383,7 +6383,7 @@ function InlineChip({
         }}
         className={kind === 'council'
           ? `whitespace-nowrap max-sm:max-w-full max-sm:truncate max-sm:min-h-11 hover:underline focus-visible:outline-accent ${muted ? 'font-normal text-you-role' : 'font-semibold text-accent-ink'}`
-          : inlineChip({ className: 'mx-0.5 hover:underline aria-expanded:underline focus-visible:outline-2 focus-visible:outline-accent' })}
+          : inlineChip({ className: 'mr-0.5 hover:underline aria-expanded:underline focus-visible:outline-2 focus-visible:outline-accent' })}
       >
         {icon}
         {replyIcon ? <ReplyIcon className="size-3.5" /> : label}
