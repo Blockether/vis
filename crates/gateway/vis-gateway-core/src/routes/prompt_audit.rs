@@ -420,7 +420,7 @@ async fn rendered(
 /// A runtime or an extension passes its bound session. It may read and write the audit
 /// of that session and of the session that it audits.
 fn caller(req: &Request, facts: &SessionFacts, auditor: Option<&str>) -> Result<(), ApiError> {
-    let Some(caller) = req.headers.get("x-vis-caller-session") else {
+    let Some(caller) = req.agent_session() else {
         return Ok(());
     };
     if caller == facts.session.id || auditor == Some(caller) {
@@ -437,9 +437,10 @@ fn now(g: &Gateway) -> u64 {
 
 /// A call of a runtime or an extension bound to a session is a call of an agent.
 fn by(req: &Request) -> &'static str {
-    match req.headers.get("x-vis-caller") {
-        Some("agent") => "agent",
-        _ => "human",
+    if req.agent_session().is_some() {
+        "agent"
+    } else {
+        "human"
     }
 }
 
@@ -815,7 +816,7 @@ mod tests {
         method: &str,
         path: &str,
         payload: Option<Value>,
-        caller: Option<(&str, &str)>,
+        caller: Option<&str>,
     ) -> Result<(u16, Value), ApiError> {
         let mut request = match payload {
             Some(payload) => {
@@ -826,11 +827,8 @@ mod tests {
         request
             .headers
             .insert("x-vis-protocol", crate::contract_data::PROTOCOL.to_string());
-        if let Some((by, session)) = caller {
-            request.headers.insert("x-vis-caller", by);
-            request
-                .headers
-                .insert("x-vis-caller-session", session.to_owned());
+        if let Some(session) = caller {
+            request = request.with_agent_session(session);
         }
         let reply = g.handle(request).await;
         Ok((reply.status, body(&reply)))
@@ -905,6 +903,29 @@ mod tests {
     }
 
     #[test]
+    fn socket_headers_do_not_set_audit_provenance() {
+        let world = World::with_rules("rules");
+        let g = gateway(&world);
+        let path = format!("/v1/sessions/{LEADER}/prompt-audit/decisions");
+        for session in [LEADER, OTHER] {
+            let mut req = Request::new("POST", &path).with_body(
+                json!({
+                    "variant":"alpha/leader/interactive","key":"vis | Common rules","verdict":"keep"
+                })
+                .to_string()
+                .into_bytes(),
+            );
+            req.headers
+                .insert("x-vis-protocol", crate::contract_data::PROTOCOL.to_string());
+            req.headers.insert("x-vis-caller", "agent");
+            req.headers.insert("x-vis-caller-session", session);
+            let reply = crate::testing::ready(g.handle(req));
+            assert_eq!(reply.status, 200);
+            assert_eq!(body(&reply)["by"], "human");
+        }
+    }
+
+    #[test]
     fn an_agent_call_records_an_agent_decision_and_another_session_is_refused() {
         let world = World::with_rules("rules");
         let g = gateway(&world);
@@ -915,14 +936,9 @@ mod tests {
             "verdict": "rewrite",
             "note": "too long",
         });
-        let (status, row) = crate::testing::ready(call(
-            &g,
-            "POST",
-            &path,
-            Some(decide.clone()),
-            Some(("agent", LEADER)),
-        ))
-        .unwrap();
+        let (status, row) =
+            crate::testing::ready(call(&g, "POST", &path, Some(decide.clone()), Some(LEADER)))
+                .unwrap();
         assert_eq!(status, 200);
         assert_eq!(row["by"], "agent");
         assert_eq!(row["verdict"], "rewrite");
@@ -939,7 +955,7 @@ mod tests {
             "POST",
             &path,
             Some(json!({"variant":"alpha/leader/interactive","key":"vis | Common rules","verdict":"rewrite"})),
-            Some(("agent", OTHER)),
+            Some(OTHER),
         ))
         .unwrap();
         assert_eq!(status, 403);
@@ -985,11 +1001,7 @@ mod tests {
         request
             .headers
             .insert("x-vis-protocol", crate::contract_data::PROTOCOL.to_string());
-        request.headers.insert("x-vis-caller", "agent");
-        request
-            .headers
-            .insert("x-vis-caller-session", caller.to_owned());
-        crate::testing::ready(g.handle(request))
+        crate::testing::ready(g.handle(request.with_agent_session(caller)))
     }
 
     #[test]

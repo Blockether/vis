@@ -11,7 +11,7 @@ pub(super) const ROUTES: super::Area = &[(Method::Post, "/v1/sessions/:sid/revie
 
 fn review<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        if req.headers.get("x-vis-caller-session").is_some() {
+        if req.agent_session().is_some() {
             return Err(ApiError::new(
                 403,
                 "forbidden-session",

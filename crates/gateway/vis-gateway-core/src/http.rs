@@ -82,6 +82,7 @@ pub struct Request {
     pub headers: Headers,
     pub peer: Peer,
     owned_stdio: bool,
+    agent_session: Option<String>,
     pub(super) admission: Option<crate::Admission>,
     body: InputBody,
     gzip: bool,
@@ -111,6 +112,7 @@ impl Request {
             headers: Headers::default(),
             peer: Peer::default(),
             owned_stdio: false,
+            agent_session: None,
             admission: None,
             body: InputBody::Absent,
             gzip: false,
@@ -123,6 +125,17 @@ impl Request {
     pub fn owned_stdio(mut self) -> Self {
         self.owned_stdio = true;
         self
+    }
+
+    /// Record the host-bound session of a native agent. This grants no transport access.
+    /// Never populate it from socket headers or guest input.
+    pub fn with_agent_session(mut self, session: &str) -> Self {
+        self.agent_session = Some(session.into());
+        self
+    }
+
+    pub fn agent_session(&self) -> Option<&str> {
+        self.agent_session.as_deref()
     }
 
     pub(crate) fn is_owned_stdio(&self) -> bool {

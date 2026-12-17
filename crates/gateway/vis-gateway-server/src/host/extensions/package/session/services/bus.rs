@@ -559,11 +559,7 @@ fn agent_request(frame: &Value, sid: &str) -> Result<vis_gateway_core::Request, 
     if let Some(query) = frame.get("query").and_then(Value::as_str) {
         request.raw_query = Some(query.to_owned());
     }
-    request.headers.insert("x-vis-caller", "agent");
-    request
-        .headers
-        .insert("x-vis-caller-session", sid.to_owned());
-    Ok(request)
+    Ok(request.with_agent_session(sid))
 }
 
 /// Forward a request admitted by the guards above and read its JSON answer.
@@ -881,8 +877,7 @@ mod tests {
         let request = agent_request(&frame, "own").unwrap();
         assert_eq!(request.method, "POST");
         assert_eq!(request.path, "/v1/sessions/own/prompt-audit/decisions");
-        assert_eq!(request.headers.get("x-vis-caller"), Some("agent"));
-        assert_eq!(request.headers.get("x-vis-caller-session"), Some("own"));
+        assert_eq!(request.agent_session(), Some("own"));
     }
     use serde_json::json;
 
