@@ -35,7 +35,7 @@ def shape_text(mapping: Mapping[Any, Any]) -> str:
     """`Shape: {key: type, ...}` for at most 40 keys."""
     items = (
         list(dict.items(mapping))
-        if isinstance(mapping, dict)
+        if type(mapping) is dict
         else list(mapping.items())
     )
     parts = [f"{key}: {type_name(value)}" for key, value in items[:_SHAPE_KEYS]]
@@ -63,13 +63,10 @@ class _Record(dict[str, Any]):
     def __init__(self, *__vis_args__: Any, **__vis_kwargs__: Any) -> None:
         # A record takes its fields once. The text slot is unset only before
         # that, so a second `__init__` is a write and gets the read-only refusal.
-        try:
-            object.__getattribute__(self, "__vis_text__")
-        except AttributeError:
-            dict.__init__(self, *__vis_args__, **__vis_kwargs__)
-            object.__setattr__(self, "__vis_text__", None)
-        else:
+        if hasattr(self, "__vis_text__"):
             self.__vis_read_only__()
+        super().__init__(*__vis_args__, **__vis_kwargs__)
+        object.__setattr__(self, "__vis_text__", None)
 
     def __dir__(self) -> list[str]:
         # `dir(r)` is how a reader finds the fields.
@@ -86,13 +83,15 @@ class _Record(dict[str, Any]):
     def __getitem__(self, __vis_key__: object, /) -> Any:
         if not isinstance(__vis_key__, str):
             raise TypeError(f"{type(self).__name__} field name must be a string")
-        return dict.__getitem__(self, __vis_key__)
+        return super().__getitem__(__vis_key__)
 
     def __getattr__(self, __vis_name__: str) -> Any:
         # Reached only after normal lookup fails: answer the field, or name the
         # real fields, so a guessed attribute corrects itself.
-        if dict.__contains__(self, __vis_name__):
-            return dict.__getitem__(self, __vis_name__)
+        if __vis_name__ == "__vis_text__":
+            raise AttributeError(__vis_name__)
+        if __vis_name__ in self.keys():
+            return self[__vis_name__]
         raise AttributeError(self.__vis_missing_field__(__vis_name__))
 
     def __vis_read_only__(self, *__vis_args__: Any, **__vis_kwargs__: Any) -> Never:
@@ -119,7 +118,7 @@ class _Record(dict[str, Any]):
 
     def __vis_shown__(self) -> dict[str, Any]:
         # The fields that print: a record omits its empty ones (Blockether/vis#520).
-        return {__k__: __v__ for __k__, __v__ in dict.items(self) if __v__ is not None}
+        return {__k__: __v__ for __k__, __v__ in self.items() if __v__ is not None}
 
     def __repr__(self) -> str:
         # A record prints as the map it is, so `r["key"]` reads as plainly as
@@ -137,7 +136,7 @@ class _Record(dict[str, Any]):
             make_record,
             (
                 type(self).__vis_object__,
-                dict(dict.items(self)),
+                dict(self.items()),
                 type(self).__vis_sequence_field__,
                 self.__vis_text__,
             ),
@@ -153,12 +152,12 @@ class _SequenceRecord(_Record):
     def __vis_rows__(self) -> list[Any] | tuple[Any, ...]:
         key = type(self).__vis_sequence_field__
         assert key is not None
-        return dict.__getitem__(self, key)
+        return super().__getitem__(key)
 
     def __getitem__(self, __vis_key__: Any, /) -> Any:
         if not isinstance(__vis_key__, str):
             return self.__vis_rows__()[__vis_key__]
-        return dict.__getitem__(self, __vis_key__)
+        return super().__getitem__(__vis_key__)
 
     def __iter__(self) -> Iterator[Any]:
         return iter(self.__vis_rows__())
@@ -189,7 +188,10 @@ def _pprint_record(
 
 
 def _register_pprint() -> None:
-    import pprint
+    try:
+        import pprint
+    except ImportError:
+        return
 
     dispatch = getattr(pprint.PrettyPrinter, "_dispatch", None)
     if isinstance(dispatch, dict) and hasattr(pprint.PrettyPrinter, "_pprint_dict"):

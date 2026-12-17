@@ -82,8 +82,24 @@ class ComputedGreeting:
         return len(self.text)
 
 
+from functools import cached_property
+
+@dataclass(frozen=True)
+class CachedGreeting:
+    text: str
+
+    @cached_property
+    def length(self):
+        return len(self.text)
+
+    def __str__(self):
+        return str(self.length)
+
+
 class Greetings(Greetings):
     async def greet(self, name, *, suffix=(), prefix="Hello"):
+        if name == "Ewa":
+            return CachedGreeting(name)
         if name == "Grace":
             return DisplayGreeting(name, len(name))
         if name == "Lin":
@@ -180,6 +196,14 @@ class Greetings(Greetings):
         json!({
             "__vis_object__": "ComputedGreeting",
             "__vis_attrs__": {"text":"Lin", "length":3}
+        })
+    );
+    assert_eq!(
+        greet(json!({"name":"Ewa"})).await.unwrap(),
+        json!({
+            "__vis_object__": "CachedGreeting",
+            "__vis_attrs__": {"text":"Ewa", "length":3},
+            "__vis_text__": "3"
         })
     );
     drop(extensions);
