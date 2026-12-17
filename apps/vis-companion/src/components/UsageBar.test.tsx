@@ -68,6 +68,9 @@ it('controls sleep from the footer and distinguishes mode from the system hold',
   fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
   status.mockResolvedValue({ keep_awake: 'active' });
   fireEvent.click(coffee);
+  // Reopening keeps the known mode while it reads again, so the menu never flashes Loading.
+  expect(screen.queryByText('Loading…')).toBeNull();
+  expect(screen.getByRole('button', { name: /Agent Stay awake/, pressed: true })).toBeTruthy();
   await waitFor(() => expect(coffee.title).toContain('Active.'));
   expect(await screen.findByRole('button', { name: /Agent Stay awake/, pressed: true })).toBeTruthy();
 });

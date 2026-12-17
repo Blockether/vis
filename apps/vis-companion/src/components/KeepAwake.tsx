@@ -25,17 +25,17 @@ export function KeepAwake({ client }: { client: GatewayClient }) {
   const panel = useRef<HTMLDivElement>(null);
   const keyDown = useDialogFocus(panel, () => setOpen(false), undefined, open);
 
+  // Read the mode on mount and again on each open. Keep the last value meanwhile, so the menu never flickers.
   useEffect(() => {
-    if (!open) return;
     const controller = new AbortController();
     const { signal } = controller;
     void client.setting('keep_awake', signal).then(({ value, description }) => {
       if (signal.aborted) return;
       setAbout(description);
       if (typeof value === 'string' && choices.some(([id]) => id === value)) setMode(value);
-      else setError('Sleep mode unavailable');
+      else if (open) setError('Sleep mode unavailable');
     }).catch(() => {
-      if (!signal.aborted) setError('Sleep mode unavailable');
+      if (!signal.aborted && open) setError('Sleep mode unavailable');
     });
     return () => controller.abort();
   }, [client, open]);
@@ -81,7 +81,7 @@ export function KeepAwake({ client }: { client: GatewayClient }) {
     <ButtonBase type="button" aria-label={label} aria-haspopup="dialog" aria-expanded={open}
       title={`${label}: ${state}. The screen can still turn off.`}
       className="app-focus-ring flex h-full shrink-0 items-center justify-center px-2 hover:bg-hover aria-expanded:bg-hover"
-      onClick={() => { setError(''); setMode(undefined); setAboutShown(false); setOpen(true); }}>
+      onClick={() => { setError(''); setAboutShown(false); setOpen(true); }}>
       <KeepAwakeIcon />
     </ButtonBase>
     <Popover open={open} onOpenChange={setOpen}>
