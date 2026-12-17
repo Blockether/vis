@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use std::rc::Rc;
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request,
-    extensions::{Channel, Host, Keybinding, Reload, ReloadTarget},
+    extensions::{Channel, Host, Keybinding, Reload, ReloadTarget, client},
     ports::Readiness,
     services::{ApiFuture, Services, ShellHost, WorkCall},
     store::{Session, SessionFacts, Store, StoreFuture},
@@ -411,6 +411,38 @@ fn lease_owns_manifest_and_result_and_disconnect_wakes_pending_call() {
     ready(g.release_lease_resources(vec![a]));
     assert_eq!(ready(lost).unwrap_err().status, 410);
     assert!(registry.declarations(SID).is_empty());
+}
+
+#[test]
+fn a_time_unit_in_a_parameter_name_loads_with_a_warning() {
+    let g = setup();
+    let a = lease(&g, "a");
+    let mut d = declaration();
+    d["extensions"][0]["symbols"][0]["params"] = json!(["text", "timeout_ms", "wait_secs"]);
+    let manifest = client::Manifest::check(d.clone(), &Default::default()).unwrap();
+    let warnings = manifest.warnings();
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    let (extension, text) = &warnings[0];
+    assert_eq!(extension, "fixture");
+    assert!(
+        text.contains("fixture.echo") && text.contains("timeout_ms") && text.contains("seconds"),
+        "{text}"
+    );
+    assert!(
+        client::Manifest::check(declaration(), &Default::default())
+            .unwrap()
+            .warnings()
+            .is_empty()
+    );
+    call(
+        &g,
+        "PUT",
+        &format!("/v1/sessions/{SID}/client-extensions"),
+        &a,
+        d,
+        200,
+    );
+    assert_eq!(g.services().client_extensions.declarations(SID).len(), 1);
 }
 
 #[test]

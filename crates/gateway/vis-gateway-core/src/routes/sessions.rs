@@ -719,9 +719,18 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
         };
         if is_new {
             if let Some((owner, manifest)) = registration.filter(|_| g.has_named_lease(req)) {
+                let warnings = manifest.warnings();
                 g.services()
                     .client_extensions
                     .attach_new(s.session.id.clone(), owner, manifest);
+                for (extension, text) in warnings {
+                    g.extension_notice(
+                        &extension,
+                        Some(&s.session.id),
+                        json!({"text": text, "level": "warn", "title": "Extension parameter name"}),
+                    )
+                    .await?;
+                }
             }
             g.services().events.created(&s);
             g.services().sessions.warm_prompt(&s);

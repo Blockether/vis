@@ -179,6 +179,12 @@ impl Manifest {
         check_names(&specs, &by_name, existing)?;
         Ok(Self(specs))
     }
+
+    /// Load warnings as `(extension name, text)`: parameter names with a time unit.
+    #[must_use]
+    pub fn warnings(&self) -> Vec<(String, String)> {
+        validate::duration_warnings(&self.0)
+    }
 }
 
 fn by_name(specs: &[Value]) -> BTreeMap<&str, &Value> {
@@ -233,13 +239,14 @@ impl Registry {
     }
 
     /// Replace the registration with an extension of the old declaration set.
+    /// Returns load warnings as `(extension name, text)`.
     pub fn register(
         &self,
         sid: String,
         owner: String,
         wire: Value,
         existing: &Names,
-    ) -> Result<(), ApiError> {
+    ) -> Result<Vec<(String, String)>, ApiError> {
         let specs = validate::manifest(wire)?;
         let mut all = self.0.borrow_mut();
         let prior = all.get_mut(&sid);
@@ -261,6 +268,7 @@ impl Registry {
             ));
         }
         check_names(&specs, &by_name, existing)?;
+        let warnings = validate::duration_warnings(&specs);
         if let Some(r) = prior {
             r.specs = specs;
         } else {
@@ -275,7 +283,7 @@ impl Registry {
                 },
             );
         }
-        Ok(())
+        Ok(warnings)
     }
 
     pub fn declarations(&self, sid: &str) -> Vec<Value> {

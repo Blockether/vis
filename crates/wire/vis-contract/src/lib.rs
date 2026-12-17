@@ -13,6 +13,7 @@ pub mod relay {
 
 mod limits_gen;
 pub use limits_gen::MAX_SSE_FRAME_BYTES;
+pub mod naming;
 pub mod routes;
 mod routes_gen;
 pub mod shell;

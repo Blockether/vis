@@ -64,6 +64,32 @@ fn rejects_duplicate_tools() {
     assert!(manifest::declaration(&extension, json!({})).is_err());
 }
 
+#[derive(Deserialize, ExtensionArgs)]
+struct Waiting {
+    #[expect(dead_code, reason = "The fixture checks only the declared name.")]
+    wait_ms: Option<u64>,
+}
+
+#[tool]
+#[expect(
+    clippy::unused_async,
+    reason = "The declaration fixture does not need a reverse service call."
+)]
+async fn waits(_cx: &CallContext, _args: Waiting) -> Result<bool> {
+    Ok(true)
+}
+
+#[test]
+fn refuses_a_time_unit_in_a_parameter_name() {
+    let extension = Extension::new().tool(waits);
+    let error = manifest::declaration(&extension, json!({})).expect_err("unit name");
+    let message = error.to_string();
+    assert!(
+        message.contains("wait_ms") && message.contains("seconds") && message.contains("timeout"),
+        "{message}"
+    );
+}
+
 #[derive(Serialize, schemars::JsonSchema)]
 #[schemars(crate = "::vis_extension::schemars")]
 struct Envelope {

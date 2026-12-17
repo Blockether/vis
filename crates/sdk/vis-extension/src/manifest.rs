@@ -54,6 +54,9 @@ pub fn tool_declaration<A: ExtensionArgs, T: JsonSchema>(id: &str, doc: &str) ->
 }
 
 fn parameter(name: &str, field: &Value, required: Option<&Value>) -> Result<Value> {
+    if let Some(problem) = vis_contract::naming::duration_parameter(name) {
+        return Err(Error::Declaration(problem));
+    }
     let mut types = std::collections::BTreeSet::new();
     json_types(field, &mut types);
     if types.is_empty() {

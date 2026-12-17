@@ -135,6 +135,16 @@ def report() -> str:
 | `detachable=False` | Keeps the tool attached to the call. |
 | `tag` | [Describes the effect](extension-design.md#choose-a-useful-tool-boundary). |
 
+### Name durations `timeout`
+
+A model or a person types tool parameters. Take a duration in seconds as a float, and name it
+`timeout`. A parameter name may not end in `_ms`, `_s`, `_sec`, `_secs` or `_seconds`.
+
+- The Rust SDK refuses such a name when it writes the manifest.
+- The gateway still loads a client extension with such a name, and shows the session a warning.
+
+Wire and stored values differ: a duration there is integer milliseconds named `<name>_ms`.
+
 ## Tool contracts
 
 Annotate inputs and returns. Use dataclasses for records and specify list and dictionary item types.

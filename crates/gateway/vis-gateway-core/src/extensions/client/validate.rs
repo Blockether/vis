@@ -214,6 +214,33 @@ pub(super) fn manifest(mut v: Value) -> Result<Vec<Value>, ApiError> {
     Ok(std::mem::take(specs))
 }
 
+/// One load warning per tool parameter whose name carries a time unit, as
+/// `(extension name, text)`. The extension still loads.
+pub(super) fn duration_warnings(specs: &[Value]) -> Vec<(String, String)> {
+    specs
+        .iter()
+        .flat_map(|d| {
+            let extension = d["name"].as_str().unwrap_or_default();
+            d["symbols"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(move |t| {
+                    let tool = t["name"].as_str().unwrap_or_default();
+                    t["params"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .filter_map(vis_contract::naming::duration_parameter)
+                        .map(move |problem| {
+                            (extension.to_owned(), format!("Tool {tool}: {problem}"))
+                        })
+                })
+        })
+        .collect()
+}
+
 pub(super) fn symbol_metadata(specs: &[Value]) -> Result<(), ApiError> {
     for tool in specs
         .iter()

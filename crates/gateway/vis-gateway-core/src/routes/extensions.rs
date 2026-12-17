@@ -172,7 +172,15 @@ fn client_api<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a
                 let names = host.names(&facts).await?;
                 let body = r.body_json().await?;
                 ensure_idle()?;
-                registry.register(sid.clone(), owner.into(), body, &names)?;
+                let warnings = registry.register(sid.clone(), owner.into(), body, &names)?;
+                for (extension, text) in warnings {
+                    g.extension_notice(
+                        &extension,
+                        Some(sid),
+                        json!({"text": text, "level": "warn", "title": "Extension parameter name"}),
+                    )
+                    .await?;
+                }
             }
             _ => {
                 let id = path_id(p, "call_id");
