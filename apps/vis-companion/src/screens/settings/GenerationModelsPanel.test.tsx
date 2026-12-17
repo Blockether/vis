@@ -17,6 +17,20 @@ function openPanel(generationModels: () => Promise<GenerationCatalog>) {
   </SettingsSection>);
 }
 
+it('finishes the same catalog probe when returning to Generation before it resolves', async () => {
+  let finish!: (catalog: GenerationCatalog) => void;
+  const generationModels = vi.fn()
+    .mockImplementationOnce(() => new Promise<GenerationCatalog>((resolve) => { finish = resolve; }))
+    .mockRejectedValue(new Error('Generation catalog busy'));
+  const client = { generationModels };
+  const view = render(<GenerationModelsPanel client={client} />);
+  view.unmount();
+  render(<GenerationModelsPanel client={client} />);
+  finish({ backends: [llama], models: [vision] });
+  expect(await screen.findByText('vision')).toBeVisible();
+  expect(generationModels).toHaveBeenCalledOnce();
+});
+
 it('refreshes an empty catalog and shows detected devices and media support', async () => {
   openPanel(vi.fn().mockResolvedValueOnce({ models: [], backends: [] }).mockResolvedValue({
     backends: [llama], models: [{ ...vision, id: 'humanizer', projector: false }, vision],

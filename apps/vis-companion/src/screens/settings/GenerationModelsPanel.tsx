@@ -7,6 +7,17 @@ import { SettingsItemList } from './SettingsSection';
 
 type Client = Pick<GatewayClient, 'generationModels'>;
 
+// The gateway runs one probe at a time, even if the tab closes mid-request.
+const probes = new WeakMap<Client, Promise<GenerationCatalog>>();
+
+function readCatalog(client: Client) {
+  const pending = probes.get(client);
+  if (pending) return pending;
+  const probe = client.generationModels().finally(() => { probes.delete(client); });
+  probes.set(client, probe);
+  return probe;
+}
+
 function backendHint({ id, available, media }: GenerationCatalog['backends'][number]) {
   if (id === 'mlx') return available ? 'Text only.' : 'Set up the MLX runtime on an Apple Silicon Mac.';
   if (!available) return 'Install matching libllama and GGML libraries on the gateway.';
@@ -27,21 +38,21 @@ export function GenerationModelsPanel({ client }: { client: Client }) {
   const [failed, setFailed] = useState(false);
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
-    const controller = new AbortController();
+    let active = true;
     setFailed(false);
     setCatalog(null);
     async function read() {
       try {
-        const result = await client.generationModels(controller.signal);
-        if (controller.signal.aborted) return;
+        const result = await readCatalog(client);
+        if (!active) return;
         if (Array.isArray(result.backends) && Array.isArray(result.models)) setCatalog(result);
         else setFailed(true);
       } catch {
-        if (!controller.signal.aborted) setFailed(true);
+        if (active) setFailed(true);
       }
     }
     void read();
-    return () => controller.abort();
+    return () => { active = false; };
   }, [client, refresh]);
 
   return (
