@@ -1,0 +1,20 @@
+name: Verifier trials
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  trial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: [quint, tamarin, miri, fuzz]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/testenv
+      - name: Check the release pin and run an offline trial
+        run: bash tools/testenv/trial.sh "${{ matrix.tool }}"
