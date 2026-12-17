@@ -466,7 +466,7 @@ fn native_shell_reaps_exits_and_enforces_deadlines_without_waiters() {
     assert_eq!(stop["snapshot"]["timed_out"], false);
     let timer = call(&mut tools, &client, "wait", json!([t, 7000]), Value::Null);
     assert_eq!(timer["snapshot"]["timed_out"], true);
-    assert_eq!(timer["snapshot"]["timeout_secs"], 1);
+    assert_eq!(timer["snapshot"]["timeout_ms"], 1000);
     tools.close();
 }
 

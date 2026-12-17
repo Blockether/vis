@@ -54,7 +54,7 @@ Example runtime snapshot, with no goal or council:
   "filesystem":{"project":{"path":"/work/vis"},"lib":{"path":"/work/lib"}},
   "access":{"jailed":false,"changes_require":"reload","filesystem":{"project":"read-write","lib":"read-only"}},
   "budget":{"input":55510,"limit":204000,"compress_at":183600},
-  "shells":{"t307":{"command":"cargo test -j2","status":"running","uptime_s":60,"idle_s":30,"unread_bytes":842,"tty":false}},
+  "shells":{"t307":{"command":"cargo test -j2","status":"running","uptime_ms":60000,"idle_ms":30000,"unread_bytes":842,"tty":false}},
   "apps":{},"extensions":{}
 }
 ```

@@ -841,13 +841,13 @@ fn shell_context_tracks_a_long_task_without_exposing_inputs() {
         running[0].row,
         json!({
             "command":"x".repeat(120), "shell":if cfg!(windows) { "pwsh" } else { "bash" }, "started_at":0,
-            "uptime_s":30, "idle_s":0, "next_offset":6, "new_bytes":6, "is_tty":true,
+            "uptime_ms":30_000, "idle_ms":0, "next_offset":6, "new_bytes":6, "is_tty":true,
         })
     );
     assert_eq!(view(&tools, "other").running.len(), 0);
     let snap = call(&mut tools, &owner, "snapshot", json!([handle]), Value::Null);
     assert_schema("shell-result", "shell_result", &snap);
-    assert_eq!(snap["idle_s"], 29);
+    assert_eq!(snap["idle_ms"], 29_500);
     assert_eq!(snap["waiting_for_input"], false);
     let page = call(
         &mut tools,
@@ -860,8 +860,8 @@ fn shell_context_tracks_a_long_task_without_exposing_inputs() {
     assert_eq!(view(&tools, "owner").running[0].row["new_bytes"], 3);
     clock.0.set(60_500);
     let row = view(&tools, "owner").running[0].row.clone();
-    assert_eq!(row["uptime_s"], 60);
-    assert_eq!(row["idle_s"], 60);
+    assert_eq!(row["uptime_ms"], 60_000);
+    assert_eq!(row["idle_ms"], 60_000);
     tools.managed_work("owner", WorkCall::OwnerEnded).unwrap();
     let closed = view(&tools, "owner");
     assert!(closed.running.is_empty());

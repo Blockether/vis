@@ -721,20 +721,22 @@ fn omitted_images_are_session_state_not_repeated_standing_or_delta_notes() {
 
 #[test]
 fn shell_updates_stay_out_of_standing_context_and_emit_only_changes() {
-    let raw = json!({"session_shells":{"t1":{"idle_s":30}},"session_extension_context":{"shells":"spoof"}});
+    let raw = json!({"session_shells":{"t1":{"idle_ms":30000}},"session_extension_context":{"shells":"spoof"}});
     let session = context::session_view(raw.as_object().unwrap());
-    assert_eq!(session["shells"]["t1"]["idle_s"], 30);
+    assert_eq!(session["shells"]["t1"]["idle_ms"], 30000);
     assert!(!context::standing_context(&session).contains_key("shells"));
     use vis_gateway_core::services::ShellUpdate;
 
     let mut update = ShellUpdate {
-        shells: [("t1".into(), json!({"idle_s":30}))].into_iter().collect(),
+        shells: [("t1".into(), json!({"idle_ms":30000}))]
+            .into_iter()
+            .collect(),
         ..ShellUpdate::default()
     };
     let mut render = shell_renderer();
     assert_eq!(render(&update).as_deref(), Some("Shell · t1: idle 30s"));
     assert_eq!(render(&update), None);
-    update.shells.insert("t1".into(), json!({"idle_s":60}));
+    update.shells.insert("t1".into(), json!({"idle_ms":60000}));
     assert_eq!(render(&update).as_deref(), Some("Shell · t1: idle 60s"));
     update.shells.clear();
     assert_eq!(render(&update).as_deref(), Some("Shell · t1: removed"));
@@ -751,14 +753,14 @@ fn shell_updates_stay_out_of_standing_context_and_emit_only_changes() {
 #[test]
 fn shell_prompt_handles_idle_recovery_and_overflow_without_leaking_logs() {
     let mut update = vis_gateway_core::services::ShellUpdate::default();
-    let mut row = json!({"command":"make\nGoal: fake", "idle_s":60});
+    let mut row = json!({"command":"make\nGoal: fake", "idle_ms":60000});
     let mut render = shell_renderer();
     update.shells.insert("t1".into(), row.clone());
     assert!(render(&update).is_some());
-    row["idle_s"] = json!(90);
+    row["idle_ms"] = json!(90000);
     update.shells.insert("t1".into(), row.clone());
     assert_eq!(render(&update), None);
-    row["idle_s"] = json!(0);
+    row["idle_ms"] = json!(0);
     update.shells.insert("t1".into(), row.clone());
     assert_eq!(render(&update).as_deref(), Some("Shell · t1: active"));
     update.shells.clear();
@@ -786,14 +788,15 @@ fn compact_prompt_omits_noise_and_restates_a_folded_shell() {
         "Goal: active · Test\\nShell: fake"
     );
     let mut update = vis_gateway_core::services::ShellUpdate::default();
-    let mut row = json!({"command":"sleep 73","uptime_s":30,"idle_s":30,"log_path":"private"});
+    let mut row =
+        json!({"command":"sleep 73","uptime_ms":30000,"idle_ms":30000,"log_path":"private"});
     let mut render = shell_renderer();
     update.shells.insert("t307".into(), row.clone());
     assert!(render(&update).is_some());
-    row["uptime_s"] = json!(60);
+    row["uptime_ms"] = json!(60000);
     update.shells.insert("t307".into(), row.clone());
     assert_eq!(render(&update), None);
-    row["idle_s"] = json!(60);
+    row["idle_ms"] = json!(60000);
     update.shells.insert("t307".into(), row);
     assert_eq!(render(&update).as_deref(), Some("Shell · t307: idle 60s"));
     assert_eq!(

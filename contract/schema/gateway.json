@@ -10032,12 +10032,12 @@
           "type": "boolean",
           "description": "The process stopped because its deadline expired."
         },
-        "timeout_secs": {
+        "timeout_ms": {
           "type": [
             "number",
             "null"
           ],
-          "description": "The process deadline in seconds, when it expired."
+          "description": "The process deadline in milliseconds, when it expired."
         },
         "exit": {
           "anyOf": [

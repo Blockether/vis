@@ -830,7 +830,7 @@ class ShellTask:
                 "waiting_for_input",
                 "note",
                 "timed_out",
-                "timeout_secs",
+                "timeout_ms",
             )
             if key in snapshot
         }

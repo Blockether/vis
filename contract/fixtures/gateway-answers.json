@@ -2499,10 +2499,10 @@
           "started_at": 1796011137475,
           "status": "exited",
           "timed_out": false,
-          "timeout_secs": null,
+          "timeout_ms": null,
           "uptime_ms": 7,
           "shell": "bash",
-          "idle_s": 0,
+          "idle_ms": 0,
           "waiting_for_input": false
         }
       ]
@@ -2533,10 +2533,10 @@
       "started_at": 1796011137475,
       "status": "exited",
       "timed_out": false,
-      "timeout_secs": null,
+      "timeout_ms": null,
       "uptime_ms": 7,
       "shell": "bash",
-      "idle_s": 0,
+      "idle_ms": 0,
       "waiting_for_input": false
     },
     "GET /v1/sessions/:sid/shell/:shell-id/log": {
@@ -2563,10 +2563,10 @@
       "started_at": 1796011137475,
       "status": "exited",
       "timed_out": false,
-      "timeout_secs": null,
+      "timeout_ms": null,
       "uptime_ms": 7,
       "shell": "bash",
-      "idle_s": 0,
+      "idle_ms": 0,
       "waiting_for_input": false
     },
     "GET /v1/sessions/:sid/views/input/:view-id": {
@@ -2816,10 +2816,10 @@
       "started_at": 1796011137475,
       "status": "exited",
       "timed_out": false,
-      "timeout_secs": null,
+      "timeout_ms": null,
       "uptime_ms": 7,
       "shell": "bash",
-      "idle_s": 0,
+      "idle_ms": 0,
       "waiting_for_input": false
     },
     "POST /v1/sessions/:sid/shell/:shell-id/input": {
@@ -2846,10 +2846,10 @@
       "started_at": 1796011137513,
       "status": "running",
       "timed_out": false,
-      "timeout_secs": null,
+      "timeout_ms": null,
       "uptime_ms": 15,
       "shell": "bash",
-      "idle_s": 0,
+      "idle_ms": 0,
       "waiting_for_input": false
     },
     "POST /v1/sessions/:sid/shell/:shell-id/stop": {
@@ -2879,7 +2879,7 @@
       "status": "running",
       "uptime_ms": 22,
       "shell": "bash",
-      "idle_s": 0,
+      "idle_ms": 0,
       "waiting_for_input": false
     },
     "POST /v1/sessions/:sid/views/input": {

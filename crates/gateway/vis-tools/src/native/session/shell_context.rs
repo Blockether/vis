@@ -278,7 +278,7 @@ mod tests {
         let extension = registry.register("s", &sender, false);
         extension.record(|| Samples {
             running: vec![Live {
-                row: json!({"command":"private command","uptime_s":30}),
+                row: json!({"command":"private command","uptime_ms":30000}),
                 ..live(1)
             }],
             ..Samples::default()

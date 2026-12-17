@@ -1658,7 +1658,7 @@ class SdkShell(TypedDict):
     status: str
     out: NotRequired[str]
     timed_out: NotRequired[bool]
-    timeout_secs: NotRequired[float | None]
+    timeout_ms: NotRequired[int | None]
     exit: NotRequired[int | None]
 
 

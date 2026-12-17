@@ -1061,7 +1061,7 @@
               "type": "object",
               "properties": {
                 "dir": {"type": ["string", "null"]},
-                "timeout_secs": {"anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]},
+                "timeout_ms": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
                 "env": {"anyOf": [{"$ref": "#/$defs/string_env"}, {"type": "null"}]}
               },
               "additionalProperties": false
@@ -1087,7 +1087,7 @@
               "properties": {
                 "cwd": {"type": ["string", "null"]},
                 "env": {"anyOf": [{"$ref": "#/$defs/string_env"}, {"type": "null"}]},
-                "timeout_secs": {"type": "number", "minimum": 0},
+                "wait_ms": {"type": "integer", "minimum": 0, "maximum": 30000},
                 "shell_id": {"type": ["string", "null"]},
                 "read_only": {
                   "anyOf": [
@@ -1115,7 +1115,7 @@
                 },
                 "is_tty": {"type": ["boolean", "null"]},
                 "is_stdin_open": {"type": ["boolean", "null"], "default": false},
-                "timeout": {"anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]}
+                "timeout_ms": {"anyOf": [{"type": "integer", "minimum": 1}, {"type": "null"}]}
               },
               "additionalProperties": false
             }

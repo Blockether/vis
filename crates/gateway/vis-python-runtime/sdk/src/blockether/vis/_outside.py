@@ -595,9 +595,9 @@ _SHELL_RESULT_KEYS = (
     "cpu_percent",
     "rss_bytes",
     "timed_out",
-    "timeout_secs",
+    "timeout_ms",
     "waiting_for_input",
-    "idle_s",
+    "idle_ms",
     "out",
     "out_omitted_chars",
     "offset",
@@ -1101,7 +1101,7 @@ class _Run:
         )
         if result["status"] == "running":
             result.pop("timed_out")
-            result.pop("timeout_secs")
+            result.pop("timeout_ms")
         terminal = self._terminal
         if terminal is not None:
             return (
@@ -1206,9 +1206,9 @@ def _result(
             "started_at": int(run.started_at * 1000),
             "finished_at": int(finished * 1000) if finished is not None else None,
             "timed_out": False,
-            "timeout_secs": None,
+            "timeout_ms": None,
             "waiting_for_input": False,
-            "idle_s": int(max(0, ended - last_output)),
+            "idle_ms": int(max(0, ended - last_output) * 1000),
             "out": "",
             "out_omitted_chars": 0,
             "offset": 0,

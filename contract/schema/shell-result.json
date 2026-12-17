@@ -16,7 +16,7 @@
         "exit",
         "finished_at",
         "id",
-        "idle_s",
+        "idle_ms",
         "is_eof",
         "keys",
         "next_offset",
@@ -41,7 +41,7 @@
         }
       },
       "else": {
-        "required": ["timed_out", "timeout_secs"]
+        "required": ["timed_out", "timeout_ms"]
       },
       "properties": {
         "already_running": {
@@ -101,10 +101,10 @@
             "null"
           ]
         },
-        "idle_s": {
+        "idle_ms": {
           "type": "integer",
           "minimum": 0,
-          "description": "Seconds since the last output, or since start if there has been none."
+          "description": "Milliseconds since the last output, or since start if there has been none."
         },
         "is_eof": {
           "type": "boolean"
@@ -185,7 +185,7 @@
         "timed_out": {
           "type": "boolean"
         },
-        "timeout_secs": {
+        "timeout_ms": {
           "type": [
             "integer",
             "null"

@@ -125,7 +125,7 @@
           }}},
           "patternProperties": {"^t[1-9][0-9]*$": {"type": "object", "additionalProperties": false, "properties": {
             "command": {"type": "string"}, "shell": {"type": "string"}, "started_at": {"$ref": "#/$defs/count"},
-            "uptime_s": {"$ref": "#/$defs/count"}, "idle_s": {"$ref": "#/$defs/count"}, "next_offset": {"$ref": "#/$defs/count"},
+            "uptime_ms": {"$ref": "#/$defs/count"}, "idle_ms": {"$ref": "#/$defs/count"}, "next_offset": {"$ref": "#/$defs/count"},
             "new_bytes": {"$ref": "#/$defs/count"}, "is_tty": {"type": "boolean"}
           }}}
         },

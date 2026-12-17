@@ -56,7 +56,6 @@ pub struct ShellRequest {
     /// Words after the command, as `"$@"` in Bash. They are not quoted again.
     pub args: Vec<String>,
     pub timeout_ms: Option<u64>,
-    pub timeout_secs: Option<f64>,
     /// POSIX steps the jail runs in the child before exec, in order.
     pub launch_ops: Vec<ShellLaunchOp>,
     /// Child descriptor numbers for descriptors the runtime sends with SCM_RIGHTS.
@@ -536,17 +535,14 @@ fn stage(
         "status":state,"pid":task.started.pid,"exit":exit,"duration_ms":duration,"uptime_ms":uptime,
         "started_at":task.started.started_at,"finished_at":finished,
         "cpu_ms":snapshot.cpu_ms,"cpu_percent":snapshot.cpu_percent,"rss_bytes":snapshot.rss_bytes,
-        "waiting_for_input":snapshot.waiting_for_input,"idle_s":idle / 1000,"out":out,"out_omitted_chars":omitted,
+        "waiting_for_input":snapshot.waiting_for_input,"idle_ms":idle,"out":out,"out_omitted_chars":omitted,
         "offset":0,"next_offset":if live { 0 } else { snapshot.log.len() },"is_eof":!live,
         "attach":(live && task.started.has_bridge).then(|| format!("vis-agent extension bash attach {}", task.alias)),"already_running":false,"keys":null,"note":note,
         "stdout":stdout,"stdout_omitted_chars":stdout_omitted,"stderr":stderr,"stderr_omitted_chars":stderr_omitted
     });
     if !live || operation != "run" {
         row["timed_out"] = json!(timed);
-        row["timeout_secs"] = match task.request.timeout_secs.filter(|_| timed) {
-            Some(n) if n.fract() == 0.0 && n < u64::MAX as f64 => json!(n as u64),
-            value => json!(value),
-        };
+        row["timeout_ms"] = json!(task.request.timeout_ms.filter(|_| timed));
     }
     row
 }
@@ -918,7 +914,10 @@ fn launch(
                 .random
                 .uuid()
                 .ok_or_else(|| Error::tool("The host could not make a bash generation."))?;
-            let timeout_secs = opts.get("timeout").and_then(Value::as_f64);
+            let timeout_ms = opts
+                .get("timeout")
+                .and_then(Value::as_f64)
+                .map(|s| (s * 1000.0).ceil() as u64);
             let alias = id.map(str::to_owned).unwrap_or_else(|| {
                 let base = command_slug(command);
                 let used = |id: &str| {
@@ -980,8 +979,7 @@ fn launch(
                             .collect()
                     })
                     .unwrap_or_default(),
-                timeout_ms: timeout_secs.map(|s| (s * 1000.0).ceil() as u64),
-                timeout_secs,
+                timeout_ms,
                 launch_ops,
                 pass_fds,
             };

@@ -132,7 +132,9 @@ fn sample(rows: &Model) -> ShellUpdate {
     ShellUpdate {
         shells: rows
             .iter()
-            .map(|(id, (command, idle))| (id.clone(), json!({"command":command,"idle_s":idle})))
+            .map(|(id, (command, idle))| {
+                (id.clone(), json!({"command":command,"idle_ms":idle * 1000}))
+            })
             .collect(),
         ..Default::default()
     }

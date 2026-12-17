@@ -171,7 +171,7 @@ A wait timeout leaves the command running. A command timeout such as
 
 | To | Use |
 | --- | --- |
-| Read current state | `await sh.snapshot()` returns a dict. Live reads omit `timed_out` and `timeout_secs`. |
+| Read current state | `await sh.snapshot()` returns a dict. Live reads omit `timed_out` and `timeout_ms`. |
 | Read the last 50 lines or stop the command | `(await sh.logs()).splitlines()[-50:]` or `await sh.cancel()` |
 | Give the command input | `stdin="text"` or `stdin=b"bytes"`. The pipe closes after those bytes by default. Use `stdin_open=True` and `await sh.send(text, eof=True)` to write later. |
 | Run on a terminal | `tty=True` gives a terminal of 40 rows by 120 columns. Type with `await sh.send(text)`. |
@@ -191,8 +191,8 @@ Include `\n` for a newline. Use `await sh.send("", eof=True)` to close the pipe.
 Another send fails once the pipe is closed.
 
 `ctx["shells"]` includes every active shell by ID at the start of each block, even in its
-first 30 seconds. `uptime_s` and `idle_s` round down to 30-second steps. `new_bytes` counts
-output past the last read offset. A shell snapshot reports `idle_s` in whole seconds.
+first 30 seconds. `uptime_ms` and `idle_ms` are milliseconds, rounded down to 30-second steps.
+`new_bytes` counts output past the last read offset. A shell snapshot reports exact `idle_ms`.
 
 The prompt shows shells after 30 seconds. It lists the 16 newest qualifying shells and
 counts the rest. `ctx["shells"]` has no `_more` key. When a long shell exits, Vis reports

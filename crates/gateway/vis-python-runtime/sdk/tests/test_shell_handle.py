@@ -125,7 +125,7 @@ def test_field_reads_are_local_and_snapshot_reads_the_live_process():
         assert sh.snapshot().out == "start"
         assert sh.get("exit") is None
         assert "timed_out" not in sh.keys()
-        assert "timeout_secs" not in sh.keys()
+        assert "timeout_ms" not in sh.keys()
         sh.type("finish")
         assert wait([sh], timeout=5).done == {sh}
         assert sh.status == "exited"
@@ -381,9 +381,9 @@ def test_outside_shell_idle_time_uses_the_last_output_and_stops_at_exit(
     run.started_at = 50
     run.finished_at = 65
     os.utime(run.log_path, (55, 55))
-    assert _outside._result(run, "run")["idle_s"] == 10
+    assert _outside._result(run, "run")["idle_ms"] == 10_000
     os.utime(run.log_path, (45, 45))
-    assert _outside._result(run, "run")["idle_s"] == 15
+    assert _outside._result(run, "run")["idle_ms"] == 15_000
 
 
 def test_attach_reaches_a_jailed_shell_through_the_jailed_door():

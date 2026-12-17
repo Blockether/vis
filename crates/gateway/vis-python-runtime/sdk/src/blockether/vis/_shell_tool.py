@@ -94,7 +94,7 @@ class _ToolShellTask(HostFuture[ShellResult]):
             snapshot = {
                 key: value
                 for key, value in snapshot.items()
-                if key not in {"timed_out", "timeout_secs"}
+                if key not in {"timed_out", "timeout_ms"}
             }
         self._vis_snapshot = self._result_from(snapshot)
         try:

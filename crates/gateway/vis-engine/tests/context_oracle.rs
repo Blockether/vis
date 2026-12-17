@@ -54,7 +54,7 @@ fn exercise(steps: u64) {
         if running {
             sample
                 .shells
-                .insert("t1".into(), json!({"command":"make","idle_s":30}));
+                .insert("t1".into(), json!({"command":"make","idle_ms":30000}));
         }
         if finished {
             sample.finished.insert("t1".into(), json!({"exit":0}));

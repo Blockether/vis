@@ -194,7 +194,7 @@ mod configure {
         context["scope"] = json!({"turn":1,"iter":1,"form":1});
         context["budget"] = json!({"input":0,"limit":1,"compress_at":1});
         context["agent"] = json!({"role":"leader","interactive":true,"iterations_used":0});
-        context["shells"] = json!({"t1":{"command":"ls","idle_s":0,"is_tty":true},
+        context["shells"] = json!({"t1":{"command":"ls","idle_ms":0,"is_tty":true},
             "_more":{"count":1,"items":[{"id":"t2"}]}});
         context["access"]["network"] = json!({"allow_private":false,"inbound_ports":[80]});
         let base = frame(context);
@@ -226,7 +226,7 @@ mod configure {
             "/agent/interactive",
             "/agent/iterations_used",
             "/shells/t1",
-            "/shells/t1/idle_s",
+            "/shells/t1/idle_ms",
             "/shells/t1/is_tty",
             "/shells/_more/items/0",
             "/shells/_more/items/0/id",

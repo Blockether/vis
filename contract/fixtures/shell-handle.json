@@ -541,7 +541,7 @@
       "name": "wait answers the output and the exit",
       "steps": [
         "result = finish(sh, 30)",
-        "answer = view(result, 'stage', 'status', 'exit', 'timed_out', 'timeout_secs', 'out', 'out_omitted_chars', 'offset', 'next_offset', 'is_eof', 'waiting_for_input', 'already_running')"
+        "answer = view(result, 'stage', 'status', 'exit', 'timed_out', 'timeout_ms', 'out', 'out_omitted_chars', 'offset', 'next_offset', 'is_eof', 'waiting_for_input', 'already_running')"
       ],
       "expect": [
         "run",
@@ -601,7 +601,7 @@
       "name": "the start answer has no output",
       "steps": [
         "answer = view(sh, 'stage', 'status', 'exit', 'out', 'out_omitted_chars', 'offset', 'next_offset', 'is_eof')",
-        "answer += [sh.get('timed_out', 'absent'), sh.get('timeout_secs', 'absent')]"
+        "answer += [sh.get('timed_out', 'absent'), sh.get('timeout_ms', 'absent')]"
       ],
       "expect": [
         "run",
@@ -1041,7 +1041,7 @@
         "exit",
         "finished_at",
         "id",
-        "idle_s",
+        "idle_ms",
         "is_eof",
         "keys",
         "next_offset",
@@ -1056,7 +1056,7 @@
         "started_at",
         "status",
         "timed_out",
-        "timeout_secs",
+        "timeout_ms",
         "uptime_ms",
         "waiting_for_input"
       ],
@@ -1073,7 +1073,7 @@
           "exit",
           "finished_at",
           "id",
-          "idle_s",
+          "idle_ms",
           "is_eof",
           "keys",
           "next_offset",
@@ -1089,7 +1089,7 @@
           "started_at",
           "status",
           "timed_out",
-          "timeout_secs",
+          "timeout_ms",
           "uptime_ms",
           "waiting_for_input"
         ]

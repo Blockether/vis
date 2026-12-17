@@ -506,7 +506,6 @@ mod tests {
             stdin_open: true,
             args: Vec::new(),
             timeout_ms: None,
-            timeout_secs: None,
             launch_ops: Vec::new(),
             pass_fds: Vec::new(),
         };
@@ -533,7 +532,7 @@ mod tests {
                 cwd: PathGrant { path: root.to_string_lossy().into_owned(), display: String::new() },
                 environment: crate::ShellEnvironment::Inherit,
                 env: Map::new(), jail_requests: Map::new(), tty: false, session: crate::ShellSession::Default, stdin: None, stdin_open: false,
-                args: Vec::new(), timeout_ms: None, timeout_secs: None, launch_ops: Vec::new(), pass_fds: Vec::new(),
+                args: Vec::new(), timeout_ms: None, launch_ops: Vec::new(), pass_fds: Vec::new(),
             };
             shell.authority = Arc::new(Live(vis_policy::Policy {
                 enabled: true,
@@ -586,7 +585,6 @@ mod tests {
             stdin_open: false,
             args: Vec::new(),
             timeout_ms: None,
-            timeout_secs: None,
             launch_ops: Vec::new(),
             pass_fds: Vec::new(),
         };
@@ -676,7 +674,6 @@ mod tests {
             stdin_open: false,
             args: Vec::new(),
             timeout_ms: None,
-            timeout_secs: None,
             launch_ops: Vec::new(),
             pass_fds: Vec::new(),
         };
@@ -766,7 +763,6 @@ mod tests {
                 stdin_open: false,
                 args: Vec::new(),
                 timeout_ms: None,
-                timeout_secs: None,
                 launch_ops: Vec::new(),
                 pass_fds: Vec::new(),
             };
@@ -841,7 +837,6 @@ mod tests {
             stdin_open: false,
             args: Vec::new(),
             timeout_ms: None,
-            timeout_secs: None,
             launch_ops: Vec::new(),
             pass_fds: vec![7],
         };

@@ -307,7 +307,12 @@ impl Shells {
             ("stdin", opts["stdin"].clone()),
             ("is_tty", opts["is_tty"].clone()),
             ("is_stdin_open", opts["is_stdin_open"].clone()),
-            ("timeout", opts["timeout"].clone()),
+            (
+                "timeout",
+                opts["timeout_ms"]
+                    .as_u64()
+                    .map_or(Value::Null, |ms| json!(ms as f64 / 1000.0)),
+            ),
         ] {
             if !value.is_null() {
                 start.insert(key.to_owned(), value);
@@ -354,7 +359,7 @@ impl Shells {
                 command,
                 opts,
                 "shell_id",
-                seconds(&opts["timeout_secs"]),
+                opts["wait_ms"].as_u64().unwrap_or_default().min(30_000),
                 cancel,
             )?;
             return Ok(service_shape(row));
@@ -385,14 +390,14 @@ impl Shells {
                 .collect::<Result<Vec<_>, _>>()?;
             let command = invocation(path, &args, cfg!(windows));
             check_opts(options, &["dir", "env"])?;
-            let wait = options["timeout_secs"]
-                .as_f64()
-                .filter(|value| *value > 0.0)
-                .unwrap_or(30.0)
-                .clamp(0.001, 600.0);
+            let wait = options["timeout_ms"]
+                .as_u64()
+                .filter(|value| *value > 0)
+                .unwrap_or(30_000)
+                .min(600_000);
             let row = self.run(
                 command,
-                &json!({"timeout":wait}),
+                &json!({"timeout_ms":wait}),
                 "shell_id",
                 (wait * 1000.0) as u64,
                 cancel,

@@ -1612,7 +1612,6 @@ mod tests {
             stdin_open: false,
             args: Vec::new(),
             timeout_ms: None,
-            timeout_secs: None,
             launch_ops: Vec::new(),
             pass_fds: Vec::new(),
         };

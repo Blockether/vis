@@ -21,7 +21,7 @@ struct View {
 
 fn idle(value: &serde_json::Value) -> u64 {
     let seconds = value
-        .get("idle_s")
+        .get("idle_ms")
         .and_then(|v| v.as_u64())
         .unwrap_or_default();
     [1800, 600, 300, 120, 60, 30]

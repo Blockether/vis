@@ -56,8 +56,8 @@ facts!(Agent {
     budget_notice: String,
 });
 facts!(Shell {
-    command: String, shell: String, started_at: i64, uptime_s: u64,
-    idle_s: u64, next_offset: u64, new_bytes: u64, is_tty: bool,
+    command: String, shell: String, started_at: i64, uptime_ms: u64,
+    idle_ms: u64, next_offset: u64, new_bytes: u64, is_tty: bool,
     count: u64, items: Vec<Fields>,
 });
 facts!(OmittedImages { items: Vec<Fields>, meaning: String, recover: String });
