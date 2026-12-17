@@ -15,8 +15,9 @@ on the pin, mark the pinned one and offer Auto. Their status bar and session hea
 `GET /v1/sessions/:sid?include=model`. A gateway test over HTTP covers rules 2,
 3 and 5 with two accounts. The turn row keeps its account from the first step, and the
 Alibaba console sign-ins moved to `auth/`. Rule 6 for projects: one health map per project. Step 5: per-model
-blocks, one trial request after a reset, and stale usage rows ignored. Not built: asking the
-person about a duplicate workspace sign-in.
+blocks, one trial request after a reset, and stale usage rows ignored. The gateway asks
+before it saves a sign-in whose workspace id another account has (`confirm-account`). Not
+built: the TUI and Companion prompts for that question.
 
 ## Goal
 
@@ -149,8 +150,11 @@ Vis gives each account a UUID at sign-in, plus a label. The provider id is not t
 | API key providers | none | — |
 
 Duplicate check: sign-in to an account with the same per-person id updates that entry. A
-workspace or organization id never merges two entries; Vis should ask the person instead (not
-built: it keeps both entries). Without a per-person id, Vis never merges.
+workspace or organization id never merges two entries by itself. When another account already
+has it, `auth/complete` and `auth/poll` answer `confirm-account` with that account and its label,
+and save nothing. The client asks the person and sends `confirm`: `same` updates that account,
+`new` saves to the account of the flow. A client never answers alone. Without a per-person id,
+Vis never merges.
 
 ## Files
 

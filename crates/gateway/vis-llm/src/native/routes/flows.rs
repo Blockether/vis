@@ -17,6 +17,14 @@ enum Kind {
     Device(OAuth, DeviceCode),
     /// The Alibaba Cloud sign-in that reads the plan quota from the console.
     Console(Site, Pkce),
+    /// A sign-in that waits for the person: is it the same account as
+    /// `same`, which has its workspace or organization id, or a new one?
+    Confirm {
+        oauth: OAuth,
+        token: OAuthToken,
+        same: String,
+        label: String,
+    },
     Done,
     Error,
 }
@@ -460,6 +468,27 @@ impl Routes {
         let _guard = self.mutation.lock().await;
         let id = text(&input["flow_id"]).ok_or_else(flow_error)?;
         let (owner, kind) = self.flow(id)?;
+        if let Kind::Confirm {
+            oauth, token, same, ..
+        } = &kind
+        {
+            let account = match input["confirm"].as_str() {
+                Some("same") => Some(same.clone()),
+                Some("new") => self.flow_account(id),
+                _ => {
+                    return Err(sdk_error(
+                        "invalid-input",
+                        "Answer whether this is the same account: same or new.",
+                    ));
+                }
+            };
+            self.credentials
+                .save_oauth(*oauth, account.as_deref(), token)
+                .await
+                .map_err(|_| failed())?;
+            self.settle(id, &owner);
+            return Ok(json!({"status":"ok"}));
+        }
         let value = text(&input["input"])
             .ok_or_else(|| sdk_error("missing-input", "Enter the provider's sign-in response."))?;
         if value.len() > 8_192
@@ -484,13 +513,17 @@ impl Routes {
                 }
             },
             Kind::Pkce(a, challenge) => {
-                self.finish_pkce(id, &owner, *a, challenge, value).await?;
+                if !self.finish_pkce(id, &owner, *a, challenge, value).await? {
+                    return self.poll(input);
+                }
             }
             Kind::Console(site, challenge) => {
-                self.finish_console(id, &owner, *site, challenge, value).await?;
+                self.finish_console(id, &owner, *site, challenge, value)
+                    .await?;
             }
             Kind::Done => return Ok(json!({"status":"ok"})),
             Kind::Error => return Err(failed()),
+            Kind::Confirm { .. } => return self.poll(input),
             Kind::Device(..) => {
                 return Err(sdk_error(
                     "auth-unsupported",
@@ -501,7 +534,29 @@ impl Routes {
         self.settle(id, &owner);
         Ok(json!({"status":"ok"}))
     }
-    /// Trade the code of a provider sign-in for a token and save it.
+    /// Save a sign-in, or hold it when another account has its workspace or
+    /// organization id. Returns whether it was saved.
+    async fn save_or_ask(&self, flow: &str, a: OAuth, token: OAuthToken) -> Result<bool, ApiError> {
+        let account = self.flow_account(flow);
+        if let Some(same) = self.credentials.shared_match(a, account.as_deref(), &token) {
+            if let Some(f) = self.flows.borrow_mut().get_mut(flow) {
+                f.kind = Kind::Confirm {
+                    oauth: a,
+                    token,
+                    same: same.id,
+                    label: same.label,
+                };
+            }
+            return Ok(false);
+        }
+        self.credentials
+            .save_oauth(a, account.as_deref(), &token)
+            .await
+            .map(|_| true)
+            .map_err(|_| failed())
+    }
+    /// Trade the code of a provider sign-in for a token and save it. Returns
+    /// whether it was saved; otherwise the flow waits for the person.
     async fn finish_pkce(
         &self,
         flow: &str,
@@ -509,7 +564,7 @@ impl Routes {
         a: OAuth,
         challenge: &Pkce,
         value: &str,
-    ) -> Result<(), ApiError> {
+    ) -> Result<bool, ApiError> {
         let expected = challenge.redirect_uri(a).map_err(|_| failed())?;
         let (code, state, manual) = callback(expected, value).ok_or_else(|| {
             sdk_error(
@@ -528,12 +583,7 @@ impl Routes {
             })?;
         let token = self.token(a, request).await?;
         self.flow(flow)?;
-        let account = self.flow_account(flow);
-        self.credentials
-            .save_oauth(a, account.as_deref(), &token)
-            .await
-            .map(|_| ())
-            .map_err(|_| failed())
+        self.save_or_ask(flow, a, token).await
     }
     fn settle(&self, id: &str, owner: &str) {
         if let Some(flow) = self.flows.borrow_mut().get_mut(id) {
@@ -573,6 +623,9 @@ impl Routes {
         Ok(match kind {
             Kind::Done => json!({"status":"ok"}),
             Kind::Error => json!({"status":"error","message":AUTH_FAILURE}),
+            Kind::Confirm { same, label, .. } => {
+                json!({"status":"confirm-account","account":same,"label":label})
+            }
             _ => json!({"status":"pending"}),
         })
     }
@@ -611,12 +664,9 @@ impl Routes {
                         .token(a, grant.exchange(&client).map_err(|_| failed())?)
                         .await?;
                     self.flow(id)?;
-                    let account = self.flow_account(id);
-                    self.credentials
-                        .save_oauth(a, account.as_deref(), &token)
-                        .await
-                        .map_err(|_| failed())?;
-                    self.settle(id, &owner);
+                    if self.save_or_ask(id, a, token).await? {
+                        self.settle(id, &owner);
+                    }
                     return Ok(None);
                 }
                 DevicePoll::Pending { extra_wait_ms } => extra_wait_ms,
