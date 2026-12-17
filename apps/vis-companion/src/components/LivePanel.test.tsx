@@ -151,6 +151,7 @@ describe('the side panel', () => {
     const views = [status('a', 'Deploy board', 'deploy'), status('b', 'Job queue', 'jobs')];
     render(<LivePanel views={views} client={client()} sid="s1" onClose={() => {}} />);
     const tabs = screen.getAllByRole('tab');
+    expect(screen.getByRole('tabpanel')).toHaveClass('sidebar-scroll');
     expect(tabs.map((tab) => tab.textContent)).toEqual(['deploy', 'jobs']);
     expect(screen.getByText('Deploy board')).toBeVisible();
     expect(screen.queryByText('Job queue')).toBeNull();

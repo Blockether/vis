@@ -8,10 +8,12 @@ it('shows only a retry on initial failure, then renders the snapshot', async () 
     .mockResolvedValueOnce({ revision: 'now', checkpoints: [], files: [] });
   render(<SessionReview client={{ base: 'test', sessionReview }} sid="retry" />);
   expect(await screen.findByRole('alert')).toHaveTextContent('Update the gateway');
+  expect(screen.getByLabelText('Review changes')).toHaveClass('sidebar-scroll');
   expect(screen.queryByRole('toolbar', { name: 'Diff display' })).toBeNull();
   expect(screen.queryByText(/No net changes|No Git work tree/)).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Reload review' }));
   expect(await screen.findByText(/No net changes/)).toBeVisible();
+  expect(screen.getByText(/No net changes/).closest('[data-app-surface]')).toHaveClass('sidebar-scroll');
   expect(screen.queryByRole('alert')).toBeNull();
 });
 

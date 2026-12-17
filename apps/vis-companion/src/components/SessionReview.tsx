@@ -161,7 +161,7 @@ export function SessionReview({ client, sid, target }: {
   }, [target, pending]);
 
   if (!snapshot) {
-    return <section aria-label="Review changes" className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-panel p-4 text-center text-ui text-fg">
+    return <section aria-label="Review changes" className="sidebar-scroll min-h-0 min-w-0 flex-1 bg-panel p-4 text-center text-ui text-fg">
       {error ? <div role="alert" className="flex flex-col items-center gap-3">
         <p className="max-w-full whitespace-pre-wrap break-words text-err-ink">
           {error === 'no such route' ? 'This gateway does not support Review. Update the gateway and retry.' : error}
@@ -275,7 +275,7 @@ export function SessionReview({ client, sid, target }: {
       <div className="contents" ref={setBand} />
       {drafts.length > 0 && <Button className="ml-auto shrink-0" size="sm" disabled={busy || !!confirmation} onClick={() => start('send')}>Send review</Button>}
     </div>
-    <div ref={surface} onScroll={rememberScroll} data-app-surface="review" className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
+    <div ref={surface} onScroll={rememberScroll} data-app-surface="review" className="sidebar-scroll min-h-0 min-w-0 flex-1">
       {confirmation && <form aria-label={actionLabel} className="space-y-2 border-l-2 border-turn-edge pl-3" onSubmit={(event) => {
         event.preventDefault();
         if (!enabled(confirmation) || ((needsMessage || needsBranch) && !value.trim())) return;

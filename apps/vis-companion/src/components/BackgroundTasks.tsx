@@ -225,7 +225,7 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
   const rows = choosing ? held : current ? [current] : [];
   return (
     <div ref={content} role="region" aria-label="Tasks" tabIndex={-1}
-      className="flex min-h-0 flex-1 flex-col overflow-y-auto font-mono text-ui outline-none [overflow-anchor:none]">
+      className="sidebar-scroll flex min-h-0 flex-1 flex-col font-mono text-ui outline-none [overflow-anchor:none]">
       {!confirming && rows.map(({ task, endedAt }) => {
         const name = label(task);
         const ended = endedAt !== undefined;

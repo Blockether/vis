@@ -75,6 +75,7 @@ it('streams only the selected process and ignores late output after switching', 
   await mount([row('t1', 'Watch', { started_at: 20 }), row('t2', 'Build', { started_at: 10 })], { taskLog });
   expect(taskLog).not.toHaveBeenCalled();
   openPanel();
+  expect(panel()).toHaveClass('sidebar-scroll');
   expect(taskLog.mock.calls).toEqual([[sid, 't1', expect.any(AbortSignal)]]);
   key('ArrowDown');
   expect(await screen.findByLabelText('Output of Build')).toHaveTextContent('ready');

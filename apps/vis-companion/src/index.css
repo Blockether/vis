@@ -34,6 +34,13 @@
    variant matches nothing outside a live view. */
 @custom-variant narrow-pane (@container live-view (width < 40rem));
 
+/* Keep the same viewport for short, loading and overflowing sidebar tabs. */
+.sidebar-scroll {
+  overflow-y: scroll;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
 /* Desktop hides scrollbar chrome everywhere, without disabling scrolling.
    Keep this outside the layers so local scrollbar utilities cannot restore it. */
 @media (width >= 40rem) and (pointer: fine) {

@@ -81,6 +81,7 @@ it('shows the last tree immediately on return while checking for changes', async
   const first = visit('a');
   await screen.findByText('before.ts');
   const tree = screen.getByLabelText('Project files');
+  expect(tree).toHaveClass('sidebar-scroll');
   tree.scrollTop = 90;
   fireEvent.scroll(tree);
   first.unmount();

@@ -160,7 +160,7 @@ export function LivePanel({
         )}
         <CloseButton aria-label="Close live views" size="band" onClick={onClose} />
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain" role={owners.length > 1 ? 'tabpanel' : undefined}>
+      <div className="sidebar-scroll min-h-0 flex-1" role={owners.length > 1 ? 'tabpanel' : undefined}>
         <LiveViewList views={shown} client={client} sid={sid} />
       </div>
     </aside>

@@ -251,7 +251,7 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
         </Button>}
       </div>
       {show && <nav ref={tree}
-        aria-label="Project files" className={`min-h-0 overflow-y-auto overscroll-contain px-2 pb-2 text-ui ${hasFiles ? 'max-h-[45%]' : 'flex-1'}`}>
+        aria-label="Project files" className={`sidebar-scroll min-h-0 px-2 pb-2 text-ui ${hasFiles ? 'max-h-[45%]' : 'flex-1'}`}>
         {contents()}
       </nav>}
     </>
