@@ -51,8 +51,8 @@ type BackgroundProps = {
 export function BackgroundTasks(props: BackgroundProps & { children: (panel: ReactNode) => ReactNode }) {
   const { subscriptions, sid, enabled, open, onOpen, onClose } = props;
   const [now, setNow] = useState(() => Date.now());
-  const [detail, setDetail] = useState<Detail>(null);
-  if ((!open || !enabled) && detail !== null) setDetail(null);
+  const [detail, setDetail] = useState<Detail>('list');
+  if ((!open || !enabled) && detail !== 'list') setDetail('list');
   const subscribe = useCallback((notify: () => void) => {
     if (!enabled) return () => {};
     let previous = subscriptions.tasks(sid);
@@ -101,7 +101,7 @@ export function BackgroundTasks(props: BackgroundProps & { children: (panel: Rea
     'toggle-internal-tasks': enabled && (showInternal || !!all?.some((task) => task.origin?.extension)) && (() => {
       setInternalSid(showInternal ? undefined : sid);
       setNow(Date.now());
-      setDetail(null);
+      setDetail('list');
       setHolding(false);
     }),
     [TOGGLE]: visible && (open ? onClose : onOpen),
@@ -116,7 +116,7 @@ export function BackgroundTasks(props: BackgroundProps & { children: (panel: Rea
   ) : null);
 }
 
-type Detail = 'list' | 'confirm' | null;
+type Detail = 'list' | 'confirm' | 'output';
 
 function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, agents, now, detail, setDetail, onClose }: BackgroundProps & {
   tasks: readonly BackgroundTask[];
@@ -177,7 +177,7 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
 
   function stopAll() {
     if (!canStopAll) return;
-    setDetail(null);
+    setDetail('list');
     for (const task of [...running, ...agents]) void cancel(task);
   }
 
@@ -208,7 +208,7 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
       if (confirming) {
         if (event.key === 'Enter') {
           if (!event.repeat) stopAll();
-        } else if (event.key === 'Escape') setDetail(null);
+        } else if (event.key === 'Escape') setDetail('list');
         else return;
       } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         const step = event.key === 'ArrowDown' ? 1 : -1;
@@ -218,10 +218,10 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
         const row = current;
         if (row && event.key === 'Enter') {
           if (row.endedAt === undefined && hasView(row.task)) openView(row.task);
-          else setDetail(choosing ? null : 'list');
+          else setDetail(choosing ? 'output' : 'list');
         } else if (row && row.endedAt === undefined && !event.repeat) void cancel(row.task);
       } else if (event.key === 'Escape') {
-        if (choosing) setDetail(null);
+        if (!choosing) setDetail('list');
         else onClose();
       } else return;
       event.preventDefault();
@@ -247,7 +247,7 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
               className="flex min-w-0 flex-1 items-center gap-2 self-stretch text-left font-bold hover:text-accent-ink"
               onClick={() => {
                 setSelectedId(task.id);
-                setDetail(choosing ? null : 'list');
+                setDetail(choosing ? 'output' : 'list');
               }}>
               <ChevronIcon open={!choosing} className="size-3.5 shrink-0" />
               <span className="truncate">{name}</span>
@@ -268,9 +268,9 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
       {error && <DropdownMenuNote><span role="alert">{error}</span></DropdownMenuNote>}
       {(choosing || confirming) && showStopAll && (
         <ListFooter confirming={confirming} canStopAll={canStopAll} scope={scope}
-          onAsk={() => setDetail('confirm')} onYes={stopAll} onNo={() => setDetail(null)} />
+          onAsk={() => setDetail('confirm')} onYes={stopAll} onNo={() => setDetail('list')} />
       )}
-      {!detail && current && (
+      {detail === 'output' && current && (
         <TaskOutput key={current.task.id} client={client} sid={sid} task={current.task} ended={current.endedAt !== undefined}
           onOpenView={current.endedAt === undefined && hasView(current.task) ? () => openView(current.task) : undefined} />
       )}

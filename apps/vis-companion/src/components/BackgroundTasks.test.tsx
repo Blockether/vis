@@ -86,6 +86,8 @@ it('streams only the selected process and ignores late output after switching', 
   expect(taskLog).not.toHaveBeenCalled();
   openPanel();
   expect(panel()).toHaveClass('sidebar-scroll');
+  expect(taskLog).not.toHaveBeenCalled();
+  fireEvent.click(within(panel()).getByRole('button', { name: 'Watch' }));
   expect(taskLog.mock.calls).toEqual([[sid, 't1', expect.any(AbortSignal)]]);
   key('ArrowDown');
   expect(await screen.findByLabelText('Output of Build')).toHaveTextContent('ready');
@@ -185,7 +187,6 @@ it('stops only the selected Task with x and keeps it disabled until it ends', as
   const selected = panel().querySelector('[aria-current="true"]');
   expect(selected).toHaveTextContent('List files');
   expect(selected).toHaveTextContent('ended');
-  chooseProcess();
   expect(stop('Watch files')).toBeEnabled();
 });
 
@@ -198,7 +199,6 @@ it('keeps ended rows in place and retains the selected Task across arrivals and 
   const third = row('t3', 'Third', { started_at: now });
   const { cancelTask, onOpenView, push } = await mount([first, second], { views: [view] });
   openPanel();
-  chooseProcess();
   const rows = () => within(panel()).getAllByText(/^(First|Second|Third)$/);
   const selected = () => panel().querySelector('[aria-current="true"]');
   const [, secondLabel] = rows();
@@ -232,14 +232,12 @@ it('keeps ended rows in place and retains the selected Task across arrivals and 
   expect(cancelTask).toHaveBeenNthCalledWith(2, sid, 't2');
   key('Escape');
   openPanel();
-  chooseProcess();
   expect(rows().map((node) => node.textContent)).toEqual(['Third', 'Second']);
 });
 
 it('keeps the scroll offset from the bottom when a new Task makes the list taller than its panel', async () => {
   const { push } = await mount([row('t1', 'Watch files')]);
   openPanel();
-  chooseProcess();
   const scroller = panel();
   Object.defineProperties(scroller, {
     clientHeight: { get: () => 100 },
@@ -254,7 +252,6 @@ it('keeps the scroll offset from the bottom when a new Task makes the list talle
 it('opens output on click and returns to the selected row', async () => {
   await mount([row('t1', 'Watch files', { started_at: 20 }), row('t2', 'Tests', { started_at: 10 })]);
   openPanel();
-  chooseProcess();
   fireEvent.click(within(panel()).getByRole('button', { name: 'Tests' }));
   expect(await screen.findByText('This task keeps no output.')).toBeInTheDocument();
   chooseProcess();
@@ -317,27 +314,29 @@ it('shows stop all only for more than one row, also when subagents run', async (
   cleanups.splice(0).forEach((cleanup) => cleanup());
   await mount([row('t1', 'Watch files'), row('t3', 'Build')]);
   openPanel();
-  chooseProcess();
   expect(within(panel()).getByRole('button', { name: /stop all/ })).toBeEnabled();
 });
 
 it('shows neither a terminal cursor nor a process counter for a silent shell', async () => {
   await mount([row('t1', 'exec', { kind: 'shell' })], { taskLog: async () => [] });
-  await act(async () => openPanel());
+  openPanel();
+  await act(async () => key('Enter'));
   expect(panel()).not.toHaveTextContent('1 of 1');
   expect(panel().querySelector('[aria-hidden].bg-accent')).toBeNull();
 });
 
 it('explains why a background REPL has no terminal output', async () => {
   await mount([row('t1', 'Node.js REPL', { kind: 'shell' })], { taskLog: async () => [] });
-  await act(async () => openPanel());
+  openPanel();
+  await act(async () => key('Enter'));
   expect(panel()).toHaveTextContent('Evaluation results appear in the conversation.');
   expect(panel()).not.toHaveTextContent('No output yet.');
 });
 
 it('keeps a leading chevron on every process and groups status with elapsed time', async () => {
   await mount([row('t1', 'First'), row('t2', 'Second')]);
-  await act(async () => openPanel());
+  openPanel();
+  await act(async () => key('Enter'));
   const expanded = within(panel()).getByRole('button', { expanded: true });
   expect(expanded.firstElementChild?.tagName).toBe('svg');
   fireEvent.click(expanded);
@@ -350,17 +349,17 @@ it('keeps a leading chevron on every process and groups status with elapsed time
   }
 });
 
-it('opens output immediately and returns from the switcher with Escape', async () => {
+it('waits for Enter even for one process and returns to the list with Escape', async () => {
   const taskLog = vi.fn(async () => ['building', 'done']);
   await mount([row('t1', 'make', { kind: 'shell' })], { taskLog });
-  await act(async () => openPanel());
+  openPanel();
+  expect(taskLog).not.toHaveBeenCalled();
+  await act(async () => key('Enter'));
   expect(taskLog).toHaveBeenCalledWith(sid, 't1', expect.any(AbortSignal));
   expect(within(panel()).getByLabelText('Output of make')).toHaveTextContent('building done');
-  key('Enter');
+  key('Escape');
   expect(within(panel()).queryByLabelText('Output of make')).toBeNull();
   expect(stop('make')).toBeInTheDocument();
-  await act(async () => key('Escape'));
-  expect(within(panel()).getByLabelText('Output of make')).toHaveTextContent('building done');
   key('Escape');
   expect(screen.queryByRole('region', { name: 'Tasks' })).toBeNull();
 });
@@ -368,7 +367,6 @@ it('opens output immediately and returns from the switcher with Escape', async (
 it('does not stop work when Enter activates the No button', async () => {
   const { cancelTask } = await mount([row('t1', 'Watch files'), row('t2', 'List files')]);
   openPanel();
-  chooseProcess();
   fireEvent.click(within(panel()).getByRole('button', { name: /stop all/ }));
   within(panel()).getByRole('button', { name: /no$/ }).focus();
   await userEvent.keyboard('{Enter}');
@@ -433,7 +431,8 @@ it('reports a stalled log read and recovers on retry', async () => {
       signal?.addEventListener('abort', () => reject(signal.reason));
     }));
   await mount([row('t1', 'make', { kind: 'shell' })], { taskLog });
-  await act(async () => openPanel());
+  openPanel();
+  await act(async () => key('Enter'));
   await act(() => vi.advanceTimersByTimeAsync(10_000));
   expect(panel()).toHaveTextContent('Could not read the output.');
   await act(() => vi.advanceTimersByTimeAsync(2_000));
@@ -445,7 +444,8 @@ it('backs off unchanged output and stops polling after Escape', async () => {
   vi.useFakeTimers();
   const taskLog = vi.fn(async () => ['still building']);
   await mount([row('t1', 'make', { kind: 'shell' })], { taskLog });
-  await act(async () => openPanel());
+  openPanel();
+  await act(async () => key('Enter'));
   expect(taskLog).toHaveBeenCalledOnce();
   await act(() => vi.advanceTimersByTimeAsync(7_000));
   expect(taskLog).toHaveBeenCalledTimes(4);
