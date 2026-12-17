@@ -119,14 +119,14 @@ mod configure {
     #[test]
     fn overflow_ids_are_distinct_and_match_the_count() {
         for (count, ids, accepted) in [
-            (1, vec!["t2"], true),
-            (2, vec!["t2"], false),
-            (2, vec!["t2", "t2"], false),
-            (1, vec!["t1"], false),
+            (1, vec!["p2"], true),
+            (2, vec!["p2"], false),
+            (2, vec!["p2", "p2"], false),
+            (1, vec!["p1"], false),
         ] {
             let mut context = load_fixture("session-context");
             let items: Vec<_> = ids.iter().map(|id| json!({"id":id})).collect();
-            context["shells"] = json!({"t1":{}, "_more":{"count":count,"items":items}});
+            context["shells"] = json!({"p1":{}, "_more":{"count":count,"items":items}});
             let request = frame(context);
             validate_schema("runtime-session", "configure", &request).unwrap();
             assert_eq!(validate("configure", &request).is_ok(), accepted);
@@ -194,8 +194,8 @@ mod configure {
         context["scope"] = json!({"turn":1,"iter":1,"form":1});
         context["budget"] = json!({"input":0,"limit":1,"compress_at":1});
         context["agent"] = json!({"role":"leader","interactive":true,"iterations_used":0});
-        context["shells"] = json!({"t1":{"command":"ls","idle_ms":0,"is_tty":true},
-            "_more":{"count":1,"items":[{"id":"t2"}]}});
+        context["shells"] = json!({"p1":{"command":"ls","idle_ms":0,"is_tty":true},
+            "_more":{"count":1,"items":[{"id":"p2"}]}});
         context["access"]["network"] = json!({"allow_private":false,"inbound_ports":[80]});
         let base = frame(context);
         validate_schema("runtime-session", "configure", &base).unwrap();
@@ -225,9 +225,9 @@ mod configure {
             "/agent",
             "/agent/interactive",
             "/agent/iterations_used",
-            "/shells/t1",
-            "/shells/t1/idle_ms",
-            "/shells/t1/is_tty",
+            "/shells/p1",
+            "/shells/p1/idle_ms",
+            "/shells/p1/is_tty",
             "/shells/_more/items/0",
             "/shells/_more/items/0/id",
             "/apps",
