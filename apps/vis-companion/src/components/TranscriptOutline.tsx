@@ -710,7 +710,7 @@ export function TranscriptOutline({
                       </span>
                       <span className="line-clamp-2 min-w-0 flex-1 [overflow-wrap:anywhere]">{entry.label}</span>
                       {entry.isCouncil && (
-                        <span className="shrink-0 text-meta font-normal uppercase tracking-[0.08em] text-dialog-hint">
+                        <span data-council-tag className="shrink-0 text-chip font-normal uppercase tracking-[0.08em] text-dialog-hint">
                           council
                         </span>
                       )}

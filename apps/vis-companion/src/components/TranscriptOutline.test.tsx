@@ -105,6 +105,15 @@ describe('TranscriptOutline rail', () => {
     expect(screen.queryByRole('img', { name: 'Running' })).toBeNull();
   });
 
+  // User report 2026-12-17: the Council tag took more room than the turn label beside it.
+  it('tags a Council turn in the smallest type', () => {
+    render(<Outline entries={[...ENTRIES, { id: 't3', label: 'Checked the cache', answer: 'Yes.', status: 'done', isCouncil: true }]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Jump to a message' }), { detail: 1 });
+    const tag = screen.getByRole('dialog').querySelector('[data-council-tag]');
+    expect(tag).toHaveTextContent('council');
+    expect(tag).toHaveClass('text-chip');
+  });
+
   it('marks a running turn with a dot instead of text', () => {
     vi.useFakeTimers();
     render(<Outline entries={[ENTRIES[0], { ...ENTRIES[1], status: 'running' }]} />);
