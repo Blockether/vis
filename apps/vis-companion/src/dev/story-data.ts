@@ -1373,6 +1373,8 @@ export function storyProviderAuth(
     finishPkce: nothing,
     finishApiKey: nothing,
     cancelFlow: nothing,
+    sameAccount: null,
+    answerSameAccount: nothing,
     openSignInPage: () => {},
     loadPresets: nothing,
     addProvider: nothing,

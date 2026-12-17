@@ -980,8 +980,11 @@ export interface AuthFlow extends SignInFlow {
 }
 
 export interface AuthVerdict {
-  status: 'ok' | 'pending' | 'error' | 'cancelled' | 'logged-out';
+  status: 'ok' | 'pending' | 'error' | 'cancelled' | 'logged-out' | 'confirm-account';
   message?: string;
+  /** `confirm-account` only: the account that has the same workspace id, and its label. */
+  account?: string;
+  label?: string;
   /** Poll only: the lines a provider's own sign-in printed so far, such as a fallback URL. */
   instructions?: string[];
 }

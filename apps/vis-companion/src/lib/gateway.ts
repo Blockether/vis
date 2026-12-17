@@ -4167,6 +4167,22 @@ export class GatewayClient {
     return verdict;
   }
 
+  /** Answer `confirm-account` with the person's choice: the same account, or a new one. */
+  async confirmProviderAccount(
+    providerId: string,
+    flowId: string,
+    confirm: 'same' | 'new',
+    account?: string,
+  ): Promise<AuthVerdict> {
+    const verdict = await this.request<AuthVerdict>(
+      'POST',
+      providerPath(providerId, account, 'auth/complete'),
+      { flow_id: flowId, confirm },
+    );
+    this.invalidateRouter();
+    return verdict;
+  }
+
   async pollProviderAuth(providerId: string, flowId: string, account?: string): Promise<AuthVerdict> {
     const verdict = await this.request<AuthVerdict>(
       'POST',

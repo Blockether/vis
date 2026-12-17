@@ -69,6 +69,19 @@ it('recovers a lost completion response through polling, without another exchang
   expect(client.complete).toHaveBeenCalledOnce();
   watcher.stop();
 });
+it('keeps a sign-in that asks the person open and stops polling', async () => {
+  const client = gateway();
+  const verdict = vi.fn();
+  watchAuth(flow, client, verdict);
+  await vi.advanceTimersByTimeAsync(0);
+  const asked = { status: 'confirm-account', account: 'a', label: 'work' };
+  client.poll.mockResolvedValue(asked);
+  await vi.advanceTimersByTimeAsync(2100);
+  expect(verdict).toHaveBeenCalledExactlyOnceWith(asked);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(client.poll).toHaveBeenCalledOnce();
+  expect(client.cancel).not.toHaveBeenCalled();
+});
 it('drops late polls on cancellation and cancels the gateway flow', async () => {
   const client = gateway();
   const verdict = vi.fn();

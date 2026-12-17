@@ -157,18 +157,19 @@ export function watchAuth(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let expiry: ReturnType<typeof setTimeout> | undefined;
   let removeListener: (() => void) | undefined;
-  const stop = () => {
+  const stop = (forget = true) => {
     if (stopped) return;
     stopped = true;
     pendingInput = undefined;
     clearTimeout(timer);
     clearTimeout(expiry);
     removeListener?.();
-    void transport.cancel().catch(() => {});
+    if (forget) void transport.cancel().catch(() => {});
   };
   const finish = (verdict: AuthVerdict) => {
     if (stopped || verdict.status === 'pending') return;
-    stop();
+    // `confirm-account` waits for the person's answer, so the flow stays on the gateway.
+    stop(verdict.status !== 'confirm-account');
     onVerdict(verdict);
   };
   const fail = (message: string) => finish({ status: 'error', message });

@@ -365,6 +365,10 @@ export interface ProviderAuth extends ProviderFleet {
   finishPkce: () => Promise<void>;
   finishApiKey: () => Promise<void>;
   cancelFlow: () => Promise<void>;
+  /** A sign-in that waits for the person: same account as `label`, or a new one. */
+  sameAccount: { flow: AuthFlow; label: string } | null;
+  /** Send the person's answer; `null` forgets the sign-in. */
+  answerSameAccount: (answer: 'same' | 'new' | null) => Promise<void>;
   openSignInPage: () => void;
   /**
    * Presets this machine can still add. `null` means nobody has asked the
@@ -571,6 +575,8 @@ export function useProviderAuth(
   const fleet = useProviderFleet(client, contextSessionId, true);
   const { setProviders, setErr, setNote, setPending, reload } = fleet;
   const [flow, setFlow] = useState<AuthFlow | null>(null);
+  // A sign-in whose workspace id another account has waits for the person's answer.
+  const [sameAccount, setSameAccount] = useState<{ flow: AuthFlow; label: string } | null>(null);
   const [redirectUrl, setRedirectUrl] = useState('');
   const [apiKey, setApiKeyValue] = useState('');
   const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
@@ -661,6 +667,10 @@ export function useProviderAuth(
           setErr(null);
           setRedirectUrl('');
           setApiKey('');
+          if (verdict.status === 'confirm-account') {
+            setSameAccount({ flow: started, label: verdict.label ?? 'another account' });
+            return;
+          }
           if (verdict.status === 'ok') {
             setNote(
               started.purpose === 'console'
@@ -968,6 +978,34 @@ export function useProviderAuth(
     },
     [client, reload, setErr, setNote, setPending],
   );
+  /** Send the person's answer; `null` forgets the sign-in. The app never answers alone. */
+  const answerSameAccount = useCallback(
+    async (answer: 'same' | 'new' | null) => {
+      const asked = sameAccount;
+      if (!asked) return;
+      setSameAccount(null);
+      const { provider_id: id, flow_id: flowId, account } = asked.flow;
+      try {
+        if (answer === null) {
+          await client.cancelProviderAuth(id, flowId, ...accountArgs(account));
+          return;
+        }
+        const verdict = await client.confirmProviderAccount(
+          id,
+          flowId,
+          answer,
+          ...accountArgs(account),
+        );
+        if (verdict.status === 'ok') {
+          setNote(`Signed in to ${id}.`, id);
+          void reload(undefined, { force: true });
+        } else setErr(verdict.message ?? 'Authorization failed.', id);
+      } catch (e) {
+        setErr((e as Error).message, id);
+      }
+    },
+    [client, reload, sameAccount, setErr, setNote],
+  );
   return {
     ...fleet,
     flow,
@@ -988,6 +1026,8 @@ export function useProviderAuth(
     finishPkce,
     finishApiKey,
     cancelFlow,
+    sameAccount,
+    answerSameAccount,
     openSignInPage: () => watchRef.current?.open(),
     presets,
     loadPresets,
@@ -1053,9 +1093,39 @@ function filledFields(values: Record<string, string>): Record<string, string> {
   );
 }
 
+/** Ask whether a sign-in with a known workspace id is the account `label` or a new one. */
+function SameAccountPanel({ auth, label }: { auth: ProviderAuth; label: string }) {
+  return (
+    <div className="space-y-3 border border-edge-strong bg-panel-2 p-3">
+      <Text as="p" variant="label">
+        Is this the same account as {label}?
+      </Text>
+      <Text as="p" variant="description">
+        This sign-in has the same team workspace as {label}. Nothing is saved until you choose.
+      </Text>
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <Button className="flex-1" onClick={() => void auth.answerSameAccount('same')}>
+          Same account
+        </Button>
+        <Button className="flex-1" onClick={() => void auth.answerSameAccount('new')}>
+          A new account
+        </Button>
+        <Button
+          variant="outline"
+          className="flex-1"
+          onClick={() => void auth.answerSameAccount(null)}
+        >
+          Cancel
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function ProviderFlowPanel({ auth }: { auth: ProviderAuth }) {
   const [manual, setManual] = useState(false);
   const { flow } = auth;
+  if (auth.sameAccount) return <SameAccountPanel auth={auth} label={auth.sameAccount.label} />;
   if (!flow) return null;
   const busy = auth.pending === 'auth:complete';
   const showManual = manual || !flow.callback_mode || flow.callback_mode === 'manual';
