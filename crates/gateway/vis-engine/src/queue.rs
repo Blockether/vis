@@ -193,6 +193,12 @@ pub struct Presentation {
 }
 
 impl Turn {
+    fn ready_for_iteration(&self, cancel_floor: Option<u64>, now: u64) -> bool {
+        self.deliver == Some(Deliver::NextIteration)
+            && cancel_floor.is_none_or(|floor| self.epoch >= floor)
+            && !self.edit_held(now)
+    }
+
     /// True while a client holds this queued turn for editing.
     pub fn edit_held(&self, now: u64) -> bool {
         self.presentation
@@ -1053,6 +1059,14 @@ impl SessionQueue {
         result
     }
 
+    /// Check the same delivery rules as `take_marked` without consuming input.
+    pub fn has_marked(&self, into: &str, now: u64) -> bool {
+        self.running() == Some(into)
+            && self
+                .queued()
+                .any(|turn| turn.ready_for_iteration(self.cancel_floor, now))
+    }
+
     pub fn take_marked(
         &mut self,
         into: &str,
@@ -1067,10 +1081,7 @@ impl SessionQueue {
             let Some(turn) = self.turns.get_mut(id) else {
                 return true;
             };
-            if turn.deliver != Some(Deliver::NextIteration)
-                || self.cancel_floor.is_some_and(|floor| turn.epoch < floor)
-                || turn.edit_held(now)
-            {
+            if !turn.ready_for_iteration(self.cancel_floor, now) {
                 return true;
             }
             deliveries.push(Delivery {

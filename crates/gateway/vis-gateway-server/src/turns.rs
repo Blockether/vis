@@ -21,6 +21,7 @@ mod media;
 mod pressure;
 mod rescue;
 mod restart;
+pub(crate) mod task_wait;
 mod title;
 pub(crate) mod usage;
 mod voice;
@@ -1313,6 +1314,25 @@ impl Turns for NativeTurns {
             .borrow()
             .get(sid)
             .map(|ctx| ctx.parent.clone())
+    }
+
+    fn wait_for_input<'a>(&'a self, sid: &'a str, activation: &'a str) -> LocalFuture<'a, ()> {
+        Box::pin(async move {
+            let state = self.session(sid);
+            let changed = state.lock().await.changed.clone();
+            loop {
+                let notified = changed.notified();
+                if state
+                    .lock()
+                    .await
+                    .queue
+                    .has_marked(activation, self.wall_ms())
+                {
+                    return;
+                }
+                notified.await;
+            }
+        })
     }
 
     fn waits_for_person(&self, sid: &str) -> bool {

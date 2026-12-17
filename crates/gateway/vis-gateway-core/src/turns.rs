@@ -62,6 +62,15 @@ pub trait Turns {
         None
     }
 
+    /// Wake a Council wait when the next iteration has user input to deliver.
+    fn wait_for_input<'a>(
+        &'a self,
+        _session: &'a str,
+        _activation: &'a str,
+    ) -> crate::ports::LocalBoxFuture<'a, ()> {
+        Box::pin(std::future::pending())
+    }
+
     /// Whether a settled leader waits for the person to answer a child question.
     fn waits_for_person(&self, _session: &str) -> bool {
         false

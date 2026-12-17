@@ -5,8 +5,6 @@ use vis_guest::native::{session_arguments, session_result};
 
 const WAIT_MAX: Duration = Duration::from_secs(1_800);
 const POLL: Duration = Duration::from_millis(50);
-/// A Task change wakes the waiter; this read only covers a missed wake.
-const RECHECK: Duration = Duration::from_secs(1);
 
 impl Services {
     pub(super) async fn invoke(
@@ -567,57 +565,31 @@ async fn wait_tasks(
             .ok_or_else(invalid)?,
     };
     let end = Instant::now().checked_add(timeout).ok_or_else(invalid)?;
-    let team = request.gw.team();
-    loop {
-        let seen = team.generation();
-        let result = task_outcomes(request.gw, sid, activation, handles, owned).await?;
-        if result
-            .get("done")
-            .and_then(Value::as_array)
-            .is_some_and(|done| !done.is_empty())
-            || Instant::now() >= end
-        {
-            return response_shape("task_wait_reply", result);
-        }
-        request.reply.waiting(true);
-        let pause = RECHECK.min(end.saturating_duration_since(Instant::now()));
-        tokio::select! {
-            () = request.cancel.wait() => {
-                request.reply.waiting(false);
-                return Err(stale());
-            }
-            () = team.woken(seen) => {}
-            () = tokio::time::sleep(pause) => {}
-        }
-        request.reply.waiting(false);
-    }
-}
-
-async fn task_outcomes(
-    gw: &Gateway,
-    sid: &str,
-    activation: &str,
-    handles: &TaskHandles,
-    owned: &[Value],
-) -> Answer {
-    let mut done = Vec::new();
-    let mut pending = Vec::new();
-    let mut results = Vec::new();
-    for (index, handle) in owned.iter().enumerate() {
-        let saved = handles.resolve(handle);
-        let id = saved
-            .as_ref()
-            .and_then(|row| row.get("id").and_then(task))
-            .ok_or_else(|| task_not_owned(index))?;
-        let result = agents::guest_task(gw, sid, activation, id, agents::GuestTask::Await).await?;
-        if result.get("state").and_then(Value::as_str) == Some("running") {
-            pending.push(index);
-        } else {
-            done.push(index);
-            results.push(result);
-        }
-    }
-    Ok(json!({"done":done,"pending":pending,"outcomes":results}))
+    let rows = owned
+        .iter()
+        .map(|handle| handles.resolve(handle))
+        .collect::<Vec<_>>();
+    let ids = rows
+        .iter()
+        .enumerate()
+        .map(|(index, row)| {
+            row.as_ref()
+                .and_then(|row| row.get("id").and_then(task))
+                .ok_or_else(|| task_not_owned(index))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let result = crate::turns::task_wait::wait(
+        request.gw,
+        sid,
+        activation,
+        &ids,
+        end,
+        &|waiting| request.reply.waiting(waiting),
+        request.cancel.wait(),
+    )
+    .await?
+    .ok_or_else(stale)?;
+    response_shape("task_wait_reply", result)
 }
 
 async fn task_operation(

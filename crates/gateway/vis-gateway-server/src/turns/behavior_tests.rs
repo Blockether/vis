@@ -60,6 +60,7 @@ pub(super) struct Script {
     pub(super) measured: Cell<Option<u64>>,
     pub(super) input_limit: Option<i64>,
     pub(super) tool_output: Option<String>,
+    pub(super) tools: Option<Rc<dyn Tools>>,
     pub(super) steps: RefCell<VecDeque<Step>>,
     pub(super) calls: RefCell<Vec<CallRequest>>,
     pub(super) release: Notify,
@@ -250,7 +251,11 @@ impl Factories for Scripted {
                     Box::new(move |mime| mp3 && mime == "audio/mpeg")
                 },
                 provider: Rc::new(Model(self.script.clone())),
-                tools: Rc::new(ScriptTools(self.script.tool_output.clone())),
+                tools: self
+                    .script
+                    .tools
+                    .clone()
+                    .unwrap_or_else(|| Rc::new(ScriptTools(self.script.tool_output.clone()))),
                 request: CanonicalRequest {
                     model: "test-model".into(),
                     tools: self
@@ -312,6 +317,16 @@ impl Factories for Scripted {
 
 struct TestRouting;
 impl Routing for TestRouting {
+    fn validate_pin(&self, pin: ModelPin) -> ApiFuture<'_, ModelPin> {
+        Box::pin(async move {
+            if pin.provider == "test" && pin.model == "test-model" {
+                Ok(pin)
+            } else {
+                Err(ApiError::new(400, "unknown-provider", "Unknown test route"))
+            }
+        })
+    }
+
     fn snapshot(&self, _: vis_gateway_core::services::Probe) -> ApiFuture<'_, Value> {
         Box::pin(async { Ok(json!({"providers":[{"id":"test","models":["first","second"]}]})) })
     }
@@ -1227,6 +1242,116 @@ fn livevoice_steers_a_running_text_turn() {
         let messages = &row["trace"]["iterations"][1]["user_input"];
         assert_eq!(messages[0]["queued_turn_id"], id);
         assert_eq!(messages[0]["request"], "check the logs");
+        h.stop().await;
+    });
+}
+
+#[test]
+fn send_now_wakes_a_task_wait_without_stopping_the_child() {
+    #[derive(Default)]
+    struct WaitForChild {
+        gateway: RefCell<Weak<Gateway>>,
+        parked: Cell<bool>,
+        result: RefCell<Option<Value>>,
+    }
+    impl Tools for WaitForChild {
+        fn run(&self, call: Invocation) -> LocalFuture<'_, ToolResult> {
+            Box::pin(async move {
+                let gw = self.gateway.borrow().upgrade().unwrap();
+                let (sid, turn) = (&call.run.session_id, &call.run.turn_id);
+                let batch = agents::host_call(
+                    &gw,
+                    sid,
+                    turn,
+                    "council.run",
+                    json!({"tasks":["Check parser"]}),
+                )
+                .await
+                .unwrap();
+                let id = batch[0]["task_id"].as_str().unwrap();
+                let result = task_wait::wait(
+                    &gw,
+                    sid,
+                    turn,
+                    &[id],
+                    std::time::Instant::now() + Duration::from_secs(30),
+                    &|parked| self.parked.set(parked),
+                    std::future::pending(),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+                self.result.replace(Some(result.clone()));
+                ToolResult {
+                    stdout: Some(result.to_string()),
+                    ..Default::default()
+                }
+            })
+        }
+    }
+    run(async {
+        let home = Home::new();
+        let tools = Rc::<WaitForChild>::default();
+        let script = Rc::new(Script {
+            tool_output: Some("wait".into()),
+            tools: Some(tools.clone()),
+            ..Default::default()
+        });
+        script.reply("Start.");
+        script.hold("Child done.");
+        script.hold("Leader done.");
+        let h = Harness::start(
+            &home,
+            "vis.db",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            "{}",
+        )
+        .await;
+        tools.gateway.replace(Rc::downgrade(&h.gateway));
+        let sid = h.session(Some("Leader")).await;
+        let first = h.submit(&sid, json!({"request":"work"})).await;
+        h.until(async || tools.parked.get() && script.calls.borrow().len() == 2)
+            .await;
+        let queued = h
+            .submit(&sid, json!({"request":"check the lexer too"}))
+            .await;
+        let id = queued["turn_id"].as_str().unwrap();
+        assert_eq!(status(&h, &sid, id).await, "queued");
+        assert!(tools.result.borrow().is_none());
+        let (code, _) = h
+            .call(
+                "PATCH",
+                &format!("/v1/sessions/{sid}/turns/{id}"),
+                json!({"deliver":"next_iteration"}),
+            )
+            .await;
+        assert_eq!(code, 200);
+        h.until(async || script.calls.borrow().len() == 3).await;
+        assert_eq!(
+            *tools.result.borrow(),
+            Some(json!({"done":[],"pending":[0],"outcomes":[]}))
+        );
+        assert_eq!(
+            format!("{:?}", script.calls.borrow()[2])
+                .matches("check the lexer too")
+                .count(),
+            1
+        );
+        assert_eq!(
+            h.store.agent_list(sid.clone()).await.unwrap()[0]["status"],
+            "running"
+        );
+        script.release.notify_one();
+        h.until(async || {
+            h.store.agent_list(sid.clone()).await.unwrap()[0]["status"] == "completed"
+        })
+        .await;
+        script.release.notify_one();
+        h.until(async || status(&h, &sid, first["turn_id"].as_str().unwrap()).await == "completed")
+            .await;
         h.stop().await;
     });
 }
