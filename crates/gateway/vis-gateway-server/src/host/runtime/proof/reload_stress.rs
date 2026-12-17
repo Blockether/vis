@@ -320,7 +320,7 @@ async fn a_session_reload_refreshes_the_automations() {
     .await;
 }
 
-/// The worker checks no trigger itself: its Python has no `jsonschema`.
+/// The worker checks no trigger itself: its interpreter has no `jsonschema`.
 #[tokio::test]
 #[ignore = "Needs the pinned runtime package and OS jail resources"]
 async fn a_loose_file_registers_its_automation() {
