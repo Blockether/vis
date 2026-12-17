@@ -82,6 +82,7 @@ const DialogLayer = forwardRef<HTMLDivElement, DialogLayerProps>(function Dialog
       {...props}
       ref={ref}
       data-slot="dialog"
+      data-screen={variant === 'screen' || undefined}
       className={cn(
         position,
         'inset-0 z-50 flex justify-center transition-opacity duration-200 starting:opacity-0 motion-reduce:transition-none sm:items-center sm:pb-[max(1rem,env(safe-area-inset-bottom))] sm:pl-[max(1rem,env(safe-area-inset-left))] sm:pr-[max(1rem,env(safe-area-inset-right))] sm:pt-[max(1rem,env(safe-area-inset-top))]',
@@ -186,6 +187,8 @@ type DialogHeaderProps = Omit<ComponentPropsWithoutRef<'header'>, 'title' | 'onC
   isWindowTop?: boolean;
   /** A BandButton cell before the title, such as Back to the chat. */
   leading?: ReactNode;
+  /** Controls in place of the visible title, on the panel paper. The title stays for screen readers. */
+  band?: ReactNode;
 } & (
   | { onClose: () => void; closeLabel: string }
   | { onClose?: undefined; closeLabel?: undefined }
@@ -209,6 +212,7 @@ export const DialogHeader = forwardRef<HTMLElement, DialogHeaderProps>(function 
   isCloseLeading = false,
   isWindowTop = false,
   leading,
+  band,
   className,
   ...props
 }, ref) {
@@ -222,21 +226,26 @@ export const DialogHeader = forwardRef<HTMLElement, DialogHeaderProps>(function 
       ref={ref}
       data-slot="dialog-header"
       data-tauri-drag-region={isWindowTop || undefined}
-      className={cn(dialogHeaderVariants({ isUnderNotch, isWindowTop, isStacked, wrapActions }), className)}
+      className={cn(
+        dialogHeaderVariants({ isUnderNotch, isWindowTop, isStacked, wrapActions }),
+        band && 'bg-panel-2 text-foreground',
+        className,
+      )}
     >
       {isCloseLeading && close}
       {leading}
-      <div data-tauri-drag-region={isWindowTop || undefined} className={cn('min-w-0 flex-1 self-center py-1.5', LIST_EDGE)}>
+      <div data-tauri-drag-region={isWindowTop || undefined} className={cn('min-w-0 flex-1 self-center py-1.5', LIST_EDGE, band && 'flex items-center justify-end')}>
         {/* File names use one row. Questions can wrap to three. */}
         <DialogTitle
           id={titleId}
-          className={isTitleHidden
+          className={isTitleHidden || band
             ? 'sr-only'
             : cn('font-mono text-title font-semibold tracking-normal', isTitleTruncated ? 'truncate' : 'line-clamp-3')}
           title={typeof title === 'string' ? title : undefined}
         >
           {title}
         </DialogTitle>
+        {band}
         {subtitle && (
           <DialogDescription id={subtitleId} className="truncate">
             {subtitle}
@@ -283,6 +292,8 @@ type DialogContentProps = Omit<ComponentPropsWithoutRef<'section'>, 'onClose'> &
   /** BandButton cells that act on the body. */
   actions?: ReactNode;
   leading?: ReactNode;
+  /** Controls in place of the visible title, such as a search that opens from its icon. */
+  band?: ReactNode;
   footer?: ReactNode;
   onClose?: () => void;
   /** Name the close action when it does more than close, such as cancel a request. */
@@ -299,6 +310,7 @@ export const DialogContent = forwardRef<HTMLElement, DialogContentProps>(functio
   isTitleHidden = false,
   actions,
   leading,
+  band,
   children,
   footer,
   onClose,
@@ -340,6 +352,7 @@ export const DialogContent = forwardRef<HTMLElement, DialogContentProps>(functio
       <DialogHeader
         title={title}
         leading={leading}
+        band={band}
         subtitle={subtitle}
         subtitleId={description}
         wrapActions={wrapActions}

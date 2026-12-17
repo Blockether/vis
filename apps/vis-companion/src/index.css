@@ -103,6 +103,14 @@
   top: 3rem;
   height: auto;
 }
+/* A screen over the whole window (`Dialog variant="screen"`) has its own band for the
+   traffic lights, so no strip stands above it. */
+:root:has([data-slot='dialog'][data-screen]) #pake-top-dom {
+  display: none;
+}
+:root[data-titlebar='overlay']:has([data-slot='dialog'][data-screen]) [data-viewport-shell] {
+  top: 0;
+}
 :root[data-host='web'],
 :root[data-host='web'] body,
 :root[data-host='web'] #root,

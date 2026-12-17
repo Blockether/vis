@@ -121,6 +121,8 @@ export function SettingsDialog({
   const addRef = useRef<HTMLDivElement | null>(null);
   // One search for both columns: the application rows and each machine's own settings.
   const [search, setSearch] = useState('');
+  // The band holds a search icon; it opens into the field and folds back when empty and left.
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
   const searchInput = useRef<HTMLInputElement>(null);
   const needle = search.toLowerCase().trim();
   const bandsOpen = useContext(SettingsBandsOpen);
@@ -362,27 +364,38 @@ export function SettingsDialog({
     // its own search, two columns and drill-in panels, so a framed box over the chat
     // only took room from them.
     <Dialog variant="screen" onOpenChange={onClose}>
-      <DialogContent title="Settings" onClose={onClose}>
-        <div className="sticky top-0 z-10 shrink-0 border-b border-edge-strong bg-panel-2 px-3 py-3 sm:px-4">
+      <DialogContent
+        title="Settings"
+        onClose={onClose}
+        band={isSearchOpen || search ? (
           <Input
             ref={searchInput}
             type="search"
+            autoFocus
+            className="max-w-md"
             icon={<SearchIcon className="size-4" />}
             action={search && <CloseButton aria-label="Clear settings search" onClick={clearSearch} />}
             aria-label="Search settings"
             placeholder="Search settings"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
+            onBlur={() => setIsSearchOpen(false)}
             onKeyDown={(event) => {
-              // One Escape, one surface: the search clears before the dialog closes.
-              if (event.key === 'Escape' && search) {
+              // One Escape, one surface: the search clears, then folds, before the dialog closes.
+              if (event.key === 'Escape' && (search || isSearchOpen)) {
                 event.preventDefault();
                 event.stopPropagation();
-                clearSearch();
+                if (search) clearSearch();
+                else setIsSearchOpen(false);
               }
             }}
           />
-        </div>
+        ) : (
+          <Button size="icon" variant="ghost" aria-label="Search settings" onClick={() => setIsSearchOpen(true)}>
+            <SearchIcon className="size-4" />
+          </Button>
+        )}
+      >
         {/* A search opens every band, so a folded band cannot hide a match. The key
             mounts the bands again, because a band reads this only when it mounts. */}
         <SettingsBandsOpen.Provider key={needle ? 'search' : 'browse'} value={bandsOpen || Boolean(needle)}>
