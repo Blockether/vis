@@ -71,11 +71,9 @@ function HostMeters({ snapshot }: { snapshot: ResourceSnapshot }) {
   const all = [gateway, other, ...processes];
   const ownMem = total(all, 'rss_bytes');
   const otherMem = rest(used, ownMem);
-  // Process CPU counts 100% per busy core; show the share of all cores.
   const cores = snapshot.host_cpu_count;
-  const share = (value: number | null | undefined) => (value == null || !cores ? null : value / cores);
-  const ownCpu = share(total(all, 'cpu_percent'));
-  const hostCpu = share(snapshot.host_cpu_percent);
+  const ownCpu = cores ? total(all, 'cpu_percent') : null;
+  const hostCpu = cores ? snapshot.host_cpu_percent ?? null : null;
   const otherCpu = rest(hostCpu, ownCpu);
   const swap = snapshot.host_swap_bytes;
   const swapUsed = snapshot.host_swap_used_bytes;
@@ -156,6 +154,20 @@ function ResourceFooter({ snapshot, sessions }: { snapshot: ResourceSnapshot; se
       <span>CPU {cpu(total([gateway, other, ...rows], 'cpu_percent'))}</span>
     </div>
   );
+}
+
+// ps counts 100% per busy core. Show every CPU value as a share of all cores, so rows and meters agree.
+export function shareOfCores(snapshot: ResourceSnapshot): ResourceSnapshot {
+  const cores = snapshot.host_cpu_count;
+  if (!cores) return snapshot;
+  const share = (value: number | null) => (value === null ? null : value / cores);
+  return {
+    ...snapshot,
+    host_cpu_percent: snapshot.host_cpu_percent == null ? snapshot.host_cpu_percent : snapshot.host_cpu_percent / cores,
+    gateway: { ...snapshot.gateway, cpu_percent: share(snapshot.gateway.cpu_percent) },
+    other: { ...snapshot.other, cpu_percent: share(snapshot.other.cpu_percent) },
+    processes: snapshot.processes.map((row) => ({ ...row, cpu_percent: share(row.cpu_percent) })),
+  };
 }
 
 function ProcessList({ client, snapshot }: { client: GatewayClient; snapshot: ResourceSnapshot }) {
@@ -301,7 +313,7 @@ export function ResourcePanel({ client }: { client: GatewayClient }) {
             className="app-focus-ring ml-auto px-1 text-muted hover:text-fg"><RefreshIcon isBusy={busy} className="size-3.5" /></ButtonBase>
         </div>
         {failed && <p role="alert" className="px-3 py-2 text-warn">{snapshot ? 'Refresh failed. Showing the last reading.' : 'Resources unavailable.'}</p>}
-        {snapshot ? <ProcessList client={client} snapshot={snapshot} /> : !failed && <p className="p-3 text-muted">Loading resources…</p>}
+        {snapshot ? <ProcessList client={client} snapshot={shareOfCores(snapshot)} /> : !failed && <p className="p-3 text-muted">Loading resources…</p>}
       </PopoverContent>
     </Popover>
   </>;

@@ -44,12 +44,12 @@ it('splits host memory into Vis, other programs and free, with the gateway and s
   expect(panel.getByText('Vis 8 MB')).toBeTruthy();
   expect(panel.getByText('Other 4 MB')).toBeTruthy();
   expect(panel.getByText('Free 4 MB')).toBeTruthy();
-  const footer = panel.getByText('CPU 10%').parentElement!;
+  const footer = panel.getByText('CPU 3%').parentElement!;
   expect(footer.compareDocumentPosition(panel.getByText('Name')) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   expect(within(footer).getByText('2 sessions')).toBeTruthy();
-  const vis = panel.getByRole('button', { name: /Vis.*10%.*8 MB/ });
+  const vis = panel.getByRole('button', { name: /Vis.*3%.*8 MB/ });
   expect(panel.getByText('Gateway')).toBeTruthy();
-  const sessions = panel.getByRole('button', { name: /Sessions.*8%.*4 MB/ });
+  const sessions = panel.getByRole('button', { name: /Sessions.*2%.*4 MB/ });
   expect(panel.getByText('Workers')).toBeTruthy();
   expect(panel.getByRole('button', { name: /alpha/ })).toBeTruthy();
   fireEvent.click(sessions);
@@ -67,7 +67,7 @@ it('groups identical task IDs across sessions and totals usage', async () => {
   const panel = openPanel();
   const alpha = await panel.findByRole('button', { name: /alpha/ });
   expect(within(alpha).getByText('2 MB')).toBeTruthy();
-  expect(panel.getByText('<1%')).toBeTruthy();
+  expect(within(alpha).getByText('<1%')).toBeTruthy();
   fireEvent.click(alpha);
   expect(panel.queryByText('server')).toBeNull();
   fireEvent.click(alpha);
@@ -105,6 +105,9 @@ it('shows CPU as a share of all cores and swap use', async () => {
   const panel = openPanel();
   // Rows add up to 10% of one core; 10 / 4 cores = 2.5%. The host uses 50 / 4 = 12.5%.
   expect(await panel.findByText('Vis 3% · Other 10% / 4 cores')).toBeTruthy();
+  // The table uses the same unit: the footer and the Vis row show 3%, not 10%.
+  expect(panel.getByText('CPU 3%')).toBeTruthy();
+  expect(panel.getByRole('button', { name: /^Vis\s*3%/ })).toBeTruthy();
   expect(panel.getByText('Idle 88%')).toBeTruthy();
   expect(panel.getByText('2 MB / 8 MB')).toBeTruthy();
   expect(panel.getByText('Used 2 MB')).toBeTruthy();
