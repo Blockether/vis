@@ -1,6 +1,9 @@
 """Subprocess environments sent to the additive shell API."""
 
+import asyncio
+import base64
 import os
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -14,6 +17,124 @@ import session_processes as processes  # noqa: E402
 
 def options(env):
     return processes._options(["prog"], None, env, None, False)
+
+
+def page_bytes(raw, offset=0, eof=True):
+    return {
+        "base64": base64.b64encode(raw).decode(),
+        "next": offset + len(raw),
+        "eof": eof,
+    }
+
+
+class ProcessCommunicationTest(unittest.TestCase):
+    def test_binary_pipes(self):
+        data = bytes(range(256)) * 257
+        pipe = subprocess.PIPE
+        options = {"stdin": pipe, "stdout": pipe, "stderr": pipe}
+
+        async def communicate():
+            proc = await processes.create_exec("example", **options)
+            return await proc.communicate(data)
+
+        for asynchronous in (False, True):
+            sent = []
+
+            def host(tool, args, sent=sent):
+                if tool == processes.SHELL:
+                    return {"id": "task"}
+                if tool == processes.WAIT:
+                    return {"finished": [{"snapshot": {"status": "exited", "exit": 0}}]}
+                opts = args["options"]
+                if args["operation"] == "send":
+                    sent.append(opts)
+                    return {}
+                self.assertEqual(args["operation"], "read_bytes")
+                raw = data if opts["stream"] == "stdout" else b"\xff\x00"
+                offset = opts["offset"]
+                return page_bytes(
+                    raw[offset : offset + 65536], offset, offset + 65536 >= len(raw)
+                )
+
+            async def async_host(tool, args):
+                if tool == processes.WAIT:
+                    await asyncio.sleep(0)
+                return host(tool, args)
+
+            with (
+                self.subTest(asynchronous=asynchronous),
+                patch.object(processes, "_call", host),
+                patch.object(processes, "_call_async", async_host),
+            ):
+                result = (
+                    asyncio.run(communicate())
+                    if asynchronous
+                    else processes.ShellPopen(["example"], **options).communicate(data)
+                )
+                self.assertEqual(result, (data, b"\xff\x00"))
+                self.assertEqual([opt["is_last"] for opt in sent], [False, True])
+                self.assertEqual(
+                    [base64.b64decode(opt["data"]["base64"]) for opt in sent],
+                    [data[:65536], data[65536:]],
+                )
+
+    def test_invalid_page_never_falls_back_to_preview(self):
+        start = {"id": "task", "snapshot": {"status": "exited", "stdout": "preview"}}
+        for page in (page_bytes(b"", eof=False), page_bytes(b"x", offset=1)):
+            with (
+                self.subTest(page=page),
+                patch.object(processes, "_call", side_effect=[start, page]),
+                self.assertRaises(ValueError),
+            ):
+                processes.ShellPopen(["example"], stdout=subprocess.PIPE)
+
+    def test_text_decodes_after_joining_pages(self):
+        replies = [
+            {"id": "task", "snapshot": {"status": "exited", "exit": 0}},
+            page_bytes(b"\xe9\r", eof=False),
+            page_bytes(b"\n", 2),
+        ]
+        with patch.object(processes, "_call", side_effect=replies):
+            proc = processes.ShellPopen(
+                ["example"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                encoding="latin-1",
+            )
+            self.assertEqual(proc.communicate(), ("é\n", None))
+
+    def test_timeout_keeps_partial_bytes_and_allows_retry(self):
+        finished = {"status": "finished", "exit": 0, "stdout": "café!", "stderr": ""}
+        replies = [
+            {"id": "task"},
+            {"finished": []},
+            page_bytes("café".encode(), eof=False),
+            page_bytes(b"", 5, eof=False),
+            page_bytes(b"", eof=False),
+            {"finished": [{"snapshot": finished}]},
+            page_bytes("café!".encode()),
+            page_bytes(b""),
+        ]
+        with patch.object(processes, "_call", side_effect=replies) as host:
+            proc = processes.ShellPopen(
+                ["example"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+            )
+            with self.assertRaises(subprocess.TimeoutExpired) as caught:
+                proc.communicate(timeout=0)
+            self.assertEqual(caught.exception.stdout, "café".encode())
+            self.assertIsNone(caught.exception.stderr)
+            self.assertIsNone(proc.returncode)
+            for call, stream in zip(
+                host.call_args_list[2:], ("stdout", "stdout", "stderr"), strict=True
+            ):
+                self.assertEqual(call.args[1]["operation"], "read_bytes")
+                self.assertEqual(call.args[1]["options"]["stream"], stream)
+            self.assertEqual(proc.communicate(), ("café!", ""))
+
+    def test_conflicting_text_flags_fail_before_launch(self):
+        with patch.object(processes, "_call", side_effect=AssertionError("launched")):
+            with self.assertRaises(subprocess.SubprocessError):
+                processes.ShellPopen(["example"], text=False, universal_newlines=True)
 
 
 @patch.object(os, "environ", {"KEEP": "one", "CHANGE": "two"})

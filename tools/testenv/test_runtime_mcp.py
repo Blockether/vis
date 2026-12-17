@@ -9,7 +9,7 @@ from test_gateways import VIS, gateway
 
 class RuntimeMCPTest(unittest.TestCase):
     def test_record_display_and_imports(self):
-        with gateway() as client:
+        with gateway(scripted=False) as client:
             for runtime in ("python", "micropython"):
                 with self.subTest(runtime=runtime):
                     self.check_runtime(client, runtime)
@@ -55,6 +55,16 @@ class RuntimeMCPTest(unittest.TestCase):
                 ("import os; print(os.environ.get('VIS_SYNTHETIC_32', 'unset'))", "unset"),
                 ("import subprocess; print(subprocess.check_output(['/usr/bin/printf', 'vis-ok'], text=True, timeout=5))", "vis-ok"),
             ]
+            cases.append((
+                "payload = bytes([0, 255, 254, 13, 10, 128]); "
+                "print(subprocess.check_output(['/bin/cat'], input=payload, timeout=5) == payload)",
+                "True",
+            ))
+            cases.append((
+                "print(subprocess.check_output(['/bin/cat'], input=payload, "
+                "stderr=subprocess.STDOUT, timeout=5) == payload)",
+                "True",
+            ))
             for i, (code, expected) in enumerate(cases, 3):
                 with self.subTest(block=i):
                     result = send("tools/call", {"name": tool["name"], "arguments": {"code": code}}, i)

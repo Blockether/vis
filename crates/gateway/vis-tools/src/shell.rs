@@ -1078,6 +1078,43 @@ fn input_flag(value: Option<&Value>, key: &str, default: bool) -> Result<bool, E
     })
 }
 
+const STREAM_CHUNK: usize = 64 * 1024;
+
+fn read_bytes(snap: &ProcessSnapshot, opts: &Map<String, Value>) -> Result<Value, Error> {
+    use base64::Engine as _;
+    let stream = match opts.get("stream").and_then(Value::as_str) {
+        Some("stdout") => &snap.stdout,
+        Some("stderr") => &snap.stderr,
+        Some("out") => &snap.log,
+        _ => return Err(Error::tool("Name a stream: stdout, stderr or out.")),
+    };
+    let offset = opts
+        .get("offset")
+        .and_then(Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok())
+        .filter(|&n| n <= stream.len())
+        .ok_or_else(|| Error::tool("Give a byte offset within the stream."))?;
+    let next = offset.saturating_add(STREAM_CHUNK).min(stream.len());
+    let eof = next == stream.len() && !matches!(snap.state, ProcessState::Running);
+    let encoded = base64::engine::general_purpose::STANDARD.encode(&stream[offset..next]);
+    Ok(json!({"base64":encoded,"next":next,"eof":eof}))
+}
+
+fn send_bytes(opts: &Map<String, Value>) -> Result<Vec<u8>, Error> {
+    if opts.get("text").is_some_and(|v| !v.is_null()) {
+        return Err(Error::tool("Give either text or data, not both."));
+    }
+    opts.get("data")
+        .filter(|v| {
+            v["base64"]
+                .as_str()
+                .is_some_and(|s| s.len() <= STREAM_CHUNK.div_ceil(3) * 4)
+        })
+        .and_then(stdin_bytes)
+        .filter(|data| data.len() <= STREAM_CHUNK)
+        .ok_or_else(|| Error::tool("Give at most 64 KiB of base64-encoded stdin data."))
+}
+
 fn handle_operation(
     tools: &crate::Tools<'_>,
     caller: &Caller,
@@ -1118,7 +1155,7 @@ fn handle_operation(
             report(tools, caller, task, &snapshot);
             Ok(snapshot)
         }
-        "send" => {
+        "send" | "send_bytes" => {
             let snap = adapter.snapshot(&task.started.process)?;
             if !matches!(snap.state, ProcessState::Running) {
                 return Err(Error::tool(format!(
@@ -1126,25 +1163,27 @@ fn handle_operation(
                     task.alias
                 )));
             }
-            let keys = opts
-                .get("text")
-                .filter(|v| !v.is_null())
-                .map(|v| {
-                    v.as_str()
-                        .ok_or_else(|| Error::tool("bash `text` must be a string."))
-                })
-                .transpose()?
-                .unwrap_or_default()
-                .to_owned();
-            let mut data = keys.as_bytes().to_vec();
+            let binary = op == "send_bytes";
+            let mut data = if binary {
+                send_bytes(opts)?
+            } else {
+                match opts.get("text") {
+                    None | Some(Value::Null) => Vec::new(),
+                    Some(Value::String(text)) => text.as_bytes().to_vec(),
+                    _ => return Err(Error::tool("bash `text` must be a string.")),
+                }
+            };
             let enter = input_flag(
                 opts.get("is_enter")
                     .filter(|v| !v.is_null())
                     .or_else(|| opts.get("enter")),
                 "is_enter",
-                true,
+                !binary,
             )?;
             let last = input_flag(opts.get("is_last"), "is_last", false)? && !task.request.tty;
+            if binary && enter {
+                return Err(Error::tool("Binary data cannot use is_enter."));
+            }
             if enter && !(last && data.is_empty()) {
                 data.push(b'\n');
             }
@@ -1156,7 +1195,9 @@ fn handle_operation(
             }
             adapter.send(&task.started.process, &data, last)?;
             let mut result = stage(task, &snap, clock, "send");
-            result["keys"] = json!(keys_label(&data));
+            if !binary {
+                result["keys"] = json!(keys_label(&data));
+            }
             Ok(result)
         }
         "logs" => log_page(
@@ -1495,6 +1536,13 @@ fn session_service_call(
                     handle_operation(tools, caller, &task, "snapshot", &options)?,
                     tools.display_home,
                 ),
+                Some("read_bytes") => {
+                    let (_, adapter) = wall_and_processes(tools)?;
+                    read_bytes(&adapter.snapshot(&task.started.process)?, &options)?
+                }
+                Some("send") if options.contains_key("data") => {
+                    handle_operation(tools, caller, &task, "send_bytes", &options)?
+                }
                 Some(op @ ("cancel" | "send")) => {
                     handle_operation(tools, caller, &task, op, &options)?
                 }

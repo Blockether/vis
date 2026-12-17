@@ -66,7 +66,7 @@ class Gateway:
 
 
 @contextmanager
-def gateway():
+def gateway(*, scripted=True):
     """Keep state and the scripted provider alive across gateway restarts."""
     packages = staged_packages()
     worker = staged_runtime()
@@ -77,7 +77,11 @@ def gateway():
         state = Path(env["VIS_HOME"])
         shutil.copytree(packages, state / "runtimes")
         configure(home, port, state=state)
-        env.update(VIS_LOGIN_ENV="0", VIS_TEST_PROVIDER_PORT=str(port))
+        env.update(VIS_LOGIN_ENV="0")
+        if scripted:
+            env["VIS_TEST_PROVIDER_PORT"] = str(port)
+        else:
+            env.pop("VIS_TEST_PROVIDER_PORT", None)
         client = Gateway(home, env)
         try:
             client.start()

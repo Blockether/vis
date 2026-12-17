@@ -22,6 +22,7 @@ impl Clock for Time {
 struct Fake<'a> {
     clock: &'a Time,
     log: Vec<u8>,
+    stdout: Vec<u8>,
     exits_at: u64,
     last_output_at: Cell<Option<u64>>,
     stop: Cell<bool>,
@@ -79,7 +80,7 @@ impl Processes for Fake<'_> {
         Ok(ProcessSnapshot {
             state: self.process_state(process)?,
             log: self.log.clone(),
-            stdout: Vec::new(),
+            stdout: self.stdout.clone(),
             stderr: Vec::new(),
             cpu_ms: None,
             cpu_percent: None,
@@ -112,6 +113,7 @@ fn rig(clock: &Time, log: Vec<u8>) -> Fake<'_> {
     Fake {
         clock,
         log,
+        stdout: Vec::new(),
         exits_at: 1500,
         last_output_at: Cell::new(None),
         stop: Cell::new(false),
@@ -269,6 +271,70 @@ fn task_lifecycle_checks_capability_schema_and_timeout() {
         tools.close();
         assert_eq!(processes.retires.get(), 1);
     }
+}
+
+#[test]
+fn private_binary_shell_operations() {
+    use super::tests::{TestFile, call};
+    let id = Ids::default();
+    let clock = Time(Cell::new(0));
+    let mut process = rig(&clock, Vec::new());
+    process.stdout = vec![0xff; 65537];
+    let owner = caller("binary");
+    let file = TestFile(RefCell::new(Vec::new()), None);
+    let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&process, &clock);
+    let started = call(
+        &mut tools,
+        &owner,
+        "bash",
+        json!(["test"]),
+        json!({"is_stdin_open":true,"wait":0}),
+    );
+    let op = |operation: &str, options: Value| json!({"handle":started,"operation":operation,"options":options});
+    let service = "session.shell_operation";
+    let read = op("read_bytes", json!({"stream":"stdout","offset":0}));
+    assert!(matches!(
+        tools.call(&caller("other"), service, args(json!([]), read.clone())),
+        Some(HostResult::Error { .. })
+    ));
+    for options in [
+        json!({"stream":"stdout","offset":-1}),
+        json!({"stream":"stdout","offset":65538}),
+        json!({"stream":"other","offset":0}),
+    ] {
+        let bad = op("read_bytes", options);
+        assert!(matches!(
+            tools.call(&owner, service, args(json!([]), bad)),
+            Some(HostResult::Error { .. })
+        ));
+    }
+    let send = op("send", json!({"data":{"base64":"AP8="}}));
+    call(&mut tools, &owner, service, json!([]), send);
+    assert_eq!(process.input.borrow().as_slice(), &[0, 255]);
+    for data in [
+        json!({"base64":"?"}),
+        json!({"base64":"AAAA".repeat(21846)}),
+    ] {
+        let bad = op("send", json!({"data":data}));
+        assert!(matches!(
+            tools.call(&owner, service, args(json!([]), bad)),
+            Some(HostResult::Error { .. })
+        ));
+    }
+    let err = op("read_bytes", json!({"stream":"stderr","offset":0}));
+    assert_eq!(
+        call(&mut tools, &owner, service, json!([]), err),
+        json!({"base64":"","next":0,"eof":false})
+    );
+    clock.0.set(process.exits_at);
+    let page = call(&mut tools, &owner, service, json!([]), read);
+    assert_eq!(page["next"], 65536);
+    assert_eq!(page["eof"], false);
+    let tail = op("read_bytes", json!({"stream":"stdout","offset":65536}));
+    assert_eq!(
+        call(&mut tools, &owner, service, json!([]), tail),
+        json!({"base64":"/w==","next":65537,"eof":true})
+    );
 }
 
 #[test]

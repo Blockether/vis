@@ -16,6 +16,7 @@ SHELL, WAIT, OPERATION = (
     "session.shell_operation",
 )
 WAIT_STEP = 600
+PIPE_CHUNK = 64 * 1024
 DEFAULT_WAIT = 10
 _DEFAULT = object()
 _native_run = subprocess.run
@@ -149,24 +150,54 @@ class _ShellTask:
     def operation(self, operation, **options):
         return {"handle": self.handle, "operation": operation, "options": options}
 
-    def send(self, data, last):
-        return self.operation("send", text=_text(data), is_enter=False, is_last=last)
+    def sends(self, data, last):
+        raw = data.encode() if isinstance(data, str) else memoryview(data).cast("B")
+        for start in range(0, max(1, len(raw)), PIPE_CHUNK):
+            end = start + PIPE_CHUNK
+            yield self.operation(
+                "send", data=_stdin(raw[start:end]), is_last=last and end >= len(raw)
+            )
+
+    async def send_async(self, data, last):
+        for request in self.sends(data, last):
+            await _host_async(OPERATION, **request)
 
     def logs(self, stream, offset=0):
         return self.operation("logs", stream=stream, offset=offset, max_pages=1_000_000)
 
-    def needs_logs(self, stream):
-        return self.snapshot.get(f"{stream}_omitted_chars") or (
-            stream == "out" and self.snapshot.get("is_eof") is False
-        )
+    def read_request(self, stream, offset):
+        return self.operation("read_bytes", stream=stream, offset=offset)
 
-    def capture(self, stream, text):
-        self.output[stream] = (text or "").encode("utf-8")
+    @staticmethod
+    def append_page(stream, data, page, partial=False):
+        chunk = base64.b64decode(page["base64"], validate=True)
+        data.extend(chunk)
+        if (
+            type(page["next"]) is not int
+            or page["next"] != len(data)
+            or type(page["eof"]) is not bool
+        ):
+            raise ValueError("Invalid shell byte page")
+        if not chunk and not page["eof"] and not partial:
+            raise ValueError("Incomplete shell byte stream")
+        return page["eof"] or not chunk
+
+    async def collect_async(self):
+        for stream in self.collect():
+            data = bytearray()
+            while True:
+                page = await _host_async(
+                    OPERATION, **self.read_request(stream, len(data))
+                )
+                if self.append_page(stream, data, page):
+                    break
+            self.output[stream] = bytes(data)
 
     def collect(self):
         for stream, sink in zip(self.streams, self.sinks):
-            if sink != subprocess.DEVNULL:
-                yield stream
+            if sink == subprocess.DEVNULL:
+                continue
+            yield stream
         code = self.snapshot.get("exit")
         self.returncode = code if isinstance(code, int) else -9
 
@@ -253,6 +284,14 @@ class ShellPopen:
             raise RuntimeError(OFF)
         if executable is not None or preexec_fn is not None or not close_fds or rest:
             raise ValueError("Unsupported subprocess launch options")
+        if (
+            text is not None
+            and universal_newlines is not None
+            and bool(text) != bool(universal_newlines)
+        ):
+            raise subprocess.SubprocessError(
+                "Cannot disambiguate when both text and universal_newlines are supplied but different"
+            )
         self.args = args
         self.text_mode = bool(text or universal_newlines or encoding or errors)
         self.encoding, self.errors = encoding or "utf-8", errors or "strict"
@@ -289,12 +328,16 @@ class ShellPopen:
         if self._task.update(snapshot):
             self._collect()
 
+    def _read_bytes(self, stream, partial=False):
+        data = bytearray()
+        while True:
+            page = _host(OPERATION, **self._task.read_request(stream, len(data)))
+            if self._task.append_page(stream, data, page, partial):
+                return bytes(data)
+
     def _collect(self):
         for stream in self._task.collect():
-            text = self._task.snapshot.get(stream)
-            if self._task.needs_logs(stream):
-                text = _host(OPERATION, **self._task.logs(stream))
-            self._task.capture(stream, text)
+            self._task.output[stream] = self._read_bytes(stream)
 
     def _send(self, data, last=False):
         if self._input_closed or self.returncode is not None:
@@ -302,7 +345,8 @@ class ShellPopen:
                 raise BrokenPipeError("shell task stdin is closed")
             return
         try:
-            _host(OPERATION, **self._task.send(data, last))
+            for request in self._task.sends(data, last):
+                _host(OPERATION, **request)
         except Exception as error:
             if self.poll() is None:
                 raise
@@ -358,7 +402,24 @@ class ShellPopen:
 
     def communicate(self, input=None, timeout=None):
         self._feed(input)
-        self.wait(timeout)
+        try:
+            self.wait(timeout)
+        except subprocess.TimeoutExpired as error:
+            # Keep the pipes intact for a retry. Timeout output is always bytes.
+            for stream, sink in zip(self._task.streams, self._task.sinks):
+                if sink != subprocess.PIPE:
+                    continue
+                try:
+                    data = self._read_bytes(stream, partial=True)
+                except Exception:
+                    # A log failure must not mask the timeout or prevent run() cleanup.
+                    continue
+                if data:
+                    if stream == "stderr":
+                        error.stderr = data
+                    else:
+                        error.output = data
+            raise
         return tuple(
             stream.read() if stream is not None else None
             for stream in (self.stdout, self.stderr)
@@ -412,7 +473,7 @@ class _AsyncInput:
                 if data:
                     raise BrokenPipeError("shell task stdin is closed")
                 return
-            await _host_async(OPERATION, **self._process._task.send(data, last))
+            await self._process._task.send_async(data, last)
 
         self._pending = asyncio.create_task(send())
 
@@ -473,11 +534,7 @@ class _AsyncProcess:
                 reply = await _host_async(WAIT, **self._task.wait_args(WAIT_STEP))
                 if self._task.waited(reply):
                     break
-            for stream in self._task.collect():
-                text = self._task.snapshot.get(stream)
-                if self._task.needs_logs(stream):
-                    text = await _host_async(OPERATION, **self._task.logs(stream))
-                self._task.capture(stream, text)
+            await self._task.collect_async()
             self._task.deliver()
         except BaseException as error:
             for reader, _ in readers:
@@ -570,11 +627,7 @@ class ShellTask:
     async def _finish(self):
         if self._process is None or self._result is not None:
             return
-        for stream in self._task.collect():
-            text = self._task.snapshot.get(stream)
-            if self._task.needs_logs(stream):
-                text = await self.logs(stream)
-            self._task.capture(stream, text)
+        await self._task.collect_async()
         out, err = self._process.communicate()
         self._result = subprocess.CompletedProcess(
             self._process.args, self.returncode, out, err
@@ -636,7 +689,7 @@ class ShellTask:
         return await _host_async(OPERATION, **self._task.logs(stream, offset))
 
     async def send(self, text, *, eof=False):
-        await _host_async(OPERATION, **self._task.send(text, eof))
+        await self._task.send_async(text, eof)
 
     async def cancel(self):
         return await _host_async(OPERATION, **self._task.operation("cancel"))

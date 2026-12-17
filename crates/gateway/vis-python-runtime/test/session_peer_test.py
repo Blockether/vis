@@ -1,5 +1,6 @@
 """Run the direct interpreter against the shared Vis wire fixtures."""
 
+import base64
 import gc
 import hashlib
 import io
@@ -1422,6 +1423,31 @@ print(a.stdout, b.stdout)
         result, output = self.terminal(host, 5)
         self.assertEqual(output, "a b\n", result)
 
+    def reply_bytes(self, host, handle, stdout, stderr):
+        streams = (("out", stdout),) if stderr is None else (("stdout", stdout), ("stderr", stderr))
+        for stream, text in streams:
+            request = host.read()
+            self.assertEqual(request["tool"], "session.shell_operation")
+            self.assertEqual(
+                request["args"],
+                {
+                    "handle": handle,
+                    "operation": "read_bytes",
+                    "options": {"stream": stream, "offset": 0},
+                },
+            )
+            raw = text.encode()
+            host.send(
+                {
+                    "id": request["id"],
+                    "value": {
+                        "base64": base64.b64encode(raw).decode(),
+                        "next": len(raw),
+                        "eof": True,
+                    },
+                }
+            )
+
     def test_subprocess_yields_without_cancelling(self):
         host = self.shell_host()
         self.evaluate(
@@ -1471,6 +1497,7 @@ print(a.stdout, b.stdout)
                 },
             }
         )
+        self.reply_bytes(host, {"id": "t1", "token": "owned"}, "ok", "")
         result, output = self.terminal(host, 6)
         self.assertEqual(output, "b'ok' 0\n", result)
 
@@ -1533,7 +1560,10 @@ print(a.stdout, b.stdout)
             {
                 "handle": handle,
                 "operation": "send",
-                "options": {"text": "in", "is_enter": False, "is_last": True},
+                "options": {
+                    "data": {"base64": base64.b64encode(b"in").decode()},
+                    "is_last": True,
+                },
             },
         )
         host.send({"id": send["id"], "value": {}})
@@ -1544,6 +1574,7 @@ print(a.stdout, b.stdout)
         host.send(
             {"id": wait["id"], "value": {"done": [0], "finished": [{"snapshot": done}]}}
         )
+        self.reply_bytes(host, handle, done["stdout"], done["stderr"])
         result, output = self.terminal(host, 5)
         self.assertEqual(output, "3 'hello\\n' 'error\\n'\n", result)
         self.evaluate(host, 6, "import os; print(os.system('true'))", revision=2)
@@ -1558,6 +1589,7 @@ print(a.stdout, b.stdout)
                 ),
             }
         )
+        self.reply_bytes(host, handle, "hi\n", "")
         result, output = self.terminal(host, 6)
         self.assertEqual(output, "hi\n0\n", result)
         self.evaluate(
@@ -1622,7 +1654,10 @@ print(a.stdout, b.stdout)
                 {
                     "handle": handle,
                     "operation": "send",
-                    "options": {"text": text, "is_enter": False, "is_last": last},
+                    "options": {
+                        "data": {"base64": base64.b64encode(text.encode()).decode()},
+                        "is_last": last,
+                    },
                 },
             )
             host.send({"id": send["id"], "value": {}})
@@ -1639,17 +1674,7 @@ print(a.stdout, b.stdout)
             "stderr_omitted_chars": 8,
         }
         host.send({"id": wait["id"], "value": {"finished": [{"snapshot": done}]}})
-        for stream, text in [("stdout", "output\nsecond\n"), ("stderr", "error\n")]:
-            logs = host.read()
-            self.assertEqual(
-                logs["args"],
-                {
-                    "handle": handle,
-                    "operation": "logs",
-                    "options": {"stream": stream, "offset": 0, "max_pages": 1_000_000},
-                },
-            )
-            host.send({"id": logs["id"], "value": text})
+        self.reply_bytes(host, handle, "output\nsecond\n", "error\n")
         result, output = self.terminal(host, 5)
         self.assertEqual(output, "b'output\\n' b'error\\n' 0\n", result)
 
@@ -1706,13 +1731,16 @@ print(a.stdout, b.stdout)
             if command == "write":
                 snap = {"status": "running", "pid": 123}
             host.send({"id": start["id"], "value": dict(handle, snapshot=snap)})
+            if command == "merge":
+                self.reply_bytes(host, handle, snap["out"], None)
+            if command in ("redirect", "inherit", "read"):
+                self.reply_bytes(host, handle, snap["stdout"], snap["stderr"])
         for text, last in [("text", False), ("", True)]:
             send = host.read()
             self.assertEqual(
                 send["args"]["options"],
                 {
-                    "text": text,
-                    "is_enter": False,
+                    "data": {"base64": base64.b64encode(text.encode()).decode()},
                     "is_last": last,
                 },
             )
@@ -1724,6 +1752,7 @@ print(a.stdout, b.stdout)
                 "value": {"finished": [{"snapshot": dict(done, stdout="", stderr="")}]},
             }
         )
+        self.reply_bytes(host, handle, "", "")
         result, output = self.terminal(host, 5)
         self.assertEqual(output, "ok\n", result)
 
@@ -1788,8 +1817,9 @@ print(a.stdout, b.stdout)
                             "handle": handle,
                             "operation": "send",
                             "options": {
-                                "text": text,
-                                "is_enter": False,
+                                "data": {
+                                    "base64": base64.b64encode(text.encode()).decode()
+                                },
                                 "is_last": last,
                             },
                         },
@@ -1802,6 +1832,7 @@ print(a.stdout, b.stdout)
                     "stderr": "error\n",
                 }
             host.send({"id": wait["id"], "value": {"finished": [{"snapshot": done}]}})
+            self.reply_bytes(host, handle, done["stdout"], done["stderr"])
         result, output = self.terminal(host, 5)
         self.assertEqual(output, "async ok\n", result)
 
