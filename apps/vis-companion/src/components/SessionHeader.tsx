@@ -88,7 +88,7 @@ function ParentMark({ onClick }: { onClick: () => void }) {
 }
 
 export const PANE_BAR =
-  'flex min-h-13 shrink-0 items-stretch border-b border-edge-strong bg-panel-2 box-content pt-[env(safe-area-inset-top)]';
+  'flex shrink-0 items-stretch border-b border-field-edge bg-panel-2 box-content pt-[env(safe-area-inset-top)]';
 
 export function sessionBarClass() {
   return `${PANE_BAR} ${isIosNativeApp() ? 'sm:pt-0' : 'mouse:pt-0'}`;
@@ -232,14 +232,14 @@ export function SessionHeader({
        visible status-bar inset. */
     <header
       data-session-header
-      className={`group/parent z-10 gap-0 ${sessionBarClass()}`}
+      className={`group/parent z-10 min-h-11 gap-0 mouse:min-h-9 ${sessionBarClass()}`}
     >
       {!isDesk && !backToParent && <BackButton label="Back to sessions" onClick={commands.back} />}
       {backToParent && <ParentMark onClick={backToParent} />}
       <SwipeTitle
         swipeKey={model.swipeKey}
         menuOpen={menu !== null || commands.find?.isOpen === true}
-        className={`min-w-0 flex-1 self-center ${backToParent ? '' : 'pl-4'} pr-4 py-1.5 mouse:py-1`}
+        className={`min-w-0 flex-1 self-center ${backToParent ? '' : 'pl-4'} pr-4 py-1 mouse:py-0`}
       >
         {/* The title is the sentence the screen is about. It stays one step above
             the connection line by size and weight — all in the app's one mono face. */}

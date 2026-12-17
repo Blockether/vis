@@ -13,6 +13,12 @@ const model = {
 } as const;
 
 describe('SessionHeader', () => {
+  it('keeps the title compact above a composer-strength divider on touch and mouse', () => {
+    render(<SessionHeader model={model} commands={{ back: vi.fn(), toggleArtifacts: vi.fn() }} />);
+    expect(screen.getByRole('banner')).toHaveClass('box-content', 'min-h-11', 'mouse:min-h-9', 'border-b', 'border-field-edge');
+    expect(screen.getByRole('heading').parentElement).toHaveClass('py-1', 'mouse:py-0');
+  });
+
   // Regression, user report (paraphrased): the "| git main" after "Connected" made no
   // sense in the Companion. The line keeps only the connection.
   it('shows the connection without the branch', () => {
