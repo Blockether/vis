@@ -197,10 +197,7 @@ impl Session {
     fn prompt(&self) -> Map<String, Value> {
         let mut rows: Vec<_> = self.live().filter(|row| row.prompt).collect();
         rows.sort_by_key(|row| {
-            std::cmp::Reverse((
-                row.started_at,
-                row.id.trim_start_matches('t').parse::<u64>().ok(),
-            ))
+            std::cmp::Reverse((row.started_at, vis_contract::refs::Ref::parse(&row.id)))
         });
         let mut shells = Map::new();
         let count = rows.len().saturating_sub(MAX_ENTRIES);
