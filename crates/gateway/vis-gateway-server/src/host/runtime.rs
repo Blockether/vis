@@ -2431,6 +2431,7 @@ fn turn_scratch() -> io::Result<(Namespace, PathBuf)> {
 /// System temp as a session root, writable unless the policy closes it.
 /// Shell output is served by task ID, never by a log directory grant.
 fn worker_temp(_state: &Path, policy: &Policy) -> Vec<(PathBuf, RootMode)> {
+    #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix adds /tmp"))]
     let mut paths: Vec<PathBuf> = Vec::new();
     #[cfg(unix)]
     if let Ok(tmp) = canonicalize("/tmp")

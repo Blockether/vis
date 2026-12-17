@@ -83,6 +83,7 @@ pub(super) async fn start(
     Ok((Box::new(worker), hello))
 }
 
+#[cfg(unix)]
 pub(super) fn supervise(
     wire: Rc<dyn RuntimeWorker>,
     hello: Capabilities,

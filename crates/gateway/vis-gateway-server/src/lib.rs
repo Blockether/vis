@@ -60,6 +60,13 @@ struct Options {
     token_file: PathBuf,
     force_token: bool,
     managed: bool,
+    #[cfg_attr(
+        not(unix),
+        expect(
+            dead_code,
+            reason = "only Unix has a hangup and a terminal interrupt to ignore"
+        )
+    )]
     detached: bool,
     owner: Option<(i64, Option<i64>)>,
     pair: bool,

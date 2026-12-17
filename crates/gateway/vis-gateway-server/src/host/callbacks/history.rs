@@ -157,7 +157,6 @@ mod tests {
         assert_eq!(fields["limit"], "5");
     }
 
-    #[test]
     // User report: view="blocks" with turn and iteration failed with
     // "History is too large", the same hint it gave.
     #[test]

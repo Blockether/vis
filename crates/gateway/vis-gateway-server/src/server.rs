@@ -284,7 +284,7 @@ impl SessionHost for NativeSessionHost {
     ) -> ApiFuture<'_, (String, bool)> {
         Box::pin(async move {
             if let Some(host) = &self.runtime {
-                host.run_block(session, activation, code).await
+                Box::pin(host.run_block(session, activation, code)).await
             } else {
                 Err(vis_gateway_core::ApiError::new(
                     503,
