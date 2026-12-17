@@ -143,6 +143,11 @@ pub(super) fn read(
     cache: Option<&Blob>,
     deadline: Option<Instant>,
 ) -> io::Result<(Blob, Option<Vec<u8>>)> {
+    // A scan sees every workspace file on each block. Check the cache with
+    // fstatat first, so an unchanged file is never opened.
+    if let Some(blob) = cache.filter(|blob| unchanged(dir, name, blob)) {
+        return Ok((blob.clone(), None));
+    }
     let mut file = input(dir, name)?;
     let metadata = file.metadata()?;
     let stamp = stamp(&metadata);
@@ -184,6 +189,35 @@ pub(super) fn read(
         },
         data,
     ))
+}
+
+/// Whether `name` is still the regular, single-link file that `blob` saw, without following links.
+fn unchanged(dir: &File, name: &CString, blob: &Blob) -> bool {
+    let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+    // SAFETY: The descriptor and the NUL-terminated name remain live, and fstatat
+    // fills `stat` before it returns 0.
+    let result = unsafe {
+        libc::fstatat(dir.as_raw_fd(), name.as_ptr(), stat.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW)
+    };
+    if result != 0 {
+        return false;
+    }
+    // SAFETY: fstatat returned 0, so it initialized `stat`.
+    let stat = unsafe { stat.assume_init() };
+    #[expect(clippy::useless_conversion, reason = "stat field widths differ between Unix targets")]
+    let stamp = (
+        u64::try_from(stat.st_dev).unwrap_or(u64::MAX),
+        u64::from(stat.st_ino),
+        u64::try_from(stat.st_size).unwrap_or(u64::MAX),
+        i64::from(stat.st_ctime),
+        i64::from(stat.st_ctime_nsec),
+        i64::from(stat.st_mtime),
+        i64::from(stat.st_mtime_nsec),
+    );
+    (stat.st_mode & libc::S_IFMT) == libc::S_IFREG
+        && u64::from(stat.st_nlink) == 1
+        && u32::from(stat.st_mode) & 0o777 == blob.mode
+        && stamp == blob.stamp
 }
 
 pub(super) fn stamp(meta: &std::fs::Metadata) -> super::Stamp {
