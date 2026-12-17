@@ -2,28 +2,9 @@
 //! Each row is a complete schedule with an independent expected trace.
 use vis_testkit::counterexample::{Case, Vocabulary};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Step {
-    ReadA,
-    ReadB,
-    CommitA,
-    CommitB,
-    Queue,
-    Dispatch,
-    Revoke,
-    Finish,
-}
-use Step::{CommitA, CommitB, Dispatch, Finish, Queue, ReadA, ReadB, Revoke};
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Outcome {
-    Allow,
-    Deny,
-    Revoked,
-    Cancel,
-    Withhold,
-}
-use Outcome::{Allow, Cancel, Deny, Revoked, Withhold};
+use Outcome::*;
+use Step::*;
+use vis_testkit::schedules::{ADMISSION, Outcome, REVOCATION, Step, Trace};
 
 const SCHEDULE: Vocabulary<Step, Outcome> = Vocabulary {
     invariant: "single-use-invite",
@@ -47,8 +28,6 @@ const SCHEDULE: Vocabulary<Step, Outcome> = Vocabulary {
         ("withhold", Withhold),
     ],
 };
-
-type Trace = [(Step, Outcome); 4];
 
 fn replay(
     rules: &Vocabulary<Step, Outcome>,
@@ -96,45 +75,7 @@ fn redeem(recheck: bool) -> impl FnMut(Step) -> Outcome {
 #[test]
 fn one_invite_two_redeemers() {
     // All six merges preserving each redeemer's program order.
-    let schedules = [
-        [
-            (ReadA, Allow),
-            (CommitA, Allow),
-            (ReadB, Deny),
-            (CommitB, Deny),
-        ],
-        [
-            (ReadB, Allow),
-            (CommitB, Allow),
-            (ReadA, Deny),
-            (CommitA, Deny),
-        ],
-        [
-            (ReadA, Allow),
-            (ReadB, Allow),
-            (CommitA, Allow),
-            (CommitB, Deny),
-        ],
-        [
-            (ReadA, Allow),
-            (ReadB, Allow),
-            (CommitB, Allow),
-            (CommitA, Deny),
-        ],
-        [
-            (ReadB, Allow),
-            (ReadA, Allow),
-            (CommitA, Allow),
-            (CommitB, Deny),
-        ],
-        [
-            (ReadB, Allow),
-            (ReadA, Allow),
-            (CommitB, Allow),
-            (CommitA, Deny),
-        ],
-    ];
-    for trace in schedules {
+    for trace in ADMISSION {
         assert_eq!(replay(&SCHEDULE, trace, redeem(true)), Ok(()));
         let stale = matches!(trace[1].0, ReadA | ReadB);
         let expected = if stale { Err(4) } else { Ok(()) };
@@ -184,33 +125,7 @@ fn revoke_at_every_call_boundary() {
         invariant: "INV-CAP-005",
         ..SCHEDULE
     };
-    let schedules = [
-        [
-            (Revoke, Revoked),
-            (Queue, Deny),
-            (Dispatch, Deny),
-            (Finish, Withhold),
-        ],
-        [
-            (Queue, Allow),
-            (Revoke, Revoked),
-            (Dispatch, Deny),
-            (Finish, Withhold),
-        ],
-        [
-            (Queue, Allow),
-            (Dispatch, Allow),
-            (Revoke, Cancel),
-            (Finish, Withhold),
-        ],
-        [
-            (Queue, Allow),
-            (Dispatch, Allow),
-            (Finish, Allow),
-            (Revoke, Revoked),
-        ],
-    ];
-    for trace in schedules {
+    for trace in REVOCATION {
         assert_eq!(replay(&rules, trace, invoke(Guard::Live)), Ok(()));
         let dispatch = if trace[1].0 == Revoke { Err(3) } else { Ok(()) };
         let result = if trace[2].0 == Revoke { Err(4) } else { Ok(()) };

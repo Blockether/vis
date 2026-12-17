@@ -1,5 +1,7 @@
 use super::*;
 
+mod revocation;
+
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod transport;
 

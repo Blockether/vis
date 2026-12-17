@@ -2,6 +2,7 @@
 
 pub mod counterexample;
 pub mod link;
+pub mod schedules;
 
 use jsonschema::{Draft, Retrieve, Uri};
 use serde_json::{Value, json};
