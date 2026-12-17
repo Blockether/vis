@@ -487,7 +487,8 @@ impl Routes {
                 self.finish_pkce(id, &owner, *a, challenge, value).await?;
             }
             Kind::Console(site, challenge) => {
-                self.finish_console(id, &owner, *site, challenge, value).await?;
+                self.finish_console(id, &owner, *site, challenge, value)
+                    .await?;
             }
             Kind::Done => return Ok(json!({"status":"ok"})),
             Kind::Error => return Err(failed()),

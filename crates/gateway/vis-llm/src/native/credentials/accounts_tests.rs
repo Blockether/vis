@@ -275,7 +275,8 @@ async fn migration_moves_every_row_of_the_table() {
         assert!(!home.join(name).exists(), "{name}");
     }
     // The Alibaba console sign-in moves to each plan, and no secret goes to state.yml.
-    let site = vis_llm_providers::alibaba_console::site("https://dashscope-intl.aliyuncs.com").unwrap();
+    let site =
+        vis_llm_providers::alibaba_console::site("https://dashscope-intl.aliyuncs.com").unwrap();
     for plan in CONSOLE_PLANS {
         let new = console_file(home, plan, site, &legacy_id(plan));
         assert_eq!(fs::read(&new).unwrap(), files[8].1, "{plan}");
@@ -480,7 +481,12 @@ async fn console_sign_ins_move_to_each_plan_of_their_site() {
     // Safe twice, and an old file that an older Vis wrote later wins.
     assert_eq!(migrate_auth(home, None).await.unwrap(), 0);
     let site = vis_llm_providers::alibaba_console::site("https://dashscope.aliyuncs.com").unwrap();
-    let new = console_file(home, "alibaba-token-plan", site, &legacy_id("alibaba-token-plan"));
+    let new = console_file(
+        home,
+        "alibaba-token-plan",
+        site,
+        &legacy_id("alibaba-token-plan"),
+    );
     set_age(&new, 3600);
     let rotated = br#"{"access_token":"ca","refresh_token":"rotated","expires_at_ms":1}"#;
     fs::write(home.join("alibaba-cloud-cn-auth.json"), rotated).unwrap();
@@ -493,17 +499,29 @@ async fn a_console_sign_in_saves_per_plan_and_signs_out_alone() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
     let creds = credentials(home);
-    let site = vis_llm_providers::alibaba_console::site("https://dashscope-intl.aliyuncs.com").unwrap();
+    let site =
+        vis_llm_providers::alibaba_console::site("https://dashscope-intl.aliyuncs.com").unwrap();
     let session = vis_llm_providers::alibaba_console::oauth::Session {
         access_token: "a".into(),
         refresh_token: "r".into(),
         expires_at_ms: 1,
     };
-    creds.save_console("alibaba-coding-plan", site, Some(&session)).await.unwrap();
-    let file = console_file(home, "alibaba-coding-plan", site, &legacy_id("alibaba-coding-plan"));
+    creds
+        .save_console("alibaba-coding-plan", site, Some(&session))
+        .await
+        .unwrap();
+    let file = console_file(
+        home,
+        "alibaba-coding-plan",
+        site,
+        &legacy_id("alibaba-coding-plan"),
+    );
     assert_eq!(mode(&file), 0o600);
     assert!(creds.console_session("alibaba-token-plan", site).is_none());
-    creds.save_console("alibaba-coding-plan", site, None).await.unwrap();
+    creds
+        .save_console("alibaba-coding-plan", site, None)
+        .await
+        .unwrap();
     assert!(creds.console_session("alibaba-coding-plan", site).is_none());
     assert!(!file.exists());
 }

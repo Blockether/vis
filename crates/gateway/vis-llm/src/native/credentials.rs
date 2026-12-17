@@ -461,7 +461,10 @@ pub async fn migrate_auth(home: &Path, copilot_domain: Option<&str>) -> Result<u
                     .into_iter()
                     .map(|(kind, plan)| {
                         let dir = auth_dir(home, kind, domain.as_deref());
-                        (dir.join(format!("{}.json", accounts::legacy_id(kind))), plan)
+                        (
+                            dir.join(format!("{}.json", accounts::legacy_id(kind))),
+                            plan,
+                        )
                     })
                     .collect();
                 (file, targets)
@@ -475,7 +478,12 @@ pub async fn migrate_auth(home: &Path, copilot_domain: Option<&str>) -> Result<u
         };
         let targets = CONSOLE_PLANS
             .into_iter()
-            .map(|plan| (console_file(home, plan, site, &accounts::legacy_id(plan)), None))
+            .map(|plan| {
+                (
+                    console_file(home, plan, site, &accounts::legacy_id(plan)),
+                    None,
+                )
+            })
             .collect();
         table.push((oauth::file(site).to_owned(), targets));
     }
@@ -498,11 +506,7 @@ fn written_after(a: &Path, b: &Path) -> bool {
 }
 
 /// Move one old file. Returns whether it existed and moved.
-async fn migrate_file(
-    home: &Path,
-    file: &str,
-    targets: Vec<Move<'_>>,
-) -> Result<bool> {
+async fn migrate_file(home: &Path, file: &str, targets: Vec<Move<'_>>) -> Result<bool> {
     let old = home.join(file);
     let _old = lock(lock_path(&old)).await?;
     let Some(bytes) = read(&old).map_err(unavailable)? else {

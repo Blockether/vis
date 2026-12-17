@@ -194,9 +194,7 @@ impl Routes {
                 .map_err(|_| empty_report(id, "error", wall))?;
             match oauth::parse_sts(code, &body, wall) {
                 Ok((key, ends)) => {
-                    self.sts
-                        .borrow_mut()
-                        .insert(id.into(), (key.clone(), ends));
+                    self.sts.borrow_mut().insert(id.into(), (key.clone(), ends));
                     return Ok(key);
                 }
                 Err(401) if attempt == 0 => {}

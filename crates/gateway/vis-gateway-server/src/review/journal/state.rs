@@ -202,7 +202,13 @@ impl Store {
                         .any(|name| name == path.as_bytes())
                 })
             {
-                self.capture(path, cache, &mut out, deadline, &mut safe::LastDir::default())?;
+                self.capture(
+                    path,
+                    cache,
+                    &mut out,
+                    deadline,
+                    &mut safe::LastDir::default(),
+                )?;
             }
             Ok(out)
         };
