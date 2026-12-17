@@ -9,6 +9,7 @@ mod config_schema;
 mod extension_schema;
 mod openapi;
 mod speech_catalog;
+mod time_names;
 mod view_rules;
 
 fn main() -> std::io::Result<()> {
@@ -42,6 +43,7 @@ fn pack(data: &[u8]) -> Vec<u8> {
 }
 
 fn generate(root: &Path, check: bool) -> std::io::Result<()> {
+    time_names::check(root)?;
     let schema = openapi::read_schema(root, "gateway");
     let attach_limits = attach::limits(&schema)?;
     let session_peer = openapi::read_schema(root, "runtime-session");

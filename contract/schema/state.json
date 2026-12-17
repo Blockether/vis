@@ -252,13 +252,13 @@
             "null"
           ]
         },
-        "expires_at_ms": {
+        "expires_at": {
           "type": [
             "integer",
             "null"
           ]
         },
-        "saved_at_ms": {
+        "saved_at": {
           "type": [
             "integer",
             "null"

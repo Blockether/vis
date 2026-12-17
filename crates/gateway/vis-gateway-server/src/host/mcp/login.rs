@@ -632,9 +632,9 @@ impl Login {
             return oauth::signed_out(name);
         };
         json!({"server":name,"is_authorized":text(&row,"access_token").is_some(),
-               "is_expired":row["expires_at_ms"].as_u64().is_some_and(|at| at <= now()),
+               "is_expired":row["expires_at"].as_u64().is_some_and(|at| at <= now()),
                "has_refresh_token":text(&row,"refresh_token").is_some(),
-               "expires_at":row["expires_at_ms"],"scope":row["scope"]})
+               "expires_at":row["expires_at"],"scope":row["scope"]})
     }
 
     pub(super) async fn forget(&self, owner: &SettingOwner, name: &str) -> io::Result<()> {
@@ -1017,7 +1017,7 @@ impl Login {
             }
             let access = text(&row, "access_token").filter(|s| bearer(s))?;
             if stale != Some(access)
-                && row["expires_at_ms"]
+                && row["expires_at"]
                     .as_u64()
                     .is_none_or(|at| at > now() + 60_000)
             {
@@ -1129,7 +1129,7 @@ fn token_row(previous: &Value, reply: Reply, key: Option<&dpop::Key>) -> Result<
     let mut row = previous.clone();
     row["access_token"] = access.into();
     row["token_type"] = if bound { "DPoP" } else { "Bearer" }.into();
-    row["expires_at_ms"] = json!(
+    row["expires_at"] = json!(
         token
             .get("expires_in")
             .and_then(Value::as_u64)
@@ -1195,8 +1195,17 @@ fn secret_destination(auth: &Value, resource: &str, issuer: &str, endpoint: &str
 /// Read a token file that an earlier Vis version wrote, so a sign-in survives the
 /// upgrade. That version writes `token`, `authorization_server` and `server_origin`,
 /// and binds the token to the origin of the server. A DPoP-bound token keeps its key
-/// under `dpop`. Tokens of another type stay unused. A row of this gateway does not change.
+/// under `dpop`. Tokens of another type stay unused. Earlier rows name their instants
+/// `*_at_ms`; they become `*_at`, and the next save writes them so. Other keys of a row
+/// of this gateway do not change.
 fn adopt_vis_row(mut row: Value, def: Option<&Definition>) -> Value {
+    if let Some(fields) = row.as_object_mut() {
+        for (old, new) in [("expires_at_ms", "expires_at"), ("saved_at_ms", "saved_at")] {
+            if let Some(value) = fields.shift_remove(old) {
+                fields.entry(new).or_insert(value);
+            }
+        }
+    }
     let bound = row.get("dpop").is_some_and(|v| !v.is_null());
     if row.get("access_token").is_some()
         || text(&row, "token_type").is_some_and(|kind| {
@@ -1436,6 +1445,9 @@ mod tests {
         assert_eq!(row["access_token"], "vis-access");
         assert_eq!(row["issuer"], "https://auth.example.test");
         assert_eq!(row["refresh_token"], "vis-refresh");
+        assert_eq!(row["expires_at"], 4_102_444_800_000_u64);
+        assert_eq!(row["saved_at"], 1);
+        assert!(row.get("expires_at_ms").is_none() && row.get("saved_at_ms").is_none());
         let configured = self::def(json!({"client_id":"registered"}));
         assert!(matches_token(
             &adopt_vis_row(vis_row(), Some(&configured)),
@@ -1460,5 +1472,10 @@ mod tests {
         ));
         let ours = json!({"access_token":"a","server_url":"https://mcp.example.test/mcp"});
         assert_eq!(adopt_vis_row(ours.clone(), Some(&def)), ours);
+        let mut earlier = ours.clone();
+        earlier["expires_at_ms"] = 7.into();
+        let mut renamed = ours;
+        renamed["expires_at"] = 7.into();
+        assert_eq!(adopt_vis_row(earlier, Some(&def)), renamed);
     }
 }

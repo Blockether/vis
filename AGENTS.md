@@ -6,6 +6,9 @@
 - One release with local inference. The gateway serves the Companion web build at `/`.
 - `contract/` owns wire keys, vocabulary, bounds and fixtures. A change there changes the gateway, the
   terminal client, the Companion and the SDK in the same work. Test wire values against it.
+- Time names: a value a model or a person types is `timeout` (Council: `reply_timeout`), seconds as
+  a float. Wire, JSON and stored durations end `_ms`, instants end `_at`; both integer milliseconds.
+  `vis-gen` refuses other time names in `contract/schema/`. A renamed stored key migrates old rows.
 - The terminal client talks to the gateway over HTTP and SSE only and links no gateway crate.
 - `vis-gateway-core` and `vis-contract` get sockets, files, clocks and processes from `vis-gateway-server` via ports.
 - The Companion relay keeps no device tokens and takes no OAuth callbacks.
