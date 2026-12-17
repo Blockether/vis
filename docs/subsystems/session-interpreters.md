@@ -34,8 +34,9 @@ The core runtime and its SDK live in `crates/gateway/vis-python-runtime`.
 
 1. Run `bin/test-release` with a cold and warm cache. Verify the SDK files and
    schemas match in both packages. Reject a second SDK in the portable worker.
-2. Run `staged_sdk_greeter_in_jail` for each installed package. The same source
-   must return the same fields. Check fallback and checkpoint restore separately.
+2. Run `staged_sdk_greeter_in_jail` for each installed package. Compare the complete
+   record, including its type and attributes. Do not unwrap it before comparison.
+   Check fallback and checkpoint restore separately.
 3. Compare 1, 2 and 4 MiB collection thresholds on the same ARM64 Linux host.
    Run `bench/compare.py` in the core runtime twice in reverse order. Record
    startup, p50, p95, p99 and the process high-water mark over 25,000 blocks.

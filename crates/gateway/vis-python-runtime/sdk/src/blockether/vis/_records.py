@@ -9,8 +9,8 @@ from dataclasses import fields, is_dataclass
 from types import SimpleNamespace
 from typing import Any
 
+from ._record_wire import record_value
 from ._vis_records import check_sequence, materialize
-
 
 # Declarations carry complete type schemas. Each record adds several JSON levels.
 _HOST_DEPTH = 256
@@ -127,15 +127,15 @@ def _encoded_record(
     path: tuple[int, ...],
     limit: int,
 ) -> dict[str, Any]:
-    return {
-        "__vis_object__": name,
-        "__vis_attrs__": {
+    return record_value(
+        name,
+        {
             str(key): _encode(item, seal, path, limit=limit)
             for key, item in attrs.items()
         },
-        **({"__vis_sequence_field__": sequence} if sequence is not None else {}),
-        **({"__vis_text__": text} if text is not None else {}),
-    }
+        sequence,
+        text,
+    )
 
 
 def invoke(fn: Any, args: Any, kwargs: Any) -> Any:

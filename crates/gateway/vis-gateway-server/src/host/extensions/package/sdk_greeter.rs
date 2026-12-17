@@ -110,19 +110,21 @@ async fn check_greeter() {
             serde_json::from_value::<HostArguments>(json!({"args":[], "kwargs":kwargs})).unwrap(),
         )
     };
-    // CPython wraps dataclass fields in a named record.
-    let fields = |value: Value| value.get("__vis_attrs__").cloned().unwrap_or(value);
+    // A flattened object loses the record type when returned to the caller.
+    let record = |text: &str, length: u32| {
+        json!({
+            "__vis_object__": "Greeting", "__vis_attrs__": {"text":text, "length":length}
+        })
+    };
     assert_eq!(
-        fields(greet(json!({"name":"Ada"})).await.unwrap()),
-        json!({"text":"Hello, Ada","length":10})
+        greet(json!({"name":"Ada"})).await.unwrap(),
+        record("Hello, Ada", 10)
     );
     assert_eq!(
-        fields(
-            greet(json!({"name":"Ada","prefix":null,"ending":["!","?"]}))
-                .await
-                .unwrap()
-        ),
-        json!({"text":"Ada!?","length":5})
+        greet(json!({"name":"Ada","prefix":null,"ending":["!","?"]}))
+            .await
+            .unwrap(),
+        record("Ada!?", 5)
     );
     assert!(
         greet(json!({"name":"Ada","suffix":[],"ending":[]}))
