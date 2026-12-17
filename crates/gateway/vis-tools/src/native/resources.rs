@@ -33,6 +33,7 @@ impl ShellContext {
         }
         json!({
             "processes": processes, "partial": table.partial, "host_memory_bytes": table.host_memory_bytes,
+            "host_used_bytes": table.host_used_bytes,
             "gateway": {"pid":std::process::id(), "cpu_percent":table.gateway.map(|u| u.cpu_percent),
                         "rss_bytes":table.gateway.map(|u| u.rss_bytes)},
             "other": {"cpu_percent":table.other.map(|u| u.cpu_percent), "rss_bytes":table.other.map(|u| u.rss_bytes)},

@@ -55,6 +55,8 @@ fn many_nested_roots_and_one_deep_branch() {
 fn live_host() {
     let result = resource_table(&[]);
     assert!(result.host_memory_bytes.unwrap() > 0);
+    assert!(result.host_used_bytes.unwrap() > 0);
+    assert!(result.host_used_bytes <= result.host_memory_bytes);
     assert!(result.gateway.unwrap().rss_bytes > 0);
 }
 
@@ -72,6 +74,15 @@ fn linux_memory_in_kib_never_wraps() {
     ] {
         assert_eq!(mem_total(input), None);
     }
+}
+
+#[test]
+fn linux_used_memory_is_total_minus_available() {
+    let info = "MemTotal: 1024 kB\nMemFree: 1 kB\nMemAvailable: 256 kB";
+    assert_eq!(mem_used(info), Some(768 * 1024));
+    assert_eq!(mem_used("MemTotal: 1024 kB\nMemAvailable: 2048 kB"), None);
+    assert_eq!(mem_used("MemTotal: 1024 kB"), None);
+    assert_eq!(mem_used("MemTotal: 1024 kB\nMemAvailableX: 1 kB"), None);
 }
 
 #[test]

@@ -21,7 +21,9 @@ pub(crate) fn resource_table(roots: &[u32]) -> ResourceTable {
         }
     };
     result.host_memory_bytes = host_memory();
-    result.partial |= result.host_memory_bytes.is_none();
+    result.host_used_bytes =
+        host_used().filter(|used| result.host_memory_bytes.is_some_and(|total| *used <= total));
+    result.partial |= result.host_memory_bytes.is_none() || result.host_used_bytes.is_none();
     result
 }
 
@@ -136,7 +138,7 @@ fn read_output(child: &mut std::process::Child, deadline: Instant) -> Option<Str
 }
 
 #[cfg(target_os = "macos")]
-fn host_memory() -> Option<u64> {
+fn sysctl_u64(name: &std::ffi::CStr) -> Option<u64> {
     use std::ffi::{c_char, c_int, c_void};
     unsafe extern "C" {
         fn sysctlbyname(
@@ -149,17 +151,74 @@ fn host_memory() -> Option<u64> {
     }
     let mut bytes = 0u64;
     let mut len = size_of::<u64>();
-    // SAFETY: hw.memsize writes a u64 into a live buffer of the supplied size.
+    // SAFETY: the kernel writes at most `len` bytes into a live u64 buffer.
     let status = unsafe {
         sysctlbyname(
-            c"hw.memsize".as_ptr(),
+            name.as_ptr(),
             std::ptr::from_mut(&mut bytes).cast(),
             &mut len,
             std::ptr::null_mut(),
             0,
         )
     };
-    (status == 0 && len == size_of::<u64>() && bytes > 0).then_some(bytes)
+    // Some names are 32-bit ints; the low bytes come first on every Apple target.
+    (status == 0 && (len == 4 || len == 8) && bytes > 0).then_some(bytes)
+}
+
+#[cfg(target_os = "macos")]
+fn host_memory() -> Option<u64> {
+    sysctl_u64(c"hw.memsize")
+}
+
+/// Memory Activity Monitor calls used: app (internal minus purgeable), wired and compressed.
+#[cfg(target_os = "macos")]
+fn host_used() -> Option<u64> {
+    #[repr(C)]
+    #[derive(Default)]
+    struct VmStatistics64 {
+        free: u32,
+        active: u32,
+        inactive: u32,
+        wire: u32,
+        counters: [u64; 9],
+        purgeable: u32,
+        speculative: u32,
+        swaps: [u64; 4],
+        compressor: u32,
+        throttled: u32,
+        external: u32,
+        internal: u32,
+        uncompressed: u64,
+    }
+    const HOST_VM_INFO64: i32 = 4;
+    unsafe extern "C" {
+        static mach_task_self_: u32;
+        fn mach_host_self() -> u32;
+        fn host_statistics64(host: u32, flavor: i32, info: *mut i32, count: *mut u32) -> i32;
+        fn mach_port_deallocate(task: u32, name: u32) -> i32;
+    }
+    let mut stats = VmStatistics64::default();
+    let mut count = u32::try_from(size_of::<VmStatistics64>() / size_of::<i32>()).ok()?;
+    // SAFETY: mach_host_self has no preconditions and returns a send right we release below.
+    let host = unsafe { mach_host_self() };
+    // SAFETY: `count` gives the size of `stats` in 32-bit words, as HOST_VM_INFO64 requires.
+    let status = unsafe {
+        host_statistics64(
+            host,
+            HOST_VM_INFO64,
+            std::ptr::from_mut(&mut stats).cast(),
+            &mut count,
+        )
+    };
+    // SAFETY: mach_task_self_ is set before main; `host` is the send right taken above.
+    unsafe { mach_port_deallocate(mach_task_self_, host) };
+    if status != 0 {
+        return None;
+    }
+    let page = sysctl_u64(c"vm.pagesize")?;
+    let app = u64::from(stats.internal.saturating_sub(stats.purgeable));
+    let pages = app + u64::from(stats.wire) + u64::from(stats.compressor);
+    pages.checked_mul(page)
 }
 
 #[cfg(target_os = "linux")]
@@ -168,23 +227,43 @@ fn host_memory() -> Option<u64> {
     mem_total(&info)
 }
 
+#[cfg(target_os = "linux")]
+fn host_used() -> Option<u64> {
+    let info = std::fs::read_to_string("/proc/meminfo").ok()?;
+    mem_used(&info)
+}
+
 #[cfg(any(target_os = "linux", all(test, unix)))]
-fn mem_total(info: &str) -> Option<u64> {
-    let total = info
+fn meminfo_bytes(info: &str, key: &str) -> Option<u64> {
+    let value = info
         .lines()
-        .find_map(|line| line.strip_prefix("MemTotal:"))?;
-    total
+        .find_map(|line| line.strip_prefix(key)?.strip_prefix(':'))?;
+    value
         .trim()
         .strip_suffix("kB")?
         .trim()
         .parse::<u64>()
         .ok()?
         .checked_mul(1024)
-        .filter(|bytes| *bytes > 0)
+}
+
+#[cfg(any(target_os = "linux", all(test, unix)))]
+fn mem_total(info: &str) -> Option<u64> {
+    meminfo_bytes(info, "MemTotal").filter(|bytes| *bytes > 0)
+}
+
+#[cfg(any(target_os = "linux", all(test, unix)))]
+fn mem_used(info: &str) -> Option<u64> {
+    mem_total(info)?.checked_sub(meminfo_bytes(info, "MemAvailable")?)
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn host_memory() -> Option<u64> {
+    None
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn host_used() -> Option<u64> {
     None
 }
 

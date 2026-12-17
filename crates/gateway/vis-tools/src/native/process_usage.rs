@@ -9,6 +9,7 @@ pub(crate) struct ResourceTable {
     pub gateway: Option<Usage>,
     pub other: Option<Usage>,
     pub host_memory_bytes: Option<u64>,
+    pub host_used_bytes: Option<u64>,
     pub partial: bool,
 }
 

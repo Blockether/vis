@@ -3960,6 +3960,7 @@ class RunningProcesses(TypedDict):
     processes: list[RunningProcessesProcessesItem]
     partial: bool
     host_memory_bytes: int | None
+    host_used_bytes: int | None
     gateway: RunningProcessesGateway
     other: RunningProcessesOther
 

@@ -36,7 +36,7 @@ impl ShellHost for Host {
                     "session_id": format!("s{}",id/4),"id":format!("t{id}"),"label":"test", "pid":id+10,
                     "is_tty":false,"cpu_percent":0.5,"rss_bytes":1024,
                 })).collect();
-                ResourceReport::new(&json!({"processes":rows,"partial":false,"host_memory_bytes":1024,
+                ResourceReport::new(&json!({"processes":rows,"partial":false,"host_memory_bytes":1024,"host_used_bytes":512,
                     "gateway":{"pid":1,"cpu_percent":1,"rss_bytes":123},
                     "other":{"cpu_percent":0,"rss_bytes":0}}))
             }).await)

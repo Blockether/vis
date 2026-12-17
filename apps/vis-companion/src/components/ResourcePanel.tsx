@@ -31,19 +31,25 @@ function cpu(value: number | null) {
   return value > 0 && value < 1 ? '<1%' : `${Math.round(value)}%`;
 }
 
-function MemoryBar({ snapshot, terminals }: { snapshot: ResourceSnapshot; terminals: RunningProcess[] }) {
-  const { gateway, other, processes, host_memory_bytes: host, partial } = snapshot;
+// Vis holds the gateway, its workers, agents and terminals. Other is what the rest of the system uses.
+function MemoryBar({ snapshot }: { snapshot: ResourceSnapshot }) {
+  const { gateway, other, processes, host_memory_bytes: host, host_used_bytes: used } = snapshot;
+  const vis = total([gateway, other, ...processes], 'rss_bytes');
+  const rest = vis === null || used === null ? null : Math.max(0, used - vis);
+  const free = used === null || host === null ? null : Math.max(0, host - used);
   const parts = [
-    { name: 'Vis', color: 'bg-accent-ink', bytes: total([gateway, other], 'rss_bytes') },
-    { name: 'Agents', color: 'bg-ok-ink', bytes: total(processes.filter((row) => !row.is_tty), 'rss_bytes') },
-    { name: 'Terminals', color: 'bg-warn', bytes: total(terminals, 'rss_bytes') },
+    { name: 'Vis', color: 'bg-accent-ink', bytes: vis },
+    { name: 'Other', color: 'bg-muted', bytes: rest },
+    { name: 'Free', color: 'bg-edge', bytes: free },
   ];
-  const rss = total([gateway, other, ...processes], 'rss_bytes');
   return <>
-    <div className="flex justify-between font-medium"><span>Memory</span><span>{memory(rss)} / {memory(host)}</span></div>
-    {host !== null && host > 0 && rss !== null && (
+    <div className="flex justify-between gap-2 font-medium">
+      <span>Memory</span>
+      <span>Vis {memory(vis)}{rest !== null && ` · Other ${memory(rest)}`} / {memory(host)}</span>
+    </div>
+    {host !== null && host > 0 && vis !== null && (
       <div aria-hidden className="flex h-1.5 overflow-hidden rounded-full bg-edge">
-        {parts.map(({ name, color, bytes }) => (
+        {parts.slice(0, 2).map(({ name, color, bytes }) => (
           <span key={name} className={color} style={{ width: `${100 * (bytes ?? 0) / host}%` }} />
         ))}
       </div>
@@ -52,7 +58,7 @@ function MemoryBar({ snapshot, terminals }: { snapshot: ResourceSnapshot; termin
       {parts.map(({ name, color, bytes }) => (
         <span key={name} className="flex items-center gap-1">
           <span aria-hidden className={`size-1.5 rounded-full ${color}`} />
-          {name} {memory(partial && bytes === 0 ? null : bytes)}
+          {name} {memory(bytes)}
         </span>
       ))}
     </div>
@@ -108,7 +114,7 @@ function ResourceSummary({ snapshot, terminals, onlyTerminals, sessions }: Resou
   const usage = onlyTerminals ? rows : [gateway, other, ...rows];
   return (
     <div className="space-y-2 border-b border-edge px-3 py-3">
-      {!onlyTerminals && <MemoryBar snapshot={snapshot} terminals={terminals} />}
+      {!onlyTerminals && <MemoryBar snapshot={snapshot} />}
       {partial && <p role="status" className="text-warn">Partial reading. Some processes or metrics may be missing.</p>}
       <div className="flex justify-between text-muted">
         <span>{unavailable ? '—' : sessions} {sessions === 1 ? 'session' : 'sessions'}</span>

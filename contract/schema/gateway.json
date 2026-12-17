@@ -17082,6 +17082,7 @@
         "processes",
         "partial",
         "host_memory_bytes",
+        "host_used_bytes",
         "gateway",
         "other"
       ],
@@ -17141,6 +17142,14 @@
             "null"
           ],
           "minimum": 1
+        },
+        "host_used_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Memory the whole system uses: what other programs and Vis hold together."
         },
         "gateway": {
           "type": "object",

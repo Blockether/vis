@@ -7,7 +7,7 @@ import { ResourcePanel } from './ResourcePanel';
 const mb = 1024 ** 2;
 const row = { id: 't1', session_id: 'beta', label: 'build', pid: 10, is_tty: false, cpu_percent: 5, rss_bytes: mb };
 const snapshot: ResourceSnapshot = {
-  host_memory_bytes: 16 * mb, partial: false,
+  host_memory_bytes: 16 * mb, host_used_bytes: 12 * mb, partial: false,
   gateway: { pid: 1, cpu_percent: 2, rss_bytes: 4 * mb },
   other: { cpu_percent: 1, rss_bytes: mb },
   processes: [
@@ -36,14 +36,14 @@ function openPanel() {
   return within(screen.getByRole('dialog', { name: 'Resources' }));
 }
 
-it('counts Vis, agents and terminals once against host memory and expands Vis', async () => {
+it('splits host memory into Vis, other programs and free, and expands Vis', async () => {
   setup();
   const panel = openPanel();
-  expect(await panel.findByText('8 MB / 16 MB')).toBeTruthy();
+  expect(await panel.findByText('Vis 8 MB · Other 4 MB / 16 MB')).toBeTruthy();
   expect(panel.getByText('CPU 10%')).toBeTruthy();
-  expect(panel.getByText('Vis 5 MB')).toBeTruthy();
-  expect(panel.getByText('Agents 2 MB')).toBeTruthy();
-  expect(panel.getByText('Terminals 1 MB')).toBeTruthy();
+  expect(panel.getByText('Vis 8 MB')).toBeTruthy();
+  expect(panel.getByText('Other 4 MB')).toBeTruthy();
+  expect(panel.getByText('Free 4 MB')).toBeTruthy();
   const vis = panel.getByRole('button', { name: /Vis.*3%.*5 MB/ });
   expect(panel.queryByText('Gateway')).toBeNull();
   fireEvent.click(vis);
@@ -80,13 +80,14 @@ it('marks incomplete results without treating missing metrics as zero', async ()
   expect(await panel.findByText(/Partial/)).toBeTruthy();
   expect(panel.getByText('CPU —')).toBeTruthy();
   expect(panel.getByText('Vis —')).toBeTruthy();
-  expect(panel.getByText('Agents 2 MB')).toBeTruthy();
+  expect(panel.getByText('Other —')).toBeTruthy();
+  expect(panel.getByText('Free —')).toBeTruthy();
 });
 
 it('does not present a timed out gateway as idle', async () => {
   const unknown = { cpu_percent: null, rss_bytes: null };
   setup().mockResolvedValue({ partial: true, processes: [], gateway: { ...unknown, pid: null },
-    other: unknown, host_memory_bytes: null });
+    other: unknown, host_memory_bytes: null, host_used_bytes: null });
   const panel = openPanel();
   expect(await panel.findByRole('status')).toBeTruthy();
   expect(panel.queryByText(/0 sessions|0 processes|No running|0 MB|0%/)).toBeNull();
@@ -100,6 +101,7 @@ it('distinguishes a failed read from an empty gateway and allows a retry', async
   fireEvent.click(panel.getByRole('button', { name: 'Refresh resources' }));
   expect(await panel.findByText('No running shells.')).toBeTruthy();
   expect(panel.getByText('Vis 5 MB')).toBeTruthy();
+  expect(panel.getByText('Other 7 MB')).toBeTruthy();
 });
 
 function pendingRead() {

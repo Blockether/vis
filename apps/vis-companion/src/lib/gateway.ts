@@ -1640,6 +1640,7 @@ export interface ResourceSnapshot {
   processes: RunningProcess[];
   partial: boolean;
   host_memory_bytes: number | null;
+  host_used_bytes: number | null;
   gateway: ResourceUsage & { pid: number | null };
   other: ResourceUsage;
 }
