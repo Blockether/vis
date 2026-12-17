@@ -38,7 +38,7 @@ function Meter({ label, summary, capacity, parts, show }: {
   label: string; summary: string; capacity: number | null; parts: Part[]; show: (value: number | null) => string;
 }) {
   const drawn = parts.slice(0, -1);
-  return <div className="space-y-1.5">
+  return <div className="space-y-1.5 border-b border-edge px-3 py-3 last:border-b-0">
     <div className="flex justify-between gap-2 font-medium"><span>{label}</span><span>{summary}</span></div>
     {capacity != null && capacity > 0 && drawn.some((part) => part.value != null) && (
       <div aria-hidden className="flex h-1.5 overflow-hidden rounded-full bg-edge">
@@ -47,9 +47,10 @@ function Meter({ label, summary, capacity, parts, show }: {
         ))}
       </div>
     )}
-    <div className="flex flex-wrap justify-between gap-1 text-meta text-muted">
-      {parts.map(({ name, color, value }) => (
-        <span key={name} className="flex items-center gap-1">
+    <div className="grid grid-cols-3 gap-1 text-meta text-muted">
+      {parts.map(({ name, color, value }, i) => (
+        <span key={name} className={`flex min-w-0 items-center gap-1 ${
+          i === parts.length - 1 ? 'col-start-3 justify-end' : i === 1 ? 'justify-center' : ''}`}>
           <span aria-hidden className={`size-1.5 rounded-full ${color}`} />
           {name} {show(value)}
         </span>
@@ -93,7 +94,7 @@ function HostMeters({ snapshot }: { snapshot: ResourceSnapshot }) {
         { name: 'Other', color: 'bg-muted', value: otherCpu },
         { name: 'Idle', color: 'bg-edge', value: left(100, hostCpu) },
       ]} />
-    {swap === 0 ? <div className="flex justify-between font-medium"><span>Swap</span><span className="text-muted">Off</span></div>
+    {swap === 0 ? <div className="flex justify-between px-3 py-3 font-medium"><span>Swap</span><span className="text-muted">Off</span></div>
       : <Meter label="Swap" capacity={swap ?? null} show={memory}
         summary={`${memory(swapUsed ?? null)} / ${memory(swap ?? null)}`}
         parts={[
@@ -167,15 +168,15 @@ function ProcessList({ client, snapshot }: { client: GatewayClient; snapshot: Re
   const all = [gateway, other, ...rows];
   const work = [other, ...rows];
   return <>
-    <div className="space-y-2 border-b border-edge px-3 py-3">
+    <div className="border-b border-edge">
       <HostMeters snapshot={snapshot} />
-      {partial && <p role="status" className="text-warn">Partial reading. Some processes or metrics may be missing.</p>}
+      {partial && <p role="status" className="border-t border-edge px-3 py-2 text-warn">Partial reading. Some processes or metrics may be missing.</p>}
     </div>
-    <div className={`${columns} min-h-7 border-b border-edge text-muted`}>
+    <div className={`${columns} min-h-7 border-b border-edge font-medium text-fg`}>
       <span className="text-left">Name</span>
       {(['cpu_percent', 'rss_bytes'] as const).map((key) => (
         <ButtonBase key={key} type="button" aria-pressed={sort === key} onClick={() => setSort(key)}
-          className="app-focus-ring text-right hover:text-fg aria-pressed:text-fg">
+          className="app-focus-ring text-right text-muted hover:text-fg aria-pressed:text-fg">
           {sort === key && '↓ '}{key === 'rss_bytes' ? 'Mem' : 'CPU'}
         </ButtonBase>
       ))}
