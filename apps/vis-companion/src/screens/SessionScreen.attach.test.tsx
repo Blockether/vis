@@ -94,6 +94,26 @@ it('paints a bounded start and reads the full request from the turn row', async 
   expect(screen.getAllByText(/Vis is running code \(iter 3\)/).length).toBeGreaterThan(0);
 });
 
+it('paints image chips from the attached start before the attachment read finishes', async () => {
+  const subscriptions = subscriptionHub();
+  const image = { filename: 'shot.png', media_type: 'image/png', reference: '[IMAGE #2]' };
+  let finish!: () => void;
+  const fetchTurnAttachments = vi.fn(() => new Promise((resolve) => {
+    finish = () => resolve([{ ...image, base64: 'iVBORw0KGgo=' }]);
+  }));
+  const view = renderSessionScreen({ subscriptions, client: { fetchTurnAttachments } });
+  const start = { type: 'turn.started', session_id: 's1', turn_id: 'picture',
+    request: 'Literal [IMAGE #1] then [IMAGE #2]', attachments: [image] };
+  act(() => subscriptions.emit(attached('s1', { turn: {
+    turn_id: start.turn_id, iteration: 0, is_truncated: false, frames: [start],
+  } })));
+  expect(fetchTurnAttachments).toHaveBeenCalled();
+  const message = () => view.container.querySelector('[data-transcript-message]')?.textContent;
+  expect(message()).toContain('Literal [IMAGE #1] then Image #2');
+  await act(async () => finish());
+  expect(screen.getByRole('button', { name: /Image #2/ })).toBeVisible();
+});
+
 it('reads every attachment after a cut start replaces the same running turn', async () => {
   const tid = 'bounded-files';
   const path = `/v1/sessions/s1/turns/${tid}`;

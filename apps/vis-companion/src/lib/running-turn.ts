@@ -18,6 +18,7 @@ import type {
   RecordingTranscription,
   IterationAttachment,
   SseEvent,
+  TranscriptAttachment,
   TranscriptForm,
   TranscriptIteration,
   TranscriptTurn,
@@ -109,6 +110,8 @@ export interface RunningTurn {
   status: 'running' | 'completed' | 'failed' | 'cancelled';
   /** Bytes sent by this device; the running-turn wire carries descriptors only. */
   attachments?: GatewayAttachment[];
+  /** Paint chips while the separate read gets stored IDs and bytes. */
+  imagePreviews?: TranscriptAttachment[];
   /** Percent of the attachment bytes uploaded, until the gateway accepts the turn. */
   upload?: { percent: number };
   /** Typed streamed content, replaced by terminal content until the transcript takes over. */
@@ -388,6 +391,10 @@ function reduceStepEvent(
       status: 'running',
       // `turn.started` for an optimistically painted turn carries no image bytes.
       attachments: own?.attachments,
+      imagePreviews: Array.isArray(event.attachments)
+        ? event.attachments.filter((row) => typeof row?.filename === 'string' &&
+            typeof row.media_type === 'string' && row.media_type.startsWith('image/'))
+        : same?.imagePreviews,
     };
   }
   if (!turn || (turn.id && event.turn_id && event.turn_id !== turn.id)) return turn;
@@ -634,6 +641,7 @@ export function foldAttachedTurn(
     iterations: [...earlier, ...turn.iterations.filter((step) => (step.position ?? 0) >= snapshot.iteration)],
     latestIteration: snapshot.iteration,
     attachments: own?.attachments ?? (held?.id === undefined ? held?.attachments : undefined),
+    imagePreviews: turn.imagePreviews ?? own?.imagePreviews,
     cancelling: own?.status === 'running' ? own.cancelling : undefined,
     startedAt: start,
   };
