@@ -1294,6 +1294,126 @@ pub struct JailedShell {
     pub scope: Scope,
     pub authority: Arc<dyn Authority + Send + Sync>,
     pub environment: Box<dyn shell::Environment>,
+    /// The session runtime process. Without it a launch refuses `pass_fds`.
+    pub descriptors: Option<Arc<SessionHandles>>,
+}
+
+/// The session runtime process, as the only source of the handles that
+/// `pass_fds` names. It is built only from a process this gateway started.
+#[derive(Debug)]
+pub struct SessionHandles(std::os::windows::io::OwnedHandle);
+
+impl SessionHandles {
+    /// Take handles from the jailed session runtime that this gateway spawned.
+    pub fn new(session: &WindowsProcess) -> io::Result<Self> {
+        session.duplicate_rights().map(Self)
+    }
+
+    /// Copy each named handle of the session into the gateway, in order. The
+    /// copies are not inheritable, so a concurrent spawn cannot leak them; the
+    /// provider gives each one to the child at its value or refuses the launch.
+    fn take(&self, values: &[i32]) -> Result<Vec<std::os::windows::io::OwnedHandle>, Error> {
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        use windows_sys::Win32::Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle};
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        check_handle_values(values)?;
+        values
+            .iter()
+            .map(|&value| {
+                let mut copy = std::ptr::null_mut();
+                // SAFETY: the source is our PROCESS_DUP_HANDLE handle of the
+                // session. The value is only read in that process; a stale or
+                // foreign value fails with an error and copies nothing.
+                let done = unsafe {
+                    DuplicateHandle(
+                        self.0.as_raw_handle(),
+                        value as isize as _,
+                        GetCurrentProcess(),
+                        &mut copy,
+                        0,
+                        0,
+                        DUPLICATE_SAME_ACCESS,
+                    )
+                };
+                if done == 0 {
+                    return Err(Error::tool(format!(
+                        "pass_fds: the session has no handle {value}: {}",
+                        io::Error::last_os_error()
+                    )));
+                }
+                // SAFETY: DuplicateHandle made a new handle that nothing else owns.
+                Ok(unsafe { OwnedHandle::from_raw_handle(copy) })
+            })
+            .collect()
+    }
+}
+
+/// Handle values are positive multiples of 4, each named once.
+fn check_handle_values(values: &[i32]) -> Result<(), Error> {
+    for (index, &value) in values.iter().enumerate() {
+        if value <= 0 || value % 4 != 0 {
+            return Err(Error::tool(format!(
+                "pass_fds: {value} is not a Windows handle value."
+            )));
+        }
+        if values[..index].contains(&value) {
+            return Err(Error::tool(format!(
+                "pass_fds: handle {value} is named twice."
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Map checked launch steps to `visjail_launch_op` as `(kind, target, value, hard)`.
+/// Windows has no current limit to read, so a limit must be a number. A
+/// resource keeps its Linux number; the provider refuses what it cannot apply.
+fn windows_launch_ops(ops: &[crate::ShellLaunchOp]) -> Result<Vec<(i32, i32, i64, i64)>, Error> {
+    use crate::{RlimitResource, ShellLaunchOp};
+    ops.iter()
+        .map(|op| {
+            Ok(match *op {
+                ShellLaunchOp::Setpgid => (1, 0, 0, 0),
+                ShellLaunchOp::Umask(mask) => (2, 0, i64::from(mask), 0),
+                ShellLaunchOp::Nice(step) => (5, 0, i64::from(step), 0),
+                ShellLaunchOp::ResetSignal(signal) => (4, signal, 0, 0),
+                ShellLaunchOp::Setrlimit {
+                    resource,
+                    soft,
+                    hard,
+                } => {
+                    let target = match resource {
+                        RlimitResource::Cpu => 0,
+                        RlimitResource::Fsize => 1,
+                        RlimitResource::Core => 4,
+                        RlimitResource::Nofile => 7,
+                        RlimitResource::As => 9,
+                        RlimitResource::Data
+                        | RlimitResource::Memlock
+                        | RlimitResource::Nproc
+                        | RlimitResource::Stack => {
+                            return Err(Error::tool(
+                                "setrlimit: the jail sets only as, core, cpu, fsize and nofile.",
+                            ));
+                        }
+                    };
+                    let unlimited = || {
+                        Error::tool(
+                            "setrlimit: the Windows jail cannot set an unlimited value; give a number.",
+                        )
+                    };
+                    let hard = hard.ok_or_else(unlimited)?;
+                    let soft = soft.unwrap_or(hard);
+                    let hard = i64::try_from(hard).map_err(|_| unlimited())?;
+                    let soft = i64::try_from(soft).map_err(|_| unlimited())?;
+                    if soft > hard {
+                        return Err(Error::tool("setrlimit: the soft limit is above the hard limit."));
+                    }
+                    (3, target, soft, hard)
+                }
+            })
+        })
+        .collect()
 }
 
 type Spawned = (
@@ -1323,11 +1443,16 @@ impl crate::native::Launcher for JailedShell {
         if !request.jail_requests.is_empty() {
             return Err(Error::tool("The Windows shell does not take jail grants."));
         }
-        if !request.launch_ops.is_empty() || !request.pass_fds.is_empty() {
-            return Err(Error::tool(
-                "The Windows shell does not take launch_ops or pass_fds.",
-            ));
-        }
+        let steps = windows_launch_ops(&request.launch_ops)?;
+        // Keep the copied handles open until the spawn returns.
+        let passed = if request.pass_fds.is_empty() {
+            Vec::new()
+        } else {
+            self.descriptors
+                .as_ref()
+                .ok_or_else(|| Error::tool("pass_fds: this session has no handle source."))?
+                .take(&request.pass_fds)?
+        };
         let profile = profile(&self.scope, self.authority.as_ref())
             .ok_or_else(|| Error::tool("The shell jail is not enabled."))?;
         let env = shell::resolve(
@@ -1359,7 +1484,12 @@ impl crate::native::Launcher for JailedShell {
         let spawn = || -> io::Result<Spawned> {
             let mut jail =
                 open(&self.resources, &profile.read_write, &profile.read_only)?.seal()?;
-            let mut process = jail.spawn(&command, stdio(request.tty))?;
+            let handles: Vec<_> = passed
+                .iter()
+                .zip(&request.pass_fds)
+                .map(|(handle, &value)| (std::os::windows::io::AsHandle::as_handle(handle), value))
+                .collect();
+            let mut process = jail.spawn_with(&command, stdio(request.tty), &steps, &handles)?;
             let input = process.stdin.take();
             let input = if request.tty || request.stdin_open || request.stdin.is_some() {
                 input.map(|stream| Box::new(stream) as Box<dyn Write + Send>)
@@ -1391,6 +1521,53 @@ mod tests {
     use super::*;
     use std::fs;
     use std::io::BufRead;
+
+    #[test]
+    fn launch_ops_map_to_the_jail_abi() {
+        use crate::{RlimitResource, ShellLaunchOp};
+        let steps = windows_launch_ops(&[
+            ShellLaunchOp::Setpgid,
+            ShellLaunchOp::Umask(0o22),
+            ShellLaunchOp::Nice(3),
+            ShellLaunchOp::ResetSignal(15),
+            ShellLaunchOp::Setrlimit {
+                resource: RlimitResource::Nofile,
+                soft: None,
+                hard: Some(256),
+            },
+        ])
+        .unwrap();
+        assert_eq!(
+            steps,
+            [
+                (1, 0, 0, 0),
+                (2, 0, 0o22, 0),
+                (5, 0, 3, 0),
+                (4, 15, 0, 0),
+                (3, 7, 256, 256)
+            ]
+        );
+        let unlimited = ShellLaunchOp::Setrlimit {
+            resource: RlimitResource::Cpu,
+            soft: Some(1),
+            hard: None,
+        };
+        assert!(windows_launch_ops(&[unlimited]).is_err());
+        let stack = ShellLaunchOp::Setrlimit {
+            resource: RlimitResource::Stack,
+            soft: Some(1),
+            hard: Some(1),
+        };
+        assert!(windows_launch_ops(&[stack]).is_err());
+    }
+
+    #[test]
+    fn pass_fds_takes_each_handle_value_once() {
+        assert!(check_handle_values(&[4, 8, 0x1fc]).is_ok());
+        for bad in [&[0][..], &[-4], &[6], &[8, 8]] {
+            assert!(check_handle_values(bad).is_err(), "{bad:?}");
+        }
+    }
 
     #[test]
     fn a_command_gets_the_account_names_that_it_does_not_set() {

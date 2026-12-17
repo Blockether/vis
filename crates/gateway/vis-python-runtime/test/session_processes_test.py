@@ -6,6 +6,7 @@ import functools
 import os
 import subprocess
 import sys
+import types
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -340,3 +341,87 @@ class LaunchOperationTest(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "pass_fds"),
         ):
             processes.ShellPopen(["prog"], pass_fds=(2,))
+
+
+def windows_startupinfo(handles, **fields):
+    """A STARTUPINFO stand-in, since subprocess.STARTUPINFO exists only on Windows."""
+    info = {
+        "dwFlags": 0, "hStdInput": None, "hStdOutput": None, "hStdError": None,
+        "wShowWindow": 0, **fields,
+    }
+    return types.SimpleNamespace(lpAttributeList={"handle_list": handles}, **info)
+
+
+class WindowsLaunchTest(unittest.TestCase):
+    launched = LaunchOperationTest.launched
+
+    def setUp(self):
+        for patcher in (
+            patch.object(os, "name", "nt"),
+            patch.dict(os.environ, {"VIS_FD_CHANNEL": ""}),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def refused(self, message, **kwargs):
+        with (
+            patch.object(processes, "_call", side_effect=AssertionError("launched")),
+            self.assertRaisesRegex(ValueError, message),
+        ):
+            processes.ShellPopen(["prog"], **kwargs)
+
+    def test_creationflags_become_new_session_and_nice(self):
+        for flags, expected in (
+            (0x200, {"start_new_session": True}),
+            (0x20, {}),
+            (0x4000, {"launch_ops": [{"op": "nice", "value": 10}]}),
+            (0x200 | 0x40, {"start_new_session": True,
+                            "launch_ops": [{"op": "nice", "value": 19}]}),
+        ):
+            with self.subTest(flags=hex(flags)):
+                self.assertEqual(
+                    self.launched(creationflags=flags), {"argv": ["prog"], **expected}
+                )
+
+    def test_handle_list_passes_handle_values(self):
+        self.assertEqual(
+            self.launched(startupinfo=windows_startupinfo([0x2C, 0x14, 0x2C])),
+            {"argv": ["prog"], "pass_fds": [0x14, 0x2C]},
+        )
+        self.assertEqual(
+            self.launched(startupinfo=windows_startupinfo([])), {"argv": ["prog"]}
+        )
+
+    def test_other_windows_launch_options_fail_before_launch(self):
+        for kwargs in (
+            {"creationflags": 0x80},
+            {"creationflags": 0x8000},
+            {"creationflags": 0x40 | 0x4000},
+            {"creationflags": 0x10},
+            {"startupinfo": windows_startupinfo([4], dwFlags=1)},
+            {"startupinfo": windows_startupinfo([0])},
+            {"startupinfo": windows_startupinfo(["4"])},
+        ):
+            with self.subTest(**{k: repr(v) for k, v in kwargs.items()}):
+                self.refused("Unsupported subprocess launch options", **kwargs)
+
+    def test_preexec_fn_and_pass_fds_fail_like_cpython_on_windows(self):
+        self.refused(
+            "^preexec_fn is not supported on Windows platforms$", preexec_fn=os.getpid
+        )
+        self.refused("^pass_fds not supported on Windows\\.$", pass_fds=(3,))
+
+
+@unittest.skipIf(os.name == "nt", "checks the POSIX refusal of Windows options")
+class PosixRefusesWindowsOptionsTest(unittest.TestCase):
+    def test_creationflags_and_startupinfo_stay_refused(self):
+        for kwargs in (
+            {"creationflags": 0x200},
+            {"startupinfo": windows_startupinfo([4])},
+        ):
+            with (
+                self.subTest(kwargs=repr(kwargs)),
+                patch.object(processes, "_call", side_effect=AssertionError("launched")),
+                self.assertRaisesRegex(ValueError, "Unsupported subprocess launch options"),
+            ):
+                processes.ShellPopen(["prog"], **kwargs)

@@ -610,6 +610,7 @@ mod native {
                     scope: scope.clone(),
                     authority: authority.clone(),
                     environment: Box::new(crate::host::runtime::UserEnv),
+                    descriptors: None,
                 },
             });
             #[cfg(windows)]

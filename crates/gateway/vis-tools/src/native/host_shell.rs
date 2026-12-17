@@ -18,14 +18,26 @@ pub struct HostShell {
     pub scope: Scope,
     pub authority: Arc<dyn Authority + Send + Sync>,
     pub environment: Box<dyn shell::Environment>,
+    /// The session descriptor socket. Without it a launch refuses `pass_fds`.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub descriptors: Option<Arc<crate::native::FdChannel>>,
 }
+
+/// Received descriptors and the child numbers they take, in `pass_fds` order.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+type Passed = Vec<(std::os::fd::OwnedFd, i32)>;
+/// Windows host shells take no descriptors.
+#[cfg(windows)]
+struct NoDescriptors;
+#[cfg(windows)]
+type Passed = NoDescriptors;
 
 impl HostShell {
     fn prepare(
         &self,
         caller: &Caller,
         request: &ShellRequest,
-    ) -> Result<(String, std::collections::BTreeMap<String, String>), Error> {
+    ) -> Result<(String, std::collections::BTreeMap<String, String>, Passed), Error> {
         let authority = FileAuthority {
             scope: &self.scope,
             live: self.authority.as_ref(),
@@ -35,9 +47,9 @@ impl HostShell {
         if !request.jail_requests.is_empty() && request.door != ShellDoor::JailedExtension {
             return Err(Error::tool("This shell door does not take jail grants."));
         }
-        if !request.pass_fds.is_empty() {
+        if request.pass_fds.iter().any(|&target| target < 3) {
             return Err(Error::tool(
-                "pass_fds needs the jailed shell; this shell runs without the jail.",
+                "pass_fds: a target cannot be descriptor 0, 1 or 2.",
             ));
         }
         let env = shell::resolve(
@@ -47,7 +59,39 @@ impl HostShell {
             request,
             self.scope.scratch.as_deref(),
         )?;
-        Ok((cwd.path, env))
+        let passed = self.receive(&request.pass_fds)?;
+        Ok((cwd.path, env, passed))
+    }
+
+    /// Take the runtime's descriptors for `targets`. Each one moves above every
+    /// target, so mapping one never closes another before its turn.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    fn receive(&self, targets: &[i32]) -> Result<Passed, Error> {
+        let Some(highest) = targets.iter().max() else {
+            return Ok(Vec::new());
+        };
+        let received = self
+            .descriptors
+            .as_ref()
+            .ok_or_else(|| Error::tool("pass_fds: this session has no descriptor channel."))?
+            .receive(targets.len())?;
+        received
+            .iter()
+            .zip(targets)
+            .map(|(fd, &target)| {
+                let above = rustix::io::fcntl_dupfd_cloexec(fd, highest.saturating_add(1))
+                    .map_err(|error| Error::tool(format!("pass_fds: {error}.")))?;
+                Ok((above, target))
+            })
+            .collect()
+    }
+
+    #[cfg(windows)]
+    fn receive(&self, targets: &[i32]) -> Result<Passed, Error> {
+        if !targets.is_empty() {
+            return Err(Error::tool("pass_fds is not supported by the Windows host shell."));
+        }
+        Ok(NoDescriptors)
     }
 }
 
@@ -58,7 +102,7 @@ impl Launcher for HostShell {
         if self.authority.policy().enabled {
             return Err(Error::tool("Detached shells require the jail to be off."));
         }
-        let (cwd, env) = self.prepare(caller, request)?;
+        let (cwd, env, passed) = self.prepare(caller, request)?;
         let mut command = shell::command(request, Path::new(&cwd), env)?;
         command
             .stdin(Stdio::null())
@@ -66,6 +110,7 @@ impl Launcher for HostShell {
             .stderr(Stdio::null());
         new_session(&mut command);
         launch_ops(&mut command, &request.launch_ops);
+        pass_fds(&mut command, passed);
         // Reserve the reaper before spawning. It owns no session resources.
         let (send, receive) = std::sync::mpsc::sync_channel(1);
         std::thread::Builder::new()
@@ -94,11 +139,13 @@ impl Launcher for HostShell {
         request: &ShellRequest,
         output: crate::native::Output,
     ) -> Result<ShellChild, Error> {
-        let (cwd, env) = self.prepare(caller, request)?;
+        let (cwd, env, passed) = self.prepare(caller, request)?;
+        #[cfg(windows)]
+        let NoDescriptors = passed;
         #[cfg(windows)]
         return crate::native::windows::host_shell(request, Path::new(&cwd), env, output);
         #[cfg(unix)]
-        launch_unix(request, Path::new(&cwd), env, output)
+        launch_unix(request, Path::new(&cwd), env, passed, output)
     }
 }
 
@@ -108,6 +155,27 @@ fn new_session(command: &mut std::process::Command) {
     // SAFETY: setsid is async-signal-safe and the hook captures nothing.
     unsafe {
         command.pre_exec(|| rustix::process::setsid().map(|_| ()).map_err(Into::into));
+    }
+}
+
+/// Map each received descriptor to its target in the child, without CLOEXEC.
+/// The command owns the descriptors until it is dropped after the spawn.
+#[cfg(unix)]
+fn pass_fds(command: &mut std::process::Command, passed: Passed) {
+    use std::os::{fd::AsRawFd, unix::process::CommandExt};
+    if passed.is_empty() {
+        return;
+    }
+    // SAFETY: dup2 is async-signal-safe; each source is open above every target.
+    unsafe {
+        command.pre_exec(move || {
+            for (source, target) in &passed {
+                if libc::dup2(source.as_raw_fd(), *target) == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
     }
 }
 
@@ -198,11 +266,13 @@ fn launch_unix(
     request: &ShellRequest,
     cwd: &Path,
     env: std::collections::BTreeMap<String, String>,
+    passed: Passed,
     output: crate::native::Output,
 ) -> Result<ShellChild, Error> {
     use std::{os::unix::process::CommandExt, process::Stdio};
     let failed = |error| shell::launch_error(&error);
     let mut command = shell::command(request, cwd, env)?;
+    pass_fds(&mut command, passed);
     if request.tty {
         return pty::spawn(command, output.log).map_err(failed);
     }
@@ -469,6 +539,7 @@ mod tests {
             },
             authority: Arc::new(Live(vis_policy::Policy::default())),
             environment: Box::new(Env),
+            descriptors: None,
         };
         let caller = Caller {
             session: "s".into(),
@@ -656,6 +727,7 @@ mod tests {
                 ..vis_policy::Policy::default()
             })),
             environment: Box::new(Env),
+            descriptors: None,
         };
         let caller = Caller {
             session: "s".into(),
@@ -745,6 +817,7 @@ mod tests {
                     scope: scope.clone(),
                     authority,
                     environment: Box::new(Env),
+                    descriptors: None,
                 },
             };
             let caller = Caller {
@@ -874,5 +947,66 @@ mod tests {
         reader.read_to_string(&mut text).unwrap();
         let _ = fs::remove_dir_all(&temp);
         assert_eq!(text, "passed");
+    }
+
+    #[test]
+    fn the_host_shell_maps_received_descriptors_to_pass_fds() {
+        use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
+        use std::{io::Read, mem::MaybeUninit, os::fd::AsFd};
+        let temp = std::env::temp_dir().join(format!("vis-host-pass-fds-{}", std::process::id()));
+        let (mut shell, caller, root_dir) = host(&temp);
+        let request = ShellRequest {
+            mode: crate::ShellMode::Script,
+            door: ShellDoor::Sandbox,
+            id: "1".into(),
+            command: "printf passed >&7; printf four >&4".into(),
+            cwd: PathGrant {
+                path: root_dir.to_string_lossy().into_owned(),
+                display: String::new(),
+            },
+            environment: crate::ShellEnvironment::Inherit,
+            env: Map::new(),
+            jail_requests: Map::new(),
+            tty: false,
+            session: crate::ShellSession::Default,
+            stdin: None,
+            stdin_open: false,
+            args: Vec::new(),
+            timeout_ms: None,
+            launch_ops: Vec::new(),
+            pass_fds: vec![4, 7],
+        };
+        let output = || crate::native::Output::create(&temp.join("log")).unwrap();
+        let refused = shell.launch(&caller, &request, output()).err().unwrap();
+        assert!(
+            format!("{refused:?}").contains("no descriptor channel"),
+            "{refused:?}"
+        );
+        let low = ShellRequest {
+            pass_fds: vec![2],
+            ..request.clone()
+        };
+        let (channel, runtime) = crate::native::FdChannel::pair().unwrap();
+        shell.descriptors = Some(Arc::new(channel));
+        let refused = shell.launch(&caller, &low, output()).err().unwrap();
+        assert!(format!("{refused:?}").contains("0, 1 or 2"), "{refused:?}");
+
+        let (mut seven, seven_writer) = std::io::pipe().unwrap();
+        let (mut four, four_writer) = std::io::pipe().unwrap();
+        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
+        let mut control = SendAncillaryBuffer::new(&mut space);
+        let fds = [four_writer.as_fd(), seven_writer.as_fd()];
+        assert!(control.push(SendAncillaryMessage::ScmRights(&fds)));
+        let sequence = 1_u64.to_le_bytes();
+        let payload = [std::io::IoSlice::new(&sequence)];
+        sendmsg(&runtime, &payload, &mut control, SendFlags::empty()).unwrap();
+        drop((four_writer, seven_writer));
+        let mut child = shell.launch(&caller, &request, output()).unwrap();
+        assert!(child.child.wait().unwrap().success());
+        let (mut a, mut b) = (String::new(), String::new());
+        seven.read_to_string(&mut a).unwrap();
+        four.read_to_string(&mut b).unwrap();
+        let _ = fs::remove_dir_all(&temp);
+        assert_eq!((a.as_str(), b.as_str()), ("passed", "four"));
     }
 }

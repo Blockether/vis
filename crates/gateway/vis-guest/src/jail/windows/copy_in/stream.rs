@@ -2,7 +2,10 @@ use super::Library;
 use crate::native::{StopScope, WorkerProcess};
 use std::{
     io::{self, Read, Write},
-    os::windows::process::ExitStatusExt,
+    os::windows::{
+        io::{FromRawHandle, OwnedHandle},
+        process::ExitStatusExt,
+    },
     process::ExitStatus,
     sync::Arc,
     time::Duration,
@@ -118,6 +121,23 @@ impl WindowsProcess {
             ));
         }
         Ok(child)
+    }
+
+    /// A process handle with only `PROCESS_DUP_HANDLE`, to take handles that
+    /// this jailed process names. Refused once the process is reaped.
+    pub fn duplicate_rights(&self) -> io::Result<OwnedHandle> {
+        use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_DUP_HANDLE};
+        if self.status.is_some() {
+            return Err(io::Error::other("The jailed process has exited"));
+        }
+        // SAFETY: plain call. The provider holds this process object open until
+        // it is reaped, and status is unset, so the PID cannot name another process.
+        let handle = unsafe { OpenProcess(PROCESS_DUP_HANDLE, 0, self.pid) };
+        if handle.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: OpenProcess returned a new handle that nothing else owns.
+        Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
     }
 
     fn collect(&mut self, nohang: bool) -> io::Result<Option<ExitStatus>> {

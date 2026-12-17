@@ -2219,6 +2219,7 @@ impl LazyWorker {
                     scope: scope.clone(),
                     authority: authority.clone(),
                     environment: Box::new(UserEnv),
+                    descriptors: Some(descriptors.clone()),
                 },
             });
         #[cfg(unix)]

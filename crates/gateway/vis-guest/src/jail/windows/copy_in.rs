@@ -15,7 +15,10 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     marker::PhantomData,
-    os::windows::fs::MetadataExt,
+    os::windows::{
+        fs::MetadataExt,
+        io::{AsRawHandle, BorrowedHandle},
+    },
     path::{Component, Path, PathBuf, Prefix},
     process::Command,
     sync::Arc,
@@ -24,22 +27,22 @@ use std::{
 #[cfg(not(target_arch = "aarch64"))]
 const DLL: (&str, &str) = (
     "visjail.dll",
-    "01d7cfb9d7ed90f16ca2074fb6b9e8bb1d41284dcb2ba024990c0cef072f4be4",
+    "9cffc49f5c46b6e26dd05d40548e547cf4d260ca5906f718eb4c38328c65de09",
 );
 #[cfg(not(target_arch = "aarch64"))]
 const HELPER: (&str, &str) = (
     "visjail-ui.exe",
-    "e06e25ea928bcd63e04eb4db7d405ba487c5c0e5d3a1745a7cb27466e93b34c5",
+    "124c6c3559295841e0f056cf37acf84a6e577379691a9c3a212081d039661fd0",
 );
 #[cfg(target_arch = "aarch64")]
 const DLL: (&str, &str) = (
     "visjail.dll",
-    "3f54937d9ef09ed1564523999228aeeec9131c932e7a68ed31cc71c81540147f",
+    "1a0cb3956757f6912013ec9bb82a439f45798d5de2fe3974df7483aaedaedd8e",
 );
 #[cfg(target_arch = "aarch64")]
 const HELPER: (&str, &str) = (
     "visjail-ui.exe",
-    "a70cc1c82c8a2ad24250195d99290ffe6a408808b85a4cd126b5220ea4d2bb04",
+    "84767af3617ddcdf0ebacf7dc97444670a8c575bbcb7dfced59a3580f8bdc6d6",
 );
 /// The release folder of the jail for this architecture.
 const PLATFORM: &str = if cfg!(target_arch = "aarch64") {
@@ -301,7 +304,52 @@ impl WindowsJail<Sealed> {
     /// The provider checks the executable against allowed locations. The `Command`
     /// only carries data; its stdio or inheritance settings do not take effect.
     pub fn spawn(&mut self, command: &Command, stdio: WindowsStdio) -> io::Result<WindowsProcess> {
+        self.spawn_with(command, stdio, &[], &[])
+    }
+
+    /// Spawn with launch steps and handles through ABI 2. A step is
+    /// `(kind, target, value, hard)` of `visjail_launch_op`. A handle pair is
+    /// a gateway handle and the handle value the child must see; the provider
+    /// refuses a value it cannot give. The handles stay open through the call.
+    /// Without steps or handles this is [`Self::spawn`] and also works on ABI 1.
+    pub fn spawn_with(
+        &mut self,
+        command: &Command,
+        stdio: WindowsStdio,
+        steps: &[(i32, i32, i64, i64)],
+        handles: &[(BorrowedHandle<'_>, i32)],
+    ) -> io::Result<WindowsProcess> {
         self.inner.require_open()?;
+        let spawn_v2 = if steps.is_empty() && handles.is_empty() {
+            None
+        } else {
+            Some(self.inner.lib.symbols.spawn_v2.ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "The Windows jail provider is ABI 1; launch_ops and pass_fds need ABI 2.",
+                )
+            })?)
+        };
+        let ops: Vec<ffi::LaunchOp> = steps
+            .iter()
+            .map(|&(kind, target, value, hard)| ffi::LaunchOp {
+                kind,
+                target,
+                value,
+                hard,
+            })
+            .collect();
+        let fds = handles
+            .iter()
+            .map(|(source, target)| {
+                let source = i32::try_from(source.as_raw_handle() as isize)
+                    .map_err(|_| invalid("A passed handle value does not fit the jail ABI"))?;
+                Ok(ffi::PassFd {
+                    source,
+                    target: *target,
+                })
+            })
+            .collect::<io::Result<Vec<_>>>()?;
         let program = Path::new(command.get_program());
         if !program.is_absolute() {
             return Err(invalid("Windows jail executable must be an absolute path"));
@@ -331,25 +379,54 @@ impl WindowsJail<Sealed> {
             CString::new(format!("windows:{}", self.inner.context)).map_err(io::Error::other)?;
         let mut result = [-1; 4];
         let mut error = [0; ERROR_CAP];
-        // SAFETY: strings and NUL-delimited blobs live through the call. The
-        // result contains four integers. Require CONFINED and no network ports.
-        let status = unsafe {
-            (self.inner.lib.symbols.spawn)(
-                args.as_ptr().cast(),
-                args_len,
-                env.as_ptr().cast(),
-                env_len,
-                cwd.as_ptr(),
-                profile.as_ptr(),
-                4 | mode,
-                rows,
-                columns,
-                0,
-                0,
-                result.as_mut_ptr(),
-                error.as_mut_ptr().cast(),
-                ERROR_CAP as i32,
-            )
+        let status = if let Some(spawn_v2) = spawn_v2 {
+            let op_count = i32::try_from(ops.len()).map_err(io::Error::other)?;
+            let fd_count = i32::try_from(fds.len()).map_err(io::Error::other)?;
+            // SAFETY: as below; the step and handle arrays live through the
+            // call and match the pinned visjail.h layouts.
+            unsafe {
+                spawn_v2(
+                    args.as_ptr().cast(),
+                    args_len,
+                    env.as_ptr().cast(),
+                    env_len,
+                    cwd.as_ptr(),
+                    profile.as_ptr(),
+                    4 | mode,
+                    rows,
+                    columns,
+                    0,
+                    0,
+                    ops.as_ptr(),
+                    op_count,
+                    fds.as_ptr(),
+                    fd_count,
+                    result.as_mut_ptr(),
+                    error.as_mut_ptr().cast(),
+                    ERROR_CAP as i32,
+                )
+            }
+        } else {
+            // SAFETY: strings and NUL-delimited blobs live through the call. The
+            // result contains four integers. Require CONFINED and no network ports.
+            unsafe {
+                (self.inner.lib.symbols.spawn)(
+                    args.as_ptr().cast(),
+                    args_len,
+                    env.as_ptr().cast(),
+                    env_len,
+                    cwd.as_ptr(),
+                    profile.as_ptr(),
+                    4 | mode,
+                    rows,
+                    columns,
+                    0,
+                    0,
+                    result.as_mut_ptr(),
+                    error.as_mut_ptr().cast(),
+                    ERROR_CAP as i32,
+                )
+            }
         };
         if status != 0 {
             return Err(native_failure("Could not spawn confined process", &error));

@@ -297,7 +297,7 @@ def _preexec(preexec_fn):
     if preexec_fn is None:
         return [], False
     if os.name == "nt":
-        raise ValueError(PREEXEC)
+        raise ValueError("preexec_fn is not supported on Windows platforms")
     if preexec_fn is os.setsid:
         return [], True
     if preexec_fn is os.setpgrp:
@@ -341,7 +341,7 @@ def _pass_fds(pass_fds):
     if not pass_fds:
         return []
     if os.name == "nt":
-        raise ValueError("pass_fds is not supported on Windows")
+        raise ValueError("pass_fds not supported on Windows.")
     fds = sorted({_whole(fd) for fd in pass_fds})
     if fds[0] < 3 or len(fds) > 64:
         raise ValueError("pass_fds takes at most 64 descriptors of 3 or more")
@@ -371,20 +371,70 @@ def _hand_over(options, fds):
     options["pass_fds"] = fds
 
 
+CREATE_NEW_PROCESS_GROUP = 0x200
+# Windows priority classes; a shell task can only lower priority, so only these map to nice.
+PRIORITY_NICE = {0x20: None, 0x4000: 10, 0x40: 19}
+PRIORITY_CLASSES = (0x20, 0x4000, 0x40, 0x8000, 0x80, 0x100)
+UNSUPPORTED = "Unsupported subprocess launch options"
+
+
+def _handle_list(startupinfo):
+    """Return the sorted handle values of a STARTUPINFO that sets only handle_list."""
+    attributes = getattr(startupinfo, "lpAttributeList", None) or {}
+    if (getattr(startupinfo, "dwFlags", 0) or getattr(startupinfo, "wShowWindow", 0)
+            or any(getattr(startupinfo, name, None) is not None
+                   for name in ("hStdInput", "hStdOutput", "hStdError"))
+            or not isinstance(attributes, dict) or set(attributes) - {"handle_list"}):
+        raise ValueError(UNSUPPORTED)
+    try:
+        handles = sorted({_whole(handle, 1) for handle in attributes.get("handle_list") or ()})
+    except TypeError:
+        raise ValueError(UNSUPPORTED) from None
+    if len(handles) > 64:
+        raise ValueError(UNSUPPORTED)
+    return handles
+
+
+def _windows_launch(creationflags, startupinfo):
+    """Map Windows creationflags and a handle_list to launch ops and shell options."""
+    if isinstance(creationflags, bool) or not isinstance(creationflags, int):
+        raise ValueError(UNSUPPORTED)
+    priority = [flag for flag in PRIORITY_CLASSES if creationflags & flag]
+    rest = creationflags & ~(CREATE_NEW_PROCESS_GROUP | sum(PRIORITY_CLASSES))
+    if rest or len(priority) > 1 or (priority and priority[0] not in PRIORITY_NICE):
+        raise ValueError(UNSUPPORTED)
+    ops, extra = [], {}
+    if creationflags & CREATE_NEW_PROCESS_GROUP:
+        extra["start_new_session"] = True
+    if priority and PRIORITY_NICE[priority[0]]:
+        ops.append({"op": "nice", "value": PRIORITY_NICE[priority[0]]})
+    handles = [] if startupinfo is None else _handle_list(startupinfo)
+    if handles:
+        extra["pass_fds"] = handles
+    return ops, extra
+
+
 def _launch_defaults(*, pass_fds=(), restore_signals=True,
                      creationflags=0, startupinfo=None, group=None, extra_groups=None,
                      user=None, umask=-1, pipesize=-1, process_group=None):
-    """Refuse launch options a shell task cannot honour; return launch ops and pass_fds."""
+    """Refuse launch options a shell task cannot honour.
+
+    Return launch ops, pass_fds to hand over, and extra shell options from Windows flags.
+    """
     fds = _pass_fds(pass_fds)
+    windows_ops, extra = [], {}
+    if os.name == "nt":
+        windows_ops, extra = _windows_launch(creationflags, startupinfo)
+        creationflags, startupinfo = 0, None
     if (not restore_signals or creationflags
             or startupinfo is not None or group is not None or extra_groups is not None
             or user is not None or pipesize != -1
             or process_group not in (None, -1, 0)
             or (umask != -1 and (os.name == "nt" or not 0 <= umask <= 0o777))
             or (process_group == 0 and os.name == "nt")):
-        raise ValueError("Unsupported subprocess launch options")
-    ops = [] if umask == -1 else [{"op": "umask", "value": umask}]
-    return ops + ([{"op": "setpgid"}] if process_group == 0 else []), fds
+        raise ValueError(UNSUPPORTED)
+    ops = windows_ops + ([] if umask == -1 else [{"op": "umask", "value": umask}])
+    return ops + ([{"op": "setpgid"}] if process_group == 0 else []), fds, extra
 
 
 def _signal_task(process, sig):
@@ -419,7 +469,7 @@ class ShellPopen:
         start_new_session=False,
         **launch,
     ):
-        launch, fds = _launch_defaults(**launch)
+        launch, fds, extra = _launch_defaults(**launch)
         if _call is None:
             raise RuntimeError(OFF)
         if executable is not None or not close_fds or rest:
@@ -439,6 +489,7 @@ class ShellPopen:
         options = _options(
             args, cwd, env, stdin, shell, start_new_session, preexec_fn, launch
         )
+        options.update(extra)
         _hand_over(options, fds)
         started = _host(SHELL, options=options)
         self._task = _ShellTask(started, stdout, stderr)
@@ -726,7 +777,7 @@ async def _create_async(
     args, stdin, stdout, stderr, limit, *, shell, cwd=None, env=None,
     start_new_session=False, preexec_fn=None, **launch
 ):
-    launch, fds = _launch_defaults(**launch)
+    launch, fds, extra = _launch_defaults(**launch)
     if _call_async is None:
         raise RuntimeError(OFF)
     if limit <= 0:
@@ -734,6 +785,7 @@ async def _create_async(
     options = _options(
         args, cwd, env, stdin, shell, start_new_session, preexec_fn, launch
     )
+    options.update(extra)
     _hand_over(options, fds)
     started = await _host_async(SHELL, options=options)
     return _AsyncProcess(started, stdin, stdout, stderr, limit)

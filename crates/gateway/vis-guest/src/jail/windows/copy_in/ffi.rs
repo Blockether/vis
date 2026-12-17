@@ -1,4 +1,4 @@
-//! The Windows exports of the pinned visjail.h, ABI 1.
+//! The Windows exports of the pinned visjail.h, ABI 1 or 2.
 
 use std::{
     ffi::{CStr, c_char, c_int, c_void},
@@ -132,6 +132,45 @@ type Spawn = unsafe extern "C" fn(
     c_int,
 ) -> c_int;
 
+/// `visjail_launch_op` from the pinned visjail.h.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub(super) struct LaunchOp {
+    pub kind: c_int,
+    pub target: c_int,
+    pub value: i64,
+    pub hard: i64,
+}
+
+/// `visjail_fd` from the pinned visjail.h. On Windows both are handle values.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PassFd {
+    pub source: c_int,
+    pub target: c_int,
+}
+
+type SpawnV2 = unsafe extern "C" fn(
+    *const c_char,
+    c_int,
+    *const c_char,
+    c_int,
+    *const c_char,
+    *const c_char,
+    c_int,
+    c_int,
+    c_int,
+    c_int,
+    c_int,
+    *const LaunchOp,
+    c_int,
+    *const PassFd,
+    c_int,
+    *mut c_int,
+    ErrorBuffer,
+    c_int,
+) -> c_int;
+
 #[derive(Debug)]
 pub(super) struct Symbols {
     _module: Module,
@@ -143,6 +182,8 @@ pub(super) struct Symbols {
     pub destroy: unsafe extern "C" fn(c_int) -> c_int,
     pub pid: unsafe extern "C" fn(c_int) -> c_int,
     pub spawn: Spawn,
+    /// ABI 2 only. It takes launch steps and handle maps.
+    pub spawn_v2: Option<SpawnV2>,
     pub read: unsafe extern "C" fn(c_int, *mut c_void, c_int) -> c_int,
     pub write: unsafe extern "C" fn(c_int, *const c_void, c_int) -> c_int,
     pub poll: unsafe extern "C" fn(c_int, c_int) -> c_int,
@@ -170,9 +211,9 @@ impl Symbols {
         );
         // SAFETY: both calls take no arguments. The version is independent of context.
         let abi = unsafe { version() };
-        if abi != 1 {
+        if abi != 1 && abi != 2 {
             return Err(io::Error::other(format!(
-                "Unsupported visjail ABI: {abi} (expected 1)"
+                "Unsupported visjail ABI: {abi} (expected 1 or 2)"
             )));
         }
         // SAFETY: the pin declares this pointer a static NUL-terminated string.
@@ -231,6 +272,11 @@ impl Symbols {
             ),
             pid: link!(c"visjail_windows_pid", unsafe extern "C" fn(c_int) -> c_int),
             spawn: link!(c"visjail_spawn", Spawn),
+            spawn_v2: if abi == 2 {
+                Some(link!(c"visjail_spawn_v2", SpawnV2))
+            } else {
+                None
+            },
             read: link!(
                 c"visjail_read",
                 unsafe extern "C" fn(c_int, *mut c_void, c_int) -> c_int

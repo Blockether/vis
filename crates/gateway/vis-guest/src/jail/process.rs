@@ -84,7 +84,7 @@ impl Launcher {
         }
     }
 
-    /// Give each confined session worker this socket as descriptor
+    /// Give each session worker this socket as descriptor
     /// `SESSION_CHANNEL_FD` and name it in `SESSION_CHANNEL_ENV`.
     #[must_use]
     pub fn with_session_channel(mut self, runtime: std::os::fd::OwnedFd) -> Self {
@@ -157,7 +157,7 @@ impl Launcher {
         terminal: bool,
     ) -> io::Result<(Child, Streams)> {
         if !self.confined {
-            return unconfined(&self.owned, command);
+            return unconfined(&self.owned, command, profile);
         }
         start(
             &self.owned,
@@ -267,12 +267,15 @@ fn start(
     Ok((child, streams))
 }
 
-fn unconfined(owned: &Arc<Owned>, mut command: Command) -> io::Result<(Child, Streams)> {
+/// Start a child without confinement. It still gets the profile's launch
+/// steps and passed descriptors, such as the session channel.
+fn unconfined(owned: &Arc<Owned>, mut command: Command, profile: &Profile) -> io::Result<(Child, Streams)> {
     if let Some(path) = std::env::var_os("PATH") {
         command.env("PATH", path);
     }
+    let launch = LaunchPolicy::default().with_launch(profile)?;
     child_streams(
-        owned.jail.spawn(&command, LaunchPolicy::default(), false).map_err(stage("spawn unconfined child"))?,
+        owned.jail.spawn(&command, launch, false).map_err(stage("spawn unconfined child"))?,
         true,
         #[cfg(target_os = "macos")]
         None,
@@ -370,9 +373,7 @@ impl crate::native::Launcher for Launcher {
         stdio: LaunchStdio,
     ) -> io::Result<Box<dyn WorkerProcess>> {
         let mut profile = self.policy.profile(&purpose).map_err(stage("build jail policy"))?;
-        if let (Some(channel), LaunchPurpose::Session { .. }, true) =
-            (&self.channel, &purpose, self.confined)
-        {
+        if let (Some(channel), LaunchPurpose::Session { .. }) = (&self.channel, &purpose) {
             profile.pass_fds.push(vis_policy::PassFd {
                 source: channel.as_raw_fd(),
                 target: SESSION_CHANNEL_FD,
@@ -1127,6 +1128,32 @@ mod channel_tests {
             root.clone(),
         )
         .with_session_channel(runtime.into());
+        let mut command = Command::new("/bin/sh");
+        command
+            .current_dir(&root)
+            .args(["-c", r#"printf '%s' "$VIS_FD_CHANNEL" >&"$VIS_FD_CHANNEL""#]);
+        let mut child = launcher
+            .spawn(command, LaunchPurpose::Session { run_dir: root.clone() }, LaunchStdio::default())
+            .unwrap();
+        assert!(child.wait().unwrap().success());
+        gateway.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut got = [0_u8; 8];
+        let size = gateway.recv(&mut got).unwrap();
+        assert_eq!(&got[..size], SESSION_CHANNEL_FD.to_string().as_bytes());
+    }
+
+    #[test]
+    fn an_unconfined_session_worker_inherits_the_descriptor_channel() {
+        let Some(resources) = std::env::var_os("VIS_JAIL_TEST_RESOURCES") else {
+            eprintln!("Skip: set VIS_JAIL_TEST_RESOURCES.");
+            return;
+        };
+        let private = tempfile::tempdir_in("/tmp").unwrap();
+        let root = private.path().canonicalize().unwrap();
+        let jail = super::super::Jail::load(std::path::Path::new(&resources), &root).unwrap();
+        let (gateway, runtime) = UnixDatagram::pair().unwrap();
+        let launcher =
+            Launcher::unconfined(jail, root.clone(), root.clone()).with_session_channel(runtime.into());
         let mut command = Command::new("/bin/sh");
         command
             .current_dir(&root)
