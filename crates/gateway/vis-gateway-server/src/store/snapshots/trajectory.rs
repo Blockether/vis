@@ -11,6 +11,7 @@ pub(super) fn run(
     store: &dyn db::Store,
     home: &Path,
     id: &str,
+    limit: usize,
     version: &str,
     token: String,
 ) -> Result<Option<Value>, ApiError> {
@@ -35,7 +36,7 @@ pub(super) fn run(
         relations,
         done: &mut done,
         scrub: &mut scrub,
-        budget: Budget::default(),
+        budget: Budget::new(limit),
     };
     let mut value = build.document(&top, info.as_ref(), 0)?;
     scrub.json(&mut value);

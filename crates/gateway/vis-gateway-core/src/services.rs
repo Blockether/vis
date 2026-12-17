@@ -1078,6 +1078,7 @@ pub trait Snapshots {
     fn trajectory(
         &self,
         _id: String,
+        _limit: usize,
         _version: String,
         _gateway_token: String,
     ) -> ApiFuture<'_, Option<Value>> {

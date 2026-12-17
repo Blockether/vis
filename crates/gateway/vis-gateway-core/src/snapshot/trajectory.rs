@@ -2,8 +2,9 @@
 use crate::{ApiError, store::Session};
 use serde_json::{Value, json};
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Budget {
+    limit: usize,
     calls: usize,
     bytes: usize,
 }
@@ -232,17 +233,27 @@ fn attachment_descriptions(rows: &Value) -> Vec<Value> {
     }).collect()
 }
 
+pub(crate) fn check_size(bytes: usize, limit: usize) -> Result<(), ApiError> {
+    if bytes > limit {
+        return Err(super::too_large("The ATIF export exceeds the size limit."));
+    }
+    Ok(())
+}
+
 impl Budget {
-    fn step(&mut self, steps: &mut Vec<Value>, step: Value) -> Result<(), ApiError> {
-        self.bytes = self.bytes.saturating_add(step.to_string().len());
-        if self.bytes > 32 * 1024 * 1024 {
-            return Err(ApiError::new(
-                413,
-                "session/snapshot-too-large",
-                "The ATIF export exceeds the size limit.",
-            )
-            .public("The ATIF export exceeds the size limit."));
+    pub fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            calls: 0,
+            bytes: 0,
         }
+    }
+
+    fn step(&mut self, steps: &mut Vec<Value>, step: Value) -> Result<(), ApiError> {
+        self.bytes = self
+            .bytes
+            .saturating_add(vis_codec::wire::canonical_json_len(&step));
+        check_size(self.bytes, self.limit)?;
         steps.push(step);
         Ok(())
     }
@@ -370,4 +381,23 @@ pub fn utc_date(ms: u64) -> String {
         month += 1;
     }
     format!("{year:04}-{month:02}-{:02}", days + 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_budget_accepts_steps_past_32_mib() {
+        let mut budget = Budget::new(32 * 1024 * 1024 + 18);
+        budget.bytes = 32 * 1024 * 1024;
+        let mut steps = Vec::new();
+        budget.step(&mut steps, json!({"message":"last"})).unwrap();
+        assert_eq!(budget.bytes, budget.limit);
+        assert_eq!(
+            budget.step(&mut steps, Value::Null).unwrap_err().status,
+            413
+        );
+        assert_eq!(steps.len(), 1);
+    }
 }

@@ -143,9 +143,15 @@ impl SqliteStore {
             let mut turns = Vec::new();
             let mut blobs = BTreeMap::new();
             for id in ids {
-                let soul = one_row(db,"SELECT * FROM session_turn_soul WHERE id=?1",&id)?;
+                let mut soul = one_row(db,"SELECT * FROM session_turn_soul WHERE id=?1",&id)?;
                 if text(&soul,"request_kind") == Some("council") {
-                    return Err(Error::Invalid("Council history is not available for snapshot export."));
+                    // Keep the messages, not live links into the source Council.
+                    let first = crate::turns::read_council(db, &id)?.ok_or(INVALID)?;
+                    let entries = first.entries.as_deref().unwrap_or(std::slice::from_ref(&first));
+                    let request = entries.iter().map(|e| format!("[Council] {}", e.content))
+                        .collect::<Vec<_>>().join("\n\n");
+                    set(&mut soul, &[("request_kind", s("user")), ("user_request", S::String(request)),
+                        ("display_request", S::Null), ("council_entry_id", S::Null)]);
                 }
                 let (state, iterations) = if let Some(state_id) = latest_turn(db,&id)? {
                     let state = one_row(db,"SELECT * FROM session_turn_state WHERE id=?1",&state_id)?;

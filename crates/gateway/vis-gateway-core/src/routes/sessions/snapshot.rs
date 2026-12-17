@@ -13,7 +13,7 @@ fn unavailable() -> ApiError {
     )
 }
 
-async fn size_limit(g: &Gateway) -> usize {
+pub(in crate::routes) async fn size_limit(g: &Gateway) -> usize {
     let settings = g.services().store.settings_read(SettingOwner::Global).await;
     let setting = settings
         .as_ref()

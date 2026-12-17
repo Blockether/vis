@@ -61,15 +61,19 @@ pub(super) fn trajectory<'a>(
         let svc = g.services().snapshots.as_ref().ok_or_else(|| {
             ApiError::new(503, "store-unavailable", "Session export is not available.")
         })?;
+        let limit = sessions::snapshot::size_limit(g).await;
         let value = svc
             .trajectory(
                 facts.session.id,
+                limit,
                 g.config.version.clone().unwrap_or_else(|| "dev".into()),
                 g.config.token.clone(),
             )
             .await?
             .ok_or_else(|| not_found("session", &raw))?;
-        answer(200, value)
+        let bytes = vis_codec::wire::canonical_json_str(&value).into_bytes();
+        crate::snapshot::trajectory::check_size(bytes.len(), limit)?;
+        Ok(Response::bytes(200, "application/json", bytes))
     })
 }
 

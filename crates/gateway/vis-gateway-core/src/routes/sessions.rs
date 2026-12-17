@@ -1,5 +1,5 @@
 mod alert;
-mod snapshot;
+pub(super) mod snapshot;
 mod working_tree;
 
 use super::{common::*, groups, projects};

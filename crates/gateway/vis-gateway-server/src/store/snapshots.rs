@@ -38,12 +38,17 @@ impl Snapshots for NativeStore {
     fn trajectory(
         &self,
         id: String,
+        limit: usize,
         version: String,
         token: String,
     ) -> ApiFuture<'_, Option<Value>> {
         Box::pin(async move {
-            self.call(move |w| Ok(trajectory::run(&*w.db, &w.home, &id, &version, token)))
-                .await?
+            self.call(move |w| {
+                Ok(trajectory::run(
+                    &*w.db, &w.home, &id, limit, &version, token,
+                ))
+            })
+            .await?
         })
     }
 

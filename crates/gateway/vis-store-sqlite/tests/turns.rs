@@ -706,4 +706,23 @@ fn council_turn_names_the_author_session_title() {
         council.author_title.as_deref(),
         Some("Worker crash analysis")
     );
+    let tree = db.snapshot_tree(&sid, 1024 * 1024).unwrap().unwrap();
+    let (restored, _) = db
+        .restore_snapshot(
+            &tree,
+            &RestoreSnapshot {
+                root: "/restored".into(),
+                group_id: None,
+                key: None,
+                sha256: "fixture".into(),
+                is_atif: false,
+            },
+        )
+        .unwrap();
+    let history = db.session_turns(&restored).unwrap();
+    assert_eq!(
+        history[0].user_request.as_deref(),
+        Some("[Council] Take the fix.")
+    );
+    assert!(history[0].council.is_none());
 }
