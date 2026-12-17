@@ -94,7 +94,7 @@ mod unix {
                     "Respawning shared extension worker: previous worker stopped."
                 ));
             }
-            let process = start(owner).await.inspect_err(|error| {
+            let process = start(owner, &self.session).await.inspect_err(|error| {
                 self.log(format_args!(
                     "Could not start shared extension worker: {error}"
                 ));
@@ -228,7 +228,7 @@ mod unix {
         pub hello_limits: &'a Object,
     }
 
-    async fn start(owner: Owner<'_>) -> io::Result<Option<SharedExtension>> {
+    async fn start(owner: Owner<'_>, session: &str) -> io::Result<Option<SharedExtension>> {
         let Owner {
             runtime,
             resources,
@@ -257,7 +257,7 @@ mod unix {
             runtime,
             run.clone(),
             run,
-            Arc::new(launch),
+            vis_tools::native::track_workers(Arc::new(launch), session, "Shared extensions"),
             host,
             Namespace(id),
         );

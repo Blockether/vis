@@ -1,5 +1,5 @@
 //! The resource panel never sends a command to a session actor.
-use super::{ShellContext, process_usage::resource_table};
+use super::{ShellContext, process_usage::resource_table, processes::workers};
 use serde_json::json;
 use vis_gateway_core::services::ResourceReport;
 
@@ -12,11 +12,17 @@ impl ShellContext {
         &self,
         sample: impl FnOnce(&[u32]) -> super::process_usage::ResourceTable,
     ) -> serde_json::Value {
-        let roots = self.resource_roots();
-        let pids: Vec<_> = roots.iter().map(|root| root.pid).collect();
+        let shells = self.resource_roots();
+        let runtimes = workers().roots();
+        let pids: Vec<_> = shells
+            .iter()
+            .chain(&runtimes)
+            .map(|root| root.pid)
+            .collect();
         let mut table = sample(&pids);
-        table.partial |= !self.registry().unchanged(&roots);
-        let mut processes = Vec::with_capacity(roots.len());
+        table.partial |= !self.registry().unchanged(&shells) || !workers().unchanged(&runtimes);
+        let roots = shells.into_iter().chain(runtimes);
+        let mut processes = Vec::with_capacity(pids.len());
         for root in roots {
             // A PID can change hands during ps. Never attach a new owner's sample.
             if !root.live() {

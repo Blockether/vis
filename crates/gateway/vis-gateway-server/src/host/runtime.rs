@@ -2147,8 +2147,12 @@ impl LazyWorker {
         );
         #[cfg(unix)]
         let session_launcher = session_launcher.with_session_channel(guest_end);
-        let launcher = Arc::new(session_launcher);
         let descriptor = package.descriptor().clone();
+        let launcher = vis_tools::native::track_workers(
+            Arc::new(session_launcher),
+            &self.facts.session.id,
+            &format!("{} runtime", descriptor.display_name),
+        );
         let (factory, started) = session_peer::live::factory(package, launcher, scope.clone());
         let root_dir = scope.root.clone();
         let policy = authority.policy();

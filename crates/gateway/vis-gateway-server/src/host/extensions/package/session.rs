@@ -1683,7 +1683,7 @@ async fn installed_worker(
     });
     #[cfg(unix)]
     let launcher = launcher.await;
-    let launcher = Arc::new(launcher?);
+    let launcher = vis_tools::native::track_workers(Arc::new(launcher?), session, &prepared.owner);
     let descriptor = runtime.descriptor().clone();
     let mut peer = if let Some(entry) = &prepared.native_entry {
         PackageRuntime::native(

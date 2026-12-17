@@ -30,6 +30,7 @@ pub use library::{
 pub use process_log::open_process_log;
 pub use processes::{
     Launcher, NativeProcesses, Output, OwnedShell, ProcessLog, ShellChild, spawn_copied,
+    track_workers,
 };
 pub use sdk::{ManagedShell, SdkSession, SdkShell};
 pub use search::NativeSearch;

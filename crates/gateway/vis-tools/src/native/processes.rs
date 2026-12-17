@@ -6,6 +6,7 @@ use crate::{
     Caller, ContextSnapshot, Error, ProcessSnapshot, ProcessState, Processes, Removal,
     ShellRequest, Started,
 };
+mod workers;
 #[cfg(unix)]
 use rustix::process::{Pid, Signal, getpgid, kill_process_group};
 use std::{
@@ -23,6 +24,8 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+pub use workers::track_workers;
+pub(in crate::native) use workers::workers;
 
 #[cfg(unix)]
 use std::{
