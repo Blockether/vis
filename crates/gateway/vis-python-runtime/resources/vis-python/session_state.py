@@ -5,6 +5,7 @@ import base64
 import json
 import math
 import sys
+import types
 
 DEPTH = 24
 NODES = 1_000_000
@@ -81,6 +82,8 @@ def encode(item, budget, depth=0):
             # keeps it as the plain list, tuple or set it is.
             budget.charge(len(plain.__name__) + 8 + len(item))
             return [plain.__name__, [encode(v, budget, depth + 1) for v in item]]
+    if kind is types.FunctionType and item.__dict__:
+        raise ValueError("Function attributes cannot be restored from source.")
     raise ValueError("Not supported by the data codec.")
 
 
@@ -221,10 +224,12 @@ def valid_name(name):
 def _definitions(namespace, reserved, definitions, budget, encoder):
     """The header naming the declarations, and the names it names."""
     rows = []
-    for name, (_kind, segment, held) in definitions.items():
+    for name, (kind, segment, held) in definitions.items():
         if name in reserved or not valid_name(name):
             continue
         if name not in namespace or held() is not namespace[name]:
+            continue
+        if kind == "function" and namespace[name].__dict__:
             continue
         if declaration(name, segment):
             budget.charge(len(name.encode()) + len(segment.encode()) + 8)
@@ -245,6 +250,7 @@ def capture(namespace, reserved, maximum, omissions, max_metadata, definitions=(
         )
         yield header
     omission_bytes = 24
+    mutable_ids = set()
     for name, value in namespace.items():
         if name in reserved or name in restored:
             continue
@@ -254,8 +260,12 @@ def capture(namespace, reserved, maximum, omissions, max_metadata, definitions=(
         try:
             if not valid_name(name):
                 raise ValueError("Invalid state name.")
+            if id(value) in mutable_ids:
+                raise ValueError("Mutable alias cannot be restored by value.")
             budget.charge(len(name.encode()) + 6)
             entry = encode(value, budget)
+            if isinstance(value, (dict, list, set)):
+                mutable_ids.add(id(value))
         except (ValueError, RecursionError) as error:
             budget.remaining = before
             omission = {

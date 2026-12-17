@@ -298,6 +298,7 @@ class _AsyncStream:
         self._replay = replay
         self._owners = owners
         self._reader: asyncio.Task[Any] | None = None
+        self._starting = False
         self._finish_lock = asyncio.Lock()
         self._finished = False
         if owners is not None:
@@ -311,7 +312,7 @@ class _AsyncStream:
         return self
 
     async def __anext__(self) -> Any:
-        if self._reader is not None:
+        if self._starting or self._reader is not None:
             raise RuntimeError("this stream is already being read")
         if self._replay.closed.is_set():
             await self._finish()
@@ -319,10 +320,17 @@ class _AsyncStream:
         self._replay.start()
         # Start the source in this turn, as a direct await would. In particular,
         # an in-process signal stream registers before it first waits for a signal.
-        self._reader = asyncio.Task(
-            anext(self._source), loop=asyncio.get_running_loop(), eager_start=True
-        )
+        self._starting = True
         try:
+            self._reader = asyncio.Task(
+                anext(self._source), loop=asyncio.get_running_loop(), eager_start=True
+            )
+        finally:
+            self._starting = False
+        try:
+            # The source can close the stream before Task returns its reader.
+            if self._replay.closed.is_set():
+                _cancel_reader(self._reader)
             item = await self._reader
             if self._replay.closed.is_set():
                 raise StopAsyncIteration
@@ -356,7 +364,9 @@ class _AsyncStream:
             reader.get_loop().call_soon_threadsafe(_cancel_reader, reader)
 
     async def aclose(self) -> None:
-        if self._reader is not None and self._reader is asyncio.current_task():
+        if self._starting or (
+            self._reader is not None and self._reader is asyncio.current_task()
+        ):
             self._replay.stop()
             return
         self.close()

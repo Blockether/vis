@@ -1,6 +1,7 @@
 """Native top-level await and print-first output for one eval."""
 
 import ast
+import builtins
 import contextlib
 import importlib
 import inspect
@@ -475,13 +476,37 @@ def restore_definitions(namespace, definitions, reserved, tracked):
     return lost
 
 
+_print = builtins.print
+
+
+def _session_print(*args, sep=" ", end="\n", file=None, flush=False):
+    # CPython writes each separator separately. Batch plain values only;
+    # custom conversions can write to the stream or raise midway through.
+    stream = sys.stdout if file is None else file
+    if (
+        type(stream) is Stream
+        and len(args) > 1
+        and (sep is None or type(sep) is str)
+        and (end is None or type(end) is str)
+        and all(value is None or type(value) is bool for value in args)
+    ):
+        args = ((" " if sep is None else sep).join(map(str, args)),)
+    return _print(*args, sep=sep, end=end, file=file, flush=flush)
+
+
 @contextlib.contextmanager
 def redirect(output):
     with (
         contextlib.redirect_stdout(Stream(output, "stdout")),
         contextlib.redirect_stderr(Stream(output, "stderr")),
     ):
-        yield
+        original = builtins.print
+        try:
+            if original is _print:
+                builtins.print = _session_print
+            yield
+        finally:
+            builtins.print = original
 
 
 async def drain_tasks():

@@ -42,6 +42,14 @@ class RuntimeMCPTest(unittest.TestCase):
                 ("print(1, 2, sep=None, end=None)", "1 2"),
                 ("class Label:\n    def __format__(self, spec): return 'label:' + spec\nprint(f'{Label():tag}')", "label:tag"),
                 ("import ast; print(ast.unparse(ast.parse('Literal[-1]', mode='eval')))", "Literal[-1]"),
+                ("import asyncio; print(await asyncio.sleep(0, result=42))", "42"),
+                ("async with asyncio.Lock():\n    print('locked')", "locked"),
+                ("print([await asyncio.sleep(0, result=i) for i in range(3)])", "[0, 1, 2]"),
+                ("class Counter:\n    def __aiter__(self): self.i = 0; return self\n    async def __anext__(self):\n        if self.i == 2: raise StopAsyncIteration\n        self.i += 1\n        return self.i\nasync for i in Counter(): print(i)", "1\n2"),
+                ("class Matrix:\n    def __imatmul__(self, x): return 2*x\nm = Matrix()\nm @= 3\nprint(m)", "6"),
+                ("from dataclasses import field; print(field(metadata={'unit': 'kg'}).metadata['unit'])", "kg"),
+                (r'''print(ast.parse(r'Literal["\101" "B"]', mode="eval").body.slice.value)''', "AB"),
+                ("print(*([None]*2049))", " ".join(["None"] * 2049)),
             ]
             for i, (code, expected) in enumerate(cases, 3):
                 with self.subTest(block=i):

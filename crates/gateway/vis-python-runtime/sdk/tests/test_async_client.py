@@ -425,6 +425,34 @@ def test_async_speech_returns_binary_audio_after_the_job() -> None:
     assert len(requests) == 3
 
 
+@pytest.mark.parametrize("async_close", [False, True], ids=["close", "aclose"])
+def test_async_stream_close_during_eager_start_is_eof(async_close: bool) -> None:
+    from blockether.vis._backend._streams import _AsyncStream, _Replay
+
+    async def run() -> None:
+        owners: set[_AsyncStream] = set()
+        finished = asyncio.Event()
+
+        async def source():
+            try:
+                if async_close:
+                    await stream.aclose()
+                else:
+                    stream.close()
+                await asyncio.Event().wait()
+                yield "late"
+            finally:
+                finished.set()
+
+        stream = _AsyncStream(source(), _Replay("Session.events", {}), owners)
+        async with asyncio.timeout(1):
+            assert await anext(stream, None) is None
+        assert finished.is_set()
+        assert not owners
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("close_client", [False, True], ids=["stream", "client"])
 def test_async_signal_close_during_read_is_eof(close_client: bool) -> None:
     entered = threading.Event()

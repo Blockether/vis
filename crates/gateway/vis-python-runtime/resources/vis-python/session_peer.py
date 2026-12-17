@@ -680,7 +680,8 @@ class Peer:
         while not future.done():
             with wire.changed:
                 wire.changed.wait_for(
-                    lambda: wire.ready() or wire.interrupted, timeout=0.2
+                    lambda: wire.ready() or (interruptible and wire.interrupted),
+                    timeout=0.2,
                 )
                 interrupted = wire.interrupted and interruptible
             self.drain_wire()

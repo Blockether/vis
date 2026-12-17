@@ -61,3 +61,23 @@ The core runtime and its SDK live in `crates/gateway/vis-python-runtime`.
 - Imports could return a stale module, skip children in `__all__`, or lose
   decorator metadata. Module listing must not run lazy imports. Test package
   dependencies and read-only resources on disk; archives are not covered.
+
+## Session regression checklist
+
+- Run the same MCP blocks on both engines. Check top-level `async with`,
+  `async for`, awaited comprehensions and `sleep(result=...)`. A comprehension
+  must return values, not a generator. Print 2,049 nulls without losing output.
+- Check eager `gather`, repeated awaits, cancellation during child cleanup and
+  stream closure during startup. A stopped process must not spin while it waits.
+- Test signed and escaped annotation literals, adjacent strings, field metadata,
+  `vars`, and dispatch to in-place and reflected matrix operators. The annotation
+  parser is not a full AST. Check string annotations in `__main__` separately.
+- Check Unix thread shutdown and changes to `daemon` after start. Compare
+  environment reads in fresh sessions. The portable engine lacks `subprocess`.
+  Gateway shell calls inherit a base environment. Use `env=None` or pass a copy
+  of `os.environ` with overrides. Removing variables is not supported.
+- Review checkpoint omissions for aliases and function attributes. The data
+  format does not preserve shared object identity. Test repeated arguments in
+  a browser worker separately: copying arguments is not shared memory.
+- On Windows, run the resource tests on both architectures. Compare timings
+  for large annotations at 512 and 1,024 entries before claiming a speedup.

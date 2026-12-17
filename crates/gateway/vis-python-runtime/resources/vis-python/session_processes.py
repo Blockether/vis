@@ -80,11 +80,16 @@ def _options(args, cwd, env, stdin, shell):
     if cwd is not None:
         options["cwd"] = os.fsdecode(os.fspath(cwd))
     if env is not None:
-        changed = {
-            os.fsdecode(k): os.fsdecode(v)
-            for k, v in env.items()
-            if os.environ.get(os.fsdecode(k)) != os.fsdecode(v)
-        }
+        # Shell tasks inherit the gateway environment and can only apply overrides.
+        requested = {os.fsdecode(k): os.fsdecode(v) for k, v in env.items()}
+        if os.name == "nt":
+            requested = {k.upper(): v for k, v in requested.items()}
+        if not requested or any(k not in requested for k in os.environ):
+            raise ValueError(
+                "Vis subprocesses cannot remove inherited variables. "
+                "Use env=None or start with os.environ.copy() and set overrides."
+            )
+        changed = {k: v for k, v in requested.items() if os.environ.get(k) != v}
         if changed:
             options["env"] = changed
     if stdin == subprocess.PIPE:

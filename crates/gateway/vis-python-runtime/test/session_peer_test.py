@@ -210,6 +210,22 @@ class IdlePeer(unittest.TestCase):
         self.assertEqual(end.exception.code, 0)
         self.assertTrue(reader.released)
 
+    def test_noninterruptible_call_waits_for_reply_after_interrupt(self):
+        wire = self.peer.Wire(None, io.BytesIO())
+        peer = self.peer.Peer(wire, None)
+        wire.interrupted = True
+
+        def wait(ready, timeout=None):
+            self.assertFalse(ready())
+
+        with (
+            patch.object(peer, "invoke") as invoke,
+            patch.object(wire.changed, "wait_for", wait),
+        ):
+            invoke.return_value.done.side_effect = [False, True]
+            invoke.return_value.result.return_value = 42
+            self.assertEqual(peer.call_sync("session.shell_wait", {}, False), 42)
+
     def test_writer_releases_payload_before_waiting(self):
         class Payload(bytearray):
             pass
