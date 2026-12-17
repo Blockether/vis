@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { GatewayClient, type ResourceSnapshot } from '../lib/gateway';
-import { ResourcePanel } from './ResourcePanel';
+import { commandName, ResourcePanel } from './ResourcePanel';
 
 const mb = 1024 ** 2;
 const row = { id: 't1', session_id: 'beta', label: 'build', pid: 10, is_tty: false, cpu_percent: 5, rss_bytes: mb };
@@ -92,6 +92,15 @@ it('does not present a timed out gateway as idle', async () => {
   expect(await panel.findByRole('status')).toBeTruthy();
   expect(panel.queryByText(/0 sessions|0 processes|No running|0 MB|0%/)).toBeNull();
   expect(panel.queryByRole('button', { name: 'Terminals 0' })).toBeNull();
+});
+
+it('names the program a command runs and a session without a title', async () => {
+  setup().mockResolvedValue({ ...snapshot, processes: [{ ...row, label: 'cd ~/vis && TMPDIR=/tmp A=1 cargo test -p x' }] });
+  const panel = openPanel();
+  expect(await panel.findByText('cargo test -p x')).toBeTruthy();
+  expect(panel.getByTitle('cd ~/vis && TMPDIR=/tmp A=1 cargo test -p x · PID 10')).toBeTruthy();
+  expect(panel.getByText('beta', { exact: false })).toBeTruthy();
+  expect(commandName('A=1')).toBe('A=1');
 });
 
 it('distinguishes a failed read from an empty gateway and allows a retry', async () => {

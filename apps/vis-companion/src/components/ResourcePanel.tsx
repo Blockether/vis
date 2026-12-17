@@ -65,6 +65,21 @@ function MemoryBar({ snapshot }: { snapshot: ResourceSnapshot }) {
   </>;
 }
 
+type RowProps = { name: string; title?: string; pid: number | null; tty?: boolean } & Record<Metric, number | null>;
+
+function ProcessRow({ name, title, pid, tty, cpu_percent, rss_bytes }: RowProps) {
+  return (
+    <div className={`${columns} min-h-7 text-muted`}>
+      <span title={title ?? name} className="flex min-w-0 items-center gap-1.5 pl-4 text-left">
+        {tty && <AppIcon name="terminal" className="size-3 shrink-0" />}
+        <span className="truncate text-fg">{name}</span>
+        {pid !== null && <span className="ml-auto shrink-0 pl-2 text-meta">{pid}</span>}
+      </span>
+      <span>{cpu(cpu_percent)}</span><span>{memory(rss_bytes)}</span>
+    </div>
+  );
+}
+
 function VisGroup({ snapshot: { gateway, other } }: { snapshot: ResourceSnapshot }) {
   const [open, setOpen] = useState(false);
   const rows = [
@@ -78,14 +93,19 @@ function VisGroup({ snapshot: { gateway, other } }: { snapshot: ResourceSnapshot
       <span>{cpu(total(rows, 'cpu_percent'))}</span><span>{memory(total(rows, 'rss_bytes'))}</span>
     </ButtonBase>
     {open && rows.map((row) => (
-      <div key={row.name} className={`${columns} min-h-7 text-muted`}>
-        <span className="truncate pl-4 text-left">
-          <span className="text-fg">{row.name}</span>{row.pid !== null && ` ${row.pid}`}
-        </span>
-        <span>{cpu(row.cpu_percent)}</span><span>{memory(row.rss_bytes)}</span>
-      </div>
+      <ProcessRow key={row.name} name={row.name} pid={row.pid} cpu_percent={row.cpu_percent} rss_bytes={row.rss_bytes} />
     ))}
   </>;
+}
+
+// Drop a leading `cd dir &&` and `VAR=value` words so the row names the program that runs.
+export function commandName(label: string) {
+  let rest = label.trim();
+  for (;;) {
+    const next = rest.replace(/^cd\s+\S+\s*(&&|;)\s*/, '').replace(/^[A-Za-z_][A-Za-z0-9_]*=\S*\s+/, '');
+    if (next === rest) return rest || label;
+    rest = next;
+  }
 }
 
 function groupSessions(client: GatewayClient, rows: RunningProcess[], sort: Metric) {
@@ -100,7 +120,7 @@ function groupSessions(client: GatewayClient, rows: RunningProcess[], sort: Metr
   const titles = new Map(client.cachedSessions()?.map((s) => [s.id, s.title]));
   return Array.from(bySession, ([sid, children]) => ({
     sid, children: children.sort(compare),
-    title: client.cachedSession(sid)?.title || titles.get(sid) || sid,
+    title: client.cachedSession(sid)?.title || titles.get(sid) || '',
     cpu_percent: total(children, 'cpu_percent'), rss_bytes: total(children, 'rss_bytes'),
   })).sort(compare);
 }
@@ -144,11 +164,11 @@ function ProcessList({ client, ...view }: ResourceView & { client: GatewayClient
       ))}
     </div>
     <div className="min-h-0 overflow-y-auto overscroll-contain py-1">
-      {!onlyTerminals && <VisGroup snapshot={snapshot} />}
+      {!onlyTerminals && <div className="border-b border-edge"><VisGroup snapshot={snapshot} /></div>}
       {!rows.length && !partial && <p className="px-3 py-4 text-muted">{onlyTerminals ? 'No running terminals.' : 'No running shells.'}</p>}
       {groups.map(({ sid, title, children, cpu_percent, rss_bytes }) => (
-        <div key={sid}>
-          <ButtonBase type="button" aria-expanded={!closed.has(sid)} title={sid}
+        <div key={sid} className="border-t border-edge first:border-t-0">
+          <ButtonBase type="button" aria-expanded={!closed.has(sid)} title={title ? `${title} · ${sid}` : sid}
             className={`${columns} app-focus-ring min-h-7 w-full font-medium hover:bg-hover`}
             onClick={() => {
               const next = new Set(closed);
@@ -158,19 +178,14 @@ function ProcessList({ client, ...view }: ResourceView & { client: GatewayClient
             }}>
             <span className="flex items-center gap-1 text-left">
               <ChevronIcon open={!closed.has(sid)} className="size-3 shrink-0 text-muted" />
-              <span className="truncate">{title}</span>
+              {title ? <span className="truncate">{title}</span>
+                : <span className="truncate"><span className="text-muted">Session</span> {sid.slice(0, 8)}</span>}
             </span>
             <span>{cpu(cpu_percent)}</span><span>{memory(rss_bytes)}</span>
           </ButtonBase>
           {!closed.has(sid) && children.map((row) => (
-            <div key={`${row.id}:${row.pid}`} className={`${columns} min-h-7 text-muted`}>
-              <span title={`${row.label} · PID ${row.pid}`} className="flex items-center gap-1 pl-4 text-left text-fg">
-                {row.is_tty && <AppIcon name="terminal" className="size-3 shrink-0" />}
-                <span className="truncate">{row.label}</span>
-                <span className="text-muted">{row.pid}</span>
-              </span>
-              <span>{cpu(row.cpu_percent)}</span><span>{memory(row.rss_bytes)}</span>
-            </div>
+            <ProcessRow key={`${row.id}:${row.pid}`} name={commandName(row.label)} title={`${row.label} · PID ${row.pid}`}
+              pid={row.pid} tty={row.is_tty} cpu_percent={row.cpu_percent} rss_bytes={row.rss_bytes} />
           ))}
         </div>
       ))}
