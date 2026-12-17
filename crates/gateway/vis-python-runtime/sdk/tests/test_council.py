@@ -470,3 +470,25 @@ def test_extension_council_refuses_without_a_host_session():
 
     with _host_binding(None), pytest.raises(errors.NoSession):
         Council()
+
+
+def test_ping_all_with_required_reply_shows_the_gateway_refusal():
+    message = 'ping="all" cannot require a reply. Name the sessions that must answer: ping=[session_id, ...].'
+
+    def respond(method, path, body):
+        if result := compatible(method, path, body):
+            return result
+        if path == "/v1/sessions/A/council":
+            return 200, {"activation_id": "active", "default_group_id": "G"}
+        request = json.loads(body)
+        assert request["ping"] == "all" and request["reply_required"] is True
+        refusal = {"type": "invalid-request", "message": message, "is_public": True}
+        return 400, {"error": refusal}
+
+    with (
+        endpoint(respond) as (url, _),
+        Client.gateway(url) as client,
+        client.bind(session="A"),
+    ):
+        with pytest.raises(errors.GatewayError, match=r"ping=\[session_id, \.\.\.\]"):
+            Council().publish("Everyone answer", ping="all", reply_required=True)

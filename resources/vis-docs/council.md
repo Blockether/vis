@@ -100,7 +100,8 @@ request = await council.publish(
 print(request["entry_id"])
 ```
 
-`reply_required=True` needs at least one `ping` recipient. The host adds `source_ref`.
+`reply_required=True` needs at least one session named in `ping`; `ping="all"` is refused.
+The host adds `source_ref`.
 For a failure in another session or iteration, name the execution.
 
 ### Answer a request
@@ -198,12 +199,14 @@ child session that ran it.
 | --- | --- |
 | `ping=kids` | Children named by task handles from this session. You can mix handles and session IDs. |
 | `ping=[session_id]` | Named sessions in the group. Use a bare session UUID or `vis_session_id#<uuid>`. |
-| `ping="all"` | Active peers only, excluding the author. Archived sessions stay idle. |
+| `ping="all"` | Active top-level sessions, excluding the author. A child also reaches the active members of its own team. Archived sessions stay idle. |
 | No ping | Nobody. Council saves the message, which can still [answer a request](#automatic-replies). |
 
 | Notification | Behavior |
 |---|---|
 | Missing target, outside group, or author | Rejected. |
+| `ping="all"` with `reply_required=True` | Rejected with `invalid-request`. Name the sessions in `ping`. |
+| Known secret of the author in title or content | Saved and shown as `[secret:NAME]`. |
 | Active recipient | Notified at its next model call. |
 | Ping during the last model call | Shown at the first model call of the recipient's next turn. |
 | Paused queue | The ping waits. The recipient sees it after the queue resumes. |

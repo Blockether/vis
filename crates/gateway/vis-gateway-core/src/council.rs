@@ -1,6 +1,6 @@
 //! Council entries are stored before they can wake or notify a session.
 
-use crate::{ApiError, Gateway, services::ApiFuture, store::SessionFacts};
+use crate::{ApiError, Gateway, secrets::Origin, services::ApiFuture, store::SessionFacts};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use vis_codec::{etag::sha256_hex, wire::canonical_json_str};
@@ -339,6 +339,29 @@ fn bounded(rows: Vec<Value>, mut after: i64, limit: usize, key: &str) -> Value {
         after = next;
     }
     json!({"has_more": entries.len() < total, "entries": entries, "after": after})
+}
+
+/// `ping="all"`: active top-level sessions, and for a child also its own team.
+async fn everyone(
+    gw: &Gateway,
+    sid: &str,
+    members: &[(Member, SessionFacts)],
+) -> Result<Vec<String>, ApiError> {
+    let store = &gw.services().store;
+    let author = store.agent_get(sid.into()).await?;
+    let mut out = Vec::new();
+    for (member, _) in members.iter().filter(|(m, _)| m.session_id != sid) {
+        let keep = match store.agent_get(member.session_id.clone()).await? {
+            None => true,
+            Some(row) => author.as_ref().is_some_and(|me| {
+                me["leader_id"] == row["leader_id"] && me["team_id"] == row["team_id"]
+            }),
+        };
+        if keep {
+            out.push(member.session_id.clone());
+        }
+    }
+    Ok(out)
 }
 
 pub(crate) fn safe_text(text: &str, limit: usize) -> Result<&str, ApiError> {
@@ -712,8 +735,14 @@ async fn publish_inner(
             targets.push(crate::agents::resolve(gw, sid, nonempty(id, "ping")?).await?);
         }
     }
+    if all && required {
+        const ALL: &str = "ping=\"all\" cannot require a reply. Name the sessions that must answer: ping=[session_id, ...].";
+        return Err(invalid(ALL).public(ALL));
+    }
     let gid = group(gw, sid, opts.get("group_id").and_then(Value::as_str)).await?;
-    let content = safe_text(content, 65_536)?;
+    // Mask with the author's vault before anything is stored or shown to a recipient.
+    let content = gw.secrets_mask(sid, content, Origin::Tool).await?;
+    let content = safe_text(&content, 65_536)?;
     let mut thread = explicit_thread;
     if let Some(id) = reply_to {
         let request = gw
@@ -749,11 +778,11 @@ async fn publish_inner(
         }
         targets = vec![from.into()];
     }
-    let title = title
-        .filter(|_| thread.is_none())
-        .map(str::trim)
-        .map(|t| safe_text(t, 256))
-        .transpose()?;
+    let title = match title.filter(|_| thread.is_none()) {
+        Some(text) => Some(gw.secrets_mask(sid, text.trim(), Origin::Tool).await?),
+        None => None,
+    };
+    let title = title.as_deref().map(|t| safe_text(t, 256)).transpose()?;
     if title.is_some_and(|text| text.contains(['\r', '\n', '\t'])) {
         return Err(invalid("title must be a single line without tabs"));
     }
@@ -792,11 +821,7 @@ async fn publish_inner(
         ));
     }
     if all {
-        targets = members
-            .iter()
-            .filter(|(m, _)| m.session_id != sid)
-            .map(|(m, _)| m.session_id.clone())
-            .collect();
+        targets = everyone(gw, sid, &members).await?;
     }
     if required && targets.is_empty() {
         return Err(invalid("reply_required needs at least one ping recipient"));

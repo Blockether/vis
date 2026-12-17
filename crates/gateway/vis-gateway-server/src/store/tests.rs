@@ -10,6 +10,7 @@ use vis_gateway_core::{
 use vis_testkit::assert_schema;
 
 mod context_reopen;
+mod council_scope;
 
 #[test]
 fn full_disk_explains_how_to_retry() {

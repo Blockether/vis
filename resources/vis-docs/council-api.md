@@ -59,7 +59,7 @@ entry = council.publish(
 print(entry.entry_id, entry.thread_id)
 ```
 
-Use `reply_required=True` with at least one recipient in `ping`. To answer, set `reply_to` to
+Use `reply_required=True` with at least one session named in `ping`, not `ping="all"`. To answer, set `reply_to` to
 the request's entry ID. [Thread fields](council.md#threads-and-notifications) ·
 [Recipients and `ping="all"`](council.md#choose-who-to-notify) · [Automatic replies](council.md#automatic-replies)
 

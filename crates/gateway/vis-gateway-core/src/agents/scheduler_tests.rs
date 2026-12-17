@@ -124,6 +124,10 @@ impl Store for Scheduler {
         Box::pin(async { Ok(self.rows.borrow().clone()) })
     }
 
+    fn secret_rows(&self, _: String) -> StoreFuture<'_, Vec<crate::secrets::SecretRow>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     fn agent_get(&self, id: String) -> StoreFuture<'_, Option<Value>> {
         Box::pin(async move {
             Ok(self
