@@ -59,7 +59,7 @@ import { GenerationModelsPanel } from './GenerationModelsPanel';
 import { matchesEngineModel } from './engine-model-search';
 import { SettingsItemList } from './SettingsSection';
 import { FormLabel, SettingsLoading, SettingsPanel, SettingsSection } from './SettingsLayout';
-import { ExtensionsPanel, isExtensionGroup, isSkillGroup, SkillSources, type SettingHead } from './ExtensionSettings';
+import { ExtensionsPanel, isExtensionGroup, isSkillGroup, SkillSources, splitExtensionSkills, type SettingHead } from './ExtensionSettings';
 import { ownsLegend, SettingField, SettingMachine, SettingState, SettingTag } from './SettingField';
 import { machineLabel } from '../../lib/fleet';
 import { PresetsField } from './PresetsField';
@@ -615,7 +615,7 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
   const needle = search.toLowerCase().trim();
   const hit = (...texts: string[]) => !needle || texts.join(' ').toLowerCase().includes(needle);
   // A search keeps the rows that match by name or description, and a whole group that matches by title.
-  const sections = settingsSections(groups);
+  const sections = splitExtensionSkills(settingsSections(groups));
   const modelRows = sections.find((group) => group.id === 'providers')?.toggles.filter((row) =>
     row.editor === 'models' && hit(MODELS_TITLE, 'Routing', routingLabel(row), row.label),
   ) ?? [];
@@ -660,7 +660,7 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
   const skills = shown.filter(isSkillGroup);
   const sectionIds = ['general', 'engines', 'providers', 'voice'];
   // Panels without setting rows stand in a search only when their own name matches.
-  const extensions = (hit('Extensions') ? groups : shown).filter(isExtensionGroup);
+  const extensions = (hit('Extensions') ? sections : shown).filter(isExtensionGroup);
   const isNotificationsShown = hit('Notifications') || sounds.length > 0;
   const isSpeechShown = showSpeechGroup || speechOptions.length > 0;
   const isGenerationShown = hit(

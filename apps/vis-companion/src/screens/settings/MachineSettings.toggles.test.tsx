@@ -57,11 +57,14 @@ async function openSettings() {
   return await screen.findByRole('combobox', { name: 'Sample mode' });
 }
 
-it('groups standalone skills by installation, not by a shared name prefix', async () => {
+it('shows skill tabs by installation and extension, not by name prefix', async () => {
   vi.mocked(GatewayClient.prototype.settings).mockResolvedValue({
     revision: 'skills',
     groups: [
       { id: 'sandbox', title: 'Sandbox', toggles: [backend] },
+      { id: 'extension:demo', title: 'demo', extension: { name: 'demo', origin: 'global', status: 'loaded' }, toggles: [
+        { id: 'skills_demo', label: 'demo/browser', type: 'boolean', enabled: true },
+      ] },
       { id: 'skills:bailian', title: 'bailian', toggles: [
         { id: 'skills_a', label: 'bailian-cli', type: 'boolean', enabled: true },
         { id: 'skills_b', label: 'web-search', type: 'boolean', enabled: true },
@@ -74,10 +77,14 @@ it('groups standalone skills by installation, not by a shared name prefix', asyn
   await openSettings();
   expect(screen.queryByText('Tools')).toBeNull();
   expect(screen.getByRole('heading', { name: 'Skills' })).toBeVisible();
-  await userEvent.click(screen.getByRole('button', { name: 'Hide bailian' }));
+  expect(screen.getByRole('tab', { name: 'bailian (2)', selected: true })).toBeVisible();
+  expect(screen.queryByText('browser')).toBeNull();
+  await userEvent.click(screen.getByRole('tab', { name: 'cua-driver (1)' }));
   expect(screen.queryByText('web-search')).toBeNull();
   expect(screen.getByRole('switch', { name: 'cua-driver: on' })).toBeVisible();
-  await userEvent.click(screen.getByRole('button', { name: 'Show bailian' }));
+  await userEvent.click(screen.getByRole('tab', { name: 'demo (1)' }));
+  expect(screen.getByRole('switch', { name: 'browser: on' })).toBeVisible();
+  await userEvent.click(screen.getByRole('tab', { name: 'bailian (2)' }));
   expect(screen.getByText('web-search')).toBeVisible();
 });
 

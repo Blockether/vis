@@ -9,7 +9,7 @@ import { CloseButton, Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Text } from '@/components/ui/text';
 import { McpServersPanel, SettingRow, settingPreview, settingTree } from './MachineSettings';
-import { ExtensionsPanel, SkillSources, isSkillGroup, hasExtensionNotice, isExtensionGroup, type SettingHead } from './ExtensionSettings';
+import { ExtensionsPanel, SkillSources, splitExtensionSkills, isSkillGroup, hasExtensionNotice, isExtensionGroup, type SettingHead } from './ExtensionSettings';
 import { SettingMachine } from './SettingField';
 import { hostOf } from '../../lib/endpoints';
 import { onWake } from '../../lib/wake';
@@ -115,7 +115,7 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
   };
   const needle = search.toLowerCase().trim();
   const bandsOpen = useContext(SettingsBandsOpen);
-  const groups = settingsSections(data?.groups ?? [])
+  const groups = splitExtensionSkills(settingsSections(data?.groups ?? []))
     .map((group) => ({
       ...group,
       toggles: group.title.toLowerCase().includes(needle) || (isSkillGroup(group) && 'skills'.includes(needle))

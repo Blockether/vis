@@ -3,6 +3,7 @@ import { RefreshIcon } from '../../components/icons';
 import { Alert } from '@/components/ui/alert';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import { Button } from '@/components/ui/button';
+import { Tabs } from '@/components/ui/tabs';
 import { Text } from '@/components/ui/text';
 import { CompactText } from '@/components/ui/text-context';
 import { GatewayError, type GatewayClient } from '../../lib/gateway';
@@ -26,15 +27,16 @@ export function SkillSources({ groups, rows, searching, headingLevel = 4 }: {
   searching: boolean;
   headingLevel?: 3 | 4;
 }) {
-  if (!groups.length) return null;
+  const [selected, setSelected] = useState<string>();
+  const active = groups.find((group) => group.id === selected) ?? groups[0];
+  if (!active) return null;
+  const choices = groups.map(({ id, title, toggles }) => ({ id, label: `${title} (${toggles.length})` }));
   return (
     <SettingsSection key={String(searching)} title="Skills" headingLevel={headingLevel} defaultOpen={searching || undefined}>
-      {groups.map((group) => (
-        <SettingsPanel key={group.id} title={group.title} meta={String(group.toggles.length)}
-          headingLevel={headingLevel} isFoldable defaultOpen={searching || undefined}>
-          {rows(group)}
-        </SettingsPanel>
-      ))}
+      <Tabs label="Skills" choices={choices} selected={active.id} onSelect={setSelected}
+        className="space-y-0" bar={{ className: 'flex min-h-9 items-stretch border-b border-edge-strong bg-panel-2' }}>
+        {rows(active)}
+      </Tabs>
     </SettingsSection>
   );
 }
@@ -137,12 +139,23 @@ function memberLabel(group: ToggleGroup, label: string): string {
   return label.startsWith(prefix) && label.length > prefix.length ? label.slice(prefix.length) : label;
 }
 
-/**
- * One extension under the Extensions heading. Its first row names it and shows its scope: the
- * Auto/On/Off choice, or only the name when the extension has no such choice. A load error
- * follows, then the other settings one step in, and last its packaged skills under Skills.
- * The indent draws the depth.
- */
+/** Give packaged skills their own source before filtering settings by search. */
+export function splitExtensionSkills(groups: ToggleGroup[]): ToggleGroup[] {
+  const sources: ToggleGroup[] = [];
+  const sections = groups.map((group) => {
+    if (!isExtensionGroup(group)) return group;
+    const skills = group.toggles.filter(isSkillToggle);
+    if (!skills.length) return group;
+    sources.push({
+      id: `skills:${group.id}`,
+      title: group.title,
+      toggles: skills.map((toggle) => ({ ...toggle, label: memberLabel(group, toggle.label) })),
+    });
+    return { ...group, toggles: group.toggles.filter((toggle) => !isSkillToggle(toggle)) };
+  });
+  return [...sections, ...sources];
+}
+
 function ExtensionGroup({
   group,
   headingLevel,
@@ -153,11 +166,9 @@ function ExtensionGroup({
   renderSetting: (toggle: Toggle, head?: SettingHead) => ReactNode;
 }) {
   const headingId = useId();
-  const skillsId = useId();
   const scope = extensionScope(group);
   const engine = group.toggles.find(isEngineToggle);
-  const members = group.toggles.filter((toggle) => toggle !== engine && !isSkillToggle(toggle));
-  const skills = group.toggles.filter(isSkillToggle);
+  const members = group.toggles.filter((toggle) => toggle !== engine);
   const memberRow = (toggle: Toggle) => renderSetting({ ...toggle, label: memberLabel(group, toggle.label) });
   return (
     <section aria-labelledby={headingId} className="min-w-0 divide-y divide-dialog-edge">
@@ -177,20 +188,10 @@ function ExtensionGroup({
         </div>
       )}
       <ExtensionNotice group={group} />
-      {(members.length > 0 || skills.length > 0) && (
+      {members.length > 0 && (
         <CompactText.Provider value>
           <div className="divide-y divide-dialog-edge ps-3 sm:ps-4">
             {members.map(memberRow)}
-            {skills.length > 0 && (
-              <section aria-labelledby={skillsId} className="min-w-0">
-                <div className="px-3 pt-2 sm:px-4">
-                  <Text role="heading" aria-level={headingLevel + 1} id={skillsId} variant="group" className="block">
-                    Skills
-                  </Text>
-                </div>
-                <div className="divide-y divide-dialog-edge">{skills.map(memberRow)}</div>
-              </section>
-            )}
           </div>
         </CompactText.Provider>
       )}
