@@ -1,6 +1,6 @@
 //! Restricted General JWS (RFC 7515 §7.2.1). The caller supplies canonical
 //! bytes and an authorized pair. Verification checks canonical form, not trust.
-use crate::{Ed25519, MlDsa65, PublicKey, SecretSeed};
+use crate::{Ed25519, IdentityId, MlDsa65, PublicKey, SecretSeed};
 use base64ct::{Base64UrlUnpadded as Url, Encoding};
 use ed25519_dalek as ed;
 use ml_dsa::{self as ml, Keypair, Signer, Verifier};
@@ -34,7 +34,7 @@ impl Purpose {
 /// Supplied by trusted policy, never extracted from the envelope.
 #[derive(Clone, Copy, Debug)]
 pub struct Context {
-    pub signer: [u8; 32],
+    pub signer: IdentityId,
     pub epoch: u64,
     pub purpose: Purpose,
 }
@@ -90,8 +90,12 @@ impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for Object<PhantomData<T>
     }
 }
 
-fn payload(document: &[u8]) -> Result<String, Invalid> {
-    if crate::canonicalize(document)? != document {
+fn payload(context: Context, document: &[u8]) -> Result<String, Invalid> {
+    if matches!(context.purpose, Purpose::Genesis) {
+        if IdentityId::from_genesis(document)? != context.signer {
+            return Err(Invalid);
+        }
+    } else if crate::canonicalize(document)? != document {
         return Err(Invalid);
     }
     Ok(Url::encode_string(document))
@@ -110,7 +114,7 @@ impl PublicPair {
         // Fixed-width fields. Bind both keys even when one survives a rotation.
         let digest = Sha256::new()
             .chain_update(b"vis:jws:ML-DSA-65+Ed25519\0")
-            .chain_update(context.signer)
+            .chain_update(context.signer.as_bytes())
             .chain_update(context.epoch.to_be_bytes())
             .chain_update(self.ml.0.as_slice())
             .chain_update(self.ed.0.as_slice())
@@ -131,7 +135,7 @@ impl PublicPair {
         }
         let Object(envelope): Object<Envelope> =
             serde_json::from_slice(wire).map_err(|_| Invalid)?;
-        let data = payload(document)?;
+        let data = payload(context, document)?;
         if envelope.payload != data {
             return Err(Invalid);
         }
@@ -182,7 +186,7 @@ impl SigningPair {
     }
 
     pub fn sign(&self, context: Context, document: &[u8]) -> Result<Vec<u8>, Invalid> {
-        let payload = payload(document)?;
+        let payload = payload(context, document)?;
         let (ml, ed) = self.keys()?;
         let [pq, classical] = public(&ml, &ed).headers(context);
         // Pure ML-DSA with empty context (RFC 9964), deterministic signing.

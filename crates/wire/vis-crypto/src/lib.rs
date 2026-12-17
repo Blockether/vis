@@ -10,6 +10,31 @@ use sha2::{Digest, Sha256};
 use std::{fmt, marker::PhantomData};
 use zeroize::Zeroizing;
 
+/// Stable digest of a canonical genesis body, not a current key fingerprint.
+/// The caller supplies the immutable body only (no ID, envelope or profile).
+/// This checks encoding, not the genesis schema, signatures or trust.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct IdentityId([u8; 32]);
+
+impl IdentityId {
+    pub fn from_genesis(body: &[u8]) -> Result<Self, jws::Invalid> {
+        if canonicalize(body)? != body {
+            return Err(jws::Invalid);
+        }
+        Ok(Self(
+            Sha256::new()
+                .chain_update(b"vis:identity:genesis\0")
+                .chain_update(body)
+                .finalize()
+                .into(),
+        ))
+    }
+
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Algorithm {
     Ed25519,
