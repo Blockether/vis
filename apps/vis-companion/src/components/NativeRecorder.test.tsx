@@ -136,6 +136,16 @@ it('stops at the WAV limit and keeps a failed attachment available for retry', a
   expect(props.onFile.mock.calls[0][0]).toBe(props.onFile.mock.calls[1][0]);
 });
 
+it('uses a wider video pane and keeps the stop icon beside its label', async () => {
+  const { props } = device();
+  render(<NativeRecorder {...props} />);
+  act(() => props.trigger.current?.('camera'));
+  const stop = await screen.findByRole('button', { name: 'Stop recording' });
+  expect(stop.classList.contains('inline-flex')).toBe(true);
+  expect(screen.getByRole('dialog').parentElement?.classList.contains('sm:max-w-2xl')).toBe(true);
+  expect(screen.getByRole('timer').parentElement?.querySelector('svg')?.getAttribute('preserveAspectRatio')).toBe('none');
+});
+
 it('cancels a camera recording without emitting a file', async () => {
   const { props, mic, getUserMedia } = device();
   render(<NativeRecorder {...props} />);
