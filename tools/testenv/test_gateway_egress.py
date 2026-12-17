@@ -115,6 +115,11 @@ def inspect_call(name, args, result, root):
                 return []
         return [f"{name} may import an unaudited socket"]
     if name == "connect":
+        # glibc probes the local name cache. The namespace hides /run, so
+        # only a missing socket rules out forwarding through that daemon.
+        if (args[1] == '{sa_family=AF_UNIX, sun_path="/var/run/nscd/socket"}'
+                and result == "-1 ENOENT (No such file or directory)"):
+            return []
         addresses = [args[1]]
     elif name == "sendto":
         addresses = [args[4]]
@@ -388,6 +393,15 @@ class ParserTests(unittest.TestCase):
             inspect_call("sendmmsg", f"3, [{{msg_hdr={msg}, msg_len=8}}], 2, 0", "1", root)
         self.assertTrue(inspect_call("connect", "3, 0xff, 16", "-1 EFAULT", root))
         self.assertTrue(inspect_call("io_uring_setup", "8, 0xff", "-1 EPERM", root))
+
+    def test_absent_local_name_cache(self):
+        root = Path("/tmp/vis-egress-local")
+        args = '3, {sa_family=AF_UNIX, sun_path="/var/run/nscd/socket"}, 110'
+        absent = "-1 ENOENT (No such file or directory)"
+        self.assertEqual(inspect_call("connect", args, absent, root), [])
+        for result in ("0", "-1 EINPROGRESS", "-1 EACCES"):
+            self.assertTrue(inspect_call("connect", args, result, root))
+        self.assertTrue(inspect_call("connect", args.replace("nscd", "other"), absent, root))
 
     def test_descriptor_import(self):
         root = Path("/tmp/vis-egress-local")
