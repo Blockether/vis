@@ -177,7 +177,7 @@ function ProcessList({ client, snapshot }: { client: GatewayClient; snapshot: Re
       {(['cpu_percent', 'rss_bytes'] as const).map((key) => (
         <ButtonBase key={key} type="button" aria-pressed={sort === key} onClick={() => setSort(key)}
           className="app-focus-ring text-right text-muted hover:text-fg aria-pressed:text-fg">
-          {sort === key && '↓ '}{key === 'rss_bytes' ? 'Mem' : 'CPU'}
+          {key === 'rss_bytes' ? 'Mem' : 'CPU'}
         </ButtonBase>
       ))}
     </div>
