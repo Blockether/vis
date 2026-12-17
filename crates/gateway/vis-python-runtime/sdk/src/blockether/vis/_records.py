@@ -9,7 +9,7 @@ from dataclasses import fields, is_dataclass
 from types import SimpleNamespace
 from typing import Any
 
-from ._record_wire import record_value
+from ._record_wire import _derived_names, _derived_text, add_properties, record_value
 from ._vis_records import check_sequence, materialize
 
 # Declarations carry complete type schemas. Each record adds several JSON levels.
@@ -17,25 +17,36 @@ _HOST_DEPTH = 256
 _RESULT_DEPTH = 64
 
 
+# Share class metadata only inside one encoding. Retain the class for the
+# lifetime of its identity key, including classes with unhashable metaclasses.
+_Plans = dict[int, tuple[type, str | None, tuple[str, ...]]]
+
+
 def encode(value: Any, *, seal: Any = None) -> Any:
     """Encode callback data and records. The host can also seal callable references."""
     return _encode(
-        value, seal, (), limit=_HOST_DEPTH if seal is not None else _RESULT_DEPTH
+        value, seal, (), {}, limit=_HOST_DEPTH if seal is not None else _RESULT_DEPTH
     )
 
 
 def encode_declaration(value: Any) -> Any:
     """Encode a host declaration with callback IDs and complete type schemas."""
-    return _encode(value, None, (), limit=_HOST_DEPTH)
+    return _encode(value, None, (), {}, limit=_HOST_DEPTH)
 
 
 def encode_plain(value: Any) -> Any:
     """Encode a callback result for a gateway peer, with records as JSON objects."""
-    return _encode(value, None, (), limit=_RESULT_DEPTH, plain=True)
+    return _encode(value, None, (), {}, limit=_RESULT_DEPTH, plain=True)
 
 
 def _encode(
-    value: Any, seal: Any, path: tuple[int, ...], *, limit: int, plain: bool = False
+    value: Any,
+    seal: Any,
+    path: tuple[int, ...],
+    plans: _Plans,
+    *,
+    limit: int,
+    plain: bool = False,
 ) -> Any:
     if id(value) in path:
         raise ValueError("Circular reference detected")
@@ -53,7 +64,9 @@ def _encode(
             raise ValueError("callback results require finite numbers")
         return value
     if isinstance(value, (list, tuple)):
-        return [_encode(item, seal, path, limit=limit, plain=plain) for item in value]
+        return [
+            _encode(item, seal, path, plans, limit=limit, plain=plain) for item in value
+        ]
     cls = type(value)
     name = getattr(cls, "__vis_object__", None)
     if isinstance(value, Mapping):
@@ -62,7 +75,7 @@ def _encode(
         attrs = dict(value.items())
         if plain or not isinstance(name, str):
             return {
-                str(key): _encode(item, seal, path, limit=limit, plain=plain)
+                str(key): _encode(item, seal, path, plans, limit=limit, plain=plain)
                 for key, item in attrs.items()
             }
         sequence = getattr(cls, "__vis_sequence_field__", None)
@@ -73,35 +86,41 @@ def _encode(
             getattr(value, "__vis_text__", None),
             seal,
             path,
+            plans,
             limit,
         )
     if is_dataclass(value) and not isinstance(value, type):
         attrs = {field.name: getattr(value, field.name) for field in fields(value)}
         if plain:
             return {
-                key: _encode(item, seal, path, limit=limit, plain=True)
+                key: _encode(item, seal, path, plans, limit=limit, plain=True)
                 for key, item in attrs.items()
             }
 
-        from blockether.vis._declare import _items_field
-        from blockether.vis._symbols import (
-            _annotation_name,
-            _derived_names,
-            _derived_text,
-        )
+        plan = plans.get(id(cls))
+        if plan is None:
+            from blockether.vis._declare import _items_field
+            from blockether.vis._symbols import _annotation_name
 
-        module = sys.modules.get(cls.__module__)
-        sequence = _items_field(cls, vars(module) if module else {}, _annotation_name)
+            module = sys.modules.get(cls.__module__)
+            sequence = _items_field(
+                cls, vars(module) if module else {}, _annotation_name
+            )
+            plan = plans[id(cls)] = (cls, sequence, _derived_names(cls))
+        _, sequence, names = plan
         if sequence is not None or "__vis_sequence_field__" in vars(cls):
             check_sequence(sequence, attrs)
         attrs = {key: item for key, item in attrs.items() if not key.startswith("_")}
-        for field_name in _derived_names(cls):
-            try:
-                attrs[field_name] = getattr(value, field_name)
-            except Exception:
-                pass
+        add_properties(value, attrs, names)
         return _encoded_record(
-            cls.__name__, attrs, sequence, _derived_text(value), seal, path, limit
+            cls.__name__,
+            attrs,
+            sequence,
+            _derived_text(value),
+            seal,
+            path,
+            plans,
+            limit,
         )
     if seal is not None:
         if isinstance(attrs := getattr(value, "__dict__", None), dict):
@@ -112,7 +131,7 @@ def _encode(
                 key: item for key, item in attrs.items() if not str(key).startswith("_")
             }
             return _encoded_record(
-                cls.__name__, attrs, sequence, None, seal, path, limit
+                cls.__name__, attrs, sequence, None, seal, path, plans, limit
             )
         return value
     raise TypeError(f"unsupported callback result type: {cls.__name__}")
@@ -125,12 +144,13 @@ def _encoded_record(
     text: str | None,
     seal: Any,
     path: tuple[int, ...],
+    plans: _Plans,
     limit: int,
 ) -> dict[str, Any]:
     return record_value(
         name,
         {
-            str(key): _encode(item, seal, path, limit=limit)
+            str(key): _encode(item, seal, path, plans, limit=limit)
             for key, item in attrs.items()
         },
         sequence,

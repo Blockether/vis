@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import blockether.vis as vis
 import pytest
-from blockether.vis import _binding, _contracts, _outside, _symbols
+from blockether.vis import _binding, _contracts, _outside, _record_wire, _symbols
 from blockether.vis._backend.host import HostBackend
 from blockether.vis.activity import ActivityGroup
 
@@ -59,6 +59,28 @@ class Status:
     __str__ = text_report
 
 
+def test_record_plan_is_local_and_never_reuses_values():
+    from blockether.vis._records import encode
+
+    @dataclasses.dataclass
+    class Item:
+        value: int
+
+        @property
+        def label(self):
+            return self.value + 1
+
+        def __str__(self):
+            return str(self.value)
+
+    rows = [Item(1), Item(2)]
+    result = encode(rows)
+    assert [row["__vis_text__"] for row in result] == ["1", "2"]
+    assert [row["__vis_attrs__"]["label"] for row in result] == [2, 3]
+    Item.extra = property(lambda self: self.value * 2)
+    assert encode(rows)[1]["__vis_attrs__"]["extra"] == 4
+
+
 def report(status: Status) -> str:
     return status.text_report()
 
@@ -66,10 +88,10 @@ def report(status: Status) -> str:
 def test_sends_model_properties_and_rebuilds_records_that_carry_them():
     # Regression #367: public properties travel as fields and do not block a rebuild.
     status = Status("DEV04", (1,))
-    assert _symbols._derived_names(Status) == ("next_phase", "label")
-    assert _symbols._derived_text(status) == "STATUS: DEV04"
-    assert _symbols._derived_names(ActivityGroup) == ()
-    assert _symbols._derived_text(ActivityGroup("g", "Run", ())) is None
+    assert _record_wire._derived_names(Status) == ("next_phase", "label")
+    assert _record_wire._derived_text(status) == "STATUS: DEV04"
+    assert _record_wire._derived_names(ActivityGroup) == ()
+    assert _record_wire._derived_text(ActivityGroup("g", "Run", ())) is None
     sent = {"env": "DEV04", "phases": [1], "next_phase": 2, "label": "dev04"}
     args, _ = _symbols._call_arguments(report, [sent], {})
     [record] = args

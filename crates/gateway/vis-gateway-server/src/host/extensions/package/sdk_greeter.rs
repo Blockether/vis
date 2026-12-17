@@ -58,7 +58,40 @@ async fn check_greeter() {
         .unwrap();
     let project = scratch.0.join("project");
     copy(&fixture, &project);
-    // Both runtimes execute the original Python entry and its src/ module.
+    // Extend only the scratch copy. The same schema accepts a computed length.
+    let greetings = project.join("src/greetings.py");
+    let mut module = fs::read_to_string(&greetings).unwrap();
+    module.push_str(
+        r#"
+
+@dataclass(frozen=True)
+class DisplayGreeting:
+    text: str
+    length: int
+
+    def __str__(self):
+        return "Greeting: " + self.text
+
+
+@dataclass(frozen=True)
+class ComputedGreeting:
+    text: str
+
+    @property
+    def length(self):
+        return len(self.text)
+
+
+class Greetings(Greetings):
+    async def greet(self, name, *, suffix=(), prefix="Hello"):
+        if name == "Grace":
+            return DisplayGreeting(name, len(name))
+        if name == "Lin":
+            return ComputedGreeting(name)
+        return await super().greet(name, suffix=suffix, prefix=prefix)
+"#,
+    );
+    fs::write(greetings, module).unwrap();
     let manifest = project.join("vis-extension.json");
     let mut declaration = document(&manifest, 128 * 1024).unwrap();
     declaration["implementations"][id] = json!("extension.py");
@@ -130,6 +163,24 @@ async fn check_greeter() {
         greet(json!({"name":"Ada","suffix":[],"ending":[]}))
             .await
             .is_err()
+    );
+    let display = greet(json!({"name":"Grace"})).await;
+    let computed = greet(json!({"name":"Lin"})).await;
+    assert_eq!(
+        display.unwrap(),
+        json!({
+            "__vis_object__": "DisplayGreeting",
+            "__vis_attrs__": {"text":"Grace", "length":5},
+            "__vis_text__": "Greeting: Grace"
+        }),
+        "computed length result: {computed:?}"
+    );
+    assert_eq!(
+        computed.unwrap(),
+        json!({
+            "__vis_object__": "ComputedGreeting",
+            "__vis_attrs__": {"text":"Lin", "length":3}
+        })
     );
     drop(extensions);
     worker.join().unwrap();

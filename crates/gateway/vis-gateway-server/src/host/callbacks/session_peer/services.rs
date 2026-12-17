@@ -273,7 +273,8 @@ impl Services {
                 () = request.cancel.wait() => return Err(stale()),
                 () = &mut input, if steerable => {
                     request.reply.waiting(false);
-                    result["steered"] = true.into();
+                    result.as_object_mut().ok_or_else(invalid)?
+                        .insert("steered".into(), true.into());
                     return Ok(result);
                 }
                 () = tokio::time::sleep(POLL.min(deadline.saturating_duration_since(Instant::now()))) => {},

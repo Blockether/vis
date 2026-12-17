@@ -13,7 +13,6 @@ import sys
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from collections.abc import MutableMapping as _MutableMapping
 from dataclasses import MISSING, dataclass, field, fields, is_dataclass
-from functools import cached_property
 from os import PathLike
 from types import FunctionType, MethodType, ModuleType, UnionType
 from typing import (
@@ -32,6 +31,7 @@ from typing import (
 )
 
 from ._activity_runtime import activity_call, activity_spec
+from ._record_wire import _derived_names
 from ._wire import JSONValue
 from .activity import Activity
 
@@ -164,53 +164,6 @@ class _KeybindingRules(TypedDict):
     action: _ActionKeyRule
     label: _LabelKeyRule
     group: _LabelKeyRule
-
-
-def _is_derived_source(cls: object) -> bool:
-    """Whether a result of `cls` also sends its properties and its own `str` text.
-
-    Only dataclass models of extensions qualify. Vis SDK classes keep their wire shape.
-    """
-    return (
-        isinstance(cls, type)
-        and is_dataclass(cls)
-        and not str(cls.__module__).startswith("blockether.vis")
-    )
-
-
-def _derived_names(cls: type) -> tuple[str, ...]:
-    """The public properties that a result of `cls` sends as fields, in class order.
-
-    `property` and `functools.cached_property` count. Declared fields keep their own value.
-    """
-    if not _is_derived_source(cls):
-        return ()
-    declared = {f.name for f in fields(cls)}
-    candidates = dict.fromkeys(
-        name
-        for klass in reversed(cls.__mro__)
-        for name in vars(klass)
-        if not name.startswith("_") and name not in declared
-    )
-    return tuple(
-        name
-        for name in candidates
-        if isinstance(inspect.getattr_static(cls, name), (property, cached_property))
-    )
-
-
-def _derived_text(value: object) -> str | None:
-    """`str(value)` for a dataclass model whose class defines its own `__str__`.
-
-    A failing `__str__` sends no text.
-    """
-    cls = type(value)
-    if not _is_derived_source(cls) or cls.__str__ is object.__str__:
-        return None
-    try:
-        return str(value)
-    except Exception:
-        return None
 
 
 def _symbol_tags() -> tuple[str, ...]:

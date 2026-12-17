@@ -70,11 +70,12 @@ impl Launcher for HostShell {
             .spawn(move || match command.spawn() {
                 Ok(mut child) => {
                     drop(command);
-                    let _ = send.send(Ok(()));
-                    let _ = child.wait();
+                    // Reap the child even when the caller has gone away.
+                    drop(send.send(Ok(())));
+                    drop(child.wait());
                 }
                 Err(error) => {
-                    let _ = send.send(Err(error));
+                    drop(send.send(Err(error)));
                 }
             })
             .map_err(|error| shell::launch_error(&error))?;

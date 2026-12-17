@@ -25,7 +25,7 @@ pub(crate) async fn wait(
         for (index, id) in ids.iter().enumerate() {
             let result =
                 agents::guest_task(gw, sid, activation, id, agents::GuestTask::Await).await?;
-            if result["state"] == "running" {
+            if result.get("state").and_then(Value::as_str) == Some("running") {
                 pending.push(index);
             } else {
                 done.push(index);
