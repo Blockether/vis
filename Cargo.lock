@@ -4734,6 +4734,7 @@ dependencies = [
  "vis-cli",
  "vis-codec",
  "vis-config",
+ "vis-contract",
  "vis-engine",
  "vis-events",
  "vis-gateway-core",

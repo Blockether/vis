@@ -140,7 +140,7 @@ import type {
   CouncilRequest,
 } from '../lib/types';
 import type { GatewayClient } from '../lib/gateway';
-import { hasAttachmentBytes } from '../lib/attachments';
+import { candidateMediaType, hasAttachmentBytes } from '../lib/attachments';
 import {
   providerWaitDetail,
   blockBusyDetail,
@@ -2584,7 +2584,8 @@ function recordedFiles(attachments: IterationAttachment[]): RecordedFile[] {
       byIdentity.set(key, {
         key,
         name,
-        media: attachment.media_type ?? '',
+        // A row stored as octet-stream still names its type by the contract table.
+        media: candidateMediaType(name, attachment.media_type),
         size: attachment.size,
         count: 1,
         attachment,

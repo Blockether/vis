@@ -273,6 +273,8 @@ describe('naming a candidate', () => {
     ['notes', null, ''],
     ['memo.m4a', 'application/octet-stream', 'audio/mp4'],
     ['blob', 'application/octet-stream', 'application/octet-stream'],
+    ['council_api_przewodnik.py', 'application/octet-stream', 'text/x-python'],
+    ['main.RS', '', 'text/x-rust'],
     ['memo.caf', '', 'audio/x-caf'],
     ['memo.amr', '', 'audio/amr'],
     ['memo.aiff', '', 'audio/aiff'],

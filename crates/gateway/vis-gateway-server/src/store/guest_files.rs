@@ -164,11 +164,6 @@ fn classify_with_hint(
     explicit: Option<&str>,
     hint: Option<&str>,
 ) -> MediaInfo {
-    let extension = filename
-        .rsplit('.')
-        .next()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
     let media = vis_tools::native::file_image(data).or_else(|| {
         if data.starts_with(b"%PDF-") {
             Some("application/pdf")
@@ -178,24 +173,13 @@ fn classify_with_hint(
             None
         }
     });
-    let named = if matches!(extension.as_str(), "jsonl" | "ndjson") {
-        Some("application/x-ndjson")
-    } else {
-        hint
-    };
+    // The contract table comes before the runtime's hint: a jailed Python cannot read
+    // the host MIME files, so its hint is missing exactly when a file needs one.
     let media_type = explicit
         .or(media)
-        .or(named)
-        .unwrap_or(match extension.as_str() {
-            "txt" | "log" => "text/plain",
-            "md" => "text/markdown",
-            "csv" => "text/csv",
-            "json" => "application/json",
-            "html" | "htm" => "text/html",
-            "pdf" => "application/pdf",
-            "svg" => "image/svg+xml",
-            _ => "application/octet-stream",
-        });
+        .or_else(|| vis_contract::media::by_filename(filename))
+        .or(hint)
+        .unwrap_or("application/octet-stream");
     let viewer_document = matches!(
         media_type,
         "application/pdf" | "text/html" | "image/svg+xml"
@@ -209,7 +193,7 @@ fn classify_with_hint(
 
 #[cfg(test)]
 #[test]
-fn attachment_media_uses_explicit_type_then_signature_then_hint() {
+fn attachment_media_uses_explicit_type_then_signature_then_name_then_hint() {
     let signature = b"%PDF-1.6";
     let hint = Some("text/markdown");
     let checks = [
@@ -221,8 +205,14 @@ fn attachment_media_uses_explicit_type_then_signature_then_hint() {
         ),
         ("fixture.bin", &signature[..], None, "application/pdf"),
         ("voice.wav", &b"RIFF1234WAVEfmt "[..], None, "audio/wav"),
-        ("other.wav", &b"RIFF1234AVI "[..], None, "text/markdown"),
+        ("other.wav", &b"RIFF1234AVI "[..], None, "audio/wav"),
         ("fixture.bin", &b"example"[..], None, "text/markdown"),
+        (
+            "council_api_przewodnik.py",
+            &b"print()"[..],
+            None,
+            "text/x-python",
+        ),
         (
             "fixture.NDJSON",
             &b"example"[..],

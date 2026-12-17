@@ -1,4 +1,5 @@
 import { FilePicker, type PickedFile } from '@capawesome/capacitor-file-picker';
+import media from '../../../../contract/schema/media.json';
 import { Capacitor } from '@capacitor/core';
 import { blobAsDataUrl } from './image-file';
 import type { GatewayAttachment, GatewayCapabilities, TranscriptAttachment } from './types';
@@ -199,50 +200,8 @@ async function collectAttachments(
 // empty `mimeType`. The extension is then the only claim there is — and it stays
 // a claim: the gateway validates the bytes (including UTF-8 for Markdown),
 // so a filename alone cannot make binary data a document.
-const EXTENSION_MEDIA_TYPES: Record<string, string> = {
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  png: 'image/png',
-  gif: 'image/gif',
-  webp: 'image/webp',
-  bmp: 'image/bmp',
-  heic: 'image/heic',
-  heif: 'image/heif',
-  hif: 'image/heif',
-  avif: 'image/avif',
-  pdf: 'application/pdf',
-  html: 'text/html',
-  htm: 'text/html',
-  xhtml: 'application/xhtml+xml',
-  md: 'text/markdown',
-  markdown: 'text/markdown',
-  mdown: 'text/markdown',
-  mkd: 'text/markdown',
-  csv: 'text/csv',
-  tsv: 'text/tab-separated-values',
-  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  gz: 'application/gzip',
-  zip: 'application/zip',
-  jsonl: 'application/x-ndjson',
-  ndjson: 'application/x-ndjson',
-  mp4: 'video/mp4',
-  m4v: 'video/mp4',
-  mov: 'video/quicktime',
-  mp3: 'audio/mpeg',
-  m4a: 'audio/mp4',
-  wav: 'audio/wav',
-  ogg: 'audio/ogg',
-  oga: 'audio/ogg',
-  flac: 'audio/flac',
-  aac: 'audio/aac',
-  m4b: 'audio/mp4',
-  aif: 'audio/aiff',
-  aiff: 'audio/aiff',
-  aifc: 'audio/aiff',
-  caf: 'audio/x-caf',
-  amr: 'audio/amr',
-  opus: 'audio/ogg',
-};
+// `contract/schema/media.json` owns the table; the gateway types files by the same one.
+const EXTENSION_MEDIA_TYPES: Record<string, string> = media['x-vis-extensions'];
 
 // A claim of "some bytes" is no claim at all. Android's document provider
 // answers `application/octet-stream` for anything its MIME table does not know —

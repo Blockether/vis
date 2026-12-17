@@ -28,6 +28,7 @@ vis-codec = { path = "../../wire/vis-codec" }
 vis-schema = { path = "../../wire/vis-schema" }
 vis-events = { path = "../vis-events", features = ["native"] }
 vis-gateway-core = { path = "../vis-gateway-core" }
+vis-contract = { path = "../../wire/vis-contract" }
 vis-inference = { path = "../vis-inference" }
 tokio = { version = "=1.54.1", features = ["rt", "net", "time", "io-util", "sync", "signal", "macros", "process"] }
 hyper = { version = "=1.13.0", features = ["http1", "server", "client"] }
