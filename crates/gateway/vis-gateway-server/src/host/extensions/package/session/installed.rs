@@ -1,17 +1,67 @@
 //! Restart stopped extension workers on the next independent call. Never replay a call.
 use super::*;
 use std::cell::{Cell, RefCell};
+use std::{
+    collections::HashMap,
+    sync::{LazyLock, Mutex as Shared, PoisonError},
+};
 use tokio::sync::Mutex;
 use vis_guest::runtime::{Capabilities, Fault, RuntimeFuture};
 
 type Opened = (Rc<dyn RuntimeWorker>, Capabilities);
 
+/// Greeting and bind answer of each package, learned from its first worker.
+/// A later session binds from here and starts the worker on first use.
+static LEARNED: LazyLock<Shared<HashMap<String, (Capabilities, Value)>>> =
+    LazyLock::new(Default::default);
+
+/// The same package, greeting and bind give the same answer. The package
+/// directory is a per-session copy, so it is not part of the key.
+fn learned_key(greeting: &Hello, bind: &Bind, name: &str) -> Option<String> {
+    let mut bind = bind.clone();
+    bind.package_dir.clear();
+    bind.source_dir = None;
+    let bytes = serde_json::to_vec(&(greeting, bind, name)).ok()?;
+    Some(vis_codec::etag::sha256_hex(&bytes))
+}
+
+fn learned(key: &str) -> Option<(Capabilities, Value)> {
+    LEARNED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(key)
+        .cloned()
+}
+
+fn learn(key: &str, entry: Option<(Capabilities, Value)>) {
+    let mut map = LEARNED.lock().unwrap_or_else(PoisonError::into_inner);
+    match entry {
+        Some(entry) => map.insert(key.to_owned(), entry),
+        None => map.remove(key),
+    };
+}
+
+/// A worker slot that has no process yet.
+struct Idle;
+
+impl RuntimeWorker for Idle {
+    fn abort(&self) {}
+    fn is_active(&self) -> bool {
+        false
+    }
+    fn request(&self, _op: Frame) -> RuntimeFuture<'_, Value> {
+        Box::pin(async { Err(worker_fault("The extension worker has not started.")) })
+    }
+}
+
 pub(super) async fn start(
     launch: impl Fn() -> RuntimeFuture<'static, Box<dyn RuntimeWorker>> + 'static,
     greeting: Hello,
+    bind: &Bind,
     session: String,
     name: String,
 ) -> Result<(Box<dyn RuntimeWorker>, Capabilities), Fault> {
+    let key = learned_key(&greeting, bind, &name);
     let open = move || -> RuntimeFuture<'static, Opened> {
         let start = launch();
         let greeting = greeting.clone();
@@ -21,8 +71,16 @@ pub(super) async fn start(
             Ok((Rc::from(peer), hello))
         })
     };
+    if let Some((hello, bound)) = key.as_deref().and_then(learned) {
+        let worker = installed(Rc::new(Idle), hello.clone(), session, name, open);
+        worker.deferred.replace(Some(bound));
+        worker.key.replace(key);
+        return Ok((Box::new(worker), hello));
+    }
     let (wire, hello) = open().await?;
-    Ok((supervise(wire, hello.clone(), session, name, open), hello))
+    let worker = installed(wire, hello.clone(), session, name, open);
+    worker.key.replace(key);
+    Ok((Box::new(worker), hello))
 }
 
 pub(super) fn supervise(
@@ -32,7 +90,17 @@ pub(super) fn supervise(
     name: String,
     open: impl Fn() -> RuntimeFuture<'static, Opened> + 'static,
 ) -> Box<dyn RuntimeWorker> {
-    Box::new(Installed {
+    Box::new(installed(wire, hello, session, name, open))
+}
+
+fn installed(
+    wire: Rc<dyn RuntimeWorker>,
+    hello: Capabilities,
+    session: String,
+    name: String,
+    open: impl Fn() -> RuntimeFuture<'static, Opened> + 'static,
+) -> Installed {
+    Installed {
         open: Box::new(open),
         session,
         name,
@@ -41,7 +109,9 @@ pub(super) fn supervise(
         bound: RefCell::new(None),
         closed: Cell::new(false),
         restart: Mutex::new(()),
-    })
+        deferred: RefCell::new(None),
+        key: RefCell::new(None),
+    }
 }
 struct Installed {
     open: Box<dyn Fn() -> RuntimeFuture<'static, Opened>>,
@@ -52,6 +122,9 @@ struct Installed {
     bound: RefCell<Option<(Bind, Value)>>,
     closed: Cell<bool>,
     restart: Mutex<()>,
+    /// The learned bind answer while no process has started.
+    deferred: RefCell<Option<Value>>,
+    key: RefCell<Option<String>>,
 }
 
 pub(super) fn worker_fault(message: impl Into<String>) -> Fault {
@@ -74,7 +147,12 @@ impl Installed {
         }
         // Finish closing the old lane before the new one can use its host services.
         prior.abort();
+        let first = self.deferred.borrow_mut().take().is_some();
         let next = self.rebind().await.inspect_err(|error| {
+            if first && let Some(key) = self.key.borrow().as_deref() {
+                // A new worker answered differently. The next session starts it at once.
+                learn(key, None);
+            }
             vis_guest::log::line(
                 Some(&self.session),
                 format_args!(
@@ -118,6 +196,10 @@ impl Installed {
             return wire.request(op).await;
         }
         let binding = if let Frame::Bind(bind) = &op {
+            if let Some(bound) = self.deferred.borrow().clone() {
+                self.bound.replace(Some((bind.clone(), bound.clone())));
+                return Ok(bound);
+            }
             Some(bind.clone())
         } else {
             None
@@ -125,6 +207,9 @@ impl Installed {
         let value = self.current().await?.request(op).await?;
         if let Some(bind) = binding {
             // `finish` still validates the original bind and installs its grants.
+            if let Some(key) = self.key.borrow().as_deref() {
+                learn(key, Some((self.hello.clone(), value.clone())));
+            }
             self.bound.replace(Some((bind, value.clone())));
         }
         Ok(value)
@@ -147,7 +232,7 @@ impl RuntimeWorker for Installed {
     }
 
     fn is_active(&self) -> bool {
-        !self.closed.get() && self.live.borrow().is_active()
+        !self.closed.get() && (self.deferred.borrow().is_some() || self.live.borrow().is_active())
     }
 
     fn process_key(&self) -> usize {
@@ -238,6 +323,10 @@ mod tests {
                 role: Role::Extension,
                 limits: Object::new(),
             },
+            &serde_json::from_value(
+                json!({"package_dir":"x","declaration":{},"implementation":"x","prepared":{}}),
+            )
+            .unwrap(),
             "s".into(),
             "test".into(),
         )
@@ -275,5 +364,61 @@ mod tests {
         peer.abort();
         assert!(peer.timed_call(call(), 100).await.is_err());
         assert_eq!(calls.get(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_learned_package_starts_on_first_call() {
+        let launches = Rc::new(Cell::new(0));
+        let greeting = Hello {
+            protocol_version: PROTOCOL_VERSION,
+            role: Role::Extension,
+            limits: Object::new(),
+        };
+        let bind: Bind = serde_json::from_value(
+            json!({"package_dir":"x","declaration":{"name":"lazy-test"},"implementation":"x","prepared":{}}),
+        )
+        .unwrap();
+        let open = |count: Rc<Cell<usize>>| {
+            move || -> RuntimeFuture<'static, Box<dyn RuntimeWorker>> {
+                count.set(count.get() + 1);
+                Box::pin(async {
+                    Ok(Box::new(Hook {
+                        active: Cell::new(true),
+                        changed: false,
+                        calls: Rc::new(Cell::new(1)),
+                    }) as Box<dyn RuntimeWorker>)
+                })
+            }
+        };
+        let (first, _) = start(
+            open(launches.clone()),
+            greeting.clone(),
+            &bind,
+            "a".into(),
+            "lazy".into(),
+        )
+        .await
+        .unwrap();
+        first.bind(bind.clone()).await.unwrap();
+        assert_eq!(launches.get(), 1);
+        let (second, _) = start(
+            open(launches.clone()),
+            greeting,
+            &bind,
+            "b".into(),
+            "lazy".into(),
+        )
+        .await
+        .unwrap();
+        second.bind(bind).await.unwrap();
+        assert!(second.is_active());
+        assert_eq!(
+            launches.get(),
+            1,
+            "a learned package must not start before use"
+        );
+        let call = views::callback("before_block".into(), "b", Object::new()).unwrap();
+        second.timed_call(call, 100).await.unwrap();
+        assert_eq!(launches.get(), 2);
     }
 }

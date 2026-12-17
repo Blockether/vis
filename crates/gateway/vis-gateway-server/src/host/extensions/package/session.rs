@@ -1729,6 +1729,7 @@ async fn installed_worker(
             role: Role::Extension,
             limits: prepared.hello_limits.clone(),
         },
+        &prepared.bind,
         session.to_owned(),
         prepared.owner.clone(),
     )
