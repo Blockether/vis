@@ -324,6 +324,9 @@ test('theme changes keep the logo and saved palette in sync', () => {
     button.click();
     expect(storage.setItem).toHaveBeenLastCalledWith('vis-docs-theme', mode);
     expect($('.brand source').media).toBe(media);
+    expect(button.getAttribute('aria-label')).toContain(`Theme: ${mode}`);
+    expect(button.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+    expect(button.textContent).toBe('');
   }
 });
 test('Tags collapse independently below the Extensions filters', () => {

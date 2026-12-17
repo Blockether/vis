@@ -57,9 +57,8 @@ const escape = (value) =>
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   );
 const json = (value) => JSON.stringify(value).replace(/</g, '\\u003c');
-// Lucide grid-2x2; the sidebar retains the full navigation label.
 export const extensionIcon =
-  '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 12h18M12 3v18"/></svg>';
+  '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 7 12 2l10 5v10l-10 5-10-5ZM2 7l10 5 10-5M12 12v10"/><path class="cut" fill="currentColor" stroke="none" d="m6 5 3-1.5 10 5V14l-3 1.5V10Z"/></svg>';
 export function metadataHead({
   title,
   description,

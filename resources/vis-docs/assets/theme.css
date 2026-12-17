@@ -13,8 +13,8 @@
   --primary: light-dark(#f0ad00, #ffc420);
   --primary-press: var(--fg);
   --accent: var(--primary);
-  --link: light-dark(#006966, #69ded2);
-  --link-hover: light-dark(#004947, #a1fff1);
+  --link: var(--fg);
+  --link-hover: light-dark(#815000, #ffc420);
   --gold: var(--primary);
   --gold-deep: var(--fg);
   --amber: var(--dim);
@@ -94,7 +94,7 @@ p {
 a {
   color: var(--link);
   text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-decoration-color: var(--primary);
   text-underline-offset: 2px;
   transition:
     color 0.15s var(--ease-out),
@@ -142,7 +142,9 @@ a:hover {
   .top .brand .logo { max-width: 17vw; object-fit: contain; }
   .top:has(.theme-switch) { gap: 0.2rem; }
 }
-/* The public-site header uses Lucide grid-2x2; its full label stays in the sidebar. */
+.top .cut {
+  color: var(--primary);
+}
 .top .center-link,
 .top .gh {
   display: inline-flex;
@@ -161,7 +163,7 @@ a:hover {
 }
 .top .center-link[aria-current] {
   color: var(--link);
-  box-shadow: inset 0 -2px currentColor;
+  box-shadow: inset 0 -2px var(--primary);
 }
 .top .center-link:hover,
 .top .gh:hover {

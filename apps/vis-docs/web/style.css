@@ -171,7 +171,7 @@ kbd {
 .content .card-main:hover h3 {
   color: var(--link-hover);
   text-decoration: underline;
-  text-decoration-color: var(--sel);
+  text-decoration-color: var(--primary);
   text-underline-offset: 3px;
 }
 .extension-title {
@@ -246,17 +246,27 @@ kbd {
 .content .extension-card .extension-tags {
   margin: 0;
 }
-.card-meta {
+.card-heading,
+.card-stats,
+.card-stats > span {
   display: flex;
-  flex: 1 1 auto;
+  align-items: center;
+  gap: 0.75rem;
+}
+.card-heading {
   flex-wrap: wrap;
-  gap: 0.25rem 0.75rem;
+  row-gap: 0.25rem;
+}
+.card-stats,
+.card-meta {
+  margin-left: auto;
   color: var(--dim);
   font-family: var(--font);
   font-size: var(--text-small);
 }
-.card-meta > :last-child {
-  margin-left: auto;
+.card-stats > span {
+  gap: 0.3rem;
+  white-space: nowrap;
 }
 .content .empty h2 {
   border: 0;

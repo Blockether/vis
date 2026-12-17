@@ -162,6 +162,12 @@ const compactNumber = new Intl.NumberFormat('en', {
   notation: 'compact',
   maximumFractionDigits: 1,
 });
+function cardStats({ stars, downloads = 0 }) {
+  return `<span class="card-stats">
+    <span class="card-stars" title="Stars"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m12 2 3 6.5 7 1-5 5 1 7-6-3.5-6 3.5 1-7-5-5 7-1Z"/></svg>${compactNumber.format(stars)}<span class="sr-only"> star${stars === 1 ? '' : 's'}</span></span>
+    <span class="card-downloads" title="Downloads"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2v13m-6-6 6 6 6-6M3 15v6h18v-6"/></svg>${compactNumber.format(downloads)}<span class="sr-only"> download${downloads === 1 ? '' : 's'}</span></span>
+  </span>`;
+}
 export function cardsHTML(items, state) {
   const visible = visibleItems(items, state);
   if (!visible.length)
@@ -170,7 +176,7 @@ export function cardsHTML(items, state) {
     .map((item) => {
       const name = extensionName(item);
       const separator = name.indexOf('/');
-      return `<article class="extension-card" data-name="${escapeHTML(name)}"><a class="card-main" href="${escapeHTML(extensionPath(item))}${filterURL(state).slice('/extensions/'.length)}"><div class="extension-title"><h3>${escapeHTML(name.slice(separator + 1))}</h3>${officialBadgeHTML(item)}</div><p class="card-publisher">${escapeHTML(name.slice(0, separator))} · v${escapeHTML(item.version)}</p><p class="card-description">${escapeHTML(item.description)}</p></a>${tagsHTML(item)}<div class="card-meta"><span class="card-stars">${escapeHTML(compactNumber.format(item.stars))} star${item.stars === 1 ? '' : 's'}</span><span class="card-downloads">${escapeHTML(compactNumber.format(item.downloads ?? 0))} download${item.downloads === 1 ? '' : 's'}</span><span>Updated ${dateLabel(item.updated_at)}</span></div></article>`;
+      return `<article class="extension-card" data-name="${escapeHTML(name)}"><a class="card-main" href="${escapeHTML(extensionPath(item))}${filterURL(state).slice('/extensions/'.length)}"><div class="card-heading"><div class="extension-title"><h3>${escapeHTML(name.slice(separator + 1))}</h3>${officialBadgeHTML(item)}</div>${cardStats(item)}</div><p class="card-publisher">${escapeHTML(name.slice(0, separator))} · v${escapeHTML(item.version)}</p><p class="card-description">${escapeHTML(item.description)}</p></a>${tagsHTML(item)}<div class="card-meta">Updated ${dateLabel(item.updated_at)}</div></article>`;
     })
     .join('');
 }

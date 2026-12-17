@@ -124,7 +124,7 @@ test('the same accessible badge appears on cards, detail pages and verified prev
   ).toContain('--trust allows extension code and build backends to run with your permissions.');
 });
 
-test('cards show the repository name and badge, then owner and version, then stars and downloads', () => {
+test('cards show icons only for stars and downloads beside the title', () => {
   const card = JSDOM.fragment(
     cardsHTML([{ ...official, stars: 1234, downloads: 56789 }], filters()),
   ).querySelector('.extension-card');
@@ -136,13 +136,15 @@ test('cards show the repository name and badge, then owner and version, then sta
     `blockether · v${official.version}`,
   );
   expect(card.querySelector('.card-top, .version')).toBeNull();
-  const stars = card.querySelector('.card-meta > .card-stars');
+  const stars = card.querySelector('.extension-title + .card-stats > .card-stars');
   expect(stars.textContent).toBe('1.2K stars');
-  expect(card.querySelector('svg, img, .sr-only')).toBeNull();
+  expect(card.querySelector('.extension-title svg, img')).toBeNull();
+  expect(card.querySelectorAll('.card-stats svg[aria-hidden="true"]')).toHaveLength(2);
+  expect(stars.querySelector('.sr-only').textContent).toBe(' stars');
   const downloads = stars.nextElementSibling;
   expect(downloads.className).toBe('card-downloads');
   expect(downloads.textContent).toBe('56.8K downloads');
-  expect(downloads.nextElementSibling.textContent).toMatch(/^Updated /);
+  expect(card.querySelector('.card-meta').textContent).toMatch(/^Updated /);
   const missing = JSDOM.fragment(cardsHTML([{ ...official, downloads: undefined }], filters()));
   expect(missing.querySelector('.card-downloads').textContent).toBe('0 downloads');
 });
