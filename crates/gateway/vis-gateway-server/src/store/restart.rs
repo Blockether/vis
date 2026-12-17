@@ -644,6 +644,59 @@ mod tests {
         worker.join().unwrap();
     }
 
+    /// A routed step written on account `account`.
+    fn routed(position: u64, account: &str) -> Step {
+        serde_json::from_value(json!({
+            "position":position,"turn_position":1,
+            "assistant":text_message(Role::Assistant,format!("step {position}")),
+            "input":[text_message(Role::User,"Context")],
+            "forms":[],"follow_up":[text_message(Role::User,"Continue")],
+            "selected_route":{"provider":"openai-codex","model":"astra"},
+            "account":account,
+        }))
+        .unwrap()
+    }
+
+    /// The account of the session's last route.
+    async fn account(store: &NativeStore, run: &Run) -> Option<String> {
+        let sid = run.session_id.clone();
+        store.session_last_route(sid).await.unwrap().unwrap().1
+    }
+
+    #[tokio::test]
+    async fn a_turn_cut_by_a_restart_keeps_the_account_of_its_first_step() {
+        let home = super::super::tests::Shadow::new();
+        let path = home.0.join("db").to_string_lossy().into_owned();
+        let (store, opened, worker) = NativeStore::start(path.clone(), home.0.clone()).unwrap();
+        opened.await.unwrap().unwrap();
+        let run = parked(&store, 0, false).await;
+        let step = vis_engine::driver::Record::Step(Box::new(routed(1, "acct-b")));
+        assert!(store.turn_record(run.clone(), step, None, None, None, None).await.unwrap().0);
+        drop(store);
+        worker.join().unwrap();
+
+        // The gateway restarts before the turn ends: the row already names the account.
+        let (store, opened, worker) = NativeStore::start(path, home.0.clone()).unwrap();
+        opened.await.unwrap().unwrap();
+        assert_eq!(account(&store, &run).await.as_deref(), Some("acct-b"));
+        // A later step on another account and the end of the turn keep the first account.
+        let step = vis_engine::driver::Record::Step(Box::new(routed(2, "acct-c")));
+        store.turn_record(run.clone(), step, None, None, None, None).await.unwrap();
+        let end = vis_engine::driver::Record::End {
+            outcome: vis_engine::reducer::Outcome {
+                status: vis_engine::queue::Status::Completed,
+                content: vec![],
+                error: None,
+                iteration_count: 2,
+            },
+            completed_at: 2,
+        };
+        store.turn_record(run.clone(), end, None, None, None, None).await.unwrap();
+        assert_eq!(account(&store, &run).await.as_deref(), Some("acct-b"));
+        drop(store);
+        worker.join().unwrap();
+    }
+
     #[test]
     fn recovery_drops_old_shell_updates_and_starts_with_an_empty_baseline() {
         let normal = text_message(

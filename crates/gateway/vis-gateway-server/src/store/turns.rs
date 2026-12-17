@@ -842,11 +842,6 @@ impl NativeStore {
                     .remove(&(run.run_id.clone(), step.position))
                     .map(Value::Array);
                 let llm_routing = routing(&step);
-                if llm_routing.is_some() {
-                    w.root_accounts
-                        .entry(run.turn_id.clone())
-                        .or_insert_with(|| step.account.clone());
-                }
                 let routing_events = step.routing_events();
                 let thinking = step.thinking();
                 let tokens = tokens(&step);
@@ -903,6 +898,7 @@ impl NativeStore {
                         llm_full_duration_ms: step.model_duration_ms.map(integer),
                         returned_empty_code: step.forms.is_empty() && step.error.is_none(),
                         llm_routing,
+                        llm_account: step.account.clone(),
                         attachments,
                         council_publications,
                         user_input,
@@ -951,14 +947,8 @@ impl NativeStore {
                 // A run that stopped on an error does not know its saved step count.
                 let iteration_count = integer(outcome.iteration_count)
                     .max(i64::try_from(saved.len()).unwrap_or(i64::MAX));
+                // The first routed step already wrote the root route and its account.
                 let (tokens, mut cost) = accounting(saved);
-                // The root route is the first routed step; its account is the root account.
-                let root_account = w.root_accounts.remove(&run.turn_id).flatten();
-                if let Some(cost) = &mut cost
-                    && cost.provider.is_some()
-                {
-                    cost.account = root_account;
-                }
                 // Calls made beside the request are priced here when the turn saved no step to
                 // carry them. A saved step already holds their price.
                 if let Some(side) = cost_usd {

@@ -249,7 +249,7 @@ impl SqliteStore {
                 input_cache_write_tokens=CASE WHEN ?5 THEN ?8 ELSE input_cache_write_tokens END,input_cache_read_tokens=CASE WHEN ?5 THEN ?9 ELSE input_cache_read_tokens END,
                 output_tokens=CASE WHEN ?5 THEN ?10 ELSE output_tokens END,output_reasoning_tokens=CASE WHEN ?5 THEN ?11 ELSE output_reasoning_tokens END,
                 total_cost_usd=coalesce(?12,total_cost_usd),llm_root_provider=coalesce(?13,llm_root_provider),llm_root_model=coalesce(?14,llm_root_model),
-                llm_root_account=CASE WHEN ?13 IS NULL THEN llm_root_account ELSE ?18 END,
+                llm_root_account=coalesce(?18,llm_root_account),
                 content_json=coalesce(?15,content_json),error=coalesce(?16,error),prior_outcome=coalesce(?17,prior_outcome)
                 WHERE id=?1 AND status='running'",params![state,finish.status.unwrap_or_default().as_str(),finish.iteration_count,finish.duration_ms,finish.tokens.is_some(),t.input.unwrap_or_default(),t.regular(),t.cache_created.unwrap_or_default(),t.cached.unwrap_or_default(),t.output.unwrap_or_default(),t.reasoning.unwrap_or_default(),cost.map(|c|c.total_cost.unwrap_or_default()),cost.and_then(|c|c.provider.as_ref()),cost.and_then(|c|c.model.as_ref()),content,error,finish.prior_outcome,cost.and_then(|c|c.account.as_ref())])?!=0;
             if updated {

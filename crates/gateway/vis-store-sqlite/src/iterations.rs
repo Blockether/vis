@@ -341,6 +341,12 @@ impl SqliteStore {
                 return Ok(None);
             }
             let health=request_health(db,input)?;
+            // The first routed step names the turn's route at once, so a restart keeps its account.
+            if let Some(actual)=actual.filter(|r|r.provider.is_some()) {
+                crate::execute_cached(db, "UPDATE session_turn_state SET llm_root_provider=?2,llm_root_model=?3,llm_root_account=?4
+                    WHERE id=?1 AND NOT EXISTS(SELECT 1 FROM session_turn_iteration WHERE session_turn_state_id=?1 AND llm_actual_provider IS NOT NULL)",
+                    params![state,actual.provider,actual.model,input.llm_account])?;
+            }
             crate::execute_cached(db, "INSERT INTO session_turn_iteration (id,session_turn_state_id,position,status,code,tool_calls,llm_thinking,llm_assistant_prose,
                 created_at,finished_at,eval_duration_ms,llm_full_duration_ms,input_tokens,input_regular_tokens,input_cache_write_tokens,input_cache_read_tokens,output_tokens,output_reasoning_tokens,cost_usd,
                 llm_selected_provider,llm_selected_model,llm_actual_provider,llm_actual_model,is_llm_fallback,is_llm_returned_empty_code,

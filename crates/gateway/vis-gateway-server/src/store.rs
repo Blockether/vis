@@ -124,8 +124,6 @@ struct Worker {
     views: ViewStore,
     home: PathBuf,
     council_publications: BTreeMap<(String, u64), Vec<Value>>,
-    /// Turn id -> account of its first routed step, for `llm_root_account` at the end.
-    root_accounts: BTreeMap<String, Option<String>>,
     #[cfg(any(
         all(
             any(target_os = "macos", target_os = "linux"),
@@ -238,7 +236,6 @@ impl NativeStore {
                     views: ViewStore::new(&home),
                     home,
                     council_publications: BTreeMap::new(),
-                    root_accounts: BTreeMap::new(),
                     #[cfg(any(
                         all(
                             any(target_os = "macos", target_os = "linux"),

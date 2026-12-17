@@ -30,6 +30,9 @@ pub struct NewIteration {
     pub tokens: Option<Tokens>,
     pub cost_usd: Option<f64>,
     pub llm_routing: Option<Routing>,
+    /// Vis account UUID of the actual route; None is the primary account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub llm_account: Option<String>,
     pub user_input: Option<Value>,
     pub council_publications: Option<Value>,
     pub request_health: Option<Value>,
