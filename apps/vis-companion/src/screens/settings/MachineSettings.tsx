@@ -600,6 +600,7 @@ export function SettingRow({ toggle, busy, preview, head, error, onToggle, onPic
 }
 
 const MODELS_TITLE = 'Models';
+const settingsTabBar = { className: 'flex min-h-9 items-stretch border-b border-edge-strong bg-panel-2' };
 
 function routingLabel(row: Toggle) {
   if (row.id === 'model_routing') return 'Agents';
@@ -866,12 +867,19 @@ export function MachineSettings({
   const {
     needle, general, providers, modelRows, voice, skills, extensions, otherGroups, generalRows, experimentalRows,
     sounds, isNotificationsShown, isSpeechShown, isProvidersShown, isMcpShown,
-    isGeneralShown, isEmpty, speechOptions, engineRows, isEnginesShown, isDecisionShown, isGenerationShown, decisionSearch,
+    isGeneralShown, isEmpty, speechOptions, engineRows, isDecisionShown, isGenerationShown, decisionSearch,
   } = searchMachine(groups ?? [], search);
   // The sections mount only once this machine has answered with its catalog. On a phone the
   // sheet is as tall as its content, so a full stack of sections that a refusal then replaces
   // with one banner made the sheet jump to full height and back.
   const isNoMatch = isReady && isEmpty;
+  const [engineTab, setEngineTab] = useState('speech');
+  const engineChoices = [];
+  if (isSpeechShown) engineChoices.push({ id: 'speech', label: 'Speech' });
+  if (isGenerationShown) engineChoices.push({ id: 'generation', label: 'Generation' });
+  if (isDecisionShown) engineChoices.push({ id: 'decision', label: 'Decision' });
+  if (engineRows.length) engineChoices.push({ id: 'idle', label: 'Idle timeout' });
+  const engine = engineChoices.find(({ id }) => id === engineTab) ?? engineChoices[0];
   const [routeId, setRouteId] = useState('model_routing');
   const route = modelRows.find((row) => row.id === routeId) ?? modelRows[0];
 
@@ -913,26 +921,25 @@ export function MachineSettings({
             )}
           </SettingsSection>
           )}
-          {isEnginesShown && (
+          {engine && (
             <SettingsSection title="Engines">
-              <SettingsItemList className="divide-edge-strong">
-                {isSpeechShown && (
+              <Tabs label="Engines" choices={engineChoices} selected={engine.id} onSelect={setEngineTab}
+                className="space-y-0" bar={settingsTabBar}>
+                {engine.id === 'speech' && (
                   <SpeechEnginesPanel client={client} prefs={speechPrefs} onChange={onSpeechChange}>
                     {rowList(speechOptions)}
                   </SpeechEnginesPanel>
                 )}
-                {isGenerationShown && <GenerationModelsPanel client={client} />}
-                {isDecisionShown && <DecisionModelsPanel client={client} search={decisionSearch} />}
-                {engineRows.length > 0 && (
-                  <SettingsPanel title="Idle timeout per model">
-                    <SettingsItemList>
-                      {engineRows.map((row) => (
-                        <div key={row.id} data-engine-setting={row.id}>{settingRow(row)}</div>
-                      ))}
-                    </SettingsItemList>
-                  </SettingsPanel>
+                {engine.id === 'generation' && <GenerationModelsPanel client={client} />}
+                {engine.id === 'decision' && <DecisionModelsPanel client={client} search={decisionSearch} />}
+                {engine.id === 'idle' && (
+                  <SettingsItemList>
+                    {engineRows.map((row) => (
+                      <div key={row.id} data-engine-setting={row.id}>{settingRow(row)}</div>
+                    ))}
+                  </SettingsItemList>
                 )}
-              </SettingsItemList>
+              </Tabs>
             </SettingsSection>
           )}
           {/* Only a route from the model picker opens the band; else the bands context decides. */}
@@ -1997,7 +2004,7 @@ function ModelsPanel({
       )}
     >
       <Tabs label={MODELS_TITLE} choices={choices} selected={active} onSelect={setTab}
-        className="space-y-0" bar={{ className: 'flex min-h-9 items-stretch border-b border-edge-strong bg-panel-2' }}>
+        className="space-y-0" bar={settingsTabBar}>
         {active === 'routing' ? routing : active === 'behavior' ? behavior : accounts}
       </Tabs>
     </SettingsSection>

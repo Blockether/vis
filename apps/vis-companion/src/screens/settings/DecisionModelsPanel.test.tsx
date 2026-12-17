@@ -35,7 +35,6 @@ it('expands just the model row whose actions were requested', async () => {
   });
 
   expect(screen.queryByRole('button', { name: /d3-edge Not installed/ })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Show Decision models' }));
   const first = await screen.findByRole('button', { name: /d3-edge Not installed/ });
   const second = screen.getByRole('button', { name: /other Loaded/ });
   expect(first).toHaveAttribute('aria-expanded', 'false');
@@ -63,7 +62,6 @@ it('downloads a catalog model, retries a failed load and runs an inference again
   const testDecisionModel = vi.fn().mockResolvedValue({ answers: { intent: { choice: 'question' } } });
   open({ decisionModels: async () => ({ models: [cold] }), loadDecisionModel, testDecisionModel });
 
-  fireEvent.click(screen.getByRole('button', { name: 'Show Decision models' }));
   fireEvent.click(await screen.findByRole('button', { name: /d3-edge Not installed/ }));
   fireEvent.click(screen.getByRole('button', { name: 'Download and load d3-edge' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Disk is full');
@@ -92,7 +90,6 @@ it('asks for consent separately before downloading each Liquid model', async () 
   }));
   open({ decisionModels: async () => ({ models: [cold, omni, three] }), loadDecisionModel, testDecisionModel: vi.fn() });
   const user = userEvent.setup();
-  await user.click(screen.getByRole('button', { name: 'Show Decision models' }));
   expect(await screen.findByRole('button', { name: /d3-edge Not installed/ })).toBeVisible();
 
   await user.click(screen.getByRole('button', { name: /d1-omni-600M Not installed/ }));
@@ -130,7 +127,6 @@ it('loads installed Liquid and uninstalled D3 without asking for consent', async
     loadDecisionModel,
     testDecisionModel: vi.fn(),
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Show Decision models' }));
   fireEvent.click(await screen.findByRole('button', { name: /d3-edge Not installed/ }));
   fireEvent.click(screen.getByRole('button', { name: 'Download and load d3-edge' }));
   await screen.findByRole('button', { name: /d3-edge Loaded/ });
@@ -150,7 +146,6 @@ it('retries a catalog error, finds a model by ref and refreshes its idle residen
     .mockResolvedValueOnce({ models: [ready, { ...cold, model_ref: 'other' }] })
     .mockResolvedValue({ models: [installed] });
   open({ decisionModels, loadDecisionModel: vi.fn(), testDecisionModel: vi.fn() }, 'd3_edge');
-  fireEvent.click(screen.getByRole('button', { name: 'Show Decision models' }));
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(screen.getByRole('alert')).toHaveTextContent('Network failed');
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
@@ -185,6 +180,27 @@ it('moves speech options and independent model timeouts out of General without m
   expect(match.isGeneralShown).toBe(false);
   expect(match.engineRows).toEqual([decision]);
   expect(match.isDecisionShown).toBe(true);
+});
+
+it('switches engine tabs without showing the other settings', async () => {
+  vi.spyOn(GatewayClient.prototype, 'cachedSettings').mockReturnValue(null);
+  vi.spyOn(GatewayClient.prototype, 'settings').mockResolvedValue({
+    revision: 'tabs', groups: [{ id: 'engines', title: 'Engines', toggles: [
+      { id: 'engine_idle_d3_edge', label: 'D3 Edge idle timeout', type: 'enum', value: '1 hour', choices: ['1 hour'] },
+    ] }],
+  });
+  vi.spyOn(GatewayClient.prototype, 'capabilities').mockResolvedValue({ features: {} } as Awaited<ReturnType<GatewayClient['capabilities']>>);
+  renderOpenBands(<MachineSettings
+    gateway={{ url: 'http://tabs-test.example.com' }} speechPrefs={DEFAULT_SPEECH_PREFS}
+    onSpeechChange={async () => DEFAULT_SPEECH_PREFS} search="Engines"
+  />);
+  const tabs = within(await screen.findByRole('tablist', { name: 'Engines' }));
+  expect(tabs.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Speech', 'Generation', 'Decision', 'Idle timeout']);
+  expect(tabs.getByRole('tab', { selected: true })).toHaveTextContent('Speech');
+  expect(screen.queryByText('D3 Edge idle timeout')).toBeNull();
+  fireEvent.click(tabs.getByRole('tab', { name: 'Idle timeout' }));
+  expect(screen.getByRole('combobox', { name: 'D3 Edge idle timeout' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: /^ASR/ })).toBeNull();
 });
 
 it('saves the decision and speech idle choices by their own gateway setting IDs', async () => {

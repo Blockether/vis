@@ -36,7 +36,7 @@ import { ItemChoiceCell, ItemConfirm } from '@/components/ui/item';
 import { Text } from '@/components/ui/text';
 import { SwipeActions } from '../../components/SwipeActions';
 import { LicenceNotice } from './LicenceNotice';
-import { FormLabel, SettingsPanel } from './SettingsLayout';
+import { FormLabel } from './SettingsLayout';
 
 function speechVoiceLabel(voice: SpeechVoice): string {
   return voice.label ?? voice.id;
@@ -1097,235 +1097,231 @@ export function SpeechEnginesPanel({
       : 'This device';
 
   return (
-    <SettingsPanel title="Speech engines" isFoldable>
-      <div className="divide-y divide-edge">
-        {children}
-        {err && (
-          <div className="p-3 sm:p-4">
-            <Alert variant="destructive">{err}</Alert>
-          </div>
-        )}
-
-        <div>
-          <SettingsDisclosure
-            label="ASR"
-            value={asrLabel}
-            isOpen={open === 'asr'}
-            aria-controls="speech-asr-engines"
-            onClick={() => setOpen((current) => (current === 'asr' ? null : 'asr'))}
-          />
-          <CollapsibleContent open={open === 'asr'} id="speech-asr-engines" className="border-t border-edge-strong">
-            {asrEngines.length > 0 ? (
-              <SettingsItemList>
-                {asrEngines.map((engine) => {
-                  const reading = listening[engine.id] ?? null;
-                  return (
-                    <div key={engine.id} className="grid bg-input">
-                      <ItemChoiceCell
-                        title={gatewayEngineLabel(engine)}
-                        sub={engineWord(reading)}
-                        selected={engine.id === asrEngine}
-                        isLeaf
-                        onClick={() => void choose('asr', engine.id)}
-                      />
-                      <EngineProblem
-                        engineName={gatewayEngineName(engine)}
-                        reading={reading}
-                        isBusy={busy === `asr:${engine.id}`}
-                        onPrepare={() => void prepare('asr', engine.id)}
-                      />
-                    </div>
-                  );
-                })}
-              </SettingsItemList>
-            ) : (
-              <>
-                <p className="px-3 py-4 sm:px-4">
-                  <Text variant="description">No ASR engine is registered on this machine.</Text>
-                </p>
-                <EngineProblem
-                  engineName="ASR"
-                  reading={listening[''] ?? null}
-                  isBusy={false}
-                  onPrepare={() => undefined}
-                />
-              </>
-            )}
-          </CollapsibleContent>
+    <div className="divide-y divide-edge">
+      {children}
+      {err && (
+        <div className="p-3 sm:p-4">
+          <Alert variant="destructive">{err}</Alert>
         </div>
-
-        <div>
-          <SettingsDisclosure
-            label="TTS"
-            value={ttsLabel}
-            isOpen={open === 'tts'}
-            aria-controls="speech-tts-engines"
-            onClick={() => setOpen((current) => (current === 'tts' ? null : 'tts'))}
-          />
-          <CollapsibleContent open={open === 'tts'} id="speech-tts-engines" className="border-t border-edge-strong">
-            <section role="group" aria-label="TTS engines" className="min-w-0">
-              <SettingsItemList>
-                <div data-speech-engine="device" className="grid bg-input">
-                  <SettingsChoiceDisclosure
-                    title="This device"
-                    sub={chosenDeviceVoice?.label ?? 'system TTS'}
-                    isSelected={chosenTtsEngine === null}
-                    isOpen={openTtsSettings.has('device')}
-                    controls="speech-tts-settings-device"
-                    onSelect={() => void choose('tts', null)}
-                    onToggle={() => toggleTtsSettings('device')}
-                  />
-                  <CollapsibleContent open={openTtsSettings.has('device')} id="speech-tts-settings-device" className="grid">
-                    {voices === null && (
-                      <div className="border-t border-edge-strong px-3 py-4 sm:px-4">
-                        <Text as="p" variant="description">
-                          Asking this device what it can speak in…
-                        </Text>
-                      </div>
-                    )}
-                    {voices !== null && voices.length === 0 && (
-                      <div className="border-t border-edge-strong px-3 py-4 sm:px-4">
-                        <Text as="p" variant="description">
-                          This device has no system TTS engine installed.
-                        </Text>
-                      </div>
-                    )}
-                    {voices !== null && voices.length > 0 && (
-                      <SettingsChoiceGroup label="Voices" isNested>
-                        <div className="grid grid-cols-1 gap-px bg-edge">
-                          <ItemChoiceCell
-                            title="System default"
-                            sub="the voice this device prefers"
-                            selected={prefs.deviceVoice === null}
-                            isLeaf
-                            leadingAction={{
-                              label:
-                                playingDeviceVoice === null
-                                  ? 'Stop the sample of System default'
-                                  : 'Play a sample of System default',
-                              icon:
-                                playingDeviceVoice === null ? (
+      )}
+      <div>
+        <SettingsDisclosure
+          label="ASR"
+          value={asrLabel}
+          isOpen={open === 'asr'}
+          aria-controls="speech-asr-engines"
+          onClick={() => setOpen((current) => (current === 'asr' ? null : 'asr'))}
+        />
+        <CollapsibleContent open={open === 'asr'} id="speech-asr-engines" className="border-t border-edge-strong">
+          {asrEngines.length > 0 ? (
+            <SettingsItemList>
+              {asrEngines.map((engine) => {
+                const reading = listening[engine.id] ?? null;
+                return (
+                  <div key={engine.id} className="grid bg-input">
+                    <ItemChoiceCell
+                      title={gatewayEngineLabel(engine)}
+                      sub={engineWord(reading)}
+                      selected={engine.id === asrEngine}
+                      isLeaf
+                      onClick={() => void choose('asr', engine.id)}
+                    />
+                    <EngineProblem
+                      engineName={gatewayEngineName(engine)}
+                      reading={reading}
+                      isBusy={busy === `asr:${engine.id}`}
+                      onPrepare={() => void prepare('asr', engine.id)}
+                    />
+                  </div>
+                );
+              })}
+            </SettingsItemList>
+          ) : (
+            <>
+              <p className="px-3 py-4 sm:px-4">
+                <Text variant="description">No ASR engine is registered on this machine.</Text>
+              </p>
+              <EngineProblem
+                engineName="ASR"
+                reading={listening[''] ?? null}
+                isBusy={false}
+                onPrepare={() => undefined}
+              />
+            </>
+          )}
+        </CollapsibleContent>
+      </div>
+      <div>
+        <SettingsDisclosure
+          label="TTS"
+          value={ttsLabel}
+          isOpen={open === 'tts'}
+          aria-controls="speech-tts-engines"
+          onClick={() => setOpen((current) => (current === 'tts' ? null : 'tts'))}
+        />
+        <CollapsibleContent open={open === 'tts'} id="speech-tts-engines" className="border-t border-edge-strong">
+          <section role="group" aria-label="TTS engines" className="min-w-0">
+            <SettingsItemList>
+              <div data-speech-engine="device" className="grid bg-input">
+                <SettingsChoiceDisclosure
+                  title="This device"
+                  sub={chosenDeviceVoice?.label ?? 'system TTS'}
+                  isSelected={chosenTtsEngine === null}
+                  isOpen={openTtsSettings.has('device')}
+                  controls="speech-tts-settings-device"
+                  onSelect={() => void choose('tts', null)}
+                  onToggle={() => toggleTtsSettings('device')}
+                />
+                <CollapsibleContent open={openTtsSettings.has('device')} id="speech-tts-settings-device" className="grid">
+                  {voices === null && (
+                    <div className="border-t border-edge-strong px-3 py-4 sm:px-4">
+                      <Text as="p" variant="description">
+                        Asking this device what it can speak in…
+                      </Text>
+                    </div>
+                  )}
+                  {voices !== null && voices.length === 0 && (
+                    <div className="border-t border-edge-strong px-3 py-4 sm:px-4">
+                      <Text as="p" variant="description">
+                        This device has no system TTS engine installed.
+                      </Text>
+                    </div>
+                  )}
+                  {voices !== null && voices.length > 0 && (
+                    <SettingsChoiceGroup label="Voices" isNested>
+                      <div className="grid grid-cols-1 gap-px bg-edge">
+                        <ItemChoiceCell
+                          title="System default"
+                          sub="the voice this device prefers"
+                          selected={prefs.deviceVoice === null}
+                          isLeaf
+                          leadingAction={{
+                            label:
+                              playingDeviceVoice === null
+                                ? 'Stop the sample of System default'
+                                : 'Play a sample of System default',
+                            icon:
+                              playingDeviceVoice === null ? (
+                                <StopIcon className="size-3" />
+                              ) : (
+                                <PlayIcon className="size-3" />
+                              ),
+                            onClick: () => {
+                              if (playingDeviceVoice === null) cancelDeviceAudition();
+                              else void playDeviceVoice(null);
+                            },
+                          }}
+                          onClick={() =>
+                            void chooseDeviceSetting(() => setSpeechDeviceVoice(null))
+                          }
+                        />
+                        {deviceList.map((voice) => {
+                          const isPlaying = playingDeviceVoice === voice.id;
+                          return (
+                            <ItemChoiceCell
+                              key={voice.id}
+                              title={voice.label}
+                              sub={[voice.language, voice.isDefault ? 'device default' : null]
+                                .filter(Boolean)
+                                .join(' · ')}
+                              selected={prefs.deviceVoice === voice.id}
+                              isLeaf
+                              leadingAction={{
+                                label: isPlaying
+                                  ? `Stop the sample of ${voice.label}`
+                                  : `Play a sample of ${voice.label}`,
+                                icon: isPlaying ? (
                                   <StopIcon className="size-3" />
                                 ) : (
                                   <PlayIcon className="size-3" />
                                 ),
-                              onClick: () => {
-                                if (playingDeviceVoice === null) cancelDeviceAudition();
-                                else void playDeviceVoice(null);
-                              },
-                            }}
-                            onClick={() =>
-                              void chooseDeviceSetting(() => setSpeechDeviceVoice(null))
-                            }
-                          />
-                          {deviceList.map((voice) => {
-                            const isPlaying = playingDeviceVoice === voice.id;
-                            return (
-                              <ItemChoiceCell
-                                key={voice.id}
-                                title={voice.label}
-                                sub={[voice.language, voice.isDefault ? 'device default' : null]
-                                  .filter(Boolean)
-                                  .join(' · ')}
-                                selected={prefs.deviceVoice === voice.id}
-                                isLeaf
-                                leadingAction={{
-                                  label: isPlaying
-                                    ? `Stop the sample of ${voice.label}`
-                                    : `Play a sample of ${voice.label}`,
-                                  icon: isPlaying ? (
-                                    <StopIcon className="size-3" />
-                                  ) : (
-                                    <PlayIcon className="size-3" />
-                                  ),
-                                  onClick: () => {
-                                    if (isPlaying) cancelDeviceAudition();
-                                    else void playDeviceVoice(voice.id);
-                                  },
-                                }}
-                                onClick={() =>
-                                  void chooseDeviceSetting(() => setSpeechDeviceVoice(voice.id))
-                                }
-                              />
-                            );
-                          })}
-                        </div>
-                        {voiceDownloadGuidance && (
-                          <div className="border-t border-edge-strong p-3 sm:p-4">
-                            <Text as="p" variant="description">
-                              {voiceDownloadGuidance}
-                            </Text>
-                          </div>
-                        )}
-                      </SettingsChoiceGroup>
-                    )}
-                    <SettingsChoiceGroup label="Speech rate" isNested>
-                      <div className="grid grid-cols-3 gap-px bg-edge">
-                        {SPEECH_RATES.map((rate) => (
-                          <ItemChoiceCell
-                            key={rate}
-                            title={`${rate}×`}
-                            sub={SPEECH_RATE_WORDS[String(rate)] ?? 'speed'}
-                            selected={prefs.rate === rate}
-                            onClick={() => void chooseDeviceSetting(() => setSpeechRate(rate))}
-                          />
-                        ))}
+                                onClick: () => {
+                                  if (isPlaying) cancelDeviceAudition();
+                                  else void playDeviceVoice(voice.id);
+                                },
+                              }}
+                              onClick={() =>
+                                void chooseDeviceSetting(() => setSpeechDeviceVoice(voice.id))
+                              }
+                            />
+                          );
+                        })}
                       </div>
+                      {voiceDownloadGuidance && (
+                        <div className="border-t border-edge-strong p-3 sm:p-4">
+                          <Text as="p" variant="description">
+                            {voiceDownloadGuidance}
+                          </Text>
+                        </div>
+                      )}
                     </SettingsChoiceGroup>
-                    {ttsEngines.length === 0 && (
-                      <EngineProblem
-                        engineName="TTS"
-                        reading={speaking[''] ?? null}
-                        isBusy={false}
-                        onPrepare={() => undefined}
-                      />
-                    )}
-                  </CollapsibleContent>
-                </div>
-                {ttsEngines.map((engine) => {
-                  const reading = speaking[engine.id] ?? null;
-                  const isSelected = engine.id === chosenTtsEngine;
-                  const isSettingsOpen = openTtsSettings.has(engine.id);
-                  const settingsId = `speech-tts-settings-${engine.id}`;
-                  return (
-                    <div key={engine.id} data-speech-engine={engine.id} className="grid bg-input">
-                      <SettingsChoiceDisclosure
-                        title={gatewayEngineLabel(engine)}
-                        sub={engineWord(reading)}
-                        isSelected={isSelected}
-                        isOpen={isSettingsOpen}
-                        controls={settingsId}
-                        onSelect={() => void choose('tts', engine.id)}
-                        onToggle={() => toggleTtsSettings(engine.id)}
-                      />
-                      <CollapsibleContent open={isSettingsOpen} id={settingsId} className="grid">
-                        <EngineProblem
-                          engineName={gatewayEngineName(engine)}
-                          reading={reading}
-                          isBusy={busy === `tts:${engine.id}`}
-                          onPrepare={(isLicenseAccepted) =>
-                            void prepare('tts', engine.id, isLicenseAccepted)
-                          }
+                  )}
+                  <SettingsChoiceGroup label="Speech rate" isNested>
+                    <div className="grid grid-cols-3 gap-px bg-edge">
+                      {SPEECH_RATES.map((rate) => (
+                        <ItemChoiceCell
+                          key={rate}
+                          title={`${rate}×`}
+                          sub={SPEECH_RATE_WORDS[String(rate)] ?? 'speed'}
+                          selected={prefs.rate === rate}
+                          onClick={() => void chooseDeviceSetting(() => setSpeechRate(rate))}
                         />
-                        {/* Voices belong to a downloaded model. Until it is ready, the
-                            engine row offers only its download. */}
-                        {reading?.state?.status === 'ready' && (
-                          <VoicesPanel
-                            client={client}
-                            prefs={prefs}
-                            engine={engine.id}
-                            onChange={onChange}
-                          />
-                        )}
-                      </CollapsibleContent>
+                      ))}
                     </div>
-                  );
-                })}
-              </SettingsItemList>
-            </section>
-          </CollapsibleContent>
-        </div>
+                  </SettingsChoiceGroup>
+                  {ttsEngines.length === 0 && (
+                    <EngineProblem
+                      engineName="TTS"
+                      reading={speaking[''] ?? null}
+                      isBusy={false}
+                      onPrepare={() => undefined}
+                    />
+                  )}
+                </CollapsibleContent>
+              </div>
+              {ttsEngines.map((engine) => {
+                const reading = speaking[engine.id] ?? null;
+                const isSelected = engine.id === chosenTtsEngine;
+                const isSettingsOpen = openTtsSettings.has(engine.id);
+                const settingsId = `speech-tts-settings-${engine.id}`;
+                return (
+                  <div key={engine.id} data-speech-engine={engine.id} className="grid bg-input">
+                    <SettingsChoiceDisclosure
+                      title={gatewayEngineLabel(engine)}
+                      sub={engineWord(reading)}
+                      isSelected={isSelected}
+                      isOpen={isSettingsOpen}
+                      controls={settingsId}
+                      onSelect={() => void choose('tts', engine.id)}
+                      onToggle={() => toggleTtsSettings(engine.id)}
+                    />
+                    <CollapsibleContent open={isSettingsOpen} id={settingsId} className="grid">
+                      <EngineProblem
+                        engineName={gatewayEngineName(engine)}
+                        reading={reading}
+                        isBusy={busy === `tts:${engine.id}`}
+                        onPrepare={(isLicenseAccepted) =>
+                          void prepare('tts', engine.id, isLicenseAccepted)
+                        }
+                      />
+                      {/* Voices belong to a downloaded model. Until it is ready, the
+                          engine row offers only its download. */}
+                      {reading?.state?.status === 'ready' && (
+                        <VoicesPanel
+                          client={client}
+                          prefs={prefs}
+                          engine={engine.id}
+                          onChange={onChange}
+                        />
+                      )}
+                    </CollapsibleContent>
+                  </div>
+                );
+              })}
+            </SettingsItemList>
+          </section>
+        </CollapsibleContent>
       </div>
-    </SettingsPanel>
+    </div>
   );
 }

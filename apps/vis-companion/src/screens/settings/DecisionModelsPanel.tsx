@@ -9,7 +9,6 @@ import type { GatewayClient } from '../../lib/gateway';
 import type { DecisionModel } from '../../lib/types';
 import { LicenceNotice } from './LicenceNotice';
 import { matchesEngineModel } from './engine-model-search';
-import { SettingsPanel } from './SettingsLayout';
 import { SettingsChoiceDisclosure, SettingsItemList } from './SettingsSection';
 
 const RESIDENCY_POLL_MS = 5_000;
@@ -117,90 +116,87 @@ export function DecisionModelsPanel({ client, search }: {
   }
 
   const matches = models?.filter((model) => matchesEngineModel(model.model_ref, search));
-  if (search && matches?.length === 0 && !catalogError) return null;
 
   return (
-    <SettingsPanel title="Decision models" isFoldable>
-      <SettingsItemList>
-        {catalogError ? (
-          <div className="space-y-2 px-3 py-2 sm:px-4">
-            <Alert variant="destructive" role="alert">{catalogError}</Alert>
-            <Button size="panel" variant="outline" onClick={() => {
-              setCatalogError(null);
-              setRefresh((current) => current + 1);
-            }}>Retry</Button>
+    <SettingsItemList>
+      {catalogError ? (
+        <div className="space-y-2 px-3 py-2 sm:px-4">
+          <Alert variant="destructive" role="alert">{catalogError}</Alert>
+          <Button size="panel" variant="outline" onClick={() => {
+            setCatalogError(null);
+            setRefresh((current) => current + 1);
+          }}>Retry</Button>
+        </div>
+      ) : !models ? (
+        <Text as="p" role="status" variant="description" className="px-3 py-2 sm:px-4">Checking decision models…</Text>
+      ) : matches?.length === 0 ? (
+        <Text as="p" variant="description" className="px-3 py-2 sm:px-4">No decision models on this machine.</Text>
+      ) : null}
+      {matches?.map((model) => {
+        const stage = activity[model.model_ref];
+        const kind = stage && 'kind' in stage ? stage.kind : null;
+        const busy = Boolean(kind) || model.residency === 'loading';
+        const loadLabel = model.installed ? 'Load' : 'Download and load';
+        const hasLicense = Boolean(model.license || model.license_url || model.notice);
+        const needsConsent = !model.installed && model.model_ref !== 'd3-edge' && hasLicense;
+        const isConfirming = needsConsent && stage && 'confirmLicense' in stage;
+        const question = `Accept ${model.license ?? 'these terms'} and download ${model.model_ref}?`;
+        const isOpen = openModels.has(model.model_ref);
+        const detailId = `${listId}-${model.model_ref}`;
+        const status = kind === 'load'
+          ? (model.installed ? 'Loading…' : 'Downloading and loading…')
+          : residencyLabel(model);
+        return (
+          <div key={model.model_ref} data-decision-model={model.model_ref} className="grid bg-input">
+            <SettingsChoiceDisclosure
+              title={model.model_ref}
+              sub={status}
+              isOpen={isOpen}
+              controls={detailId}
+              onToggle={() => {
+                if (isOpen && isConfirming) updateActivity(model.model_ref, null);
+                toggleModel(model.model_ref);
+              }}
+            />
+            <CollapsibleContent open={isOpen} id={detailId} className="space-y-2 border-t border-edge-strong px-3 py-3 sm:px-4">
+              {hasLicense && (
+                <LicenceNotice notice={model.notice} licence={model.license} licenceUrl={model.license_url} />
+              )}
+              {model.residency !== 'ready' && isConfirming && (
+                <ItemConfirm
+                  question={question}
+                  cost={question}
+                  keepLabel="Cancel"
+                  confirmLabel="Accept and download"
+                  confirmOnEnter={false}
+                  isBusy={busy}
+                  onKeep={() => updateActivity(model.model_ref, null)}
+                  onConfirm={() => void load(model.model_ref, true)}
+                />
+              )}
+              <div className="flex flex-wrap gap-2 empty:hidden">
+                {model.residency !== 'ready' && !isConfirming && (
+                  <Button aria-label={`${loadLabel} ${model.model_ref}`}
+                    aria-busy={kind === 'load'} disabled={busy} onClick={() => {
+                      if (needsConsent) updateActivity(model.model_ref, { confirmLicense: true });
+                      else void load(model.model_ref);
+                    }}>
+                    {loadLabel}
+                  </Button>
+                )}
+                {model.installed && (
+                  <Button size="panel" variant="outline" aria-label={`Test ${model.model_ref}`}
+                    aria-busy={kind === 'test'} disabled={busy} onClick={() => void test(model.model_ref)}>
+                    {kind === 'test' ? 'Testing…' : 'Test'}
+                  </Button>
+                )}
+              </div>
+              {stage && 'error' in stage && <Alert variant="destructive" role="alert">{stage.error}</Alert>}
+              {stage && 'choice' in stage && <Text as="p" role="status" variant="description">Test result: {stage.choice}</Text>}
+            </CollapsibleContent>
           </div>
-        ) : !models ? (
-          <Text as="p" role="status" variant="description" className="px-3 py-2 sm:px-4">Checking decision models…</Text>
-        ) : matches?.length === 0 ? (
-          <Text as="p" variant="description" className="px-3 py-2 sm:px-4">No decision models on this machine.</Text>
-        ) : null}
-        {matches?.map((model) => {
-          const stage = activity[model.model_ref];
-          const kind = stage && 'kind' in stage ? stage.kind : null;
-          const busy = Boolean(kind) || model.residency === 'loading';
-          const loadLabel = model.installed ? 'Load' : 'Download and load';
-          const hasLicense = Boolean(model.license || model.license_url || model.notice);
-          const needsConsent = !model.installed && model.model_ref !== 'd3-edge' && hasLicense;
-          const isConfirming = needsConsent && stage && 'confirmLicense' in stage;
-          const question = `Accept ${model.license ?? 'these terms'} and download ${model.model_ref}?`;
-          const isOpen = openModels.has(model.model_ref);
-          const detailId = `${listId}-${model.model_ref}`;
-          const status = kind === 'load'
-            ? (model.installed ? 'Loading…' : 'Downloading and loading…')
-            : residencyLabel(model);
-          return (
-            <div key={model.model_ref} data-decision-model={model.model_ref} className="grid bg-input">
-              <SettingsChoiceDisclosure
-                title={model.model_ref}
-                sub={status}
-                isOpen={isOpen}
-                controls={detailId}
-                onToggle={() => {
-                  if (isOpen && isConfirming) updateActivity(model.model_ref, null);
-                  toggleModel(model.model_ref);
-                }}
-              />
-              <CollapsibleContent open={isOpen} id={detailId} className="space-y-2 border-t border-edge-strong px-3 py-3 sm:px-4">
-                {hasLicense && (
-                  <LicenceNotice notice={model.notice} licence={model.license} licenceUrl={model.license_url} />
-                )}
-                {model.residency !== 'ready' && isConfirming && (
-                  <ItemConfirm
-                    question={question}
-                    cost={question}
-                    keepLabel="Cancel"
-                    confirmLabel="Accept and download"
-                    confirmOnEnter={false}
-                    isBusy={busy}
-                    onKeep={() => updateActivity(model.model_ref, null)}
-                    onConfirm={() => void load(model.model_ref, true)}
-                  />
-                )}
-                <div className="flex flex-wrap gap-2 empty:hidden">
-                  {model.residency !== 'ready' && !isConfirming && (
-                    <Button aria-label={`${loadLabel} ${model.model_ref}`}
-                      aria-busy={kind === 'load'} disabled={busy} onClick={() => {
-                        if (needsConsent) updateActivity(model.model_ref, { confirmLicense: true });
-                        else void load(model.model_ref);
-                      }}>
-                      {loadLabel}
-                    </Button>
-                  )}
-                  {model.installed && (
-                    <Button size="panel" variant="outline" aria-label={`Test ${model.model_ref}`}
-                      aria-busy={kind === 'test'} disabled={busy} onClick={() => void test(model.model_ref)}>
-                      {kind === 'test' ? 'Testing…' : 'Test'}
-                    </Button>
-                  )}
-                </div>
-                {stage && 'error' in stage && <Alert variant="destructive" role="alert">{stage.error}</Alert>}
-                {stage && 'choice' in stage && <Text as="p" role="status" variant="description">Test result: {stage.choice}</Text>}
-              </CollapsibleContent>
-            </div>
-          );
-        })}
-      </SettingsItemList>
-    </SettingsPanel>
+        );
+      })}
+    </SettingsItemList>
   );
 }

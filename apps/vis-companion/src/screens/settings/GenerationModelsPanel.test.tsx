@@ -15,7 +15,6 @@ function openPanel(generationModels: () => Promise<GenerationCatalog>) {
   render(<SettingsSection title="Engines" defaultOpen>
     <GenerationModelsPanel client={{ generationModels }} />
   </SettingsSection>);
-  fireEvent.click(screen.getByRole('button', { name: 'Show Generation models' }));
 }
 
 it('refreshes an empty catalog and shows detected devices and media support', async () => {
