@@ -11,7 +11,17 @@ vi.mock('../lib/voice', async (importOriginal) => ({
   startWavRecording: vi.fn(),
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+it('keeps only file uploads on an insecure page', () => {
+  vi.stubGlobal('isSecureContext', false);
+  harness();
+  expect(screen.getByLabelText('Attach files')).toBeEnabled();
+  expect(screen.queryByLabelText('Dictate')).toBeNull();
+});
 
 function recorder(overrides: Partial<WavRecording> = {}): WavRecording {
   return {

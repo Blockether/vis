@@ -6,7 +6,7 @@ import { startWavRecording, type WavRecording } from '../lib/voice';
 import { MicIcon, PlusIcon } from './icons';
 import { Button } from '@/components/ui/button';
 
-/** Where the microphone is: the two icons at rest are the only other state. */
+/** Where the microphone is during dictation. */
 type QueueEditPhase = 'idle' | 'starting' | 'recording' | 'transcribing';
 
 export type QueueEditToolsProps = {
@@ -25,7 +25,7 @@ export type QueueEditToolsProps = {
  * The queue edit popup's own attach and dictate controls. They belong to the row
  * being edited, not to the composer: the files and the words go back to that row
  * through the callbacks, so nothing here writes the main draft. The component
- * renders at rest as exactly two quiet icons and nothing else.
+ * shows dictation only on secure pages.
  */
 export function QueueEditTools({
   client,
@@ -142,17 +142,19 @@ export function QueueEditTools({
       >
         <PlusIcon className="size-4" />
       </Button>
-      <Button
-        variant="ghost"
-        size="icon"
-        onMouseDown={keepKeyboard}
-        disabled={waiting}
-        aria-label={recordingNow ? 'Finish dictation' : 'Dictate'}
-        title={recordingNow ? 'Finish dictation' : 'Dictate'}
-        onClick={() => void dictate()}
-      >
-        <MicIcon className="size-4" />
-      </Button>
+      {window.isSecureContext !== false && (
+        <Button
+          variant="ghost"
+          size="icon"
+          onMouseDown={keepKeyboard}
+          disabled={waiting}
+          aria-label={recordingNow ? 'Finish dictation' : 'Dictate'}
+          title={recordingNow ? 'Finish dictation' : 'Dictate'}
+          onClick={() => void dictate()}
+        >
+          <MicIcon className="size-4" />
+        </Button>
+      )}
     </>
   );
 }

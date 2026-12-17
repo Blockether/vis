@@ -41,6 +41,13 @@ function renderRecorder(video = false) {
   return { submitTurn, transcribeVoice, setSessionModel, stageTurnAttachment };
 }
 
+it('keeps file uploads but hides recording on an insecure page', async () => {
+  vi.stubGlobal('isSecureContext', false);
+  renderRecorder(true);
+  await screen.findByLabelText('Choose attachment files');
+  expect(screen.queryAllByRole('button', { name: /^Record / })).toHaveLength(0);
+});
+
 it('records with no voice service and sends native audio without dictation', async () => {
   const { submitTurn, transcribeVoice, stageTurnAttachment } = renderRecorder();
   fireEvent.click(await screen.findByRole('button', { name: 'Record audio' }));

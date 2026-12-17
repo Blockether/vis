@@ -1680,9 +1680,11 @@ export function SessionScreen({
   const [dropActive, setDropActive] = useState(false);
   // Seeded from the same cached capabilities as the composer above, so the mic
   // button is there on the first frame instead of arriving a round-trip late.
-  const [voiceSupported, setVoiceSupported] = useState(
+  const securePage = window.isSecureContext !== false;
+  const [voiceEnabled, setVoiceEnabled] = useState(
     () => client.cachedCapabilities()?.features.voice.enabled ?? false,
   );
+  const voiceSupported = securePage && voiceEnabled;
   const [voiceModel, setVoiceModel] = useState<VoiceModelState | null>(
     () => client.cachedCapabilities()?.features.voice.model ?? null,
   );
@@ -3044,7 +3046,7 @@ export function SessionScreen({
     void probe()
       .then(({ next, model }) => {
         if (!active) return;
-        setVoiceSupported(next.features.voice.enabled);
+        setVoiceEnabled(next.features.voice.enabled);
         setVoiceModel(model);
       })
       .catch(() =>
@@ -3053,7 +3055,7 @@ export function SessionScreen({
             if (!active) return;
             // An ANSWER of `unavailable` is the gateway saying it has no voice
             // extension — that one is authoritative and does hide the mic.
-            setVoiceSupported(model.status !== 'unavailable');
+            setVoiceEnabled(model.status !== 'unavailable');
             setVoiceModel(model);
           })
           .catch(() => {
@@ -3062,7 +3064,7 @@ export function SessionScreen({
             // network, not about the gateway's features. Keep the last answer this
             // gateway actually gave instead of inventing "voice is gone".
             const cached = client.cachedCapabilities()?.features.voice;
-            setVoiceSupported(cached?.enabled ?? false);
+            setVoiceEnabled(cached?.enabled ?? false);
             setVoiceModel(cached?.model ?? { status: 'unavailable' });
           }),
       );
@@ -4330,10 +4332,10 @@ export function SessionScreen({
   }), [modelFleet, activeProvider]);
   const currentRecorder = recordingModels.find((route) => route.provider === (activeProvider ?? modelProvider?.id)
     && route.model === (selectedModel ?? modelProvider?.default_model));
-  const nativeAudio = !!currentRecorder?.inputs.has('audio') && !!advertisedAttachmentLimits?.maxAudioBytes
+  const nativeAudio = securePage && !!currentRecorder?.inputs.has('audio') && !!advertisedAttachmentLimits?.maxAudioBytes
     && advertisedAttachmentLimits.mediaTypes.includes('audio/wav');
   const needsAudio = attachments.some((file) => file.native_input && file.media_type.startsWith('audio/'));
-  const videoRoute = advertisedAttachmentLimits?.maxVideoBytes && advertisedAttachmentLimits.mediaTypes.includes('video/mp4')
+  const videoRoute = securePage && advertisedAttachmentLimits?.maxVideoBytes && advertisedAttachmentLimits.mediaTypes.includes('video/mp4')
     ? currentRecorder?.inputs.has('video') ? currentRecorder : recordingModels.find((route) =>
       route.inputs.has('video') && (!needsAudio || route.inputs.has('audio')))
     : undefined;
@@ -7251,16 +7253,16 @@ export function SessionScreen({
 
                 {(composerNotice ||
                   voiceStarting ||
-                  voiceModel?.status === 'downloading' ||
+                  (securePage && voiceModel?.status === 'downloading') ||
                   (voiceRequested && voiceModel?.status !== 'ready')) && (
-                  <div className="pointer-events-none absolute bottom-full left-0 mb-3 flex max-w-full items-center gap-1.5 whitespace-pre-line border border-dialog-edge bg-panel px-2 py-1 font-mono text-chip text-dialog-hint shadow-float transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none">
+                  <div className="pointer-events-none absolute bottom-full left-0 mb-2 flex max-w-full items-center gap-1 whitespace-pre-line border border-dialog-edge bg-panel px-1.5 py-0.5 font-mono text-chip text-dialog-hint transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none">
                     {composerNotice ? (
                       <>
                         <span className="min-w-0 break-words">{composerNotice}</span>
                         <CloseButton
                           type="button"
                           size="sm"
-                          className="pointer-events-auto shrink-0"
+                          className="pointer-events-auto size-5 mouse:size-5"
                           aria-label="Dismiss notice"
                           onMouseDown={keepKeyboard}
                           onClick={() => setComposerNotice(null)}
