@@ -161,6 +161,8 @@ describe('a desk keeps the list beside the conversation', () => {
     fireEvent.click(screen.getByText('Alpha one'));
     await screen.findByLabelText('Message Vis');
     expect(screen.getByRole('button', { name: 'Back to sessions' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Previous session' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Next session' })).toBeDisabled();
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: 'Open preferences' })).toBeNull(),
     );

@@ -1,7 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { GOAL_STATUSES } from '../lib/gateway-vocabulary.generated';
 import type { SessionGoal } from '../lib/types';
-import { SwipeTitle } from './SwipeTitle';
 import { PathStep, type AgentPath } from './AgentCrumb';
 import { menuPosition, type AnchorBox, type MenuPosition } from '../lib/anchored-menu';
 import { useDeskRail } from '../lib/fit-rows';
@@ -99,7 +98,6 @@ export type SessionHeaderModel = Readonly<{
   /** The path of a subagent session from its leader. It replaces the title, like the TUI header. */
   agentPath?: AgentPath;
   sessionId: string;
-  swipeKey?: string;
   connected: boolean;
   goal?: SessionGoal | null;
   artifacts: Readonly<{ count: number; hasHistory?: boolean; isOpen: boolean }>;
@@ -236,13 +234,11 @@ export function SessionHeader({
       data-session-header
       className={`group/parent z-10 min-h-11 gap-0 mouse:min-h-9 ${sessionBarClass()}`}
     >
-      {navigation}
       {!isDesk && !backToParent && <BackButton label="Back to sessions" onClick={commands.back} />}
       {backToParent && <ParentMark onClick={backToParent} />}
-      <SwipeTitle
-        swipeKey={model.swipeKey}
-        menuOpen={menu !== null || commands.find?.isOpen === true}
-        className={`flex min-w-0 flex-1 flex-col justify-center ${backToParent ? '' : 'pl-4'} pr-4 py-1 mouse:py-0`}
+      {navigation}
+      <div
+        className={`flex min-w-0 flex-1 flex-col justify-center ${backToParent && !navigation ? '' : 'pl-1 mouse:pl-4'} pr-1 mouse:pr-4 py-1 mouse:py-0`}
       >
         <h1 className="truncate text-title font-semibold text-white mouse:text-body">
           {/* A subagent session names its path from the leader instead of its title, and the
@@ -281,8 +277,8 @@ export function SessionHeader({
             )}
           </div>
         )}
-      </SwipeTitle>
-      <div className="flex min-w-0 shrink items-center gap-2 self-center pl-1 pr-[max(1rem,env(safe-area-inset-right))]">
+      </div>
+      <div className="flex min-w-0 shrink items-center mouse:gap-2 self-center pl-1 pr-[max(1rem,env(safe-area-inset-right))]">
         {commands.find && (
           <Button size="icon" variant="ghost" aria-label="Find in transcript" aria-expanded={commands.find.isOpen} onClick={commands.find.open}>
             <SearchIcon className="size-3.5" />

@@ -55,9 +55,8 @@ import {
   isLocalPaired,
   useLocalEngine,
 } from './lib/local-engine';
-import { isIosAppOnMac, isIosNativeApp, shellHost } from './lib/host';
-import { RecentContext, type RecentSource } from './lib/session-recents';
-import { identityPatch, sessionRowKey } from './lib/fleet';
+import { isIosNativeApp } from './lib/host';
+import { identityPatch } from './lib/fleet';
 import { machineOutage } from './lib/fleet-outage';
 import { onAway, onWake, onWakeThrottled } from './lib/wake';
 import {
@@ -374,12 +373,6 @@ function SessionPane({ paneRef, className, isHeld, isBackground = false, childre
   );
 }
 
-function useSessionSwipes(screen: ShellScreen, searching: boolean, recording: boolean) {
-  const source = useRef<RecentSource | null>(null);
-  if (screen !== 'session' || searching || recording || shellHost() !== 'native' || isIosAppOnMac()) return;
-  return source;
-}
-
 interface AppProps {
   launch?: WebLaunch | null;
 }
@@ -610,13 +603,14 @@ export function App({ launch = null }: AppProps = {}) {
 
   // Session switches replace the browser URL. Keep a separate cursor so browser
   // Back still leaves the transcript, and never store credentials in the trail.
-  const [trail, setTrail] = useState<{ visits: { url: string; sid: string }[]; index: number }>({ visits: [], index: -1 });
+  type Visit = Pick<GatewayConn, 'url' | 'id'> & { sid: string; from?: string; council?: boolean };
+  const [trail, setTrail] = useState<{ visits: Visit[]; index: number }>({ visits: [], index: -1 });
   const openGatewaySession = useCallback((...args: Parameters<typeof activateSession>) => {
-    const [{ url }, sid] = args;
+    const [{ url, id }, sid, , , from, council] = args;
     setTrail((previous) => {
       const current = previous.visits[previous.index];
-      if (current?.url === url && current.sid === sid) return previous;
-      const visits = previous.visits.slice(0, previous.index + 1).concat({ url, sid }).slice(-100);
+      if (current?.url === url && current.sid === sid && (!id || !current.id || current.id === id)) return previous;
+      const visits = previous.visits.slice(0, previous.index + 1).concat({ url, id, sid, from, council }).slice(-100);
       return { visits, index: visits.length - 1 };
     });
     activateSession(...args);
@@ -626,13 +620,24 @@ export function App({ launch = null }: AppProps = {}) {
     const { visits, index } = trail;
     for (let i = index + direction; i >= 0 && i < visits.length; i += direction) {
       const visit = visits[i];
-      const conn = conns.find((candidate) => candidate.url === visit.url);
-      if (!conn) continue;
-      return () => {
-        setTrail({ visits, index: i });
-        activateSession(conn, visit.sid);
+      const conn = conns.find((candidate) => visit.id && candidate.id
+        ? candidate.id === visit.id : candidate.url === visit.url);
+      if (!conn || (openTarget?.sid === visit.sid && openTarget.conn.url === conn.url)) continue;
+      return {
+        sid: visit.sid,
+        url: conn.url,
+        open: () => {
+          setTrail((current) => ({ ...current, index: i }));
+          activateSession(conn, visit.sid, false, undefined, visit.from, visit.council);
+        },
       };
     }
+  }
+  const previousSession = sessionStep(-1);
+  const nextSession = sessionStep(1);
+  function returnToSession(conn: GatewayConn, sid: string) {
+    if (previousSession?.url === conn.url && previousSession.sid === sid) previousSession.open();
+    else openGatewaySession(conn, sid);
   }
 
   // Opening a session from the LIST is the moment a parked share gets its
@@ -871,10 +876,10 @@ export function App({ launch = null }: AppProps = {}) {
     ? openTarget.sid in parents ? parents[openTarget.sid] : (openTarget.from ?? null)
     : null;
   const [backSid, setBackSid] = useState<string | null>(null);
-  const goBack = useCallback(() => {
-    if (openTarget && backSid) openGatewaySession(openTarget.conn, backSid);
+  function goBack() {
+    if (openTarget && backSid) returnToSession(openTarget.conn, backSid);
     else leaveSession();
-  }, [openTarget, backSid, openGatewaySession, leaveSession]);
+  }
 
   // Android's hardware/gesture back. Registering a listener REPLACES Capacitor's
   // default, which is `history.back()` — the thing that did nothing here. One
@@ -1462,7 +1467,6 @@ export function App({ launch = null }: AppProps = {}) {
     tab,
   });
 
-  const swipeSource = useSessionSwipes(shellView, searching, isLiveVoiceActive(voice));
 
   // THE WAY BACK IS ALSO A STROKE. On a phone the transcript IS the screen, so a
   // finger drawn in from its leading edge takes the same step the header's arrow
@@ -1555,17 +1559,15 @@ export function App({ launch = null }: AppProps = {}) {
     !(shellView === 'session' && openTarget && isLiveVoiceOf(voice, normalizeBase(openTarget.conn.url), openTarget.sid));
   // The pane under the open one: its parent, or until that is known, the session that opened it.
   const isScreenUp = shellView === 'session' && !!openTarget && !!client && !!subscriptions;
-  const previousSession = canSplit && isScreenUp ? sessionStep(-1) : undefined;
-  const nextSession = canSplit && isScreenUp ? sessionStep(1) : undefined;
-  const navigation = canSplit && (
-    <div className="flex shrink-0 items-center pl-2">
-      <SidebarToggle open={isSidebarShown} onOpenChange={toggleSidebar} />
+  const navigation = (
+    <div className={`flex shrink-0 items-center mouse:gap-2 ${canSplit ? 'pl-2.5' : ''}`}>
+      {canSplit && <SidebarToggle className="mouse:w-7" open={isSidebarShown} onOpenChange={toggleSidebar} />}
       <Button size="icon" variant="ghost" aria-label="Previous session" title="Previous session"
-        disabled={!previousSession} onClick={previousSession}>
+        disabled={!isScreenUp || !previousSession} onClick={previousSession?.open}>
         <KeyArrowIcon direction="left" className="size-4" />
       </Button>
       <Button size="icon" variant="ghost" aria-label="Next session" title="Next session"
-        disabled={!nextSession} onClick={nextSession}>
+        disabled={!isScreenUp || !nextSession} onClick={nextSession?.open}>
         <KeyArrowIcon direction="right" className="size-4" />
       </Button>
     </div>
@@ -1596,7 +1598,6 @@ export function App({ launch = null }: AppProps = {}) {
           }}
         />
         <CommandSurface />
-        <RecentContext.Provider value={swipeSource}>
         <Shell>
           {(isChromeVisible || isListStroke) && (
             <Header
@@ -1690,7 +1691,6 @@ export function App({ launch = null }: AppProps = {}) {
                           subscriptions={subscriptions}
                           sid={entry.target.sid}
                           navigation={navigation}
-                          swipeKey={entry.isTop ? sessionRowKey(entry.target.conn, entry.target.sid) : undefined}
                           searchTarget={entry.isTop && searchLanding?.pane === entry.key ? searchLanding.hit : undefined}
                           fresh={freshKeys.has(entry.key)}
                           talk={entry.isTop ? entry.target.talk : undefined}
@@ -1702,9 +1702,10 @@ export function App({ launch = null }: AppProps = {}) {
                             void openGatewaySession(entry.target!.conn, sid, false, undefined, entry.target!.sid, true)
                           }
                           onParent={reportParent}
+                          onOpenParent={(sid) => returnToSession(entry.target!.conn, sid)}
                           onReturn={
                             entry.isTop && entry.target?.returnTo
-                              ? () => openGatewaySession(entry.target!.conn, entry.target!.returnTo!)
+                              ? () => returnToSession(entry.target!.conn, entry.target!.returnTo!)
                               : undefined
                           }
                           onManageProviders={openProviderSettings}
@@ -1772,7 +1773,6 @@ export function App({ launch = null }: AppProps = {}) {
             />
           )}
         </Shell>
-        </RecentContext.Provider>
       </OpenScopedSettings.Provider>
     </OpenMachineSettings.Provider>
     </CommandProvider>

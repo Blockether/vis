@@ -1154,10 +1154,10 @@ export function SessionScreen({
   sid,
   onBack,
   navigation,
-  swipeKey,
   onOpenSession,
   onOpenCouncil,
   onParent,
+  onOpenParent,
   onReturn,
   onManageProviders,
   fresh = false,
@@ -1172,7 +1172,6 @@ export function SessionScreen({
   searchTarget?: TranscriptSearchTarget;
   onBack: () => void;
   navigation?: ReactNode;
-  swipeKey?: string;
   onOpenSession: (sid: string, fresh?: boolean) => void;
   /** Opens the sender of a Council message; that session leads back here. Defaults to onOpenSession. */
   onOpenCouncil?: (sid: string) => void;
@@ -1180,6 +1179,7 @@ export function SessionScreen({
   onParent?: (sid: string, parentId: string | null) => void;
   /** Back to the session whose Council reply opened this one; absent otherwise. */
   onReturn?: () => void;
+  onOpenParent?: (sid: string) => void;
   /** Open this gateway's settings, where provider accounts and OAuth live; an id focuses one provider. */
   onManageProviders?: (providerId?: string) => void;
   fresh?: boolean;
@@ -6848,7 +6848,6 @@ export function SessionScreen({
   const headerModel: SessionHeaderModel = {
     title,
     sessionId: sid,
-    swipeKey: voicePhase === 'idle' && !liveVoiceActive ? swipeKey : undefined,
     connected,
     artifacts: {
       count: artifacts.length,
@@ -6883,7 +6882,7 @@ export function SessionScreen({
   const headerCommands: SessionHeaderCommands = {
     find,
     back: onBack,
-    openParent: (parentId) => onOpenSession(parentId),
+    openParent: onOpenParent ?? onOpenSession,
     returnTo: onReturn,
     exportSession: canExport ? askExport : undefined,
     onMenuOpen: () => { refreshSlashCommands(); void refreshAppLaunchers(); },
@@ -6997,7 +6996,7 @@ export function SessionScreen({
             <PromptAudit client={client} sid={sid} onClose={() => setPromptAuditSid(null)} />
           )}
           <SessionHeader
-            navigation={navigation}
+              navigation={navigation}
               model={headerModel}
               commands={headerCommands}
               panel={{ isOpen: isPanelOpen, onToggle: togglePanel }}
