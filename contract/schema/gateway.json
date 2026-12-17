@@ -9921,13 +9921,6 @@
             ]
           }
         },
-        "pass_fds": {
-          "type": "array",
-          "maxItems": 64,
-          "uniqueItems": true,
-          "items": {"type": "integer", "minimum": 3},
-          "description": "Child descriptor numbers in ascending order. The runtime sends the same descriptors in this order with SCM_RIGHTS before the request. Windows refuses them."
-        },
         "stdin": {
           "description": "Bytes for stdin: text, or base64 for binary data. Without a terminal, stdin ends after them unless is_stdin_open is true. The old modes tty and null are refused.",
           "anyOf": [

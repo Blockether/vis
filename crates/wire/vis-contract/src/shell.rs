@@ -43,6 +43,56 @@ pub struct ShellStart {
     /// Seconds before the process is stopped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout: Option<f64>,
+    /// Start from the gateway base environment; `false` starts empty.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub inherit_env: bool,
+    /// Start the process in a new session.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub start_new_session: bool,
+    /// Steps the jail applies before the command starts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub launch_ops: Vec<LaunchOp>,
+}
+
+/// One declarative step before exec, applied by the launcher.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum LaunchOp {
+    Setpgid {},
+    Umask { value: u32 },
+    Nice { value: i32 },
+    Setrlimit { resource: Rlimit, soft: Option<u64>, hard: Option<u64> },
+    ResetSignal { signal: i32 },
+}
+
+/// A resource that `setrlimit` limits. `None` means unlimited.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Rlimit {
+    As,
+    Core,
+    Cpu,
+    Data,
+    Fsize,
+    Memlock,
+    Nofile,
+    Nproc,
+    Stack,
+}
+
+impl LaunchOp {
+    const fn is_valid(&self) -> bool {
+        match *self {
+            Self::Setpgid {} => true,
+            Self::Umask { value } => value <= 0o777,
+            Self::Nice { value } => 1 <= value && value <= 19,
+            Self::Setrlimit { soft, hard, .. } => match (soft, hard) {
+                (Some(soft), Some(hard)) => soft <= hard,
+                _ => true,
+            },
+            Self::ResetSignal { signal } => signal >= 1,
+        }
+    }
 }
 
 /// First bytes for stdin: text, or `{"base64": text}`.
@@ -67,11 +117,24 @@ const fn is_false(value: &bool) -> bool {
     !*value
 }
 
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip_serializing_if passes a reference"
+)]
+const fn is_true(value: &bool) -> bool {
+    *value
+}
+
+const fn yes() -> bool {
+    true
+}
+
 impl ShellStart {
     #[must_use]
     pub fn new(command: impl Into<String>) -> Self {
         Self {
             command: command.into(),
+            inherit_env: true,
             ..Self::default()
         }
     }
@@ -84,6 +147,8 @@ impl ShellStart {
             && !matches!(&self.stdin, Some(Stdin::Text(text)) if text == "tty" || text == "null")
             && self.timeout.is_none_or(|t| t.is_finite() && t > 0.0)
             && self.allow_read_write.iter().all(|path| !path.is_empty())
+            && self.launch_ops.len() <= 16
+            && self.launch_ops.iter().all(LaunchOp::is_valid)
     }
 }
 
@@ -122,6 +187,9 @@ mod tests {
             args: vec!["a".into()],
             allow_read_write: vec!["/w".into()],
             timeout: Some(1.0),
+            inherit_env: false,
+            start_new_session: true,
+            launch_ops: vec![LaunchOp::Setpgid {}],
         };
         let value = serde_json::to_value(full).unwrap();
         let mut fields: Vec<&str> = value
@@ -149,6 +217,14 @@ mod tests {
             }))
         );
         assert_eq!(ok.timeout, Some(2.0));
+        assert!(ok.inherit_env);
+        let ops = parse(json!({"command":"true","inherit_env":false,"start_new_session":true,
+            "launch_ops":[{"op":"setpgid"},{"op":"umask","value":18},{"op":"nice","value":19},
+            {"op":"setrlimit","resource":"nofile","soft":64,"hard":null},
+            {"op":"reset_signal","signal":15}]}))
+        .unwrap();
+        assert!(!ops.inherit_env && ops.start_new_session);
+        assert_eq!(ops.launch_ops.len(), 5);
         assert_eq!(
             parse(json!({"command":"true","stdin":null})),
             Some(ShellStart::new("true"))
@@ -170,6 +246,18 @@ mod tests {
             json!({"command":"true","timeout":-1}),
             json!({"command":"true","env":{"A":1}}),
             json!({"command":"true","allow_read_write":[""]}),
+            json!({"command":"true","inherit_env":null}),
+            json!({"command":"true","start_new_session":"yes"}),
+            json!({"command":"true","pass_fds":[3]}),
+            json!({"command":"true","launch_ops":[{"op":"fork"}]}),
+            json!({"command":"true","launch_ops":[{"op":"setpgid","value":1}]}),
+            json!({"command":"true","launch_ops":[{"op":"umask","value":512}]}),
+            json!({"command":"true","launch_ops":[{"op":"nice","value":0}]}),
+            json!({"command":"true","launch_ops":[{"op":"nice","value":20}]}),
+            json!({"command":"true","launch_ops":[{"op":"reset_signal","signal":0}]}),
+            json!({"command":"true","launch_ops":[{"op":"setrlimit","resource":"cpu","soft":2,"hard":1}]}),
+            json!({"command":"true","launch_ops":[{"op":"setrlimit","resource":"rss","soft":1,"hard":1}]}),
+            json!({"command":"true","launch_ops":vec![json!({"op":"setpgid"}); 17]}),
         ] {
             assert!(parse(bad.clone()).is_none(), "{bad}");
         }
