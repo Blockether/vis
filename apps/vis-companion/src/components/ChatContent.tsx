@@ -57,7 +57,7 @@ import {
   useCodeShown,
   useStepsSummarized,
 } from '../lib/transcript-display';
-import { isForkNotice, isLeaderCancelNotice } from '../lib/transcript-outline';
+import { isForkNotice, isLeaderCancelNotice, outlineEntry, PREVIEW_WIDTH } from '../lib/transcript-outline';
 import { useStickyOverlay } from '../lib/sticky-overlay';
 import {
   advanceSplit,
@@ -66,7 +66,7 @@ import {
   wholeSplit,
   type SplitPiece,
 } from '../lib/markdown-trees';
-import { AlertIcon, ArrowOutIcon, CheckIcon, ChevronIcon, CircleCheckIcon, CircleXIcon, ImageIcon, LoadingIcon, PasteIcon, PauseIcon, PlayIcon, ThinkingIcon } from './icons';
+import { AlertIcon, ArrowOutIcon, CheckIcon, ChevronIcon, CircleCheckIcon, CircleXIcon, ImageIcon, LoadingIcon, PasteIcon, PauseIcon, PlayIcon, ReplyIcon } from './icons';
 import { archiveOpenVerb, keepArchive } from '../lib/artifact-open';
 import { artifactShareVerb, shareArtifact } from '../lib/artifact-share';
 import {
@@ -6008,9 +6008,29 @@ function CouncilRequestBody({ children }: { children: string }) {
   );
 }
 
+function CouncilPreview({ turn }: { turn: TranscriptTurn }) {
+  const { council, position } = turn;
+  const content = councilRequestContent(council) || turn.display_request || turn.request;
+  const { answer } = outlineEntry(turn);
+  return (
+    <div className="min-h-0 overflow-auto overscroll-contain px-3 py-2.5 font-normal">
+      <p className="pr-7 text-meta uppercase tracking-[0.08em] text-dialog-hint">
+        {position != null && position > 0 && `T${position} · `}Council
+      </p>
+      <div data-council-body className={`mt-1 text-body italic text-dialog-foreground ${PROSE}`}>
+        <UserCouncilMessageBody council={council} content={content || 'Council message unavailable.'} />
+      </div>
+      {answer && (
+        <JustifiedProse className="mt-2 line-clamp-6 text-justify text-ui text-dialog-hint">
+          {answer}
+        </JustifiedProse>
+      )}
+    </div>
+  );
+}
+
 function CouncilReply({ turn, client, compact }: { turn: TranscriptTurn; client?: GatewayClient; compact: boolean }) {
   const { council } = turn;
-  const content = councilRequestContent(council) || turn.display_request || turn.request;
   const openSession = useOpenSession();
   const sender = councilSender(council) ?? { short: 'Council', full: 'Council' };
   const sid = council?.author_session_id;
@@ -6018,14 +6038,9 @@ function CouncilReply({ turn, client, compact }: { turn: TranscriptTurn; client?
   return (
     <>
       {' '}
-      {!linked && <span className="whitespace-nowrap font-normal text-you-role">{compact ? <ThinkingIcon className="size-3" /> : 'in reply to '}</span>}
+      {!linked && <span className="whitespace-nowrap font-normal text-you-role">{compact ? <ReplyIcon className="size-3.5" /> : 'in reply to '}</span>}
       <InlineChip kind="council" label={linked ? 'in reply to' : sender.short} muted={!!linked} replyIcon={compact && !!linked}>
-        <div
-          data-council-body
-          className={`min-h-0 flex-1 overflow-auto overscroll-contain px-3 py-2 font-normal text-ui [&>:first-child]:pr-7 mouse:text-title text-you-message-foreground ${PROSE}`}
-        >
-          <UserCouncilMessageBody council={council} content={content || 'Council message unavailable.'} />
-        </div>
+        <CouncilPreview turn={turn} />
       </InlineChip>
       {linked && (
         <>
@@ -6329,7 +6344,8 @@ function InlineChip({
     const column = columnElement.getBoundingClientRect();
     const line = Number.parseFloat(getComputedStyle(chip.parentElement ?? chip).lineHeight) || box.height;
     const lineBottom = Math.max(box.bottom, (box.top + box.bottom) / 2 + line / 2);
-    const framed = framedPosition({ top: box.top, right: box.right, bottom: lineBottom }, { left: column.left, width: column.width });
+    const width = kind === 'council' ? Math.min(PREVIEW_WIDTH, column.width) : column.width;
+    const framed = framedPosition({ top: box.top, right: box.right, bottom: lineBottom }, { left: column.left, width });
     // Below the chip, the panel starts at the foot of the line: a gap would show the tops of the next line.
     return framed.top !== undefined && framed.top >= box.bottom ? { ...framed, top: Math.round(lineBottom) } : framed;
   };
@@ -6366,7 +6382,7 @@ function InlineChip({
           : "mx-0.5 inline-block whitespace-nowrap border border-field-edge bg-code px-1 align-baseline font-mono text-meta font-semibold leading-[12px] text-accent-ink transition-colors hover:border-accent-ink aria-expanded:border-accent-ink focus-visible:outline-2 focus-visible:outline-accent"}
       >
         {icon}
-        {replyIcon ? <ThinkingIcon className="size-3" /> : label}
+        {replyIcon ? <ReplyIcon className="size-3.5" /> : label}
       </Button>
       {hidden}
       <Popover open={at !== null} onOpenChange={(open) => !open && close()}>
@@ -6385,9 +6401,8 @@ function InlineChip({
             event.stopPropagation();
             close();
           }}
-          className="outline-none"
+          className={kind === 'council' ? 'border-dialog-edge/40 shadow-md outline-none' : 'outline-none'}
         >
-          {/* The chip names the content, so there is no header. Close sits in the top corner. */}
           <CloseButton
             aria-label={`Close ${label}`}
             size="sm"

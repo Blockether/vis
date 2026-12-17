@@ -40,11 +40,16 @@ describe('Council reply', () => {
     const open = vi.fn();
     render(
       <OpenSessionContext.Provider value={open}>
-        <AssistantMessage turn={turn} />
+        <AssistantMessage turn={{ ...turn, position: 3 }} />
       </OpenSessionContext.Provider>,
     );
     fireEvent.click(screen.getByRole('button', { name: 'in reply to' }));
-    expect(screen.getByRole('dialog')).toHaveTextContent('Keep target/injection-bench.');
+    const preview = screen.getByRole('dialog');
+    expect(preview).toHaveClass('border-dialog-edge/40', 'shadow-md');
+    expect(preview.querySelector('[data-council-body]')).toHaveClass('italic', 'text-body');
+    expect(preview).toHaveTextContent('Keep target/injection-bench.');
+    expect(preview).toHaveTextContent('T3');
+    expect(preview).toHaveTextContent('Kept.');
     expect(screen.getByRole('dialog')).not.toHaveTextContent('Open Anti injection');
     fireEvent.click(screen.getByRole('button', { name: 'Anti injection' }));
     expect(open).toHaveBeenCalledWith('anti');
@@ -66,7 +71,7 @@ describe('Council reply', () => {
       );
       expect(session).not.toHaveBeenCalled();
       const reply = screen.getByRole('button', { name: 'in reply to' });
-      expect(reply.querySelector('svg')).not.toBeNull();
+      expect(reply.querySelector('svg')).toHaveClass('lucide-reply');
       const sender = screen.getByRole('button', { name: 'Anti injection' });
       expect(sender.querySelector('svg')).toBeNull();
       expect(sender).toHaveClass('max-sm:max-w-[16ch]', 'max-sm:font-normal');

@@ -130,6 +130,7 @@ import {
   Eye,
   EyeOff,
   RefreshCw,
+  Reply,
   Search,
   Settings,
   Share2,
@@ -403,6 +404,10 @@ export function MicOffIcon({ className }: { className?: string }) {
 /** Speech that plays now. */
 export function SpeakerIcon({ className }: { className?: string }) {
   return <Mark icon={Volume2} className={className} />;
+}
+
+export function ReplyIcon({ className }: { className?: string }) {
+  return <Mark icon={Reply} className={className} />;
 }
 
 /** Take back what was just started — a drawing stroke, a line opened in a band. */
