@@ -89,7 +89,9 @@ impl HostShell {
     #[cfg(windows)]
     fn receive(&self, targets: &[i32]) -> Result<Passed, Error> {
         if !targets.is_empty() {
-            return Err(Error::tool("pass_fds is not supported by the Windows host shell."));
+            return Err(Error::tool(
+                "pass_fds is not supported by the Windows host shell.",
+            ));
         }
         Ok(NoDescriptors)
     }
@@ -166,17 +168,17 @@ fn pass_fds(command: &mut std::process::Command, passed: Passed) {
     if passed.is_empty() {
         return;
     }
-    // SAFETY: dup2 is async-signal-safe; each source is open above every target.
-    unsafe {
-        command.pre_exec(move || {
-            for (source, target) in &passed {
-                if libc::dup2(source.as_raw_fd(), *target) == -1 {
-                    return Err(std::io::Error::last_os_error());
-                }
+    let hook = move || {
+        for (source, target) in &passed {
+            // SAFETY: dup2 is async-signal-safe; each source is open above every target.
+            if unsafe { libc::dup2(source.as_raw_fd(), *target) } == -1 {
+                return Err(std::io::Error::last_os_error());
             }
-            Ok(())
-        });
-    }
+        }
+        Ok(())
+    };
+    // SAFETY: the hook only calls dup2 and reads errno, both async-signal-safe.
+    unsafe { command.pre_exec(hook) };
 }
 
 /// Run the declared POSIX steps in the child before exec, in order.
