@@ -902,22 +902,126 @@ mod tests {
         assert_eq!(alpha["parts"][0]["status"], "changed");
     }
 
+    // Keep the corpus symbolic. Never persist raw requests, identities or credentials.
+    #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Counterexample {
+        invariant: Invariant,
+        tool: Generator,
+        seed: u8,
+        trace: Vec<Claim>,
+        expected: Attribution,
+    }
+
+    #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+    enum Invariant {
+        #[serde(rename = "INV-AUTH-004")]
+        CallerProof,
+    }
+
+    #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+    enum Generator {
+        #[serde(rename = "audit-header-subsets/1")]
+        HeaderSubsets,
+    }
+
+    #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+    enum Claim {
+        Agent,
+        Session,
+    }
+
+    #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+    enum Attribution {
+        Human,
+        Agent,
+    }
+
+    fn audit_request(trace: &[Claim]) -> Request {
+        let path = format!("/v1/sessions/{LEADER}/prompt-audit/decisions");
+        let mut req = Request::new("POST", &path).with_body(
+            json!({
+                "variant":"alpha/leader/interactive","key":"vis | Common rules","verdict":"keep"
+            })
+            .to_string()
+            .into_bytes(),
+        );
+        req.headers
+            .insert("x-vis-protocol", crate::contract_data::PROTOCOL.to_string());
+        for claim in trace {
+            match claim {
+                Claim::Agent => req.headers.insert("x-vis-caller", "agent"),
+                Claim::Session => req.headers.insert("x-vis-caller-session", LEADER),
+            };
+        }
+        req
+    }
+
+    #[test]
+    fn replay_audit_counterexample() {
+        let saved: Counterexample =
+            serde_json::from_str(include_str!("prompt_audit/caller.json")).unwrap();
+        assert_eq!(saved.expected, Attribution::Human);
+        let world = World::with_rules("rules");
+        let g = gateway(&world);
+        let reply = crate::testing::ready(g.handle(audit_request(&saved.trace)));
+        assert_eq!(reply.status, 200);
+        assert_eq!(body(&reply)["by"], "human");
+    }
+
+    // The two low seed bits select agent and session headers, in that order.
+    // Enumerate all subsets by size. The old rule is the negative control.
+    fn minimize_audit_failure(seed: u8) -> Option<Counterexample> {
+        assert!(seed < 4);
+        for mask in [0, 1, 2, 3] {
+            if mask & seed != mask {
+                continue;
+            }
+            let mut trace = Vec::new();
+            if mask & 1 != 0 {
+                trace.push(Claim::Agent);
+            }
+            if mask & 2 != 0 {
+                trace.push(Claim::Session);
+            }
+            let req = audit_request(&trace);
+            if req.headers.get("x-vis-caller") == Some("agent") {
+                return Some(Counterexample {
+                    invariant: Invariant::CallerProof,
+                    tool: Generator::HeaderSubsets,
+                    seed,
+                    trace,
+                    expected: Attribution::Human,
+                });
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn regenerate_audit_counterexample() {
+        let saved: Value = serde_json::from_str(include_str!("prompt_audit/caller.json")).unwrap();
+        let case: Counterexample = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(case.seed, 3);
+        let minimal = minimize_audit_failure(case.seed).unwrap();
+        assert_eq!(serde_json::to_value(minimal).unwrap(), saved);
+        assert!(minimize_audit_failure(0).is_none());
+        assert!(minimize_audit_failure(2).is_none());
+        assert_eq!(minimize_audit_failure(1).unwrap().trace, [Claim::Agent]);
+        let mut invalid = saved.clone();
+        invalid["trace"] = json!(["raw header"]);
+        assert!(serde_json::from_value::<Counterexample>(invalid).is_err());
+        let mut invalid = saved;
+        invalid["headers"] = json!({"example": "not a symbolic claim"});
+        assert!(serde_json::from_value::<Counterexample>(invalid).is_err());
+    }
+
     #[test]
     fn socket_headers_do_not_set_audit_provenance() {
         let world = World::with_rules("rules");
         let g = gateway(&world);
-        let path = format!("/v1/sessions/{LEADER}/prompt-audit/decisions");
         for session in [LEADER, OTHER] {
-            let mut req = Request::new("POST", &path).with_body(
-                json!({
-                    "variant":"alpha/leader/interactive","key":"vis | Common rules","verdict":"keep"
-                })
-                .to_string()
-                .into_bytes(),
-            );
-            req.headers
-                .insert("x-vis-protocol", crate::contract_data::PROTOCOL.to_string());
-            req.headers.insert("x-vis-caller", "agent");
+            let mut req = audit_request(&[Claim::Agent]);
             req.headers.insert("x-vis-caller-session", session);
             let reply = crate::testing::ready(g.handle(req));
             assert_eq!(reply.status, 200);
