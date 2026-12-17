@@ -2,8 +2,10 @@
 
 Status: partly built. Built: the shared quota router (`f80ffbfcc`), rule 3 for sessions
 and subagents, account ids and order (step 1, `aa2acb874`) and per-account auth files,
-locks, leases, projects and the migration (step 2, `30fb2e6a6`). Not built: the router
-steps (3), the gateway handlers for the account paths, and the TUI and Companion screens.
+locks, leases, projects and the migration (step 2, `30fb2e6a6`). Step 3 in part: account
+order and per-account health in the router and driver. Not built: the account on the turn
+row, rule 4, one health map for projects, the gateway handlers for the account paths, and
+the TUI and Companion screens.
 Step 4 so far: the contract (`fdd9cfc33`) and the SDK routes (`83b004e24`).
 
 ## Goal
@@ -72,12 +74,19 @@ and account.
 
 ## Router changes
 
-- `ordered_routes` (`agents.rs`) expands each `{provider, model}` of `model_routing` and
-  `subagent_models` into one route per account, in account order.
-- `candidates` (`router.rs`) sorts by pin, then model group, then account order. Today it sorts
-  all models of one entry before the next entry (`opus@A, sonnet@A, opus@B`), which breaks
-  rule 2.
-- The driver skips an account after a failure, not the whole provider.
+- Built: `Pick {provider, account, model}`, account None = primary. `router::Provider.accounts`
+  lists the fallback accounts from `Credentials::accounts`. `candidates` expands each model
+  into one route per account and sorts by pin or list position, then model, then account
+  (rule 2). A priority entry without `account` lists every account of its model; with one,
+  only that account. So `ordered_routes` needs no expansion of its own.
+- Built: health and quota key on `router::account_key`: `provider` for the primary,
+  `provider@account` for a fallback. Quota blocks a whole account; per-model blocks are step 5.
+- Built: the driver skips one account after a failure, not the whole provider, and resolves
+  credentials with `resolve_account`. A project overlay (`scoped`) keeps the machine accounts.
+- Not built: the driver does not report the account of the route it ran on. The turn row
+  needs it from `canonical::Route` or the iteration row (a new column).
+- Built: spawn takes the plain `subagent_models` order, not the leader's last route. A child
+  that the person pinned (`llm_pref_at` set) runs on its pin; a spawn's own model is no pin.
 - Built without `account`: the route of the newest turn goes first while `ordered_routes`
   keeps it, that is while the router can use it. `model_pref` cannot hold it: setting
   `model_pref` turns priority routing off.
@@ -87,9 +96,9 @@ and account.
 - Built: choosing a model or Auto stamps `session_soul.llm_pref_at`. A turn sticks only to a
   route of a turn that started after that choice, so Auto starts at the top of
   `model_routing`.
-- Thread cursors (`threads.plan` and `accept`) and Codex sockets key on session and account.
-  Today they key on session only, so account B would get the thread state of account A.
-- Test: `astra@A -> astra@B -> opus@A`, and a second turn that stays on `astra@B`.
+- Built: thread cursors and Codex sockets key on `session@account` for a fallback account.
+- Test (`driver/account_tests.rs`): `astra@A -> astra@B -> opus@A`, and a second turn that
+  stays on `astra@B` while A has no quota.
 
 ## Account identity
 
