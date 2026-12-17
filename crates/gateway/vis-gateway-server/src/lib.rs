@@ -272,7 +272,7 @@ pub mod runtime_store {
 pub mod native_extension {
     pub use crate::host::extensions::package::native::{
         ApprovedRelease, ArchiveReview, ProtocolRange, Review, approved_release, describe_program,
-        inspect, inspect_directory, publish, release_identity,
+        inspect, inspect_directory, installed_release, publish, release_identity,
     };
 }
 pub use vis_cli;

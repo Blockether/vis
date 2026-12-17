@@ -2422,9 +2422,9 @@ pub(super) const SPECS: &[Spec] = &[
     },
     Spec {
         path: &["extension", "update"],
-        doc: "Select the newest approved extension release, or the one --version names. Never updates automatically.",
+        doc: "Select the newest approved extension release, or the one --version names. A native update reviews its host programs again. Never updates automatically.",
         usage: Some(
-            "vis-agent extension update SOURCE --trust [--subdirectory PATH] [--version VERSION] [--project]",
+            "vis-agent extension update SOURCE --trust [--subdirectory PATH] [--version VERSION] [--sha256 DIGEST] [--project]",
         ),
         raw: false,
         runnable: true,
@@ -2456,6 +2456,14 @@ pub(super) const SPECS: &[Spec] = &[
             Arg {
                 name: "version",
                 doc: "Select an approved release explicitly.",
+                kind: Kind::Text,
+                flag: true,
+                required: false,
+                variadic: false,
+            },
+            Arg {
+                name: "sha256",
+                doc: "Expected SHA-256 digest of the native archive; unattended native updates need it.",
                 kind: Kind::Text,
                 flag: true,
                 required: false,

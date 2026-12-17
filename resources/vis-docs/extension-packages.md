@@ -119,8 +119,10 @@ Each entry of `permissions.executables` names a program on `PATH`:
 
 Install review shows each program's reason, absolute path, byte count, SHA-256 and every permission.
 `jail: false` and `home: "user"` are shown as warnings. Vis finds the program on `PATH` at install, then uses only the approved path.
-It checks size and SHA-256 before each run. Reinstall if the program moves or changes. Loose
-extensions cannot request host programs.
+It checks size and SHA-256 before each run. If the program moves or changes, for example after its
+own update, the extension does not load, and the doctor names the program. Review it again with
+`vis-agent extension update SOURCE --trust`, then `/reload`. Unattended, also pass the archive
+`--sha256`. Loose extensions cannot request host programs.
 
 With `jail: true`, the program runs in its own [process jail](jail.md), built only from its entry.
 It can write its private home and private temporary directory, and the `read_write` rows of `files`.

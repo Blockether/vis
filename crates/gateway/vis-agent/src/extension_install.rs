@@ -101,11 +101,14 @@ fn candidate(link: &str, home: Option<&Path>) -> Option<Candidate> {
 }
 
 pub(crate) fn command(ctx: &Ctx, args: &[String]) -> Option<io::Result<()>> {
-    let (globals, Command::Local(LocalCommand::Domain(&["extension", "install"]), args)) =
-        vis_cli::parse(args.iter().cloned())
+    let (
+        globals,
+        Command::Local(LocalCommand::Domain(&["extension", op @ ("install" | "update")]), args),
+    ) = vis_cli::parse(args.iter().cloned())
     else {
         return None;
     };
+    let update = op == "update";
     let link = args.value("source")?;
     let home = globals
         .user_home
@@ -113,9 +116,21 @@ pub(crate) fn command(ctx: &Ctx, args: &[String]) -> Option<io::Result<()>> {
         .map(std::path::PathBuf::from)
         .or_else(|| ctx.env.get("HOME").map(std::path::PathBuf::from));
     let candidate = match candidate(link, home.as_deref()) {
+        Some(_) if update => return None,
         Some(candidate) => candidate,
         None => Candidate::Catalog(Box::new(catalog(&args, link, &ctx.layout.home)?)),
     };
+    if let Candidate::Catalog(approved) = &candidate
+        && update
+    {
+        // A runtime package of the same source keeps the runtime update path.
+        let installed =
+            native_extension::installed_release(&globals, args.flag("project"), &approved.name)
+                .ok()??;
+        if let Err(error) = update_guard(&args, &installed) {
+            return Some(Err(error));
+        }
+    }
     let expanded = link
         .strip_prefix("~/")
         .and_then(|tail| home.as_ref().map(|home| home.join(tail)));
@@ -161,6 +176,16 @@ pub(crate) fn command(ctx: &Ctx, args: &[String]) -> Option<io::Result<()>> {
 }
 
 /// Fetch the release that Extension Center approved and check that it is that release.
+/// An update re-reviews the approved release, so it also approves a changed host program.
+fn update_guard(args: &vis_cli::Arguments, installed: &str) -> io::Result<()> {
+    if !args.flag("trust") {
+        return Err(invalid(&format!(
+            "Review the source and pass --trust to change the installation ({installed})."
+        )));
+    }
+    Ok(())
+}
+
 fn prepare_approved(
     approved: &ApprovedRelease,
     options: Options<'_>,

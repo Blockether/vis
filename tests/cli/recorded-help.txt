@@ -845,10 +845,10 @@ FLAGS
 
 @@ extension update
 USAGE
-  vis-agent extension update SOURCE --trust [--subdirectory PATH] [--version VERSION] [--project]
+  vis-agent extension update SOURCE --trust [--subdirectory PATH] [--version VERSION] [--sha256 DIGEST] [--project]
 
 DESCRIPTION
-  Select the newest approved extension release, or the one --version names. Never updates automatically.
+  Select the newest approved extension release, or the one --version names. A native update reviews its host programs again. Never updates automatically.
 
 ARGUMENTS
   <source>        Catalog identifier owner/repository[/folder] or HTTPS URL of an installation.
@@ -857,6 +857,7 @@ FLAGS
   --subdirectory SUBDIRECTORY  Project folder; required when several extensions from this repository are installed.
   --trust                      Allow the reviewed source and build backend to run with your permissions.
   --version VERSION            Select an approved release explicitly.
+  --sha256 SHA256              Expected SHA-256 digest of the native archive; unattended native updates need it.
   --project                    Change the project installation only.
 
 @@ extension bash

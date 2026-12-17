@@ -289,6 +289,25 @@ fn catalog(home: &Path) -> PathBuf {
 /// Install after review. The pointer is changed last; a crash before that cannot
 /// admit an unapproved release. Each version is immutable until removed.
 pub fn publish(globals: &Globals, project: bool, reviewed: &Review) -> io::Result<String> {
+    let (home, directory) = scope(globals, project)?;
+    publish_in(&home, &directory, reviewed)
+}
+
+/// The installed release of the native package `name` in the scope `project` selects.
+pub fn installed_release(
+    globals: &Globals,
+    project: bool,
+    name: &str,
+) -> io::Result<Option<String>> {
+    let (_, directory) = scope(globals, project)?;
+    let target = Target::host().ok_or_else(|| bad("Unsupported native extension platform."))?;
+    Ok(installed(&base(&directory, target))?
+        .into_iter()
+        .find_map(|(installed, release)| (installed == name).then_some(release)))
+}
+
+/// The Vis home and the extension store of the global or project scope.
+fn scope(globals: &Globals, project: bool) -> io::Result<(PathBuf, PathBuf)> {
     let user = globals
         .user_home
         .as_ref()
@@ -309,7 +328,7 @@ pub fn publish(globals: &Globals, project: bool, reviewed: &Review) -> io::Resul
         .find(|(layer, _)| *layer == scope)
         .map(|(_, directory)| directory)
         .ok_or_else(|| bad("There is no project extension store here."))?;
-    publish_in(&home, &directory, reviewed)
+    Ok((home, directory))
 }
 
 pub(super) fn publish_in(home: &Path, directory: &Path, reviewed: &Review) -> io::Result<String> {

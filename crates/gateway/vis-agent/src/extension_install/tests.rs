@@ -185,6 +185,38 @@ fn explicit_install_needs_no_trust_flag() {
     review_options(&args, options, false).unwrap();
 }
 
+// Issue #553: after a host program update, `extension update` refused native packages.
+#[test]
+fn a_native_update_needs_trust_and_takes_an_archive_digest() {
+    let parse = |words: &[&str]| {
+        let (_, Command::Local(LocalCommand::Domain(&["extension", "update"]), args)) =
+            vis_cli::parse(words.iter().map(|word| (*word).to_owned()))
+        else {
+            panic!("expected extension update");
+        };
+        args
+    };
+    let digest = "a".repeat(64);
+    let error = update_guard(&parse(&["extension", "update", "example/greet"]), "1.0.0")
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("--trust"), "{error}");
+    let args = parse(&[
+        "extension",
+        "update",
+        "example/greet",
+        "--trust",
+        "--sha256",
+        &digest,
+    ]);
+    update_guard(&args, "1.0.0").unwrap();
+    let options = Options {
+        hash: args.value("sha256"),
+        allow_http: false,
+    };
+    review_options(&args, options, true).unwrap();
+}
+
 #[test]
 fn detects_native_release_links_and_local_declarations() {
     for link in [

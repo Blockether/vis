@@ -316,14 +316,27 @@ pub(in super::super) fn verify_executables(
             return Err(invalid());
         }
         if row.jail {
-            let (real, digest) = executable(&row.path)?;
+            let (real, digest) = executable(&row.path).map_err(|_| changed(&row))?;
             if real != row.path || digest != row.sha256 {
-                return Err(invalid());
+                return Err(changed(&row));
             }
         }
         verified.insert(row.name.clone(), row);
     }
     Ok(verified)
+}
+
+/// An approved program file moved or changed, for example after its own update.
+/// The pin stays: the person reviews the new file before the package runs it.
+fn changed(row: &Program) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!(
+            "Host program {:?} changed or moved since you approved this extension: {}. Review it again with `vis-agent extension update SOURCE --trust`, then reload.",
+            row.name,
+            row.path.display()
+        ),
+    )
 }
 
 /// The jailed programs the worker may run itself, by name.
@@ -465,6 +478,23 @@ mod tests {
         let mut renamed = json!({"executables": review_executables_at(&declaration, "/usr/bin")});
         renamed["executables"][0]["name"] = json!("false");
         assert!(verify_executables(&declaration, &renamed).is_err());
+    }
+
+    // User report: after a Spel CLI update, vis-spel did not load and the doctor only said
+    // "The extension snapshot changed or exceeds its limits."
+    #[cfg(unix)]
+    #[test]
+    fn a_changed_program_names_itself_and_the_review_step() {
+        let declaration =
+            json!({"permissions":{"executables":{"true":{"reason":"Check review."}}}});
+        let mut receipt = json!({"executables": review_executables_at(&declaration, "/usr/bin")});
+        receipt["executables"][0]["sha256"] = json!("0".repeat(64));
+        let error = verify_executables(&declaration, &receipt)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Host program \"true\" changed"), "{error}");
+        assert!(error.contains("/usr/bin/true"), "{error}");
+        assert!(error.contains("vis-agent extension update"), "{error}");
     }
 
     #[test]
