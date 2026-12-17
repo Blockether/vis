@@ -54,7 +54,7 @@ import {
 import { DiagnosticsPanel } from './settings/DiagnosticsPanel';
 import { MachineSettings, machineSections, searchMachine, type MachineSection } from './settings/MachineSettings';
 import { machineLabel } from '../lib/fleet';
-import { SettingsBandsOpen, SettingsPanel } from './settings/SettingsLayout';
+import { SettingsBandsOpen, SettingsCards, SettingsPanel } from './settings/SettingsLayout';
 
 /** One page of the settings screen: this device's own, the paired machines, or a machine section. */
 type Page = 'app:general' | 'app:theme' | 'app:diagnostics' | 'machines' | MachineSection;
@@ -627,6 +627,7 @@ export function SettingsDialog({
     </SettingsBandsOpen.Provider>
   ) : (
     <SettingsBandsOpen.Provider key={page} value={bandsOpen || page !== 'machines'}>
+     <SettingsCards.Provider value={page !== 'machines'}>
       {page === 'app:general' ? appGeneral
         : page === 'app:theme' ? appTheme
           : page === 'app:diagnostics' ? appDiagnostics
@@ -634,6 +635,7 @@ export function SettingsDialog({
               // A machine that has not answered shows its row, with its retry, not an empty page.
               : selected && health[selected.url]?.state === 'online' ? machineSettings(selected, page)
                 : machinesList()}
+     </SettingsCards.Provider>
     </SettingsBandsOpen.Provider>
   );
 

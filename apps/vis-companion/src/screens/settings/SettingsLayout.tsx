@@ -146,6 +146,11 @@ export const SettingsBandsOpen = createContext(false);
  * fold, and its name is one heading level lower.
  */
 export const SettingsNested = createContext(false);
+/**
+ * Whether a settings page shows its bands as cards: a heading over a rounded box of
+ * rows, always open. The Settings screen does this for its one-section page.
+ */
+export const SettingsCards = createContext(false);
 /** One section band: every settings panel inside it is a subsection. */
 export function SettingsSection({
   title,
@@ -200,6 +205,7 @@ export function SettingsPanel({
   // header, such as a lone switch, has nothing to hide and shows no chevron.
   const bandsOpen = useContext(SettingsBandsOpen);
   const isNested = useContext(SettingsNested);
+  const isCard = useContext(SettingsCards) && !isNested;
   const [isOwnOpen, setOwnOpen] = useState(defaultOpen ?? bandsOpen);
   const hasBody = Children.toArray(children).length > 0;
   // A subsection shows its rows under its band, so only the band folds, unless it asks to fold.
@@ -256,8 +262,8 @@ export function SettingsPanel({
     } else setOwnOpen(true);
   };
   const level = isNested ? headingLevel + 1 : headingLevel;
-  const TitleContainer = fold ? 'span' : 'div';
-  const TitleHeading = fold ? 'span' : level === 3 ? 'h3' : level === 4 ? 'h4' : 'h5';
+  const TitleContainer = fold && !isCard ? 'span' : 'div';
+  const TitleHeading = fold && !isCard ? 'span' : level === 3 ? 'h3' : level === 4 ? 'h4' : 'h5';
   const titleBlock = (
     <TitleContainer className="flex min-w-0 flex-auto flex-wrap items-baseline gap-x-3 gap-y-1">
       <Text
@@ -280,6 +286,21 @@ export function SettingsPanel({
     </TitleContainer>
   );
 
+  if (isCard) {
+    return (
+      <section ref={sectionRef} className="min-w-0 pt-6 first:pt-0">
+        <header className="flex min-h-9 items-center gap-3 px-1 pb-3">
+          {titleBlock}
+          {action}
+        </header>
+        {hasBody && (
+          <div className="overflow-hidden rounded-xl border border-edge bg-panel divide-y divide-edge">
+            <SettingsNested.Provider value>{children}</SettingsNested.Provider>
+          </div>
+        )}
+      </section>
+    );
+  }
   if (isNested && !fold && !action && !meta && !note) {
     return (
       <section className="min-w-0 bg-panel">
