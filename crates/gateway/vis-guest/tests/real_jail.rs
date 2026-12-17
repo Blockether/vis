@@ -93,6 +93,103 @@ fn real_seatbelt_allows_one_write_and_blocks_denied_paths() {
 
 #[test]
 #[cfg(target_os = "macos")]
+#[ignore = "needs the pinned macOS jail release resources and the system C compiler"]
+fn isolated_worker_profile_is_enforced_by_seatbelt() {
+    use std::net::{Ipv4Addr, TcpListener};
+    use vis_policy::WorkerPaths;
+
+    let temp = Temp::new();
+    let root = &temp.0;
+    let runtime = root.join("runtime");
+    let scratch = root.join("scratch");
+    fs::create_dir(&runtime).unwrap();
+    fs::create_dir(&scratch).unwrap();
+    let source = root.join("probe.c");
+    let probe = runtime.join("probe");
+    fs::write(
+        &source,
+        r#"
+#include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+int main(int argc, char **argv) {
+    if (argc != 2 && argc != 3) return 10;
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return 11;
+    struct sockaddr_in local = {0};
+    local.sin_family = AF_INET;
+    local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    local.sin_port = htons(atoi(argv[1]));
+    int connected = connect(fd, (struct sockaddr *)&local, sizeof(local));
+    int refused = errno == EPERM || errno == EACCES;
+    close(fd);
+    if (argc == 2) return connected == 0 ? 0 : 12;
+    if (connected != -1 || !refused) return 13;
+    fd = open("written", O_CREAT | O_WRONLY, 0600);
+    if (fd < 0) return 14;
+    close(fd);
+    if (open("../runtime/blocked", O_CREAT | O_WRONLY, 0600) != -1) return 15;
+    if (errno != EPERM && errno != EACCES) return 16;
+    if (access("./other", R_OK) != 0) return 17;
+    execl("./other", "other", (char *)0);
+    return errno == EPERM || errno == EACCES ? 0 : 18;
+}
+"#,
+    )
+    .unwrap();
+    assert!(
+        Command::new("/usr/bin/cc")
+            .arg(&source)
+            .arg("-o")
+            .arg(&probe)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let other = scratch.join("other");
+    fs::copy(&probe, &other).unwrap();
+    assert_eq!(Command::new(&other).status().unwrap().code(), Some(10));
+
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    assert!(Command::new(&probe).arg(&port).status().unwrap().success());
+    let _control = listener.accept().unwrap();
+    let paths = WorkerPaths {
+        run_directory: scratch.clone(),
+        boot_read_paths: vec![runtime.clone()],
+    };
+    let profile = Profile::for_isolated_worker(&paths, &paths, &runtime).unwrap();
+    let launcher = Launcher::new(
+        mac_jail(root),
+        move |_: &LaunchPurpose| Ok(profile.clone()),
+        scratch.clone(),
+        scratch.clone(),
+    );
+    let mut command = Command::new(&probe);
+    command
+        .current_dir(&scratch)
+        .args([port.as_str(), "confined"]);
+    let mut child = launcher
+        .spawn(
+            command,
+            LaunchPurpose::Version,
+            LaunchStdio {
+                stdout: None,
+                stderr: None,
+            },
+        )
+        .unwrap();
+    let status = child.wait().unwrap();
+    assert!(status.success(), "isolated probe: {status}");
+    assert!(scratch.join("written").exists());
+    assert!(!runtime.join("blocked").exists());
+}
+
+#[test]
+#[cfg(target_os = "macos")]
 #[ignore = "needs the pinned macOS jail release resources"]
 fn git_runs_in_the_jail_through_the_xcode_shims() {
     let temp = Temp::new();
