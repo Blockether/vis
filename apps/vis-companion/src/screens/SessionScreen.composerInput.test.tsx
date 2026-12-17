@@ -13,18 +13,21 @@ import { editNatively, renderSessionScreen, sessionFixture, subscriptionHub } fr
 // text the browser typed and leaves the box's own text node alone.
 describe('native composer input', () => {
   it.each(['Tab', 'click'])('inserts a suggestion only on %s', async (method) => {
+    const suggestion = 'Dodaj testy ' + 'dla długiej podpowiedzi '.repeat(8).trim();
     const hub = subscriptionHub();
     renderSessionScreen({ subscriptions: hub });
     const composer = screen.getByLabelText('Message Vis') as ComposerEditorElement;
     act(() => {
       hub.emit({ type: 'turn.completed', turn_id: 't', seq: 1 });
-      hub.emit({ type: 'session.prompt_suggested', turn_id: 't', text: 'Dodaj testy', seq: 2 });
+      hub.emit({ type: 'session.prompt_suggested', turn_id: 't', text: suggestion, seq: 2 });
     });
-    const hint = await screen.findByRole('button', { name: 'Dodaj testy' });
+    const hint = await screen.findByRole('button', { name: suggestion });
+    expect(hint.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(hint).toHaveClass('truncate');
     expect(composer.value).toBe('');
     if (method === 'Tab') fireEvent.keyDown(composer, { key: 'Tab' });
     else fireEvent.click(hint);
-    expect(composer.value).toBe('Dodaj testy');
+    expect(composer.value).toBe(suggestion);
     expect(hint).not.toBeInTheDocument();
     editNatively(composer, '');
   });

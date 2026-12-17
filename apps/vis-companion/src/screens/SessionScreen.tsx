@@ -78,7 +78,7 @@ import { holdWidthWhileResizing } from '../lib/settled-width';
 import { dropOverlayHandovers } from '../lib/sticky-overlay';
 import { BrandLogo } from '../components/BrandLogo';
 import { Alert } from '@/components/ui/alert';
-import { Button, CloseButton, LoadMore } from '@/components/ui/button';
+import { Button, ButtonBase, CloseButton, LoadMore } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { ArrowDownIcon, MicIcon, SendIcon, StopIcon } from '../components/icons';
 import { useCommands } from '../lib/commands';
@@ -7298,6 +7298,17 @@ export function SessionScreen({
                   </div>
                 )}
 
+                {showPrediction && (
+                  <ButtonBase
+                    type="button"
+                    className="app-focus-ring block h-8 w-full truncate border-b border-edge px-3 text-left text-meta text-muted hover:bg-hover hover:text-fg mouse:h-7"
+                    title={prediction}
+                    onClick={acceptPrediction}
+                  >
+                    {prediction}
+                  </ButtonBase>
+                )}
+
                 {/* ONE pitch for the whole strip: 32px boxes 4px apart, which is exactly
                   the invisible touch reach every ComposerButton carries, so the controls
                   sit close together and no two targets overlap. */}
@@ -7535,12 +7546,6 @@ export function SessionScreen({
                     }}
                   />
                   </div>
-                  {/* An arriving suggestion must not take a line from the transcript. */}
-                  {showPrediction && (
-                    <Button type="button" className="h-8 min-w-0 max-w-1/3 shrink-0 px-2 mouse:h-7" title={prediction} onClick={acceptPrediction}>
-                      <span className="truncate">{prediction}</span>
-                    </Button>
-                  )}
 
                   {/* The action rail keeps a CONSTANT footprint. Send and stop used to
                     mount and unmount independently, so starting a turn, typing during
