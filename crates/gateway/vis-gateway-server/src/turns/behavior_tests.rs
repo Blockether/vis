@@ -729,6 +729,52 @@ fn an_unpinned_session_stays_on_the_route_it_ran_on() {
     });
 }
 
+/// A child that ran on a route keeps it on a follow-up, even when the order changes.
+#[test]
+fn a_child_follow_up_stays_on_the_route_it_ran_on() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        let h = Harness::start(&home, "sticky-child", Scripted { script: script.clone(), titles:false },
+            "toggles:\n  subagent_models: {mode: custom, preset: balanced, custom: [{provider: test, model: first}, {provider: test, model: second}]}\n").await;
+        let parent = h.session(Some("Parent")).await;
+        let checkpoint = serde_json::to_value(DelegationCheckpoint::from(vec![text_message(
+            Role::User,
+            "Inherited.",
+        )]))
+        .unwrap();
+        let child = child_of(&h, &parent, checkpoint).await;
+        script.reply("one");
+        let turn = h.submit(&child, json!({"request":"Try."})).await;
+        let tid = turn["turn_id"].as_str().unwrap();
+        h.until(async || status(&h, &child, tid).await == "completed")
+            .await;
+        h.until(async || {
+            h.store.agent_get(child.clone()).await.unwrap().unwrap()["status"] == "completed"
+        })
+        .await;
+        let (_, before) = h.call("GET", "/v1/settings", Value::Null).await;
+        let order = json!({"mode":"custom","preset":"balanced","custom":[
+            {"provider":"test","model":"second"},{"provider":"test","model":"first"}]});
+        let (code, saved) = h.call("PATCH", "/v1/settings", json!({"scope":"global",
+            "revision":before["revision"],"changes":[{"id":"subagent_models","action":"value","value":order}]})).await;
+        assert_eq!(code, 200, "{saved}");
+        assert!(
+            h.store
+                .agent_resume(child.clone(), 1, 2000)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        script.reply("two");
+        h.submit(&child, json!({"request":"Follow up."})).await;
+        h.until(async || script.calls.borrow().len() == 2).await;
+        let features = script.calls.borrow()[1].turn_features.clone().unwrap();
+        assert_eq!(features["model_priority"][0]["model"], "first");
+        h.stop().await;
+    });
+}
+
 /// A child of `parent` that stores `checkpoint` as its parent context.
 pub(super) async fn child_of(h: &Harness, parent: &str, checkpoint: Value) -> String {
     let child = NativeRandom.uuid().unwrap();

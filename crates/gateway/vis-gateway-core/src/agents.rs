@@ -1142,9 +1142,18 @@ pub(crate) fn routes_from_snapshot(
     Ok((!routes.is_empty()).then_some(routes))
 }
 
-/// A session stays on the route it last ran on while that route works. Only a pin moves it.
 pub async fn session_routes(gw: &Gateway, sid: &str) -> Result<Option<Vec<ModelPin>>, ApiError> {
-    let Some(mut routes) = configured_routes(gw, sid, "model_routing").await? else {
+    sticky_routes(gw, sid, "model_routing").await
+}
+
+/// A session stays on the route it last ran on while that route works. Only a pin moves it.
+/// A session with no turn yet starts at the top of the order.
+async fn sticky_routes(
+    gw: &Gateway,
+    sid: &str,
+    key: &str,
+) -> Result<Option<Vec<ModelPin>>, ApiError> {
+    let Some(mut routes) = configured_routes(gw, sid, key).await? else {
         return Ok(None);
     };
     if let Some(last) = gw.services().store.session_last_route(sid.into()).await? {
@@ -1163,7 +1172,7 @@ fn keep_first(routes: &mut [ModelPin], last: &ModelPin) {
 }
 
 pub async fn subagent_routes(gw: &Gateway, sid: &str) -> Result<Option<Vec<ModelPin>>, ApiError> {
-    configured_routes(gw, sid, "subagent_models").await
+    sticky_routes(gw, sid, "subagent_models").await
 }
 
 fn turn_failure(row: &Value, content: Option<&Value>, not_started: Option<&str>) -> Value {

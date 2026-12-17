@@ -1,7 +1,8 @@
 # Provider accounts
 
-Status: proposal, reviewed twice against the code. Only the shared quota router is built
-(`f80ffbfcc`).
+Status: proposal, reviewed twice against the code. Built: the shared quota router
+(`f80ffbfcc`) and rule 3 without accounts, for sessions and subagents. Accounts (steps 1-4)
+are not built: the contract has no `account` field and `~/.vis/auth/` does not exist.
 
 ## Goal
 
@@ -29,7 +30,9 @@ spreads load across accounts.
 Decided: a session does not go back after a quota reset. A session that fell back to Opus
 stays on Opus while Opus works, even when Astra has quota again. It leaves Opus only when
 Opus fails, or when the user picks a model. `agents::session_routes` puts the route of the
-last turn first; the store reads it from the turn row.
+last turn first, and `subagent_routes` does the same for a child's follow-up turns. The store
+reads the route from the newest turn row. A fork keeps the route of its source. With
+accounts, the turn row must also store `account`.
 
 ## Names
 
@@ -73,9 +76,9 @@ and account.
   all models of one entry before the next entry (`opus@A, sonnet@A, opus@B`), which breaks
   rule 2.
 - The driver skips an account after a failure, not the whole provider.
-- The session stores `route: {provider, account, model}` after each successful turn.
-  `apply_priority` uses it first while `route_available` holds. `model_pref` cannot hold it:
-  setting `model_pref` turns priority routing off.
+- Built without `account`: the route of the newest turn goes first while `ordered_routes`
+  keeps it, that is while the router can use it. `model_pref` cannot hold it: setting
+  `model_pref` turns priority routing off. Still open: store `account` on the turn row.
 - Thread cursors (`threads.plan` and `accept`) and Codex sockets key on session and account.
   Today they key on session only, so account B would get the thread state of account A.
 - Test: `astra@A -> astra@B -> opus@A`, and a second turn that stays on `astra@B`.
