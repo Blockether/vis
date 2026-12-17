@@ -6,6 +6,9 @@ use std::{
     time::Instant,
 };
 
+#[cfg(test)]
+mod properties;
+
 pub const RING_COUNT: usize = 2_000;
 pub const RING_BYTES: usize = 16 * 1024 * 1024;
 pub const PAGE_COUNT: usize = 128;
