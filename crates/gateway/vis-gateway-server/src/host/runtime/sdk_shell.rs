@@ -204,8 +204,14 @@ mod native {
         }
 
         fn mark_origin(&self, task: &mut Value) {
-            if let Some(name) = &self.extension {
-                task["origin"]["extension"] = json!(name);
+            let (Some(name), Some(fields)) = (&self.extension, task.as_object_mut()) else {
+                return;
+            };
+            let origin = fields.entry("origin").or_insert(Value::Null);
+            if let Some(fields) = origin.as_object_mut() {
+                fields.insert("extension".into(), json!(name));
+            } else if origin.is_null() {
+                *origin = json!({"extension": name});
             }
         }
 
@@ -352,21 +358,7 @@ mod native {
         pub(super) async fn work(&self, sid: &str, call: WorkCall) -> Result<Value, ApiError> {
             let entries = self.entries(sid);
             match &call {
-                WorkCall::Tasks => {
-                    let mut tasks = Vec::new();
-                    for entry in entries {
-                        if let Some(rows) =
-                            entry.actor.work(WorkCall::Tasks).await?["tasks"].as_array_mut()
-                        {
-                            for task in &mut *rows {
-                                entry.mark_origin(task);
-                            }
-                            tasks.append(rows);
-                        }
-                    }
-                    tasks.sort_by_key(|row| row["started_at"].as_u64());
-                    Ok(json!({"tasks": tasks}))
-                }
+                WorkCall::Tasks => list_tasks(entries).await,
                 WorkCall::Resources | WorkCall::ResourceLogs(_) | WorkCall::ResourceStop(_) => {
                     let mut by_alias = BTreeMap::<String, (Value, Rc<Entry>)>::new();
                     for entry in entries {
@@ -406,6 +398,22 @@ mod native {
                 }
             }
         }
+    }
+
+    async fn list_tasks(entries: Vec<Rc<Entry>>) -> Result<Value, ApiError> {
+        let mut tasks = Vec::new();
+        for entry in entries {
+            let mut answer = entry.actor.work(WorkCall::Tasks).await?;
+            let Some(rows) = answer.get_mut("tasks").and_then(Value::as_array_mut) else {
+                continue;
+            };
+            for task in &mut *rows {
+                entry.mark_origin(task);
+            }
+            tasks.append(rows);
+        }
+        tasks.sort_by_key(|row| row.get("started_at").and_then(Value::as_u64));
+        Ok(json!({"tasks": tasks}))
     }
 
     pub(super) fn confined(mut body: ShellStart) -> Result<ShellStart, ApiError> {

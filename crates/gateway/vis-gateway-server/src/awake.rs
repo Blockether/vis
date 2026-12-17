@@ -17,7 +17,7 @@ pub(crate) async fn monitor(gateway: Rc<Gateway>, automation: Rc<Cell<bool>>) {
     let mut generation = None;
     let mut mode = String::new();
     let mut awake = Awake::default();
-    let mut refresh = 0;
+    let mut refresh = 0_u8;
     loop {
         let current = crate::host::prompt_watch::generation();
         if refresh == 0 || generation != Some(current) {
@@ -32,7 +32,7 @@ pub(crate) async fn monitor(gateway: Rc<Gateway>, automation: Rc<Cell<bool>>) {
                 mode = value;
             }
         }
-        refresh -= 1;
+        refresh = refresh.saturating_sub(1);
         let turns = gateway.services().turns.status_running_count();
         gateway.set_awake_status(awake.set(requested(&mode, turns, automation.get())).await);
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
@@ -52,7 +52,11 @@ impl Awake {
             *self = Self::default();
             return AwakeStatus::Inactive;
         }
-        if self.hold.as_mut().is_some_and(platform::Hold::alive) {
+        #[cfg(target_os = "linux")]
+        let active = self.hold.as_mut().is_some_and(platform::Hold::alive);
+        #[cfg(not(target_os = "linux"))]
+        let active = self.hold.is_some();
+        if active {
             return AwakeStatus::Active;
         }
         self.hold = None;
@@ -71,7 +75,7 @@ impl Awake {
             if self.retry.is_none() {
                 glog!("Cannot prevent idle sleep on this host. Retrying in 30 seconds.");
             }
-            self.retry = Some(Instant::now() + std::time::Duration::from_secs(30));
+            self.retry = Instant::now().checked_add(std::time::Duration::from_secs(30));
             AwakeStatus::Unavailable
         }
     }
@@ -126,9 +130,6 @@ mod platform {
             let result = unsafe { IOPMAssertionCreateWithName(kind.0, 255, name.0, &mut id) };
             (result == 0).then(|| Self(id))
         }
-        pub(super) fn alive(&mut self) -> bool {
-            true
-        }
     }
     impl Drop for Hold {
         fn drop(&mut self) {
@@ -153,9 +154,6 @@ mod platform {
             // SAFETY: valid execution flags, no pointers.
             let previous = unsafe { SetThreadExecutionState(CONTINUOUS | SYSTEM_REQUIRED) };
             (previous != 0).then(|| Self(std::marker::PhantomData))
-        }
-        pub(super) fn alive(&mut self) -> bool {
-            true
         }
     }
     impl Drop for Hold {
@@ -256,9 +254,6 @@ mod platform {
     impl Hold {
         pub(super) fn acquire() -> Option<Self> {
             None
-        }
-        pub(super) fn alive(&mut self) -> bool {
-            false
         }
     }
 }

@@ -41,7 +41,7 @@ impl Cache {
         }
         let (send, result) = watch::channel(None);
         let flight = Flight {
-            deadline: now + DEADLINE,
+            deadline: now.checked_add(DEADLINE).unwrap_or(now),
             result,
         };
         *slot = Some(flight.clone());

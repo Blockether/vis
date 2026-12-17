@@ -10,11 +10,12 @@ from test_gateways import VIS, gateway
 class RuntimeMCPTest(unittest.TestCase):
     def test_record_display_and_imports(self):
         with gateway(scripted=False) as client:
-            for runtime in ("python", "micropython"):
+            portable = "micropython"
+            for runtime, implementation in (("python", "cpython"), (portable, portable)):
                 with self.subTest(runtime=runtime):
-                    self.check_runtime(client, runtime)
+                    self.check_runtime(client, runtime, implementation)
 
-    def check_runtime(self, client, runtime):
+    def check_runtime(self, client, runtime, implementation):
         env = dict(client.env, VIS_GATEWAY_URL=client.address,
                    VIS_GATEWAY_TOKEN=client.token.read_text().strip())
         with subprocess.Popen([VIS, "--runtime", runtime, "mcp", "serve"],
@@ -35,7 +36,7 @@ class RuntimeMCPTest(unittest.TestCase):
             tool, = send("tools/list", {}, 2)["tools"]
             self.assertEqual(tool["inputSchema"]["required"], ["code"])
             cases = [
-                ("import sys; print(sys.implementation.name)", "cpython" if runtime == "python" else runtime),
+                ("import sys; print(sys.implementation.name)", implementation),
                 ("class Row(dict):\n    def __repr__(self): return '<hidden>'\nr = Row(id=42, ip=True)\nprint(str(r))", "<hidden>"),
                 ("import json; print(json.loads(json.dumps([r]))[0]['id'], dict(r)['ip'])", "42 True"),
                 ("import builtins; builtins.print('alpha'); sys.stdout.write('beta\\n')", "alpha\nbeta"),

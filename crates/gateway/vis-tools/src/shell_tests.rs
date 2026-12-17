@@ -424,7 +424,7 @@ fn bash_takes_stdin_bytes_a_terminal_flag_and_words() {
     assert_eq!(request.stdin.as_deref(), Some(&b"\0\xff\n"[..]));
     assert_eq!(request.args, ["a b", "$x"]);
     assert_eq!(request.environment, crate::ShellEnvironment::Inherit);
-    assert!(request.start_new_session);
+    assert_eq!(request.session, ShellSession::New);
     assert!(!request.tty);
     let sent = tools.call(&owner, "send", args(json!([started]), json!({"text": "y"})));
     assert!(format!("{sent:?}").contains("stdin is closed"));
@@ -439,7 +439,7 @@ fn bash_takes_stdin_bytes_a_terminal_flag_and_words() {
     let request = process.request.borrow().clone().unwrap();
     assert_eq!(request.stdin.as_deref(), Some(&b"x\n"[..]));
     assert_eq!(request.environment, crate::ShellEnvironment::Replace);
-    assert!(!request.start_new_session);
+    assert_eq!(request.session, ShellSession::Default);
     assert_eq!(request.env["FOO"], "bar");
     assert!(request.tty && request.args.is_empty());
 }

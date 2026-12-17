@@ -1871,6 +1871,7 @@ class GatewayStatus(TypedDict):
     pid: NotRequired[int | None]
     port: NotRequired[int | None]
     protocol: ProtocolInfo
+    keep_awake: NotRequired[Literal["active", "inactive", "unavailable"]]
     running_turns: NotRequired[int]
     sse_clients: NotRequired[int]
     managed: NotRequired[bool]
@@ -3915,6 +3916,35 @@ class QueueSendNowSkippedItem(TypedDict):
 class QueueSendNow(TypedDict):
     marked: list[str]
     skipped: list[QueueSendNowSkippedItem]
+
+
+class RunningProcessesProcessesItem(TypedDict):
+    session_id: str
+    id: str
+    label: str
+    pid: int
+    is_tty: bool
+    cpu_percent: float | None
+    rss_bytes: int | None
+
+
+class RunningProcessesGateway(TypedDict):
+    pid: int | None
+    cpu_percent: float | None
+    rss_bytes: int | None
+
+
+class RunningProcessesOther(TypedDict):
+    cpu_percent: float | None
+    rss_bytes: int | None
+
+
+class RunningProcesses(TypedDict):
+    processes: list[RunningProcessesProcessesItem]
+    partial: bool
+    host_memory_bytes: int | None
+    gateway: RunningProcessesGateway
+    other: RunningProcessesOther
 
 
 class SessionResources(TypedDict):
@@ -6008,6 +6038,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/providers/:provider-id/limits": "ProviderLimits",
     "GET /v1/providers/:provider-id/status": "ProviderStatus",
     "GET /v1/proxy": "Proxy",
+    "GET /v1/resources": "RunningProcesses",
     "GET /v1/router": "RouterFleet",
     "GET /v1/runtimes": "RuntimeList",
     "GET /v1/session-groups": "SessionGroupPage",

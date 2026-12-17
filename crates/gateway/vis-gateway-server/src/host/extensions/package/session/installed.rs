@@ -117,9 +117,10 @@ impl Installed {
             let wire = self.live.borrow().clone();
             return wire.request(op).await;
         }
-        let binding = match &op {
-            Frame::Bind(bind) => Some(bind.clone()),
-            _ => None,
+        let binding = if let Frame::Bind(bind) = &op {
+            Some(bind.clone())
+        } else {
+            None
         };
         let value = self.current().await?.request(op).await?;
         if let Some(bind) = binding {

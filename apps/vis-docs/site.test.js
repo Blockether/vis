@@ -432,6 +432,7 @@ test('Wrangler serves the home page, HTML paths and assets with production routi
     const runtimeDefs = Object.keys(JSON.parse(readFileSync('dist/schema/runtime.json', 'utf8')).$defs);
     expect(runtimeDefs).toEqual(expect.arrayContaining(['runtime_descriptor', 'runtime_id']));
     expect(runtimeDefs.filter((name) => /manifest/i.test(name))).toEqual([]);
+    const sdkIndex = '/python-sdk-api/blockether/vis.html';
     for (const method of ['GET', 'HEAD']) {
       for (const [path, target] of [
         ['/gateway', '/quickstart.html'],
@@ -455,8 +456,8 @@ test('Wrangler serves the home page, HTML paths and assets with production routi
         ['/context-and-prompts', '/project-instructions.html'],
         ['/context-and-prompts.html', '/project-instructions.html'],
         ['/context-and-prompts.md', '/project-instructions.md'],
-        ['/python-sdk-api', '/python-sdk-api/blockether/vis.html'],
-        ['/python-sdk-api/', '/python-sdk-api/blockether/vis.html'],
+        ['/python-sdk-api', sdkIndex],
+        ['/python-sdk-api/', sdkIndex],
       ]) {
         const moved = await site.fetch(path, { method, redirect: 'manual' });
         await moved.arrayBuffer();

@@ -129,7 +129,7 @@ with their files; they are not only in config.
 
 ## SDK
 
-The Python SDK has no account concept today. Its provider methods are generated from
+The SDK has no account concept today. Its provider methods are generated from
 `contract/schema/gateway.json` and keyed by `provider-id` (`get_provider_limits`,
 `post_provider_auth_start`, ...). Limit scopes already include `account`, but nothing names one.
 

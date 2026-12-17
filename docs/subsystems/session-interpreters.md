@@ -1,8 +1,8 @@
 # Choosing a session interpreter
 
 The gateway reads installed packages at startup. When it prepares a new session,
-it checks the system interpreter in an isolated process. `vis-python-runtime`
-checks the implementation, version, paths and ABI. A project cannot choose the
+the runtime checks the system interpreter in an isolated process. It verifies
+the implementation, version, paths and ABI. A project cannot choose the
 executable. An invalid machine override fails instead of selecting another engine.
 
 ## Automatic fallback

@@ -125,7 +125,7 @@ fn launch_unix(
     } else {
         Stdio::null()
     });
-    if request.start_new_session {
+    if request.session == crate::ShellSession::New {
         // setsid creates the supervised group and fails if we already lead one.
         new_session(&mut command);
     } else {
@@ -421,7 +421,7 @@ mod tests {
             env: Map::new(),
             jail_requests: Map::new(),
             tty: false,
-            start_new_session: true,
+            session: crate::ShellSession::New,
             stdin: None,
             stdin_open: true,
             args: Vec::new(),
@@ -450,7 +450,7 @@ mod tests {
                 command: "for i in {1..100}; do if test -f go; then echo output; echo done > result; exit; fi; sleep .05; done".into(),
                 cwd: PathGrant { path: root.to_string_lossy().into_owned(), display: String::new() },
                 environment: crate::ShellEnvironment::Inherit,
-                env: Map::new(), jail_requests: Map::new(), tty: false, start_new_session: false, stdin: None, stdin_open: false,
+                env: Map::new(), jail_requests: Map::new(), tty: false, session: crate::ShellSession::Default, stdin: None, stdin_open: false,
                 args: Vec::new(), timeout_ms: None, timeout_secs: None,
             };
             shell.authority = Arc::new(Live(vis_policy::Policy {
@@ -499,7 +499,7 @@ mod tests {
             env: Map::new(),
             jail_requests: Map::new(),
             tty: false,
-            start_new_session: false,
+            session: crate::ShellSession::Default,
             stdin: None,
             stdin_open: false,
             args: Vec::new(),
@@ -587,7 +587,7 @@ mod tests {
             env: Map::new(),
             jail_requests: Map::new(),
             tty: false,
-            start_new_session: false,
+            session: crate::ShellSession::Default,
             stdin: None,
             stdin_open: false,
             args: Vec::new(),
@@ -674,7 +674,7 @@ mod tests {
                 env: Map::new(),
                 jail_requests: Map::new(),
                 tty: false,
-                start_new_session: false,
+                session: crate::ShellSession::Default,
                 stdin: None,
                 stdin_open: false,
                 args: Vec::new(),

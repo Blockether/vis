@@ -1038,7 +1038,8 @@ mod evaluation_tests {
     fn repair_source_reuses_only_an_exact_input_match() {
         let input = serde_json::json!({"other": "λ", "script": "λ()"});
         let buffer = input["script"].as_str().unwrap().as_ptr();
-        assert_eq!(repair_source(input, "λ()").as_ptr(), buffer);
+        let repaired = repair_source(input, "λ()");
+        assert_eq!(repaired.as_ptr(), buffer);
         assert_eq!(
             repair_source(serde_json::json!({"script":"λ"}), "λ()"),
             "λ()"

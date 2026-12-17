@@ -301,27 +301,41 @@ impl Routes {
             .is_some_and(|current| Rc::ptr_eq(current, &flight))
         {
             fetches.remove(&def.id);
-            if entry.report["status"] == "ok" {
-                let now = self.time.monotonic_ms();
-                let wall = self.time.wall_ms();
-                let until = entry.report["dynamic"]["limits"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter(|row| row["presentation"]["is_exhausted"] == true)
-                    .map(|row| match row["window"]["resets_at_ms"].as_i64() {
-                        Some(reset) => now.saturating_add(reset.saturating_sub(wall).max(0) as u64),
-                        None => entry.expires_at_ms.max(now.saturating_add(60_000)),
-                    })
-                    .max()
-                    .unwrap_or_default();
-                self.driver.report_quota(&def.id, until);
-            }
+            self.report_quota(&def.id, entry);
             self.reports
                 .borrow_mut()
                 .insert(def.id.clone(), entry.clone());
         }
         entry.report.clone()
+    }
+    fn report_quota(&self, id: &str, entry: &limits::CachedReport) {
+        if entry.report.get("status").and_then(Value::as_str) != Some("ok") {
+            return;
+        }
+        let now = self.time.monotonic_ms();
+        let wall = self.time.wall_ms();
+        let fallback = entry.expires_at_ms.max(now.saturating_add(60_000));
+        let until = entry
+            .report
+            .pointer("/dynamic/limits")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|row| {
+                row.pointer("/presentation/is_exhausted")
+                    .and_then(Value::as_bool)
+                    == Some(true)
+            })
+            .map(|row| {
+                row.pointer("/window/resets_at_ms")
+                    .and_then(Value::as_i64)
+                    .map_or(fallback, |reset| {
+                        now.saturating_add(reset.saturating_sub(wall).max(0).cast_unsigned())
+                    })
+            })
+            .max()
+            .unwrap_or_default();
+        self.driver.report_quota(id, until);
     }
     async fn usage_credentials(
         &self,
@@ -758,10 +772,10 @@ impl ProviderRoutes for Routes {
         self.hooks.forget_secret(handle)
     }
 }
-async fn poll_rows<F: std::future::Future>(mut work: Vec<std::pin::Pin<Box<F>>>) {
+async fn poll_rows<F: Future>(mut work: Vec<std::pin::Pin<Box<F>>>) {
     // Poll each row so a slow provider does not hold up the other rows.
     std::future::poll_fn(|cx| {
-        work.retain_mut(|future| std::future::Future::poll(future.as_mut(), cx).is_pending());
+        work.retain_mut(|future| future.as_mut().poll(cx).is_pending());
         if work.is_empty() {
             std::task::Poll::Ready(())
         } else {

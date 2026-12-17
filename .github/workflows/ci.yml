@@ -62,7 +62,7 @@ jobs:
       - name: Give the job its own home on the local Mac
         if: runner.environment == 'self-hosted'
         run: |
-          home=$(mktemp -d "$RUNNER_TEMP/vis-python.XXXXXX")
+          home=$(mktemp -d "$RUNNER_TEMP/vis-sdk.XXXXXX")
           echo "HOME=$home" >> "$GITHUB_ENV"
       - uses: astral-sh/setup-uv@v10.4.2
         if: runner.environment == 'self-hosted'

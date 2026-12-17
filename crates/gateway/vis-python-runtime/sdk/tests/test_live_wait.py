@@ -71,11 +71,14 @@ _TICK_SPREAD = 4
 
 def test_idle_shell_door_calls_do_not_grow_with_task_count():
     async def measure(size):
+        loop = asyncio.get_running_loop()
+        batches: asyncio.Queue[int] = asyncio.Queue()
+
+        async def sample():
+            return [await batches.get() for _ in range(20)]
+
         class CountingBackend(vis.testing.LocalBackend):
-            reads = 0
             ended = False
-            measuring = False
-            batches: list[int] = []
             active = 0
             overlap = 0
 
@@ -89,39 +92,35 @@ def test_idle_shell_door_calls_do_not_grow_with_task_count():
                 return super().call(op, args, binding)
 
             def _poll_shells(self, requests):
-                self.reads += 1
                 self.active += 1
                 self.overlap = max(self.overlap, self.active)
-                if self.measuring:
-                    self.batches.append(len(requests))
                 try:
                     return super()._poll_shells(requests)
                 finally:
                     self.active -= 1
+                    loop.call_soon_threadsafe(batches.put_nowait, len(requests))
 
         with (
             CountingBackend() as backend,
             backend.bind(session_id="test", flavor="async"),
         ):
             handles = [vis.aio.Shell(str(i)) for i in range(size)]
+            # Finish starting every shell before any wait can start the poller.
+            statuses = await asyncio.wait_for(
+                asyncio.gather(*(handle.poll() for handle in handles)), 3
+            )
+            assert statuses == [None] * size
             tasks = [asyncio.create_task(handle.wait()) for handle in handles]
             try:
-                await asyncio.sleep(0.05)
-                before = backend.reads
-                backend.measuring = True
-                await asyncio.sleep(0.205)
-                backend.measuring = False
-                reads = backend.reads - before
+                observed = await asyncio.wait_for(sample(), 3)
                 assert not any(task.done() for task in tasks)
             finally:
                 backend.ended = True
                 results = await asyncio.wait_for(asyncio.gather(*tasks), 1)
             assert [result.id for result in results] == [str(i) for i in range(size)]
-            # One poller reads every idle shell in each call, so the calls do not
-            # grow with the task count. Wall-clock tick counts vary on a busy host.
-            assert reads > 0
+            # One poller reads every idle shell in each call.
             assert backend.overlap == 1
-            assert set(backend.batches) == {size}, backend.batches
+            assert set(observed) == {size}, observed
 
     async def check():
         for size in (1, 8, 32):

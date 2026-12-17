@@ -800,6 +800,20 @@ fn quickstart_links(out: &mut String, page: &Page, mode: Mode, links: &Value) {
     }
 }
 
+fn page_link(out: &mut String, page: &Page, active: &str, mode: Mode) {
+    let class = if page.slug == active {
+        " class=\"active\""
+    } else {
+        ""
+    };
+    let _ = write!(
+        out,
+        "<a href=\"{}\"{class}>{}</a>",
+        mode.href(&page.slug),
+        esc(page.label.as_deref().unwrap_or(&page.title))
+    );
+}
+
 fn nav_html(site: &Site, active: &str, mode: Mode) -> String {
     let mut sections: Vec<Option<&str>> = vec![None];
     for page in &site.pages {
@@ -869,17 +883,7 @@ fn nav_html(site: &Site, active: &str, mode: Mode) -> String {
                     quickstart_links(&mut out, page, mode, links);
                     continue;
                 }
-                let class = if page.slug == active {
-                    " class=\"active\""
-                } else {
-                    ""
-                };
-                let _ = write!(
-                    out,
-                    "<a href=\"{}\"{class}>{}</a>",
-                    mode.href(&page.slug),
-                    esc(page.label.as_deref().unwrap_or(&page.title))
-                );
+                page_link(&mut out, page, active, mode);
             }
             if group.is_some() {
                 out.push_str("</details>");

@@ -211,7 +211,7 @@ fn expire(
     viewed: impl Fn(&ScopeRow) -> bool,
 ) {
     let mut idle = Vec::new();
-    let mut index = 0;
+    let mut index = 0_usize;
     rows.retain_mut(|row| {
         if row.permanent() || busy(row) || viewed(row) {
             row.used = now;
@@ -221,12 +221,12 @@ fn expire(
             }
             idle.push((row.used, index));
         }
-        index += 1;
+        index = index.saturating_add(1);
         true
     });
     if max != 0 && idle.len() > max {
         idle.sort_unstable();
-        idle.truncate(idle.len() - max);
+        idle.truncate(idle.len().saturating_sub(max));
         idle.sort_unstable_by_key(|&(_, i)| i);
         for (_, i) in idle.into_iter().rev() {
             rows.swap_remove(i);

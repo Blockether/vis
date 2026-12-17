@@ -63,13 +63,11 @@ fn partition(rows: &str, roots: &[u32], gateway: u32, ps: u32) -> ResourceTable 
     {
         stack.push(*pid);
         while let Some(parent) = stack.pop() {
-            if let Some(branch) = children.remove(&parent) {
-                for (child, row) in branch {
-                    total.cpu_ms = total.cpu_ms.saturating_add(row.cpu_ms);
-                    total.cpu_percent += row.cpu_percent;
-                    total.rss_bytes = total.rss_bytes.saturating_add(row.rss_bytes);
-                    stack.push(child);
-                }
+            for (child, row) in children.remove(&parent).into_iter().flatten() {
+                total.cpu_ms = total.cpu_ms.saturating_add(row.cpu_ms);
+                total.cpu_percent += row.cpu_percent;
+                total.rss_bytes = total.rss_bytes.saturating_add(row.rss_bytes);
+                stack.push(child);
             }
         }
         total.cpu_percent = (total.cpu_percent * 10.0).round() / 10.0;
@@ -79,7 +77,7 @@ fn partition(rows: &str, roots: &[u32], gateway: u32, ps: u32) -> ResourceTable 
 
 #[cfg(unix)]
 pub(super) fn snapshot() -> Option<(u32, String)> {
-    let deadline = Instant::now() + Duration::from_millis(750);
+    let deadline = Instant::now().checked_add(Duration::from_millis(750))?;
     let mut child = Command::new("/bin/ps")
         .args(["-axo", "pid=,ppid=,rss=,pcpu=,time="])
         .env_clear()
@@ -122,10 +120,10 @@ fn read_output(child: &mut std::process::Child, deadline: Instant) -> Option<Str
         if n == 0 {
             break;
         }
-        if bytes.len() + n > MAX_TABLE {
+        if bytes.len().checked_add(n)? > MAX_TABLE {
             return None;
         }
-        bytes.extend_from_slice(&buf[..n]);
+        bytes.extend_from_slice(buf.get(..n)?);
     }
     // Closing stdout need not mean the child has exited.
     while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {

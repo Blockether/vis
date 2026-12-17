@@ -27,12 +27,15 @@ fn a_missing_runtime_takes_precedence_over_the_trust_check() {
         now.as_nanos()
     )));
     fs::create_dir(&home.0).unwrap();
+    // Keep runtimes staged beside the build out of this missing-runtime test.
+    let vis = home.0.join("vis");
+    fs::copy(env!("CARGO_BIN_EXE_vis"), &vis).unwrap();
     for args in [
         ["install", "./not-present"].as_slice(),
         &["sync"],
         &["update", "invalid"],
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_vis"))
+        let output = Command::new(&vis)
             .env_clear()
             .env("HOME", &home.0)
             .env("VIS_HOME", home.0.join(".vis"))

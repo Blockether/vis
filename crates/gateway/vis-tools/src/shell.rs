@@ -28,6 +28,12 @@ pub enum ShellEnvironment {
     Replace,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ShellSession {
+    Default,
+    New,
+}
+
 #[derive(Clone, Debug)]
 pub struct ShellRequest {
     /// A callback door granted by policy, not a value from the argument map.
@@ -37,8 +43,8 @@ pub struct ShellRequest {
     pub mode: ShellMode,
     pub cwd: PathGrant,
     pub environment: ShellEnvironment,
-    /// Request a new POSIX session before exec.
-    pub start_new_session: bool,
+    /// Whether to request a new POSIX session before exec.
+    pub session: ShellSession,
     pub env: Map<String, Value>,
     pub jail_requests: Map<String, Value>,
     /// Run the command on a real terminal (a PTY or ConPTY, 40 rows by 120 columns).
@@ -772,7 +778,11 @@ fn launch(
                 jail_requests,
                 command: command.into(),
                 cwd: grant,
-                start_new_session,
+                session: if start_new_session {
+                    ShellSession::New
+                } else {
+                    ShellSession::Default
+                },
                 environment: if inherit_env {
                     ShellEnvironment::Inherit
                 } else {
@@ -1119,11 +1129,13 @@ fn read_bytes(snap: &ProcessSnapshot, opts: &Map<String, Value>) -> Result<Value
         .get("offset")
         .and_then(Value::as_u64)
         .and_then(|n| usize::try_from(n).ok())
-        .filter(|&n| n <= stream.len())
         .ok_or_else(|| Error::tool("Give a byte offset within the stream."))?;
     let next = offset.saturating_add(STREAM_CHUNK).min(stream.len());
     let eof = next == stream.len() && !matches!(snap.state, ProcessState::Running);
-    let encoded = base64::engine::general_purpose::STANDARD.encode(&stream[offset..next]);
+    let chunk = stream
+        .get(offset..next)
+        .ok_or_else(|| Error::tool("Give a byte offset within the stream."))?;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(chunk);
     Ok(json!({"base64":encoded,"next":next,"eof":eof}))
 }
 
@@ -1131,12 +1143,9 @@ fn send_bytes(opts: &Map<String, Value>) -> Result<Vec<u8>, Error> {
     if opts.get("text").is_some_and(|v| !v.is_null()) {
         return Err(Error::tool("Give either text or data, not both."));
     }
+    let max_encoded = base64::encoded_len(STREAM_CHUNK, true).unwrap_or_default();
     opts.get("data")
-        .filter(|v| {
-            v["base64"]
-                .as_str()
-                .is_some_and(|s| s.len() <= STREAM_CHUNK.div_ceil(3) * 4)
-        })
+        .filter(|v| v["base64"].as_str().is_some_and(|s| s.len() <= max_encoded))
         .and_then(stdin_bytes)
         .filter(|data| data.len() <= STREAM_CHUNK)
         .ok_or_else(|| Error::tool("Give at most 64 KiB of base64-encoded stdin data."))

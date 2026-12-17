@@ -8,7 +8,7 @@ use vis_engine::driver::Run;
 use vis_events::Kind;
 use vis_gateway_core::{
     ApiError,
-    services::{ApiFuture, Configuration},
+    services::{ApiFuture, Configuration, Routing},
     store::{ModelPin, SessionFacts},
 };
 use vis_llm::native::{
@@ -62,7 +62,18 @@ pub(super) async fn start(
         .provider_config(&config)
         .await
         .map_err(io::Error::other)?;
-    let mut options = NativeOptions::new(PathBuf::from(&hooks.config.paths.home));
+    let mut options = native_options(PathBuf::from(&hooks.config.paths.home), &config);
+    options.hooks = hooks;
+    options.observer = Rc::new(Journal(events));
+    let providers = native_providers_with_http(providers, options, http);
+    if !owned_stdio {
+        crate::server::spawn_local(Box::pin(refresh_limits(Rc::downgrade(&providers.routing))));
+    }
+    Ok(providers)
+}
+
+fn native_options(home: PathBuf, config: &Config) -> NativeOptions {
+    let mut options = NativeOptions::new(home);
     options.copilot_enterprise_domain = nonblank_env("VIS_COPILOT_ENTERPRISE_DOMAIN");
     #[cfg(target_os = "macos")]
     if let Some(path) = std::env::var_os("VIS_COPILOT_KEYCHAIN") {
@@ -107,24 +118,19 @@ pub(super) async fn start(
         options.timeouts = options.timeouts.overlay(&router["network"]);
         options.retry = options.retry.overlay(&router["rate_limit"]).router(router);
     }
-    options.hooks = hooks;
-    options.observer = Rc::new(Journal(events));
-    let providers = native_providers_with_http(providers, options, http);
-    if !owned_stdio {
-        let routing = Rc::downgrade(&providers.routing);
-        crate::server::spawn_local(Box::pin(async move {
-            let mut ticks = tokio::time::interval(std::time::Duration::from_secs(30));
-            ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                ticks.tick().await;
-                let Some(router) = routing.upgrade() else {
-                    break;
-                };
-                router.refresh_limits().await;
-            }
-        }));
+    options
+}
+
+async fn refresh_limits(routing: std::rc::Weak<dyn Routing>) {
+    let mut ticks = tokio::time::interval(std::time::Duration::from_secs(30));
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        ticks.tick().await;
+        let Some(router) = routing.upgrade() else {
+            break;
+        };
+        router.refresh_limits().await;
     }
-    Ok(providers)
 }
 
 // An owned engine can use an anonymous loopback provider from its working directory.

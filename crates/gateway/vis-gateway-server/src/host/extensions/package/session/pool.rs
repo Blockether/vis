@@ -145,21 +145,7 @@ mod unix {
                 hello.clone(),
                 self.session.clone(),
                 lane.name.clone(),
-                move || {
-                    let lane = lane.clone();
-                    Box::pin(async move {
-                        let (wire, hello) = lane
-                            .open()
-                            .await
-                            .map_err(|err| installed::worker_fault(err.to_string()))?
-                            .ok_or_else(|| {
-                                installed::worker_fault(
-                                    "The replacement worker cannot host packages.",
-                                )
-                            })?;
-                        Ok((Rc::new(wire) as Rc<dyn RuntimeWorker>, hello))
-                    })
-                },
+                move || Box::pin(lane.clone().reopen()),
             );
             Ok(Some((worker, hello)))
         }
@@ -200,6 +186,17 @@ mod unix {
     }
 
     impl InstalledLane {
+        async fn reopen(self: Rc<Self>) -> Result<(Rc<dyn RuntimeWorker>, Capabilities), Fault> {
+            let (wire, hello) = self
+                .open()
+                .await
+                .map_err(|err| installed::worker_fault(err.to_string()))?
+                .ok_or_else(|| {
+                    installed::worker_fault("The replacement worker cannot host packages.")
+                })?;
+            Ok((Rc::new(wire), hello))
+        }
+
         async fn open(&self) -> io::Result<Option<(SharedPackage, Capabilities)>> {
             let index = self.next.get();
             self.next.set(index.saturating_add(1));

@@ -288,7 +288,11 @@ impl Projection {
         let mut counts = [0; 4];
         if let Some(native) = native {
             for (count, key) in counts.iter_mut().zip(STATES) {
-                *count = native["counts"][key].as_u64().unwrap_or_default();
+                *count = native
+                    .get("counts")
+                    .and_then(|counts| counts.get(key))
+                    .and_then(Value::as_u64)
+                    .unwrap_or_default();
             }
             rows = std::mem::take(native.get_mut("rows")?.as_array_mut()?);
         }
@@ -299,7 +303,8 @@ impl Projection {
             if let Some(count) = counts.get_mut(state) {
                 *count += 1;
             }
-            Some(json!({"id":row.call.0,"sequence":offset+idx+1,"operation":row.operation,"presenter":row.presenter,
+            let sequence = offset.saturating_add(idx).saturating_add(1);
+            Some(json!({"id":row.call.0,"sequence":sequence,"operation":row.operation,"presenter":row.presenter,
                 "signal":"generic","state":STATES.get(state),"summary":"","resources":[],"evidence":[],
                 "presentation":presentation}))
         }));

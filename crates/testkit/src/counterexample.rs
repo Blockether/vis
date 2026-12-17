@@ -27,7 +27,7 @@ impl<A: Copy, D: Eq> Case<A, D> {
         }
         for (index, (action, expected)) in self.trace.iter().enumerate() {
             if execute(*action) != *expected {
-                return Err(index + 1);
+                return Err(index.saturating_add(1));
             }
         }
         Ok(())
@@ -37,8 +37,9 @@ impl<A: Copy, D: Eq> Case<A, D> {
 fn unique<T: Eq>(table: &[(&str, T)]) -> bool {
     table.iter().enumerate().all(|(i, (name, value))| {
         !name.trim().is_empty()
-            && !table[..i]
+            && !table
                 .iter()
+                .take(i)
                 .any(|(other, item)| name == other || value == item)
     })
 }
@@ -95,20 +96,29 @@ impl<A: Copy + Eq, D: Copy + Eq> Vocabulary<A, D> {
     /// Never echo rejected input into test logs.
     pub fn decode(&self, input: &str) -> Result<Case<A, D>, &'static str> {
         let data: Value = serde_json::from_str(input).map_err(|_| "invalid JSON")?;
-        if data["invariant"] != self.invariant
-            || data["generator"]["tool"] != self.tool
-            || data["generator"]["version"] != self.version
+        let generator = data.get("generator").ok_or("unexpected case provenance")?;
+        if data.get("invariant").and_then(Value::as_str) != Some(self.invariant)
+            || generator.get("tool").and_then(Value::as_str) != Some(self.tool)
+            || generator.get("version").and_then(Value::as_str) != Some(self.version)
         {
             return Err("unexpected case provenance");
         }
-        let seed = data["generator"]["seed"]
-            .as_u64()
+        let seed = generator
+            .get("seed")
+            .and_then(Value::as_u64)
             .ok_or("missing or invalid seed")?;
         let mut trace = Vec::new();
-        for step in data["trace"].as_array().ok_or("missing trace")? {
+        for step in data
+            .get("trace")
+            .and_then(Value::as_array)
+            .ok_or("missing trace")?
+        {
             trace.push((
-                lookup(self.actions, &step["action"])?,
-                lookup(self.decisions, &step["expected"])?,
+                lookup(self.actions, step.get("action").ok_or("unknown symbol")?)?,
+                lookup(
+                    self.decisions,
+                    step.get("expected").ok_or("unknown symbol")?,
+                )?,
             ));
         }
         let case = Case { seed, trace };

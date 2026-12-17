@@ -118,7 +118,7 @@ impl crate::native::Launcher for JailedShell {
                 self.egress.clone(),
             )
             .ok_or_else(|| Error::tool("The bash jail is not enabled."))?;
-        profile.start_new_session = request.start_new_session;
+        profile.start_new_session = request.session == crate::ShellSession::New;
         profile.explicit_env = request.environment == crate::ShellEnvironment::Replace;
         profile.landlock_shell = request.door == ShellDoor::Sandbox;
         for (kind, paths) in &request.jail_requests {

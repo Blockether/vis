@@ -367,7 +367,7 @@ impl SessionHost for NativeSessionHost {
         })
     }
 
-    fn session_vc(&self, session: String, root: String) -> ApiFuture<'_, serde_json::Value> {
+    fn session_vc(&self, session: String, root: String) -> ApiFuture<'_, Value> {
         Box::pin(async move {
             Ok(self.turns.as_ref().map_or_else(
                 || {
@@ -739,7 +739,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
         }
         crate::store::backend::Backend::SqliteMemory => None,
     };
-    let mut missing = 0;
+    let mut missing = 0_u8;
     if !notices.is_empty() {
         let report = vis_config::report(&notices);
         let _ = io::stderr().write_all(report.as_bytes());
@@ -943,7 +943,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                 // and count only confirmed missing files.
                 if !store_starting && let Some(file) = &store_file {
                     if matches!(file.try_exists(), Ok(false)) {
-                        missing += 1;
+                        missing = missing.saturating_add(1);
                         if missing >= 4 {
                             glog!("Gateway store {} is missing. Shutting down.", file.display());
                             break;
@@ -1001,7 +1001,14 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
     // Shutdown still cancels work and closes the workers. Its last step
     // writes turn state, which cannot succeed after the store is gone.
     match shutdown {
-        Err(error) if missing >= 4 && error.envelope()["error"]["type"] == "store-unavailable" => {
+        Err(error)
+            if missing >= 4
+                && error
+                    .envelope()
+                    .pointer("/error/type")
+                    .and_then(Value::as_str)
+                    == Some("store-unavailable") =>
+        {
             Ok(())
         }
         result => {
