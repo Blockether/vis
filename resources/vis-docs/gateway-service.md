@@ -281,6 +281,16 @@ new sessions without extensions. This experimental runtime supports only a subse
 language. Use it only for trusted blocks. An explicit runtime or interpreter path prevents
 fallback. Existing sessions never switch runtimes.
 
+Use `Session.list_runtimes()` in the SDK or `GET /v1/runtimes` over HTTP to check
+which runtimes the gateway can use. `available` refers to the gateway host, not
+the machine running the client. The gateway still checks the runtime when it
+creates a session.
+
+Each HTTP client can reuse the list for up to one second. Call
+`client.clear_runtime_cache()` before listing again to skip the cache. This is a
+synchronous call on both clients. HTTP callers can send the previous `ETag` in
+`If-None-Match` and reuse the list on `304 Not Modified`.
+
 ### Tokens and HTTP 401
 
 | Gateway address | Token required? |

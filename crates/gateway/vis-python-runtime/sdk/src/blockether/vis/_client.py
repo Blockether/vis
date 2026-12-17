@@ -402,6 +402,10 @@ class _Client:
         backend._views = {}
         self._binding = _binding.Binding(backend, self._flavor, owner=backend.name)
 
+    def clear_runtime_cache(self) -> None:
+        """Force the next runtime listing to fetch a fresh gateway catalog."""
+        self._backend.clear_runtime_cache()
+
     @classmethod
     def gateway(
         cls,

@@ -242,10 +242,10 @@ impl SessionHost for NativeSessionHost {
     ))]
     fn runtimes(&self) -> ApiFuture<'_, Vec<Value>> {
         Box::pin(async {
-            Ok(self
-                .runtime
-                .as_ref()
-                .map_or_else(Vec::new, |host| host.runtimes()))
+            Ok(match &self.runtime {
+                Some(host) => host.runtimes().await,
+                None => Vec::new(),
+            })
         })
     }
 

@@ -253,6 +253,48 @@ def _event_media(response: httpx.Response) -> None:
         raise errors.ProtocolError("expected event stream")
 
 
+class _RuntimeCache:
+    """One catalog per client lease. Keep bytes, never caller-owned JSON."""
+
+    def __init__(self, reply: Response | None = None) -> None:
+        self.reply = None
+        self.expires = 0.0
+        if reply is None:
+            return
+        controls = reply.headers.get("cache-control", "").lower().split(",")
+        policy: dict[str, str] = {}
+        for item in controls:
+            name, _, value = item.partition("=")
+            policy[name.strip()] = value.strip()
+        if "no-store" in policy:
+            return
+        age = reply.headers.get("age", "0")
+        lifetime = policy.get("max-age", "")
+        if (
+            "no-cache" not in policy
+            and age == "0"
+            and re.fullmatch(r"[1-9][0-9]*", lifetime)
+        ):
+            self.expires = time.monotonic() + 1
+        if self.expires or reply.headers.get("etag"):
+            with suppress(errors.ProtocolError):
+                _field(reply.json(), "runtimes", list)
+                self.reply = reply
+
+    def prepare(self, headers: dict[str, str]) -> Response | None:
+        if self.reply is not None:
+            if time.monotonic() < self.expires:
+                return self.reply
+            if etag := self.reply.headers.get("etag"):
+                headers["If-None-Match"] = etag
+        return None
+
+    def revalidated(self, headers: dict[str, str]) -> Response:
+        if self.reply is None or not self.reply.headers.get("etag"):
+            raise errors.ProtocolError("unexpected 304 for runtime catalog")
+        return Response(200, self.reply.content, self.reply.headers | headers)
+
+
 class GatewayBackend(RouteBackend):
     """Use one pooled HTTP connection per client, with an owner lease."""
 
@@ -265,6 +307,7 @@ class GatewayBackend(RouteBackend):
         name: str,
         asynchronous: bool = False,
     ) -> None:
+        self.clear_runtime_cache()
         self._url = origin(url)
         self._is_remote = _is_remote(self._url)
         self._inflates = False
@@ -285,6 +328,9 @@ class GatewayBackend(RouteBackend):
         self._client_extensions = {}
         self._streams: set[_SyncStream | _AsyncStream] = set()
         self._local_service: _LocalService | None = None
+
+    def clear_runtime_cache(self) -> None:
+        self._runtime_cache = _RuntimeCache()
 
     def _options(
         self,
@@ -339,12 +385,23 @@ class GatewayBackend(RouteBackend):
         if "gzip" in response.headers.get("Accept-Encoding", "").lower():
             self._inflates = True
 
-    def _reply(self, lease: str | None, response: httpx.Response) -> Response:
+    def _reply(
+        self, lease: str | None, response: httpx.Response, cache: _RuntimeCache | None
+    ) -> Response:
         self._note_lease(lease, response)
         self._note_codings(response)
-        content = response.content
-        check_status(response.status_code, content, self._token)
-        return Response(response.status_code, content, dict(response.headers))
+        if cache is not None and response.status_code == 304:
+            reply = cache.revalidated(dict(response.headers))
+        else:
+            check_status(response.status_code, response.content, self._token)
+            reply = Response(
+                response.status_code, response.content, dict(response.headers)
+            )
+        if cache is not None and reply.status == 200:
+            # A clear or a newer response can supersede an in-flight request.
+            if cache is self._runtime_cache:
+                self._runtime_cache = _RuntimeCache(reply)
+        return reply
 
     def _prepare_exchange(
         self,
@@ -366,23 +423,34 @@ class GatewayBackend(RouteBackend):
         )
         return target, lease, options
 
+    def _cache_for(self, method: str, target: str) -> _RuntimeCache | None:
+        if method == "GET" and target == "/v1/runtimes":
+            return self._runtime_cache
+        return None
+
     def _send(
         self, method: str, target: str, lease: str | None, options: dict[str, Any]
     ) -> Response:
+        cache = self._cache_for(method, target)
+        if cache and (hit := cache.prepare(options["headers"])):
+            return hit
         with exchange_errors():
             pool = self._pool
             assert isinstance(pool, httpx.Client)
             response = pool.request(method, self._url + target, **options)
-        return self._reply(lease, response)
+        return self._reply(lease, response, cache)
 
     async def _asend(
         self, method: str, target: str, lease: str | None, options: dict[str, Any]
     ) -> Response:
+        cache = self._cache_for(method, target)
+        if cache and (hit := cache.prepare(options["headers"])):
+            return hit
         with exchange_errors():
             pool = self._pool
             assert isinstance(pool, httpx.AsyncClient)
             response = await pool.request(method, self._url + target, **options)
-        return self._reply(lease, response)
+        return self._reply(lease, response, cache)
 
     def _exchange(self, method: str, route: str, **options: Any) -> Response:
         resolved = _resolve_options(method, route, options)
@@ -577,6 +645,7 @@ class GatewayBackend(RouteBackend):
         self, response: Response, features: frozenset[str] | None = None
     ) -> None:
         self._protocol_features = features
+        self.clear_runtime_cache()
         self._lease = _field(response.json(), "client_id", str)
         self._lease_seen = time.monotonic()
         self._lease_lost = None
@@ -767,6 +836,7 @@ class GatewayBackend(RouteBackend):
             await self.aclose()
 
     def _release(self) -> None:
+        self.clear_runtime_cache()
         self._lease = self._token = self._protocol_features = None
         for extensions in self._client_extensions.values():
             extensions.clear()

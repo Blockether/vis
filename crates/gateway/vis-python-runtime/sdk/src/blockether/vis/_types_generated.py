@@ -3926,6 +3926,44 @@ class SessionResourceStop(TypedDict):
     message: NotRequired[str]
 
 
+class ReviewSnapshotFilesItem(TypedDict):
+    path: str
+    added: int
+    removed: int
+    diff: str
+    before_url: NotRequired[str]
+    after_url: NotRequired[str]
+    preview_note: NotRequired[str]
+
+
+class ReviewSnapshotCheckpointsItem(TypedDict):
+    id: str
+    label: str
+
+
+class ReviewSnapshotGit(TypedDict):
+    branch: str
+    ahead: int
+    behind: int
+
+
+class ReviewThread(TypedDict):
+    path: str
+    line: int
+    body: str
+
+
+class ReviewSnapshot(TypedDict):
+    revision: str
+    files: list[ReviewSnapshotFilesItem]
+    checkpoints: list[ReviewSnapshotCheckpointsItem]
+    git: NotRequired[ReviewSnapshotGit]
+    findings: NotRequired[list[ReviewThread]]
+    summary: NotRequired[str]
+    log: NotRequired[list[str]]
+    message: NotRequired[str]
+
+
 class KeybindingRunResult(TypedDict):
     """The result of one run binding. The function returns it, or the gateway reports
     its failure.
@@ -6129,6 +6167,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/sessions/:sid/queue/send-now": "QueueSendNow",
     "POST /v1/sessions/:sid/resources/stop": "SessionResourceStop",
     "POST /v1/sessions/:sid/resume-queue": "TurnQueueStep",
+    "POST /v1/sessions/:sid/review": "ReviewSnapshot",
     "POST /v1/sessions/:sid/run": "SessionBlock",
     "POST /v1/sessions/:sid/shell": "SdkShell",
     "POST /v1/sessions/:sid/shell/:shell-id/input": "SdkShellIo",

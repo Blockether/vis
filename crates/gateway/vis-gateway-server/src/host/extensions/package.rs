@@ -11,6 +11,8 @@ mod remote;
 mod save;
 #[cfg(all(test, unix))]
 mod sdk_greeter;
+#[cfg(all(test, unix))]
+mod sdk_services;
 mod sync;
 
 use super::approval::{self, SOURCE_LIMIT, document, real_dir, tree_digest};

@@ -31,7 +31,11 @@ from blockether.vis._backend._live_view_routes import (
     _VIEW_WATCH_DOORS,
     LiveViewRoutes,
 )
-from blockether.vis._backend._transport import Response, SessionOptions
+from blockether.vis._backend._transport import (
+    Response,
+    SessionOptions,
+    snapshot_manifest,
+)
 from blockether.vis._binding import Binding
 from blockether.vis._symbols import _app_hook_ref
 from blockether.vis._wire import JSONValue
@@ -387,7 +391,7 @@ class HostBackend(LiveViewRoutes):
                 raise ValueError("project must be an absolute path on the host machine")
             return {"root": str(path), "channel": "app"}
         if op == "Session.snapshot_manifest":
-            return self._snapshot_manifest(args["data"])
+            return snapshot_manifest(args["data"])
         if op == "Group.council":
             return {"group_id": args["self"]["id"], "session_id": binding.session_id}
         if op == "Attachment.publish":
@@ -418,25 +422,6 @@ class HostBackend(LiveViewRoutes):
         if mod in {"context", "python"}:
             return getattr(self.door, self._member(mod, name))()
         return super()._local(op, args, binding)
-
-    @staticmethod
-    def _snapshot_manifest(data: bytes) -> dict[str, Any]:
-        view = memoryview(data)
-        if len(view) < 16 or bytes(view[:8]) != b"VISSNAP\0":
-            raise ValueError("This file is not a Vis session snapshot")
-        version = int.from_bytes(view[8:12], "big", signed=True)
-        length = int.from_bytes(view[12:16], "big", signed=True)
-        if version != 1:
-            raise ValueError(f"Unsupported session snapshot format version {version}")
-        if length < 0 or 16 + length > len(view):
-            raise ValueError("The session snapshot manifest is damaged")
-        try:
-            manifest = json.loads(bytes(view[16 : 16 + length]))
-        except ValueError:
-            raise ValueError("The session snapshot manifest is damaged") from None
-        if not isinstance(manifest, dict):
-            raise ValueError("The session snapshot manifest is damaged")
-        return manifest
 
     @staticmethod
     def _member(mod: str, name: str) -> str:

@@ -720,9 +720,9 @@ mod tests {
         }
     }
 
-    #[test]
+    #[tokio::test]
     #[cfg(unix)]
-    fn new_session_prefers_system_and_respects_override() {
+    async fn new_session_prefers_system_and_respects_override() {
         use crate::host::runtime::ScratchDir;
         use std::os::unix::fs::PermissionsExt as _;
         use vis_guest::native::Target;
@@ -761,6 +761,24 @@ mod tests {
         let mut explicit = raw.clone();
         let exe = scratch.0.join("system");
         explicit["runtime_settings"][SYSTEM]["interpreter"] = json!(exe);
+        let home = &scratch.0;
+        fs::write(home.join("config.yml"), explicit.to_string()).unwrap();
+        let (store, opened, worker) =
+            crate::store::NativeStore::start(":memory:".into(), home.clone()).unwrap();
+        opened.await.unwrap().unwrap();
+        let mut host =
+            crate::host::runtime::Installed::discover(home.clone(), Default::default(), store)
+                .await;
+        host.packages = vec![Arc::new(primary.clone()), portable.clone()];
+        host.resources = Some(home.clone());
+        host.resources_error = None;
+        let rows = host.runtimes().await;
+        assert!(!json!(rows).to_string().contains(home.to_str().unwrap()));
+        let available = |rows: &[Value], id: &str| {
+            rows.iter().find(|row| row["id"] == id).unwrap()["available"] == true
+        };
+        assert!(available(&rows, PORTABLE));
+        assert!(!available(&rows, SYSTEM));
         assert!(select(&explicit).is_err());
         assert!(Arc::ptr_eq(&select(&raw).unwrap(), &portable));
         // Install Python at the same path after the failed lookup.
@@ -773,6 +791,16 @@ mod tests {
         let bound = select(&explicit).unwrap();
         assert_eq!(bound.descriptor().id, primary.descriptor().id);
         assert!(bound.interpreter().is_some());
+        assert!(available(&host.runtimes().await, SYSTEM));
+        host.resources = None;
+        assert!(
+            host.runtimes()
+                .await
+                .iter()
+                .all(|row| row["available"] == false)
+        );
+        drop(host);
+        worker.join().unwrap();
         let mut upgraded = probe;
         upgraded["version"] = json!([999, 0, 2]);
         fs::write(&exe, format!("#!/bin/sh\ncat <<'EOF'\n{upgraded}\nEOF\n")).unwrap();

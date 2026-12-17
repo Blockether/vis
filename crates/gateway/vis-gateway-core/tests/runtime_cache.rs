@@ -1,0 +1,91 @@
+use serde_json::{Value, json};
+use std::{cell::Cell, rc::Rc};
+use vis_gateway_core::{
+    Body, Config, Gateway, Ports, Request,
+    ports::Readiness,
+    services::{ApiFuture, Services, SessionHost},
+    testing::{CountedIds, InlineSpawner, ManualClock, ready},
+};
+
+struct Host(Cell<bool>);
+
+impl SessionHost for Host {
+    fn runtimes(&self) -> ApiFuture<'_, Vec<Value>> {
+        Box::pin(async {
+            Ok(vec![json!({
+                "id": "example", "display_name": "Example", "language": "example",
+                "version": "1.0.0", "guest_protocol": 1, "tool_name": "eval",
+                "persistence": "persistent", "available": self.0.get()
+            })])
+        })
+    }
+}
+
+#[test]
+fn runtime_cache_revalidates_current_availability_after_auth() {
+    let host = Rc::new(Host(Cell::new(true)));
+    let gateway = Gateway::with_services(
+        Config {
+            token: "secret".into(),
+            force_token: true,
+            ..Config::default()
+        },
+        Ports {
+            clock: Rc::new(ManualClock::new(1000)),
+            random: Rc::new(CountedIds::default()),
+            spawner: Rc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            sessions: host.clone(),
+            ..Services::default()
+        },
+    );
+    let get = |token: Option<&str>, tag: Option<&str>| {
+        let mut request = Request::new("GET", "/v1/runtimes");
+        request.headers.insert("X-Vis-Protocol", "25");
+        if let Some(token) = token {
+            request.headers.insert("Authorization", token);
+        }
+        if let Some(tag) = tag {
+            request.headers.insert("If-None-Match", tag);
+        }
+        ready(gateway.handle(request))
+    };
+    let auth = Some("Bearer secret");
+    let first = get(auth, None);
+    assert_eq!(first.status, 200);
+    let tag = first.headers.get("etag").expect("runtime list validator");
+    let cached = get(auth, Some(tag));
+    assert_eq!(cached.status, 304);
+    assert!(matches!(cached.body, Body::Empty));
+    for response in [&first, &cached] {
+        assert_eq!(response.headers.get("etag"), Some(tag));
+        assert_eq!(
+            response.headers.get("cache-control"),
+            Some("private, max-age=1, must-revalidate")
+        );
+        let vary = response.headers.get("vary").unwrap();
+        for name in [
+            "Authorization",
+            "X-Vis-Gateway-Secret",
+            "X-Vis-Protocol",
+            "X-Vis-Client-Id",
+        ] {
+            assert!(vary.split(',').any(|v| v.trim().eq_ignore_ascii_case(name)));
+        }
+    }
+    let denied = get(None, Some(tag));
+    assert_eq!(denied.status, 401);
+    assert_eq!(denied.headers.get("etag"), None);
+
+    host.0.set(false);
+    let changed = get(auth, Some(tag));
+    assert_eq!(changed.status, 200);
+    assert_ne!(changed.headers.get("etag").unwrap(), tag);
+    let Body::Bytes(bytes) = changed.body else {
+        panic!("expected a fresh runtime list")
+    };
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["runtimes"][0]["available"], false);
+}

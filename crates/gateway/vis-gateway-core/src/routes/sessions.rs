@@ -123,12 +123,18 @@ fn prewarm(g: &Gateway, s: &SessionFacts) {
     }));
 }
 
-fn runtimes<'a>(g: &'a Gateway, _: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
+fn runtimes<'a>(g: &'a Gateway, request: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        answer(
-            200,
-            json!({"runtimes": g.services().sessions.runtimes().await?}),
-        )
+        let payload = json!({"runtimes": g.services().sessions.runtimes().await?});
+        let mut response = validated(request, &payload, &payload);
+        response
+            .headers
+            .insert("cache-control", "private, max-age=1, must-revalidate");
+        response.headers.insert(
+            "vary",
+            "Authorization, X-Vis-Gateway-Secret, X-Vis-Protocol, X-Vis-Client-Id",
+        );
+        Ok(response)
     })
 }
 

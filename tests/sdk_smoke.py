@@ -7,6 +7,7 @@ provider configuration to create sessions, but this test never contacts it.
 from __future__ import annotations
 
 import os
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -35,6 +36,12 @@ def seed_offline_turn(db: Path, sid: str) -> str:
 
 def check(client: Client, project_dir: Path, db: Path | None, transport: str) -> None:
     with client:
+        if transport == 'HTTP':
+            catalog = Session.list_runtimes()
+            assert any(row["available"] for row in catalog), catalog
+            assert Session.list_runtimes() == catalog
+            client.clear_runtime_cache()
+            assert Session.list_runtimes() == catalog
         if db is None:
             # Read the file location for the fixture only; all SDK operations are public.
             db = Path(client._backend._engine._home.name) / 'sessions.sqlite'
@@ -60,6 +67,8 @@ with tempfile.TemporaryDirectory(prefix='vg6-rest-sdk-') as folder:
     project_dir.mkdir()
     os.environ.update(HOME=str(root), VIS_HOME=str(root / 'vis'), TMPDIR=str(root), VIS_NO_AUTO_INSTALL='1')
     tempfile.tempdir = str(root)
+    if store := os.getenv("VIS_TEST_RUNTIME_STORE"):
+        shutil.copytree(store, root / "vis" / "runtimes")
     for key in ('VIS_DB_PATH','VIS_RUNTIME_DIR','VIS_GATEWAY_URL','VIS_GATEWAY_TOKEN'):
         os.environ.pop(key, None)
     db = root / 'sessions.sqlite'

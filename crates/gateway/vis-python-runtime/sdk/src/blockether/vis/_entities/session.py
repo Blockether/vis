@@ -196,7 +196,11 @@ class Session(Entity):
     @classmethod
     @operation("Session.list_runtimes", kind="classmethod")
     def list_runtimes(cls) -> builtins.list[RuntimeDescriptor]:
-        """List the session runtimes that the gateway reports."""
+        """List the session runtimes that the gateway reports.
+
+        HTTP clients may reuse the catalog for up to one second. Call
+        `client.clear_runtime_cache()` to force a fresh request.
+        """
         ...
 
     @classmethod

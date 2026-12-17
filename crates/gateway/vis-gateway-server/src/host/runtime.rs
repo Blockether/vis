@@ -301,20 +301,20 @@ impl Installed {
         })
     }
 
-    pub(crate) fn runtimes(&self) -> Vec<Value> {
+    pub(crate) async fn runtimes(&self) -> Vec<Value> {
         let mut rows = BTreeMap::new();
         for package in self.packages.iter().filter(|p| can_run(p)) {
             let desc = package.descriptor();
             if let Some(session) = &desc.session {
                 let persistent = matches!(&session.state, package::State::Stored { .. });
+                // Report this package only, never its new-session fallback or probe errors.
+                let available = self.resources.is_some()
+                    && interpreter::bind_scope(Arc::clone(package), &self.home)
+                        .await
+                        .is_ok();
                 rows.insert(
                     desc.id.clone(),
-                    public_descriptor(
-                        desc,
-                        &session.tool.name,
-                        persistent,
-                        self.resources.is_some(),
-                    ),
+                    public_descriptor(desc, &session.tool.name, persistent, available),
                 );
             }
         }
