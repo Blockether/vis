@@ -1096,7 +1096,10 @@ fn steps_between_two_notes_share_one_digest() {
         .filter(|line| line.trim_start().starts_with('▸'))
         .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
         .collect();
-    assert_eq!(digests, ["▸ 3 observations 35ms", "▸ RAW EXECUTION 10ms"]);
+    assert_eq!(
+        digests,
+        ["▸ reasoning · 3 observations 35ms", "▸ RAW EXECUTION 10ms"]
+    );
 
     let mut folds = Disclosure::default();
     folds.set("runs:1:digest".to_owned(), true);
@@ -1432,20 +1435,20 @@ fn thinking_fold_is_independent_and_preserves_heading_breaks() {
         json!({"thinking":"**Plan**\nInspect source.\nVerify the tests.\nCheck the queue.\nCompare both themes.\nFinish the work."}),
     ];
     let mut folds = Disclosure::default();
+    // User report: thinking painted loose, then jumped into the digest once code came.
+    // Thinking always lives in a digest; closed, the row says `reasoning` and hides it.
+    let closed = bubble::layout(&bubble, 80, &folds, false, false);
+    assert!(closed.iter().any(|r| r.text().contains("▸ reasoning")));
+    assert!(!closed.iter().any(|r| r.text().contains("THINKING")));
+    folds.set("thought:1:digest", true);
     let rows = bubble::layout(&bubble, 80, &folds, false, false);
-    // Regression, user report: thinking without code showed THINKING twice, a digest row and
-    // the label of the band under it. It is one band, as inside a digest with code.
+    // One band under the row, as inside a digest with code.
     assert_eq!(
         rows.iter()
             .filter(|r| r.text().contains("THINKING"))
             .count(),
         1
     );
-    assert!(!rows.iter().any(|r| {
-        r.hits
-            .iter()
-            .any(|(_, _, t)| matches!(t, Target::Toggle(id) if id == "thought:1:digest"))
-    }));
     let header = rows
         .iter()
         .find(|r| r.text().contains("THINKING ▸"))

@@ -2087,6 +2087,12 @@ function normalizeReasoning(value: string): string {
     .trim();
 }
 
+/** Reasoning a reader can see: trimmed, and never the encrypted placeholder. */
+function shownReasoning(value: string | null | undefined): string {
+  const text = value?.trim() ?? '';
+  return text === ENCRYPTED_REASONING_PLACEHOLDER ? '' : text;
+}
+
 const REASONING_PREVIEW_LINES = 3;
 // The terminal client uses the same limit (3).
 // A disclosure that buys back one or two clipped rows is pure friction — you
@@ -3024,7 +3030,7 @@ function traceEntry(
   return {
     iteration,
     index,
-    thinking: iteration.thinking?.trim() ?? '',
+    thinking: shownReasoning(iteration.thinking),
     prose: traceProse(iteration, answered),
     presentation,
     forms: iteration.forms ?? [],
@@ -3060,8 +3066,9 @@ function runHead(entry: TraceEntry): string {
   return typeof head === 'number' ? `run:${head}` : `step:${entry.index}`;
 }
 
+// Reasoning folds into the digest like code does, so it never paints loose first.
 function digested(entry: TraceEntry): boolean {
-  return entry.iteration.run?.kind === 'steps' && entry.forms.length > 0;
+  return entry.iteration.run?.kind === 'steps' && (entry.forms.length > 0 || !!entry.thinking);
 }
 
 // A page of the transcript can hold a run without its head step. Two digests with
@@ -3196,12 +3203,15 @@ function sameTraceSegment(a: TraceSegmentProps, b: TraceSegmentProps): boolean {
  */
 function StepDigest({
   chunks,
+  reasoning,
   live,
   isOpen,
   onToggle,
   children,
 }: {
   chunks: Chunk[];
+  /** The steps have reasoning; the row says so first. */
+  reasoning: boolean;
   live: boolean;
   isOpen: boolean;
   onToggle: () => void;
@@ -3236,7 +3246,9 @@ function StepDigest({
         : [],
     ),
   ];
-  if (!parts.length) parts.push({ text: forms.length ? 'RAW EXECUTION' : 'THINKING', tone: forms.length ? '' : THINKING_LABEL });
+  if (!parts.length && forms.length) parts.push({ text: 'RAW EXECUTION', tone: '' });
+  if (reasoning) parts.unshift({ text: 'reasoning', tone: 'text-thinking' });
+  if (!parts.length) parts.push({ text: 'RAW EXECUTION', tone: '' });
   // Total measured time of the steps, not wall time across concurrent calls.
   const measured = forms.reduce(
     (total, form) => total + (formatDuration(form.duration_ms) == null ? 0 : form.duration_ms!),
@@ -3608,9 +3620,10 @@ const TraceSegment = memo(function TraceSegment({
     [segment],
   );
   // Summarized, the steps under a note fold into one digest row. Opening it shows their
-  // thinking, code and Activity. Thinking without code is its own THINKING band, with no
-  // row above it that would repeat the label. Mirrors the TUI (`render/render-step-digests`).
-  const digest = summarize && chunks.length > 0;
+  // thinking, code and Activity. Thinking without code gets the row too: a closed digest
+  // holds all reasoning, so a band never paints loose and then jumps into a row when code
+  // arrives. Mirrors the TUI (`transcript/bubble.rs`).
+  const digest = summarize && (chunks.length > 0 || !!thinking);
   const expanded = !digest || open;
   // A closed digest shows no steps, the running step too: its row counts that step as
   // running. A step painted below the row flashed its code until it folded in.
@@ -3687,6 +3700,7 @@ const TraceSegment = memo(function TraceSegment({
       {digest && (
         <StepDigest
           chunks={chunks}
+          reasoning={!!thinking}
           live={live}
           isOpen={open}
           onToggle={() => setOpen((value) => !value)}

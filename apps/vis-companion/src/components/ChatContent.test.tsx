@@ -2008,12 +2008,12 @@ describe('steps between progress notes', () => {
     const [first, second] = digests(painted.container);
     const noted = painted.getByText(note);
     expect(digests(painted.container).map((row) => row.getAttribute('aria-label'))).toEqual([
-      'Expand steps: RAW EXECUTION',
+      'Expand steps: reasoning · RAW EXECUTION',
       'Expand steps: RAW EXECUTION',
     ]);
     // Regression, user report: the row names what the calls did, not how many steps ran.
     const counted = digests(painted.container).map((row) => row.textContent);
-    expect(counted).toEqual(['RAW EXECUTION', 'RAW EXECUTION']);
+    expect(counted).toEqual(['reasoning · RAW EXECUTION', 'RAW EXECUTION']);
     // The measured time of the steps stands on the right of each row.
     expect(digests(painted.container).map((row) => row.nextElementSibling?.textContent)).toEqual([
       '20ms',
@@ -2056,18 +2056,17 @@ describe('steps between progress notes', () => {
     expect(painted.container.textContent).not.toContain('wait_for_seal()');
   });
 
-  // Regression, user report: thinking without code showed THINKING twice, a digest row and the
-  // label of the band under it. It is one band, as it looks inside a digest with code.
-  it.each([false, true])('paints thinking without code as one THINKING band (live: %s)', (live) => {
+  // Regression, user report: thinking without code painted loose, then jumped into the digest
+  // once code came. Thinking always lives in the digest; the row says `reasoning`.
+  it.each([false, true])('keeps thinking without code inside a closed digest (live: %s)', (live) => {
     const thought = 'Plan the queue change.';
     const painted = render(
       <IterationTrace whole showCode live={live} iterations={[{ id: 'think', thinking: thought, forms: [] }]} />,
     );
-    expect(painted.container.querySelectorAll('[data-step-digest]')).toHaveLength(0);
-    expect(painted.getAllByText('THINKING')).toHaveLength(1);
-    const band = painted.container.querySelector('.bg-thinking-surface')!;
-    expect(band).toHaveTextContent('THINKING');
-    expect(band).toHaveTextContent(thought);
+    expect(painted.container.querySelectorAll('[data-step-digest]')).toHaveLength(1);
+    expect(painted.getByRole('button', { name: 'Expand steps: reasoning' })).toBeInTheDocument();
+    expect(painted.queryByText('THINKING')).toBeNull();
+    expect(painted.container.textContent).not.toContain(thought);
     painted.rerender(
       <IterationTrace
         whole
@@ -2076,9 +2075,12 @@ describe('steps between progress notes', () => {
         iterations={[{ id: 'think', thinking: thought, forms: [{ source: 'print(1)', duration_ms: 12 }] }]}
       />,
     );
-    expect(painted.getByRole('button', { name: 'Expand steps: RAW EXECUTION' })).toBeInTheDocument();
+    const digest = painted.getByRole('button', { name: 'Expand steps: reasoning · RAW EXECUTION' });
     expect(painted.container.querySelectorAll('[data-step-digest]')).toHaveLength(1);
     expect(painted.container.textContent).not.toContain(thought);
+    fireEvent.click(digest);
+    expect(painted.getAllByText('THINKING')).toHaveLength(1);
+    expect(painted.container.textContent).toContain(thought);
   });
 
   // Regression, user report: a provider 401 showed an empty RAW EXECUTION step above its error.
@@ -2089,8 +2091,7 @@ describe('steps between progress notes', () => {
     painted.rerender(
       <IterationTrace whole showCode iterations={[{ ...failed, thinking: 'Plan the call.' }]} />,
     );
-    expect(painted.container.querySelectorAll('[data-step-digest]')).toHaveLength(0);
-    expect(painted.getAllByText('THINKING')).toHaveLength(1);
+    expect(painted.getAllByRole('button', { name: 'Expand steps: reasoning' })).toHaveLength(1);
     expect(painted.container.textContent).not.toContain('RAW EXECUTION');
   });
 
@@ -2104,7 +2105,7 @@ describe('steps between progress notes', () => {
     const [first, second] = digests(painted.container);
     expect(first).toHaveAttribute(
       'aria-label',
-      'Expand steps: 1 observation',
+      'Expand steps: reasoning · 1 observation',
     );
     fireEvent.click(first);
     const [band] = painted.container.querySelectorAll('.bg-thinking-surface');
@@ -2113,7 +2114,7 @@ describe('steps between progress notes', () => {
     expect(first).toHaveAttribute('aria-expanded', 'true');
     expect(first).toHaveAttribute(
       'aria-label',
-      'Collapse steps: 1 observation',
+      'Collapse steps: reasoning · 1 observation',
     );
     expect(second).toHaveAttribute('aria-expanded', 'false');
     expect(bands(painted.container)).toEqual([['Read the sources first.', 'One more source.']]);
@@ -2148,7 +2149,7 @@ describe('steps between progress notes', () => {
     );
     const [first] = digests(painted.container);
     expect(painted.queryByRole('button', { name: 'Expand error details' })).toBeNull();
-    expect(first).toHaveAttribute('aria-label', 'Expand steps: 1 failed');
+    expect(first).toHaveAttribute('aria-label', 'Expand steps: reasoning · 1 failed');
     expect(painted.getByText('report.pdf')).toBeVisible();
     expect(traces(painted.container)).toHaveLength(0);
     expect(painted.container.textContent).not.toContain('read_second()');
