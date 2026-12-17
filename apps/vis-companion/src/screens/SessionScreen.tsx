@@ -4329,7 +4329,7 @@ export function SessionScreen({
   // in one place is what lets a third door (Files) exist without a third idea of
   // what is acceptable or a third way of reporting a refusal.
   const advertisedAttachmentLimits = attachmentLimits(capabilities?.features?.attachments);
-  const nativeMic = useRef<() => void>(null);
+  const startRecording = useRef<(kind: 'audio' | 'camera' | 'screen') => void>(null);
   const [nativeBusy, setRecorderBusy] = useState(false);
   const recordingModels = useMemo(() => (modelFleet ?? []).flatMap((provider) => {
     const status = provider.status;
@@ -4509,9 +4509,12 @@ export function SessionScreen({
     if (files.length) void addBrowserFiles(files);
   }
 
+  const recordingDisabled = attachmentIntake.disabled || voicePhase !== 'idle' || liveVoiceActive || isArchived;
   const attachmentCommands: ComposerAttachmentCommands = {
     addBrowserFiles,
     pickNative: pickNativeAttachments,
+    record: isActive && videoRoute ? (kind) => startRecording.current?.(kind) : undefined,
+    recordingDisabled: recordingDisabled || nativeBusy,
   };
   function replaceComposerToken(token: string, replacement: string) {
     const editor = composerRef.current;
@@ -6765,7 +6768,7 @@ export function SessionScreen({
   };
 
   const recordAudio = nativeAudio && voicePhase === 'idle';
-  const tapMic = () => recordAudio ? nativeMic.current?.() : void toggleVoice();
+  const tapMic = () => recordAudio ? startRecording.current?.('audio') : void toggleVoice();
   const renderVoiceControl = () =>
     voiceSupported || recordAudio ? (
       <Button
@@ -7339,14 +7342,14 @@ export function SessionScreen({
                   {isActive && (nativeAudio || videoRoute) && (
                     <NativeRecorder
                       key={sid}
-                      audioTrigger={nativeMic}
+                      trigger={startRecording}
                       compactAudio={currentRecorder?.provider === 'openai-codex' && advertisedAttachmentLimits?.mediaTypes.includes('audio/mp4')}
                       maxAudioBytes={advertisedAttachmentLimits?.maxAudioBytes}
                       maxVideoBytes={advertisedAttachmentLimits?.maxVideoBytes}
                       audio={recordAudio}
                       video={!!videoRoute}
                       switchTo={videoRoute && videoRoute !== currentRecorder ? `${videoRoute.provider}/${videoRoute.model}` : undefined}
-                      disabled={attachmentIntake.disabled || voicePhase !== 'idle' || liveVoiceActive || isArchived}
+                      disabled={recordingDisabled}
                       onFile={attachRecording}
                       onError={setComposerNotice}
                       onBusy={setRecorderBusy}

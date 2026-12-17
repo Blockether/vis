@@ -3,7 +3,7 @@ import { useRef, useState, type ChangeEvent } from 'react';
 
 import { useCommands } from '../lib/commands';
 import { keepKeyboard } from '../lib/keyboard';
-import { CameraIcon, ClipIcon, ImageIcon, PlusIcon } from './icons';
+import { CameraIcon, ClipIcon, ImageIcon, PlusIcon, RecordScreenIcon, RecordVideoIcon } from './icons';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';
 
@@ -11,6 +11,8 @@ export type ComposerAttachmentSource = 'camera' | 'media' | 'files';
 
 export type ComposerAttachmentCommands = {
   addBrowserFiles: (files: File[]) => void | Promise<void>;
+  record?: (kind: 'camera' | 'screen') => void;
+  recordingDisabled?: boolean;
   pickNative: (source: ComposerAttachmentSource) => void | Promise<void>;
 };
 
@@ -36,9 +38,15 @@ export function ComposerAttachmentPicker({
   const [menuOpen, setMenuOpen] = useState(false);
   // C-x a a opens the same picker as the button.
   useCommands({ 'pick-file': !disabled && (() => (isNative ? setMenuOpen(true) : inputRef.current?.click())) });
+  const hasMenu = isNative || !!commands.record;
   const label = isNative
     ? 'Attach a photo, clip, recording or file'
     : 'Choose photos, clips, recordings or files';
+
+  function record(kind: 'camera' | 'screen') {
+    setMenuOpen(false);
+    commands.record?.(kind);
+  }
 
   function pickNative(source: ComposerAttachmentSource) {
     setMenuOpen(false);
@@ -74,7 +82,7 @@ export function ComposerAttachmentPicker({
           }
         }}
       >
-        {isNative && menuOpen && (
+        {hasMenu && menuOpen && (
           <>
             <div
               role="presentation"
@@ -88,17 +96,36 @@ export function ComposerAttachmentPicker({
               onMouseDown={keepKeyboard}
               className="absolute bottom-full left-0 z-30 mb-1.5 w-max min-w-40 overflow-hidden rounded-none border border-dialog-edge bg-panel shadow-float transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none"
             >
-              <DropdownMenuItem
-                title="Take a photo"
-                icon={<CameraIcon />}
-                onSelect={() => pickNative('camera')}
-              />
-              <DropdownMenuItem
-                title="Photos or videos"
-                icon={<ImageIcon />}
-                onSelect={() => pickNative('media')}
-              />
-              <DropdownMenuItem title="Files" icon={<ClipIcon />} onSelect={() => pickNative('files')} />
+              {isNative ? (
+                <>
+                  <DropdownMenuItem
+                    title="Take a photo"
+                    icon={<CameraIcon />}
+                    onSelect={() => pickNative('camera')}
+                  />
+                  <DropdownMenuItem
+                    title="Photos or videos"
+                    icon={<ImageIcon />}
+                    onSelect={() => pickNative('media')}
+                  />
+                  <DropdownMenuItem title="Files" icon={<ClipIcon />} onSelect={() => pickNative('files')} />
+                </>
+              ) : (
+                <DropdownMenuItem title="Files" icon={<ClipIcon />} onSelect={() => {
+                  setMenuOpen(false);
+                  inputRef.current?.click();
+                }} />
+              )}
+              {commands.record && (
+                <>
+                  <DropdownMenuItem title="Record video" icon={<RecordVideoIcon />} disabled={commands.recordingDisabled}
+                    onSelect={() => record('camera')} />
+                  {typeof navigator.mediaDevices?.getDisplayMedia === 'function' && (
+                    <DropdownMenuItem title="Record screen" icon={<RecordScreenIcon />} disabled={commands.recordingDisabled}
+                      onSelect={() => record('screen')} />
+                  )}
+                </>
+              )}
             </div>
           </>
         )}
@@ -107,15 +134,15 @@ export function ComposerAttachmentPicker({
           variant="composer"
           onMouseDown={keepKeyboard}
           onClick={() => {
-            if (isNative) {
+            if (hasMenu) {
               setMenuOpen((open) => !open);
             } else {
               inputRef.current?.click();
             }
           }}
           disabled={disabled}
-          aria-haspopup={isNative ? 'menu' : undefined}
-          aria-expanded={isNative ? menuOpen : undefined}
+          aria-haspopup={hasMenu ? 'menu' : undefined}
+          aria-expanded={hasMenu ? menuOpen : undefined}
           aria-label={label}
           title={label}
         >

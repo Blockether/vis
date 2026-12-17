@@ -51,7 +51,7 @@ it('keeps file uploads but hides recording on an insecure page', async () => {
 it('records with no voice service and sends native audio without dictation', async () => {
   const { submitTurn, transcribeVoice, stageTurnAttachment } = renderRecorder();
   fireEvent.click(await screen.findByRole('button', { name: 'Record audio' }));
-  expect(screen.queryByLabelText('Record camera with microphone')).toBeNull();
+  expect(screen.queryByLabelText('Record video')).toBeNull();
   fireEvent.click(await screen.findByText('Attach recording'));
   await waitFor(() => expect(stageTurnAttachment).toHaveBeenCalled());
   fireEvent.click(screen.getByLabelText('Send message'));
@@ -64,7 +64,13 @@ it('records with no voice service and sends native audio without dictation', asy
 
 it('names the other provider and switches only when attaching video', async () => {
   const { setSessionModel, stageTurnAttachment } = renderRecorder(true);
-  fireEvent.click(await screen.findByRole('button', { name: 'Record camera with microphone' }));
+  const plus = await screen.findByRole('button', { name: 'Choose photos, clips, recordings or files' });
+  expect(screen.queryByRole('button', { name: /Record (camera|video|screen)/ })).toBeNull();
+  fireEvent.click(plus);
+  expect(screen.getByText('Files')).toBeTruthy();
+  expect(screen.queryByText('Record screen')).toBeNull();
+  fireEvent.click(screen.getByText('Record video'));
+  expect(screen.queryByRole('dialog', { name: 'Attach' })).toBeNull();
   await screen.findByText(/switches the session to openrouter/);
   expect(setSessionModel).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText('Attach recording'));

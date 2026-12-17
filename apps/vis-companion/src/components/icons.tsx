@@ -111,6 +111,8 @@ import {
   Maximize2,
   Mic,
   MicOff,
+  MonitorDot,
+  Video,
   Minus,
   PanelLeft,
   PanelRight,
@@ -359,6 +361,14 @@ export function MinusIcon({ className }: { className?: string }) {
 /** Take a photo. */
 export function CameraIcon({ className }: { className?: string }) {
   return <Mark icon={Camera} className={className} />;
+}
+
+export function RecordVideoIcon({ className }: { className?: string }) {
+  return <Mark icon={Video} className={className} />;
+}
+
+export function RecordScreenIcon({ className }: { className?: string }) {
+  return <Mark icon={MonitorDot} className={className} />;
 }
 
 /** A picture already taken. */

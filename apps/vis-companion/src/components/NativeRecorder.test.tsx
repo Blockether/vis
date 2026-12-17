@@ -51,7 +51,7 @@ function device() {
     static createObjectURL = () => 'blob:recording';
     static revokeObjectURL = revoke;
   });
-  const props = { audio: true, video: true, disabled: false, onFile: vi.fn().mockResolvedValue(null), onBusy: vi.fn(), onError: vi.fn() };
+  const props = { trigger: { current: null as null | ((kind: 'audio' | 'camera' | 'screen') => void) }, audio: true, video: true, disabled: false, onFile: vi.fn().mockResolvedValue(null), onBusy: vi.fn(), onError: vi.fn() };
   return { props, mic, camera, processor, addTrack, revoke, getUserMedia, getDisplayMedia, supported, input, close };
 }
 
@@ -63,7 +63,7 @@ it('attaches a compact M4A for native audio when AAC is available', async () => 
   const { props, supported } = device();
   supported.mockReturnValue(true);
   render(<NativeRecorder {...props} compactAudio />);
-  press('Record audio');
+  act(() => props.trigger.current?.('audio'));
   await screen.findByRole('timer');
   press('Stop recording');
   await screen.findByText('Attach recording');
@@ -75,7 +75,7 @@ it('previews mono PCM WAV and only sends a file on Attach', async () => {
   const { props, processor, mic, close, revoke } = device();
   render(<NativeRecorder {...props} video={false} />);
   expect(screen.queryByRole('button', { name: /camera|screen/ })).toBeNull();
-  press('Record audio');
+  act(() => props.trigger.current?.('audio'));
   await screen.findByRole('timer');
   processor.onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array([-1, 0, 1]) } });
   await waitFor(() => expect(screen.getByRole('timer').parentElement?.querySelector('rect:last-child')?.getAttribute('height')).toBe('21'));
@@ -105,7 +105,7 @@ it('adds the microphone to screen video and finishes when sharing ends', async (
   const { props, mic, camera, addTrack, getDisplayMedia } = device();
   render(<NativeRecorder {...props} audio={false} />);
   expect(screen.queryByRole('button', { name: 'Record audio' })).toBeNull();
-  press('Record screen with microphone');
+  act(() => props.trigger.current?.('screen'));
   await screen.findByRole('timer');
   expect(getDisplayMedia).toHaveBeenCalledWith({ video: true, audio: false });
   expect(addTrack).toHaveBeenCalledWith(mic);
@@ -122,7 +122,7 @@ it('stops at the WAV limit and keeps a failed attachment available for retry', a
   const { props, processor } = device();
   props.onFile.mockRejectedValueOnce(new Error('Model unavailable'));
   render(<NativeRecorder {...props} maxAudioBytes={48} />);
-  press('Record audio');
+  act(() => props.trigger.current?.('audio'));
   await screen.findByRole('timer');
   processor.onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array([1, 0, -1]) } });
   await screen.findByText('Attach recording');
@@ -137,7 +137,7 @@ it('stops at the WAV limit and keeps a failed attachment available for retry', a
 it('cancels a camera recording without emitting a file', async () => {
   const { props, mic, getUserMedia } = device();
   render(<NativeRecorder {...props} />);
-  press('Record camera with microphone');
+  act(() => props.trigger.current?.('camera'));
   await screen.findByRole('timer');
   expect(getUserMedia).toHaveBeenCalledWith({ audio: true, video: true });
   press('Cancel');
@@ -152,7 +152,7 @@ it('releases late permission grants after unmount', async () => {
   const pending = new Promise<typeof input>((resolve) => { grant = resolve; });
   getUserMedia.mockReturnValue(pending);
   const view = render(<NativeRecorder {...props} />);
-  press('Record audio');
+  act(() => props.trigger.current?.('audio'));
   view.unmount();
   await act(async () => grant(input));
   expect(mic.stop).toHaveBeenCalledOnce();
@@ -164,11 +164,11 @@ it('checks MP4 support before prompting and releases the screen on microphone de
   const { props, camera, getUserMedia, supported } = device();
   supported.mockReturnValueOnce(false);
   render(<NativeRecorder {...props} />);
-  press('Record camera with microphone');
+  act(() => props.trigger.current?.('camera'));
   await waitFor(() => expect(props.onError).toHaveBeenCalledWith(expect.stringContaining('MP4')));
   expect(getUserMedia).not.toHaveBeenCalled();
   getUserMedia.mockRejectedValue(new DOMException('Denied', 'NotAllowedError'));
-  press('Record screen with microphone');
+  act(() => props.trigger.current?.('screen'));
   await waitFor(() => expect(props.onError).toHaveBeenCalledWith(expect.stringContaining('permission denied')));
   expect(camera.stop).toHaveBeenCalledOnce();
   expect(props.onBusy).toHaveBeenLastCalledWith(false);

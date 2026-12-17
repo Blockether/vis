@@ -4,9 +4,22 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ComposerAttachmentPicker } from './ComposerAttachmentPicker';
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('composer attachment picker', () => {
+  it('starts screen capture from the plus menu and closes it', () => {
+    vi.stubGlobal('navigator', { mediaDevices: { getDisplayMedia: vi.fn() } });
+    const record = vi.fn();
+    render(<ComposerAttachmentPicker accept="video/*" disabled={false} isNative
+      commands={{ addBrowserFiles: vi.fn(), pickNative: vi.fn(), record }} />);
+    fireEvent.click(screen.getByRole('button', { name: /Attach a photo/ }));
+    expect(screen.getByText('Take a photo')).toBeTruthy();
+    expect(screen.getByText('Record video')).toBeTruthy();
+    fireEvent.click(screen.getByText('Record screen'));
+    expect(record).toHaveBeenCalledWith('screen');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('owns the browser file input and clears it after delivery', () => {
     const addBrowserFiles = vi.fn();
     const commands = { addBrowserFiles, pickNative: vi.fn() };

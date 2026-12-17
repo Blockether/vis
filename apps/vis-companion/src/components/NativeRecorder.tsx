@@ -1,7 +1,7 @@
 import { useEffect, useImperativeHandle, useRef, useState } from 'react';
 
 import { recordMedia, type Capture, type CaptureKind } from '../lib/native-recording';
-import { CameraIcon, FullScreenIcon, MicIcon, StopIcon } from './icons';
+import { StopIcon } from './icons';
 import { Button } from './ui/button';
 import { Dialog, DialogContent } from './ui/dialog';
 
@@ -12,18 +12,12 @@ type Props = {
   switchTo?: string;
   maxAudioBytes?: number;
   maxVideoBytes?: number;
-  audioTrigger?: React.Ref<() => void>;
+  trigger: React.Ref<(kind: CaptureKind) => void>;
   disabled: boolean;
   onFile: (file: File) => Promise<string | null>;
   onError: (message: string) => void;
   onBusy: (busy: boolean) => void;
 };
-
-const sources = [
-  { kind: 'audio', Icon: MicIcon, label: 'Record audio' },
-  { kind: 'camera', Icon: CameraIcon, label: 'Record camera with microphone' },
-  { kind: 'screen', Icon: FullScreenIcon, label: 'Record screen with microphone' },
-] as const;
 
 function Monitor({ capture, video }: { capture: Capture; video: boolean }) {
   const player = useRef<HTMLVideoElement>(null);
@@ -70,7 +64,7 @@ type Session = {
   onBusy: Props['onBusy'];
 };
 
-export function NativeRecorder({ audio, compactAudio, video, switchTo, maxAudioBytes, maxVideoBytes, audioTrigger, disabled, onFile, onError, onBusy }: Props) {
+export function NativeRecorder({ audio, compactAudio, video, switchTo, maxAudioBytes, maxVideoBytes, trigger, disabled, onFile, onError, onBusy }: Props) {
   const current = useRef<Session | null>(null);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -123,8 +117,8 @@ export function NativeRecorder({ audio, compactAudio, video, switchTo, maxAudioB
     }
   }
 
-  useImperativeHandle(audioTrigger, () => () => {
-    if (audio) void start('audio');
+  useImperativeHandle(trigger, () => (kind) => {
+    if (kind === 'audio' ? audio : video) void start(kind);
   });
 
   async function attach(file: File) {
@@ -138,13 +132,6 @@ export function NativeRecorder({ audio, compactAudio, video, switchTo, maxAudioB
 
   return (
     <>
-      {sources.map(({ kind, label, Icon }) => (kind === 'audio' ? audio && !audioTrigger : video) &&
-        (kind !== 'screen' || !!navigator.mediaDevices?.getDisplayMedia) && (
-        <Button key={kind} type="button" variant="composer" nativeClick disabled={disabled || !!source}
-          aria-label={label} title={label} onClick={() => void start(kind)}>
-          <Icon className="size-3.5" />
-        </Button>
-      ))}
       {source && (
         <Dialog variant="fit" onOpenChange={cancel}>
           <DialogContent manageFocus title={preview ? 'Review recording' : `Recording ${source}`}
