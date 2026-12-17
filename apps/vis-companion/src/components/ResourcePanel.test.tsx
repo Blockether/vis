@@ -36,21 +36,24 @@ function openPanel() {
   return within(screen.getByRole('dialog', { name: 'Memory and CPU utilization' }));
 }
 
-it('splits host memory into Vis, other programs and free, and expands Vis', async () => {
+it('splits host memory into gateway, other programs and free, and nests sessions under the gateway', async () => {
   setup();
   const panel = openPanel();
-  expect(await panel.findByText('Vis 8 MB · Other 4 MB / 16 MB')).toBeTruthy();
-  expect(panel.getByText('CPU 10%')).toBeTruthy();
-  expect(panel.getByText('Vis 8 MB')).toBeTruthy();
+  expect(await panel.findByText('Gateway 8 MB · Other 4 MB / 16 MB')).toBeTruthy();
+  expect(panel.getByText('Gateway 8 MB')).toBeTruthy();
   expect(panel.getByText('Other 4 MB')).toBeTruthy();
   expect(panel.getByText('Free 4 MB')).toBeTruthy();
-  const vis = panel.getByRole('button', { name: /Vis.*3%.*5 MB/ });
-  expect(panel.queryByText('Gateway')).toBeNull();
-  fireEvent.click(vis);
-  expect(panel.getByText('Gateway')).toBeTruthy();
+  const footer = panel.getByText('CPU 10%').parentElement!;
+  expect(footer.compareDocumentPosition(panel.getByText('Name')) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+  expect(within(footer).getByText('2 sessions')).toBeTruthy();
+  const gateway = panel.getByRole('button', { name: /Gateway.*10%.*8 MB/ });
+  expect(panel.getByText('Gateway process')).toBeTruthy();
+  expect(panel.getByRole('button', { name: /alpha/ })).toBeTruthy();
+  fireEvent.click(gateway);
+  expect(panel.queryByText('Gateway process')).toBeNull();
+  expect(panel.queryByRole('button', { name: /alpha/ })).toBeNull();
+  fireEvent.click(gateway);
   expect(panel.getByText('Other workers')).toBeTruthy();
-  fireEvent.click(vis);
-  expect(panel.queryByText('Gateway')).toBeNull();
 });
 
 it('groups identical task IDs across sessions and totals usage', async () => {
@@ -75,7 +78,7 @@ it('marks incomplete results without treating missing metrics as zero', async ()
   const panel = openPanel();
   expect(await panel.findByText(/Partial/)).toBeTruthy();
   expect(panel.getByText('CPU —')).toBeTruthy();
-  expect(panel.getByText('Vis —')).toBeTruthy();
+  expect(panel.getByText('Gateway —')).toBeTruthy();
   expect(panel.getByText('Other —')).toBeTruthy();
   expect(panel.getByText('Free —')).toBeTruthy();
 });
@@ -93,7 +96,7 @@ it('shows a dash, never NaN, when the gateway omits used host memory', async () 
   const { host_used_bytes: _, ...old } = snapshot;
   setup().mockResolvedValue(old as ResourceSnapshot);
   const panel = openPanel();
-  expect(await panel.findByText('Vis 8 MB / 16 MB')).toBeTruthy();
+  expect(await panel.findByText('Gateway 8 MB / 16 MB')).toBeTruthy();
   expect(panel.getByText('Other —')).toBeTruthy();
   expect(panel.queryByText(/NaN/)).toBeNull();
 });
@@ -113,7 +116,7 @@ it('distinguishes a failed read from an empty gateway and allows a retry', async
   expect(await panel.findByRole('alert')).toBeTruthy();
   fireEvent.click(panel.getByRole('button', { name: 'Refresh resources' }));
   expect(await panel.findByText('No running shells.')).toBeTruthy();
-  expect(panel.getByText('Vis 5 MB')).toBeTruthy();
+  expect(panel.getByText('Gateway 5 MB')).toBeTruthy();
   expect(panel.getByText('Other 7 MB')).toBeTruthy();
 });
 

@@ -31,24 +31,24 @@ function cpu(value: number | null) {
   return value > 0 && value < 1 ? '<1%' : `${Math.round(value)}%`;
 }
 
-// Vis holds the gateway, its workers, agents and terminals. Other is what the rest of the system uses.
+// Gateway holds its own process, its workers and every session's processes. Other is the rest of the system.
 function MemoryBar({ snapshot }: { snapshot: ResourceSnapshot }) {
   const { gateway, other, processes, host_memory_bytes: host, host_used_bytes: used } = snapshot;
-  const vis = total([gateway, other, ...processes], 'rss_bytes');
+  const own = total([gateway, other, ...processes], 'rss_bytes');
   // A gateway from before host_used_bytes omits the key, so test for undefined too.
-  const rest = vis === null || used == null ? null : Math.max(0, used - vis);
+  const rest = own === null || used == null ? null : Math.max(0, used - own);
   const free = used == null || host == null ? null : Math.max(0, host - used);
   const parts = [
-    { name: 'Vis', color: 'bg-accent-ink', bytes: vis },
+    { name: 'Gateway', color: 'bg-accent-ink', bytes: own },
     { name: 'Other', color: 'bg-muted', bytes: rest },
     { name: 'Free', color: 'bg-edge', bytes: free },
   ];
   return <>
     <div className="flex justify-between gap-2 font-medium">
       <span>Memory</span>
-      <span>Vis {memory(vis)}{rest !== null && ` · Other ${memory(rest)}`} / {memory(host)}</span>
+      <span>Gateway {memory(own)}{rest !== null && ` · Other ${memory(rest)}`} / {memory(host)}</span>
     </div>
-    {host !== null && host > 0 && vis !== null && (
+    {host !== null && host > 0 && own !== null && (
       <div aria-hidden className="flex h-1.5 overflow-hidden rounded-full bg-edge">
         {parts.slice(0, 2).map(({ name, color, bytes }) => (
           <span key={name} className={color} style={{ width: `${100 * (bytes ?? 0) / host}%` }} />
@@ -66,12 +66,12 @@ function MemoryBar({ snapshot }: { snapshot: ResourceSnapshot }) {
   </>;
 }
 
-type RowProps = { name: string; title?: string; pid: number | null; tty?: boolean } & Record<Metric, number | null>;
+type RowProps = { name: string; title?: string; pid: number | null; tty?: boolean; depth?: 1 | 2 } & Record<Metric, number | null>;
 
-function ProcessRow({ name, title, pid, tty, cpu_percent, rss_bytes }: RowProps) {
+function ProcessRow({ name, title, pid, tty, depth = 1, cpu_percent, rss_bytes }: RowProps) {
   return (
     <div className={`${columns} min-h-7 text-muted`}>
-      <span title={title ?? name} className="flex min-w-0 items-center gap-1.5 pl-4 text-left">
+      <span title={title ?? name} className={`flex min-w-0 items-center gap-1.5 text-left ${depth === 2 ? 'pl-8' : 'pl-4'}`}>
         {tty && <AppIcon name="terminal" className="size-3 shrink-0" />}
         <span className="truncate text-fg">{name}</span>
         {pid !== null && <span className="ml-auto shrink-0 pl-2 text-meta">{pid}</span>}
@@ -79,24 +79,6 @@ function ProcessRow({ name, title, pid, tty, cpu_percent, rss_bytes }: RowProps)
       <span>{cpu(cpu_percent)}</span><span>{memory(rss_bytes)}</span>
     </div>
   );
-}
-
-function VisGroup({ snapshot: { gateway, other } }: { snapshot: ResourceSnapshot }) {
-  const [open, setOpen] = useState(false);
-  const rows = [
-    { name: 'Gateway', ...gateway },
-    { name: 'Other workers', pid: null, ...other },
-  ];
-  return <>
-    <ButtonBase type="button" aria-expanded={open} onClick={() => setOpen(!open)}
-      className={`${columns} app-focus-ring min-h-7 w-full font-medium hover:bg-hover`}>
-      <span className="flex items-center gap-1"><ChevronIcon open={open} className="size-3 text-muted" />Vis</span>
-      <span>{cpu(total(rows, 'cpu_percent'))}</span><span>{memory(total(rows, 'rss_bytes'))}</span>
-    </ButtonBase>
-    {open && rows.map((row) => (
-      <ProcessRow key={row.name} name={row.name} pid={row.pid} cpu_percent={row.cpu_percent} rss_bytes={row.rss_bytes} />
-    ))}
-  </>;
 }
 
 // Drop a leading `cd dir &&` and `VAR=value` words so the row names the program that runs.
@@ -126,30 +108,30 @@ function groupSessions(client: GatewayClient, rows: RunningProcess[], sort: Metr
   })).sort(compare);
 }
 
-function ResourceSummary({ snapshot, sessions }: { snapshot: ResourceSnapshot; sessions: number }) {
+function ResourceFooter({ snapshot, sessions }: { snapshot: ResourceSnapshot; sessions: number }) {
   const { gateway, other, processes: rows, partial } = snapshot;
   const unavailable = partial && !rows.length;
-  const usage = [gateway, other, ...rows];
   return (
-    <div className="space-y-2 border-b border-edge px-3 py-3">
-      <MemoryBar snapshot={snapshot} />
-      {partial && <p role="status" className="text-warn">Partial reading. Some processes or metrics may be missing.</p>}
-      <div className="flex justify-between text-muted">
-        <span>{unavailable ? '—' : sessions} {sessions === 1 ? 'session' : 'sessions'}</span>
-        <span>{unavailable ? '—' : rows.length} {rows.length === 1 ? 'process' : 'processes'}</span>
-        <span>CPU {cpu(total(usage, 'cpu_percent'))}</span>
-      </div>
+    <div className="mt-auto flex shrink-0 justify-between border-t border-edge px-3 py-2 text-muted">
+      <span>{unavailable ? '—' : sessions} {sessions === 1 ? 'session' : 'sessions'}</span>
+      <span>{unavailable ? '—' : rows.length} {rows.length === 1 ? 'process' : 'processes'}</span>
+      <span>CPU {cpu(total([gateway, other, ...rows], 'cpu_percent'))}</span>
     </div>
   );
 }
 
 function ProcessList({ client, snapshot }: { client: GatewayClient; snapshot: ResourceSnapshot }) {
-  const { processes: rows, partial } = snapshot;
+  const { gateway, other, processes: rows, partial } = snapshot;
   const [sort, setSort] = useState<Metric>('rss_bytes');
+  const [isOpen, setOpen] = useState(true);
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const groups = groupSessions(client, rows, sort);
+  const all = [gateway, other, ...rows];
   return <>
-    <ResourceSummary snapshot={snapshot} sessions={groups.length} />
+    <div className="space-y-2 border-b border-edge px-3 py-3">
+      <MemoryBar snapshot={snapshot} />
+      {partial && <p role="status" className="text-warn">Partial reading. Some processes or metrics may be missing.</p>}
+    </div>
     <div className={`${columns} min-h-7 border-b border-edge text-muted`}>
       <span className="text-left">Name</span>
       {(['cpu_percent', 'rss_bytes'] as const).map((key) => (
@@ -159,33 +141,42 @@ function ProcessList({ client, snapshot }: { client: GatewayClient; snapshot: Re
         </ButtonBase>
       ))}
     </div>
-    <div className="min-h-0 overflow-y-auto overscroll-contain py-1">
-      <div className="border-b border-edge"><VisGroup snapshot={snapshot} /></div>
-      {!rows.length && !partial && <p className="px-3 py-4 text-muted">No running shells.</p>}
-      {groups.map(({ sid, title, children, cpu_percent, rss_bytes }) => (
-        <div key={sid} className="border-t border-edge first:border-t-0">
-          <ButtonBase type="button" aria-expanded={!closed.has(sid)} title={title ? `${title} · ${sid}` : sid}
-            className={`${columns} app-focus-ring min-h-7 w-full font-medium hover:bg-hover`}
-            onClick={() => {
-              const next = new Set(closed);
-              if (next.has(sid)) next.delete(sid);
-              else next.add(sid);
-              setClosed(next);
-            }}>
-            <span className="flex items-center gap-1 text-left">
-              <ChevronIcon open={!closed.has(sid)} className="size-3 shrink-0 text-muted" />
-              {title ? <span className="truncate">{title}</span>
-                : <span className="truncate"><span className="text-muted">Session</span> {sid.slice(0, 8)}</span>}
-            </span>
-            <span>{cpu(cpu_percent)}</span><span>{memory(rss_bytes)}</span>
-          </ButtonBase>
-          {!closed.has(sid) && children.map((row) => (
-            <ProcessRow key={`${row.id}:${row.pid}`} name={commandName(row.label)} title={`${row.label} · PID ${row.pid}`}
-              pid={row.pid} tty={row.is_tty} cpu_percent={row.cpu_percent} rss_bytes={row.rss_bytes} />
-          ))}
-        </div>
-      ))}
+    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1">
+      <ButtonBase type="button" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}
+        className={`${columns} app-focus-ring min-h-7 w-full font-medium hover:bg-hover`}>
+        <span className="flex items-center gap-1"><ChevronIcon open={isOpen} className="size-3 text-muted" />Gateway</span>
+        <span>{cpu(total(all, 'cpu_percent'))}</span><span>{memory(total(all, 'rss_bytes'))}</span>
+      </ButtonBase>
+      {isOpen && <>
+        <ProcessRow name="Gateway process" pid={gateway.pid} cpu_percent={gateway.cpu_percent} rss_bytes={gateway.rss_bytes} />
+        <ProcessRow name="Other workers" pid={null} cpu_percent={other.cpu_percent} rss_bytes={other.rss_bytes} />
+        {!rows.length && !partial && <p className="py-2 pl-7 text-muted">No running shells.</p>}
+        {groups.map(({ sid, title, children, cpu_percent, rss_bytes }) => (
+          <div key={sid}>
+            <ButtonBase type="button" aria-expanded={!closed.has(sid)} title={title ? `${title} · ${sid}` : sid}
+              className={`${columns} app-focus-ring min-h-7 w-full hover:bg-hover`}
+              onClick={() => {
+                const next = new Set(closed);
+                if (next.has(sid)) next.delete(sid);
+                else next.add(sid);
+                setClosed(next);
+              }}>
+              <span className="flex min-w-0 items-center gap-1 pl-4 text-left">
+                <ChevronIcon open={!closed.has(sid)} className="size-3 shrink-0 text-muted" />
+                {title ? <span className="truncate">{title}</span>
+                  : <span className="truncate"><span className="text-muted">Session</span> {sid.slice(0, 8)}</span>}
+              </span>
+              <span>{cpu(cpu_percent)}</span><span>{memory(rss_bytes)}</span>
+            </ButtonBase>
+            {!closed.has(sid) && children.map((row) => (
+              <ProcessRow key={`${row.id}:${row.pid}`} name={commandName(row.label)} title={`${row.label} · PID ${row.pid}`}
+                pid={row.pid} tty={row.is_tty} depth={2} cpu_percent={row.cpu_percent} rss_bytes={row.rss_bytes} />
+            ))}
+          </div>
+        ))}
+      </>}
     </div>
+    <ResourceFooter snapshot={snapshot} sessions={groups.length} />
   </>;
 }
 
