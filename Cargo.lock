@@ -4461,6 +4461,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "vis-crypto"
+version = "1.9.0"
+dependencies = [
+ "sha2 0.11.3",
+ "zeroize",
+]
+
+[[package]]
 name = "vis-dev"
 version = "1.9.0"
 dependencies = [
