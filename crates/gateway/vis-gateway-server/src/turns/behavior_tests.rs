@@ -729,6 +729,50 @@ fn an_unpinned_session_stays_on_the_route_it_ran_on() {
     });
 }
 
+/// Choosing Auto again starts the next turn at the top of the order. Only later turns stick.
+#[test]
+fn choosing_auto_starts_at_the_top_of_the_order() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        let h = Harness::start(&home, "auto", Scripted { script: script.clone(), titles:false },
+            "toggles:\n  model_routing: {mode: custom, preset: balanced, custom: [{provider: test, model: first}, {provider: test, model: second}]}\n").await;
+        let sid = h.session(Some("Auto")).await;
+        script.reply("one");
+        let turn = h.submit(&sid, json!({"request":"hello"})).await;
+        let tid = turn["turn_id"].as_str().unwrap();
+        h.until(async || status(&h, &sid, tid).await == "completed")
+            .await;
+        let (_, before) = h.call("GET", "/v1/settings", Value::Null).await;
+        let order = json!({"mode":"custom","preset":"balanced","custom":[
+            {"provider":"test","model":"second"},{"provider":"test","model":"first"}]});
+        let (code, saved) = h.call("PATCH", "/v1/settings", json!({"scope":"global",
+            "revision":before["revision"],"changes":[{"id":"model_routing","action":"value","value":order}]})).await;
+        assert_eq!(code, 200, "{saved}");
+        // PATCH /v1/sessions/:sid/model with no model writes this.
+        h.store.set_model_pin(sid.clone(), None).await.unwrap();
+        script.reply("two");
+        let turn = h.submit(&sid, json!({"request":"again"})).await;
+        let tid = turn["turn_id"].as_str().unwrap();
+        h.until(async || status(&h, &sid, tid).await == "completed")
+            .await;
+        let features = script.calls.borrow()[1].turn_features.clone().unwrap();
+        assert_eq!(features["model_priority"][0]["model"], "second");
+        let (_, before) = h.call("GET", "/v1/settings", Value::Null).await;
+        let order = json!({"mode":"custom","preset":"balanced","custom":[
+            {"provider":"test","model":"first"},{"provider":"test","model":"second"}]});
+        let (code, saved) = h.call("PATCH", "/v1/settings", json!({"scope":"global",
+            "revision":before["revision"],"changes":[{"id":"model_routing","action":"value","value":order}]})).await;
+        assert_eq!(code, 200, "{saved}");
+        script.reply("three");
+        h.submit(&sid, json!({"request":"third"})).await;
+        h.until(async || script.calls.borrow().len() == 3).await;
+        let features = script.calls.borrow()[2].turn_features.clone().unwrap();
+        assert_eq!(features["model_priority"][0]["model"], "second");
+        h.stop().await;
+    });
+}
+
 /// A child that ran on a route keeps it on a follow-up, even when the order changes.
 #[test]
 fn a_child_follow_up_stays_on_the_route_it_ran_on() {

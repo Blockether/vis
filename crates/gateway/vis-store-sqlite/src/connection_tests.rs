@@ -521,6 +521,38 @@ fn upgrades_generation_40_without_the_routing_policy_and_keeps_secrets() {
 }
 
 #[test]
+fn upgrades_generation_43_with_the_route_columns() {
+    let temp = Temp::new();
+    SqliteStore::open(&temp.0).unwrap().close();
+    let conn = Connection::open(temp.0.join("store.db")).unwrap();
+    conn.execute_batch(
+        "ALTER TABLE session_soul DROP COLUMN llm_pref_at;
+         ALTER TABLE session_turn_state DROP COLUMN llm_root_account;
+         UPDATE vis_schema SET generation=43 WHERE id=1;",
+    )
+    .unwrap();
+    drop(conn);
+    let store = SqliteStore::open(&temp.0).unwrap();
+    store
+        .read(|db| {
+            let generation: i64 =
+                db.query_row("SELECT generation FROM vis_schema WHERE id=1", [], |r| {
+                    r.get(0)
+                })?;
+            assert_eq!(generation, GENERATION);
+            let columns: i64 = db.query_row(
+                "SELECT (SELECT count(*) FROM pragma_table_info('session_soul') WHERE name='llm_pref_at')
+                  + (SELECT count(*) FROM pragma_table_info('session_turn_state') WHERE name='llm_root_account')",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(columns, 2);
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
 fn newest_row_lookups_keep_their_compiled_plan() {
     use rusqlite::StatementStatus;
 
@@ -1414,6 +1446,8 @@ fn empty_legacy_store(temp: &Temp) -> Connection {
          ALTER TABLE session_turn_state DROP COLUMN pressure_measurement;
          ALTER TABLE session_turn_state DROP COLUMN pressure_stale;
          ALTER TABLE session_turn_state DROP COLUMN image_reinspections;
+         ALTER TABLE session_turn_state DROP COLUMN llm_root_account;
+         ALTER TABLE session_soul DROP COLUMN llm_pref_at;
          ALTER TABLE session_turn_state ADD COLUMN ctx TEXT;
          UPDATE vis_schema SET generation=41 WHERE id=1;",
     )

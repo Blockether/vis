@@ -156,6 +156,8 @@ pub trait TurnStore {
     fn session_turn_window(&self, id: &str, limit: i64, offset: Option<i64>) -> Result<TurnWindow>;
     fn turn_history(&self, id: &str) -> Result<Vec<TurnHistory>>;
     fn session_context_tail(&self, sid: &str) -> Result<Option<ContextTail>>;
+    /// The route of the newest turn, when that turn started after the last model choice.
+    fn session_route(&self, sid: &str) -> Result<Option<TurnRoute>>;
     /// Session token and external change counter for the lifetime of this store.
     fn context_revision(&self, _sid: &str) -> Result<Option<(u64, u64)>> {
         Ok(None)

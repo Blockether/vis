@@ -143,7 +143,10 @@ CREATE TABLE session_soul (
   -- The snapshot that a restore made this session from (#405), as a JSON object:
   -- {"session_id":source,"snapshot_sha256":digest}, plus "key" on the restored root.
   -- NULL = the session was not restored from a snapshot.
-  imported_from     TEXT CHECK (imported_from IS NULL OR json_valid(imported_from))
+  imported_from     TEXT CHECK (imported_from IS NULL OR json_valid(imported_from)),
+  -- Epoch ms when the person last chose a model or Auto. A session keeps the route of
+  -- its newest turn only when that turn started after this choice. NULL = never chose.
+  llm_pref_at       INTEGER
 );
 
 -- Managed delegation metadata. Context is a model-message snapshot, never runtime handles.
@@ -459,6 +462,8 @@ CREATE TABLE session_turn_state (
   image_reinspections          TEXT,
   fact_branch                  TEXT,
   fact_position                INTEGER,
+  -- Vis account UUID of the route; NULL = the primary account of llm_root_provider.
+  llm_root_account             TEXT,
 
   UNIQUE (session_turn_soul_id, version)
 );

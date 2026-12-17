@@ -89,6 +89,9 @@ impl Tokens {
 pub struct TurnCost {
     pub total_cost: Option<f64>,
     pub provider: Option<String>,
+    /// Vis account UUID; None is the primary account of `provider`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
     pub model: Option<String>,
 }
 
@@ -219,6 +222,15 @@ pub struct TurnHistory {
     pub iteration_count: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content: Option<Value>,
+}
+
+/// The route of a session's newest turn that started after the last model choice.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TurnRoute {
+    pub provider: String,
+    /// Vis account UUID; None is the primary account of `provider`.
+    pub account: Option<String>,
+    pub model: String,
 }
 
 /// The latest turn's context scope and served model, without a transcript count.

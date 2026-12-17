@@ -233,6 +233,7 @@ fn accounting(steps: &[db::IterationUsage]) -> (Option<db::Tokens>, Option<db::T
         total_cost: Some(steps.iter().map(|s| s.cost_usd).sum()),
         model: root.and_then(|r| r.model.clone()),
         provider: root.and_then(|r| r.provider.clone()),
+        account: None,
     };
     (Some(tokens), Some(cost))
 }

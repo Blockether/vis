@@ -17,7 +17,7 @@ use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
 /// generation 40 adds a key and an expiry to each sealed secret; generation 39
 /// drops the subagent model columns; generation 38 adds the sealed `secret`
 /// table; generation 37 lets sessions select a runtime by name.
-pub const GENERATION: i64 = 43;
+pub const GENERATION: i64 = 44;
 // The vendored `schema.sql` must be the generation that this store writes.
 const _: () = assert!(crate::sql::GENERATION == GENERATION);
 const WRITE_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -532,20 +532,23 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
         crate::sql::DISPLAY_REQUEST_FROM => {
             db.execute_batch(crate::sql::DISPLAY_REQUEST_UPGRADE)?
         }
-        32..=42 => (),
+        32..=43 => (),
         _ => return Err(SchemaError::mismatch(Some(stored))),
     }
-    let schema = schema()?;
-    if stored < 42 {
-        upgrade_to_turn_facts(db, stored, &schema)?;
+    if stored < 43 {
+        let schema = schema()?;
+        if stored < 42 {
+            upgrade_to_turn_facts(db, stored, &schema)?;
+        }
+        migrate_folds(db, &schema)?;
+        let indexes = schema
+            .split_once("-- BEGIN TURN FACT INDEXES")
+            .and_then(|(_, tail)| tail.split_once("-- END TURN FACT INDEXES"))
+            .ok_or(Error::Invalid("Missing turn fact indexes."))?;
+        db.execute_batch(indexes.0)?;
+        inherit_fold_revisions(db)?;
     }
-    migrate_folds(db, &schema)?;
-    let indexes = schema
-        .split_once("-- BEGIN TURN FACT INDEXES")
-        .and_then(|(_, tail)| tail.split_once("-- END TURN FACT INDEXES"))
-        .ok_or(Error::Invalid("Missing turn fact indexes."))?;
-    db.execute_batch(indexes.0)?;
-    inherit_fold_revisions(db)?;
+    add_route_columns(db)?;
     db.execute(
         "UPDATE vis_schema SET generation=?1,updated_at=?2 WHERE id=1",
         (GENERATION, now_ms()),
@@ -889,6 +892,24 @@ fn write_turn_facts(db: &Connection, id: i64, value: &serde_json::Value) -> Resu
             pack(images.as_ref())?
         ],
     )?;
+    Ok(())
+}
+
+/// Generation 44: the time of the last model choice and the account of each turn route.
+fn add_route_columns(db: &Connection) -> Result<()> {
+    for (table, column) in [
+        ("session_soul", "llm_pref_at INTEGER"),
+        ("session_turn_state", "llm_root_account TEXT"),
+    ] {
+        let name = column.split_once(' ').map_or(column, |(name, _)| name);
+        if !db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name=?2)",
+            [table, name],
+            |r| r.get::<_, bool>(0),
+        )? {
+            db.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column};"))?;
+        }
+    }
     Ok(())
 }
 

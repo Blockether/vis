@@ -249,8 +249,9 @@ impl SqliteStore {
                 input_cache_write_tokens=CASE WHEN ?5 THEN ?8 ELSE input_cache_write_tokens END,input_cache_read_tokens=CASE WHEN ?5 THEN ?9 ELSE input_cache_read_tokens END,
                 output_tokens=CASE WHEN ?5 THEN ?10 ELSE output_tokens END,output_reasoning_tokens=CASE WHEN ?5 THEN ?11 ELSE output_reasoning_tokens END,
                 total_cost_usd=coalesce(?12,total_cost_usd),llm_root_provider=coalesce(?13,llm_root_provider),llm_root_model=coalesce(?14,llm_root_model),
+                llm_root_account=CASE WHEN ?13 IS NULL THEN llm_root_account ELSE ?18 END,
                 content_json=coalesce(?15,content_json),error=coalesce(?16,error),prior_outcome=coalesce(?17,prior_outcome)
-                WHERE id=?1 AND status='running'",params![state,finish.status.unwrap_or_default().as_str(),finish.iteration_count,finish.duration_ms,finish.tokens.is_some(),t.input.unwrap_or_default(),t.regular(),t.cache_created.unwrap_or_default(),t.cached.unwrap_or_default(),t.output.unwrap_or_default(),t.reasoning.unwrap_or_default(),cost.map(|c|c.total_cost.unwrap_or_default()),cost.and_then(|c|c.provider.as_ref()),cost.and_then(|c|c.model.as_ref()),content,error,finish.prior_outcome])?!=0;
+                WHERE id=?1 AND status='running'",params![state,finish.status.unwrap_or_default().as_str(),finish.iteration_count,finish.duration_ms,finish.tokens.is_some(),t.input.unwrap_or_default(),t.regular(),t.cache_created.unwrap_or_default(),t.cached.unwrap_or_default(),t.output.unwrap_or_default(),t.reasoning.unwrap_or_default(),cost.map(|c|c.total_cost.unwrap_or_default()),cost.and_then(|c|c.provider.as_ref()),cost.and_then(|c|c.model.as_ref()),content,error,finish.prior_outcome,cost.and_then(|c|c.account.as_ref())])?!=0;
             if updated {
                 // Cancellation can drop ASR before the last file. No transcript will follow.
                 crate::execute_cached(db, "INSERT OR IGNORE INTO session_attachment_transcription_status(attachment_id,status)
@@ -316,14 +317,28 @@ fn read_window(row: &Row<'_>) -> rusqlite::Result<(i64, i64, Option<String>)> {
     Ok((row.get(0)?, row.get(1)?, row.get(2)?))
 }
 
-const CONTEXT_TAIL: &str = "tails AS (
+/// The newest turn with a run, from the nearest state of the chain that has one.
+macro_rules! tail {
+    () => {
+        "tails AS (
     SELECT depth,(SELECT q.id FROM session_turn_soul q WHERE q.session_state_id=c.id
       AND EXISTS(SELECT 1 FROM session_turn_state WHERE session_turn_soul_id=q.id)
       ORDER BY q.position DESC LIMIT 1) AS id FROM chain c
-    ), tail AS (SELECT id FROM tails WHERE id IS NOT NULL ORDER BY depth LIMIT 1)
-    SELECT q.position,ts.llm_root_provider,ts.llm_root_model,
+    ), tail AS (SELECT id FROM tails WHERE id IS NOT NULL ORDER BY depth LIMIT 1)"
+    };
+}
+const CONTEXT_TAIL: &str = concat!(
+    tail!(),
+    " SELECT q.position,ts.llm_root_provider,ts.llm_root_model,
         coalesce((SELECT max(position) FROM session_turn_iteration WHERE session_turn_state_id=ts.id),1)
-    FROM tail JOIN session_turn_soul q ON q.id=tail.id";
+    FROM tail JOIN session_turn_soul q ON q.id=tail.id"
+);
+/// The route of the newest turn, when it started after the last model choice.
+const ROUTE_TAIL: &str = concat!(
+    tail!(),
+    " SELECT ts.llm_root_provider,ts.llm_root_account,ts.llm_root_model
+    FROM tail JOIN session_turn_soul q ON q.id=tail.id"
+);
 
 impl SqliteStore {
     pub fn latest_child_turn(&self, sid: &str) -> vis_store::Result<LatestChildTurn> {
@@ -494,6 +509,27 @@ impl TurnStore for SqliteStore {
                     })
                 },
             )
+        })
+    }
+
+    fn session_route(&self, sid: &str) -> vis_store::Result<Option<TurnRoute>> {
+        self.read(|db| {
+            let route = one(
+                db,
+                &format!(
+                    "{CHAIN}, {ROUTE_TAIL} {TURN_JOIN}
+                    WHERE q.created_at > coalesce((SELECT llm_pref_at FROM session_soul WHERE id=?1),0)"
+                ),
+                [sid],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
+            Ok(route.and_then(|(provider, account, model): (Option<String>, _, Option<String>)| {
+                Some(TurnRoute {
+                    provider: provider?,
+                    account,
+                    model: model?,
+                })
+            }))
         })
     }
 

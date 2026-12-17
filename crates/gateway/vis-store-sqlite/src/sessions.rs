@@ -414,8 +414,8 @@ impl SessionStore for SqliteStore {
         let provider = model.and(provider).map(str::trim).filter(|p| !p.is_empty());
         self.write_session_metadata(id, |db| {
             db.execute(
-                "UPDATE session_soul SET llm_pref_provider=?2,llm_pref_model=?3 WHERE id=?1",
-                params![id, provider, model],
+                "UPDATE session_soul SET llm_pref_provider=?2,llm_pref_model=?3,llm_pref_at=?4 WHERE id=?1",
+                params![id, provider, model, now_ms()],
             )?;
             Ok(())
         })

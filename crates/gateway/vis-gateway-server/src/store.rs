@@ -872,11 +872,9 @@ impl Store for NativeStore {
     }
     fn session_last_route(&self, sid: String) -> StoreFuture<'_, Option<ModelPin>> {
         self.call(move |w| {
-            Ok(w.db.session_context_tail(&sid)?.and_then(|tail| {
-                Some(ModelPin {
-                    provider: tail.provider?,
-                    model: tail.model?,
-                })
+            Ok(w.db.session_route(&sid)?.map(|route| ModelPin {
+                provider: route.provider,
+                model: route.model,
             }))
         })
     }
