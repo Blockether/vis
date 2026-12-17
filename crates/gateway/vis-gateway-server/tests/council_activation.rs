@@ -58,7 +58,7 @@ fn replay(db: &SqliteStore, sid: &str, trace: &[Step], required: bool) -> Vec<St
                         && ((state == "delivered" && seen_by.as_ref() == Some(&turn))
                             || (state == "pending" && task.is_some()));
                     assert_eq!(
-                        db.council_interrupt(sid, &turn, task).unwrap(),
+                        db.council_interrupt(sid, &turn, task, 2).unwrap(),
                         usize::from(owns),
                         "{trace:?}"
                     );

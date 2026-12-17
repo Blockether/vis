@@ -344,8 +344,15 @@ pub trait CouncilStore {
         ids: &[i64],
         at: i64,
     ) -> Result<usize>;
-    /// Interrupt the obligations that `turn` saw, and its own task `entry`.
-    fn council_interrupt(&self, sid: &str, turn: &str, entry: Option<i64>) -> Result<usize>;
+    /// Interrupt the obligations that `turn` saw, and its own task `entry`, and
+    /// notify each author at `at`.
+    fn council_interrupt(
+        &self,
+        sid: &str,
+        turn: &str,
+        entry: Option<i64>,
+        at: i64,
+    ) -> Result<usize>;
     fn council_source(&self, sid: &str, source: &CouncilSourceInput) -> Result<CouncilSource>;
 }
 

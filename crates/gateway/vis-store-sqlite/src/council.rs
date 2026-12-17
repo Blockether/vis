@@ -145,13 +145,14 @@ impl CouncilStore for SqliteStore {
                             r.get::<_, Option<i64>>(2)?,
                             r.get::<_, Option<i64>>(3)?,
                             r.get::<_, String>(4)?,
+                            r.get::<_, bool>(5)?,
                         ))
                     },
                 )?;
-                if let Some((id, sid, None, None, state)) =
+                // Only an open request takes an automatic reply; a plain message stays a thread.
+                if let Some((id, sid, None, None, _, true)) =
                     request.filter(|r| matches!(r.4.as_str(), "pending" | "delivered"))
                 {
-                    let _ = state;
                     reply = Some(id);
                     inferred = Some([sid]);
                 }
@@ -320,13 +321,59 @@ impl CouncilStore for SqliteStore {
         })
     }
 
+    /// End the open requests of a turn, and tell each author with a host entry that
+    /// answers like a reply. The entry waits as a ping; it wakes nobody.
     fn council_interrupt(
         &self,
         sid: &str,
         turn: &str,
         entry: Option<i64>,
+        at: i64,
     ) -> vis_store::Result<usize> {
-        self.write(|db| Ok(db.execute(sql::COUNCIL_INTERRUPT, params![sid, turn, entry])?))
+        self.write(|db| {
+            let open = rows(db, sql::COUNCIL_INTERRUPTED, params![sid, turn, entry], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, i64>(3)?,
+                ))
+            })?;
+            let mut n = 0;
+            for (id, author, group, thread) in open {
+                if db.execute(sql::COUNCIL_INTERRUPT, params![id, sid])? == 0 {
+                    continue;
+                }
+                n += 1;
+                let key = format!("interrupted:{id}");
+                if author == sid || replay(db, sid, &key)?.is_some() {
+                    continue;
+                }
+                let notice: i64 = db.query_row(
+                    sql::COUNCIL_ADD,
+                    params![
+                        group,
+                        sid,
+                        turn,
+                        "host",
+                        Option::<String>::None,
+                        thread,
+                        false,
+                        id,
+                        Option::<String>::None,
+                        format!(
+                            "Request #{id} is interrupted: the recipient's turn ended without an answer. Ask again or continue without it."
+                        ),
+                        at,
+                        key,
+                        format!("interrupted:{id}"),
+                    ],
+                    |r| r.get(0),
+                )?;
+                db.execute(sql::COUNCIL_PING_ADD, params![notice, group, author])?;
+            }
+            Ok(n)
+        })
     }
 
     fn council_source(

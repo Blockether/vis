@@ -100,7 +100,7 @@ fn a_ping_sent_during_the_last_model_call_arrives_in_the_next_turn() {
     let db = SqliteStore::memory().unwrap();
     let id = send(&db, &root("late"));
     // Turn A ends without another model call: nothing marks the ping.
-    assert_eq!(db.council_interrupt("child", "turn-a", None).unwrap(), 0);
+    assert_eq!(db.council_interrupt("child", "turn-a", None, 1).unwrap(), 0);
     assert_eq!(pending_ids(&db, "child"), [id]);
     db.council_delivered("child", Some("turn-b"), &[id], 42)
         .unwrap();
@@ -163,10 +163,58 @@ fn an_interrupt_ends_only_what_the_turn_saw_or_its_own_task() {
     db.council_delivered("child", Some("turn-a"), &[seen], 1)
         .unwrap();
     assert_eq!(
-        db.council_interrupt("child", "turn-a", Some(task)).unwrap(),
+        db.council_interrupt("child", "turn-a", Some(task), 1)
+            .unwrap(),
         2
     );
     assert_eq!(pending_ids(&db, "child"), [later]);
     assert_eq!(db.council_unavailable(later, "child").unwrap(), 1);
     assert!(pending_ids(&db, "child").is_empty());
+}
+
+#[test]
+fn a_thread_continuation_answers_only_a_request() {
+    let db = SqliteStore::memory().unwrap();
+    let note = send(&db, &root("note"));
+    let next = NewCouncilEntry {
+        thread_id: Some(note),
+        ..entry("child", "next")
+    };
+    let saved = db.council_insert(&next, &[], true).unwrap().entry;
+    assert_eq!(saved.reply_to, None);
+    assert!(saved.ping.is_empty());
+}
+
+#[test]
+fn an_interrupted_request_notifies_its_author() {
+    let db = SqliteStore::memory().unwrap();
+    let id = send(
+        &db,
+        &NewCouncilEntry {
+            reply_required: true,
+            ..root("ask")
+        },
+    );
+    db.council_delivered("child", Some("turn-a"), &[id], 1)
+        .unwrap();
+    assert_eq!(db.council_interrupt("child", "turn-a", None, 9).unwrap(), 1);
+    let replies = db.council_get(id).unwrap().unwrap().replies.unwrap();
+    assert_eq!(replies[0].state, "interrupted");
+    assert_eq!(replies[0].reply_entry_id, None);
+    let notice = db.council_pending("lead", "g", 10).unwrap();
+    assert_eq!(notice.len(), 1);
+    assert_eq!(notice[0].reply_to, Some(id));
+    assert_eq!(notice[0].thread_id, id);
+    assert_eq!(notice[0].source, "host");
+    assert_eq!(notice[0].created_at, 9);
+    assert!(notice[0].content.contains("interrupted"));
+    // A late reply still answers the request.
+    let late = NewCouncilEntry {
+        reply_to: Some(id),
+        thread_id: Some(id),
+        ..entry("child", "late")
+    };
+    let late = db.council_insert(&late, &[ping("lead")], false).unwrap();
+    let replies = db.council_get(id).unwrap().unwrap().replies.unwrap();
+    assert_eq!(replies[0].reply_entry_id, Some(late.entry.entry_id));
 }

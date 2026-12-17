@@ -281,8 +281,9 @@ impl NativeStore {
         sid: String,
         turn: String,
         entry: Option<i64>,
+        at: i64,
     ) -> StoreFuture<'_, usize> {
-        self.call(move |w| w.db.council_interrupt(&sid, &turn, entry))
+        self.call(move |w| w.db.council_interrupt(&sid, &turn, entry, at))
     }
 
     pub(crate) fn council_input(
@@ -303,13 +304,7 @@ impl NativeStore {
         self.call(move |w| w.db.council_delivered(&sid, Some(&turn), &ids, at))
     }
 
-    #[cfg(any(
-        all(
-            any(target_os = "macos", target_os = "linux"),
-            any(target_arch = "aarch64", target_arch = "x86_64")
-        ),
-        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-    ))]
+    /// Requests this turn saw and has yet to answer.
     pub(crate) fn guest_council_replies(
         &self,
         sid: String,

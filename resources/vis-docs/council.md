@@ -121,6 +121,10 @@ uncertainty, a refusal, or a blocker.
 `ctx["council"]["pending"]` lists delivered requests still open. Reading keeps
 them open and new pings wait. Do authorized work across calls as needed and reply to each request before ending the turn.
 
+While a request is open, each model call shows `Council replies due: #ids`. A final
+answer with open requests is refused once and lists them. A second final answer with
+the same open requests ends the turn.
+A refusal or a blocker counts as a reply.
 | When a subagent needs your decision | What happens |
 |---|---|
 | Interactive | Parent asks you, pauses, and replies in its next turn after you answer. |
@@ -140,7 +144,7 @@ print(status["replies"])
 | `delivered` | The recipient got the request and has yet to answer. |
 | `replied` | Council saved the answer at `reply_entry_id`. |
 | `unavailable` | Council could not reach the recipient. |
-| `interrupted` | The recipient's run ended without an answer. |
+| `interrupted` | The recipient's turn ended without an answer. The requester gets a host message with `reply_to` set to the request. It shows at the requester's next model call and does not start an idle session. A late reply still answers the request. |
 
 `replied` includes refusals and progress reports. Independent work can continue.
 Once a model call shows the request, its reply record also has `delivered_turn_id`,
@@ -205,7 +209,7 @@ child session that ran it.
 | Paused queue | The ping waits. The recipient sees it after the queue resumes. |
 | Idle peer | Resumes on an explicit ping or reply. |
 | Any ping | Shown once, with `age_ms`, the time since it was sent. A resumed turn does not show it again. |
-| `reply_required` | The request becomes `interrupted` when the turn that saw it ends without an answer. |
+| `reply_required` | The request becomes `interrupted` when the turn that saw it ends without an answer. The requester gets a message about it. |
 | Saved message | Confirms logging only. |
 
 Managed subagents follow these rules.

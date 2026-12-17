@@ -778,6 +778,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 context_sync: RefCell::new(vis_engine::context::ContextSync::new(replay.is_some())),
                 view_revision: RefCell::default(),
                 due: RefCell::default(),
+                refused_requests: RefCell::default(),
                 resumed: replay.is_some(),
                 sections,
                 roots,
@@ -915,7 +916,12 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 let _ = this
                     .0
                     .store
-                    .interrupt_council(sid.clone(), id.clone(), task_entry)
+                    .interrupt_council(
+                        sid.clone(),
+                        id.clone(),
+                        task_entry,
+                        i64::try_from(this.wall_ms()).unwrap_or(i64::MAX),
+                    )
                     .await;
             }
             if let Some(gw) = this.gateway() {
@@ -2399,6 +2405,8 @@ struct TurnPolicy {
     context_sync: RefCell<vis_engine::context::ContextSync>,
     view_revision: RefCell<Option<crate::view_store::NotesRevision>>,
     due: RefCell<Vec<i64>>,
+    /// Open requests the answer gate refused once; the same set passes.
+    refused_requests: RefCell<Option<Vec<i64>>>,
     resumed: bool,
     sections: Vec<prompt::Section>,
     roots: Vec<Value>,
@@ -2587,6 +2595,35 @@ fn running_children_gate(
          Wait for each one and check its result, or cancel it. Then give the final answer.",
         ids.join(", ")
     ))
+}
+
+/// Refuse the final answer once per set of open Council requests.
+fn open_requests_gate(open: &[i64], refused: &mut Option<Vec<i64>>) -> AnswerGate {
+    if open.is_empty() || refused.as_deref() == Some(open) {
+        return AnswerGate::Accept;
+    }
+    *refused = Some(open.to_vec());
+    let ids = open
+        .iter()
+        .map(|id| format!("#{id}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    reject_answer(format!(
+        "Council requests unanswered: {ids}. Publish reply_to=<id>; a refusal or blocker counts."
+    ))
+}
+
+/// The due reminder: every model call while requests are due, and once when they clear.
+fn due_reminder(due: &[i64], last: &[i64]) -> Option<String> {
+    if due.is_empty() {
+        return (!last.is_empty()).then(|| "Council replies due: none".into());
+    }
+    let ids = due
+        .iter()
+        .map(|id| format!("#{id}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!("Council replies due: {ids}"))
 }
 
 impl driver::Policy for TurnPolicy {
@@ -2928,14 +2965,29 @@ impl driver::Policy for TurnPolicy {
                 "Could not check the subagents. Try the final answer again.".into(),
             );
         };
-        running_children_gate(&rows, &self.sid, |sid| {
+        let gate = running_children_gate(&rows, &self.sid, |sid| {
             self.host
                 .0
                 .active
                 .borrow()
                 .get(sid)
                 .map(|active| !active.cancel.stopped())
-        })
+        });
+        let turn = self.unacked.borrow().0.clone();
+        let (AnswerGate::Accept, Some(group), false) = (&gate, &self.group, turn.is_empty()) else {
+            return gate;
+        };
+        let Ok(rows) = self
+            .host
+            .0
+            .store
+            .guest_council_replies(self.sid.clone(), turn, group.clone())
+            .await
+        else {
+            return gate;
+        };
+        let open: Vec<i64> = rows.iter().filter_map(|r| r["entry_id"].as_i64()).collect();
+        open_requests_gate(&open, &mut self.refused_requests.borrow_mut())
     }
 
     fn answer_block_id(&self) -> Option<String> {
@@ -3044,30 +3096,24 @@ impl driver::Policy for TurnPolicy {
                     .store
                     .unanswered_council(self.sid.clone(), candidates)
                     .await
-                && due != last_due
+                && let Some(reminder) = due_reminder(&due, &last_due)
             {
-                self.due.replace(due.clone());
                 if !message.is_empty() {
                     message.push('\n');
                 }
-                message.push_str("Council replies due: ");
-                if due.is_empty() {
-                    message.push_str("none");
-                } else {
-                    for (n, id) in due.iter().enumerate() {
-                        if n != 0 {
-                            message.push_str(", ");
-                        }
-                        message.push_str(&format!("#{id}"));
-                    }
-                    if let Some(runtime) = &self.runtime {
-                        message.push('\n');
-                        message.push_str(runtime.guide(
-                            Guide::CouncilReply,
-                            "Use the session tools to answer the pending requests.",
-                        ));
-                    }
+                message.push_str(&reminder);
+                // The guide comes with a new set only; the ids repeat each model call.
+                if !due.is_empty()
+                    && due != last_due
+                    && let Some(runtime) = &self.runtime
+                {
+                    message.push('\n');
+                    message.push_str(runtime.guide(
+                        Guide::CouncilReply,
+                        "Use the session tools to answer the pending requests.",
+                    ));
                 }
+                self.due.replace(due);
             }
             if !message.is_empty() {
                 input.push(text_message(Role::User, message));
@@ -3499,6 +3545,46 @@ mod tests {
         messages[0].parts.mark_context(1);
         assert!(super::includes_context(&messages, 1, note));
         assert!(!super::includes_context(&messages, 1, "Shell · t1"));
+    }
+
+    #[test]
+    fn final_answer_is_refused_once_per_set_of_open_requests() {
+        let mut refused = None;
+        assert_eq!(
+            super::open_requests_gate(&[4, 7], &mut refused),
+            AnswerGate::Continue {
+                input: vec![text_message(
+                    Role::User,
+                    "Council requests unanswered: #4, #7. Publish reply_to=<id>; a refusal or blocker counts."
+                )],
+                is_progress: false,
+            }
+        );
+        assert_eq!(
+            super::open_requests_gate(&[4, 7], &mut refused),
+            AnswerGate::Accept
+        );
+        assert_ne!(
+            super::open_requests_gate(&[4, 7, 9], &mut refused),
+            AnswerGate::Accept
+        );
+        assert_eq!(
+            super::open_requests_gate(&[], &mut None),
+            AnswerGate::Accept
+        );
+    }
+
+    #[test]
+    fn the_due_reminder_repeats_while_requests_are_due() {
+        assert_eq!(
+            super::due_reminder(&[4], &[4]).as_deref(),
+            Some("Council replies due: #4")
+        );
+        assert_eq!(
+            super::due_reminder(&[], &[4]).as_deref(),
+            Some("Council replies due: none")
+        );
+        assert_eq!(super::due_reminder(&[], &[]), None);
     }
 
     #[test]
