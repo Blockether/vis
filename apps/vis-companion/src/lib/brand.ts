@@ -50,10 +50,13 @@ function paintDocument(next: Brand, shown: Brand): void {
   if (next.name !== shown.name) document.title = next.name ?? VIS_NAME;
   if (next.logo === shown.logo) return;
   const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-  if (!icon) return;
-  // The logo of a brand is not always a PNG.
-  icon.removeAttribute('type');
-  icon.href = next.logo ?? VIS_LOGO;
+  if (icon) {
+    // The logo of a brand is not always a PNG.
+    icon.removeAttribute('type');
+    icon.href = next.logo ?? VIS_LOGO;
+  }
+  const touch = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
+  if (touch) touch.href = next.logo ?? '/assets/apple-touch-icon.png';
 }
 
 /**

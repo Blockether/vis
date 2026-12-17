@@ -52,6 +52,9 @@ describe('ios launch screen', () => {
     ['Splash-mark.png', 64],
     ['Splash-mark@2x.png', 128],
     ['Splash-mark@3x.png', 192],
+    ['Splash-dark.png', 64],
+    ['Splash-dark@2x.png', 128],
+    ['Splash-dark@3x.png', 192],
   ])('%s is the mark at %i px tall', (name, height) => {
     const png = header(join(root, 'native-assets', 'ios', name));
     expect(png.height).toBe(height);

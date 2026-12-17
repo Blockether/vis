@@ -136,9 +136,9 @@ const logo = await sharp(fileURLToPath(new URL('../../logo.png', import.meta.url
   .toBuffer();
 // Opaque pixels and explicit margins keep link previews legible on client-selected backgrounds.
 await sharp(logo)
-  .resize(480, 480, { fit: 'contain', background: '#ffffff' })
+  .resize(800, 480, { fit: 'contain', background: '#ffffff' })
   .flatten({ background: '#ffffff' })
-  .extend({ left: 360, right: 360, top: 75, bottom: 75, background: '#ffffff' })
+  .extend({ left: 200, right: 200, top: 75, bottom: 75, background: '#ffffff' })
   .png()
   .toFile(fileURLToPath(new URL('assets/social-preview.png', dist)));
 const favicon = await readFile(new URL('vis-icon-32.png', dist));

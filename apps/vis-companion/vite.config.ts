@@ -210,6 +210,9 @@ export default defineConfig(async ({ command, mode }) => {
               .replace('<title>Vis</title>', () => `<title>${escapeHtml(name ?? 'Vis')}</title>`)
               .replace('<link rel="icon" type="image/png" href="/vis-logo.png" />', (icon) =>
                 logo ? `<link rel="icon" href="${escapeHtml(logo)}" />` : icon,
+              )
+              .replace('<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" />', (icon) =>
+                logo ? `<link rel="apple-touch-icon" href="${escapeHtml(logo)}" />` : icon,
               ),
             tags: [
               {

@@ -220,8 +220,9 @@ test('docs and catalog previews use a separate opaque social image with room aro
     .toBuffer();
   expect([...corner]).toEqual([255, 255, 255]);
   const { info } = await image.clone().trim().toBuffer({ resolveWithObject: true });
-  expect(info.width).toBeGreaterThan(300);
-  expect(info.width).toBeLessThanOrEqual(480);
+  expect(info.width).toBeGreaterThan(750);
+  expect(info.width).toBeLessThanOrEqual(800);
+  expect(info.width / info.height).toBeCloseTo(243 / 118, 1);
   expect(info.height).toBeGreaterThan(300);
   expect(info.height).toBeLessThanOrEqual(480);
 });

@@ -32,16 +32,17 @@ const header = (path) => {
 // 64 dp tall: the size `App.tsx`'s `<Splash/>` paints the same mark at (`h-16`), so the
 // launch window and the first web frame show one picture at one size.
 const densities = [
-  ['mdpi', 72, 64],
-  ['hdpi', 108, 96],
-  ['xhdpi', 143, 128],
-  ['xxhdpi', 215, 192],
-  ['xxxhdpi', 287, 256],
+  ['mdpi', 132, 64],
+  ['hdpi', 198, 96],
+  ['xhdpi', 264, 128],
+  ['xxhdpi', 395, 192],
+  ['xxxhdpi', 527, 256],
 ];
 
 describe('android launch screen assets', () => {
   it.each(densities)('drawable-%s carries the mark at %ix%i', (density, width, height) => {
     const png = header(join(resources, `drawable-${density}`, 'splash_mark.png'));
+    expect(header(join(resources, `drawable-night-${density}`, 'splash_mark.png'))).toEqual(png);
     expect([png.width, png.height]).toEqual([width, height]);
     // 6 = RGBA: the mark is cut out, so the layer-list's colour shows through around it.
     expect(png.colourType).toBe(6);

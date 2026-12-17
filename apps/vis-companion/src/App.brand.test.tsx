@@ -11,6 +11,23 @@ afterEach(() => {
 });
 
 describe('the header of a white label', () => {
+  it('restores both Vis icons when the gateway drops its logo', () => {
+    const links = ['icon', 'apple-touch-icon'].map((rel) => {
+      const link = document.createElement('link');
+      link.rel = rel;
+      return document.head.appendChild(link);
+    });
+    try {
+      setGatewayBrand({ logo: '/acme.svg' });
+      const icons = () => links.map((link) => link.getAttribute('href'));
+      expect(icons()).toEqual(['/acme.svg', '/acme.svg']);
+      setGatewayBrand({});
+      expect(icons()).toEqual(['/vis-logo.png', '/assets/apple-touch-icon.png']);
+    } finally {
+      links.forEach((link) => link.remove());
+    }
+  });
+
   it('shows the brand, its address and its icon links', () => {
     render(<Header onSearch={null} />);
     expect(screen.queryByText('VIS')).toBeNull();

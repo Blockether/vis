@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 // navy pupil painted pale grey (176,182,197) where iOS paints (28,45,87). The
 // status bar was worse — Firebase refuses an adaptive icon there ("Adaptive
 // icons cannot be used in notifications"), so every push carried Android's
-// stock bell instead of the eye.
+// stock bell instead of the mark.
 
 const here = dirname(fileURLToPath(import.meta.url));
 const res = join(here, '..', 'native-assets', 'android', 'res');
@@ -89,7 +89,7 @@ const every = function* (img) {
   }
 };
 
-/** The darkest fully opaque pixel — the ink the eye is drawn in. */
+/** The darkest fully opaque pixel — the background of the tile. */
 const ink = (img) => {
   let best = [255, 255, 255];
   for (const [, , [r, g, b, a]] of every(img)) {
@@ -137,6 +137,15 @@ const mipmap = (density, name) => join(res, `mipmap-${density}`, `${name}.png`);
 const brand = ink(decodePng(iosMaster));
 
 describe('Android launcher icon', () => {
+  it('keeps the yellow cut and the opaque iOS background', () => {
+    for (const density of densities) {
+      const img = decodePng(mipmap(density, 'ic_launcher'));
+      expect(near(ink(img), brand, 2)).toBe(true);
+      expect([...every(img)].some(([, , pixel]) => near(pixel, [255, 218, 0, 255], 2))).toBe(true);
+      expect(coverage(decodePng(mipmap(density, 'ic_launcher_foreground'))).solidShare).toBeGreaterThan(0.6);
+    }
+  });
+
   it('ships every density at its adaptive canvas size', () => {
     for (const density of densities) {
       const [canvas, legacy] = sizes[density];
@@ -163,7 +172,7 @@ describe('Android launcher icon', () => {
     }
   });
 
-  it('cuts the round variant round and leaves the foreground to the white layer', () => {
+  it('cuts the round variant round and leaves the foreground to the graphite layer', () => {
     const round = decodePng(mipmap('xxxhdpi', 'ic_launcher_round'));
     expect(round.pixel(2, 2)[3]).toBe(0);
     expect(round.pixel(96, 96)[3]).toBe(255);

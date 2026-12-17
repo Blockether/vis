@@ -76,35 +76,23 @@ const appIconOk = existsSync(appIconTarget) && readFileSync(appIconTarget).equal
 // is still rewritten below: the Xcode target lists it as a resource, so the bundle carries
 // one either way, and it must not be the one with somebody else's logo in it.
 const splashDir = join(appDir, 'Assets.xcassets', 'Splash.imageset');
-const splashImages = [
-  ['Splash-mark.png', 'splash-mark.png'],
-  ['Splash-mark@2x.png', 'splash-mark@2x.png'],
-  ['Splash-mark@3x.png', 'splash-mark@3x.png'],
-];
-const splashContents = `{
-  "images": [
-    {
-      "idiom": "universal",
-      "filename": "splash-mark.png",
-      "scale": "1x"
-    },
-    {
-      "idiom": "universal",
-      "filename": "splash-mark@2x.png",
-      "scale": "2x"
-    },
-    {
-      "idiom": "universal",
-      "filename": "splash-mark@3x.png",
-      "scale": "3x"
-    }
-  ],
-  "info": {
-    "version": 1,
-    "author": "vis"
-  }
-}
-`;
+const splashImages = ['mark', 'dark'].flatMap((variant) =>
+  ['1x', '2x', '3x'].map((scale) => {
+    const suffix = scale === '1x' ? '' : `@${scale}`;
+    return [`Splash-${variant}${suffix}.png`, `splash-${variant}${suffix}.png`];
+  }),
+);
+const splashContents = JSON.stringify({
+  images: splashImages.map(([, filename]) => ({
+    idiom: 'universal',
+    filename,
+    scale: filename.match(/@(\dx)/)?.[1] ?? '1x',
+    ...(filename.startsWith('splash-dark')
+      ? { appearances: [{ appearance: 'luminosity', value: 'dark' }] }
+      : {}),
+  })),
+  info: { version: 1, author: 'vis' },
+}, null, 2) + '\n';
 const splashStale = existsSync(splashDir)
   ? readdirSync(splashDir).filter((name) => name.startsWith('splash-2732'))
   : [];

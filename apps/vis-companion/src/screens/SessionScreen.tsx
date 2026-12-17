@@ -7119,7 +7119,7 @@ export function SessionScreen({
                     ) : null
                   ) : !turns.length && !runningTurn ? (
                     <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-3 text-center transition-[opacity,transform,translate,scale,rotate] duration-300 starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none">
-                      <BrandLogo className="w-14 max-w-full object-contain sm:w-16" />
+                      <BrandLogo className="h-14 max-w-full object-contain sm:h-16" />
                       <div className="mt-4 max-w-md">
                         <h2 className="text-head font-semibold text-dialog-foreground">
                           What would you like to work on?

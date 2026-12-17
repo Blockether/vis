@@ -656,7 +656,8 @@ test('the catalog uses the documentation stylesheet and three-column page shell'
   expect(readFileSync('dist/assets/theme.css')).toEqual(
     readFileSync('../../resources/vis-docs/assets/theme.css'),
   );
-  expect($('.top .brand').textContent).toBe('Vis');
+  expect($('.top .brand img').alt).toBe('Vis');
+  expect($('.top .brand source').srcset).toBe('/assets/logo-dark.png');
   expect($('.top .brand').getAttribute('href')).toBe('/');
   expect($('.top .center-link').getAttribute('aria-label')).toBe('Extension Center');
   expect($('.top .center-link').getAttribute('title')).toBe('Extension Center');

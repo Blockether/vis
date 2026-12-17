@@ -240,7 +240,7 @@ a:hover {
   color: var(--fg);
 }
 .nav a.active {
-  background: #eef3fe;
+  background: var(--sel);
   color: var(--primary-press);
   font-weight: 600;
   box-shadow: inset 2px 0 0 var(--primary);
@@ -694,19 +694,46 @@ button.primary:hover {
 .token.variable {
   color: #7846aa;
 }
-/* brand logo: the Companion app bar mark and wordmark */
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #101216;
+    --bg-soft: #171a20;
+    --panel: #20232a;
+    --header: rgba(16, 18, 22, 0.9);
+    --fg: #faf9f5;
+    --fg-soft: #dedfe3;
+    --dim: #bbc0ca;
+    --faint: #a4aab5;
+    --line: #393e48;
+    --line-soft: #292e36;
+    --primary: #94baff;
+    --primary-press: #c9dcff;
+    --accent: var(--primary);
+    --link: var(--primary);
+    --link-hover: var(--primary-press);
+    --gold: #ffda00;
+    --gold-deep: #ffe66b;
+    --amber: var(--dim);
+    --amber-deep: var(--fg-soft);
+    --success: #75da90;
+    --warning: #ffda00;
+    --danger: #ff9292;
+    --code-bg: #1b2029;
+    --code-fg: var(--fg);
+    --sel: #293d5d;
+  }
+  .token.keyword, .token.boolean { color: #80ded9; }
+  .token.string, .token.char { color: #ffc087; }
+  .token.function, .token.class-name, .token.builtin, .token.decorator,
+  .token.key, .token.property, .token.attr-name { color: var(--primary); }
+  .token.number, .token.symbol, .token.table, .token.variable { color: #d3a9ff; }
+  .token.punctuation, .token.operator { color: var(--dim); }
+}
 .top .brand .logo {
   height: 2rem;
   width: auto;
   display: block;
-  /* The ink sits about 1px under the centre of the image. */
-  transform: translateY(-1px);
-}
-.top .brand .wordmark {
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  text-shadow: 2px 2px 0 #ffc420;
 }
 /* footer Blockether mark */
 .foot {

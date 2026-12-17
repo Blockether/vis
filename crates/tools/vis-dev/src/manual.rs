@@ -926,7 +926,12 @@ fn page_html(site: &Site, chrome: &Chrome, page: &Page) -> String {
     );
     match mode {
         Mode::Gateway => {
-            let _ = write!(out, "<style>{}</style>", chrome.css);
+            let _ = write!(
+                out,
+                "<link rel=\"icon\" href=\"{}\"><style>{}</style>",
+                asset("favicon.png"),
+                chrome.css
+            );
         }
         Mode::Public => out.push_str("<link rel=\"stylesheet\" href=\"assets/theme.css\">"),
     }
@@ -936,8 +941,9 @@ fn page_html(site: &Site, chrome: &Chrome, page: &Page) -> String {
     out.push_str("<label for=\"navtoggle\" class=\"hamburger\" title=\"Menu\"><span></span><span></span><span></span></label>");
     let _ = write!(
         out,
-        "<a class=\"brand\" href=\"{}\" title=\"{site_title}\" aria-label=\"{site_title}\"><img class=\"logo\" src=\"{}\" alt=\"\"><span class=\"wordmark\">{site_title}</span></a>",
+        "<a class=\"brand\" href=\"{}\" title=\"{site_title}\" aria-label=\"{site_title}\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"{}\"><img class=\"logo\" src=\"{}\" alt=\"{site_title}\"></picture></a>",
         href("index"),
+        asset("logo-dark.png"),
         asset("logo.png")
     );
     if mode == Mode::Public
