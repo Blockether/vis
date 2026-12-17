@@ -702,8 +702,10 @@ impl Child {
     }
 }
 
-
 impl WorkerProcess for Child {
+    fn reaped(&self) -> bool {
+        self.status.is_some()
+    }
     fn id(&self) -> u32 {
         self.pid as u32
     }

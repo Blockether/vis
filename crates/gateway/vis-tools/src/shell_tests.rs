@@ -563,11 +563,6 @@ fn managed_resources_and_tasks_share_the_session_process() {
     let list = work(WorkCall::Tasks);
     assert_schema("gateway", "task_list", &list);
     assert_eq!(list["tasks"][0]["id"], id);
-    let live = work(WorkCall::Processes);
-    assert_schema("gateway", "running_processes", &live);
-    assert_eq!(live["processes"][0]["id"], id);
-    assert_eq!(live["processes"][0]["session_id"], owner.session);
-    assert_eq!(live["processes"][0]["is_tty"], false);
     let resources = work(WorkCall::Resources);
     assert_schema("gateway", "session_resources", &resources);
     assert_eq!(resources["resources"][0]["id"], "resource");
@@ -593,7 +588,6 @@ fn managed_resources_and_tasks_share_the_session_process() {
     let stop = work(WorkCall::ResourceStop("resource".into()));
     assert_schema("gateway", "session_resource_stop", &stop);
     assert_eq!(stop["result"], "stopped");
-    assert_eq!(work(WorkCall::Processes), json!({"processes":[]}));
     assert!(processes.stop.get());
     let row = work(WorkCall::Task {
         id: id.clone(),

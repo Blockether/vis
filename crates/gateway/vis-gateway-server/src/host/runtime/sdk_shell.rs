@@ -39,8 +39,14 @@ fn idle(call: ShellCall) -> Result<Value, ApiError> {
 }
 
 impl ShellHost for Installed {
-    fn processes(&self) -> ApiFuture<'_, Value> {
-        Box::pin(self.shell_context.processes())
+    fn processes(&self) -> ApiFuture<'_, vis_gateway_core::services::ResourceReport> {
+        let context = self.shell_context.clone();
+        Box::pin(async move {
+            Ok(self
+                .resource_cache
+                .read(move || context.resource_report())
+                .await)
+        })
     }
 
     fn sample_shells<'a>(

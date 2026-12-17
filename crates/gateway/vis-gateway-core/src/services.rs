@@ -504,7 +504,6 @@ impl ShellCall {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum WorkCall {
-    Processes,
     Resources,
     ResourceLogs(String),
     ResourceStop(String),
@@ -524,7 +523,6 @@ impl WorkCall {
     /// A valid session with no live task or resource owner.
     pub fn offline(self) -> Result<Value, ApiError> {
         match self {
-            Self::Processes => Ok(json!({"processes":[]})),
             Self::Resources => Ok(json!({"resources":[]})),
             Self::ResourceLogs(_) => Ok(json!({"lines":null})),
             Self::ResourceStop(id) => Ok(
@@ -559,9 +557,53 @@ pub struct ShellUpdate {
     pub finished: std::collections::BTreeMap<String, Value>,
 }
 
+/// Encode once on the sampling worker, not once per HTTP client.
+#[derive(Clone, Debug)]
+pub struct ResourceReport {
+    json: std::sync::Arc<[u8]>,
+    gzip: Option<std::sync::Arc<[u8]>>,
+}
+
+impl ResourceReport {
+    pub fn new(value: &Value) -> Self {
+        let json = vis_codec::wire::canonical_json_str(value).into_bytes();
+        let gzip =
+            (json.len() >= crate::coding::MIN_COMPRESS).then(|| crate::coding::gzip(&json).into());
+        Self {
+            json: json.into(),
+            gzip,
+        }
+    }
+
+    pub fn unavailable() -> Self {
+        Self::new(
+            &json!({"partial":true,"processes":[],"host_memory_bytes":null,
+            "gateway":{"pid":null,"cpu_percent":null,"rss_bytes":null},
+            "other":{"cpu_percent":null,"rss_bytes":null}}),
+        )
+    }
+
+    pub(crate) fn response(&self, request: &Request) -> Response {
+        let compressed = self
+            .gzip
+            .as_ref()
+            .filter(|_| crate::coding::request_accepts_gzip(request));
+        let mut response = Response::bytes(
+            200,
+            "application/json",
+            compressed.unwrap_or(&self.json).to_vec(),
+        );
+        if compressed.is_some() {
+            response.headers.insert("content-encoding", "gzip");
+        }
+        response.headers.insert("cache-control", "no-store");
+        response
+    }
+}
+
 pub trait ShellHost {
-    fn processes(&self) -> ApiFuture<'_, Value> {
-        Box::pin(async { WorkCall::Processes.offline() })
+    fn processes(&self) -> ApiFuture<'_, ResourceReport> {
+        Box::pin(async { Ok(ResourceReport::unavailable()) })
     }
 
     fn sample_shells<'a>(&'a self, _session: &'a str) -> LocalBoxFuture<'a, ()> {

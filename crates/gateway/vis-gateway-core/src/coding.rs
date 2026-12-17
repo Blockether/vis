@@ -8,7 +8,7 @@ use miniz_oxide::{
 };
 
 pub(crate) const INFLATE_LIMIT: usize = 67_108_864;
-const MIN_COMPRESS: usize = 1024;
+pub(crate) const MIN_COMPRESS: usize = 1024;
 const MEDIA: &[&str] = &[
     "application/json",
     "application/manifest+json",

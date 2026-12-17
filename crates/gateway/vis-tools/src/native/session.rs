@@ -419,6 +419,7 @@ fn serve_state(
     let processes = ports.shell.as_ref().map(|(launcher, path)| {
         NativeProcesses::new(launcher.as_ref(), path.clone())
             .with_bridge(ports.bridge)
+            .with_resources(context.as_ref().map(shell_context::Registration::resources))
             .with_log_files(ports.shell_logs.as_deref())
     });
     let attachment = ports

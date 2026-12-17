@@ -3,8 +3,7 @@ use crate::Tools;
 use serde_json::{Value, json};
 use vis_gateway_core::{ApiError, services::WorkCall};
 
-fn task_label(task: &Task, max: usize) -> String {
-    let request = &task.request;
+pub(crate) fn task_label(request: &crate::ShellRequest, max: usize) -> String {
     if matches!(request.command.trim(), "exec" | "&")
         && request.env.contains_key("VIS_LANG_RENDEZVOUS")
     {
@@ -45,7 +44,7 @@ fn row(task: &Task, snapshot: &ProcessSnapshot) -> Value {
     };
     let mut value = json!({
         "id":task.id, "session_id":task.owner, "kind":"shell", "name":format!("{} shell", task.id),
-        "label":task_label(task,120), "state":state,
+        "label":task_label(&task.request,120), "state":state,
         "origin":{}, "started_at":task.started.started_at, "view_ids":[], "detached":false,
     });
     if let Some(ended) = ended {
@@ -98,22 +97,6 @@ pub(crate) fn call(tools: &Tools<'_>, session: &str, request: WorkCall) -> Resul
             }
             failure.map_or_else(|| Ok(json!({})), Err)
         }
-        WorkCall::Processes => {
-            let mut live = Vec::new();
-            for task in rows {
-                let snap = processes
-                    .usage_snapshot(&task.started.process)
-                    .map_err(sdk_error)?;
-                if running(&snap) {
-                    live.push(json!({
-                        "id":task.id, "session_id":task.owner, "label":task_label(task,120),
-                        "pid":task.started.pid, "is_tty":task.request.tty,
-                        "cpu_percent":snap.cpu_percent, "rss_bytes":snap.rss_bytes,
-                    }));
-                }
-            }
-            Ok(json!({"processes":live}))
-        }
         WorkCall::Tasks => {
             let tasks = rows
                 .into_iter()
@@ -127,7 +110,7 @@ pub(crate) fn call(tools: &Tools<'_>, session: &str, request: WorkCall) -> Resul
             for task in rows {
                 if !task.resource_stopped && running(&snapshot(task)?) {
                     resources.insert(&task.alias, json!({
-                        "id":task.alias,"kind":"shell","label":task_label(task,48),
+                        "id":task.alias,"kind":"shell","label":task_label(&task.request,48),
                         "detail":task.request.command,"pid":task.started.pid,"owner":"foundation-core",
                         "status":"running","can_stop":true,"can_logs":true,"can_health":true,
                         "created_at":task.started.started_at,

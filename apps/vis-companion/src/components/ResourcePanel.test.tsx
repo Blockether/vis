@@ -1,49 +1,163 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { GatewayClient } from '../lib/gateway';
+import { GatewayClient, type ResourceSnapshot } from '../lib/gateway';
 import { ResourcePanel } from './ResourcePanel';
 
-afterEach(cleanup);
+const mb = 1024 ** 2;
+const row = { id: 't1', session_id: 'beta', label: 'build', pid: 10, is_tty: false, cpu_percent: 5, rss_bytes: mb };
+const snapshot: ResourceSnapshot = {
+  host_memory_bytes: 16 * mb, partial: false,
+  gateway: { pid: 1, cpu_percent: 2, rss_bytes: 4 * mb },
+  other: { cpu_percent: 1, rss_bytes: mb },
+  processes: [
+    row,
+    { ...row, session_id: 'alpha', label: 'repl', pid: 11, is_tty: true, cpu_percent: 0.2 },
+    { ...row, session_id: 'alpha', label: 'server', id: 't2', pid: 12, cpu_percent: 1.8 },
+  ],
+};
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 function setup() {
   const client = new GatewayClient({ url: 'http://resources.example.com' });
-  const read = vi.spyOn(client, 'runningProcesses');
+  const read = vi.spyOn(client, 'runningProcesses').mockResolvedValue(snapshot);
   render(<ResourcePanel client={client} />);
   expect(read).not.toHaveBeenCalled();
   return read;
 }
 
-it('groups identical task IDs across sessions, totals usage and filters terminals', async () => {
-  const row = { id: 't1', session_id: 'beta', label: 'build', pid: 10, is_tty: false, cpu_percent: 5, rss_bytes: 1048576 };
-  const read = setup().mockResolvedValue([
-    row,
-    { ...row, session_id: 'alpha', label: 'repl', pid: 11, is_tty: true, cpu_percent: 0.2 },
-    { ...row, session_id: 'alpha', label: 'server', id: 't2', pid: 12, cpu_percent: 1.8 },
-  ]);
+function openPanel() {
   fireEvent.click(screen.getByRole('button', { name: 'Resources' }));
-  const panel = within(screen.getByRole('dialog', { name: 'Resources' }));
-  expect(await panel.findByText('3 MB')).toBeTruthy();
-  expect(panel.getByText('CPU 7%')).toBeTruthy();
-  const alpha = panel.getByRole('button', { name: /alpha/ });
+  return within(screen.getByRole('dialog', { name: 'Resources' }));
+}
+
+it('counts Vis, agents and terminals once against host memory and expands Vis', async () => {
+  setup();
+  const panel = openPanel();
+  expect(await panel.findByText('8 MB / 16 MB')).toBeTruthy();
+  expect(panel.getByText('CPU 10%')).toBeTruthy();
+  expect(panel.getByText('Vis 5 MB')).toBeTruthy();
+  expect(panel.getByText('Agents 2 MB')).toBeTruthy();
+  expect(panel.getByText('Terminals 1 MB')).toBeTruthy();
+  const vis = panel.getByRole('button', { name: /Vis.*3%.*5 MB/ });
+  expect(panel.queryByText('Gateway')).toBeNull();
+  fireEvent.click(vis);
+  expect(panel.getByText('Gateway')).toBeTruthy();
+  expect(panel.getByText('Other workers')).toBeTruthy();
+  fireEvent.click(vis);
+  expect(panel.queryByText('Gateway')).toBeNull();
+});
+
+it('groups identical task IDs across sessions, totals usage and filters terminals locally', async () => {
+  const read = setup();
+  const panel = openPanel();
+  const alpha = await panel.findByRole('button', { name: /alpha/ });
   expect(within(alpha).getByText('2 MB')).toBeTruthy();
   expect(panel.getByText('<1%')).toBeTruthy();
   fireEvent.click(alpha);
   expect(panel.queryByText('server')).toBeNull();
   fireEvent.click(alpha);
-  fireEvent.click(panel.getByRole('button', { name: /PTYs 1/ }));
+  fireEvent.click(panel.getByRole('button', { name: /Terminals 1/ }));
   expect(panel.queryByText('beta')).toBeNull();
   expect(panel.queryByText('server')).toBeNull();
+  expect(panel.queryByRole('button', { name: /Vis/ })).toBeNull();
   expect(panel.getByText('repl')).toBeTruthy();
+  expect(panel.getByText('CPU <1%')).toBeTruthy();
   expect(read).toHaveBeenCalledTimes(1);
   cleanup();
   expect(read.mock.calls[0][0].aborted).toBe(true);
 });
 
+it('marks incomplete results without treating missing metrics as zero', async () => {
+  setup().mockResolvedValue({ ...snapshot, partial: true, host_memory_bytes: null,
+    other: { cpu_percent: null, rss_bytes: null } });
+  const panel = openPanel();
+  expect(await panel.findByText(/Partial/)).toBeTruthy();
+  expect(panel.getByText('CPU —')).toBeTruthy();
+  expect(panel.getByText('Vis —')).toBeTruthy();
+  expect(panel.getByText('Agents 2 MB')).toBeTruthy();
+});
+
+it('does not present a timed out gateway as idle', async () => {
+  const unknown = { cpu_percent: null, rss_bytes: null };
+  setup().mockResolvedValue({ partial: true, processes: [], gateway: { ...unknown, pid: null },
+    other: unknown, host_memory_bytes: null });
+  const panel = openPanel();
+  expect(await panel.findByRole('status')).toBeTruthy();
+  expect(panel.queryByText(/0 sessions|0 processes|No running|0 MB|0%/)).toBeNull();
+  expect(panel.queryByRole('button', { name: 'Terminals 0' })).toBeNull();
+});
+
 it('distinguishes a failed read from an empty gateway and allows a retry', async () => {
-  setup().mockRejectedValueOnce(new Error()).mockResolvedValue([]);
-  fireEvent.click(screen.getByRole('button', { name: 'Resources' }));
-  expect(await screen.findByRole('alert')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh resources' }));
-  expect(await screen.findByText('No running processes.')).toBeTruthy();
+  setup().mockRejectedValueOnce(new Error()).mockResolvedValue({ ...snapshot, processes: [] });
+  const panel = openPanel();
+  expect(await panel.findByRole('alert')).toBeTruthy();
+  fireEvent.click(panel.getByRole('button', { name: 'Refresh resources' }));
+  expect(await panel.findByText('No running shells.')).toBeTruthy();
+  expect(panel.getByText('Vis 5 MB')).toBeTruthy();
+});
+
+function pendingRead() {
+  let resolve!: (value: ResourceSnapshot) => void;
+  const promise = new Promise<ResourceSnapshot>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+async function advance(ms: number) {
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+}
+
+it('never overlaps a slow poll, waits after completion and aborts on close', async () => {
+  vi.useFakeTimers();
+  const pending = pendingRead();
+  const read = setup().mockReturnValueOnce(pending.promise).mockReturnValue(new Promise(() => {}));
+  const panel = openPanel();
+  fireEvent.click(panel.getByRole('button', { name: 'Refresh resources' }));
+  await advance(60_000);
+  expect(read).toHaveBeenCalledTimes(1);
+  pending.resolve(snapshot);
+  await advance(4999);
+  expect(read).toHaveBeenCalledTimes(1);
+  await advance(1);
+  expect(read).toHaveBeenCalledTimes(2);
+  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+  expect(read.mock.calls[1][0].aborted).toBe(true);
+  await advance(60_000);
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it('skips hidden reads, cancels on hide and ignores stale responses after resume', async () => {
+  vi.useFakeTimers();
+  const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  function visibility(value: DocumentVisibilityState) {
+    state.mockReturnValue(value);
+    fireEvent(document, new Event('visibilitychange'));
+  }
+  const pending = pendingRead();
+  const read = setup().mockReturnValueOnce(pending.promise);
+  const panel = openPanel();
+  await advance(60_000);
+  expect(read).not.toHaveBeenCalled();
+  visibility('visible');
+  await advance(500);
+  expect(read).toHaveBeenCalledTimes(1);
+  visibility('hidden');
+  expect(read.mock.calls[0][0].aborted).toBe(true);
+  await advance(60_000);
+  expect(read).toHaveBeenCalledTimes(1);
+  visibility('visible');
+  visibility('visible');
+  await advance(500);
+  pending.resolve({ ...snapshot, processes: [] });
+  await advance(0);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(panel.getByText('build')).toBeTruthy();
+  visibility('hidden');
+  await advance(60_000);
+  expect(read).toHaveBeenCalledTimes(2);
 });

@@ -15,6 +15,7 @@ mod library;
 mod process_log;
 mod process_usage;
 mod processes;
+mod resources;
 mod sdk;
 mod search;
 mod session;

@@ -75,6 +75,9 @@ pub struct JailedShell {
 
 struct Terminal(Box<dyn WorkerProcess>);
 impl OwnedShell for Terminal {
+    fn reaped(&self) -> bool {
+        self.0.reaped()
+    }
     fn id(&self) -> u32 {
         self.0.id()
     }

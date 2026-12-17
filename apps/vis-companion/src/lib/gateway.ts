@@ -1631,14 +1631,25 @@ export function sessionTeamFromWire(raw: unknown): SessionTeam | null {
   return count(active) && count(total) ? { active: active as number, total: total as number } : null;
 }
 
-export interface RunningProcess {
+interface ResourceUsage {
+  cpu_percent: number | null;
+  rss_bytes: number | null;
+}
+
+export interface ResourceSnapshot {
+  processes: RunningProcess[];
+  partial: boolean;
+  host_memory_bytes: number | null;
+  gateway: ResourceUsage & { pid: number | null };
+  other: ResourceUsage;
+}
+
+export interface RunningProcess extends ResourceUsage {
   id: string;
   session_id: string;
   label: string;
   pid: number;
   is_tty: boolean;
-  cpu_percent: number | null;
-  rss_bytes: number | null;
 }
 
 export interface BackgroundTask {
@@ -6981,9 +6992,8 @@ export class GatewayClient {
     });
   }
 
-  async runningProcesses(signal: AbortSignal): Promise<RunningProcess[]> {
-    const { processes } = await this.request<{ processes: RunningProcess[] }>('GET', '/v1/resources', undefined, signal);
-    return processes;
+  runningProcesses(signal: AbortSignal): Promise<ResourceSnapshot> {
+    return this.request('GET', '/v1/resources', undefined, signal);
   }
 
   cancelTask(sid: string, id: string): Promise<TaskCancelOutcome> {

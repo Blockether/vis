@@ -1,4 +1,5 @@
 use super::{ActorCall, Command, Dispatcher};
+use crate::native::processes::{ResourceRegistry, ResourceRoot};
 use crate::shell::context::{Live, Samples};
 use serde_json::{Map, Value, json};
 use std::{
@@ -34,11 +35,19 @@ struct Session {
 
 /// The session view outlives individual shell actors, including a reaped worker.
 #[derive(Clone, Debug, Default)]
-pub struct ShellContext(Arc<Mutex<Sessions>>);
+pub struct ShellContext(Arc<Mutex<Sessions>>, ResourceRegistry);
 
 pub(super) struct Registration(ShellContext, String, u64, bool);
 
 impl ShellContext {
+    pub(in crate::native) fn registry(&self) -> &ResourceRegistry {
+        &self.1
+    }
+
+    pub(crate) fn resource_roots(&self) -> Vec<ResourceRoot> {
+        self.1.roots()
+    }
+
     fn sessions(&self) -> MutexGuard<'_, Sessions> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -73,29 +82,6 @@ impl ShellContext {
             .filter(|owner| !model_only || owner.model)
             .map(|owner| owner.sender.clone())
             .collect()
-    }
-
-    /// Copy the senders before awaiting any actor. Include non-model owners too.
-    pub async fn processes(&self) -> Result<Value, ApiError> {
-        let owners: Vec<_> = self
-            .sessions()
-            .values()
-            .flat_map(|session| session.owners.values())
-            .map(|owner| owner.sender.clone())
-            .collect();
-        let mut processes = Vec::new();
-        for owner in owners {
-            match Dispatcher::ask(&owner, ActorCall::Work(WorkCall::Processes)).await {
-                Ok(mut answer) => {
-                    if let Some(rows) = answer["processes"].as_array_mut() {
-                        processes.append(rows);
-                    }
-                }
-                Err(error) if error.status == 503 => continue,
-                Err(error) => return Err(error),
-            }
-        }
-        Ok(json!({"processes":processes}))
     }
 
     pub async fn owner_ended(&self, session: &str) -> Result<Value, ApiError> {
@@ -173,6 +159,10 @@ impl ShellContext {
 }
 
 impl Registration {
+    pub(super) fn resources(&self) -> ResourceRegistry {
+        self.0.1.clone()
+    }
+
     pub(super) fn record(&self, collect: impl FnOnce() -> Samples) {
         // Extension actors register for cleanup, not for model context.
         if !self.3 {
@@ -346,30 +336,23 @@ mod tests {
     }
 
     #[test]
-    fn processes_include_every_session_and_non_model_owner() {
+    fn resource_roots_include_private_actors_without_sending_commands() {
         let registry = ShellContext::default();
         let (first, a) = mpsc::channel();
         let (second, b) = mpsc::channel();
-        let _first = registry.register("a", &first, true);
-        let _second = registry.register("b", &second, false);
-        let mut read = pin!(registry.processes());
-        let mut cx = Context::from_waker(Waker::noop());
-        for (sid, actor) in [("a", a), ("b", b)] {
-            assert!(read.as_mut().poll(&mut cx).is_pending());
-            let Command::Sdk(reply) = actor.try_recv().unwrap() else {
-                panic!("expected a shell call");
-            };
-            assert!(matches!(reply.call, ActorCall::Work(WorkCall::Processes)));
-            reply.reply.lock().unwrap().answer =
-                Some(Ok(json!({"processes":[{"session_id":sid}]})));
-        }
-        let Poll::Ready(Ok(answer)) = read.as_mut().poll(&mut cx) else {
-            panic!("expected both owners");
-        };
-        assert_eq!(
-            answer["processes"],
-            json!([{"session_id":"a"},{"session_id":"b"}])
-        );
+        let model = registry.register("a", &first, true);
+        let extension = registry.register("b", &second, false);
+        let _model = model.resources().test_watch("a", "t1");
+        let _private = extension.resources().test_watch("b", "t2");
+        let _busy = registry.sessions();
+        let roots = registry.resource_roots();
+        assert_eq!(roots.len(), 2);
+        assert_eq!(roots[0].session_id, "a");
+        assert_eq!(roots[1].session_id, "b");
+        assert_eq!(roots[1].label, "Node.js REPL");
+        assert!(roots[1].is_tty);
+        assert!(a.try_recv().is_err());
+        assert!(b.try_recv().is_err());
     }
 
     #[test]

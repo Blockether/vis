@@ -88,6 +88,10 @@ pub trait Launcher: Send + Sync + 'static {
 /// the jail adapter for later cleanup.
 /// Methods other than `wait` must not wait for the process to exit.
 pub trait WorkerProcess: Send + fmt::Debug {
+    /// True if the PID was released before the output pumps finished.
+    fn reaped(&self) -> bool {
+        false
+    }
     fn id(&self) -> u32;
     fn take_control(&mut self) -> Option<ControlPipes> {
         None

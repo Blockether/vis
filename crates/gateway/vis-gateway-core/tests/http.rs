@@ -1042,7 +1042,10 @@ fn resources_without_live_owners_are_empty() {
     assert_eq!(response.status, 200);
     let body = data(&response);
     validate("running_processes", &body, &schema_registry());
-    assert_eq!(body, json!({"processes":[]}));
+    assert_eq!(body["processes"], json!([]));
+    assert_eq!(body["partial"], true);
+    assert_eq!(body["gateway"]["rss_bytes"], Value::Null);
+    assert_eq!(response.headers.get("cache-control"), Some("no-store"));
 }
 
 #[test]

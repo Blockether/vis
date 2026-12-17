@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import type { GatewayClient, RunningProcess } from '../lib/gateway';
+import type { GatewayClient, ResourceSnapshot, RunningProcess } from '../lib/gateway';
+import { onAway, onWake } from '../lib/wake';
 import { AppIcon, ChevronIcon, RefreshIcon } from './icons';
 import { ButtonBase } from './ui/button';
 import { useDialogFocus } from './ui/dialog';
@@ -8,7 +9,7 @@ import { Popover, PopoverContent } from './ui/popover';
 type Metric = 'cpu_percent' | 'rss_bytes';
 const columns = 'grid grid-cols-[minmax(0,1fr)_4rem_5.5rem] items-center gap-1 px-3 text-right';
 
-function total(rows: RunningProcess[], key: Metric) {
+function total(rows: ResourceSnapshot['other'][], key: Metric) {
   let sum = 0;
   for (const row of rows) {
     const value = row[key];
@@ -30,9 +31,58 @@ function cpu(value: number | null) {
   return value > 0 && value < 1 ? '<1%' : `${Math.round(value)}%`;
 }
 
-function ProcessList({ client, rows }: { client: GatewayClient; rows: RunningProcess[] }) {
-  const [sort, setSort] = useState<Metric>('rss_bytes');
-  const [closed, setClosed] = useState<Set<string>>(new Set());
+function MemoryBar({ snapshot, terminals }: { snapshot: ResourceSnapshot; terminals: RunningProcess[] }) {
+  const { gateway, other, processes, host_memory_bytes: host, partial } = snapshot;
+  const parts = [
+    { name: 'Vis', color: 'bg-accent-ink', bytes: total([gateway, other], 'rss_bytes') },
+    { name: 'Agents', color: 'bg-ok-ink', bytes: total(processes.filter((row) => !row.is_tty), 'rss_bytes') },
+    { name: 'Terminals', color: 'bg-warn', bytes: total(terminals, 'rss_bytes') },
+  ];
+  const rss = total([gateway, other, ...processes], 'rss_bytes');
+  return <>
+    <div className="flex justify-between font-medium"><span>Memory</span><span>{memory(rss)} / {memory(host)}</span></div>
+    {host !== null && host > 0 && rss !== null && (
+      <div aria-hidden className="flex h-1.5 overflow-hidden rounded-full bg-edge">
+        {parts.map(({ name, color, bytes }) => (
+          <span key={name} className={color} style={{ width: `${100 * (bytes ?? 0) / host}%` }} />
+        ))}
+      </div>
+    )}
+    <div className="flex flex-wrap justify-between gap-1 text-meta text-muted">
+      {parts.map(({ name, color, bytes }) => (
+        <span key={name} className="flex items-center gap-1">
+          <span aria-hidden className={`size-1.5 rounded-full ${color}`} />
+          {name} {memory(partial && bytes === 0 ? null : bytes)}
+        </span>
+      ))}
+    </div>
+  </>;
+}
+
+function VisGroup({ snapshot: { gateway, other } }: { snapshot: ResourceSnapshot }) {
+  const [open, setOpen] = useState(false);
+  const rows = [
+    { name: 'Gateway', ...gateway },
+    { name: 'Other workers', pid: null, ...other },
+  ];
+  return <>
+    <ButtonBase type="button" aria-expanded={open} onClick={() => setOpen(!open)}
+      className={`${columns} app-focus-ring min-h-7 w-full font-medium hover:bg-hover`}>
+      <span className="flex items-center gap-1"><ChevronIcon open={open} className="size-3 text-muted" />Vis</span>
+      <span>{cpu(total(rows, 'cpu_percent'))}</span><span>{memory(total(rows, 'rss_bytes'))}</span>
+    </ButtonBase>
+    {open && rows.map((row) => (
+      <div key={row.name} className={`${columns} min-h-7 text-muted`}>
+        <span className="truncate pl-4 text-left">
+          <span className="text-fg">{row.name}</span>{row.pid !== null && ` ${row.pid}`}
+        </span>
+        <span>{cpu(row.cpu_percent)}</span><span>{memory(row.rss_bytes)}</span>
+      </div>
+    ))}
+  </>;
+}
+
+function groupSessions(client: GatewayClient, rows: RunningProcess[], sort: Metric) {
   const bySession = new Map<string, RunningProcess[]>();
   for (const row of rows) {
     const group = bySession.get(row.session_id) ?? [];
@@ -41,32 +91,43 @@ function ProcessList({ client, rows }: { client: GatewayClient; rows: RunningPro
   }
   const compare = (a: Record<Metric, number | null>, b: Record<Metric, number | null>) =>
     (b[sort] ?? -1) - (a[sort] ?? -1);
-  const sessions = client.cachedSessions();
-  const rss = total(rows, 'rss_bytes');
-  const tty = total(rows.filter((row) => row.is_tty), 'rss_bytes');
-  const groups = Array.from(bySession, ([sid, children]) => ({
+  const titles = new Map(client.cachedSessions()?.map((s) => [s.id, s.title]));
+  return Array.from(bySession, ([sid, children]) => ({
     sid, children: children.sort(compare),
-    title: client.cachedSession(sid)?.title || sessions?.find((s) => s.id === sid)?.title || sid,
+    title: client.cachedSession(sid)?.title || titles.get(sid) || sid,
     cpu_percent: total(children, 'cpu_percent'), rss_bytes: total(children, 'rss_bytes'),
   })).sort(compare);
-  return <>
+}
+
+type ResourceView = { snapshot: ResourceSnapshot; terminals: RunningProcess[]; onlyTerminals: boolean };
+
+function ResourceSummary({ snapshot, terminals, onlyTerminals, sessions }: ResourceView & { sessions: number }) {
+  const { gateway, other, processes, partial } = snapshot;
+  const rows = onlyTerminals ? terminals : processes;
+  const unavailable = partial && !rows.length;
+  const usage = onlyTerminals ? rows : [gateway, other, ...rows];
+  return (
     <div className="space-y-2 border-b border-edge px-3 py-3">
-      <div className="flex justify-between font-medium"><span>Memory</span>{memory(rss)}</div>
-      {rss !== null && rss > 0 && tty !== null && tty > 0 && tty < rss && (
-        <div className="space-y-1">
-          <div className="flex justify-between text-meta text-muted">
-            <span>PTYs {memory(tty)}</span><span>Other shells {memory(rss - tty)}</span>
-          </div>
-          <progress aria-label="PTY share of memory" value={tty} max={rss}
-            className="block h-1 w-full border-0 bg-edge accent-accent-ink [&::-webkit-progress-bar]:bg-edge [&::-webkit-progress-value]:bg-accent-ink [&::-moz-progress-bar]:bg-accent-ink" />
-        </div>
-      )}
+      {!onlyTerminals && <MemoryBar snapshot={snapshot} terminals={terminals} />}
+      {partial && <p role="status" className="text-warn">Partial reading. Some processes or metrics may be missing.</p>}
       <div className="flex justify-between text-muted">
-        <span>{groups.length} {groups.length === 1 ? 'session' : 'sessions'}</span>
-        <span>{rows.length} {rows.length === 1 ? 'process' : 'processes'}</span>
-        <span>CPU {cpu(total(rows, 'cpu_percent'))}</span>
+        <span>{unavailable ? '—' : sessions} {sessions === 1 ? 'session' : 'sessions'}</span>
+        <span>{unavailable ? '—' : rows.length} {rows.length === 1 ? 'process' : 'processes'}</span>
+        <span>CPU {cpu(onlyTerminals && unavailable ? null : total(usage, 'cpu_percent'))}</span>
       </div>
     </div>
+  );
+}
+
+function ProcessList({ client, ...view }: ResourceView & { client: GatewayClient }) {
+  const { snapshot, terminals, onlyTerminals } = view;
+  const { processes, partial } = snapshot;
+  const rows = onlyTerminals ? terminals : processes;
+  const [sort, setSort] = useState<Metric>('rss_bytes');
+  const [closed, setClosed] = useState<Set<string>>(new Set());
+  const groups = groupSessions(client, rows, sort);
+  return <>
+    <ResourceSummary {...view} sessions={groups.length} />
     <div className={`${columns} min-h-7 border-b border-edge text-muted`}>
       <span className="text-left">Name</span>
       {(['cpu_percent', 'rss_bytes'] as const).map((key) => (
@@ -77,7 +138,8 @@ function ProcessList({ client, rows }: { client: GatewayClient; rows: RunningPro
       ))}
     </div>
     <div className="min-h-0 overflow-y-auto overscroll-contain py-1">
-      {!rows.length && <p className="px-3 py-4 text-muted">No running processes.</p>}
+      {!onlyTerminals && <VisGroup snapshot={snapshot} />}
+      {!rows.length && !partial && <p className="px-3 py-4 text-muted">{onlyTerminals ? 'No running terminals.' : 'No running shells.'}</p>}
       {groups.map(({ sid, title, children, cpu_percent, rss_bytes }) => (
         <div key={sid}>
           <ButtonBase type="button" aria-expanded={!closed.has(sid)} title={sid}
@@ -110,10 +172,52 @@ function ProcessList({ client, rows }: { client: GatewayClient; rows: RunningPro
   </>;
 }
 
+function pollResources(
+  client: GatewayClient,
+  setBusy: (busy: boolean) => void,
+  report: (snapshot: ResourceSnapshot | null) => void,
+) {
+  let active: AbortController | undefined;
+  let timer: number;
+  async function read(signal: AbortSignal) {
+    setBusy(true);
+    const result = await client.runningProcesses(signal).catch(() => null);
+    if (signal.aborted) return;
+    report(result);
+    setBusy(false);
+    timer = window.setTimeout(() => read(signal), 5000);
+  }
+  function pause() {
+    active?.abort();
+    active = undefined;
+    window.clearTimeout(timer);
+  }
+  function resume() {
+    if (active) return;
+    active = new AbortController();
+    void read(active.signal);
+  }
+  // The wake bus covers native resume; a panel mounted hidden can miss the initial away event.
+  function visibility() {
+    if (document.visibilityState === 'visible') resume();
+    else pause();
+  }
+  const offAway = onAway(pause);
+  const offWake = onWake(resume);
+  document.addEventListener('visibilitychange', visibility);
+  visibility();
+  return () => {
+    offAway();
+    offWake();
+    document.removeEventListener('visibilitychange', visibility);
+    pause();
+  };
+}
+
 export function ResourcePanel({ client }: { client: GatewayClient }) {
   const [open, setOpen] = useState(false);
   const [terminals, setTerminals] = useState(false);
-  const [rows, setRows] = useState<RunningProcess[]>();
+  const [snapshot, setSnapshot] = useState<ResourceSnapshot>();
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
@@ -121,53 +225,33 @@ export function ResourcePanel({ client }: { client: GatewayClient }) {
   const keyDown = useDialogFocus(panel, () => setOpen(false), undefined, open);
   useEffect(() => {
     if (!open) return;
-    const controller = new AbortController();
-    let timer: number;
-    async function read() {
-      setBusy(true);
-      try {
-        const result = await client.runningProcesses(controller.signal);
-        if (!controller.signal.aborted) {
-          setRows(result);
-          setFailed(false);
-        }
-      } catch {
-        if (!controller.signal.aborted) setFailed(true);
-      } finally {
-        if (!controller.signal.aborted) {
-          setBusy(false);
-          timer = window.setTimeout(read, 5000);
-        }
-      }
-    }
-    void read();
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-    };
+    return pollResources(client, setBusy, (result) => {
+      if (result) setSnapshot(result);
+      setFailed(!result);
+    });
   }, [client, open, refresh]);
-  const ptys = rows?.filter((row) => row.is_tty) ?? [];
+  const ptys = snapshot?.processes.filter((row) => row.is_tty) ?? [];
   return <>
     <ButtonBase type="button" aria-label="Resources" title="Resources" aria-haspopup="dialog" aria-expanded={open}
       className="app-focus-ring ml-auto flex h-full shrink-0 items-center px-2 hover:bg-hover aria-expanded:bg-hover"
-      onClick={() => { setRows(undefined); setFailed(false); setOpen(true); }}>
+      onClick={() => { setSnapshot(undefined); setFailed(false); setOpen(true); }}>
       <AppIcon name="activity" className="size-4" />
     </ButtonBase>
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverContent ref={panel} tabIndex={-1} onKeyDown={keyDown} label="Resources" size="browse"
         at={{ left: 0, bottom: 32 }} className="left-auto right-2 h-[min(40rem,70vh)] w-[min(26rem,calc(100vw-16px))] text-ui text-fg tabular-nums outline-none">
         <div className="flex min-h-10 items-stretch gap-4 border-b border-edge px-3">
-          {['Resources', 'PTYs'].map((name, i) => (
+          {['Resources', 'Terminals'].map((name, i) => (
             <ButtonBase key={name} type="button" aria-pressed={terminals === (i === 1)} onClick={() => setTerminals(i === 1)}
-              className="app-focus-ring flex items-center gap-1 border-b-2 border-transparent text-muted hover:text-fg aria-pressed:border-fg aria-pressed:text-fg">
-              <AppIcon name={i ? 'terminal' : 'activity'} className="size-3.5" />{name}{i === 1 && rows && ` ${ptys.length}`}
+              className="app-focus-ring flex items-center gap-1 border-b border-transparent text-muted hover:text-fg aria-pressed:border-fg aria-pressed:text-fg">
+              <AppIcon name={i ? 'terminal' : 'activity'} className="size-3.5" />{name}{i === 1 && snapshot && !snapshot.partial && ` ${ptys.length}`}
             </ButtonBase>
           ))}
           <ButtonBase type="button" aria-label="Refresh resources" disabled={busy} onClick={() => setRefresh(refresh + 1)}
             className="app-focus-ring ml-auto px-1 text-muted hover:text-fg"><RefreshIcon isBusy={busy} className="size-3.5" /></ButtonBase>
         </div>
-        {failed && <p role="alert" className="px-3 py-2 text-warn">{rows ? 'Refresh failed. Showing the last reading.' : 'Resources unavailable.'}</p>}
-        {rows ? <ProcessList client={client} rows={terminals ? ptys : rows} /> : !failed && <p className="p-3 text-muted">Loading resources…</p>}
+        {failed && <p role="alert" className="px-3 py-2 text-warn">{snapshot ? 'Refresh failed. Showing the last reading.' : 'Resources unavailable.'}</p>}
+        {snapshot ? <ProcessList client={client} snapshot={snapshot} terminals={ptys} onlyTerminals={terminals} /> : !failed && <p className="p-3 text-muted">Loading resources…</p>}
       </PopoverContent>
     </Popover>
   </>;

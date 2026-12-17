@@ -1,4 +1,16 @@
-//! Best-effort measurements for one owned live process tree.
+//! Best-effort measurements for owned live process trees.
+
+mod table;
+pub(crate) use table::resource_table;
+
+#[derive(Debug, Default)]
+pub(crate) struct ResourceTable {
+    pub roots: std::collections::BTreeMap<u32, Usage>,
+    pub gateway: Option<Usage>,
+    pub other: Option<Usage>,
+    pub host_memory_bytes: Option<u64>,
+    pub partial: bool,
+}
 
 #[cfg(unix)]
 use std::{
@@ -7,7 +19,7 @@ use std::{
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) struct Usage {
+pub(crate) struct Usage {
     pub cpu_ms: u64,
     pub cpu_percent: f64,
     pub rss_bytes: u64,
@@ -91,29 +103,31 @@ fn milliseconds(cell: &str) -> Option<u64> {
 }
 
 #[cfg(unix)]
+fn parse(line: &str) -> Option<(u32, u32, Usage)> {
+    let mut parts = line.split_ascii_whitespace();
+    let pid = parts.next()?.parse::<u32>().ok()?;
+    let ppid = parts.next()?.parse::<u32>().ok()?;
+    let rss_bytes = parts.next()?.parse::<u64>().ok()?.saturating_mul(1024);
+    let cpu_percent = parts.next()?.parse::<f64>().ok()?;
+    let cpu_ms = milliseconds(parts.next()?)?;
+    if !cpu_percent.is_finite() || cpu_percent < 0.0 || parts.next().is_some() {
+        return None;
+    }
+    Some((
+        pid,
+        ppid,
+        Usage {
+            cpu_ms,
+            cpu_percent,
+            rss_bytes,
+        },
+    ))
+}
+
+#[cfg(unix)]
 fn measures(table: &str, leader: u32, _tty: bool) -> Option<Sample> {
     let mut root = None;
     let mut children = Vec::new();
-    let parse = |line: &str| {
-        let mut parts = line.split_ascii_whitespace();
-        let pid = parts.next()?.parse::<u32>().ok()?;
-        let ppid = parts.next()?.parse::<u32>().ok()?;
-        let rss_bytes = parts.next()?.parse::<u64>().ok()?.saturating_mul(1024);
-        let cpu_percent = parts.next()?.parse::<f64>().ok()?;
-        let cpu_ms = milliseconds(parts.next()?)?;
-        if !cpu_percent.is_finite() || cpu_percent < 0.0 || parts.next().is_some() {
-            return None;
-        }
-        Some((
-            pid,
-            ppid,
-            Usage {
-                cpu_ms,
-                cpu_percent,
-                rss_bytes,
-            },
-        ))
-    };
     for (pid, ppid, row) in table.lines().filter_map(parse) {
         if pid == leader {
             root = Some(row);
@@ -164,30 +178,8 @@ fn measures(table: &str, leader: u32, _tty: bool) -> Option<Sample> {
 
 #[cfg(unix)]
 pub(super) fn sample(leader: u32, tty: bool) -> Option<Sample> {
-    const MAX_TABLE: u64 = 4 * 1024 * 1024;
-    let mut child = Command::new("/bin/ps")
-        .args(["-axo", "pid=,ppid=,rss=,pcpu=,time="])
-        .env_clear()
-        .env("LC_ALL", "C")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .stdout(Stdio::piped())
-        .spawn()
-        .ok()?;
-    let mut bytes = Vec::new();
-    let read = child
-        .stdout
-        .take()
-        .is_some_and(|p| p.take(MAX_TABLE + 1).read_to_end(&mut bytes).is_ok());
-    if !read || bytes.len() as u64 > MAX_TABLE {
-        let _ = child.kill();
-        let _ = child.wait();
-        return None;
-    }
-    if !child.wait().ok()?.success() {
-        return None;
-    }
-    measures(std::str::from_utf8(&bytes).ok()?, leader, tty)
+    let (_, rows) = table::snapshot()?;
+    measures(&rows, leader, tty)
 }
 
 #[cfg(windows)]

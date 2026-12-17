@@ -104,6 +104,9 @@ impl ShellJail {
 
 struct Child(Box<dyn WorkerProcess>);
 impl OwnedShell for Child {
+    fn reaped(&self) -> bool {
+        self.0.reaped()
+    }
     fn id(&self) -> u32 {
         self.0.id()
     }

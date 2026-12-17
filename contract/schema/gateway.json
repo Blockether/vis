@@ -6030,7 +6030,7 @@
           "response_schema": "running_processes",
           "tag": "observation",
           "summary": "List running shell processes",
-          "description": "Read live shell processes across sessions, including terminals and extension shells. CPU and resident memory are null when unavailable.",
+          "description": "Read live shell trees across sessions, the gateway process and its remaining descendants (other). CPU and resident memory are null when unavailable. Samples are shared for two seconds.",
           "section": "Resources",
           "statuses": {
             "200": {
@@ -16661,8 +16661,13 @@
     },
     "running_processes": {
       "type": "object",
+      "additionalProperties": false,
       "required": [
-        "processes"
+        "processes",
+        "partial",
+        "host_memory_bytes",
+        "gateway",
+        "other"
       ],
       "properties": {
         "processes": {
@@ -16707,6 +16712,72 @@
                   "null"
                 ]
               }
+            }
+          }
+        },
+        "partial": {
+          "type": "boolean",
+          "description": "Some processes or measurements were unavailable. Do not treat missing values as zero."
+        },
+        "host_memory_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "gateway": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "pid",
+            "cpu_percent",
+            "rss_bytes"
+          ],
+          "properties": {
+            "pid": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "cpu_percent": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "rss_bytes": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        },
+        "other": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "cpu_percent",
+            "rss_bytes"
+          ],
+          "properties": {
+            "cpu_percent": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "rss_bytes": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
             }
           }
         }

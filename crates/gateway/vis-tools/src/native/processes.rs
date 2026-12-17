@@ -173,6 +173,9 @@ impl Copied {
 }
 
 impl OwnedShell for Copied {
+    fn reaped(&self) -> bool {
+        self.child.reaped()
+    }
     fn id(&self) -> u32 {
         self.child.id()
     }
@@ -195,6 +198,10 @@ impl OwnedShell for Copied {
 
 /// The launcher holds enough authority to stop the whole owned process group.
 pub trait OwnedShell: Send {
+    /// A reaped leader may still have output in flight.
+    fn reaped(&self) -> bool {
+        false
+    }
     fn id(&self) -> u32;
     fn signal_tree(&mut self, force: bool) -> io::Result<()>;
     fn wait(&mut self) -> io::Result<ExitStatus>;
@@ -284,12 +291,85 @@ impl ShellChild {
 #[derive(Clone, Debug)]
 enum Life {
     Running,
+    Draining,
     StopRequested,
     Settled(ProcessState),
 }
 type Writer = Box<dyn Write + Send>;
 type Input = Arc<Mutex<Option<Writer>>>;
 type UsageCache = Mutex<Option<(Instant, Option<Sample>)>>;
+
+/// A PID alone cannot identify a child after the supervisor reaps it.
+#[derive(Clone, Debug)]
+pub(crate) struct ResourceRoot {
+    pub(crate) pid: u32,
+    pub(crate) session_id: String,
+    pub(crate) id: String,
+    pub(crate) label: String,
+    pub(crate) is_tty: bool,
+    generation: std::sync::Weak<Mutex<Life>>,
+}
+
+impl ResourceRoot {
+    pub(crate) fn live(&self) -> bool {
+        // try_wait holds this lock through reap and the state change. Skip a busy
+        // generation rather than wait or attribute a reused PID to it.
+        self.generation.upgrade().is_some_and(|state| {
+            state
+                .try_lock()
+                .is_ok_and(|life| matches!(*life, Life::Running))
+        })
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct ResourceRegistry(Arc<Mutex<BTreeMap<String, ResourceRoot>>>);
+
+impl ResourceRegistry {
+    fn entries(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, ResourceRoot>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn watch(&self, process: &str, root: ResourceRoot) -> ResourceWatch {
+        self.entries().insert(process.into(), root);
+        ResourceWatch(self.clone(), process.into())
+    }
+
+    // The task number is reserved after launch. A fast exit must not let
+    // publication recreate a row already removed by the supervisor.
+    fn publish(&self, process: &str, id: &str) {
+        if let Some(root) = self.entries().get_mut(process) {
+            root.id = id.into();
+        }
+    }
+
+    pub(super) fn unchanged(&self, roots: &[ResourceRoot]) -> bool {
+        let entries = self.entries();
+        entries.len() == roots.len()
+            && entries
+                .values()
+                .zip(roots)
+                .all(|(now, then)| now.id == then.id && now.generation.ptr_eq(&then.generation))
+    }
+
+    pub(super) fn roots(&self) -> Vec<ResourceRoot> {
+        self.entries()
+            .values()
+            .filter(|root| !root.id.is_empty())
+            .cloned()
+            .collect()
+    }
+}
+
+struct ResourceWatch(ResourceRegistry, String);
+
+impl Drop for ResourceWatch {
+    fn drop(&mut self) {
+        self.0.entries().remove(&self.1);
+    }
+}
 
 struct Active {
     state: Arc<Mutex<Life>>,
@@ -342,6 +422,7 @@ pub struct NativeProcesses<'a> {
     logs: PathBuf,
     log_files: Option<&'a ProcessLog>,
     bridge: Option<PathBuf>,
+    resources: Option<ResourceRegistry>,
     active: Mutex<BTreeMap<String, Active>>,
     pending: Mutex<BTreeMap<String, PendingRemoval>>,
 }
@@ -361,6 +442,7 @@ impl<'a> NativeProcesses<'a> {
             logs,
             log_files: None,
             bridge: None,
+            resources: None,
             active: Mutex::new(BTreeMap::new()),
             pending: Mutex::new(BTreeMap::new()),
         }
@@ -368,6 +450,11 @@ impl<'a> NativeProcesses<'a> {
 
     pub fn with_log_files(mut self, files: Option<&'a ProcessLog>) -> Self {
         self.log_files = files;
+        self
+    }
+
+    pub(super) fn with_resources(mut self, resources: Option<ResourceRegistry>) -> Self {
+        self.resources = resources;
         self
     }
 
@@ -428,6 +515,14 @@ fn stop(child: &mut dyn OwnedShell, timed_out: bool) -> ProcessState {
     }
 }
 
+fn poll_shell(child: &mut dyn OwnedShell, life: &mut Life) -> io::Result<Option<ExitStatus>> {
+    let status = child.try_wait()?;
+    if status.is_none() && child.reaped() {
+        *life = Life::Draining;
+    }
+    Ok(status)
+}
+
 fn supervise(
     mut child: Box<dyn OwnedShell>,
     state: &Mutex<Life>,
@@ -454,7 +549,7 @@ fn supervise(
                 }
                 return;
             }
-            match child.try_wait() {
+            match poll_shell(child.as_mut(), &mut current) {
                 Ok(None) => {}
                 Ok(Some(status)) => {
                     *current = Life::Settled(ProcessState::Exited {
@@ -606,7 +701,7 @@ fn open_log(path: &std::path::Path) -> io::Result<File> {
 }
 
 impl NativeProcesses<'_> {
-    fn read_snapshot(&self, process: &str, output: bool) -> Result<ProcessSnapshot, Error> {
+    fn read_snapshot(&self, process: &str) -> Result<ProcessSnapshot, Error> {
         let (log, streams, state, pid, tty, usage) = {
             let active = self.active.lock().map_err(|_| unavailable())?;
             let found = active.get(process).ok_or_else(missing)?;
@@ -632,7 +727,7 @@ impl NativeProcesses<'_> {
         // that is no longer owned by this generation.
         let (state, sample) = match &*state.lock().map_err(|_| unavailable())? {
             Life::Settled(state) => (state.clone(), None),
-            Life::StopRequested if live => (ProcessState::Running, None),
+            Life::Draining | Life::StopRequested if live => (ProcessState::Running, None),
             _ => (
                 ProcessState::Running,
                 usage.as_ref().and_then(|(_, sample)| sample.as_ref()),
@@ -640,24 +735,19 @@ impl NativeProcesses<'_> {
         };
         let waiting_for_input = live && sample.is_some_and(Sample::waiting_for_input);
         let usage = sample.map(|sample| sample.usage);
-        let (log, stdout, stderr, last_output_at) = if output {
-            let file = open_log(&log).map_err(log_error)?;
-            let last_output_at = file
-                .metadata()
-                .ok()
-                .and_then(|meta| meta.modified().ok())
-                .map(epoch_ms);
-            let log = read_bounded(file)?;
-            // A terminal merges both streams into the log.
-            let (stdout, stderr) = if tty {
-                (log.clone(), Vec::new())
-            } else {
-                let [out, err] = &streams;
-                (read_stream(out)?, read_stream(err)?)
-            };
-            (log, stdout, stderr, last_output_at)
+        let file = open_log(&log).map_err(log_error)?;
+        let last_output_at = file
+            .metadata()
+            .ok()
+            .and_then(|meta| meta.modified().ok())
+            .map(epoch_ms);
+        let log = read_bounded(file)?;
+        // A terminal merges both streams into the log.
+        let (stdout, stderr) = if tty {
+            (log.clone(), Vec::new())
         } else {
-            Default::default()
+            let [out, err] = &streams;
+            (read_stream(out)?, read_stream(err)?)
         };
         Ok(ProcessSnapshot {
             state,
@@ -782,6 +872,19 @@ impl Processes for NativeProcesses<'_> {
         let has_bridge = bridge.is_some();
         let pid = child.id();
         let state = Arc::new(Mutex::new(Life::Running));
+        let watch = self.resources.as_ref().map(|registry| {
+            registry.watch(
+                &id,
+                ResourceRoot {
+                    pid,
+                    session_id: caller.session.clone(),
+                    id: String::new(),
+                    label: crate::shell::work::task_label(request, 120),
+                    is_tty: request.tty,
+                    generation: Arc::downgrade(&state),
+                },
+            )
+        });
         let worker = Arc::clone(&state);
         let started_at = now();
         let timeout = request.timeout_ms;
@@ -791,6 +894,7 @@ impl Processes for NativeProcesses<'_> {
         let thread = thread::Builder::new()
             .name("vis-bash-watch".into())
             .spawn(move || {
+                let _watch = watch;
                 let child = thread_slot.lock().ok().and_then(|mut slot| slot.take());
                 if let Some(child) = child {
                     supervise(child, &worker, timeout, bridge);
@@ -832,12 +936,15 @@ impl Processes for NativeProcesses<'_> {
     }
 
     fn snapshot(&self, process: &str) -> Result<ProcessSnapshot, Error> {
-        self.read_snapshot(process, true)
+        self.read_snapshot(process)
     }
 
-    fn usage_snapshot(&self, process: &str) -> Result<ProcessSnapshot, Error> {
-        self.read_snapshot(process, false)
+    fn publish_task(&self, process: &str, id: &str) {
+        if let Some(resources) = &self.resources {
+            resources.publish(process, id);
+        }
     }
+
     fn process_state(&self, process: &str) -> Result<ProcessState, Error> {
         let active = self.active.lock().map_err(|_| unavailable())?;
         let Some(found) = active.get(process) else {
@@ -852,7 +959,7 @@ impl Processes for NativeProcesses<'_> {
         };
         Ok(match &*found.state.lock().map_err(|_| unavailable())? {
             Life::Settled(state) => state.clone(),
-            Life::Running | Life::StopRequested => ProcessState::Running,
+            Life::Running | Life::Draining | Life::StopRequested => ProcessState::Running,
         })
     }
 
@@ -936,7 +1043,9 @@ impl Processes for NativeProcesses<'_> {
                 // signal a stranger through a stale record.
                 None => return Ok(Removal::Retained),
                 Some(found) => match &*found.state.lock().map_err(|_| unavailable())? {
-                    Life::Running | Life::StopRequested => return Ok(Removal::Live),
+                    Life::Running | Life::Draining | Life::StopRequested => {
+                        return Ok(Removal::Live);
+                    }
                     Life::Settled(state) => state.clone(),
                 },
             };
@@ -976,6 +1085,103 @@ impl Drop for NativeProcesses<'_> {
 #[cfg(test)]
 mod wait_tests {
     use super::*;
+
+    fn resource(state: &Arc<Mutex<Life>>) -> ResourceRoot {
+        ResourceRoot {
+            pid: 42,
+            session_id: "session".into(),
+            id: String::new(),
+            label: "Node.js REPL".into(),
+            is_tty: true,
+            generation: Arc::downgrade(state),
+        }
+    }
+
+    impl ResourceRegistry {
+        pub(in crate::native) fn test_watch(&self, session: &str, id: &str) -> impl Sized + use<> {
+            let state = Arc::new(Mutex::new(Life::Running));
+            let mut root = resource(&state);
+            root.session_id = session.into();
+            let watch = self.watch(id, root);
+            self.publish(id, id);
+            (watch, state)
+        }
+    }
+
+    #[test]
+    fn resource_reaped_leader_is_not_live_while_output_drains() {
+        struct Draining(bool);
+        impl OwnedShell for Draining {
+            fn id(&self) -> u32 {
+                42
+            }
+            fn signal_tree(&mut self, _: bool) -> io::Result<()> {
+                unreachable!()
+            }
+            fn wait(&mut self) -> io::Result<ExitStatus> {
+                unreachable!()
+            }
+            fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+                self.0 = true;
+                Ok(None)
+            }
+            fn reaped(&self) -> bool {
+                self.0
+            }
+        }
+        let state = Arc::new(Mutex::new(Life::Running));
+        let root = resource(&state);
+        let mut child = Draining(false);
+        assert!(
+            poll_shell(&mut child, &mut state.lock().unwrap())
+                .unwrap()
+                .is_none()
+        );
+        assert!(!root.live());
+    }
+
+    #[test]
+    fn resource_registry_rechecks_the_generation_not_the_pid() {
+        let registry = ResourceRegistry::default();
+        let first = Arc::new(Mutex::new(Life::Running));
+        let watch = registry.watch("first", resource(&first));
+        assert!(registry.roots().is_empty());
+        registry.publish("first", "t1");
+        let old = registry.roots().pop().unwrap();
+        assert!(old.live());
+        let mut reaping = first.lock().unwrap();
+        assert!(!old.live());
+        // Keep the candidate so the sampler can mark a partial report.
+        assert_eq!(registry.roots().len(), 1);
+        *reaping = Life::StopRequested;
+        drop(reaping);
+        assert!(!old.live());
+        let second = Arc::new(Mutex::new(Life::Running));
+        let _watch = registry.watch("second", resource(&second));
+        registry.publish("second", "t2");
+        drop(watch);
+        let rows = registry.roots();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].pid, old.pid);
+        assert_eq!(rows[0].id, "t2");
+        assert!(!old.live());
+        assert!(rows[0].live());
+    }
+
+    #[test]
+    fn resource_registry_never_resurrects_a_fast_exit() {
+        let registry = ResourceRegistry::default();
+        let state = Arc::new(Mutex::new(Life::Running));
+        thread::scope(|scope| {
+            for i in 0..32 {
+                let process = i.to_string();
+                let watch = registry.watch(&process, resource(&state));
+                scope.spawn(move || drop(watch));
+                registry.publish(&process, "t1");
+            }
+        });
+        assert!(registry.entries().is_empty());
+    }
 
     #[test]
     fn denied_stream_remains_retryable_after_log_deletion() {

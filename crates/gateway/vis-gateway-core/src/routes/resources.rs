@@ -10,8 +10,8 @@ pub(super) const ROUTES: super::Area = &[
     (Method::Post, "/v1/sessions/:sid/resources/stop", stop),
 ];
 
-fn processes<'a>(g: &'a Gateway, _: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
-    Box::pin(async move { answer(200, g.services().shell.processes().await?) })
+fn processes<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(async move { Ok(g.services().shell.processes().await?.response(req)) })
 }
 
 fn work<'a>(g: &'a Gateway, p: Params<'a>, call: WorkCall) -> ApiFuture<'a, Response> {

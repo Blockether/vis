@@ -17,6 +17,7 @@ mod prompt_inspector;
 #[cfg(test)]
 mod proof;
 pub(super) mod provider_scope;
+mod resources;
 mod retained;
 mod sandbox_rules;
 pub(crate) mod scratch;
@@ -117,6 +118,7 @@ pub(crate) struct Installed {
     prompt_counter: RefCell<Option<vis_llm::ModelDriver>>,
     pub(crate) shells: sdk_shell::Shells,
     shell_context: vis_tools::native::ShellContext,
+    resource_cache: resources::Cache,
     gateway: RefCell<Weak<vis_gateway_core::Gateway>>,
     provider_scopes: provider_scope::Scopes,
     retained: retained::Cache,
@@ -167,6 +169,7 @@ impl Installed {
             prompt_counter: Default::default(),
             shells: Default::default(),
             shell_context: Default::default(),
+            resource_cache: Default::default(),
             gateway: RefCell::default(),
             provider_scopes: Default::default(),
             retained: Default::default(),

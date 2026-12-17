@@ -115,9 +115,7 @@ pub trait Processes {
     fn detach(&self, caller: &Caller, request: &ShellRequest) -> Result<(), Error>;
     fn start(&self, caller: &Caller, request: &ShellRequest) -> Result<Started, Error>;
     fn snapshot(&self, process: &str) -> Result<ProcessSnapshot, Error>;
-    fn usage_snapshot(&self, process: &str) -> Result<ProcessSnapshot, Error> {
-        self.snapshot(process)
-    }
+    fn publish_task(&self, _process: &str, _id: &str) {}
     fn process_state(&self, process: &str) -> Result<ProcessState, Error> {
         Ok(self.context_snapshot(process)?.state)
     }
@@ -805,6 +803,7 @@ fn launch(
                 resource_stopped: false,
                 ack: false,
             };
+            adapter.publish_task(&task.started.process, &task.id);
             tools.tasks.2.borrow_mut().insert(task.key.clone());
             tools
                 .tasks
