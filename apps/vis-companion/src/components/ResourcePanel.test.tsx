@@ -37,24 +37,29 @@ function openPanel() {
   return within(screen.getByRole('dialog', { name: 'Memory and CPU utilization' }));
 }
 
-it('splits host memory into gateway, other programs and free, and nests sessions under the gateway', async () => {
+it('splits host memory into Vis, other programs and free, with the gateway and sessions under Vis', async () => {
   setup();
   const panel = openPanel();
-  expect(await panel.findByText('Gateway 8 MB · Other 4 MB / 16 MB')).toBeTruthy();
-  expect(panel.getByText('Gateway 8 MB')).toBeTruthy();
+  expect(await panel.findByText('Vis 8 MB · Other 4 MB / 16 MB')).toBeTruthy();
+  expect(panel.getByText('Vis 8 MB')).toBeTruthy();
   expect(panel.getByText('Other 4 MB')).toBeTruthy();
   expect(panel.getByText('Free 4 MB')).toBeTruthy();
   const footer = panel.getByText('CPU 10%').parentElement!;
   expect(footer.compareDocumentPosition(panel.getByText('Name')) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   expect(within(footer).getByText('2 sessions')).toBeTruthy();
-  const gateway = panel.getByRole('button', { name: /Gateway.*10%.*8 MB/ });
-  expect(panel.getByText('Gateway process')).toBeTruthy();
+  const vis = panel.getByRole('button', { name: /Vis.*10%.*8 MB/ });
+  expect(panel.getByText('Gateway')).toBeTruthy();
+  const sessions = panel.getByRole('button', { name: /Sessions.*8%.*4 MB/ });
+  expect(panel.getByText('Workers')).toBeTruthy();
   expect(panel.getByRole('button', { name: /alpha/ })).toBeTruthy();
-  fireEvent.click(gateway);
-  expect(panel.queryByText('Gateway process')).toBeNull();
+  fireEvent.click(sessions);
+  expect(panel.getByText('Gateway')).toBeTruthy();
+  expect(panel.queryByText('Workers')).toBeNull();
   expect(panel.queryByRole('button', { name: /alpha/ })).toBeNull();
-  fireEvent.click(gateway);
-  expect(panel.getByText('Other workers')).toBeTruthy();
+  fireEvent.click(sessions);
+  fireEvent.click(vis);
+  expect(panel.queryByText('Gateway')).toBeNull();
+  expect(panel.queryByRole('button', { name: /Sessions/ })).toBeNull();
 });
 
 it('groups identical task IDs across sessions and totals usage', async () => {
@@ -80,7 +85,7 @@ it('marks incomplete results without treating missing metrics as zero', async ()
   expect(await panel.findByText(/Partial/)).toBeTruthy();
   expect(panel.getByText('CPU —')).toBeTruthy();
   // Memory and CPU legends both lack a gateway total.
-  expect(panel.getAllByText('Gateway —')).toHaveLength(2);
+  expect(panel.getAllByText('Vis —')).toHaveLength(2);
   expect(panel.getAllByText('Other —')).toHaveLength(2);
   expect(panel.getByText('Free —')).toBeTruthy();
 });
@@ -99,7 +104,7 @@ it('shows CPU as a share of all cores and swap use', async () => {
   setup();
   const panel = openPanel();
   // Rows add up to 10% of one core; 10 / 4 cores = 2.5%. The host uses 50 / 4 = 12.5%.
-  expect(await panel.findByText('Gateway 3% · Other 10% / 4 cores')).toBeTruthy();
+  expect(await panel.findByText('Vis 3% · Other 10% / 4 cores')).toBeTruthy();
   expect(panel.getByText('Idle 88%')).toBeTruthy();
   expect(panel.getByText('2 MB / 8 MB')).toBeTruthy();
   expect(panel.getByText('Used 2 MB')).toBeTruthy();
@@ -115,7 +120,7 @@ it('shows a dash, never NaN, when the gateway omits used host memory', async () 
   const { host_used_bytes: _, ...old } = snapshot;
   setup().mockResolvedValue(old as ResourceSnapshot);
   const panel = openPanel();
-  expect(await panel.findByText('Gateway 8 MB / 16 MB')).toBeTruthy();
+  expect(await panel.findByText('Vis 8 MB / 16 MB')).toBeTruthy();
   expect(panel.getByText('Other —')).toBeTruthy();
   expect(panel.queryByText(/NaN/)).toBeNull();
 });
@@ -135,7 +140,7 @@ it('distinguishes a failed read from an empty gateway and allows a retry', async
   expect(await panel.findByRole('alert')).toBeTruthy();
   fireEvent.click(panel.getByRole('button', { name: 'Refresh resources' }));
   expect(await panel.findByText('No running shells.')).toBeTruthy();
-  expect(panel.getByText('Gateway 5 MB')).toBeTruthy();
+  expect(panel.getByText('Vis 5 MB')).toBeTruthy();
   expect(panel.getByText('Other 7 MB')).toBeTruthy();
 });
 

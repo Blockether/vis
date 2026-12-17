@@ -63,7 +63,7 @@ const rest = (all: number | null | undefined, own: number | null) =>
 const left = (capacity: number | null | undefined, used: number | null | undefined) =>
   capacity == null || used == null ? null : Math.max(0, capacity - used);
 
-// Gateway holds its own process, its workers and every session's processes. Other is the rest of the system.
+// Vis is the gateway, its workers and every session's processes. Other is the rest of the system.
 // Older gateways omit the host_* keys, so every check accepts undefined too.
 function HostMeters({ snapshot }: { snapshot: ResourceSnapshot }) {
   const { gateway, other, processes, host_memory_bytes: host, host_used_bytes: used } = snapshot;
@@ -80,16 +80,16 @@ function HostMeters({ snapshot }: { snapshot: ResourceSnapshot }) {
   const swapUsed = snapshot.host_swap_used_bytes;
   return <>
     <Meter label="Memory" capacity={host} show={memory}
-      summary={`Gateway ${memory(ownMem)}${otherMem !== null ? ` · Other ${memory(otherMem)}` : ''} / ${memory(host)}`}
+      summary={`Vis ${memory(ownMem)}${otherMem !== null ? ` · Other ${memory(otherMem)}` : ''} / ${memory(host)}`}
       parts={[
-        { name: 'Gateway', color: 'bg-accent-ink', value: ownMem },
+        { name: 'Vis', color: 'bg-accent-ink', value: ownMem },
         { name: 'Other', color: 'bg-muted', value: otherMem },
         { name: 'Free', color: 'bg-edge', value: left(host, used) },
       ]} />
     <Meter label="CPU" capacity={cores ? 100 : null} show={cpu}
-      summary={`Gateway ${cpu(ownCpu)}${otherCpu !== null ? ` · Other ${cpu(otherCpu)}` : ''}${cores ? ` / ${cores} cores` : ''}`}
+      summary={`Vis ${cpu(ownCpu)}${otherCpu !== null ? ` · Other ${cpu(otherCpu)}` : ''}${cores ? ` / ${cores} cores` : ''}`}
       parts={[
-        { name: 'Gateway', color: 'bg-accent-ink', value: ownCpu },
+        { name: 'Vis', color: 'bg-accent-ink', value: ownCpu },
         { name: 'Other', color: 'bg-muted', value: otherCpu },
         { name: 'Idle', color: 'bg-edge', value: left(100, hostCpu) },
       ]} />
@@ -103,12 +103,12 @@ function HostMeters({ snapshot }: { snapshot: ResourceSnapshot }) {
   </>;
 }
 
-type RowProps = { name: string; title?: string; pid: number | null; tty?: boolean; depth?: 1 | 2 } & Record<Metric, number | null>;
+type RowProps = { name: string; title?: string; pid: number | null; tty?: boolean; depth?: 1 | 2 | 3 } & Record<Metric, number | null>;
 
 function ProcessRow({ name, title, pid, tty, depth = 1, cpu_percent, rss_bytes }: RowProps) {
   return (
     <div className={`${columns} min-h-7 text-muted`}>
-      <span title={title ?? name} className={`flex min-w-0 items-center gap-1.5 text-left ${depth === 2 ? 'pl-8' : 'pl-4'}`}>
+      <span title={title ?? name} className={`flex min-w-0 items-center gap-1.5 text-left ${({ 1: 'pl-4', 2: 'pl-8', 3: 'pl-12' } as const)[depth]}`}>
         {tty && <AppIcon name="terminal" className="size-3 shrink-0" />}
         <span className="truncate text-fg">{name}</span>
         {pid !== null && <span className="ml-auto shrink-0 pl-2 text-meta">{pid}</span>}
@@ -161,9 +161,11 @@ function ProcessList({ client, snapshot }: { client: GatewayClient; snapshot: Re
   const { gateway, other, processes: rows, partial } = snapshot;
   const [sort, setSort] = useState<Metric>('rss_bytes');
   const [isOpen, setOpen] = useState(true);
+  const [isSessionsOpen, setSessionsOpen] = useState(true);
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const groups = groupSessions(client, rows, sort);
   const all = [gateway, other, ...rows];
+  const work = [other, ...rows];
   return <>
     <div className="space-y-2 border-b border-edge px-3 py-3">
       <HostMeters snapshot={snapshot} />
@@ -181,36 +183,45 @@ function ProcessList({ client, snapshot }: { client: GatewayClient; snapshot: Re
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1">
       <ButtonBase type="button" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}
         className={`${columns} app-focus-ring min-h-7 w-full font-medium hover:bg-hover`}>
-        <span className="flex items-center gap-1"><ChevronIcon open={isOpen} className="size-3 text-muted" />Gateway</span>
+        <span className="flex items-center gap-1"><ChevronIcon open={isOpen} className="size-3 text-muted" />Vis</span>
         <span>{cpu(total(all, 'cpu_percent'))}</span><span>{memory(total(all, 'rss_bytes'))}</span>
       </ButtonBase>
       {isOpen && <>
-        <ProcessRow name="Gateway process" pid={gateway.pid} cpu_percent={gateway.cpu_percent} rss_bytes={gateway.rss_bytes} />
-        <ProcessRow name="Other workers" pid={null} cpu_percent={other.cpu_percent} rss_bytes={other.rss_bytes} />
-        {!rows.length && !partial && <p className="py-2 pl-7 text-muted">No running shells.</p>}
-        {groups.map(({ sid, title, children, cpu_percent, rss_bytes }) => (
-          <div key={sid}>
-            <ButtonBase type="button" aria-expanded={!closed.has(sid)} title={title ? `${title} · ${sid}` : sid}
-              className={`${columns} app-focus-ring min-h-7 w-full hover:bg-hover`}
-              onClick={() => {
-                const next = new Set(closed);
-                if (next.has(sid)) next.delete(sid);
-                else next.add(sid);
-                setClosed(next);
-              }}>
-              <span className="flex min-w-0 items-center gap-1 pl-4 text-left">
-                <ChevronIcon open={!closed.has(sid)} className="size-3 shrink-0 text-muted" />
-                {title ? <span className="truncate">{title}</span>
-                  : <span className="truncate"><span className="text-muted">Session</span> {sid.slice(0, 8)}</span>}
-              </span>
-              <span>{cpu(cpu_percent)}</span><span>{memory(rss_bytes)}</span>
-            </ButtonBase>
-            {!closed.has(sid) && children.map((row) => (
-              <ProcessRow key={`${row.id}:${row.pid}`} name={commandName(row.label)} title={`${row.label} · PID ${row.pid}`}
-                pid={row.pid} tty={row.is_tty} depth={2} cpu_percent={row.cpu_percent} rss_bytes={row.rss_bytes} />
-            ))}
-          </div>
-        ))}
+        <ProcessRow name="Gateway" pid={gateway.pid} cpu_percent={gateway.cpu_percent} rss_bytes={gateway.rss_bytes} />
+        <ButtonBase type="button" aria-expanded={isSessionsOpen} onClick={() => setSessionsOpen(!isSessionsOpen)}
+          className={`${columns} app-focus-ring min-h-7 w-full hover:bg-hover`}>
+          <span className="flex min-w-0 items-center gap-1 pl-4 text-left">
+            <ChevronIcon open={isSessionsOpen} className="size-3 shrink-0 text-muted" />Sessions
+          </span>
+          <span>{cpu(total(work, 'cpu_percent'))}</span><span>{memory(total(work, 'rss_bytes'))}</span>
+        </ButtonBase>
+        {isSessionsOpen && <>
+          <ProcessRow name="Workers" pid={null} depth={2} cpu_percent={other.cpu_percent} rss_bytes={other.rss_bytes} />
+          {!rows.length && !partial && <p className="py-2 pl-12 text-muted">No running shells.</p>}
+          {groups.map(({ sid, title, children, cpu_percent, rss_bytes }) => (
+            <div key={sid}>
+              <ButtonBase type="button" aria-expanded={!closed.has(sid)} title={title ? `${title} · ${sid}` : sid}
+                className={`${columns} app-focus-ring min-h-7 w-full hover:bg-hover`}
+                onClick={() => {
+                  const next = new Set(closed);
+                  if (next.has(sid)) next.delete(sid);
+                  else next.add(sid);
+                  setClosed(next);
+                }}>
+                <span className="flex min-w-0 items-center gap-1 pl-8 text-left">
+                  <ChevronIcon open={!closed.has(sid)} className="size-3 shrink-0 text-muted" />
+                  {title ? <span className="truncate">{title}</span>
+                    : <span className="truncate"><span className="text-muted">Session</span> {sid.slice(0, 8)}</span>}
+                </span>
+                <span>{cpu(cpu_percent)}</span><span>{memory(rss_bytes)}</span>
+              </ButtonBase>
+              {!closed.has(sid) && children.map((row) => (
+                <ProcessRow key={`${row.id}:${row.pid}`} name={commandName(row.label)} title={`${row.label} · PID ${row.pid}`}
+                  pid={row.pid} tty={row.is_tty} depth={3} cpu_percent={row.cpu_percent} rss_bytes={row.rss_bytes} />
+              ))}
+            </div>
+          ))}
+        </>}
       </>}
     </div>
     <ResourceFooter snapshot={snapshot} sessions={groups.length} />
