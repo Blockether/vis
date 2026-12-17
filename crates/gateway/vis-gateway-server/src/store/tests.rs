@@ -3208,6 +3208,16 @@ async fn cache_warm_cost_is_durable_without_an_executable_iteration() {
         .await
         .unwrap();
     assert!(warmer.take_costs().is_empty());
+    // A running turn already shows the step and the warm it carries.
+    let live = store
+        .saved_turn(sid.clone(), turn_id.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (live.iteration_count, live.input_tokens, live.total_cost),
+        (1, 2, 0.1875)
+    );
     let content = vec![json!({"type":"text","text":"Done."})];
     turns
         .write(

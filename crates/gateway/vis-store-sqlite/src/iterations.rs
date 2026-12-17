@@ -359,17 +359,16 @@ impl SqliteStore {
                     selected.and_then(|r|r.provider.as_ref()),selected.and_then(|r|r.model.as_ref()),actual.and_then(|r|r.provider.as_ref()),actual.and_then(|r|r.model.as_ref()),
                     routing.is_some_and(|r|r.fallback),input.returned_empty_code,input.user_input.as_ref().map(payload::pack).transpose()?,input.council_publications.as_ref().map(payload::pack).transpose()?,health,
                     input.prompt_cache_reusable_tokens,input.prompt_cache_continuity,calls,failures,folds])?;
-            if expected.is_some() && let Some(warms) = input.request_health.as_ref()
-                .and_then(|health| health["cache-warms"].as_array())
-            {
-                let warm_cost = warms.iter().filter_map(|warm| warm["cost-usd"].as_f64())
-                    .filter(|cost| cost.is_finite() && *cost >= 0.0).sum::<f64>();
-                if warm_cost.is_finite() && warm_cost > 0.0 {
-                    // A running turn carries only warm cost here. Finish adds the model calls.
-                    crate::execute_cached(db, "UPDATE session_turn_state SET total_cost_usd=coalesce(total_cost_usd,0)+?1 WHERE id=?2",
-                        params![warm_cost,state])?;
-                }
-            }
+            // A running turn sums its steps as they land, so readers see live totals.
+            let warm_cost = cache_warm_cost(input.request_health.as_ref());
+            let step_cost = input.cost_usd.filter(|cost| cost.is_finite() && *cost >= 0.0).unwrap_or_default();
+            crate::execute_cached(db, "UPDATE session_turn_state SET iteration_count=coalesce(iteration_count,0)+1,
+                input_tokens=coalesce(input_tokens,0)+?2,input_regular_tokens=coalesce(input_regular_tokens,0)+?3,
+                input_cache_write_tokens=coalesce(input_cache_write_tokens,0)+?4,input_cache_read_tokens=coalesce(input_cache_read_tokens,0)+?5,
+                output_tokens=coalesce(output_tokens,0)+?6,output_reasoning_tokens=coalesce(output_reasoning_tokens,0)+?7,
+                total_cost_usd=coalesce(total_cost_usd,0)+?8 WHERE id=?1 AND status='running'",
+                params![state,tokens.input.unwrap_or_default(),tokens.regular(),tokens.cache_created.unwrap_or_default(),tokens.cached.unwrap_or_default(),
+                    tokens.output.unwrap_or_default(),tokens.reasoning.unwrap_or_default(),step_cost+warm_cost])?;
             crate::attachments::insert_batch(db,&input.turn_id,Some(&id),&input.attachments,now)?;
             if let Some(publications) = &input.council_publications {
                 link_council_source(db, publications, &input.turn_id, &state, &id)?;
@@ -394,6 +393,20 @@ impl SqliteStore {
             Ok(found)
         })
     }
+}
+
+/// Cache warm cost that a step's request health carries.
+fn cache_warm_cost(health: Option<&Value>) -> f64 {
+    let cost = health
+        .and_then(|health| health["cache-warms"].as_array())
+        .map_or(0.0, |warms| {
+            warms
+                .iter()
+                .filter_map(|warm| warm["cost-usd"].as_f64())
+                .filter(|cost| cost.is_finite() && *cost >= 0.0)
+                .sum()
+        });
+    if cost.is_finite() { cost } else { 0.0 }
 }
 
 pub(crate) fn turns_iterations_on(
@@ -508,6 +521,7 @@ impl IterationStore for SqliteStore {
         self.read(|db| {
             let data = rows(db,"SELECT s.session_turn_soul_id,i.id,i.position,i.status,i.input_tokens,
                 i.input_cache_write_tokens,i.input_cache_read_tokens,i.output_tokens,i.output_reasoning_tokens,i.cost_usd,
+                (SELECT coalesce(sum(json_extract(w.value,'$.cost-usd')),0) FROM json_each(i.request_health,'$.cache-warms') w) cache_warm_cost_usd,
                 i.llm_selected_provider,i.llm_selected_model,i.llm_actual_provider,i.llm_actual_model,i.is_llm_fallback
                 FROM session_turn_state s JOIN session_turn_iteration i ON i.session_turn_state_id=s.id
                 WHERE s.session_turn_soul_id IN (SELECT value FROM json_each(?1)) AND s.version=(SELECT max(x.version) FROM session_turn_state x WHERE x.session_turn_soul_id=s.session_turn_soul_id)
@@ -516,6 +530,7 @@ impl IterationStore for SqliteStore {
                     input_tokens:r.get::<_,Option<i64>>("input_tokens")?.unwrap_or_default(),input_cache_write_tokens:r.get::<_,Option<i64>>("input_cache_write_tokens")?.unwrap_or_default(),
                     input_cache_read_tokens:r.get::<_,Option<i64>>("input_cache_read_tokens")?.unwrap_or_default(),output_tokens:r.get::<_,Option<i64>>("output_tokens")?.unwrap_or_default(),
                     output_reasoning_tokens:r.get::<_,Option<i64>>("output_reasoning_tokens")?.unwrap_or_default(),cost_usd:r.get::<_,Option<f64>>("cost_usd")?.unwrap_or_default(),
+                    cache_warm_cost_usd:r.get("cache_warm_cost_usd")?,
                     llm_routing:routing_summary(route(r.get("llm_selected_provider")?,r.get("llm_selected_model")?),route(r.get("llm_actual_provider")?,r.get("llm_actual_model")?),r.get("is_llm_fallback")?),
                 })))?;
             for (id,step) in data {

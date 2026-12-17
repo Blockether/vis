@@ -231,7 +231,12 @@ fn accounting(steps: &[db::IterationUsage]) -> (Option<db::Tokens>, Option<db::T
         .iter()
         .find_map(|s| s.llm_routing.as_ref()?.actual.as_ref());
     let cost = db::TurnCost {
-        total_cost: Some(steps.iter().map(|s| s.cost_usd).sum()),
+        total_cost: Some(
+            steps
+                .iter()
+                .map(|s| s.cost_usd + s.cache_warm_cost_usd)
+                .sum(),
+        ),
         model: root.and_then(|r| r.model.clone()),
         provider: root.and_then(|r| r.provider.clone()),
         account: None,
@@ -948,6 +953,8 @@ impl NativeStore {
                 let iteration_count = integer(outcome.iteration_count)
                     .max(i64::try_from(saved.len()).unwrap_or(i64::MAX));
                 // The first routed step already wrote the root route and its account.
+                // Steps keep the live sums. Finish recounts them, so a turn that ran
+                // across an upgrade ends with the full total.
                 let (tokens, mut cost) = accounting(saved);
                 // Calls made beside the request are priced here when the turn saved no step to
                 // carry them. A saved step already holds their price.
@@ -964,10 +971,6 @@ impl NativeStore {
                     }
                 }
                 let duration_ms = w.db.session_turn(&run.session_id, &run.turn_id)?.map(|t| {
-                    if t.meta.status == db::TurnStatus::Running && t.total_cost > 0.0 {
-                        let total = &mut cost.get_or_insert_with(Default::default).total_cost;
-                        *total = Some(total.unwrap_or_default() + t.total_cost);
-                    }
                     integer(completed_at)
                         .saturating_sub(t.meta.created_at)
                         .max(0)

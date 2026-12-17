@@ -574,6 +574,50 @@ fn display_forms_health_and_prose() {
 }
 
 #[test]
+fn a_running_turn_sums_its_iterations_and_finish_does_not_double_them() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db);
+    let id = turn(&db, &sid, "live");
+    for (input, output, cost) in [(10, 3, 0.25), (20, 5, 0.5)] {
+        db.iteration_append(&NewIteration {
+            turn_id: id.clone(),
+            tokens: Some(Tokens {
+                input: Some(input),
+                output: Some(output),
+                cached: Some(4),
+                ..Default::default()
+            }),
+            cost_usd: Some(cost),
+            ..Default::default()
+        })
+        .unwrap();
+    }
+    let live = db.session_turn(&sid, &id).unwrap().unwrap();
+    assert_eq!(live.meta.status, TurnStatus::Running);
+    assert_eq!(
+        (
+            live.iteration_count,
+            live.input_tokens,
+            live.input_cache_read_tokens
+        ),
+        (2, 30, 8)
+    );
+    assert_eq!((live.output_tokens, live.total_cost), (8, 0.75));
+    db.turn_finish(
+        &id,
+        &FinishTurn {
+            status: Some(TurnStatus::Done),
+            iteration_count: Some(2),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let done = db.session_turn(&sid, &id).unwrap().unwrap();
+    assert_eq!((done.iteration_count, done.input_tokens), (2, 30));
+    assert_eq!((done.output_tokens, done.total_cost), (8, 0.75));
+}
+
+#[test]
 fn trace_prefix_and_retry_exclude_old_payloads_but_keep_exact_read() {
     let db = SqliteStore::memory().unwrap();
     let sid = session(&db);

@@ -111,6 +111,8 @@ pub struct IterationUsage {
     pub output_tokens: i64,
     pub output_reasoning_tokens: i64,
     pub cost_usd: f64,
+    /// Cache warms priced beside this step.
+    pub cache_warm_cost_usd: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub llm_routing: Option<Routing>,
 }
