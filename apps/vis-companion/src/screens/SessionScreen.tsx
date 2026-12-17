@@ -74,6 +74,7 @@ import {
 } from '../lib/artifacts';
 import type { SessionArtifact } from '../lib/artifacts';
 import { ArtifactLinkContext } from '../lib/artifact-links';
+import { CodeCommentsContext } from '../components/CodeArtifact';
 import { disclosureAnchor, isDisclosureMoving } from '../lib/clamp-motion';
 import { holdWidthWhileResizing } from '../lib/settled-width';
 import { dropOverlayHandovers } from '../lib/sticky-overlay';
@@ -7801,6 +7802,7 @@ export function SessionScreen({
       <OpenPathContext.Provider value={openPath}>
         <OpenSessionContext.Provider value={onOpenSession}>
         <ArtifactLinkContext.Provider value={artifactLinks}>
+        <CodeCommentsContext.Provider value={{ comments: fileComments, onAdd: addFileComment, onDrop: dropFileComment, onPrompt: promptFileComments }}>
           <ProviderSettingsContext.Provider value={onManageProviders}>
             <ReviewPathContext value={reviewAvailable ? openReviewPath : null}>
               <SessionLinksContext.Provider value={client}>
@@ -7808,6 +7810,7 @@ export function SessionScreen({
               </SessionLinksContext.Provider>
             </ReviewPathContext>
           </ProviderSettingsContext.Provider>
+        </CodeCommentsContext.Provider>
         </ArtifactLinkContext.Provider>
         </OpenSessionContext.Provider>
         {previewed ? (

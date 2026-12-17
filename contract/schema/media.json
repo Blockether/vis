@@ -1,188 +1,978 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://vis.blockether.com/schema/media.json",
-  "title": "Vis media type by file extension",
-  "description": "The one table of file extensions. The gateway types an attachment by it when neither the caller nor the bytes say what it is; the Companion reads it to name a file. Keys are lower-case extensions without the dot.",
-  "type": "string",
+  "title": "Vis file types by extension",
+  "description": "The one table of file extensions. The gateway types an attachment by it when neither the caller nor the bytes say what it is. The Companion names files by it and colours code with its Prism language. Keys are lower-case extensions without the dot.",
+  "type": "object",
+  "$defs": {
+    "type": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "media"
+      ],
+      "properties": {
+        "media": {
+          "type": "string",
+          "pattern": "^[a-z]+/[a-z0-9.+-]+$"
+        },
+        "language": {
+          "type": "string",
+          "description": "Prism grammar that colours the file as code."
+        }
+      }
+    }
+  },
   "x-vis-extensions": {
-    "7z": "application/x-7z-compressed",
-    "aac": "audio/aac",
-    "aif": "audio/aiff",
-    "aifc": "audio/aiff",
-    "aiff": "audio/aiff",
-    "amr": "audio/amr",
-    "apk": "application/vnd.android.package-archive",
-    "avi": "video/x-msvideo",
-    "avif": "image/avif",
-    "bash": "text/x-shellscript",
-    "bat": "text/x-msdos-batch",
-    "bb": "text/x-clojure",
-    "bmp": "image/bmp",
-    "bz2": "application/x-bzip2",
-    "c": "text/x-c",
-    "caf": "audio/x-caf",
-    "cc": "text/x-c++",
-    "cfg": "text/plain",
-    "cjs": "text/javascript",
-    "clj": "text/x-clojure",
-    "cljc": "text/x-clojure",
-    "cljs": "text/x-clojure",
-    "cmake": "text/x-cmake",
-    "cmd": "text/x-msdos-batch",
-    "conf": "text/plain",
-    "cpp": "text/x-c++",
-    "cs": "text/x-csharp",
-    "css": "text/css",
-    "csv": "text/csv",
-    "cts": "text/x-typescript",
-    "cxx": "text/x-c++",
-    "d": "text/x-d",
-    "dart": "text/x-dart",
-    "db": "application/vnd.sqlite3",
-    "diff": "text/x-diff",
-    "doc": "application/msword",
-    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    "edn": "application/edn",
-    "el": "text/x-emacs-lisp",
-    "elm": "text/x-elm",
-    "env": "text/plain",
-    "epub": "application/epub+zip",
-    "erl": "text/x-erlang",
-    "ex": "text/x-elixir",
-    "exs": "text/x-elixir",
-    "fish": "text/x-shellscript",
-    "flac": "audio/flac",
-    "fs": "text/x-fsharp",
-    "gif": "image/gif",
-    "go": "text/x-go",
-    "gql": "application/graphql",
-    "gradle": "text/x-groovy",
-    "graphql": "application/graphql",
-    "groovy": "text/x-groovy",
-    "gz": "application/gzip",
-    "h": "text/x-c",
-    "hcl": "text/x-hcl",
-    "heic": "image/heic",
-    "heif": "image/heif",
-    "hh": "text/x-c++",
-    "hif": "image/heif",
-    "hpp": "text/x-c++",
-    "hrl": "text/x-erlang",
-    "hs": "text/x-haskell",
-    "htm": "text/html",
-    "html": "text/html",
-    "ico": "image/vnd.microsoft.icon",
-    "ics": "text/calendar",
-    "ini": "text/plain",
-    "ipynb": "application/x-ipynb+json",
-    "jar": "application/java-archive",
-    "java": "text/x-java",
-    "jl": "text/x-julia",
-    "jpeg": "image/jpeg",
-    "jpg": "image/jpeg",
-    "js": "text/javascript",
-    "json": "application/json",
-    "jsonl": "application/x-ndjson",
-    "jsx": "text/jsx",
-    "kt": "text/x-kotlin",
-    "kts": "text/x-kotlin",
-    "less": "text/x-less",
-    "lisp": "text/x-lisp",
-    "log": "text/plain",
-    "lua": "text/x-lua",
-    "m": "text/x-objective-c",
-    "m4a": "audio/mp4",
-    "m4b": "audio/mp4",
-    "m4v": "video/mp4",
-    "markdown": "text/markdown",
-    "md": "text/markdown",
-    "mdown": "text/markdown",
-    "mjs": "text/javascript",
-    "mk": "text/x-makefile",
-    "mkd": "text/markdown",
-    "mkv": "video/x-matroska",
-    "ml": "text/x-ocaml",
-    "mli": "text/x-ocaml",
-    "mm": "text/x-objective-c++",
-    "mov": "video/quicktime",
-    "mp3": "audio/mpeg",
-    "mp4": "video/mp4",
-    "mts": "text/x-typescript",
-    "ndjson": "application/x-ndjson",
-    "nim": "text/x-nim",
-    "nix": "text/x-nix",
-    "odp": "application/vnd.oasis.opendocument.presentation",
-    "ods": "application/vnd.oasis.opendocument.spreadsheet",
-    "odt": "application/vnd.oasis.opendocument.text",
-    "oga": "audio/ogg",
-    "ogg": "audio/ogg",
-    "opus": "audio/ogg",
-    "org": "text/x-org",
-    "otf": "font/otf",
-    "patch": "text/x-diff",
-    "pdf": "application/pdf",
-    "php": "text/x-php",
-    "pl": "text/x-perl",
-    "pm": "text/x-perl",
-    "png": "image/png",
-    "ppt": "application/vnd.ms-powerpoint",
-    "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-    "proto": "text/x-protobuf",
-    "ps1": "text/x-powershell",
-    "py": "text/x-python",
-    "pyi": "text/x-python",
-    "pyw": "text/x-python",
-    "r": "text/x-r",
-    "rar": "application/vnd.rar",
-    "rb": "text/x-ruby",
-    "rkt": "text/x-racket",
-    "rs": "text/x-rust",
-    "rst": "text/x-rst",
-    "rtf": "application/rtf",
-    "sass": "text/x-sass",
-    "scala": "text/x-scala",
-    "scm": "text/x-scheme",
-    "scss": "text/x-scss",
-    "sh": "text/x-shellscript",
-    "sql": "application/sql",
-    "sqlite": "application/vnd.sqlite3",
-    "srt": "application/x-subrip",
-    "svelte": "text/x-svelte",
-    "svg": "image/svg+xml",
-    "swift": "text/x-swift",
-    "tar": "application/x-tar",
-    "tex": "text/x-tex",
-    "text": "text/plain",
-    "tf": "text/x-terraform",
-    "tgz": "application/gzip",
-    "tif": "image/tiff",
-    "tiff": "image/tiff",
-    "toml": "application/toml",
-    "ts": "text/x-typescript",
-    "tsv": "text/tab-separated-values",
-    "tsx": "text/tsx",
-    "ttf": "font/ttf",
-    "txt": "text/plain",
-    "vb": "text/x-vb",
-    "vcf": "text/vcard",
-    "vtt": "text/vtt",
-    "vue": "text/x-vue",
-    "wasm": "application/wasm",
-    "wav": "audio/wav",
-    "webm": "video/webm",
-    "webp": "image/webp",
-    "woff": "font/woff",
-    "woff2": "font/woff2",
-    "xhtml": "application/xhtml+xml",
-    "xls": "application/vnd.ms-excel",
-    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    "xml": "application/xml",
-    "xz": "application/x-xz",
-    "yaml": "application/yaml",
-    "yml": "application/yaml",
-    "zig": "text/x-zig",
-    "zip": "application/zip",
-    "zsh": "text/x-shellscript",
-    "zst": "application/zstd"
+    "7z": {
+      "media": "application/x-7z-compressed"
+    },
+    "aac": {
+      "media": "audio/aac"
+    },
+    "adb": {
+      "media": "text/x-ada",
+      "language": "ada"
+    },
+    "ads": {
+      "media": "text/x-ada",
+      "language": "ada"
+    },
+    "aif": {
+      "media": "audio/aiff"
+    },
+    "aifc": {
+      "media": "audio/aiff"
+    },
+    "aiff": {
+      "media": "audio/aiff"
+    },
+    "amr": {
+      "media": "audio/amr"
+    },
+    "apk": {
+      "media": "application/vnd.android.package-archive"
+    },
+    "asm": {
+      "media": "text/x-asm",
+      "language": "nasm"
+    },
+    "avi": {
+      "media": "video/x-msvideo"
+    },
+    "avif": {
+      "media": "image/avif"
+    },
+    "awk": {
+      "media": "text/x-awk",
+      "language": "awk"
+    },
+    "bash": {
+      "media": "text/x-shellscript",
+      "language": "bash"
+    },
+    "bat": {
+      "media": "text/x-msdos-batch",
+      "language": "batch"
+    },
+    "bb": {
+      "media": "text/x-clojure",
+      "language": "clojure"
+    },
+    "bicep": {
+      "media": "text/x-bicep",
+      "language": "bicep"
+    },
+    "bmp": {
+      "media": "image/bmp"
+    },
+    "bz2": {
+      "media": "application/x-bzip2"
+    },
+    "c": {
+      "media": "text/x-c",
+      "language": "c"
+    },
+    "caf": {
+      "media": "audio/x-caf"
+    },
+    "cc": {
+      "media": "text/x-c++",
+      "language": "cpp"
+    },
+    "cfg": {
+      "media": "text/plain",
+      "language": "ini"
+    },
+    "cjs": {
+      "media": "text/javascript",
+      "language": "javascript"
+    },
+    "cl": {
+      "media": "text/x-lisp",
+      "language": "lisp"
+    },
+    "clj": {
+      "media": "text/x-clojure",
+      "language": "clojure"
+    },
+    "cljc": {
+      "media": "text/x-clojure",
+      "language": "clojure"
+    },
+    "cljs": {
+      "media": "text/x-clojure",
+      "language": "clojure"
+    },
+    "cls": {
+      "media": "text/x-tex",
+      "language": "latex"
+    },
+    "cmake": {
+      "media": "text/x-cmake",
+      "language": "cmake"
+    },
+    "cmd": {
+      "media": "text/x-msdos-batch",
+      "language": "batch"
+    },
+    "coffee": {
+      "media": "text/x-coffeescript",
+      "language": "coffeescript"
+    },
+    "conf": {
+      "media": "text/plain",
+      "language": "ini"
+    },
+    "cpp": {
+      "media": "text/x-c++",
+      "language": "cpp"
+    },
+    "cr": {
+      "media": "text/x-crystal",
+      "language": "crystal"
+    },
+    "cs": {
+      "media": "text/x-csharp",
+      "language": "csharp"
+    },
+    "csproj": {
+      "media": "application/xml",
+      "language": "markup"
+    },
+    "css": {
+      "media": "text/css",
+      "language": "css"
+    },
+    "csv": {
+      "media": "text/csv"
+    },
+    "csx": {
+      "media": "text/x-csharp",
+      "language": "csharp"
+    },
+    "cts": {
+      "media": "text/x-typescript",
+      "language": "typescript"
+    },
+    "cxx": {
+      "media": "text/x-c++",
+      "language": "cpp"
+    },
+    "cyp": {
+      "media": "text/x-cypher",
+      "language": "cypher"
+    },
+    "cypher": {
+      "media": "text/x-cypher",
+      "language": "cypher"
+    },
+    "d": {
+      "media": "text/x-d",
+      "language": "d"
+    },
+    "dart": {
+      "media": "text/x-dart",
+      "language": "dart"
+    },
+    "db": {
+      "media": "application/vnd.sqlite3"
+    },
+    "diff": {
+      "media": "text/x-diff",
+      "language": "diff"
+    },
+    "doc": {
+      "media": "application/msword"
+    },
+    "docx": {
+      "media": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    },
+    "edn": {
+      "media": "application/edn",
+      "language": "clojure"
+    },
+    "el": {
+      "media": "text/x-emacs-lisp",
+      "language": "lisp"
+    },
+    "elm": {
+      "media": "text/x-elm",
+      "language": "elm"
+    },
+    "env": {
+      "media": "text/plain",
+      "language": "bash"
+    },
+    "epub": {
+      "media": "application/epub+zip"
+    },
+    "erl": {
+      "media": "text/x-erlang",
+      "language": "erlang"
+    },
+    "ex": {
+      "media": "text/x-elixir",
+      "language": "elixir"
+    },
+    "exs": {
+      "media": "text/x-elixir",
+      "language": "elixir"
+    },
+    "f": {
+      "media": "text/x-fortran",
+      "language": "fortran"
+    },
+    "f03": {
+      "media": "text/x-fortran",
+      "language": "fortran"
+    },
+    "f90": {
+      "media": "text/x-fortran",
+      "language": "fortran"
+    },
+    "f95": {
+      "media": "text/x-fortran",
+      "language": "fortran"
+    },
+    "fish": {
+      "media": "text/x-shellscript",
+      "language": "bash"
+    },
+    "flac": {
+      "media": "audio/flac"
+    },
+    "for": {
+      "media": "text/x-fortran",
+      "language": "fortran"
+    },
+    "frag": {
+      "media": "text/x-glsl",
+      "language": "glsl"
+    },
+    "fs": {
+      "media": "text/x-fsharp",
+      "language": "fsharp"
+    },
+    "fsi": {
+      "media": "text/x-fsharp",
+      "language": "fsharp"
+    },
+    "fsproj": {
+      "media": "application/xml",
+      "language": "markup"
+    },
+    "fsx": {
+      "media": "text/x-fsharp",
+      "language": "fsharp"
+    },
+    "gd": {
+      "media": "text/x-gdscript",
+      "language": "gdscript"
+    },
+    "gemspec": {
+      "media": "text/x-ruby",
+      "language": "ruby"
+    },
+    "gif": {
+      "media": "image/gif"
+    },
+    "glsl": {
+      "media": "text/x-glsl",
+      "language": "glsl"
+    },
+    "go": {
+      "media": "text/x-go",
+      "language": "go"
+    },
+    "gql": {
+      "media": "application/graphql",
+      "language": "graphql"
+    },
+    "gradle": {
+      "media": "text/x-gradle",
+      "language": "gradle"
+    },
+    "graphql": {
+      "media": "application/graphql",
+      "language": "graphql"
+    },
+    "groovy": {
+      "media": "text/x-groovy",
+      "language": "groovy"
+    },
+    "gz": {
+      "media": "application/gzip"
+    },
+    "h": {
+      "media": "text/x-c",
+      "language": "c"
+    },
+    "handlebars": {
+      "media": "text/x-handlebars",
+      "language": "handlebars"
+    },
+    "hbs": {
+      "media": "text/x-handlebars",
+      "language": "handlebars"
+    },
+    "hcl": {
+      "media": "text/x-hcl",
+      "language": "hcl"
+    },
+    "heic": {
+      "media": "image/heic"
+    },
+    "heif": {
+      "media": "image/heif"
+    },
+    "hh": {
+      "media": "text/x-c++",
+      "language": "cpp"
+    },
+    "hif": {
+      "media": "image/heif"
+    },
+    "hpp": {
+      "media": "text/x-c++",
+      "language": "cpp"
+    },
+    "hrl": {
+      "media": "text/x-erlang",
+      "language": "erlang"
+    },
+    "hs": {
+      "media": "text/x-haskell",
+      "language": "haskell"
+    },
+    "htm": {
+      "media": "text/html",
+      "language": "markup"
+    },
+    "html": {
+      "media": "text/html",
+      "language": "markup"
+    },
+    "http": {
+      "media": "message/http",
+      "language": "http"
+    },
+    "hx": {
+      "media": "text/x-haxe",
+      "language": "haxe"
+    },
+    "hxx": {
+      "media": "text/x-c++",
+      "language": "cpp"
+    },
+    "ico": {
+      "media": "image/vnd.microsoft.icon"
+    },
+    "ics": {
+      "media": "text/calendar"
+    },
+    "ini": {
+      "media": "text/plain",
+      "language": "ini"
+    },
+    "ino": {
+      "media": "text/x-c++",
+      "language": "cpp"
+    },
+    "ipynb": {
+      "media": "application/x-ipynb+json",
+      "language": "json"
+    },
+    "jar": {
+      "media": "application/java-archive"
+    },
+    "java": {
+      "media": "text/x-java",
+      "language": "java"
+    },
+    "jl": {
+      "media": "text/x-julia",
+      "language": "julia"
+    },
+    "jpeg": {
+      "media": "image/jpeg"
+    },
+    "jpg": {
+      "media": "image/jpeg"
+    },
+    "jq": {
+      "media": "text/x-jq",
+      "language": "jq"
+    },
+    "js": {
+      "media": "text/javascript",
+      "language": "javascript"
+    },
+    "json": {
+      "media": "application/json",
+      "language": "json"
+    },
+    "json5": {
+      "media": "application/json5",
+      "language": "json5"
+    },
+    "jsonc": {
+      "media": "application/json",
+      "language": "json"
+    },
+    "jsonl": {
+      "media": "application/x-ndjson",
+      "language": "json"
+    },
+    "jsx": {
+      "media": "text/jsx",
+      "language": "jsx"
+    },
+    "ksh": {
+      "media": "text/x-shellscript",
+      "language": "bash"
+    },
+    "kt": {
+      "media": "text/x-kotlin",
+      "language": "kotlin"
+    },
+    "kts": {
+      "media": "text/x-kotlin",
+      "language": "kotlin"
+    },
+    "less": {
+      "media": "text/x-less",
+      "language": "less"
+    },
+    "lhs": {
+      "media": "text/x-haskell",
+      "language": "haskell"
+    },
+    "lisp": {
+      "media": "text/x-lisp",
+      "language": "lisp"
+    },
+    "log": {
+      "media": "text/plain"
+    },
+    "lsp": {
+      "media": "text/x-lisp",
+      "language": "lisp"
+    },
+    "lua": {
+      "media": "text/x-lua",
+      "language": "lua"
+    },
+    "m": {
+      "media": "text/x-objective-c",
+      "language": "objectivec"
+    },
+    "m4a": {
+      "media": "audio/mp4"
+    },
+    "m4b": {
+      "media": "audio/mp4"
+    },
+    "m4v": {
+      "media": "video/mp4"
+    },
+    "markdown": {
+      "media": "text/markdown",
+      "language": "markdown"
+    },
+    "md": {
+      "media": "text/markdown",
+      "language": "markdown"
+    },
+    "mdown": {
+      "media": "text/markdown",
+      "language": "markdown"
+    },
+    "mdx": {
+      "media": "text/markdown",
+      "language": "markdown"
+    },
+    "mermaid": {
+      "media": "text/x-mermaid",
+      "language": "mermaid"
+    },
+    "mjs": {
+      "media": "text/javascript",
+      "language": "javascript"
+    },
+    "mk": {
+      "media": "text/x-makefile",
+      "language": "makefile"
+    },
+    "mkd": {
+      "media": "text/markdown",
+      "language": "markdown"
+    },
+    "mkv": {
+      "media": "video/x-matroska"
+    },
+    "ml": {
+      "media": "text/x-ocaml",
+      "language": "ocaml"
+    },
+    "mli": {
+      "media": "text/x-ocaml",
+      "language": "ocaml"
+    },
+    "mm": {
+      "media": "text/x-objective-c++",
+      "language": "objectivec"
+    },
+    "mmd": {
+      "media": "text/x-mermaid",
+      "language": "mermaid"
+    },
+    "mov": {
+      "media": "video/quicktime"
+    },
+    "mp3": {
+      "media": "audio/mpeg"
+    },
+    "mp4": {
+      "media": "video/mp4"
+    },
+    "mts": {
+      "media": "text/x-typescript",
+      "language": "typescript"
+    },
+    "nasm": {
+      "media": "text/x-asm",
+      "language": "nasm"
+    },
+    "ndjson": {
+      "media": "application/x-ndjson",
+      "language": "json"
+    },
+    "nim": {
+      "media": "text/x-nim",
+      "language": "nim"
+    },
+    "nix": {
+      "media": "text/x-nix",
+      "language": "nix"
+    },
+    "odin": {
+      "media": "text/x-odin",
+      "language": "odin"
+    },
+    "odp": {
+      "media": "application/vnd.oasis.opendocument.presentation"
+    },
+    "ods": {
+      "media": "application/vnd.oasis.opendocument.spreadsheet"
+    },
+    "odt": {
+      "media": "application/vnd.oasis.opendocument.text"
+    },
+    "oga": {
+      "media": "audio/ogg"
+    },
+    "ogg": {
+      "media": "audio/ogg"
+    },
+    "opus": {
+      "media": "audio/ogg"
+    },
+    "org": {
+      "media": "text/x-org"
+    },
+    "otf": {
+      "media": "font/otf"
+    },
+    "pas": {
+      "media": "text/x-pascal",
+      "language": "pascal"
+    },
+    "patch": {
+      "media": "text/x-diff",
+      "language": "diff"
+    },
+    "pdf": {
+      "media": "application/pdf"
+    },
+    "php": {
+      "media": "text/x-php",
+      "language": "php"
+    },
+    "pl": {
+      "media": "text/x-perl",
+      "language": "perl"
+    },
+    "plist": {
+      "media": "application/xml",
+      "language": "markup"
+    },
+    "pm": {
+      "media": "text/x-perl",
+      "language": "perl"
+    },
+    "png": {
+      "media": "image/png"
+    },
+    "pp": {
+      "media": "text/x-pascal",
+      "language": "pascal"
+    },
+    "ppt": {
+      "media": "application/vnd.ms-powerpoint"
+    },
+    "pptx": {
+      "media": "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    },
+    "properties": {
+      "media": "text/x-java-properties",
+      "language": "properties"
+    },
+    "proto": {
+      "media": "text/x-protobuf",
+      "language": "protobuf"
+    },
+    "ps1": {
+      "media": "text/x-powershell",
+      "language": "powershell"
+    },
+    "psd1": {
+      "media": "text/x-powershell",
+      "language": "powershell"
+    },
+    "psm1": {
+      "media": "text/x-powershell",
+      "language": "powershell"
+    },
+    "pug": {
+      "media": "text/x-pug",
+      "language": "pug"
+    },
+    "purs": {
+      "media": "text/x-purescript",
+      "language": "purescript"
+    },
+    "py": {
+      "media": "text/x-python",
+      "language": "python"
+    },
+    "pyi": {
+      "media": "text/x-python",
+      "language": "python"
+    },
+    "pyw": {
+      "media": "text/x-python",
+      "language": "python"
+    },
+    "pyx": {
+      "media": "text/x-python",
+      "language": "python"
+    },
+    "r": {
+      "media": "text/x-r",
+      "language": "r"
+    },
+    "rake": {
+      "media": "text/x-ruby",
+      "language": "ruby"
+    },
+    "rar": {
+      "media": "application/vnd.rar"
+    },
+    "rb": {
+      "media": "text/x-ruby",
+      "language": "ruby"
+    },
+    "re": {
+      "media": "text/x-reason",
+      "language": "reason"
+    },
+    "rego": {
+      "media": "text/x-rego",
+      "language": "rego"
+    },
+    "rei": {
+      "media": "text/x-reason",
+      "language": "reason"
+    },
+    "rkt": {
+      "media": "text/x-racket",
+      "language": "racket"
+    },
+    "rs": {
+      "media": "text/x-rust",
+      "language": "rust"
+    },
+    "rst": {
+      "media": "text/x-rst"
+    },
+    "rtf": {
+      "media": "application/rtf"
+    },
+    "sass": {
+      "media": "text/x-sass",
+      "language": "sass"
+    },
+    "sbt": {
+      "media": "text/x-scala",
+      "language": "scala"
+    },
+    "sc": {
+      "media": "text/x-scala",
+      "language": "scala"
+    },
+    "scala": {
+      "media": "text/x-scala",
+      "language": "scala"
+    },
+    "scm": {
+      "media": "text/x-scheme",
+      "language": "scheme"
+    },
+    "scss": {
+      "media": "text/x-scss",
+      "language": "scss"
+    },
+    "service": {
+      "media": "text/x-systemd-unit",
+      "language": "systemd"
+    },
+    "sh": {
+      "media": "text/x-shellscript",
+      "language": "bash"
+    },
+    "socket": {
+      "media": "text/x-systemd-unit",
+      "language": "systemd"
+    },
+    "sol": {
+      "media": "text/x-solidity",
+      "language": "solidity"
+    },
+    "sql": {
+      "media": "application/sql",
+      "language": "sql"
+    },
+    "sqlite": {
+      "media": "application/vnd.sqlite3"
+    },
+    "srt": {
+      "media": "application/x-subrip"
+    },
+    "ss": {
+      "media": "text/x-scheme",
+      "language": "scheme"
+    },
+    "sty": {
+      "media": "text/x-tex",
+      "language": "latex"
+    },
+    "sv": {
+      "media": "text/x-systemverilog",
+      "language": "verilog"
+    },
+    "svelte": {
+      "media": "text/x-svelte",
+      "language": "markup"
+    },
+    "svg": {
+      "media": "image/svg+xml",
+      "language": "markup"
+    },
+    "svh": {
+      "media": "text/x-systemverilog",
+      "language": "verilog"
+    },
+    "swift": {
+      "media": "text/x-swift",
+      "language": "swift"
+    },
+    "tar": {
+      "media": "application/x-tar"
+    },
+    "tcl": {
+      "media": "text/x-tcl",
+      "language": "tcl"
+    },
+    "tex": {
+      "media": "text/x-tex",
+      "language": "latex"
+    },
+    "text": {
+      "media": "text/plain"
+    },
+    "tf": {
+      "media": "text/x-hcl",
+      "language": "hcl"
+    },
+    "tfvars": {
+      "media": "text/x-hcl",
+      "language": "hcl"
+    },
+    "tgz": {
+      "media": "application/gzip"
+    },
+    "tif": {
+      "media": "image/tiff"
+    },
+    "tiff": {
+      "media": "image/tiff"
+    },
+    "timer": {
+      "media": "text/x-systemd-unit",
+      "language": "systemd"
+    },
+    "toml": {
+      "media": "application/toml",
+      "language": "toml"
+    },
+    "ts": {
+      "media": "text/x-typescript",
+      "language": "typescript"
+    },
+    "tsv": {
+      "media": "text/tab-separated-values"
+    },
+    "tsx": {
+      "media": "text/tsx",
+      "language": "tsx"
+    },
+    "ttf": {
+      "media": "font/ttf"
+    },
+    "txt": {
+      "media": "text/plain"
+    },
+    "vb": {
+      "media": "text/x-vb",
+      "language": "vbnet"
+    },
+    "vbproj": {
+      "media": "application/xml",
+      "language": "markup"
+    },
+    "vcf": {
+      "media": "text/vcard"
+    },
+    "vert": {
+      "media": "text/x-glsl",
+      "language": "glsl"
+    },
+    "vhd": {
+      "media": "text/x-vhdl",
+      "language": "vhdl"
+    },
+    "vhdl": {
+      "media": "text/x-vhdl",
+      "language": "vhdl"
+    },
+    "vim": {
+      "media": "text/x-vim",
+      "language": "vim"
+    },
+    "vtt": {
+      "media": "text/vtt"
+    },
+    "vue": {
+      "media": "text/x-vue",
+      "language": "markup"
+    },
+    "wasm": {
+      "media": "application/wasm"
+    },
+    "wat": {
+      "media": "text/x-wasm",
+      "language": "wasm"
+    },
+    "wav": {
+      "media": "audio/wav"
+    },
+    "webm": {
+      "media": "video/webm"
+    },
+    "webp": {
+      "media": "image/webp"
+    },
+    "wgsl": {
+      "media": "text/x-wgsl",
+      "language": "wgsl"
+    },
+    "woff": {
+      "media": "font/woff"
+    },
+    "woff2": {
+      "media": "font/woff2"
+    },
+    "xhtml": {
+      "media": "application/xhtml+xml",
+      "language": "markup"
+    },
+    "xls": {
+      "media": "application/vnd.ms-excel"
+    },
+    "xlsx": {
+      "media": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    },
+    "xml": {
+      "media": "application/xml",
+      "language": "markup"
+    },
+    "xsd": {
+      "media": "application/xml",
+      "language": "markup"
+    },
+    "xsl": {
+      "media": "application/xml",
+      "language": "markup"
+    },
+    "xslt": {
+      "media": "application/xml",
+      "language": "markup"
+    },
+    "xz": {
+      "media": "application/x-xz"
+    },
+    "yaml": {
+      "media": "application/yaml",
+      "language": "yaml"
+    },
+    "yml": {
+      "media": "application/yaml",
+      "language": "yaml"
+    },
+    "zig": {
+      "media": "text/x-zig",
+      "language": "zig"
+    },
+    "zip": {
+      "media": "application/zip"
+    },
+    "zsh": {
+      "media": "text/x-shellscript",
+      "language": "bash"
+    },
+    "zst": {
+      "media": "application/zstd"
+    }
   }
 }

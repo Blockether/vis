@@ -6,6 +6,7 @@ import { ArtifactLinkContext } from '../lib/artifact-links';
 import {
   attachmentBytes,
   docKindLabel,
+  isCodeMedia,
   isMarkdownMedia,
   isMarkupMedia,
   isPdfMedia,
@@ -18,6 +19,7 @@ import type { IterationAttachment } from '../lib/types';
 import { VIEW_AGENT_NOTE_MAX } from '../lib/view';
 import { type DocumentChrome, MarkdownArtifact } from './MarkdownArtifact';
 import { DiffArtifact } from './DiffArtifact';
+import { CodeArtifact } from './CodeArtifact';
 import { PdfReader } from './PdfArtifact';
 import { TextFrame } from './TextArtifact';
 import { ChevronIcon } from './icons';
@@ -440,6 +442,8 @@ function DocBody({
         {failed ? 'Cannot load this document.' : 'Loading…'}
       </Text>
     );
+  // Code reads with line numbers, colours and line comments, as in the file panel.
+  if (isCodeMedia(mime, name)) return <CodeArtifact source={url} name={name} chrome={({ body }) => <>{body}</>} />;
   // Markdown and plain text are read by the APP: an iframe would paint
   // `# Heading` as `# Heading`, the source instead of the document.
   return isTextMedia(mime, name) || isSubtitleMedia(mime, name) ? (
@@ -634,6 +638,9 @@ export const DocOverlay = memo(function DocOverlay({
 
   if (url && !failed && isDiffMedia(mime)) {
     return <DiffArtifact source={url} chrome={chrome} />;
+  }
+  if (url && !failed && isCodeMedia(mime, name)) {
+    return <CodeArtifact source={url} name={name} chrome={chrome} onClose={onClose} />;
   }
   if (url && !failed && isTextMedia(mime, name)) {
     return (

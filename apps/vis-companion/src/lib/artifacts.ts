@@ -19,6 +19,7 @@
 
 import schema from '../../../../contract/schema/diff.json';
 import { candidateMediaType, isVideoMediaType } from './attachments';
+import { fileTypeOf } from './file-types';
 import { APP_ATTACHMENT_MEDIA } from './live-view';
 import { MCP_APP_MEDIA } from './mcp-app';
 import type {
@@ -123,6 +124,21 @@ export function isSubtitleMedia(mime: string | undefined, filename?: string): bo
   return SUBTITLE_EXTENSIONS.has(extensionOf(filename));
 }
 
+// Words that say only "some bytes" or "some text": the file's name decides then.
+const VAGUE_MEDIA = new Set(['', 'application/octet-stream', 'binary/octet-stream', 'text/plain']);
+
+/**
+ * Source code: a name whose extension `contract/schema/media.json` gives a Prism
+ * language. Markdown, a page, a table and subtitles keep their own readers.
+ */
+export function isCodeMedia(mime: string | undefined, filename?: string): boolean {
+  const type = fileTypeOf(filename);
+  if (!type?.language || type.language === 'markdown') return false;
+  if (FRAME_MEDIA.has(type.media) || type.media.startsWith('image/')) return false;
+  const media = baseMedia(mime);
+  return VAGUE_MEDIA.has(media) || media === type.media || media.startsWith('text/');
+}
+
 /** Text the app renders itself — markdown as prose, anything else verbatim. */
 export function isTextMedia(mime: string | undefined, filename?: string): boolean {
   if (isSubtitleMedia(mime, filename)) return false;
@@ -140,6 +156,7 @@ export function isDocMedia(mime: string | undefined, filename?: string): boolean
     FRAME_MEDIA.has(baseMedia(mime)) ||
     isTableMedia(mime, filename) ||
     isSubtitleMedia(mime, filename) ||
+    isCodeMedia(mime, filename) ||
     isTextMedia(mime, filename)
   );
 }
@@ -171,6 +188,7 @@ export function docKindLabel(mime: string | undefined, filename?: string): strin
   if (isSubtitleMedia(mime, filename))
     return extensionOf(filename) === 'srt' || /srt|subrip/.test(baseMedia(mime)) ? 'SRT' : 'VTT';
   if (isMarkdownMedia(mime, filename)) return 'MD';
+  if (isCodeMedia(mime, filename)) return extensionOf(filename).toUpperCase().slice(0, 6);
   if (isTextMedia(mime, filename)) return 'TXT';
   if (isDocMedia(mime, filename)) return 'HTML';
   return 'DOC';

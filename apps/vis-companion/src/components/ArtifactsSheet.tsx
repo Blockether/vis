@@ -29,6 +29,7 @@ import { createPortal } from 'react-dom';
 import {
   ARTIFACT_FILTERS,
   docKindLabel,
+  isCodeMedia,
   isMarkdownMedia,
   isDiffMedia,
   isPdfMedia,
@@ -49,6 +50,7 @@ import { DataTable, parseCsv } from './DataTable';
 import { DocFrame } from './DocArtifact';
 import { ImageViewer } from './ImageViewer';
 import { MarkdownArtifact } from './MarkdownArtifact';
+import { CodeArtifact } from './CodeArtifact';
 import { DiffArtifact } from './DiffArtifact';
 import { ClipVideo, clockTime, MediaRecording, RecordingPlayer, useFileActions } from './Media';
 import { PdfReader } from './PdfArtifact';
@@ -1009,6 +1011,27 @@ function ArtifactDetail({
     return (
       <DiffArtifact
         source={blob}
+        chrome={({ actions, note, body }) => (
+          <DetailOverlay
+            name={artifact.name}
+            subtitle={note}
+            actions={actions}
+            share={share}
+            onClose={onClose}
+            fill
+          >
+            {body}
+          </DetailOverlay>
+        )}
+      />
+    );
+  }
+  if (isCodeMedia(artifact.mediaType, artifact.name)) {
+    return (
+      <CodeArtifact
+        source={blob}
+        name={artifact.name}
+        onClose={onClose}
         chrome={({ actions, note, body }) => (
           <DetailOverlay
             name={artifact.name}

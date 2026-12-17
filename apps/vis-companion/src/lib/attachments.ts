@@ -1,5 +1,5 @@
 import { FilePicker, type PickedFile } from '@capawesome/capacitor-file-picker';
-import media from '../../../../contract/schema/media.json';
+import { EXTENSION_MEDIA_TYPES } from './file-types';
 import { Capacitor } from '@capacitor/core';
 import { blobAsDataUrl } from './image-file';
 import type { GatewayAttachment, GatewayCapabilities, TranscriptAttachment } from './types';
@@ -200,8 +200,7 @@ async function collectAttachments(
 // empty `mimeType`. The extension is then the only claim there is — and it stays
 // a claim: the gateway validates the bytes (including UTF-8 for Markdown),
 // so a filename alone cannot make binary data a document.
-// `contract/schema/media.json` owns the table; the gateway types files by the same one.
-const EXTENSION_MEDIA_TYPES: Record<string, string> = media['x-vis-extensions'];
+// `contract/schema/media.json` owns EXTENSION_MEDIA_TYPES; the gateway types files by the same table.
 
 // A claim of "some bytes" is no claim at all. Android's document provider
 // answers `application/octet-stream` for anything its MIME table does not know —

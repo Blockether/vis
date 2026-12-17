@@ -18,6 +18,7 @@ import {
   artifactsFromIndex,
   mergeArtifacts,
   docKindLabel,
+  isCodeMedia,
   isDocMedia,
   isMarkdownMedia,
   isTextMedia,
@@ -481,5 +482,27 @@ describe('the session-wide artifact index', () => {
     // back to is the one the index adds.
     expect(merged.map((entry) => entry.iterationId)).toEqual(['i3', 'i1', 'i1', 'i9']);
     expect(merged.map((entry) => entry.turn)).toEqual([42, 41, 41, 3]);
+  });
+});
+
+describe('source code', () => {
+  it.each([
+    ['application/octet-stream', 'council_api_przewodnik.py', true],
+    ['text/x-python', 'tool.py', true],
+    ['text/plain', 'main.rs', true],
+    [undefined, 'App.tsx', true],
+    ['text/markdown', 'notes.md', false],
+    ['text/html', 'page.html', false],
+    ['application/pdf', 'tool.py', false],
+    ['application/octet-stream', 'model.bin', false],
+  ])('reads type %s and name %s as code: %s', (media, name, expected) => {
+    expect(isCodeMedia(media, name)).toBe(expected);
+  });
+
+  it('opens a recorded .py file as a document, not a plain file', () => {
+    const py = { index: 0, filename: 'council_api_przewodnik.py', media_type: 'application/octet-stream' };
+    expect(attachmentIsDoc(py)).toBe(true);
+    expect(artifactKind(py)).toBe('doc');
+    expect(docKindLabel(py.media_type, py.filename)).toBe('PY');
   });
 });

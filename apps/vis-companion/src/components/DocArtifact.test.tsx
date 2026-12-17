@@ -363,6 +363,26 @@ describe('DocPreview', () => {
     expect(html).not.toContain('60vh');
   });
 
+  // Reported: an attached .py read as "application/octet-stream" with no content.
+  it('reads code stored as generic bytes as code, never in a frame', async () => {
+    vi.stubGlobal('fetch', async () => new Response('def hello():\n    return 1\n'));
+    const user = userEvent.setup();
+    render(
+      <DocPreview
+        name="council_api_przewodnik.py"
+        mime="application/octet-stream"
+        sizeLabel="22.0KB"
+        url="blob:x"
+        failed={false}
+        onNeeded={() => undefined}
+      />,
+    );
+    await user.click(screen.getAllByRole('button')[0]);
+    await waitFor(() => expect(document.body.textContent).toContain('def hello'));
+    expect(document.querySelector('iframe')).toBeNull();
+    expect(document.querySelector('.text-code-syntax-keyword')?.textContent).toBe('def');
+  });
+
 });
 
 // Reported ("I love 4"): every document artifact was its own framed card with its own
