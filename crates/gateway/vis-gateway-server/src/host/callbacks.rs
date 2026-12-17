@@ -115,6 +115,11 @@ const CALLS: &[(&str, &[&str], &str)] = &[
         &[],
         "List the active sessions of the group.",
     ),
+    (
+        "council.owners",
+        &[],
+        "Name the sessions that changed paths in this workspace: candidates with source and confidence, never one culprit.",
+    ),
 ];
 
 /// List the secrets of the session. No value comes back.
@@ -166,7 +171,7 @@ fn secret_bindings() -> Vec<ToolBinding> {
 fn council_call(name: &str, council: bool, subagents: bool) -> bool {
     match name {
         "council.publish" | "council.read" | "council.threads" | "council.get"
-        | "council.members" => council,
+        | "council.members" | "council.owners" => council,
         _ => subagents && CALLS.iter().any(|(call, _, _)| *call == name),
     }
 }

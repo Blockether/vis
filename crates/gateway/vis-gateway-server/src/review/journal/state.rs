@@ -120,6 +120,23 @@ impl Store {
         git
     }
 
+    /// Git in this workspace, or None when Git is missing or the workspace is no work tree.
+    pub(super) fn work_tree(&self, deadline: Instant) -> io::Result<Option<WorkTree<'_>>> {
+        let tree = WorkTree {
+            store: self,
+            runtime: tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?,
+            deadline,
+        };
+        let inside = match tree.run(&["rev-parse", "--is-inside-work-tree"]) {
+            Ok(output) => output.status.success() && output.stdout == b"true\n",
+            Err(error) if missing(&error) => false,
+            Err(error) => return Err(error),
+        };
+        Ok(inside.then_some(tree))
+    }
+
     fn git_paths(&self, path: &str, deadline: Instant) -> io::Result<Option<Vec<u8>>> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -346,6 +363,26 @@ impl Store {
             safe::remove(&dir, &name)?;
         }
         Ok(true)
+    }
+}
+
+pub(super) struct WorkTree<'a> {
+    store: &'a Store,
+    runtime: tokio::runtime::Runtime,
+    deadline: Instant,
+}
+
+impl WorkTree<'_> {
+    /// Run one Git command in the workspace before the deadline.
+    pub(super) fn run(&self, args: &[&str]) -> io::Result<Output> {
+        safe::check_deadline(self.deadline)?;
+        self.runtime.block_on(async {
+            tokio::time::timeout_at(
+                self.deadline.into(),
+                self.store.git().args(args).output(),
+            )
+            .await?
+        })
     }
 }
 

@@ -253,6 +253,110 @@ pub async fn members(gw: &Gateway, gid: &str) -> Result<Vec<(Member, SessionFact
     Ok(out)
 }
 
+/// Candidate sessions that changed paths in the workspace of this session.
+/// Only sessions of the same owner in the same Council group are named.
+pub async fn owners(gw: &Gateway, sid: &str, opts: &Map<String, Value>) -> Result<Value, ApiError> {
+    fields(opts, &["group_id", "paths", "revision"])?;
+    let gid = group(gw, sid, opts.get("group_id").and_then(Value::as_str)).await?;
+    let paths = match opts.get("paths").filter(|v| !v.is_null()) {
+        Some(value) => {
+            let items = value
+                .as_array()
+                .ok_or_else(|| field_error(&[], "paths", "type \"array\""))?;
+            if items.is_empty() || items.len() > 256 {
+                return Err(invalid("paths takes 1 to 256 workspace paths"));
+            }
+            Some(
+                items
+                    .iter()
+                    .map(|item| nonempty(item, "paths").map(str::to_owned))
+                    .collect::<Result<Vec<_>, _>>()?,
+            )
+        }
+        None => None,
+    };
+    let revision = opts
+        .get("revision")
+        .filter(|v| !v.is_null())
+        .map(|v| nonempty(v, "revision"))
+        .transpose()?;
+    if revision.is_some_and(|rev| rev.starts_with('-') || rev.len() > 256) {
+        return Err(invalid("revision must be a Git revision, such as HEAD or a commit"));
+    }
+    let store = &gw.services().store;
+    let facts = store
+        .session_scope(sid.into())
+        .await?
+        .ok_or_else(|| error(404, "group-not-found", "Unknown session"))?;
+    let root = facts.root.clone().filter(|r| !r.is_empty()).ok_or_else(|| {
+        error(409, "no-workspace", "council.owners needs a session with a workspace folder")
+    })?;
+    let review =
+        gw.services().review.clone().ok_or_else(|| {
+            error(409, "unavailable", "Review journals are not available in this gateway")
+        })?;
+    let mut sessions = Vec::new();
+    for other in store.session_list(Default::default()).await? {
+        if other.session.owner_id != facts.session.owner_id {
+            continue;
+        }
+        let Some(other_root) = other.root.clone().filter(|r| !r.is_empty()) else {
+            continue;
+        };
+        if session_group(gw, &other).await?.as_deref() == Some(gid.as_str()) {
+            sessions.push((other.session.id, other_root));
+        }
+    }
+    review
+        .owners(root, sessions, paths, revision.map(str::to_owned))
+        .await
+}
+
+/// The sessions to ping for `ping={"paths": [...]}`: other owners, not own subagents.
+async fn path_targets(
+    gw: &Gateway,
+    sid: &str,
+    ping: &Map<String, Value>,
+    group_id: Option<&Value>,
+) -> Result<Vec<String>, ApiError> {
+    if ping.keys().any(|key| key != "paths") || !ping.contains_key("paths") {
+        return Err(invalid(
+            "ping takes \"all\", a list of session ids, or {\"paths\": [path, ...]}",
+        ));
+    }
+    let mut query = Map::from_iter([("paths".to_owned(), ping["paths"].clone())]);
+    if let Some(gid) = group_id {
+        query.insert("group_id".into(), gid.clone());
+    }
+    let rows = owners(gw, sid, &query).await?;
+    let mut targets = Vec::new();
+    for id in rows
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row["session_id"].as_str())
+        .filter(|id| *id != sid)
+    {
+        let child = gw
+            .services()
+            .store
+            .agent_get(id.into())
+            .await?
+            .is_some_and(|row| row["parent_id"] == sid || row["leader_id"] == sid);
+        if !child && !targets.iter().any(|t| t == id) {
+            targets.push(id.to_owned());
+        }
+    }
+    if targets.is_empty() {
+        return Err(error(
+            409,
+            "invalid-recipient",
+            "No other session in this Council group changed these paths. Name the sessions to ping: ping=[session_id, ...].",
+        ));
+    }
+    Ok(targets)
+}
+
 pub async fn get(gw: &Gateway, gid: &str, id: i64) -> Result<Value, ApiError> {
     gw.services()
         .store
@@ -730,6 +834,8 @@ async fn publish_inner(
     let all = opts.get("ping").is_some_and(|v| v == "all");
     if wake {
         targets.push(sid.to_string());
+    } else if let Some(ping) = opts.get("ping").and_then(Value::as_object) {
+        targets = path_targets(gw, sid, ping, opts.get("group_id")).await?;
     } else if let Some(ping) = opts.get("ping").filter(|_| !all) {
         for id in ping
             .as_array()

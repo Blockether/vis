@@ -85,6 +85,35 @@ print(await council.members())
 | `council.members()` | Uses `session_id`. Running, queued, and tool-waiting sessions count as active. Held queues show `held`. Opening a session in the UI leaves its state alone. |
 | `group_id` | Only `ctx["council"]["group"]` is accepted. |
 
+### Find who changed a file
+
+`council.owners(paths)` names the sessions that changed paths in this workspace. It works in
+any folder: with or without Git, and for changes nobody committed.
+
+```python
+for row in await council.owners(["src/parser.rs"]):
+    print(row["session_id"], row["source"], row["confidence"], row["paths"])
+```
+
+Each row is a candidate, never the one culprit. Rows come highest `confidence` first.
+
+| `source` | Evidence |
+|---|---|
+| `journal` | The session's Review journal recorded the change. This is the source of truth. `0.9` when the file still has that content, `0.5` when it changed since. A leader's copy of a child's change is lower. |
+| `revision` | The file at the Git revision has content the session wrote. |
+| `metadata` | The last commit of the file at the revision has a `Vis-Session` trailer naming the session. |
+| `unknown` | No session in scope explains the path. `session_id` is null. |
+
+| Argument | Meaning |
+|---|---|
+| `paths` | Files or folders, relative to the workspace. Omit to list every changed path the journals and Git know. |
+| `revision` | Git revision for the `revision` and `metadata` signals. Default `HEAD`. Needs a Git work tree. |
+
+Only sessions of the same owner in this Council group are named. `last_change_at` is epoch
+milliseconds, or null when unknown. Journals live on this gateway and are kept whole, so sessions on
+another machine are not named. Steps saved before Vis recorded their time have no `last_change_at`.
+An edit made outside Vis, such as in your editor, has no session: it shows as `unknown`. To tell those sessions, publish with `ping={"paths": [...]}`.
+
 ### Ask another session
 
 Include the question, files or revision, checks run, and what you need the answer for.
@@ -199,6 +228,7 @@ child session that ran it.
 | --- | --- |
 | `ping=kids` | Children named by task handles from this session. You can mix handles and session IDs. |
 | `ping=[session_id]` | Named sessions in the group. Use a bare session UUID or `vis_session_id#<uuid>`. |
+| `ping={"paths": [...]}` | Other sessions that `council.owners(paths)` names, not your own children. Refused when there is none. |
 | `ping="all"` | Active top-level sessions, excluding the author. A child also reaches the active members of its own team. Archived sessions stay idle. |
 | No ping | Nobody. Council saves the message, which can still [answer a request](#automatic-replies). |
 

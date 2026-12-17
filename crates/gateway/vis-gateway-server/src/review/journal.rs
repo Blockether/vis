@@ -5,6 +5,8 @@ mod diff;
 #[cfg(unix)]
 mod fs;
 #[cfg(unix)]
+mod owners;
+#[cfg(unix)]
 mod state;
 #[cfg(all(test, unix))]
 mod tests;
@@ -12,8 +14,22 @@ mod tests;
 use serde_json::Value;
 use std::path::Path;
 
+#[cfg(unix)]
+pub(crate) use owners::owners;
+
 #[cfg(not(unix))]
 pub(super) fn apply(_: &Path, _: &Path, _: &str, _: &Value) -> Result<Value, String> {
+    Err("Review journals are not available on this platform.".into())
+}
+
+#[cfg(not(unix))]
+pub(crate) fn owners(
+    _: &Path,
+    _: &Path,
+    _: &[(String, String)],
+    _: Option<&[String]>,
+    _: Option<&str>,
+) -> Result<Value, String> {
     Err("Review journals are not available on this platform.".into())
 }
 
@@ -91,6 +107,21 @@ struct Checkpoint {
     label: String,
     owned: bool,
     changes: Changes,
+    /// Epoch milliseconds when the step was recorded. Journals saved before it have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    at: Option<i64>,
+}
+
+/// The label of the copy of a subagent's step in its leader's journal.
+#[cfg(unix)]
+const RELAYED: &str = "Changes of subagents";
+
+#[cfg(unix)]
+fn now_ms() -> Option<i64> {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
 }
 
 #[cfg(unix)]
@@ -133,6 +164,7 @@ impl Journal {
             label: label.into(),
             owned,
             changes,
+            at: now_ms(),
         });
         true
     }
@@ -460,7 +492,7 @@ impl Step {
             record_step(
                 &self.store,
                 leader,
-                "Changes of subagents",
+                RELAYED,
                 &owned,
                 &Changes::new(),
             )?;

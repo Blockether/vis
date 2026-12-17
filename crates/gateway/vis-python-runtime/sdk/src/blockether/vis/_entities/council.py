@@ -13,6 +13,7 @@ from blockether.vis.types import (
     AgentsTimeline,
     CouncilEntryPage,
     CouncilEntryRecord,
+    CouncilOwner,
     CouncilThreadPage,
 )
 
@@ -154,6 +155,22 @@ class Council(Entity):
     @operation("Council.members", kind="method", result=_members)
     def members(self) -> list[CouncilMember]:
         """List the sessions in this council."""
+        ...
+
+    @operation(
+        "Council.owners",
+        kind="method",
+        validate=_request("owners_request", "paths", "revision", contract="council"),
+    )
+    def owners(
+        self, paths: list[str] | None = None, *, revision: str | None = None
+    ) -> list[CouncilOwner]:
+        """Name the sessions that changed paths in this workspace.
+
+        Rows are candidates, never one culprit, highest confidence first.
+        `source` is journal (Review journal), revision (content at the Git
+        revision), metadata (a Vis-Session commit trailer) or unknown.
+        """
         ...
 
     @operation("Council.publish", kind="method", result=_entry)

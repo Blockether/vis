@@ -7,6 +7,7 @@ from blockether.vis._entities._council_tasks import AsyncSubagentTask
 from blockether.vis._entities.council import AgentsTimeline
 from blockether.vis._entities.council import CouncilEntry
 from blockether.vis._entities.council import CouncilMember
+from blockether.vis._entities.council import CouncilOwner
 from blockether.vis._entities.council import CouncilPage
 from blockether.vis._entities.council import CouncilThread
 from blockether.vis._entities.council import Generator
@@ -36,13 +37,16 @@ class Council(Entity):
     @property
     def id(self) -> str: ...
     async def members(self) -> list[CouncilMember]: ...
+    async def owners(
+        self, paths: list[str] | None = ..., *, revision: str | None = ...
+    ) -> list[CouncilOwner]: ...
     async def publish(
         self,
         content: str,
         *,
         thread_id: int | None = ...,
         title: str | None = ...,
-        ping: list[str] | str | None = ...,
+        ping: list[str] | dict[str, list[str]] | str | None = ...,
         idempotency_key: str | None = ...,
         reply_required: bool = ...,
         reply_to: int | None = ...,

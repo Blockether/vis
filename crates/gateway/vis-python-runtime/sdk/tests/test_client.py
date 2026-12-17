@@ -1800,6 +1800,16 @@ def test_dedicated_methods_cover_every_public_nonstreaming_operation():
             return 200, [record]
         if route.endswith("/members"):
             return 200, []
+        if route.endswith("/owners"):
+            return 200, [
+                {
+                    "session_id": "other",
+                    "paths": ["a.txt"],
+                    "source": "journal",
+                    "confidence": 0.9,
+                    "last_change_at": 1,
+                }
+            ]
         if route.endswith("/1") or method == "POST":
             return 200, entry
         return 200, {"entries": [], "after": 0, "has_more": False}
@@ -1808,6 +1818,7 @@ def test_dedicated_methods_cover_every_public_nonstreaming_operation():
         client = Client.gateway(url)
         council = _council(client, "example")
         council.members()
+        assert council.owners(["a.txt"], revision="HEAD")[0]["session_id"] == "other"
         council.threads()
         council.read()
         council.get(1)
@@ -1844,6 +1855,8 @@ def test_dedicated_methods_cover_every_public_nonstreaming_operation():
     assert seen == expected
     follow_up = [call for call in calls if call[1].endswith("/council/entries")][-1]
     assert "out.txt" in str(follow_up[3])
+    owners = [call for call in calls if call[1].endswith("/council/owners")][-1]
+    assert "a.txt" in str(owners[3]) and "HEAD" in str(owners[3])
 
 
 @pytest.mark.parametrize(

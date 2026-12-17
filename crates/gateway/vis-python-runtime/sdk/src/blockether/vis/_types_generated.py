@@ -3719,6 +3719,17 @@ class CouncilMemberRecord(TypedDict):
 CouncilMembers: TypeAlias = list[CouncilMemberRecord]
 
 
+class CouncilOwner(TypedDict):
+    session_id: str | None
+    paths: list[str]
+    source: Literal["journal", "revision", "metadata", "unknown"]
+    confidence: float
+    last_change_at: int | None
+
+
+CouncilOwners: TypeAlias = list[CouncilOwner]
+
+
 class CouncilThreadRecord(TypedDict):
     thread_id: CouncilEntryId
     title: str
@@ -6230,6 +6241,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/sessions/:sid/client-calls/:call_id/result": "EmptyObject",
     "POST /v1/sessions/:sid/council/changed": "CouncilWatchTask",
     "POST /v1/sessions/:sid/council/entries": "CouncilEntryRecord",
+    "POST /v1/sessions/:sid/council/owners": "CouncilOwners",
     "POST /v1/sessions/:sid/council/wake": "CouncilEntryRecord",
     "POST /v1/sessions/:sid/drain-queue": "TurnQueueStep",
     "POST /v1/sessions/:sid/forks": "SessionWrapped",

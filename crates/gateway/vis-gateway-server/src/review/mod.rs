@@ -59,6 +59,30 @@ impl ReviewHost for Review {
             Ok(view)
         })
     }
+
+    fn owners<'a>(
+        &'a self,
+        root: String,
+        sessions: Vec<(String, String)>,
+        paths: Option<Vec<String>>,
+        revision: Option<String>,
+    ) -> ApiFuture<'a, Value> {
+        Box::pin(async move {
+            let home = self.home.clone();
+            tokio::task::spawn_blocking(move || {
+                journal::owners(
+                    &home,
+                    Path::new(&root),
+                    &sessions,
+                    paths.as_deref(),
+                    revision.as_deref(),
+                )
+            })
+            .await
+            .map_err(|e| ApiError::new(500, "review", e.to_string()))?
+            .map_err(invalid)
+        })
+    }
 }
 
 fn snapshot(home: &Path, root: &Path, sid: &str, input: &Value) -> Result<Value, String> {

@@ -40,6 +40,19 @@
                 "type": "string",
                 "minLength": 1
               }
+            },
+            {
+              "$comment": "Ping the other sessions that changed these paths, as council.owners names them.",
+              "type": "object",
+              "properties": {
+                "paths": {
+                  "$ref": "#/$defs/owners_request/properties/paths"
+                }
+              },
+              "required": [
+                "paths"
+              ],
+              "additionalProperties": false
             }
           ]
         },
@@ -138,6 +151,83 @@
       },
       "required": [
         "entry_id"
+      ],
+      "additionalProperties": false
+    },
+    "owners_request": {
+      "type": "object",
+      "properties": {
+        "paths": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "minItems": 1,
+          "maxItems": 256,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "revision": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "group_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "owner": {
+      "$comment": "One candidate. session_id is null when no session in scope explains the paths.",
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "source": {
+          "enum": [
+            "journal",
+            "revision",
+            "metadata",
+            "unknown"
+          ]
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "last_change_at": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "session_id",
+        "paths",
+        "source",
+        "confidence",
+        "last_change_at"
       ],
       "additionalProperties": false
     },

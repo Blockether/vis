@@ -188,6 +188,7 @@ const COUNCIL_READS: &[CouncilRead] = &[
     ),
     ("council.get", &["entry_id"], &["group_id"]),
     ("council.members", &[], &["group_id"]),
+    ("council.owners", &[], &["group_id", "paths", "revision"]),
 ];
 
 pub fn council_read_options(name: &str) -> Option<&'static [&'static str]> {

@@ -69,7 +69,8 @@
 - Lint count went down -> `cargo run --bin vis-lint-ratchet -- --lower` in the same commit.
 - `bin/check` ends with `NOT RUN: ...` -> name those checks; never report "all checks pass".
 - Check or hook fails -> fix the cause; never `--no-verify`. Fails in code you did not touch -> name the
-  file and the check in the answer and tell its owner in Council.
+  file and the check in the answer; `council.owners([path])` names who changed it, then
+  `council.publish(..., ping={"paths": [path]})` tells them.
 
 ## Commits and Council
 - Commit -> `type(scope): summary` under 72 characters, trailer `Vis-Session: <full session uuid>`, no
@@ -80,7 +81,7 @@
 - `git pull` refuses an untracked file -> `git show origin/main:<path> | cmp - <path>`; same: delete it
   and pull; different: ask the person.
 - Your push moves or deletes a file that another session edits -> `council.publish` with the path and the
-  step it needs, `ping="all"`.
+  step it needs, `ping={"paths": [path]}`.
 
 ## Writing
 - Docs, comments, commits -> short words, short sentences, nothing the reader does not need.
