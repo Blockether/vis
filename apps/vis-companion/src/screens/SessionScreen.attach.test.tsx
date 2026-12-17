@@ -221,6 +221,35 @@ it('retries a failed history read on the next completion', async () => {
   expect(turnTrace).toHaveBeenCalledTimes(2);
 });
 
+it('reveals a split digest with its head, without delaying the live step', async () => {
+  const subscriptions = subscriptionHub();
+  const tid = 'split-digest';
+  const steps = Array.from({ length: 40 }, (_, i) => ({
+    position: i + 1, id: `step-${i}`, run: { head: 1, kind: 'steps' },
+    assistant_prose: i === 0 ? 'Full note' : undefined, forms: [{ op: 'bash', stdout: 'ok' }],
+  }));
+  let finish!: () => void;
+  const turnTrace = vi.fn(() => new Promise((resolve) => { finish = () => resolve(steps); }));
+  const { container } = renderSessionScreen({ subscriptions, client: {
+    turnTrace,
+    transcript: async () => [{ turn_id: tid, status: 'running', iterations: steps.slice(-8),
+      iterations_offset: 32, iterations_total: 40 }],
+  } });
+  await act(async () => subscriptions.emit(attached('s1', { turn: {
+    turn_id: tid, iteration: 41, is_truncated: false, frames: [
+      { type: 'turn.started', turn_id: tid, request: 'Keep working' },
+      { type: 'iteration.completed', turn_id: tid, iteration: 41, assistant_prose: 'Current note' },
+    ],
+  } })));
+  expect(screen.getByText('Current note')).toBeVisible();
+  expect(container.querySelector('[data-step-digest]')).toBeNull();
+  await act(async () => finish());
+  expect(screen.getByText('Full note')).toBeVisible();
+  expect(container.querySelectorAll('[data-step-digest]')).toHaveLength(1);
+  expect(screen.getByText('Current note')).toBeVisible();
+  expect(turnTrace).toHaveBeenCalledTimes(1);
+});
+
 it('shows a partial step and reads it from the trace after it ends', async () => {
   const subscriptions = subscriptionHub();
   const turnTrace = vi.fn(async () => [{ position: 1, assistant_prose: 'The full stored step' }]);

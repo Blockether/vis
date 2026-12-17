@@ -3773,6 +3773,8 @@ function iterationAttachment(
   };
 }
 
+export const TraceGrowthContext = createContext<(() => void) | null>(null);
+
 export const IterationTrace = memo(function IterationTrace({
   iterations,
   answered = NOTHING_ANSWERED,
@@ -3868,6 +3870,12 @@ export const IterationTrace = memo(function IterationTrace({
   // paint, then let the frame queue handle only the older, offscreen prefix.
   const rail = useRef<HTMLDivElement>(null);
   const mounted = segments.length - hidden;
+  const onGrowth = useContext(TraceGrowthContext);
+  const previousHidden = useRef(hidden);
+  useLayoutEffect(() => {
+    if (hidden < previousHidden.current || shifted) onGrowth?.();
+    previousHidden.current = hidden;
+  }, [hidden, onGrowth, shifted]);
   useLayoutEffect(() => {
     let held = hidden;
     if (held && mounted < SEGMENT_VIEWPORT_LIMIT && rail.current) {

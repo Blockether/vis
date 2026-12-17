@@ -20,6 +20,7 @@ import {
 import {
   AssistantMessage,
   ProviderSettingsContext,
+  TraceGrowthContext,
   earlierStepsPendingInView,
   transcriptEnterClass,
   UserMessage,
@@ -2433,6 +2434,14 @@ export function SessionScreen({
     [syncJump],
   );
 
+  // A trace can grow in a child commit before the resize observer runs.
+  const followTraceGrowth = useCallback(() => {
+    const viewport = scrollRef.current;
+    if (!viewport || !followingRef.current || readerOwnsScroll() || submitScrollActiveRef.current ||
+        isViewportRotating() || rotationRestorePendingRef.current) return;
+    if (followEnd(viewport)) correctedTopRef.current = viewport.scrollTop;
+  }, []);
+
   // A reader who is following when a turn ENDS has to be carried across the whole
   // handover. The content observer is the only thing that re-pins them, and it stands
   // down for the reader's gesture grace — so a nudge of the wheel while the bubble is
@@ -2984,6 +2993,7 @@ export function SessionScreen({
     sid: string; tid: string; before: number; replace: ReadonlySet<number>;
   } | null>(null);
   const pendingPrefix = useRef<typeof prefixRead>(null);
+  const [openingPrefix, setOpeningPrefix] = useState<typeof prefixRead>(null);
   useEffect(() => {
     if (!prefixRead || prefixRead.sid !== sid) return;
     const held = runningTurnRef.current;
@@ -2993,9 +3003,14 @@ export function SessionScreen({
       const position = step.position ?? 0;
       return !step.partial && position > 0 && position < before ? [position] : [];
     }));
-    if (complete.size === before - 1 && [...replace].every((position) => complete.has(position))) return;
+    const reveal = () => setOpeningPrefix((held) => held === prefixRead ? null : held);
+    if (complete.size === before - 1 && [...replace].every((position) => complete.has(position))) {
+      reveal();
+      return;
+    }
     const controller = new AbortController();
     pendingPrefix.current = prefixRead;
+    const timer = window.setTimeout(reveal, OPENING_RAMP_MAX_MS);
     void client.turnTrace(sid, tid, controller.signal).then((rows) => {
       if (controller.signal.aborted || runningTurnRef.current?.id !== tid) return;
       updateRunningTurn((turn) => turn?.id === tid ? mergeStoredPrefix(turn, rows, before, replace) : turn);
@@ -3005,9 +3020,13 @@ export function SessionScreen({
       }
       subscriptions.recovery(sid)?.proveSteps(tid, complete);
     }).catch(() => undefined).finally(() => {
-      if (!controller.signal.aborted) pendingPrefix.current = null;
+      if (controller.signal.aborted) return;
+      window.clearTimeout(timer);
+      pendingPrefix.current = null;
+      reveal();
     });
     return () => {
+      window.clearTimeout(timer);
       pendingPrefix.current = null;
       controller.abort();
     };
@@ -3905,6 +3924,9 @@ export function SessionScreen({
         prefix = next?.id && snapshot.turn && snapshot.turn.iteration > 1
           ? { sid, tid: next.id, before: snapshot.turn.iteration, replace: new Set(next.iterations.flatMap((row) =>
             row.partial && row.position !== undefined && row.position < snapshot.turn!.iteration ? [row.position] : [])) } : null;
+        // The opening page can cut through a digest. Wait for its head, not
+        // for the live step. Never hide history already shown on reconnect.
+        setOpeningPrefix(held?.id === next?.id ? null : prefix);
         setPrefixRead(prefix);
         if (snapshot.turn?.is_truncated) elidedSteps.add(snapshot.turn.iteration);
         for (const frame of snapshot.turn?.frames ?? []) {
@@ -4082,6 +4104,7 @@ export function SessionScreen({
     visibleTurnCount,
     hydratedTurnCount,
     runningTurn?.id,
+    openingPrefix,
     scrollToEnd,
     pinToEnd,
     revealWhenSettled,
@@ -5635,12 +5658,13 @@ export function SessionScreen({
     [preservedTurns, hasRunningTurn, runningTurnId, turnsFresh],
   );
   // The attach owns the open step. The stored row can fill earlier steps.
-  const paintedRunningTurn = useMemo(
-    () =>
-      runningTurn &&
-      withStoredSteps(runningTurn, turns.find((turn) => turn.turn_id === runningTurn.id)),
-    [runningTurn, turns],
-  );
+  const paintedRunningTurn = useMemo(() => {
+    if (!runningTurn) return null;
+    const row = turns.find((turn) => turn.turn_id === runningTurn.id);
+    if (row?.iterations_offset && openingPrefix === prefixRead && openingPrefix?.sid === sid &&
+        openingPrefix.tid === runningTurn.id) return runningTurn;
+    return withStoredSteps(runningTurn, row);
+  }, [runningTurn, turns, openingPrefix, prefixRead, sid]);
   // A retained finished turn holds the window slot its row takes when it lands, so
   // neither its retention nor that landing moves the oldest row on screen.
   const settlingShown = !!settlingTurn?.id && !settledTurnRow(turns, settlingTurn.id);
@@ -7152,7 +7176,9 @@ export function SessionScreen({
 
                   {settlingRow}
 
-                  {liveRow}
+                  <TraceGrowthContext.Provider value={followTraceGrowth}>
+                    {liveRow}
+                  </TraceGrowthContext.Provider>
                 </>
               </div>
             </div>
