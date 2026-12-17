@@ -95,7 +95,7 @@ export function SessionLink({ sid, label }: { sid: string; label: string }) {
         open(sid);
       }}
     >
-      {withMark(<BrandLogo className="mr-[0.3em] inline-block h-[1em] w-auto align-[-0.125em]" />, title || label)}
+      {withMark(<BrandLogo icon className={LINK_MARK} />, title || label)}
     </a>
   );
 }

@@ -469,7 +469,7 @@ describe('ComposerEditor', () => {
     editor.focus();
     fireEvent.paste(editor, { clipboardData: { files: [], getData: () => `See ${marker}` } });
     const link = view.getByRole('link', { name: 'Session links' });
-    expect(link.querySelector('img')).not.toBeNull();
+    expect(link.querySelector('img')?.getAttribute('src')).toBe('/vis-logo.png');
     expect(editor.value).toBe(`See ${marker}`);
     expect(editor.selectionStart).toBe(editor.value.length);
     fireEvent.click(link);
