@@ -399,7 +399,7 @@ impl Shells {
                 command,
                 &json!({"timeout_ms":wait}),
                 "shell_id",
-                (wait * 1000.0) as u64,
+                wait,
                 cancel,
             )?;
             let mut row = service_shape(row);
