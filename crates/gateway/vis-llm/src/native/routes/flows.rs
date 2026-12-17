@@ -22,6 +22,8 @@ enum Kind {
 }
 pub(super) struct Flow {
     owner: String,
+    /// The fallback account that signs in; `None` is the primary.
+    account: Option<String>,
     end: i64,
     kind: Kind,
     job: Option<Job>,
@@ -96,9 +98,50 @@ impl Routes {
             .ok_or_else(flow_error)
     }
     pub(super) async fn start(&self, id: &str, input: &Value) -> Result<Value, ApiError> {
+        self.start_account(id, None, input).await
+    }
+    /// The account of a live flow; `None` is the primary.
+    fn flow_account(&self, id: &str) -> Option<String> {
+        self.flows.borrow().get(id).and_then(|f| f.account.clone())
+    }
+    /// Finish, poll or cancel a flow through the path of one account. A flow
+    /// of another provider or account is unknown there.
+    pub(super) async fn account_flow(
+        &self,
+        op: ProviderOp,
+        id: &str,
+        account: Option<&str>,
+        input: &Value,
+    ) -> Result<Value, ApiError> {
+        let mine = text(&input["flow_id"]).is_some_and(|flow| {
+            self.flows
+                .borrow()
+                .get(flow)
+                .is_some_and(|f| f.owner == id && f.account.as_deref() == account)
+        });
+        match op {
+            ProviderOp::AuthCancel if !mine => Ok(json!({"status":"cancelled"})),
+            ProviderOp::AuthCancel => Ok(self.cancel(input)),
+            _ if !mine => Err(flow_error()),
+            ProviderOp::AuthPoll => self.poll(input),
+            _ => self.complete_manual(input).await,
+        }
+    }
+    /// Start a sign-in of one account of `id`; `None` is the primary.
+    pub(super) async fn start_account(
+        &self,
+        id: &str,
+        account: Option<&str>,
+        input: &Value,
+    ) -> Result<Value, ApiError> {
         let console = console_purpose(input)?;
+        if account.is_some() && console {
+            return Err(no_console());
+        }
         let _guard = self.mutation.lock().await;
-        self.cancel_owner(id);
+        self.flows
+            .borrow_mut()
+            .retain(|_, f| f.owner != id || f.account.as_deref() != account);
         self.flows
             .borrow_mut()
             .retain(|_, f| f.end > self.time.wall_ms());
@@ -201,6 +244,11 @@ impl Routes {
                 };
                 Kind::Pkce(a, challenge)
             }
+        } else if account.is_some() && auth::key_book(id).is_none() {
+            return Err(sdk_error(
+                "auth-unsupported",
+                "Only the primary account of this provider takes a key.",
+            ));
         } else {
             result["kind"] = json!("api-key");
             api_key_prompt(&mut result);
@@ -228,6 +276,7 @@ impl Routes {
             flow_id,
             Flow {
                 owner: id.into(),
+                account: account.map(str::to_owned),
                 end,
                 kind,
                 job,
@@ -238,6 +287,7 @@ impl Routes {
     /// Start the Alibaba Cloud sign-in of the console site of `id`. Both plans
     /// of a site share it.
     async fn start_console(&self, id: &str) -> Result<Value, ApiError> {
+        let account: Option<&str> = None;
         let site = self.console_site_of(id).ok_or_else(no_console)?;
         let entropy: &dyn EntropyPort = self.time.as_ref();
         let challenge = Pkce::new(entropy).map_err(|_| failed())?;
@@ -270,6 +320,7 @@ impl Routes {
             flow_id,
             Flow {
                 owner: id.into(),
+                account: account.map(str::to_owned),
                 end,
                 kind: Kind::Console(site, challenge),
                 job,
@@ -419,9 +470,18 @@ impl Routes {
             ));
         }
         match &kind {
-            Kind::ApiKey => {
-                self.save_key(&owner, Some(value.into())).await?;
-            }
+            Kind::ApiKey => match self.flow_account(id) {
+                Some(account) => {
+                    self.credentials
+                        .save_key(&owner, &account, Some(value))
+                        .await
+                        .map_err(|_| failed())?;
+                    self.flush_account(&owner, &account);
+                }
+                None => {
+                    self.save_key(&owner, Some(value.into())).await?;
+                }
+            },
             Kind::Pkce(a, challenge) => {
                 self.finish_pkce(id, &owner, *a, challenge, value).await?;
             }
@@ -467,8 +527,9 @@ impl Routes {
             })?;
         let token = self.token(a, request).await?;
         self.flow(flow)?;
+        let account = self.flow_account(flow);
         self.credentials
-            .save_oauth(a, None, &token)
+            .save_oauth(a, account.as_deref(), &token)
             .await
             .map(|_| ())
             .map_err(|_| failed())
@@ -531,8 +592,9 @@ impl Routes {
             {
                 DevicePoll::Authorized(token) => {
                     self.flow(id)?;
+                    let account = self.flow_account(id);
                     self.credentials
-                        .save_copilot(None, &token)
+                        .save_copilot(account.as_deref(), &token)
                         .await
                         .map_err(|_| failed())?;
                     self.settle(id, &owner);
@@ -548,8 +610,9 @@ impl Routes {
                         .token(a, grant.exchange(&client).map_err(|_| failed())?)
                         .await?;
                     self.flow(id)?;
+                    let account = self.flow_account(id);
                     self.credentials
-                        .save_oauth(a, None, &token)
+                        .save_oauth(a, account.as_deref(), &token)
                         .await
                         .map_err(|_| failed())?;
                     self.settle(id, &owner);
@@ -559,6 +622,29 @@ impl Routes {
             }
         };
         Ok(Some(device.interval_ms.saturating_add(extra)))
+    }
+    /// Sign out of one fallback account. Its row and id stay.
+    pub(super) async fn logout_account(
+        &self,
+        id: &str,
+        account: &str,
+        input: &Value,
+    ) -> Result<Value, ApiError> {
+        if console_purpose(input)? {
+            return Err(no_console());
+        }
+        let _guard = self.mutation.lock().await;
+        self.flows
+            .borrow_mut()
+            .retain(|_, f| f.owner != id || f.account.as_deref() != Some(account));
+        let cleared = if adapter(id).is_some() {
+            self.credentials.logout(id, Some(account)).await
+        } else {
+            self.credentials.save_key(id, account, None).await
+        }
+        .map_err(|_| upstream("logout-failed", "Could not remove the provider sign-in."))?;
+        self.flush_account(id, account);
+        Ok(json!({"status":if cleared {"logged-out"} else {"not-authenticated"}}))
     }
     pub(super) async fn logout(&self, id: &str, input: &Value) -> Result<Value, ApiError> {
         let console = console_purpose(input)?;

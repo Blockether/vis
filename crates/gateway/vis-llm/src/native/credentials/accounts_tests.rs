@@ -403,3 +403,49 @@ async fn an_anthropic_organization_id_never_merges_two_accounts() {
     assert_eq!(second, OTHER);
     assert_eq!(creds.accounts("anthropic-coding-plan").len(), 2);
 }
+
+#[tokio::test]
+async fn a_fallback_key_is_saved_and_cleared_in_its_own_file() {
+    let home = tempfile::tempdir().unwrap();
+    let creds = credentials(home.path());
+    let mut config = ProviderConfig::default();
+    config.accounts.insert(
+        "openrouter".into(),
+        vec![
+            AccountEntry {
+                account: legacy_id("openrouter"),
+                label: "work".into(),
+            },
+            AccountEntry {
+                account: OTHER.into(),
+                label: "private".into(),
+            },
+        ],
+    );
+    creds.configure(config);
+    assert!(
+        creds
+            .save_key("openrouter", OTHER, Some("two"))
+            .await
+            .unwrap()
+    );
+    let path = accounts::file(home.path(), "openrouter", OTHER);
+    assert_eq!(mode(&path), 0o600);
+    let resolved = creds
+        .resolve_account_of("openrouter", Some(OTHER), None)
+        .await
+        .unwrap();
+    assert_eq!(resolved.credential.as_deref(), Some("two"));
+    assert!(!accounts::file(home.path(), "openrouter", &legacy_id("openrouter")).exists());
+    assert!(creds.save_key("openrouter", OTHER, None).await.unwrap());
+    assert!(!path.exists());
+    assert!(!creds.save_key("openrouter", OTHER, None).await.unwrap());
+    assert!(matches!(
+        creds.save_key("openai-codex", OTHER, Some("k")).await,
+        Err(CredentialError::Missing)
+    ));
+    assert!(matches!(
+        creds.save_key("openrouter", "../x", Some("k")).await,
+        Err(CredentialError::Missing)
+    ));
+}

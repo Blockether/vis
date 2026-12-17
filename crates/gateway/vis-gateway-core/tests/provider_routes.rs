@@ -10,6 +10,14 @@ use vis_gateway_core::{
 use vis_testkit::assert_schema;
 
 const SID: &str = "00000000-0000-4000-8000-000000000033";
+const ACCOUNT: &str = "9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
+
+fn fixture() -> Value {
+    serde_json::from_str(include_str!(
+        "../../../../contract/fixtures/provider-accounts.json"
+    ))
+    .unwrap()
+}
 
 #[derive(Default)]
 struct Host {
@@ -50,6 +58,7 @@ impl ProviderRoutes for Host {
                 ProviderOp::Select => {
                     json!({"providers":[]})
                 }
+                ProviderOp::AddAccount => fixture()["row"]["accounts"][1].clone(),
             })
         })
     }
@@ -361,4 +370,102 @@ fn a_missing_session_with_model_include_is_not_found() {
         let response = ready(g.handle(request("GET", &path, Value::Null)));
         assert_eq!(response.status, 404);
     }
+}
+
+#[test]
+fn account_routes_name_the_account_and_refuse_unknown_ids() {
+    for account in fixture()["row"]["accounts"].as_array().unwrap() {
+        assert_schema("gateway", "provider_account", account);
+    }
+    let (g, host) = gateway();
+    let base = format!("/v1/providers/openai-codex/accounts/{ACCOUNT}");
+    let added = success(
+        &g,
+        request(
+            "POST",
+            "/v1/providers/openai-codex/accounts",
+            fixture()["add"].clone(),
+        ),
+        "provider_account",
+    );
+    assert_eq!(added["label"], "private");
+    for (method, tail, body, schema) in [
+        (
+            "POST",
+            "auth/start",
+            json!({"purpose":"console"}),
+            "provider_auth",
+        ),
+        ("POST", "auth/poll", json!({"flow_id":"f"}), "provider_auth"),
+        (
+            "POST",
+            "auth/complete",
+            json!({"flow_id":"f","api_key":"k"}),
+            "provider_auth",
+        ),
+        (
+            "POST",
+            "auth/cancel",
+            json!({"flow_id":"f"}),
+            "provider_auth",
+        ),
+        ("POST", "logout", json!({}), "provider_auth"),
+        ("GET", "limits", Value::Null, "provider_limits"),
+        ("GET", "status", Value::Null, "provider_status"),
+    ] {
+        success(&g, request(method, &format!("{base}/{tail}"), body), schema);
+    }
+    let calls = host.calls.borrow().clone();
+    assert_eq!(
+        calls,
+        [
+            (ProviderOp::AddAccount, json!({"label":"private"})),
+            (
+                ProviderOp::AuthStart,
+                json!({"purpose":"console","account":ACCOUNT})
+            ),
+            (
+                ProviderOp::AuthPoll,
+                json!({"flow_id":"f","account":ACCOUNT})
+            ),
+            (
+                ProviderOp::AuthComplete,
+                json!({"flow_id":"f","input":"k","account":ACCOUNT})
+            ),
+            (
+                ProviderOp::AuthCancel,
+                json!({"flow_id":"f","account":ACCOUNT})
+            ),
+            (ProviderOp::Logout, json!({"account":ACCOUNT})),
+            (ProviderOp::Limits, json!({"account":ACCOUNT})),
+            (ProviderOp::Status, json!({"account":ACCOUNT})),
+        ]
+    );
+    for bad in ["NOPE", "9B8A7C6D-5E4F-4A3B-8C2D-1E0F9A8B7C6D", "..%2Fx"] {
+        let res = ready(g.handle(request(
+            "GET",
+            &format!("/v1/providers/openai-codex/accounts/{bad}/status"),
+            Value::Null,
+        )));
+        assert_eq!(res.status, 404, "{bad}");
+        assert_eq!(value(&res)["error"]["type"], "unknown-account", "{bad}");
+    }
+    let long = "x".repeat(65);
+    for label in [
+        json!(""),
+        json!("  "),
+        json!("a/b"),
+        json!("a@b"),
+        json!(long),
+        json!(7),
+        Value::Null,
+    ] {
+        let res = ready(g.handle(request(
+            "POST",
+            "/v1/providers/openai-codex/accounts",
+            json!({"label":label}),
+        )));
+        assert_eq!(res.status, 400, "{label}");
+    }
+    assert_eq!(host.calls.borrow().len(), calls.len());
 }

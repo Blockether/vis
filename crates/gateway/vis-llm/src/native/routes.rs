@@ -1,4 +1,5 @@
 use crate::native::{
+    accounts::AccountEntry,
     credentials::{NativeCredentials, adapter, random_tag},
     host::{
         BindCallback, ConfigChange, ConfiguredProvider, HostHooks, NativeTime, ProjectProviderRow,
@@ -80,6 +81,9 @@ fn reauthentication_status() -> Value {
         "auth_state":"rejected","is_authenticated":false,
         "error":crate::CredentialError::REAUTHENTICATION_MESSAGE,
     })
+}
+fn signed_out_status() -> Value {
+    json!({"auth_state":"signed_out","is_authenticated":false})
 }
 fn unknown_status() -> Value {
     json!({"auth_state":"unverified","is_authenticated":false})
@@ -174,11 +178,23 @@ impl Routes {
         catalog::parse_models(preset.catalog, code, &body).ok()
     }
     async fn status(&self, def: &Definition) -> Value {
-        if openrouter::stock(def) {
+        self.status_of(def, None).await
+    }
+    /// The sign-in status of one account (`None`: the primary), cached under
+    /// its health key.
+    async fn status_of(&self, def: &Definition, account: Option<&str>) -> Value {
+        if account.is_none() && openrouter::stock(def) {
             self.openrouter_models().await;
             return self.openrouter_status(def).await;
         }
-        let result = self.credentials.resolve(&def.id, None).await;
+        let result = match account {
+            None => self.credentials.resolve(&def.id, None).await,
+            Some(account) => {
+                self.credentials
+                    .resolve_account_of(&def.id, Some(account), None)
+                    .await
+            }
+        };
         let status = match result {
             Ok(resolved)
                 if resolved.credential.is_none()
@@ -217,10 +233,19 @@ impl Routes {
                 }
             }
             Err(crate::CredentialError::ReauthenticationRequired) => reauthentication_status(),
+            Err(crate::CredentialError::Missing) if account.is_some() => signed_out_status(),
             Err(_) => unknown_status(),
         };
-        let status = self.with_console(def, status);
-        self.cache_status(def, status)
+        let Some(account) = account else {
+            let status = self.with_console(def, status);
+            return self.cache_status(def, status);
+        };
+        self.driver.record_probe(
+            router::account_key(&def.id, Some(account)),
+            definition_key(def),
+            status.clone(),
+        );
+        status
     }
     async fn models(&self, def: &Definition, all: bool) -> Value {
         let fresh = self.catalog_at.borrow().get(&def.id).is_some_and(|at| {
@@ -279,32 +304,38 @@ impl Routes {
             })
     }
     async fn usage(&self, def: &Definition, budget: u64) -> Value {
+        self.usage_of(def, None, budget).await
+    }
+    /// The limits report of one account (`None`: the primary). Reports,
+    /// fetches and quota blocks key on the account's health key.
+    async fn usage_of(&self, def: &Definition, account: Option<&str>, budget: u64) -> Value {
+        let key = router::account_key(&def.id, account);
         if let Some(report) = self.local_limits(&def.id) {
             return report;
         }
         if preset(&def.id).is_none() {
             return self.unregistered_report(&def.id);
         }
-        if let Some(entry) = self.reports.borrow().get(&def.id)
+        if let Some(entry) = self.reports.borrow().get(&key)
             && entry.is_fresh(self.time.monotonic_ms())
         {
             return entry.report.clone();
         }
         // Readers that miss together share one upstream call. The first reader's
         // budget bounds it, as the shared `delay` in Vis `cached-report` does.
-        let flight = Rc::clone(self.fetches.borrow_mut().entry(def.id.clone()).or_default());
-        let entry = flight.get_or_init(|| self.fetch_usage(def, budget)).await;
+        let flight = Rc::clone(self.fetches.borrow_mut().entry(key.clone()).or_default());
+        let entry = flight
+            .get_or_init(|| self.fetch_usage(def, account, budget))
+            .await;
         // The first reader back stores the answer. A flush during the fetch drops it.
         let mut fetches = self.fetches.borrow_mut();
         if fetches
-            .get(&def.id)
+            .get(&key)
             .is_some_and(|current| Rc::ptr_eq(current, &flight))
         {
-            fetches.remove(&def.id);
-            self.report_quota(&def.id, entry);
-            self.reports
-                .borrow_mut()
-                .insert(def.id.clone(), entry.clone());
+            fetches.remove(&key);
+            self.report_quota(&key, entry);
+            self.reports.borrow_mut().insert(key, entry.clone());
         }
         entry.report.clone()
     }
@@ -340,10 +371,27 @@ impl Routes {
     async fn usage_credentials(
         &self,
         def: &Definition,
+        account: Option<&str>,
         rejected: Option<&str>,
     ) -> Option<Resolved> {
-        match self.credentials.resolve(&def.id, rejected).await {
+        let resolved = match account {
+            None => self.credentials.resolve(&def.id, rejected).await,
+            Some(account) => {
+                self.credentials
+                    .resolve_account_of(&def.id, Some(account), rejected)
+                    .await
+            }
+        };
+        match resolved {
             Ok(resolved) => Some(resolved),
+            Err(crate::CredentialError::ReauthenticationRequired) if account.is_some() => {
+                self.driver.record_probe(
+                    router::account_key(&def.id, account),
+                    definition_key(def),
+                    reauthentication_status(),
+                );
+                None
+            }
             Err(crate::CredentialError::ReauthenticationRequired) => {
                 self.cache_status(def, reauthentication_status());
                 None
@@ -354,6 +402,7 @@ impl Routes {
     async fn subscription_usage(
         &self,
         def: &Definition,
+        account: Option<&str>,
         mut resolved: Resolved,
         budget: u64,
         wall: i64,
@@ -390,7 +439,7 @@ impl Routes {
             if retry
                 && matches!(code, 401 | 403)
                 && let Some(rejected) = resolved.credential.as_deref()
-                && let Some(fresh) = self.usage_credentials(def, Some(rejected)).await
+                && let Some(fresh) = self.usage_credentials(def, account, Some(rejected)).await
                 && fresh.credential != resolved.credential
             {
                 retry = false;
@@ -411,7 +460,12 @@ impl Routes {
         }
     }
     /// Fetch usage and settle the final answer.
-    async fn fetch_usage(&self, def: &Definition, budget: u64) -> limits::CachedReport {
+    async fn fetch_usage(
+        &self,
+        def: &Definition,
+        account: Option<&str>,
+        budget: u64,
+    ) -> limits::CachedReport {
         let mut ttl = if def.id == "anthropic-coding-plan" {
             limits::CLAUDE_LIMITS_FRESH_MS
         } else {
@@ -419,11 +473,17 @@ impl Routes {
         };
         let wall = self.time.wall_ms();
         let preset = def.preset_or_custom();
-        let report = if let Some((site, access)) = self.console_access(def, preset.base_url) {
+        // The console sign-in belongs to the primary account.
+        let console = account
+            .is_none()
+            .then(|| self.console_access(def, preset.base_url))
+            .flatten();
+        let report = if let Some((site, access)) = console {
             ttl = alibaba_console::LIMITS_FRESH_MS;
             self.console_usage(&def.id, site, &access, budget).await
-        } else if let Some(resolved) = self.usage_credentials(def, None).await {
-            self.subscription_usage(def, resolved, budget, wall).await
+        } else if let Some(resolved) = self.usage_credentials(def, account, None).await {
+            self.subscription_usage(def, account, resolved, budget, wall)
+                .await
         } else {
             limits::key_plan_report(&def.id, false, None, wall)
                 .unwrap_or_else(|| empty_report(&def.id, "unauthenticated", wall))
@@ -431,7 +491,7 @@ impl Routes {
         let last_good = self
             .reports
             .borrow()
-            .get(&def.id)
+            .get(&router::account_key(&def.id, account))
             .and_then(|entry| entry.last_good.clone());
         limits::settle(
             present_report(preset.label, report),
@@ -466,11 +526,17 @@ impl Routes {
                 Probe::Changed => router::Probe::Changed,
                 Probe::None => router::Probe::Cached,
             };
-            if self.driver.needs_probe(&def.id, &definition_key(def), mode) {
-                work.push(Box::pin(async {
-                    self.status(def).await;
-                    self.usage(def, limits::FLEET_LIMITS_BUDGET_MS).await;
-                }));
+            let mut accounts: Vec<Option<String>> = vec![None];
+            accounts.extend(self.fallbacks(&def.id).into_iter().map(Some));
+            for account in accounts {
+                let key = router::account_key(&def.id, account.as_deref());
+                if self.driver.needs_probe(&key, &definition_key(def), mode) {
+                    work.push(Box::pin(async move {
+                        self.status_of(def, account.as_deref()).await;
+                        self.usage_of(def, account.as_deref(), limits::FLEET_LIMITS_BUDGET_MS)
+                            .await;
+                    }));
+                }
             }
         }
         poll_rows(work).await;
@@ -501,16 +567,19 @@ impl Routes {
                     }
                     return wire;
                 }
-                router::fleet_row(
+                let status = self
+                    .driver
+                    .probe_status(&row.id)
+                    .unwrap_or_else(unknown_status);
+                let mut wire = router::fleet_row(
                     row,
                     primary.as_ref(),
                     fallback.as_ref(),
-                    &self
-                        .driver
-                        .probe_status(&row.id)
-                        .unwrap_or_else(unknown_status),
+                    &status,
                     &self.cached(&self.definition(&row.id)),
-                )
+                );
+                wire["accounts"] = self.account_rows(&row.id, &status);
+                wire
             })
             .collect::<Vec<_>>();
         json!({"providers":rows})
@@ -712,6 +781,144 @@ impl Routes {
     }
 }
 
+fn unknown_account() -> ApiError {
+    ApiError::new(
+        404,
+        "unknown-account",
+        "The provider has no account with this id.",
+    )
+}
+
+impl Routes {
+    /// The account that `input` names. `None` is the primary, so a path with
+    /// the primary's id acts exactly like the path without an account.
+    fn account(&self, id: &str, input: &Value) -> Result<Option<String>, ApiError> {
+        let account = input["account"].as_str().ok_or_else(unknown_account)?;
+        if self.lookup(id).is_none() {
+            return Err(unknown(id));
+        }
+        let accounts = self.credentials.ordered_accounts(id);
+        match accounts.iter().position(|a| a.id == account) {
+            Some(0) => Ok(None),
+            Some(_) => Ok(Some(account.to_owned())),
+            None => Err(unknown_account()),
+        }
+    }
+    /// An operation on one fallback account.
+    async fn account_operation(
+        &self,
+        op: ProviderOp,
+        id: &str,
+        account: &str,
+        input: &Value,
+    ) -> Result<Value, ApiError> {
+        let def = self.definition(id);
+        match op {
+            ProviderOp::Status => Ok(json!({"status":self.status_of(&def, Some(account)).await})),
+            ProviderOp::Limits => {
+                Ok(json!({"report":self.usage_of(&def, Some(account), 30_000).await}))
+            }
+            ProviderOp::AuthStart => self.start_account(id, Some(account), input).await,
+            ProviderOp::AuthComplete | ProviderOp::AuthPoll | ProviderOp::AuthCancel => {
+                self.account_flow(op, id, Some(account), input).await
+            }
+            ProviderOp::Logout => self.logout_account(id, account, input).await,
+            _ => Err(unknown_account()),
+        }
+    }
+    async fn add_account(&self, id: &str, input: &Value) -> Result<Value, ApiError> {
+        let label = text(&input["label"])
+            .filter(|l| l.chars().count() <= 64 && !l.contains(['/', '@']))
+            .ok_or_else(|| {
+                sdk_error(
+                    "invalid-input",
+                    "label must be 1 to 64 characters without / or @.",
+                )
+            })?;
+        let _guard = self.mutation.lock().await;
+        if self.lookup(id).is_none() {
+            return Err(unknown(id));
+        }
+        let mut rows: Vec<AccountEntry> = self
+            .credentials
+            .ordered_accounts(id)
+            .into_iter()
+            .map(|a| AccountEntry {
+                account: a.id,
+                label: a.label,
+            })
+            .collect();
+        if rows.iter().any(|row| row.label == label) {
+            return Err(sdk_error(
+                "duplicate-label",
+                "Another account of this provider has this label.",
+            ));
+        }
+        let account = random_tag().map_err(|_| failed_account())?;
+        rows.push(AccountEntry {
+            account: account.clone(),
+            label: label.into(),
+        });
+        self.hooks
+            .change(ConfigChange::Accounts(id.into(), rows.clone()))
+            .await?;
+        let mut config = self.current();
+        config.accounts.insert(id.into(), rows);
+        self.configure(config);
+        Ok(json!({
+            "account":account,"label":label,"provider_account":null,"is_primary":false,
+            "status":signed_out_status(),"limits":null,
+        }))
+    }
+    /// The accounts of a machine row, primary first, with cached status and limits.
+    fn account_rows(&self, id: &str, primary_status: &Value) -> Value {
+        let reports = self.reports.borrow();
+        let rows: Vec<Value> = self
+            .credentials
+            .ordered_accounts(id)
+            .into_iter()
+            .map(|a| {
+                let key = router::account_key(id, (!a.is_primary).then_some(a.id.as_str()));
+                let status = if a.is_primary {
+                    primary_status.clone()
+                } else {
+                    self.driver
+                        .probe_status(&key)
+                        .unwrap_or_else(signed_out_status)
+                };
+                json!({
+                    "account":a.id,"label":a.label,"provider_account":a.provider_account,
+                    "is_primary":a.is_primary,"status":status,
+                    "limits":reports.get(&key).map(|entry| entry.report.clone()),
+                })
+            })
+            .collect();
+        json!(rows)
+    }
+    /// The fallback account ids of `id`, in order.
+    fn fallbacks(&self, id: &str) -> Vec<String> {
+        self.credentials
+            .ordered_accounts(id)
+            .into_iter()
+            .skip(1)
+            .map(|a| a.id)
+            .collect()
+    }
+    /// Drop cached state of one fallback account after its sign-in changed.
+    fn flush_account(&self, id: &str, account: &str) {
+        let key = router::account_key(id, Some(account));
+        self.driver.invalidate(&key);
+        self.reports.borrow_mut().remove(&key);
+        self.fetches.borrow_mut().remove(&key);
+        self.driver.report_quota(&key, 0);
+        self.driver.configure(self.credentials.fleet());
+    }
+}
+
+fn failed_account() -> ApiError {
+    ApiError::new(503, "accounts-unavailable", "Could not add the account.")
+}
+
 fn definition_key(def: &Definition) -> Value {
     json!({"base":def.base_url,"style":def.style.map(|s|s.wire()),"models":def.models.iter().map(|m|&m.name).collect::<Vec<_>>()})
 }
@@ -726,11 +933,20 @@ impl ProviderRoutes for Routes {
     ) -> ApiFuture<'_, Value> {
         Box::pin(async move {
             let id = provider.as_deref().unwrap_or_default();
-            if let Some(result) = self
-                .project_operation(op, id, context.as_deref(), &input)
-                .await?
-            {
-                return Ok(result);
+            // Accounts belong to machine providers; a project provider has none.
+            let account = if input.get("account").is_some() {
+                Some(self.account(id, &input)?)
+            } else {
+                if let Some(result) = self
+                    .project_operation(op, id, context.as_deref(), &input)
+                    .await?
+                {
+                    return Ok(result);
+                }
+                None
+            };
+            if let Some(Some(account)) = &account {
+                return self.account_operation(op, id, account, &input).await;
             }
             match op {
                 ProviderOp::Presets => {
@@ -757,6 +973,7 @@ impl ProviderRoutes for Routes {
                 ProviderOp::ResetCredits => self.reset(id, &input).await,
                 ProviderOp::Catalog => Ok(self.catalog()),
                 ProviderOp::Select => self.select(&input).await,
+                ProviderOp::AddAccount => self.add_account(id, &input).await,
             }
         })
     }
@@ -791,10 +1008,20 @@ impl Routing for Routes {
     fn refresh_limits(&self) -> vis_gateway_core::ports::LocalBoxFuture<'_, ()> {
         Box::pin(async move {
             let defs = self.definitions();
+            // Every account reads its own report, so quota blocks one account.
             let work: Vec<_> = defs
                 .iter()
                 .filter(|def| preset(&def.id).is_some())
-                .map(|def| Box::pin(self.usage(def, limits::FLEET_LIMITS_BUDGET_MS)))
+                .flat_map(|def| {
+                    let mut accounts: Vec<Option<String>> = vec![None];
+                    accounts.extend(self.fallbacks(&def.id).into_iter().map(Some));
+                    accounts.into_iter().map(move |account| {
+                        Box::pin(async move {
+                            self.usage_of(def, account.as_deref(), limits::FLEET_LIMITS_BUDGET_MS)
+                                .await;
+                        })
+                    })
+                })
                 .collect();
             poll_rows(work).await;
         })

@@ -653,6 +653,33 @@ impl NativeCredentials {
         write(&path, &token.file_bytes()).map_err(unavailable)?;
         Ok(id)
     }
+    /// Save or clear the key of a fallback account in its own file.
+    /// Returns whether a file was written or removed.
+    pub(crate) async fn save_key(
+        &self,
+        provider: &str,
+        account: &str,
+        key: Option<&str>,
+    ) -> Result<bool> {
+        let Some(book) = auth::key_book(provider) else {
+            return Err(CredentialError::Missing);
+        };
+        if !accounts::valid_id(account) {
+            return Err(CredentialError::Missing);
+        }
+        let path = self.path(provider, account);
+        let _lock = lock(lock_path(&path)).await?;
+        let existing = read(&path).map_err(unavailable)?;
+        let book = auth::KeyBook { plan: None, ..book };
+        match book.update(
+            existing.as_deref().unwrap_or_default(),
+            key,
+            self.time.wall_ms(),
+        ) {
+            Some(bytes) => write(&path, &bytes).map(|()| true).map_err(unavailable),
+            None => remove(&path).map_err(unavailable),
+        }
+    }
     /// Remove the sign-in of one account (`None`: the primary).
     pub(crate) async fn logout(&self, provider: &str, account: Option<&str>) -> Result<bool> {
         if adapter(provider).is_none() {

@@ -1324,3 +1324,125 @@ async fn codex_catalog_and_picker_hide_crossed_out_models() {
         .unwrap();
     assert_eq!(all["hidden_count"], 0);
 }
+
+#[tokio::test]
+async fn account_routes_add_sign_in_read_and_sign_out_one_account() {
+    let home = tempfile::tempdir().unwrap();
+    let id = "opencode-go";
+    let http = Rc::new(fake::Http::new(
+        |_: &vis_llm_providers::ports::HttpRequest| (200, json!({"data":[]})),
+    ));
+    let changes = Rc::new(Changes::default());
+    let mut options = NativeOptions::new(home.path().to_owned());
+    options.hooks = changes.clone();
+    let hub = vis_llm::native::native_providers_with_http(
+        ProviderConfig {
+            providers: vec![ConfiguredProvider {
+                id: id.into(),
+                api_key: Some("one".into()),
+                ..ConfiguredProvider::default()
+            }],
+            ..ProviderConfig::default()
+        },
+        options,
+        http.clone(),
+    );
+    let call = |op, input: Value| hub.routes.provider(op, Some(id.into()), None, input);
+    let added = call(ProviderOp::AddAccount, json!({"label":"private"}))
+        .await
+        .unwrap();
+    assert_schema("gateway", "provider_account", &added);
+    assert_eq!(added["is_primary"], false);
+    assert_eq!(added["status"]["auth_state"], "signed_out");
+    let account = added["account"].as_str().unwrap().to_owned();
+    assert!(matches!(
+        changes.0.borrow().last(),
+        Some(ConfigChange::Accounts(kind, rows)) if kind == id && rows.len() == 2 && rows[1].account == account
+    ));
+    for (label, status) in [("private", 400), ("a/b", 400), (" ", 400)] {
+        let err = call(ProviderOp::AddAccount, json!({"label":label}))
+            .await
+            .unwrap_err();
+        assert_eq!(err.status, status, "{label}");
+    }
+    let err = hub
+        .routes
+        .provider(
+            ProviderOp::AddAccount,
+            Some("nope".into()),
+            None,
+            json!({"label":"x"}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.status, 404);
+    let on = |extra: Value| {
+        let mut input = extra;
+        input["account"] = json!(account);
+        input
+    };
+    let status = call(ProviderOp::Status, on(json!({}))).await.unwrap();
+    assert_schema("gateway", "provider_status", &status);
+    assert_eq!(status["status"]["auth_state"], "signed_out");
+    let unknown = call(
+        ProviderOp::Status,
+        json!({"account":"00000000-0000-4000-8000-000000000000"}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(unknown.status, 404);
+
+    // A flow of the primary is unknown on the account path.
+    let primary = call(ProviderOp::AuthStart, Value::Null).await.unwrap();
+    let err = call(
+        ProviderOp::AuthPoll,
+        on(json!({"flow_id":primary["flow_id"]})),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.status, 404);
+
+    let start = call(ProviderOp::AuthStart, on(json!({}))).await.unwrap();
+    assert_schema("gateway", "provider_auth", &start);
+    assert_eq!(start["kind"], "api-key");
+    let done = call(
+        ProviderOp::AuthComplete,
+        on(json!({"flow_id":start["flow_id"],"input":"two"})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(done["status"], "ok");
+    let file = vis_llm::native::accounts::file(home.path(), id, &account);
+    assert!(fs::read_to_string(&file).unwrap().contains("two"));
+    assert!(
+        !auth_path(home.path(), id).exists(),
+        "the primary key stays in settings"
+    );
+
+    let fleet = hub.routing.snapshot(Probe::All).await.unwrap();
+    let row = fleet["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == id)
+        .unwrap();
+    let accounts = row["accounts"].as_array().unwrap();
+    assert_eq!(accounts.len(), 2);
+    for row in accounts {
+        assert_schema("gateway", "provider_account", row);
+    }
+    assert_eq!(accounts[0]["is_primary"], true);
+    assert_eq!(accounts[1]["account"], account.as_str());
+    assert_eq!(accounts[1]["label"], "private");
+    assert_eq!(accounts[1]["status"]["is_authenticated"], true, "{row}");
+
+    let limits = call(ProviderOp::Limits, on(json!({}))).await.unwrap();
+    assert_schema("gateway", "provider_limits", &limits);
+    let out = call(ProviderOp::Logout, on(json!({}))).await.unwrap();
+    assert_eq!(out["status"], "logged-out");
+    assert!(!file.exists());
+    let status = call(ProviderOp::Status, on(json!({}))).await.unwrap();
+    assert_eq!(status["status"]["auth_state"], "signed_out");
+    let primary = call(ProviderOp::Status, Value::Null).await.unwrap();
+    assert_eq!(primary["status"]["is_authenticated"], true, "{primary}");
+}

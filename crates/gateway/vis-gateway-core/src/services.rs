@@ -789,6 +789,8 @@ pub enum ProviderOp {
     Status,
     Catalog,
     Select,
+    /// Add one more account to a provider: `{label}`.
+    AddAccount,
 }
 
 /// The host owns provider HTTP, OAuth state, persistent picks and the SDK vault.

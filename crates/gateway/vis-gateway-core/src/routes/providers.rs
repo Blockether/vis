@@ -37,6 +37,46 @@ pub(super) const ROUTES: super::Area = &[
         reset,
     ),
     (Method::Get, "/v1/providers/:provider-id/status", status),
+    (
+        Method::Post,
+        "/v1/providers/:provider-id/accounts",
+        account_add,
+    ),
+    (
+        Method::Post,
+        "/v1/providers/:provider-id/accounts/:account-id/auth/start",
+        auth_start,
+    ),
+    (
+        Method::Post,
+        "/v1/providers/:provider-id/accounts/:account-id/auth/complete",
+        auth_complete,
+    ),
+    (
+        Method::Post,
+        "/v1/providers/:provider-id/accounts/:account-id/auth/poll",
+        auth_poll,
+    ),
+    (
+        Method::Post,
+        "/v1/providers/:provider-id/accounts/:account-id/auth/cancel",
+        auth_cancel,
+    ),
+    (
+        Method::Get,
+        "/v1/providers/:provider-id/accounts/:account-id/limits",
+        limits,
+    ),
+    (
+        Method::Post,
+        "/v1/providers/:provider-id/accounts/:account-id/logout",
+        logout,
+    ),
+    (
+        Method::Get,
+        "/v1/providers/:provider-id/accounts/:account-id/status",
+        status,
+    ),
 ];
 
 macro_rules! route {
@@ -63,6 +103,7 @@ route!(reset, ResetCredits);
 route!(status, Status);
 route!(catalog, Catalog);
 route!(select, Select);
+route!(account_add, AddAccount);
 
 fn dispatch<'a>(
     g: &'a Gateway,
@@ -71,8 +112,11 @@ fn dispatch<'a>(
     op: ProviderOp,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
+        // A UUID needs no decoding; encoded text is never a UUID.
+        let account = p.get("account-id").map(account_id).transpose()?;
         let provider = p.get("provider-id").map(|_| path_id(p, "provider-id"));
-        let input = match op {
+        let mut input = match op {
+            ProviderOp::AddAccount => json!({"label": label(&req.body_json().await?["label"])?}),
             ProviderOp::Add => {
                 let body = req.body_json().await?;
                 let id = nonblank(&body["id"])
@@ -113,6 +157,12 @@ fn dispatch<'a>(
             }
             _ => Value::Null,
         };
+        if let Some(account) = account {
+            if !input.is_object() {
+                input = json!({});
+            }
+            input["account"] = json!(account);
+        }
         let context = req
             .query_str("context_session_id")
             .filter(|id| !id.is_empty());
@@ -123,6 +173,34 @@ fn dispatch<'a>(
             .await?;
         Ok(Response::json(200, &value))
     })
+}
+
+/// A Vis account id: a lowercase UUID. Any other text names no account.
+fn account_id(id: &str) -> Result<String, crate::ApiError> {
+    let uuid = id.len() == 36
+        && id.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_digit() || (b'a'..=b'f').contains(&b),
+        });
+    if uuid {
+        Ok(id.to_owned())
+    } else {
+        Err(crate::ApiError::new(
+            404,
+            "unknown-account",
+            "The provider has no account with this id.",
+        ))
+    }
+}
+
+/// An account label: up to 64 characters, not blank, without `/` or `@`,
+/// so pin text `provider@label/model` stays plain.
+fn label(value: &Value) -> Result<&str, crate::ApiError> {
+    value
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.chars().count() <= 64 && !s.contains(['/', '@']))
+        .ok_or_else(|| invalid("label must be 1 to 64 characters without / or @"))
 }
 
 fn nonblank(value: &Value) -> Option<&str> {
