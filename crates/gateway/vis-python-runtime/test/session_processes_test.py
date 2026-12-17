@@ -7,7 +7,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "resources/vis-python"))
@@ -28,6 +28,30 @@ def page_bytes(raw, offset=0, eof=True):
 
 
 class ProcessCommunicationTest(unittest.TestCase):
+    def test_start_new_session_uses_gateway(self):
+        with (
+            patch.object(processes, "_call", side_effect=PermissionError) as sync,
+            patch.object(
+                processes, "_call_async", new_callable=AsyncMock, side_effect=PermissionError
+            ) as asynchronous,
+        ):
+            with self.subTest(api="Popen"):
+                with self.assertRaises(PermissionError):
+                    processes.ShellPopen(["prog"], start_new_session=True)
+                sync.assert_called_once_with(
+                    processes.SHELL, {"options": {"argv": ["prog"], "start_new_session": True}}
+                )
+            for create, expected in (
+                (processes.create_exec, {"argv": ["prog"]}),
+                (processes.create_shell, {"command": "prog"}),
+            ):
+                with self.subTest(api=create.__name__):
+                    with self.assertRaises(PermissionError):
+                        asyncio.run(create("prog", start_new_session=True))
+                    asynchronous.assert_awaited_with(
+                        processes.SHELL, {"options": {**expected, "start_new_session": True}}
+                    )
+
     def test_binary_pipes(self):
         data = bytes(range(256)) * 257
         pipe = subprocess.PIPE

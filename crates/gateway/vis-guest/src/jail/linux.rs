@@ -70,6 +70,9 @@ pub(super) fn compile(
         ]
         .map(OsString::from),
     );
+    if profile.start_new_session {
+        args.push(OsString::from("--new-session"));
+    }
     let mut mounted: Vec<PathBuf> = Vec::new();
     let mut aliases = Vec::new();
     let restricted = profile.exec_root.is_some();
@@ -381,6 +384,7 @@ mod tests {
         let masked = root.join("src");
         let file = masked.join("jail").join("linux.rs");
         let profile = Profile {
+            start_new_session: true,
             read_write: vec![root.clone()],
             deny_read: vec![Rule::literal(masked.clone()).unwrap()],
             deny_exec: vec![Rule::literal(file.clone()).unwrap()],
@@ -395,6 +399,7 @@ mod tests {
                 .position(|pair| pair[0] == flag && pair[1] == path.as_os_str())
                 .unwrap()
         };
+        assert!(args.iter().any(|arg| arg == "--new-session"));
         let mask = pair("--tmpfs", &masked);
         let nested = args
             .windows(3)

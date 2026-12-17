@@ -9516,6 +9516,11 @@
           "default": true,
           "description": "Inherit the allowed environment before applying env. False starts with an empty environment. Sandbox rules still apply."
         },
+        "start_new_session": {
+          "type": "boolean",
+          "default": false,
+          "description": "Start the process in a new POSIX session. Sandbox rules still apply."
+        },
         "stdin": {
           "description": "Bytes for stdin: text, or base64 for binary data. Without a terminal, stdin ends after them unless is_stdin_open is true. The old modes tty and null are refused.",
           "anyOf": [

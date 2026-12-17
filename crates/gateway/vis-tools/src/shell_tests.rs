@@ -397,6 +397,8 @@ fn bash_takes_stdin_bytes_a_terminal_flag_and_words() {
         json!({"stdin": 3}),
         json!({"inherit_env": "no"}),
         json!({"inherit_env": null}),
+        json!({"start_new_session": null}),
+        json!({"start_new_session": 1}),
         json!({"is_tty": "yes"}),
         json!({"is_stdin_open": "yes"}),
         json!({"args": ["ok", 1]}),
@@ -404,17 +406,25 @@ fn bash_takes_stdin_bytes_a_terminal_flag_and_words() {
         assert!(refused(&mut tools, bad.clone()).contains("bash"), "{bad}");
         assert!(process.request.borrow().is_none(), "{bad}");
     }
+    assert!(
+        refused(
+            &mut tools,
+            json!({"op":"attach", "start_new_session":false})
+        )
+        .contains("start_new_session only applies at launch")
+    );
     let started = call(
         &mut tools,
         &owner,
         "bash",
         json!(["cat"]),
-        json!({"stdin": {"base64": "AP8K"}, "args": ["a b", "$x"]}),
+        json!({"stdin": {"base64": "AP8K"}, "args": ["a b", "$x"], "start_new_session": true}),
     );
     let request = process.request.borrow().clone().unwrap();
     assert_eq!(request.stdin.as_deref(), Some(&b"\0\xff\n"[..]));
     assert_eq!(request.args, ["a b", "$x"]);
-    assert!(request.environment == crate::ShellEnvironment::Inherit);
+    assert_eq!(request.environment, crate::ShellEnvironment::Inherit);
+    assert!(request.start_new_session);
     assert!(!request.tty);
     let sent = tools.call(&owner, "send", args(json!([started]), json!({"text": "y"})));
     assert!(format!("{sent:?}").contains("stdin is closed"));
@@ -428,7 +438,8 @@ fn bash_takes_stdin_bytes_a_terminal_flag_and_words() {
     );
     let request = process.request.borrow().clone().unwrap();
     assert_eq!(request.stdin.as_deref(), Some(&b"x\n"[..]));
-    assert!(request.environment == crate::ShellEnvironment::Replace);
+    assert_eq!(request.environment, crate::ShellEnvironment::Replace);
+    assert!(!request.start_new_session);
     assert_eq!(request.env["FOO"], "bar");
     assert!(request.tty && request.args.is_empty());
 }
@@ -922,7 +933,7 @@ fn detach_never_registers_a_task() {
     let request = processes.request.borrow();
     let request = request.as_ref().unwrap();
     assert_eq!(request.command, "run");
-    assert!(request.environment == crate::ShellEnvironment::Inherit);
+    assert_eq!(request.environment, crate::ShellEnvironment::Inherit);
     assert_eq!(answered(&mut tools, &owner, "list", json!({})), json!([]));
 }
 

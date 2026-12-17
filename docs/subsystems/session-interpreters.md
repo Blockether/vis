@@ -77,7 +77,9 @@ The core runtime and its SDK live in `crates/gateway/vis-python-runtime`.
   Use `env=None` to inherit the gateway base environment. An explicit mapping
   replaces it, so `env={}` requests an empty environment. Jail filters still
   apply. The gateway does not run guest callbacks before launch or pass through
-  arbitrary file descriptors. Signal zero must not stop a task.
+  arbitrary file descriptors. Signal zero must not stop a task. On POSIX,
+  request `start_new_session=True` for a new session, not a detached task.
+  Confirm that the child reports `os.getsid(0) == os.getpid()` over MCP.
 - Build the default upstream profile and the Vis package separately. The Vis
   package enables `MICROPY_VIS_PROFILE` for both compiler and runtime. Compare
   generated AST cases with CPython 3.12 using `tools/vis-ast.py --locations

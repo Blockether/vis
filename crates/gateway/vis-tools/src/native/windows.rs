@@ -1599,6 +1599,7 @@ mod tests {
                 display: String::new(),
             },
             environment: crate::ShellEnvironment::Inherit,
+            start_new_session: false,
             env: serde_json::Map::new(),
             jail_requests: serde_json::Map::new(),
             tty: false,

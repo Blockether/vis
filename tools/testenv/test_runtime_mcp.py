@@ -75,6 +75,11 @@ class RuntimeMCPTest(unittest.TestCase):
                 "p.send_signal(0)\nprint(p.communicate(b'alive', timeout=5)[0])",
                 "b'alive'",
             ))
+            cases.append((
+                "print(subprocess.check_output(['/usr/bin/python3', '-I', '-S', '-c', "
+                "'import os; print(os.getsid(0) == os.getpid())'], start_new_session=True, text=True, timeout=5))",
+                "True",
+            ))
             for i, (code, expected) in enumerate(cases, 3):
                 with self.subTest(block=i):
                     result = send("tools/call", {"name": tool["name"], "arguments": {"code": code}}, i)

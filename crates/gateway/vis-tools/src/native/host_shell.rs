@@ -49,7 +49,7 @@ impl HostShell {
 impl Launcher for HostShell {
     #[cfg(unix)]
     fn detach(&self, caller: &Caller, request: &ShellRequest) -> Result<(), Error> {
-        use std::{os::unix::process::CommandExt, process::Stdio};
+        use std::process::Stdio;
         if self.authority.policy().enabled {
             return Err(Error::tool("Detached shells require the jail to be off."));
         }
@@ -59,10 +59,7 @@ impl Launcher for HostShell {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        // SAFETY: setsid is async-signal-safe and the hook captures nothing.
-        unsafe {
-            command.pre_exec(|| rustix::process::setsid().map(|_| ()).map_err(Into::into));
-        }
+        new_session(&mut command);
         // Reserve the reaper before spawning. It owns no session resources.
         let (send, receive) = std::sync::mpsc::sync_channel(1);
         std::thread::Builder::new()
@@ -99,6 +96,15 @@ impl Launcher for HostShell {
     }
 }
 
+#[cfg(unix)]
+fn new_session(command: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: setsid is async-signal-safe and the hook captures nothing.
+    unsafe {
+        command.pre_exec(|| rustix::process::setsid().map(|_| ()).map_err(Into::into));
+    }
+}
+
 /// Run the command in its own process group. With a terminal, the child
 /// gets a new session whose controlling terminal is a PTY.
 #[cfg(unix)]
@@ -114,13 +120,17 @@ fn launch_unix(
     if request.tty {
         return pty::spawn(command, output.log).map_err(failed);
     }
-    command
-        .stdin(if request.stdin_open || request.stdin.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .process_group(0);
+    command.stdin(if request.stdin_open || request.stdin.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    });
+    if request.start_new_session {
+        // setsid creates the supervised group and fails if we already lead one.
+        new_session(&mut command);
+    } else {
+        command.process_group(0);
+    }
     crate::native::spawn_copied(&mut command, output, |command| {
         ShellChild::from_group(command.spawn().map_err(failed)?)
     })
@@ -394,6 +404,41 @@ mod tests {
     }
 
     #[test]
+    fn new_session_keeps_the_child_under_group_supervision() {
+        use rustix::process::{Pid, getsid};
+        let temp = std::env::temp_dir().join(format!("vis-host-session-{}", std::process::id()));
+        let (shell, caller, root) = host(&temp);
+        let request = ShellRequest {
+            mode: crate::ShellMode::Program,
+            door: ShellDoor::Sandbox,
+            id: "1".into(),
+            command: "/bin/cat".into(),
+            cwd: PathGrant {
+                path: root.to_string_lossy().into_owned(),
+                display: String::new(),
+            },
+            environment: crate::ShellEnvironment::Inherit,
+            env: Map::new(),
+            jail_requests: Map::new(),
+            tty: false,
+            start_new_session: true,
+            stdin: None,
+            stdin_open: true,
+            args: Vec::new(),
+            timeout_ms: None,
+            timeout_secs: None,
+        };
+        let output = crate::native::Output::create(&temp.join("out.log")).unwrap();
+        let mut child = shell.launch(&caller, &request, output).unwrap();
+        let pid = Pid::from_raw(child.child.id() as i32).unwrap();
+        let session = getsid(Some(pid)).unwrap();
+        child.child.signal_tree(true).unwrap();
+        assert!(!child.child.wait().unwrap().success());
+        fs::remove_dir_all(temp).unwrap();
+        assert_eq!(session, pid);
+    }
+
+    #[test]
     fn detached_shell_survives_its_parent() {
         const ROOT: &str = "VIS_TEST_DETACHED_SHELL_ROOT";
         if let Some(path) = std::env::var_os(ROOT) {
@@ -405,7 +450,7 @@ mod tests {
                 command: "for i in {1..100}; do if test -f go; then echo output; echo done > result; exit; fi; sleep .05; done".into(),
                 cwd: PathGrant { path: root.to_string_lossy().into_owned(), display: String::new() },
                 environment: crate::ShellEnvironment::Inherit,
-                env: Map::new(), jail_requests: Map::new(), tty: false, stdin: None, stdin_open: false,
+                env: Map::new(), jail_requests: Map::new(), tty: false, start_new_session: false, stdin: None, stdin_open: false,
                 args: Vec::new(), timeout_ms: None, timeout_secs: None,
             };
             shell.authority = Arc::new(Live(vis_policy::Policy {
@@ -454,6 +499,7 @@ mod tests {
             env: Map::new(),
             jail_requests: Map::new(),
             tty: false,
+            start_new_session: false,
             stdin: None,
             stdin_open: false,
             args: Vec::new(),
@@ -541,6 +587,7 @@ mod tests {
             env: Map::new(),
             jail_requests: Map::new(),
             tty: false,
+            start_new_session: false,
             stdin: None,
             stdin_open: false,
             args: Vec::new(),
@@ -627,6 +674,7 @@ mod tests {
                 env: Map::new(),
                 jail_requests: Map::new(),
                 tty: false,
+                start_new_session: false,
                 stdin: None,
                 stdin_open: false,
                 args: Vec::new(),

@@ -67,7 +67,7 @@ def _stdin(data):
     return {"base64": base64.b64encode(raw).decode("ascii")}
 
 
-def _options(args, cwd, env, stdin, shell):
+def _options(args, cwd, env, stdin, shell, start_new_session=False):
     single = isinstance(args, (str, bytes, os.PathLike))
     if shell:
         if not single:
@@ -78,6 +78,8 @@ def _options(args, cwd, env, stdin, shell):
         if not words or not words[0]:
             raise ValueError("A program name is required")
         options = {"argv": words}
+    if start_new_session:
+        options["start_new_session"] = True
     if cwd is not None:
         options["cwd"] = os.fsdecode(os.fspath(cwd))
     if env is not None:
@@ -251,10 +253,10 @@ class _Output(io.RawIOBase):
         return count
 
 
-def _launch_defaults(*, pass_fds=(), start_new_session=False, restore_signals=True,
+def _launch_defaults(*, pass_fds=(), restore_signals=True,
                      creationflags=0, startupinfo=None, group=None, extra_groups=None,
                      user=None, umask=-1, pipesize=-1, process_group=None):
-    if (pass_fds or start_new_session or not restore_signals or creationflags
+    if (pass_fds or not restore_signals or creationflags
             or startupinfo is not None or group is not None or extra_groups is not None
             or user is not None or umask != -1 or pipesize != -1
             or process_group not in (None, -1)):
@@ -290,6 +292,7 @@ class ShellPopen:
         text=None,
         encoding=None,
         errors=None,
+        start_new_session=False,
         **launch,
     ):
         _launch_defaults(**launch)
@@ -309,7 +312,8 @@ class ShellPopen:
         self.text_mode = bool(text or universal_newlines or encoding or errors)
         self.encoding, self.errors = encoding or "utf-8", errors or "strict"
         self._input_closed = False
-        started = _host(SHELL, options=_options(args, cwd, env, stdin, shell))
+        options = _options(args, cwd, env, stdin, shell, start_new_session)
+        started = _host(SHELL, options=options)
         self._task = _ShellTask(started, stdout, stderr)
         self.stdin = self.stdout = self.stderr = None
         if stdin == subprocess.PIPE:
@@ -592,14 +596,16 @@ class _AsyncProcess:
 
 
 async def _create_async(
-    args, stdin, stdout, stderr, limit, *, shell, cwd=None, env=None, **launch
+    args, stdin, stdout, stderr, limit, *, shell, cwd=None, env=None,
+    start_new_session=False, **launch
 ):
     _launch_defaults(**launch)
     if _call_async is None:
         raise RuntimeError(OFF)
     if limit <= 0:
         raise ValueError("Limit cannot be <= 0")
-    started = await _host_async(SHELL, options=_options(args, cwd, env, stdin, shell))
+    options = _options(args, cwd, env, stdin, shell, start_new_session)
+    started = await _host_async(SHELL, options=options)
     return _AsyncProcess(started, stdin, stdout, stderr, limit)
 
 

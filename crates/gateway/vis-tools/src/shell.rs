@@ -37,6 +37,8 @@ pub struct ShellRequest {
     pub mode: ShellMode,
     pub cwd: PathGrant,
     pub environment: ShellEnvironment,
+    /// Request a new POSIX session before exec.
+    pub start_new_session: bool,
     pub env: Map<String, Value>,
     pub jail_requests: Map<String, Value>,
     /// Run the command on a real terminal (a PTY or ConPTY, 40 rows by 120 columns).
@@ -569,21 +571,23 @@ fn launch(
             Some(Value::Bool(true)) => true,
             _ => return Err(Error::tool("detach must be a boolean.")),
         };
-    let inherit_env = match opts.remove("inherit_env") {
-        None => true,
+    let mut launch_flag = |key: &str, default| match opts.remove(key) {
+        None => Ok(default),
         Some(_) if opts.contains_key("op") => {
-            return Err(Error::tool("inherit_env only applies at launch."));
+            Err(Error::tool(format!("{key} only applies at launch.")))
         }
-        Some(Value::Bool(value)) => value,
-        Some(_) => return Err(Error::tool("bash: inherit_env must be a boolean.")),
+        Some(Value::Bool(value)) => Ok(value),
+        Some(_) => Err(Error::tool(format!("bash: {key} must be a boolean."))),
     };
+    let inherit_env = launch_flag("inherit_env", true)?;
+    let start_new_session = launch_flag("start_new_session", false)?;
     if detach
         && opts
             .keys()
             .any(|key| !matches!(key.as_str(), "command" | "cwd" | "args" | "env"))
     {
         return Err(Error::tool(
-            "detach takes only command, cwd, args, env and inherit_env.",
+            "detach takes only command, cwd, args, env, inherit_env and start_new_session.",
         ));
     }
     let mode = command_mode(session, &mut opts)?;
@@ -768,6 +772,7 @@ fn launch(
                 jail_requests,
                 command: command.into(),
                 cwd: grant,
+                start_new_session,
                 environment: if inherit_env {
                     ShellEnvironment::Inherit
                 } else {

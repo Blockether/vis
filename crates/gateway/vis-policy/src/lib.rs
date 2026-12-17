@@ -266,6 +266,7 @@ impl Policy {
             exec_files: Vec::new(),
             landlock_shell: false,
             explicit_env: false,
+            start_new_session: false,
             program: false,
             display: false,
         })
@@ -296,6 +297,8 @@ pub struct Profile {
     pub landlock_shell: bool,
     /// Filter the supplied environment without adding launch defaults.
     pub explicit_env: bool,
+    /// Make the payload a session leader inside its PID namespace.
+    pub start_new_session: bool,
     /// Run an approved host program: shared memory, Mach or Unix sockets, own sessions.
     pub program: bool,
     /// Let a host program open windows. Only meaningful with `program`.
