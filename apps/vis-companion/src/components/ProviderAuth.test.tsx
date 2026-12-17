@@ -318,15 +318,15 @@ describe('live provider authentication', () => {
 
   it('keeps newer Alibaba readings through a late response and a failed refresh', async () => {
     const row = provider('alibaba-token-plan');
-    const good = { status: 'ok', fetched_at_ms: 2000, dynamic: { limits: [{ id: '5h', used: 40 }] } };
+    const good = { status: 'ok', fetched_at: 2000, dynamic: { limits: [{ id: '5h', used: 40 }] } };
     const router = vi.fn(async () => [{ ...row, limits: good }]);
     const client = { cachedRouter: () => null, router, onProviderLimits: () => () => {} } as unknown as GatewayClient;
     const { result } = renderHook(() => useProviderFleet(client));
     await waitFor(() => expect(result.current.providers?.[0].limits).toEqual(good));
-    router.mockResolvedValueOnce([{ ...row, limits: { ...good, fetched_at_ms: 1000 } }]);
+    router.mockResolvedValueOnce([{ ...row, limits: { ...good, fetched_at: 1000 } }]);
     await act(() => result.current.reload());
     expect(result.current.providers?.[0].limits).toEqual(good);
-    router.mockResolvedValueOnce([{ ...row, limits: { status: 'error', fetched_at_ms: 3000, dynamic: { limits: [] } } }]);
+    router.mockResolvedValueOnce([{ ...row, limits: { status: 'error', fetched_at: 3000, dynamic: { limits: [] } } }]);
     await act(() => result.current.reload());
     expect(result.current.providers?.[0].limits?.dynamic?.limits).toEqual(good.dynamic.limits);
     expect(result.current.providers?.[0].limits?.dynamic?.note).toMatch(/last known/);

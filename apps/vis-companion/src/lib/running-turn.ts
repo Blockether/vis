@@ -248,7 +248,7 @@ function formFromEvent(event: SseEvent): TranscriptForm {
     stdout: eventString(event, 'stdout') || undefined,
     cards,
     silent: event.silent === true,
-    started_at_ms: typeof event.started_at_ms === 'number' ? event.started_at_ms : undefined,
+    started_at: typeof event.started_at === 'number' ? event.started_at : undefined,
     duration_ms: typeof event.duration_ms === 'number' ? event.duration_ms : undefined,
   };
 }
@@ -563,15 +563,15 @@ function reduceStepEvent(
     const extensionWait =
       wait &&
       (wait.stage === 'waiting' || wait.stage === 'preparing') &&
-      Number.isFinite(wait.since_ms) &&
-      wait.since_ms >= 0
+      Number.isFinite(wait.started_at) &&
+      wait.started_at >= 0
         ? wait
         : undefined;
     // Use the gateway's sampled offset so a clock difference never changes the elapsed time.
     const extensionWaitStartedAt =
       extensionWait && typeof event.ts === 'number'
-        ? Date.now() - Math.max(0, event.ts - extensionWait.since_ms)
-        : extensionWait?.since_ms;
+        ? Date.now() - Math.max(0, event.ts - extensionWait.started_at)
+        : extensionWait?.started_at;
     const rawIteration = event.iteration;
     const iteration =
       typeof rawIteration === 'number'

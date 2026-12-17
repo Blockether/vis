@@ -446,8 +446,8 @@ async fn large_tool_output_stays_in_an_expiring_log_not_the_transcript() {
         },
         code: "read()".into(),
         display_language: None,
-        started_at_ms: None,
-        finished_at_ms: 0,
+        started_at: None,
+        finished_at: 0,
         result: ToolResult {
             stdout: Some(raw.clone()),
             ..ToolResult::default()

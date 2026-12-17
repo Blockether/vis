@@ -34,7 +34,7 @@ pub struct Form {
     pub error: Option<Value>,
     pub activity: Option<Value>,
     pub duration_ms: Option<i64>,
-    pub started_at_ms: Option<i64>,
+    pub started_at: Option<i64>,
     pub success: Option<bool>,
     pub silent: bool,
     /// Gateway display fields (for example `display_code`, `display_language`).
@@ -70,7 +70,7 @@ impl Form {
                         | "error"
                         | "duration_ms"
                         | "activity"
-                        | "started_at_ms"
+                        | "started_at"
                         | "silent"
                 )
             {
@@ -86,8 +86,8 @@ impl Form {
         if let Some(scope) = string(&data["scope"]) {
             self.scope = Some(scope);
         }
-        if let Some(started) = data["started_at_ms"].as_i64() {
-            self.started_at_ms = Some(started);
+        if let Some(started) = data["started_at"].as_i64() {
+            self.started_at = Some(started);
         }
     }
 
@@ -99,10 +99,8 @@ impl Form {
             self.activity = Some(activity);
         }
         self.duration_ms = data["duration_ms"].as_i64().or_else(|| {
-            let start = data["envelope"]["started_at_ms"].as_i64()?;
-            data["envelope"]["finished_at_ms"]
-                .as_i64()?
-                .checked_sub(start)
+            let start = data["envelope"]["started_at"].as_i64()?;
+            data["envelope"]["finished_at"].as_i64()?.checked_sub(start)
         });
         self.success = Some(self.error.is_none());
         self.silent = self.error.is_none() && data["silent"] == true;
@@ -240,7 +238,7 @@ impl IterationEntry {
         } else if self
             .forms
             .iter()
-            .any(|f| f.started_at_ms.is_some() && f.success.is_none())
+            .any(|f| f.started_at.is_some() && f.success.is_none())
         {
             IterationStatus::Running
         } else {
@@ -356,7 +354,7 @@ pub fn resume_entry(row: &Value, produced_answer: bool) -> IterationEntry {
                 ..Form::default()
             };
             form.result(data);
-            form.started_at_ms = None;
+            form.started_at = None;
             if let Some(code) = &form.code {
                 form.display
                     .entry("display_code")
@@ -666,8 +664,8 @@ impl LiveEntry {
             ..Form::default()
         };
         form.patch(data);
-        if running && form.started_at_ms.is_none() {
-            form.started_at_ms = data["ts"].as_i64();
+        if running && form.started_at.is_none() {
+            form.started_at = data["ts"].as_i64();
         }
         self.forms.insert(index, form);
         self.entry.progress = None;

@@ -78,7 +78,7 @@ impl<'a> Trajectory<'a> {
             let cost = it["cost_usd"].as_f64().unwrap_or_default();
             let created = m("created_at");
             let position = m("position");
-            let mut extra = json!({"iteration":position,"is_final":is_final,"finished_at_ms":it["finished_at"].as_i64().unwrap_or(created)});
+            let mut extra = json!({"iteration":position,"is_final":is_final,"finished_at":it["finished_at"].as_i64().unwrap_or(created)});
             if let Some(p) = it["llm_actual_provider"]
                 .as_str()
                 .or(it["provider"].as_str())
@@ -278,7 +278,7 @@ impl Budget {
                 "is_repaired":f["is_repaired"] == true || envelope["is_repaired"] == true,
                 "is_timeout":f["is_timeout"] == true || envelope["is_timeout"] == true,
             });
-            for key in ["status", "started_at_ms", "finished_at_ms"] {
+            for key in ["status", "started_at", "finished_at"] {
                 if let Some(value) = envelope.get(key) {
                     extra[key] = value.clone();
                 }

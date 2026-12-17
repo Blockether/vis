@@ -85,10 +85,7 @@ fn console_replies_become_quota_rows() {
                     }
                     assert_eq!(row["window"]["unit"], want["unit"], "{name}");
                     assert_eq!(row["window"]["size"], want["size"], "{name}");
-                    assert_eq!(
-                        row["window"]["resets_at_ms"], want["resets_at_ms"],
-                        "{name}"
-                    );
+                    assert_eq!(row["window"]["resets_at"], want["resets_at"], "{name}");
                     assert_eq!(row["scope"], "plan", "{name}");
                 }
             }
@@ -131,7 +128,7 @@ fn alibaba_keeps_the_whole_snapshot_on_timeout_or_missing_windows() {
             cached.report["dynamic"]["limits"],
             good["dynamic"]["limits"]
         );
-        assert_eq!(cached.report["fetched_at_ms"], 1000);
+        assert_eq!(cached.report["fetched_at"], 1000);
         assert!(cached.report["dynamic"]["note"].is_string());
         assert_eq!(cached.last_good.as_ref(), Some(&good));
         assert_eq!(cached.expires_at_ms, limits::LIMITS_FRESH_MS);

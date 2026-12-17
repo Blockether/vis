@@ -34,9 +34,7 @@ impl Flow {
             _ if raw["url"].is_string() => FlowKind::Browser,
             _ => return None,
         };
-        let expires_ms = raw["expires_at"]
-            .as_u64()
-            .or_else(|| raw["expires_at_ms"].as_u64());
+        let expires_ms = raw["expires_at"].as_u64();
         Some(Self {
             raw,
             kind,

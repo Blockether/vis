@@ -46,7 +46,7 @@ fn mint<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
         codes.insert(code.clone(), expires);
         Ok(Response::json(
             200,
-            &json!({"code":code,"expires_at_ms":expires,"gateway_id":g.id}),
+            &json!({"code":code,"expires_at":expires,"gateway_id":g.id}),
         ))
     })
 }

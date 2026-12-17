@@ -281,7 +281,7 @@ def test_extension_readiness_progress_matches_the_gateway_contract():
         "progress": "extension-readiness",
         "extension_wait": {
             "stage": "preparing",
-            "since_ms": 1000,
+            "started_at": 1000,
             "package": "vis-spel",
         },
     }

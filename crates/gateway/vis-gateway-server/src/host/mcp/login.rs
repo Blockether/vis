@@ -634,7 +634,7 @@ impl Login {
         json!({"server":name,"is_authorized":text(&row,"access_token").is_some(),
                "is_expired":row["expires_at_ms"].as_u64().is_some_and(|at| at <= now()),
                "has_refresh_token":text(&row,"refresh_token").is_some(),
-               "expires_at_ms":row["expires_at_ms"],"scope":row["scope"]})
+               "expires_at":row["expires_at_ms"],"scope":row["scope"]})
     }
 
     pub(super) async fn forget(&self, owner: &SettingOwner, name: &str) -> io::Result<()> {
@@ -814,7 +814,7 @@ impl Login {
         let url = format!("{authorize}{sep}{}", form(&params));
         let row = json!({"flow_id":id,"server":def.name,"kind":"pkce","url":url,"redirect_uri":redirect,
                          "callback_mode":if listener.is_some() { "loopback" } else { "app" },
-                         "expires_at_ms":expires_at,"status":"pending"});
+                         "expires_at":expires_at,"status":"pending"});
         let socket = listener.map(|socket| {
             tokio::task::spawn_local(callback(
                 Rc::downgrade(self),
@@ -826,7 +826,7 @@ impl Login {
         let mut flows = self.flows.borrow_mut();
         flows.retain(|_, f| {
             (f.server != def.name || f.owner != owner)
-                && f.row["expires_at_ms"].as_u64().is_some_and(|at| at > now())
+                && f.row["expires_at"].as_u64().is_some_and(|at| at > now())
         });
         if flows.len() >= 32 {
             if let Some(socket) = socket {
@@ -869,7 +869,7 @@ impl Login {
                 .flows
                 .borrow()
                 .get(id)
-                .filter(|f| f.row["expires_at_ms"].as_u64().is_some_and(|at| at > now()))
+                .filter(|f| f.row["expires_at"].as_u64().is_some_and(|at| at > now()))
                 .map(|f| f.row.clone())
                 .ok_or_else(oauth::not_found),
             Action::Complete(input) => self.complete(id, &input).await,

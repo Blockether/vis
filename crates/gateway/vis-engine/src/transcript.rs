@@ -111,8 +111,8 @@ pub struct Form {
     pub code: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_language: Option<String>,
-    pub started_at_ms: Option<u64>,
-    pub finished_at_ms: u64,
+    pub started_at: Option<u64>,
+    pub finished_at: u64,
     pub result: ToolResult,
 }
 
@@ -128,9 +128,9 @@ impl Form {
         if let Some(err) = &self.result.error {
             row["error"] = json!(err);
         }
-        if let Some(start) = self.started_at_ms {
-            row["started_at_ms"] = json!(start);
-            row["duration_ms"] = json!(self.finished_at_ms.saturating_sub(start));
+        if let Some(start) = self.started_at {
+            row["started_at"] = json!(start);
+            row["duration_ms"] = json!(self.finished_at.saturating_sub(start));
         }
         row
     }
@@ -234,8 +234,8 @@ impl Step {
                 if let Some(route) = route {
                     row["llm_model"] = json!(route.model);
                 }
-                if let Some(started) = form.started_at_ms {
-                    row["duration_ms"] = json!(form.finished_at_ms.saturating_sub(started));
+                if let Some(started) = form.started_at {
+                    row["duration_ms"] = json!(form.finished_at.saturating_sub(started));
                 }
                 if let Some(display) = form.display_language.as_ref().filter(|s| !blank(s)) {
                     row["display_language"] = json!(display);
@@ -751,7 +751,7 @@ mod tests {
         serde_json::from_value(json!({
             "position": 2, "turn_position": 3, "input": [], "follow_up": [],
             "assistant": Message::new(Role::Assistant, vec![Content::ToolCall(call.clone()).into()]),
-            "forms": [{"call": call, "code": "", "finished_at_ms": 1, "result": ToolResult::default()}]
+            "forms": [{"call": call, "code": "", "finished_at": 1, "result": ToolResult::default()}]
         }))
         .unwrap()
     }

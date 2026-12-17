@@ -359,14 +359,14 @@ class ProviderLimitWindow(_ProviderValue):
     kind: ProviderWindowKind
     unit: ProviderWindowUnit | None = None
     size: int | None = None
-    resets_at_ms: int | None = None
+    resets_at: int | None = None
 
     def __post_init__(self) -> None:
         _provider_text(self.kind, "window kind", required=True)
         _provider_enum(self.kind, "window kind")
         _provider_enum(self.unit, "window unit")
         _provider_number(self.size, "window size", integer=True, minimum=1)
-        _provider_number(self.resets_at_ms, "resets_at_ms", integer=True)
+        _provider_number(self.resets_at, "resets_at", integer=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -429,7 +429,7 @@ class ProviderError(_ProviderValue):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ProviderLimits(_ProviderValue):
-    """Usage snapshot. The host fills omitted provider_id and fetched_at_ms values."""
+    """Usage snapshot. The host fills omitted provider_id and fetched_at values."""
 
     status: ProviderLimitStatus = "ok"
     limits: Sequence[ProviderLimit] = ()
@@ -438,7 +438,7 @@ class ProviderLimits(_ProviderValue):
     note: str | None = None
     error: ProviderError | None = None
     provider_id: str | None = None
-    fetched_at_ms: int | None = None
+    fetched_at: int | None = None
 
     def __post_init__(self) -> None:
         _provider_text(self.status, "limits status", required=True)
@@ -448,7 +448,7 @@ class ProviderLimits(_ProviderValue):
         )
         _provider_number(self.rpm, "rpm", integer=True, minimum=0)
         _provider_number(self.tpm, "tpm", integer=True, minimum=0)
-        _provider_number(self.fetched_at_ms, "fetched_at_ms", integer=True)
+        _provider_number(self.fetched_at, "fetched_at", integer=True)
         _provider_text(self.note, "note")
         if self.provider_id is not None:
             _provider_text(self.provider_id, "provider_id", required=True)

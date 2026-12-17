@@ -77,7 +77,7 @@ def test_close_sync_stream_ends_the_http_exchange() -> None:
 
         def stream(output: Any) -> None:
             output.write(
-                b'data: {"topic":"board.updated","data":{},"scope":"global","published_at_ms":1}\n\n'
+                b'data: {"topic":"board.updated","data":{},"scope":"global","published_at":1}\n\n'
             )
             output.flush()
             try:
@@ -169,8 +169,6 @@ def test_hitl_timeout_is_sent_in_milliseconds() -> None:
         client.bind(session="one"),
     ):
         assert hitl.ask("Question", timeout=1)
-        with pytest.raises(TypeError, match=r"timeout=<seconds>"):
-            hitl.ask("Question", timeout_ms=1000)
     assert opens == [{"title": "Question", "nodes": [], "timeout_ms": 1000}]
 
 

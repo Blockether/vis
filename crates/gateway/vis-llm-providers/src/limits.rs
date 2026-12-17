@@ -61,7 +61,7 @@ pub fn incomplete_console_read(report: &Value, previous: Option<&Value>) -> bool
     }
     let rows = windows(report).unwrap_or_default();
     let has_reset = |row: &Value| {
-        row.pointer("/window/resets_at_ms")
+        row.pointer("/window/resets_at")
             .is_some_and(|v| !v.is_null())
     };
     rows.is_empty()
@@ -209,7 +209,7 @@ pub fn empty_report(provider: &str, status: &str, now: i64) -> Value {
     } else {
         json!({})
     };
-    json!({"provider_id":provider,"status":status,"fetched_at_ms":now,"static":limits,"dynamic":{"limits":[]}})
+    json!({"provider_id":provider,"status":status,"fetched_at":now,"static":limits,"dynamic":{"limits":[]}})
 }
 
 fn row(id: &str, label: &str, scope: &str, kind: &str, precision: &str) -> Value {
@@ -229,7 +229,7 @@ fn window(kind: &str, unit: Option<&str>, size: Option<u64>, reset: Option<i64>)
     let mut v = json!({"kind":kind});
     assign(&mut v, "unit", unit);
     assign(&mut v, "size", size);
-    assign(&mut v, "resets_at_ms", reset);
+    assign(&mut v, "resets_at", reset);
     v
 }
 fn percent(v: &mut Value, used: f64) {
@@ -661,7 +661,7 @@ pub fn console_report(provider: &str, answer: alibaba_console::Answer, now: i64)
                 || json!({"limits":rows}),
                 |note| json!({"limits":rows,"note":note}),
             );
-            return json!({"provider_id":provider,"status":"ok","fetched_at_ms":now,"static":{},"dynamic":dynamic});
+            return json!({"provider_id":provider,"status":"ok","fetched_at":now,"static":{},"dynamic":dynamic});
         }
         Answer::SignedOut => (
             "unauthenticated",
@@ -695,7 +695,7 @@ pub fn console_report(provider: &str, answer: alibaba_console::Answer, now: i64)
     json!({
         "provider_id": provider,
         "status": verdict,
-        "fetched_at_ms": now,
+        "fetched_at": now,
         "static": {},
         "dynamic": {"limits": [], "note": note},
         "error": {"type": "provider/limits-request-failed", "message": note, "data": {"status": status}},
@@ -949,7 +949,7 @@ fn footer_ms(row: &Value) -> u64 {
 
 fn signal(row: &Value) -> bool {
     row["is_unlimited"] == true
-        || !row["window"]["resets_at_ms"].is_null()
+        || !row["window"]["resets_at"].is_null()
         || ["limit", "remaining", "used"]
             .iter()
             .find_map(|k| number(&row[k]))
@@ -1075,7 +1075,7 @@ pub fn present_report(label: &str, mut report: Value) -> Value {
 pub struct RateWindow {
     pub limit: Option<u64>,
     pub remaining: Option<u64>,
-    pub resets_at_ms: Option<i64>,
+    pub resets_at: Option<i64>,
     pub status: Option<String>,
 }
 
@@ -1091,7 +1091,7 @@ pub fn rate_windows(headers: &Headers, now: i64) -> BTreeMap<&'static str, RateW
         let remaining = a("remaining")
             .or_else(|| o("remaining"))
             .and_then(|n| n.parse().ok());
-        let resets_at_ms = a("reset").and_then(epoch_or_iso_ms).or_else(|| {
+        let resets_at = a("reset").and_then(epoch_or_iso_ms).or_else(|| {
             o("reset")
                 .and_then(duration_ms)
                 .and_then(|ms| i64::try_from(ms).ok())
@@ -1101,7 +1101,7 @@ pub fn rate_windows(headers: &Headers, now: i64) -> BTreeMap<&'static str, RateW
         let window = RateWindow {
             limit,
             remaining,
-            resets_at_ms,
+            resets_at,
             status,
         };
         if window != RateWindow::default() {

@@ -445,7 +445,7 @@ async fn project_auth_uses_the_starting_registration_even_without_context() {
         fleet["providers"][0]["limits"]
             .as_object_mut()
             .unwrap()
-            .remove("fetched_at_ms");
+            .remove("fetched_at");
         if let Some(label) = label {
             let row = fleet["providers"]
                 .as_array()

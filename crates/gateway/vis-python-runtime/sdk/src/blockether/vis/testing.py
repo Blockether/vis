@@ -284,7 +284,7 @@ class LocalBackend:
             "topic": topic,
             "scope": args["scope"],
             "data": _json(args["data"]),
-            "published_at_ms": time.time_ns() // 1_000_000,
+            "published_at": time.time_ns() // 1_000_000,
         }
         listeners = [
             listener

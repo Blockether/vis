@@ -161,10 +161,10 @@ describe('agent rows', () => {
 
   it('counts recorded waits, not launches or Python source', () => {
     const steps = [{ forms: [
-      { code: '[child] = await council.run([task])', started_at_ms: T0 + 1_000, duration_ms: 500 },
-      { code: 'await other', started_at_ms: T0 + 2_000, activity: waitActivity('council.wait', 3_000) },
-      { code: 'await council.wait()', started_at_ms: T0 + 9_000, activity: waitActivity('council.wait') },
-      { code: 'await council.wait()', started_at_ms: T0 + 10_000, duration_ms: 250 },
+      { code: '[child] = await council.run([task])', started_at: T0 + 1_000, duration_ms: 500 },
+      { code: 'await other', started_at: T0 + 2_000, activity: waitActivity('council.wait', 3_000) },
+      { code: 'await council.wait()', started_at: T0 + 9_000, activity: waitActivity('council.wait') },
+      { code: 'await council.wait()', started_at: T0 + 10_000, duration_ms: 250 },
     ] }];
     expect(leaderLane(T0, undefined, steps)).toEqual({
       start: T0, end: undefined, waits: [{ start: T0 + 2_000, end: T0 + 5_000 }, { start: T0 + 9_000 }], note: undefined,
@@ -471,7 +471,7 @@ describe('leader row', () => {
   }));
   const turn = (status: string) => ({
     turn_id: 'turn-1', status, created_at: T0 - 10_000, duration_ms: 30_000,
-    iterations: [{ forms: [{ code: 'council.wait([child])', started_at_ms: T0, duration_ms: 12_000, activity: waitActivity('council.wait', 12_000) }], answer: '**Both** reviews pass.' }],
+    iterations: [{ forms: [{ code: 'council.wait([child])', started_at: T0, duration_ms: 12_000, activity: waitActivity('council.wait', 12_000) }], answer: '**Both** reviews pass.' }],
   }) as unknown as TranscriptTurn;
   const team = [
     { ...child, title: 'Companion review', role: 'verify', status: 'completed' as const, finished_at: T0 + 9_000 },

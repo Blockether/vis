@@ -146,7 +146,7 @@ describe('variants', () => {
 
   it('names the baseline of a variant that nobody audited yet', () => {
     expect(auditedLabel(variant())).toBe('not audited');
-    expect(auditedLabel(variant({ baseline_at: 1_700_000_000 }))).toContain('2023');
+    expect(auditedLabel(variant({ baseline_at: 1_700_000_000_000 }))).toContain('2023');
   });
 });
 
@@ -206,7 +206,7 @@ describe('ledger dates', () => {
   });
 
   it('reads the accepted baseline as seconds', () => {
-    expect(auditedLabel(variant({ baseline_at: 1_700_000_000 }))).toBe('audited 14/11/2023');
+    expect(auditedLabel(variant({ baseline_at: 1_700_000_000_000 }))).toBe('audited 14/11/2023');
   });
 
   it('would land in the year 58917 if it read the time as milliseconds', () => {

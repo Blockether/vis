@@ -1421,7 +1421,7 @@ impl<P: Policy> Driver<'_, P> {
             let index = call.index;
             let source = call.source.clone();
             let identity = call.call.clone();
-            let mut started_at_ms = None;
+            let mut started_at = None;
             let mut result = if let Some(error) = error {
                 ToolResult {
                     error: Some(error),
@@ -1440,10 +1440,10 @@ impl<P: Policy> Driver<'_, P> {
                     };
                     display.filter(|code| !crate::queue::blank(code) && *code != source)
                 };
-                started_at_ms = Some(self.ports.clock.wall_ms());
+                started_at = Some(self.ports.clock.wall_ms());
                 if !failed_preflight {
                     let mut payload = form_payload(index, "", &source, language);
-                    payload["started_at_ms"] = json!(started_at_ms);
+                    payload["started_at"] = json!(started_at);
                     if let Some(code) = &formatted {
                         payload["display_code"] = json!(code);
                     }
@@ -1499,8 +1499,8 @@ impl<P: Policy> Driver<'_, P> {
                 call: identity,
                 code: source,
                 display_language: language.map(str::to_owned),
-                started_at_ms,
-                finished_at_ms: self.ports.clock.wall_ms(),
+                started_at,
+                finished_at: self.ports.clock.wall_ms(),
                 result,
             };
             let stop = match self.repeat.observe(&form) {

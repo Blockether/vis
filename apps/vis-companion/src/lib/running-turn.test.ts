@@ -379,13 +379,13 @@ describe('extension readiness before the first iteration', () => {
         type: 'turn.progress',
         turn_id: runningTurn.id,
         progress: 'extension-readiness',
-        extension_wait: { stage: 'preparing', since_ms: 1_000, package: 'vis-spel' },
+        extension_wait: { stage: 'preparing', started_at: 1_000, package: 'vis-spel' },
       }),
     );
     expect(waiting?.iterations).toEqual([]);
     expect(waiting?.progress?.extensionWait).toEqual({
       stage: 'preparing',
-      since_ms: 1_000,
+      started_at: 1_000,
       package: 'vis-spel',
     });
     const otherTurn = reduceRunningTurnEvent(

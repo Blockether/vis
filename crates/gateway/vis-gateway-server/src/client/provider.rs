@@ -304,7 +304,7 @@ fn limit_window(window: &Value) -> Option<String> {
         let size = window["size"].as_i64().unwrap_or(1);
         let _ = write!(text, " {size}/{unit}");
     }
-    if let Some(ms) = window["resets_at_ms"].as_i64() {
+    if let Some(ms) = window["resets_at"].as_i64() {
         let _ = write!(text, ", resets {}", table::date(ms));
     }
     Some(text)

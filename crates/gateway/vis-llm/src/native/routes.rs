@@ -358,7 +358,7 @@ impl Routes {
                     == Some(true)
             })
             .map(|row| {
-                row.pointer("/window/resets_at_ms")
+                row.pointer("/window/resets_at")
                     .and_then(Value::as_i64)
                     .map_or(fallback, |reset| {
                         now.saturating_add(reset.saturating_sub(wall).max(0).cast_unsigned())

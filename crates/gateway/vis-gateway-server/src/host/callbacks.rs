@@ -175,7 +175,7 @@ const PACKAGE_MCP_CALL: &str = "session.mcp_call";
 
 fn council_options(tool: &str) -> &'static [&'static str] {
     match tool {
-        "council.ask" | "council.ask_budget" | "council.ask_files" => &["reply_timeout"],
+        "council.ask" | "council.ask_budget" | "council.ask_files" => &["reply_timeout_s"],
         "council.result" => &["outcome"],
         "council.changed" => &["after"],
         "council.publish" => &[

@@ -268,7 +268,7 @@ fn retry_delay_fits_gateway_payload_schema() {
     let payload =
         json!({"turn_id":"turn-test","delay_ms":failure.retry_after_ms.unwrap(),"error":failure});
     assert_eq!(failure.request_id.as_deref(), Some("req_test"));
-    assert_eq!(failure.resets_at_ms, Some(3000));
+    assert_eq!(failure.resets_at, Some(3000));
     let keys = payload.as_object().unwrap();
     assert!(
         schema["required"]

@@ -318,7 +318,7 @@ def council_script(messages):
 
     if any("Council fixture child asks" in m for m in users):
         if "ask" not in results:
-            return invoke("ask", "council.ask", {"question": "Use copper or brass?", "reply_timeout": 12})
+            return invoke("ask", "council.ask", {"question": "Use copper or brass?", "reply_timeout_s": 12})
         return reply("First child used copper." if "Use copper." in results["ask"] else "First child got no answer.")
     if any("Council fixture child works" in m for m in users):
         return reply("Second child completed.")

@@ -244,7 +244,7 @@ class SubagentRecord:
     failure gives code ``provider_failed``. A turn that ended with another error, such as an engine fault, gives
     code ``turn_failed`` and that error as its ``message``. Every record has the same keys
     for each status; a key without a value is ``None``. A running child has values in
-    ``notes``, ``messages``, ``step_secs``, ``elapsed_secs`` and ``alerts``: its current
+    ``notes``, ``messages``, ``step_ms``, ``elapsed_ms`` and ``alerts``: its current
     progress. A child that ended without an answer has its last ``notes``. The verifier
     verdict is ``outcome``: ``passed``, ``failed``, or ``None`` if there is no verdict.
     """
@@ -263,8 +263,8 @@ class SubagentRecord:
     error: dict[str, Any] | None = None
     notes: list[str] | None = None
     messages: list[dict[str, Any]] | None = None
-    step_secs: int | None = None
-    elapsed_secs: int | None = None
+    step_ms: int | None = None
+    elapsed_ms: int | None = None
     alerts: list[str] | None = None
     id: str | None = None
     after: list[str] | None = None

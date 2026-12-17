@@ -11911,7 +11911,7 @@
       "type": "object",
       "required": [
         "code",
-        "expires_at_ms",
+        "expires_at",
         "gateway_id"
       ],
       "properties": {
@@ -11919,7 +11919,7 @@
           "type": "string",
           "minLength": 1
         },
-        "expires_at_ms": {
+        "expires_at": {
           "type": "integer"
         },
         "gateway_id": {
@@ -19571,7 +19571,6 @@
             "created_at": {
               "type": [
                 "integer",
-                "string",
                 "null"
               ]
             },
@@ -20462,7 +20461,7 @@
               "type": "null"
             }
           ],
-          "description": "The time of the accepted baseline of this variant in Unix seconds, or null when it has none."
+          "description": "The time of the accepted baseline of this variant in Unix milliseconds, or null when it has none."
         },
         "by_owner": {
           "type": "array",
@@ -20592,7 +20591,7 @@
         "at": {
           "type": "integer",
           "minimum": 0,
-          "description": "Unix seconds."
+          "description": "Unix milliseconds."
         },
         "by": {
           "type": "string",
@@ -21072,7 +21071,7 @@
             "null"
           ]
         },
-        "expires_at_ms": {
+        "expires_at": {
           "type": [
             "integer",
             "null"
@@ -21127,7 +21126,7 @@
         "has_refresh_token": {
           "type": "boolean"
         },
-        "expires_at_ms": {
+        "expires_at": {
           "type": [
             "integer",
             "null"
@@ -21145,7 +21144,7 @@
         "is_authorized",
         "is_expired",
         "has_refresh_token",
-        "expires_at_ms",
+        "expires_at",
         "scope"
       ],
       "additionalProperties": false,
@@ -21534,7 +21533,7 @@
         "scope": {
           "type": "string"
         },
-        "started_at_ms": {
+        "started_at": {
           "type": "integer",
           "minimum": 0
         },
@@ -21614,7 +21613,7 @@
         "scope": {
           "type": "string"
         },
-        "started_at_ms": {
+        "started_at": {
           "type": "integer",
           "minimum": 0
         },
@@ -21694,7 +21693,7 @@
         "scope": {
           "type": "string"
         },
-        "started_at_ms": {
+        "started_at": {
           "type": "integer",
           "minimum": 0
         },
@@ -22462,7 +22461,7 @@
                 "preparing"
               ]
             },
-            "since_ms": {
+            "started_at": {
               "type": "integer",
               "minimum": 0
             },
@@ -22473,7 +22472,7 @@
           },
           "required": [
             "stage",
-            "since_ms"
+            "started_at"
           ]
         },
         "run": {
@@ -22929,7 +22928,7 @@
         "scope": {
           "$ref": "#/$defs/bus_scope"
         },
-        "published_at_ms": {
+        "published_at": {
           "type": "integer",
           "minimum": 0
         }
@@ -22938,7 +22937,7 @@
         "topic",
         "data",
         "scope",
-        "published_at_ms"
+        "published_at"
       ],
       "additionalProperties": false
     },

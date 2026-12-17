@@ -109,7 +109,7 @@ impl LastLimits {
 
     pub fn remember(&mut self, provider: &str, report: &Value) {
         let Some(context) = &self.context else { return };
-        let Some(fetched) = report["fetched_at_ms"].as_u64() else {
+        let Some(fetched) = report["fetched_at"].as_u64() else {
             return;
         };
         if report["status"] != "ok"
@@ -152,7 +152,7 @@ mod tests {
         assert!(cache.report(None).is_none());
         cache.remember(
             "p",
-            &json!({"status":"ok","fetched_at_ms":1000,"dynamic":{"limits":[{"used":42}]}}),
+            &json!({"status":"ok","fetched_at":1000,"dynamic":{"limits":[{"used":42}]}}),
         );
         let cache = open();
         assert_eq!(
@@ -168,10 +168,7 @@ mod tests {
                 .report(None)
                 .is_some()
         );
-        open().remember(
-            "p",
-            &json!({"status":"unauthenticated","fetched_at_ms":1200}),
-        );
+        open().remember("p", &json!({"status":"unauthenticated","fetched_at":1200}));
         assert!(open().report(None).is_some());
     }
 }

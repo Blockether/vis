@@ -208,7 +208,7 @@ fn running_leader(turn: &crate::state::ActiveTurn) -> model::LeaderTurn {
                         })
                         .collect::<Vec<_>>();
                     (!rows.is_empty()).then_some(Form {
-                        started_at_ms: form.started_at_ms,
+                        started_at: form.started_at,
                         activity: Activity { rows },
                     })
                 })

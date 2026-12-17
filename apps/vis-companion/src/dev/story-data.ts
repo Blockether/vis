@@ -1177,7 +1177,7 @@ const pct = (
   used: 100 - remaining,
   limit: 100,
   remaining,
-  window: { kind: 'rolling', resets_at_ms: Date.now() + resetsInMs },
+  window: { kind: 'rolling', resets_at: Date.now() + resetsInMs },
   presentation: {
     rank,
     label: meterLabel,

@@ -123,8 +123,8 @@ fn replay_settled_step(
             call,
             code: source.into(),
             display_language: None,
-            started_at_ms: None,
-            finished_at_ms: 0,
+            started_at: None,
+            finished_at: 0,
             result: replay_result(&row),
         });
     }

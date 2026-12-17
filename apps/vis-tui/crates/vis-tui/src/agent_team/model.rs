@@ -322,7 +322,7 @@ pub struct Step {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Form {
-    pub started_at_ms: Option<i64>,
+    pub started_at: Option<i64>,
     pub activity: Activity,
 }
 
@@ -392,7 +392,7 @@ impl LeaderTurn {
                         row.operation == "council.wait"
                             && (row.state == "running" || row.duration_ms.is_some())
                     })
-                    .map(|row| (form.started_at_ms, row.duration_ms))
+                    .map(|row| (form.started_at, row.duration_ms))
             })
             .collect();
         Some(Row {

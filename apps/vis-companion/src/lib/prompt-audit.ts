@@ -126,7 +126,7 @@ export function day(at: number): string {
 export function auditedLabel(variant: PromptAuditVariant): string {
   return variant.baseline_at === null
     ? 'not audited'
-    : `audited ${new Date(variant.baseline_at * 1000).toLocaleDateString('en-GB')}`;
+    : `audited ${new Date(variant.baseline_at).toLocaleDateString('en-GB')}`;
 }
 
 /**

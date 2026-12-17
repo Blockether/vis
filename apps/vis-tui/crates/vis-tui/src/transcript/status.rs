@@ -242,7 +242,7 @@ impl LiveProgress {
         let started = self
             .marker
             .as_ref()
-            .and_then(|m| m.data["extension_wait"]["since_ms"].as_u64())
+            .and_then(|m| m.data["extension_wait"]["started_at"].as_u64())
             .filter(|_| !self.cancelling)
             .or(self.started_ms);
         let elapsed = match started.map(|ms| now.saturating_sub(ms)) {

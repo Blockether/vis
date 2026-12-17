@@ -38,11 +38,11 @@ fn form(form: &Form) -> Value {
         ("error".into(), json!(form.error)),
         ("activity".into(), json!(form.activity)),
         ("duration_ms".into(), json!(form.duration_ms)),
-        ("started_at_ms".into(), json!(form.started_at_ms)),
+        ("started_at".into(), json!(form.started_at)),
         ("is_success".into(), json!(form.success)),
         (
             "is_running".into(),
-            json!(form.started_at_ms.is_some() && form.success.is_none()),
+            json!(form.started_at.is_some() && form.success.is_none()),
         ),
         ("silent".into(), json!(form.silent)),
     ]);

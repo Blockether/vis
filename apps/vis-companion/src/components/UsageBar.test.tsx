@@ -12,8 +12,8 @@ function setup(supported = true, note?: string) {
   const provider: RouterProvider = {
     id: 'openai-codex', label: 'Codex', is_managed: false, models: [],
     is_default: true, default_model: null, is_fallback: false, fallback_model: null,
-    limits: { fetched_at_ms: Math.floor(Date.now() / 60_000) * 60_000 - 300_000, dynamic: { note, limits: [80, 40].map((left, index) => ({
-      window: { resets_at_ms: Date.now() + (index ? 121 : 1) * 3_600_000 },
+    limits: { fetched_at: Math.floor(Date.now() / 60_000) * 60_000 - 300_000, dynamic: { note, limits: [80, 40].map((left, index) => ({
+      window: { resets_at: Date.now() + (index ? 121 : 1) * 3_600_000 },
       presentation: {
         rank: index, label: index ? 'Weekly' : 'Session', value: `${left}% left`,
         summary_text: '', percent_left: left, is_exhausted: false,

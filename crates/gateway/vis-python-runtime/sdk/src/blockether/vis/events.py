@@ -23,13 +23,13 @@ class Signal:
         data: The JSON data that the publisher gave, as `json.loads` reads it.
             Each handler gets its own copy.
         scope: `global` or `session`, as the publisher gave it.
-        published_at_ms: When Vis took the signal, in Unix milliseconds.
+        published_at: When Vis took the signal, in Unix milliseconds.
     """
 
     topic: str
     data: Any
     scope: str
-    published_at_ms: int
+    published_at: int
 
 
 class Subscription:
@@ -124,7 +124,7 @@ def _subscription(source: Any, args: dict[str, Any]) -> Subscription:
 def _signal(raw: Mapping[str, Any] | Signal, _: Maker) -> Signal:
     if isinstance(raw, Signal):
         return raw
-    return Signal(raw["topic"], raw.get("data"), raw["scope"], raw["published_at_ms"])
+    return Signal(raw["topic"], raw.get("data"), raw["scope"], raw["published_at"])
 
 
 @operation("events.publish")

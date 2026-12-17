@@ -12,7 +12,7 @@ def report(provider, status="ok"):
     return {
         "provider_id": provider,
         "status": status,
-        "fetched_at_ms": 1,
+        "fetched_at": 1,
         "static": {},
         "dynamic": {"limits": []},
     }

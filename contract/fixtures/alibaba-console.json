@@ -127,7 +127,7 @@
           "remaining": 888.0,
           "unit": "hour",
           "size": 5,
-          "resets_at_ms": 1796815230000
+          "resets_at": 1796815230000
         },
         {
           "id": "alibaba-coding-plan-7d",
@@ -136,7 +136,7 @@
           "remaining": 4900.0,
           "unit": "day",
           "size": 7,
-          "resets_at_ms": 1797292800000
+          "resets_at": 1797292800000
         },
         {
           "id": "alibaba-coding-plan-month",
@@ -145,7 +145,7 @@
           "remaining": 9800.0,
           "unit": "month",
           "size": 1,
-          "resets_at_ms": 1798761600000
+          "resets_at": 1798761600000
         }
       ]
     },
@@ -201,7 +201,7 @@
           "remaining": 74.5,
           "unit": "hour",
           "size": 5,
-          "resets_at_ms": 1796815230000
+          "resets_at": 1796815230000
         },
         {
           "id": "alibaba-token-plan-7d",
@@ -210,7 +210,7 @@
           "remaining": 90.0,
           "unit": "day",
           "size": 7,
-          "resets_at_ms": 1797292800000
+          "resets_at": 1797292800000
         },
         {
           "id": "alibaba-token-plan-month",
@@ -219,7 +219,7 @@
           "remaining": 60.0,
           "unit": "month",
           "size": 1,
-          "resets_at_ms": 1798761600000
+          "resets_at": 1798761600000
         }
       ]
     },

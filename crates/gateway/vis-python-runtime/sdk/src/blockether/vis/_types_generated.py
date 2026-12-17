@@ -2291,7 +2291,7 @@ class McpAuthFlow(TypedDict):
     url: NotRequired[str | None]
     redirect_uri: NotRequired[str | None]
     callback_mode: NotRequired[str | None]
-    expires_at_ms: NotRequired[int | None]
+    expires_at: NotRequired[int | None]
     status: str | None
     error: NotRequired[str]
 
@@ -2303,7 +2303,7 @@ class McpTokenStatus(TypedDict):
     is_authorized: bool
     is_expired: bool
     has_refresh_token: bool
-    expires_at_ms: int | None
+    expires_at: int | None
     scope: str | None
 
 
@@ -2807,7 +2807,7 @@ class ProviderWindow(TypedDict):
     kind: Literal["calendar", "lifetime", "rolling"]
     unit: NotRequired[Literal["day", "hour", "minute", "month", "week", "year"]]
     size: NotRequired[int]
-    resets_at_ms: NotRequired[int]
+    resets_at: NotRequired[int]
 
 
 class ProviderLimitFooterCell(TypedDict):
@@ -2875,7 +2875,7 @@ class ProviderReportError(TypedDict):
 class ProviderReport(TypedDict):
     provider_id: CommonNonBlankString
     status: Literal["error", "ok", "unauthenticated", "unknown-provider", "unsupported"]
-    fetched_at_ms: int
+    fetched_at: int
     static: ProviderReportStatic
     dynamic: ProviderReportDynamic
     error: NotRequired[ProviderReportError]
@@ -3184,7 +3184,7 @@ class SessionInspectSession(TypedDict):
     channel: str
     title: str | None
     goal_status: str | None
-    created_at: int | str | None
+    created_at: int | None
     turn_count: int
     model: str | None
     provider: NotRequired[str]
@@ -3501,8 +3501,8 @@ class AgentsRecord(TypedDict):
     iterations_used: NotRequired[int | None]
     notes: NotRequired[list[str] | None]
     messages: NotRequired[list[AgentsRecordMessagesItem] | None]
-    step_secs: NotRequired[int | None]
-    elapsed_secs: NotRequired[int | None]
+    step_ms: NotRequired[int | None]
+    elapsed_ms: NotRequired[int | None]
     alerts: NotRequired[
         list[
             Literal[
@@ -4684,7 +4684,7 @@ class WebLaunch(TypedDict):
     """
 
     code: str
-    expires_at_ms: int
+    expires_at: int
     gateway_id: str
 
 
@@ -5097,7 +5097,7 @@ class BlockOutputData(TypedDict):
     display_language: NotRequired[RuntimeDisplayLanguage]
     comment: NotRequired[str]
     scope: NotRequired[str]
-    started_at_ms: NotRequired[int]
+    started_at: NotRequired[int]
     op: NotRequired[str]
     render_segments: NotRequired[JSONValue]
     result_kind: NotRequired[str]
@@ -5129,7 +5129,7 @@ class BlockPreviewData(TypedDict):
     display_language: NotRequired[RuntimeDisplayLanguage]
     comment: NotRequired[str]
     scope: NotRequired[str]
-    started_at_ms: NotRequired[int]
+    started_at: NotRequired[int]
     op: NotRequired[str]
     render_segments: NotRequired[JSONValue]
     result_kind: NotRequired[str]
@@ -5157,7 +5157,7 @@ class BlockStartedData(TypedDict):
     display_language: NotRequired[RuntimeDisplayLanguage]
     comment: NotRequired[str]
     scope: NotRequired[str]
-    started_at_ms: NotRequired[int]
+    started_at: NotRequired[int]
     op: NotRequired[str]
     render_segments: NotRequired[JSONValue]
     result_kind: NotRequired[str]
@@ -5796,7 +5796,7 @@ class TurnProgressDataTranscription(TypedDict):
 
 class TurnProgressDataExtensionWait(TypedDict):
     stage: Literal["waiting", "preparing"]
-    since_ms: int
+    started_at: int
     package: NotRequired[str]
 
 

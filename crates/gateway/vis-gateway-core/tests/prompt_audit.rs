@@ -381,7 +381,7 @@ fn a_part_is_new_then_same_after_accept_then_changed() {
     let (_, audit) = vis_gateway_core::testing::ready(call(&g, "GET", &path, None, None)).unwrap();
     let alpha = variant(&audit, "alpha/leader/interactive");
     assert_eq!(alpha["parts"][0]["status"], "same");
-    assert_eq!(alpha["baseline_at"], 1);
+    assert_eq!(alpha["baseline_at"], 1000);
 
     *world.rules.borrow_mut() = "rules, longer".into();
     let (_, audit) = vis_gateway_core::testing::ready(call(&g, "GET", &path, None, None)).unwrap();
@@ -712,7 +712,7 @@ fn logged(world: &World) -> Vec<Value> {
 }
 
 #[test]
-fn a_decision_is_dated_in_unix_seconds() {
+fn a_decision_is_logged_in_unix_seconds_and_answered_in_milliseconds() {
     let world = World::with_rules("rules");
     let g = gateway(&world);
     let path = format!("/v1/sessions/{LEADER}/prompt-audit/decisions");
@@ -727,8 +727,8 @@ fn a_decision_is_dated_in_unix_seconds() {
     ))
     .expect("a decision");
     assert_eq!(status, 200);
-    // The clock reads 1_000 ms, so the decision is dated 1: Unix seconds.
-    assert_eq!(reply["at"], 1);
+    // The clock reads 1_000 ms. The ledger holds Unix seconds; the wire gives milliseconds.
+    assert_eq!(reply["at"], 1000);
     assert_eq!(logged(&world)[0]["at"], 1);
 
     // The accepted baseline is dated the same way.
@@ -743,11 +743,11 @@ fn a_decision_is_dated_in_unix_seconds() {
         None,
     ))
     .expect("the audit reads");
-    assert_eq!(audit["variants"][0]["baseline_at"], 1);
+    assert_eq!(audit["variants"][0]["baseline_at"], 1000);
 }
 
 #[test]
-fn a_ledger_written_in_milliseconds_reads_in_seconds() {
+fn a_ledger_written_in_milliseconds_reads_back_on_the_second() {
     let world = World::with_rules("rules");
     *world.baseline.borrow_mut() = Some(
         json!({
@@ -777,8 +777,8 @@ fn a_ledger_written_in_milliseconds_reads_in_seconds() {
     ))
     .expect("the audit reads");
     assert_eq!(status, 200);
-    assert_eq!(audit["decisions"][0]["at"], 1_797_101_858i64);
-    assert_eq!(audit["variants"][0]["baseline_at"], 1_797_101_858i64);
+    assert_eq!(audit["decisions"][0]["at"], 1_797_101_858_000_i64);
+    assert_eq!(audit["variants"][0]["baseline_at"], 1_797_101_858_000_i64);
 }
 
 #[test]
@@ -963,7 +963,7 @@ fn the_ledger_of_the_extension_reads() {
     assert_eq!(alpha["parts"][0]["status"], "same");
     assert_eq!(alpha["parts"][1]["status"], "changed");
     assert_eq!(alpha["removed"], json!(["old | Gone"]));
-    assert_eq!(alpha["baseline_at"], 400);
+    assert_eq!(alpha["baseline_at"], 400_000);
     assert_eq!(audit["open"], 1);
     assert_eq!(audit["decisions"][0]["resolved"], "done in abc123");
     assert_eq!(audit["decisions"][0]["stale"], true);

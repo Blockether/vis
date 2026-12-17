@@ -405,12 +405,12 @@ fn progress(raw: &Value, now_ms: u64) -> Option<Progress> {
     }
     if name == "extension-readiness" {
         let wait = &raw["extension_wait"];
-        let since = wait["since_ms"].as_u64()?;
+        let since = wait["started_at"].as_u64()?;
         if !matches!(wait["stage"].as_str(), Some("waiting" | "preparing")) {
             return None;
         }
         if let Some(ts) = raw["ts"].as_u64() {
-            data["extension_wait"]["since_ms"] =
+            data["extension_wait"]["started_at"] =
                 json!(now_ms.saturating_sub(ts.saturating_sub(since)));
         }
     }

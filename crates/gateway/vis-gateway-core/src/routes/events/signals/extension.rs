@@ -166,7 +166,7 @@ impl Gateway {
             data.clone()
         };
         let signal = Rc::new(json!({"topic": topic, "data": data, "scope": scope,
-            "published_at_ms": self.ports().clock.wall_ms()}));
+            "published_at": self.ports().clock.wall_ms()}));
         let mut delivered = 0;
         for row in self.subscriptions.0.borrow_mut().values_mut() {
             if !row.owner.closed()

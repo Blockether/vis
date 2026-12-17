@@ -50,7 +50,7 @@ impl ProviderRoutes for Host {
                 ProviderOp::AuthCancel => json!({"status":"cancelled"}),
                 ProviderOp::AuthPoll => json!({"status":"pending"}),
                 ProviderOp::Limits => {
-                    json!({"report":{"provider_id":"p","status":"unsupported","fetched_at_ms":1,"static":{},"dynamic":{"limits":[]}}})
+                    json!({"report":{"provider_id":"p","status":"unsupported","fetched_at":1,"static":{},"dynamic":{"limits":[]}}})
                 }
                 ProviderOp::Models => json!({"models":["test"],"hidden_count":0}),
                 ProviderOp::ResetCredits => json!({"outcome":"reset"}),

@@ -1245,7 +1245,7 @@ export function McpServersPanel({
     const { flow, tab } = auth;
     const verdictOf = (value: McpAuthFlow) => ({ status: value.status, message: value.error });
     const watcher = watchAuth(
-      { ...flow, expires_at: flow.expires_at_ms },
+      flow,
       {
         complete: (input) =>
           clientRef.current.mcpAuthComplete(flow.server, flow.flow_id, input).then(verdictOf),

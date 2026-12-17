@@ -46,7 +46,7 @@ class _Record(TypedDict):
     group: int
     command: list[str]
     db: str
-    started_at: float
+    started_at: int
 
 
 def _targets(
@@ -362,7 +362,7 @@ def _start(
         "group": process.pid,
         "command": command,
         "db": db,
-        "started_at": time.time(),
+        "started_at": time.time_ns() // 1_000_000,
     }
     deadline = time.monotonic() + startup_timeout
     while True:

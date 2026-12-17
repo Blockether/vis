@@ -71,9 +71,6 @@ def name(part):
     return part
 
 
-# Time limits are `timeout` in seconds; these names fail with that hint.
-OLD_TIMEOUTS = frozenset({"timeout_ms", "timeout_s"})
-
 DOMAINS = {
     "app_open": ("app", "open"),
     "app_operation": ("app", "operation"),
@@ -159,16 +156,7 @@ def stub(tool, revision, invoke, facts):
                     raise TypeError("Duplicate grep argument")
                 kwargs = {**spec, **kwargs}
             return invoke(revision, tool["id"], kwargs)
-        try:
-            bound = signature.bind_partial(*args, **kwargs)
-        except TypeError:
-            old = sorted(kwargs.keys() & OLD_TIMEOUTS)
-            if old and "timeout" in signature.parameters:
-                raise TypeError(
-                    f"{call.__name__}() got an unexpected keyword argument"
-                    f" {old[0]!r}; use timeout=<seconds>"
-                ) from None
-            raise
+        bound = signature.bind_partial(*args, **kwargs)
         if discovery:
             return invoke(revision, tool["id"], dict(bound.arguments, facts=facts))
         payload = {wire_names[k]: v for k, v in bound.arguments.items()}

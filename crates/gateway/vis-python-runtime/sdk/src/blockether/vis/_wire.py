@@ -24,7 +24,7 @@ class _SignalWire(TypedDict):
     topic: str
     data_json: str
     scope: str
-    published_at_ms: int
+    published_at: int
 
 
 _DoorRequest: TypeAlias = tuple[object, Mapping[str, JSONValue]]

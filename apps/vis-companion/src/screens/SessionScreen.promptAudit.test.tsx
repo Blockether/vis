@@ -33,7 +33,7 @@ function audit(overrides: Partial<PromptAuditState> = {}): PromptAuditState {
         chars: 500,
         digest: 'v1',
         token_source: 'estimate',
-        baseline_at: 1_700_000_000,
+        baseline_at: 1_700_000_000_000,
         by_owner: [
           { owner: 'vis', tokens: 100 },
           { owner: 'runtime:orca', tokens: 20 },

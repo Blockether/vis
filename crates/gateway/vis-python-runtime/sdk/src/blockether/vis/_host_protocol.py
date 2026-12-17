@@ -98,7 +98,7 @@ class Host(Protocol):
         """Call `listener` with each later signal of `pattern`. Return the subscription ID.
 
         A signal is a dict of `topic`, `data_json` (the JSON text of the publisher),
-        `scope` and `published_at_ms`.
+        `scope` and `published_at`.
         """
         ...
 

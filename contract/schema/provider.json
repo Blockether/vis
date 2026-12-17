@@ -30,7 +30,7 @@
           "type": "integer",
           "minimum": 1
         },
-        "resets_at_ms": {
+        "resets_at": {
           "type": "integer"
         }
       },
@@ -211,7 +211,7 @@
             "unsupported"
           ]
         },
-        "fetched_at_ms": {
+        "fetched_at": {
           "type": "integer"
         },
         "static": {
@@ -276,7 +276,7 @@
       "required": [
         "provider_id",
         "status",
-        "fetched_at_ms",
+        "fetched_at",
         "static",
         "dynamic"
       ]

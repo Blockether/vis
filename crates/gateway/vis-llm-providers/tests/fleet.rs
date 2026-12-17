@@ -280,10 +280,7 @@ fn quota_pool_lowest_and_codex_spark_are_not_guesses() {
     );
     assert_eq!(report["dynamic"]["limits"][0]["id"], "codex-5h");
     assert_eq!(report["dynamic"]["limits"][0]["used"], 3.0);
-    assert_eq!(
-        report["dynamic"]["limits"][0]["window"]["resets_at_ms"],
-        2017
-    );
+    assert_eq!(report["dynamic"]["limits"][0]["window"]["resets_at"], 2017);
     assert_eq!(report["dynamic"]["reset_credits"]["available_count"], 0);
     assert_eq!(
         reset_credit_detail(200, &json!({}), "acct")["status"],
@@ -321,10 +318,10 @@ fn quota_pool_lowest_and_codex_spark_are_not_guesses() {
         .into(),
         17,
     );
-    assert_eq!(rates["requests"].resets_at_ms, Some(90_017));
+    assert_eq!(rates["requests"].resets_at, Some(90_017));
     assert_eq!(rates["tokens"].remaining, Some(10));
-    assert_eq!(rates["tokens"].resets_at_ms, Some(1_700_003_600_000));
-    assert_eq!(rates["unified"].resets_at_ms, Some(1_700_003_600_000));
+    assert_eq!(rates["tokens"].resets_at, Some(1_700_003_600_000));
+    assert_eq!(rates["unified"].resets_at, Some(1_700_003_600_000));
 }
 
 #[test]

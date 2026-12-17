@@ -313,7 +313,7 @@ fn limit_lines(report: &Value, now_ms: u64) -> Vec<String> {
     for row in &rows {
         let p = &row["presentation"];
         let mut line = format!("{}: {}", text(p, "label"), text(p, "value"));
-        if let Some(reset) = row["window"]["resets_at_ms"].as_u64() {
+        if let Some(reset) = row["window"]["resets_at"].as_u64() {
             line.push_str(&format!(" · resets in {}", until(reset, now_ms)));
         }
         out.push(line);
@@ -751,9 +751,9 @@ mod tests {
         let p = json!({"id":"openai-codex","auth_kind":"oauth"});
         let status = json!({"status":{"auth_state":"verified","is_authenticated":true}});
         let limits = json!({"report":{"status":"ok","dynamic":{"limits":[
-            {"id":"week","window":{"resets_at_ms":3_600_000 * 50},
+            {"id":"week","window":{"resets_at":3_600_000 * 50},
              "presentation":{"rank":1,"label":"Weekly","value":"80% left"}},
-            {"id":"5h","window":{"resets_at_ms":3_600_000 * 3 + 60_000 * 5},
+            {"id":"5h","window":{"resets_at":3_600_000 * 3 + 60_000 * 5},
              "presentation":{"rank":0,"label":"5h","value":"12% left"}},
             {"id":"raw"}]}}});
         assert_eq!(
@@ -844,7 +844,7 @@ mod tests {
     fn account_lines_show_status_and_limits_and_a_501_as_not_available_yet() {
         let fixture = accounts_fixture();
         let limits = json!({"report":{"dynamic":{"limits":[
-            {"window":{"resets_at_ms":120_000},"presentation":{"rank":0,"label":"5h","value":"40% left"}}]}}});
+            {"window":{"resets_at":120_000},"presentation":{"rank":0,"label":"5h","value":"40% left"}}]}}});
         assert_eq!(
             account_lines(
                 &fixture["row"],

@@ -71,7 +71,7 @@ pub struct Signal {
     pub topic: String,
     pub data: Value,
     pub scope: Scope,
-    pub published_at_ms: u64,
+    pub published_at: u64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -146,18 +146,17 @@ impl CallContext {
             .await
     }
 
-    /// Wait up to `timeout` for a signal. The wire carries at most 65.535 seconds.
     pub async fn bus_poll(
         &self,
         subscription: &Subscription,
-        timeout: std::time::Duration,
+        wait_ms: u16,
     ) -> Result<Option<Signal>> {
         let reply: Polled = self
             .host_call(
                 "bus-subscribe",
                 Subscribe::Poll {
                     id: &subscription.id,
-                    wait_ms: u16::try_from(timeout.as_millis()).unwrap_or(u16::MAX),
+                    wait_ms,
                 },
             )
             .await?;

@@ -43,7 +43,7 @@ impl Failure {
             ("request_id", json!(c.request_id)),
             ("reached_model", json!(c.reached_model)),
             ("retry_after_ms", json!(c.retry_after_ms)),
-            ("resets_at_ms", json!(c.resets_at_ms)),
+            ("resets_at", json!(c.resets_at)),
         ] {
             if !value.is_null()
                 && let Some(map) = v.as_object_mut()

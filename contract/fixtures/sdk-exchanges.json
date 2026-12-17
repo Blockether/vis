@@ -483,7 +483,7 @@
                 "static": {},
                 "status": "unknown-provider",
                 "provider_id": "fixture",
-                "fetched_at_ms": 1796504088535
+                "fetched_at": 1796504088535
               }
             }
           }

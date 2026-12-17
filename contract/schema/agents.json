@@ -771,16 +771,16 @@
             "additionalProperties": false
           }
         },
-        "step_secs": {
-          "description": "The seconds that a running child is in its current step.",
+        "step_ms": {
+          "description": "The milliseconds that a running child is in its current step.",
           "type": [
             "integer",
             "null"
           ],
           "minimum": 0
         },
-        "elapsed_secs": {
-          "description": "The seconds since a running child started its current task.",
+        "elapsed_ms": {
+          "description": "The milliseconds since a running child started its current task.",
           "type": [
             "integer",
             "null"

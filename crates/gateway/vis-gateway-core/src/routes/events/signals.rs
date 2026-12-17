@@ -142,7 +142,7 @@ impl Gateway {
         self.subscriptions.sweep();
         let signal = Rc::new(json!({
             "topic": topic, "data": data, "scope": "global",
-            "published_at_ms": self.ports().clock.wall_ms(),
+            "published_at": self.ports().clock.wall_ms(),
         }));
         for row in self.subscriptions.0.borrow_mut().values_mut() {
             if row.scope.as_deref() != Some("session") && matches(&row.topic, topic) {
@@ -344,7 +344,7 @@ pub(super) async fn call(g: &Gateway, request: &Request) -> Result<Response, Api
         return Err(refused());
     }
     let signal = Rc::new(
-        json!({"topic":topic,"data":data,"scope":scope,"published_at_ms":g.ports().clock.wall_ms()}),
+        json!({"topic":topic,"data":data,"scope":scope,"published_at":g.ports().clock.wall_ms()}),
     );
     let mut delivered = 0;
     for row in g.subscriptions.0.borrow_mut().values_mut() {

@@ -36,7 +36,7 @@ pub fn not_found() -> ApiError {
 
 pub fn signed_out(name: &str) -> Value {
     json!({"server":name,"is_authorized":false,"is_expired":false,"has_refresh_token":false,
-        "expires_at_ms":null,"scope":null})
+        "expires_at":null,"scope":null})
 }
 
 pub fn base64url(bytes: &[u8]) -> String {

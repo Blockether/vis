@@ -83,7 +83,7 @@ export function UsageBar({ client, sessionId, onManage }: {
   const rows = (providers ?? []).filter((p) => p.limits?.dynamic?.limits?.length)
     .map((provider) => ({
       provider, lowest: lowestRemaining(provider),
-      stale: provider.limits?.dynamic?.note?.startsWith('Showing the last known usage') && provider.limits.fetched_at_ms,
+      stale: provider.limits?.dynamic?.note?.startsWith('Showing the last known usage') && provider.limits.fetched_at,
     }));
   const manage = (id?: string) => {
     setOpen(false);
@@ -116,7 +116,7 @@ export function UsageBar({ client, sessionId, onManage }: {
             {!rows.length && !err ? (
               <p className="px-4 py-3 text-muted">{providers ? 'No usage limits reported.' : 'Loading usage…'}</p>
             ) : rows.map(({ provider, lowest, stale }) => {
-              const reset = lowest?.row.window?.resets_at_ms;
+              const reset = lowest?.row.window?.resets_at;
               const row = provider.limits?.dynamic?.limits?.[0];
               const value = !lowest && row && (row.presentation?.value ?? legacyQuotaValue(row));
               return (

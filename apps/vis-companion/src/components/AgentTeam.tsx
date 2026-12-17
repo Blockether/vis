@@ -293,7 +293,7 @@ function formStarts(iteration: TranscriptIteration): (number | undefined)[] {
   let end = written;
   const starts: (number | undefined)[] = new Array(forms.length);
   for (let index = forms.length - 1; index >= 0; index -= 1) {
-    const { started_at_ms: at, duration_ms: duration } = forms[index];
+    const { started_at: at, duration_ms: duration } = forms[index];
     end = end != null && typeof duration === 'number' ? end - duration : undefined;
     starts[index] = typeof at === 'number' ? at : end;
   }

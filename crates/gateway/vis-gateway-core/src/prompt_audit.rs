@@ -33,6 +33,11 @@ pub fn seconds(value: i64) -> i64 {
     }
 }
 
+/// A ledger time as the wire gives it: Unix milliseconds.
+pub fn wire_ms(value: i64) -> i64 {
+    seconds(value).saturating_mul(1000)
+}
+
 /// The text of a field, empty when the row has none.
 pub fn text<'a>(row: &'a Value, key: &str) -> &'a str {
     row.get(key).and_then(Value::as_str).unwrap_or_default()
@@ -134,7 +139,7 @@ pub fn snapshot(prompt: &Value, audited: &Value) -> Value {
             "" => "estimate",
             source => source,
         },
-        "baseline_at": audited.get("at").and_then(Value::as_i64).map(seconds),
+        "baseline_at": audited.get("at").and_then(Value::as_i64).map(wire_ms),
         "by_owner": owners
             .into_iter()
             .map(|(owner, tokens)| json!({"owner":owner,"tokens":tokens}))
@@ -201,7 +206,7 @@ pub fn folded(log: &str) -> Vec<Value> {
 pub fn decision(row: &Value, stale: bool) -> Value {
     json!({
         "id": text(row, "id"),
-        "at": seconds(int(row, "at")),
+        "at": wire_ms(int(row, "at")),
         "by": match text(row, "by") {
             "" => "human",
             by => by,
@@ -361,7 +366,7 @@ mod tests {
         let row = snapshot(&prompt(), &audited);
         assert_eq!(row["parts"][0]["status"], "same");
         assert_eq!(row["parts"][1]["status"], "new");
-        assert_eq!(row["baseline_at"], 5);
+        assert_eq!(row["baseline_at"], 5000);
 
         let audited = json!({"parts": {
             "vis | Common rules": {"digest": "0000000000000000"},
@@ -391,17 +396,20 @@ mod tests {
     }
 
     #[test]
-    fn a_time_is_unix_seconds_and_a_millisecond_row_reads_as_seconds() {
-        // The old extension wrote seconds. The gateway wrote milliseconds for a
-        // while, so a ledger of those days reads back in seconds.
+    fn a_ledger_time_is_unix_seconds_and_the_wire_gives_milliseconds() {
+        // The ledger holds seconds. The gateway wrote milliseconds for a while, so
+        // a ledger of those days reads back in seconds. The wire gives milliseconds.
         assert_eq!(seconds(1_797_101_858), 1_797_101_858);
         assert_eq!(seconds(1_797_101_858_695), 1_797_101_858);
         let row = json!({
             "id":"a","at":1_797_101_858_695i64,"key":"k","variant":"v","verdict":"keep",
         });
-        assert_eq!(decision(&row, false)["at"], 1_797_101_858);
+        assert_eq!(decision(&row, false)["at"], 1_797_101_858_000_i64);
         let audited = json!({"at": 1_797_101_858_695i64, "parts": {}});
-        assert_eq!(snapshot(&prompt(), &audited)["baseline_at"], 1_797_101_858);
+        assert_eq!(
+            snapshot(&prompt(), &audited)["baseline_at"],
+            1_797_101_858_000_i64
+        );
     }
 
     #[test]

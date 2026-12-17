@@ -315,7 +315,7 @@ fn legacy_quota(cell: &Value) -> Option<(String, bool)> {
 }
 
 fn reset_label(now: u64, row: &Value, zone: i32) -> Option<String> {
-    let reset = row["window"]["resets_at_ms"].as_u64()?;
+    let reset = row["window"]["resets_at"].as_u64()?;
     let sec = reset.saturating_sub(now) / 1000;
     let relative = match sec {
         86_400.. => format!("{}d{}h", sec / 86_400, sec % 86_400 / 3_600),

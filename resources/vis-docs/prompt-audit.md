@@ -39,7 +39,7 @@ Each session keeps its own files under its root:
 
 `<sid>` is the audited session’s id. Vis ignores old files without a session id. Each session keeps its auditor’s id in its settings.
 
-A decision holds `id`, `at` (Unix seconds), `by` (`human` or `agent`), `key`, `variant`, `digest`, `verdict` (`keep`, `rewrite`, `move`, `question`) and `note`. The `digest` is the text the decision is about. When that text changes, the decision is `stale` and the panel says so.
+A decision holds `id`, `at` (Unix seconds in the file; the API gives Unix milliseconds), `by` (`human` or `agent`), `key`, `variant`, `digest`, `verdict` (`keep`, `rewrite`, `move`, `question`) and `note`. The `digest` is the text the decision is about. When that text changes, the decision is `stale` and the panel says so.
 
 Accept the baseline after a prompt change that you reviewed. Later edits then show as `changed` instead of `new`.
 

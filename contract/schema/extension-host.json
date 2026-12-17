@@ -590,7 +590,7 @@
           "properties": {
             "op": {"type": "string"}, "args": {"type": "array"}, "result": {},
             "session_id": {"type": "string"}, "turn": {"type": "integer"}, "iteration": {"type": "integer"},
-            "call_id": {"type": "string"}, "started_at": {"type": "number"}, "ended_at": {"type": "number"},
+            "call_id": {"type": "string"}, "started_at": {"type": "integer", "minimum": 0}, "ended_at": {"type": "integer", "minimum": 0},
             "preview": {"type": "object"}, "operation": {"type": "string"}, "path": {"type": "string"}
           }},
         {

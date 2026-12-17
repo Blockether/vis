@@ -22,7 +22,7 @@ answer = hitl.ask(
     ui.multiline("notes", label="Release notes"),
     ui.password("token", label="Deploy token"),
     description="Pick a target",
-    timeout=120,
+    timeout_ms=120000,
 )
 
 if answer:
@@ -40,7 +40,7 @@ The TUI masks the token. Forms from tools show the tool name.
 | `description` | Markdown under the title. |
 | `submit_label`, `cancel_label` | Button labels. |
 | `is_cancellable` | `False` hides Cancel. |
-| `timeout` | Seconds. 5 minutes by default. `0` waits for submit or cancel. |
+| `timeout_ms` | 5 minutes by default. `0` waits for submit or cancel. |
 
 Use snake_case keys. Errors give the correct spelling for camelCase or kebab-case
 and name unknown keys.

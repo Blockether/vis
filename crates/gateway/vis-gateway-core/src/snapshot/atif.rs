@@ -187,7 +187,7 @@ fn row(user: &Value, steps: &[&Value], now: i64, pos: usize) -> Result<Value, Ap
             continue;
         }
         let time = timestamp(&step["timestamp"]).unwrap_or(created);
-        let end = integer(&extra["finished_at_ms"], "finished_at_ms")?.unwrap_or(time);
+        let end = integer(&extra["finished_at"], "finished_at")?.unwrap_or(time);
         finished = finished.max(end);
         let forms = tool_forms(step)?;
         let failures = forms.iter().filter(|f| f.get("error").is_some()).count();

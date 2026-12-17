@@ -207,7 +207,7 @@ export function ProviderLimitMeters({
     <ul aria-label={`${provider.label} limits`} className={`space-y-2.5 ${className}`}>
       {shown.map(({ row, label }, index) => {
         const left = row.presentation?.percent_left;
-        const resetAt = row.window?.resets_at_ms;
+        const resetAt = row.window?.resets_at;
         const reset = typeof resetAt === 'number' && resetAt > now ? humanMs(resetAt - now) : null;
         return (
           <li key={row.id ?? `${label}-${index}`} className="min-w-0">
@@ -399,11 +399,11 @@ function keepQuota(previous: RouterProvider | undefined, row: RouterProvider): R
   const old = previous.limits;
   const next = row.limits;
   if (!old?.dynamic?.limits?.length || !next || !['ok', 'error'].includes(next.status ?? '')) return row;
-  if (next.fetched_at_ms && old.fetched_at_ms && next.fetched_at_ms < old.fetched_at_ms) {
+  if (next.fetched_at && old.fetched_at && next.fetched_at < old.fetched_at) {
     return { ...row, limits: old };
   }
   if (next.status === 'ok' && old.dynamic.limits.every(prior => next.dynamic?.limits?.some(
-    item => item.id === prior.id && (!prior.window?.resets_at_ms || item.window?.resets_at_ms),
+    item => item.id === prior.id && (!prior.window?.resets_at || item.window?.resets_at),
   ))) return row;
   return { ...row, limits: { ...old, dynamic: {
     ...old.dynamic, note: 'Showing the last known usage; the refresh failed or was incomplete.',

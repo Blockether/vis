@@ -350,7 +350,7 @@ def bus_publish(topic: str, data_json: str, scope: str) -> int:
         "topic": topic,
         "data_json": data_json,
         "scope": scope,
-        "published_at_ms": int(time.time() * 1000),
+        "published_at": int(time.time() * 1000),
     }
     backlog = _contracts.definition("gateway", "bus_backlog")["maximum"]
     targets = [

@@ -173,7 +173,7 @@ def test_closing_an_async_signal_iterator_closes_its_http_stream() -> None:
 
         def stream(output: Any) -> None:
             output.write(
-                b'data: {"topic":"signal","scope":"global","published_at_ms":1}\r\n\r\n'
+                b'data: {"topic":"signal","scope":"global","published_at":1}\r\n\r\n'
             )
             output.flush()
             try:

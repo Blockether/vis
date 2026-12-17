@@ -1585,11 +1585,13 @@ fn append_note(result: &mut ToolResult, note: &str) {
     result.model_text = Some(format!("{text}{separator}{note}"));
 }
 
-/// Seconds since the Unix epoch, as the hook payload of the extension host gives them.
-fn epoch_seconds() -> f64 {
+/// Milliseconds since the Unix epoch, as the hook payload of the extension host gives them.
+fn epoch_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |elapsed| elapsed.as_secs_f64())
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        })
 }
 
 /// Add the result of the operation to the `after` hook payload.
@@ -1600,7 +1602,7 @@ fn hook_result(payload: &mut Object, result: &ToolResult) {
         json!({"output": result.stdout, "error": result.error})
     };
     payload.insert("result".into(), value);
-    payload.insert("ended_at".into(), json!(epoch_seconds()));
+    payload.insert("ended_at".into(), json!(epoch_ms()));
 }
 
 /// The `before` payload of an operation hook: the operation, its arguments and
@@ -1612,7 +1614,7 @@ fn hook_payload(call: &Invocation) -> Object {
         ("session_id".into(), json!(call.run.session_id)),
         ("iteration".into(), json!(call.iteration)),
         ("call_id".into(), json!(call.call.id)),
-        ("started_at".into(), json!(epoch_seconds())),
+        ("started_at".into(), json!(epoch_ms())),
     ])
 }
 
@@ -3389,7 +3391,7 @@ mod hook_tests {
         };
         schema(&payload);
         payload.insert("result".into(), json!({"output": "1", "error": null}));
-        payload.insert("ended_at".into(), json!(epoch_seconds()));
+        payload.insert("ended_at".into(), json!(epoch_ms()));
         schema(&payload);
     }
 }

@@ -86,7 +86,7 @@ def test_provider_vocabulary_is_the_canonical_vocabulary():
 
 
 def test_provider_limits_match_the_shared_schema():
-    window = vis.ProviderLimitWindow("rolling", unit="hour", size=5, resets_at_ms=1234)
+    window = vis.ProviderLimitWindow("rolling", unit="hour", size=5, resets_at=1234)
     row = vis.ProviderLimit(
         "tokens",
         "Tokens",
@@ -106,7 +106,7 @@ def test_provider_limits_match_the_shared_schema():
         tpm=100,
         note="Measured",
         provider_id="example",
-        fetched_at_ms=123,
+        fetched_at=123,
         error=error,
     )
     assert _contracts.validate("provider", "limit_row", row.to_wire()) == row.to_wire()
@@ -114,7 +114,7 @@ def test_provider_limits_match_the_shared_schema():
         _contracts.validate("provider", "report", report.to_wire()) == report.to_wire()
     )
     assert row.to_wire()["is_unlimited"] is False
-    assert report.to_wire()["dynamic"]["limits"][0]["window"]["resets_at_ms"] == 1234
+    assert report.to_wire()["dynamic"]["limits"][0]["window"]["resets_at"] == 1234
     assert vis.ProviderLimits().to_wire() == {
         "status": "ok",
         "static": {},
@@ -143,7 +143,7 @@ def test_provider_limits_match_the_shared_schema():
         lambda: vis.ProviderModel("example", is_vision_supported=1),
         lambda: vis.ProviderLimitWindow("unknown"),
         lambda: vis.ProviderLimitWindow("rolling", size=0),
-        lambda: vis.ProviderLimitWindow("rolling", resets_at_ms=True),
+        lambda: vis.ProviderLimitWindow("rolling", resets_at=True),
         lambda: vis.ProviderLimit(
             "id",
             "label",

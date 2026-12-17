@@ -339,8 +339,6 @@ class HostBackend(LiveViewRoutes):
         from blockether.vis._entities.view import _validator_arity
 
         options = dict(args["options"])
-        if "timeout_ms" in options:
-            raise TypeError("hitl.ask takes timeout=<seconds>, not timeout_ms")
         seconds = options.pop("timeout", None)
         if seconds is not None:
             if (

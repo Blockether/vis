@@ -58,7 +58,7 @@ export type GatewayRequestDiagnostic = {
 
 type TrackedGatewayRequest = {
   request_id: string;
-  started_at_ms: number;
+  started_at: number;
   started_wake_id: number;
   backgrounded_at_ms: number | null;
   background_duration_ms: number;
@@ -400,7 +400,7 @@ function trackedRequestDetails(request: TrackedGatewayRequest): Record<string, u
 function inflightRequestDetails(now: number): Array<Record<string, unknown>> {
   return [...inflightGatewayRequests.values()].map((request) => ({
     ...trackedRequestDetails(request),
-    age_ms: Math.max(0, now - request.started_at_ms),
+    age_ms: Math.max(0, now - request.started_at),
   }));
 }
 
@@ -454,7 +454,7 @@ export function startGatewayRequestDiagnostic(
   const startedAt = Date.now();
   const request: TrackedGatewayRequest = {
     request_id: `req-${runNonce}-${(++requestSequence).toString(36)}`,
-    started_at_ms: startedAt,
+    started_at: startedAt,
     started_wake_id: wakeId,
     backgrounded_at_ms: appState === 'background' ? startedAt : null,
     background_duration_ms: 0,
@@ -480,7 +480,7 @@ export function startGatewayRequestDiagnostic(
       if (request.backgrounded_at_ms !== null) {
         backgroundDuration += Math.max(0, finishedAt - request.backgrounded_at_ms);
       }
-      const duration = Math.max(0, finishedAt - request.started_at_ms);
+      const duration = Math.max(0, finishedAt - request.started_at);
       inflightGatewayRequests.delete(request.request_id);
       recordDiagnostic(level, 'gateway', 'request_finished', {
         ...trackedRequestDetails(request),

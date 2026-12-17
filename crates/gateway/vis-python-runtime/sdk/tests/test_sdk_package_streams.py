@@ -33,7 +33,7 @@ class Bus:
                         "topic": "board.update",
                         "data": {"card-id": data},
                         "scope": "session",
-                        "published_at_ms": 1,
+                        "published_at": 1,
                     }
                 }
             case "close":

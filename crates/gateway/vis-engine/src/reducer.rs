@@ -457,8 +457,8 @@ impl Reducer {
         if let Some(error) = &form.result.error {
             payload["error"] = json!(bounded(error));
         }
-        if let Some(started) = form.started_at_ms {
-            payload["duration_ms"] = json!(form.finished_at_ms.saturating_sub(started));
+        if let Some(started) = form.started_at {
+            payload["duration_ms"] = json!(form.finished_at.saturating_sub(started));
         }
         self.event("block.output", payload)
     }

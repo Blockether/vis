@@ -722,7 +722,7 @@ describe('the wait between a submit and the first token', () => {
         session_id: 's1',
         turn_id: 't-live',
         progress: 'extension-readiness',
-        extension_wait: { stage: 'preparing', package: 'vis-spel', since_ms: 1_000 },
+        extension_wait: { stage: 'preparing', package: 'vis-spel', started_at: 1_000 },
         ts: 4_000,
         seq: 2,
       });

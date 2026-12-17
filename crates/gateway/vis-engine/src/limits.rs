@@ -168,8 +168,8 @@ mod tests {
             },
             code: String::new(),
             display_language: None,
-            started_at_ms: None,
-            finished_at_ms: 0,
+            started_at: None,
+            finished_at: 0,
             result: ToolResult {
                 error: error.map(str::to_owned),
                 ..ToolResult::default()

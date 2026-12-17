@@ -730,7 +730,7 @@ export interface McpAuthFlow extends Omit<SignInFlow, 'expires_at'> {
   kind: 'pkce';
   url: string;
   redirect_uri?: string;
-  expires_at_ms?: number;
+  expires_at?: number;
   status: 'pending' | 'ok' | 'error';
   error?: string;
 }
@@ -741,7 +741,7 @@ export interface McpAuthStatus {
   is_authorized: boolean;
   is_expired: boolean;
   has_refresh_token: boolean;
-  expires_at_ms?: number;
+  expires_at?: number;
   scope?: string;
 }
 
@@ -813,7 +813,7 @@ export interface ProviderLimitRow {
     kind?: string;
     unit?: string;
     size?: number;
-    resets_at_ms?: number;
+    resets_at?: number;
   };
   note?: string;
   presentation?: {
@@ -841,7 +841,7 @@ export type ProviderResetOutcome = 'reset' | 'nothing_to_reset' | 'no_credit' | 
 export interface ProviderLimits {
   provider_id?: string;
   status?: 'ok' | 'loading' | 'error' | string;
-  fetched_at_ms?: number;
+  fetched_at?: number;
   static?: Record<string, unknown>;
   dynamic?: {
     limits?: ProviderLimitRow[];
@@ -1728,7 +1728,7 @@ export interface TranscriptForm {
   op?: string;
   silent?: boolean;
   /** Wall clock in epoch ms when the block started; with `duration_ms` it places the block in time. */
-  started_at_ms?: number;
+  started_at?: number;
   duration_ms?: number;
   /**
    * WHAT THIS FORM DID, and protocol 7 is why it lives here.
@@ -1952,7 +1952,7 @@ export interface QueuePausedInfo {
 
 export interface ExtensionWait {
   stage: 'waiting' | 'preparing';
-  since_ms: number;
+  started_at: number;
   package?: string;
 }
 

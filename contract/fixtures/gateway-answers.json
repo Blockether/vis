@@ -1208,7 +1208,7 @@
       "report": {
         "provider_id": "x",
         "status": "unknown-provider",
-        "fetched_at_ms": 1794928362700,
+        "fetched_at": 1794928362700,
         "static": {},
         "dynamic": {
           "limits": [],
@@ -1491,7 +1491,7 @@
           "extra": {
             "iteration": 1,
             "is_final": false,
-            "finished_at_ms": 1795124161839
+            "finished_at": 1795124161839
           },
           "reasoning_content": "Inspect the seed",
           "step_id": 3,
@@ -3009,7 +3009,7 @@
       "value": null
     },
     "POST /v1/web/launches": {
-      "expires_at_ms": 1796504392649,
+      "expires_at": 1796504392649,
       "code": "[redacted]",
       "gateway_id": "e7ac0786668e0ff0"
     }

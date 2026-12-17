@@ -329,7 +329,7 @@ fn row(
         ("size".to_owned(), json!(size)),
     ]);
     if let Some(reset) = reset {
-        window.insert("resets_at_ms".into(), json!(reset));
+        window.insert("resets_at".into(), json!(reset));
     }
     json!({"id":id,"label":label,"scope":"plan","kind":kind,"precision":"exact",
            "source":"provider-api","is_unlimited":false,"window":window,

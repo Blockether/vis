@@ -103,7 +103,7 @@ pub struct Classification {
     pub request_id: Option<String>,
     pub error_type: Option<String>,
     pub retry_after_ms: Option<u64>,
-    pub resets_at_ms: Option<i64>,
+    pub resets_at: Option<i64>,
     pub attempt_categories: Vec<Category>,
     pub filter: Option<FilterEvidence>,
 }
@@ -535,7 +535,7 @@ pub fn classify(e: &Evidence<'_>, now_ms: i64) -> Classification {
         request_id,
         error_type: e.error_type.map(str::to_owned),
         retry_after_ms,
-        resets_at_ms: retry_after_ms.and_then(|ms| now_ms.checked_add(i64::try_from(ms).ok()?)),
+        resets_at: retry_after_ms.and_then(|ms| now_ms.checked_add(i64::try_from(ms).ok()?)),
         attempt_categories,
         filter: filter.filter(|_| category == Category::ContentFiltered),
     }
