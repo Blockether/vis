@@ -132,8 +132,8 @@ test('cards show icons only for stars and downloads in the metadata column', () 
   expect(card.querySelector('.card-main .extension-title > h3').textContent).toBe(
     'vis-lang-clojure',
   );
-  expect(card.querySelector('.card-main .card-publisher').textContent).toBe(
-    `blockether · v${official.version}`,
+  expect(card.querySelector('.card-main .card-publisher').textContent).toMatch(
+    new RegExp(`^blockether · v${official.version} · Updated `),
   );
   expect(card.querySelector('.card-top, .version')).toBeNull();
   const stars = card.querySelector('.card-meta > .card-stats > .card-stars');
@@ -144,7 +144,7 @@ test('cards show icons only for stars and downloads in the metadata column', () 
   const downloads = stars.nextElementSibling;
   expect(downloads.className).toBe('card-downloads');
   expect(downloads.textContent).toBe('56.8K downloads');
-  expect(card.querySelector('.card-stats + span').textContent).toMatch(/^Updated /);
+  expect(card.querySelector('.card-meta').children).toHaveLength(1);
   const missing = JSDOM.fragment(cardsHTML([{ ...official, downloads: undefined }], filters()));
   expect(missing.querySelector('.card-downloads').textContent).toBe('0 downloads');
 });

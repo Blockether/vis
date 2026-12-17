@@ -104,7 +104,9 @@ test('every extension uses its GitHub owner/repository as its catalog name', asy
     const [owner, repository] = entry.repository.toLowerCase().split('/');
     const card = $(`[data-name="${owner}/${repository}"]`);
     expect(card.querySelector('.card-main h3').textContent).toBe(repository);
-    expect(card.querySelector('.card-publisher').textContent).toBe(`${owner} · v${entry.version}`);
+    expect(card.querySelector('.card-publisher').textContent).toMatch(
+      new RegExp(`^${owner} · v${entry.version} · Updated `),
+    );
   }
   expect($('#results .repository-link')).toBeNull();
   expect($('#results .tag')).toBeNull();
