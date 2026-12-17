@@ -73,13 +73,13 @@ const type = async (composer: HTMLTextAreaElement, text: string) => {
 describe('typing in the composer', () => {
   it('names an untitled header from the first line as you type', async () => {
     const { view, composer } = await openFirstSession();
-    const heading = screen.getByRole('heading', { name: 'Untitled' });
+    const heading = screen.getByRole('heading', { name: 'Untitled session' });
     await type(composer, 'Hello');
     expect(heading.textContent).toBe('Hello');
     fireEvent.change(composer, { target: { value: 'New title\nMore' } });
     expect(heading.textContent).toBe('New title');
     fireEvent.change(composer, { target: { value: '' } });
-    expect(heading.textContent).toBe('Untitled');
+    expect(heading.textContent).toBe('Untitled session');
     view.unmount();
   });
 

@@ -136,6 +136,7 @@ export function renderApp({
     }
     if (machine.routes && url.pathname in machine.routes)
       return answer(machine.routes[url.pathname]);
+    if (url.pathname === '/v1/router') return answer({ providers: [] });
     if (url.pathname === '/v1/attach') {
       const id = `test-stream-${++streamNumber}`;
       const body = new ReadableStream<Uint8Array>({
