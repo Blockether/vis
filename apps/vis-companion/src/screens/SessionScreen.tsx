@@ -100,6 +100,7 @@ import { PasteEditor } from '../components/PasteEditor';
 import { NativeRecorder } from '../components/NativeRecorder';
 import { JustifiedProse } from '../components/JustifiedProse';
 import { PROSE } from '../components/ui/text';
+import { SlashCatalog } from '../components/CommandChip';
 import { ComposerEditor, type ComposerEditorElement } from '../components/ComposerEditor';
 import { type ComposerMark, type ComposerMarkCommands } from '../components/ComposerMarks';
 import { BackgroundTasks } from '../components/BackgroundTasks';
@@ -7377,6 +7378,7 @@ export function SessionScreen({
                   <ComposerEditor
                     editorRef={composerRef}
                     marks={composerMarks}
+                    slashCompleted={slashDismissed}
                     commands={markCommands}
                     disabled={voicePhase === 'recording' || (voicePhase === 'transcribing' && !!voicePreview) || isArchived}
                     placeholder={
@@ -7682,7 +7684,9 @@ export function SessionScreen({
         <ArtifactLinkContext.Provider value={artifactLinks}>
           <ProviderSettingsContext.Provider value={onManageProviders}>
             <ReviewPathContext value={reviewAvailable ? openReviewPath : null}>
-              <SessionLinksContext.Provider value={client}>{screen}</SessionLinksContext.Provider>
+              <SessionLinksContext.Provider value={client}>
+                <SlashCatalog.Provider value={slashCommands}>{screen}</SlashCatalog.Provider>
+              </SessionLinksContext.Provider>
             </ReviewPathContext>
           </ProviderSettingsContext.Provider>
         </ArtifactLinkContext.Provider>

@@ -47,6 +47,21 @@ function mount(text: string, props: Parameters<typeof Composer>[0] = {}) {
 }
 
 describe('ComposerEditor', () => {
+  it('keeps command text on copy and unfolds it on Backspace', () => {
+    const { editor } = mount('/goal do /goal');
+    expect(editor.querySelectorAll('[data-command]')).toHaveLength(1);
+    editor.focus();
+    editor.setSelectionRange(0, 5);
+    const setData = vi.fn();
+    fireEvent.copy(editor, { clipboardData: { setData } });
+    expect(setData).toHaveBeenCalledWith('text/plain', '/goal');
+    editor.setSelectionRange(5, 5);
+    fireEvent.keyDown(editor, { key: 'Backspace' });
+    expect(editor.querySelector('[data-command]')).toBeNull();
+    expect(editor.value).toBe('/goal do /goal');
+    expect(editor.selectionStart).toBe(5);
+  });
+
   it('reveals a wrapped image at the caret once, then leaves touch scrolling alone', () => {
     const { editor, rerender } = mount('line\n'.repeat(12), { marks: [] });
     editor.focus();

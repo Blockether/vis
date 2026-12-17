@@ -2,9 +2,20 @@
 import { act, fireEvent, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { IterationTrace } from './ChatContent';
+import { IterationTrace, UserMessage } from './ChatContent';
 import type { GatewayClient } from '../lib/gateway';
 import type { TranscriptIteration } from '../lib/types';
+
+it('renders a leading command beside a paste without changing the text', () => {
+  const { container, rerender } = render(<UserMessage>{'/goal check \n````vis-paste\n[Pasted #2: 1 line, 4B]\ntest\n````\n now'}</UserMessage>);
+  expect(container.querySelector('[data-command]')?.textContent).toBe('/goal');
+  expect(container.querySelector('[data-paste] button')?.textContent).toContain('Pasted #2');
+  rerender(<UserMessage>/goal check this</UserMessage>);
+  expect(container.querySelector('[data-search-text]')?.textContent).toBe('/goal check this');
+  expect(container.querySelector('[data-command]')).not.toBeNull();
+  rerender(<UserMessage>/goal/path and /goal</UserMessage>);
+  expect(container.querySelector('[data-command]')).toBeNull();
+});
 
 // A queued message the human sent with `→` (PLAN-queue-send-now, Task 4) lands at the
 // start of a step. The trace paints it like a `You` request under a `Queued` header (#330),

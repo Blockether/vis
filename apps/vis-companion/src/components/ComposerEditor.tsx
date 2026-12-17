@@ -1,4 +1,5 @@
 import {
+  useContext,
   useLayoutEffect,
   useRef,
   useState,
@@ -15,6 +16,8 @@ import { pastedPageTitle } from '../lib/page-titles';
 import { useOpenPath } from '../lib/open-path';
 import { linkedText } from './linked-text';
 import { ImageViewer } from './ImageViewer';
+import { CommandChip, commandFor, leadingCommand, SlashCatalog } from './CommandChip';
+import type { SlashCommand } from '../lib/types';
 import { MarkChip, type ComposerMark, type ComposerMarkCommands } from './ComposerMarks';
 
 /**
@@ -43,6 +46,7 @@ type Shape = string[];
 export function ComposerEditor({
   editorRef,
   marks,
+  slashCompleted = false,
   commands,
   disabled,
   placeholder,
@@ -57,6 +61,7 @@ export function ComposerEditor({
 }: {
   editorRef: RefObject<ComposerEditorElement | null>;
   marks: ComposerMark[];
+  slashCompleted?: boolean;
   commands: ComposerMarkCommands;
   disabled: boolean;
   placeholder: string;
@@ -80,10 +85,11 @@ export function ComposerEditor({
   const [chips, setChips] = useState<ChipHost[]>([]);
   const [viewing, setViewing] = useState<string | null>(null);
   const boxRef = useRef<Box | null>(null);
-  const latest = useRef({ marks, onEdit, onCaret, setChips });
+  const catalog = useContext(SlashCatalog);
+  const latest = useRef({ marks, catalog, slashCompleted, onEdit, onCaret, setChips });
   // First of the layout effects: the box reads the newest marks and handlers.
   useLayoutEffect(() => {
-    latest.current = { marks, onEdit, onCaret, setChips };
+    latest.current = { marks, catalog, slashCompleted, onEdit, onCaret, setChips };
   });
   const markKey = marks.map((mark) => mark.token).join('\n');
 
@@ -101,7 +107,7 @@ export function ComposerEditor({
   // A marker typed before its chip is known turns into the chip once it is.
   useLayoutEffect(() => {
     boxRef.current?.normalize();
-  }, [markKey]);
+  }, [markKey, catalog, slashCompleted]);
 
   // The portal gives the chip its width after selection placement. Reveal a new
   // last row once, not on selection changes or renders during a finger scroll.
@@ -161,6 +167,8 @@ export function ComposerEditor({
         {...aria}
       />
       {chips.map((chip) => {
+        const command = chip.token.startsWith('/') && commandFor(chip.token, catalog);
+        if (command) return createPortal(<CommandChip command={command} editing />, chip.host, chip.key);
         const mark = byToken.get(chip.token);
         return mark
           ? createPortal(
@@ -193,6 +201,8 @@ function asEditor(event: ReactClipboardEvent<HTMLDivElement>): ReactClipboardEve
 type ChipHost = { key: string; token: string; host: HTMLElement };
 
 type Latest = RefObject<{
+  catalog: readonly SlashCommand[];
+  slashCompleted: boolean;
   marks: ComposerMark[];
   onEdit: (editor: ComposerEditorElement, deletedText?: string) => void;
   onCaret: (editor: ComposerEditorElement) => void;
@@ -206,6 +216,7 @@ type Latest = RefObject<{
 class Box {
   private saved: Span = { start: 0, end: 0 };
   private composing = false;
+  private unfolded?: string;
   private pointer = false;
   // One offset at a soft wrap belongs to both the row end and the next row start.
   private rowEnd: number | undefined;
@@ -335,7 +346,8 @@ class Box {
 
   private includesChip({ start, end }: Span) {
     if (start === end) return false;
-    for (const { at } of markers(this.read(), this.pattern())) {
+    const text = this.read();
+    for (const { at } of markers(text, this.pattern(text))) {
       if (at >= end) break;
       if (at >= start) return true;
     }
@@ -376,7 +388,7 @@ class Box {
   normalize() {
     if (this.composing) return;
     const text = this.read();
-    if (sameShape(this.shape(), shapeOf(text, this.pattern()))) {
+    if (sameShape(this.shape(), shapeOf(text, this.pattern(text)))) {
       this.syncChips();
       return;
     }
@@ -487,6 +499,12 @@ class Box {
     const chip = this.adjacentChip(range.start, backward);
     if (!chip) return;
     event.preventDefault();
+    if (backward && chip.token.startsWith('/')) {
+      this.unfolded = chip.token;
+      this.normalize();
+      this.select(chip.end, chip.end);
+      return;
+    }
     this.replace(chip, '', chip.token);
   }
 
@@ -542,9 +560,15 @@ class Box {
     return this.root.ownerDocument.activeElement === this.root;
   }
 
-  private pattern(): RegExp | null {
-    const tokens = this.latest.current.marks.map((mark) => mark.token).filter(Boolean);
-    return tokens.length ? new RegExp(tokens.map(escape).join('|'), 'g') : null;
+  private pattern(text: string): RegExp | null {
+    const { marks, catalog, slashCompleted } = this.latest.current;
+    const tokens = marks.map((mark) => mark.token).filter(Boolean).map(escape);
+    const command = leadingCommand(text, catalog);
+    if (command?.name !== this.unfolded) this.unfolded = undefined;
+    if (command && !this.unfolded && (slashCompleted || text.trimStart() !== command.name)) {
+      tokens.push(`^\\s*(${escape(command.name)})(?=\\s|$)`);
+    }
+    return tokens.length ? new RegExp(tokens.join('|'), 'g') : null;
   }
 
   /** The children as a shape, to compare with the shape the text asks for. */
@@ -575,7 +599,7 @@ class Box {
   private build(text: string) {
     this.rowEnd = undefined;
     const document = this.root.ownerDocument;
-    const pattern = this.pattern();
+    const pattern = this.pattern(text);
     const used = new Map<string, HTMLElement>();
     const children: Node[] = [];
     const seen = new Map<string, number>();
@@ -772,7 +796,12 @@ function* markers(text: string, pattern: RegExp | null) {
     if (typeof part !== 'string') {
       yield { at: offset, token: value };
     } else if (pattern) {
-      for (const match of value.matchAll(pattern)) yield { at: offset + match.index, token: match[0] };
+      for (const match of value.matchAll(pattern)) {
+        // Only the first text run can start a command. Leave its indentation editable.
+        if (match[1] && offset) continue;
+        const token = match[1] ?? match[0];
+        yield { at: offset + match.index + match[0].length - token.length, token };
+      }
     }
     offset += value.length;
   }

@@ -11,6 +11,10 @@ import {
   FileDiff,
   CodeXml,
   SquareTerminal,
+  Target,
+  ListTree,
+  ScanSearch,
+  Minimize2,
   FolderOpen,
   GitPullRequest,
   Radio,
@@ -147,6 +151,16 @@ const classes = (...parts: (string | false | undefined)[]) =>
   parts.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
 
 /** Does this class list already say how big the mark is? */
+const slashIcons: Partial<Record<string, LucideIcon>> = {
+  '/goal': Target, '/plan': ListTree, '/review': ScanSearch, '/compact': Minimize2,
+  '/clear': Eraser, '/reload': RefreshCw, '/rename': Pencil, '/cd': FolderOpen,
+  '/new-session': MessageSquarePlus,
+};
+
+export function SlashIcon({ name, className }: { name: string; className: string }) {
+  return <Mark icon={slashIcons[name] ?? SquareTerminal} className={className} />;
+}
+
 const NAMES_A_SIZE = /(?:^|\s)(?:size|[hw])-/;
 
 /**

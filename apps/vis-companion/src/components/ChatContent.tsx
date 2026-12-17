@@ -66,7 +66,7 @@ import {
   wholeSplit,
   type SplitPiece,
 } from '../lib/markdown-trees';
-import { AlertIcon, ArrowOutIcon, CheckIcon, ChevronIcon, CircleCheckIcon, CircleXIcon, ImageIcon, LoadingIcon, PasteIcon, PauseIcon, PlayIcon } from './icons';
+import { AlertIcon, ArrowOutIcon, CheckIcon, ChevronIcon, CircleCheckIcon, CircleXIcon, ImageIcon, LoadingIcon, PasteIcon, PauseIcon, PlayIcon, ThinkingIcon } from './icons';
 import { archiveOpenVerb, keepArchive } from '../lib/artifact-open';
 import { artifactShareVerb, shareArtifact } from '../lib/artifact-share';
 import {
@@ -105,6 +105,7 @@ import { defaultUrlTransform } from 'react-markdown';
 import { markdownRenderer } from '../lib/markdown-render';
 import remarkBreaks from 'remark-breaks';
 import { councilMarkdown } from '../lib/council-markdown';
+import { CommandChip, leadingCommand, SlashCatalog } from './CommandChip';
 import { copyWithPastes, parseUserMessage, pasteChipLabel, type UserMessagePart } from '../lib/paste';
 import { useMediaMatch } from '../lib/fit-rows';
 import { NARROW_SCREEN } from '../lib/transcript-outline';
@@ -5570,14 +5571,14 @@ export const AssistantMessage = memo(function AssistantMessage({
 
   return (
     <article
-      className="flow-root mt-4 w-full"
+      className={`flow-root mt-4 w-full ${turn.request_kind === 'council' ? 'max-sm:mt-1' : ''}`}
       aria-busy={streaming}
       ref={paintSkip}
       data-transcript-message
       data-search-side="reply"
     >
       <div
-        className={`mb-2 flex min-h-11 sm:flex-wrap items-center justify-between gap-2 font-mono text-meta font-bold mouse:min-h-7 ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
+        className={`mb-2 ${turn.request_kind === 'council' ? 'max-sm:mb-0' : ''} flex min-h-11 sm:flex-wrap items-center justify-between gap-2 font-mono text-meta font-bold mouse:min-h-7 ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
       >
         <span className="flex min-w-0 max-sm:flex-1 items-center gap-[1ch]">
           <span className="max-sm:truncate max-sm:shrink-0 max-sm:max-w-1/3">{agentName}</span>
@@ -6017,7 +6018,7 @@ function CouncilReply({ turn, client, compact }: { turn: TranscriptTurn; client?
   return (
     <>
       {' '}
-      {!linked && <span className="whitespace-nowrap font-normal text-you-role">{compact ? '↩' : 'in reply to '}</span>}
+      {!linked && <span className="whitespace-nowrap font-normal text-you-role">{compact ? <ThinkingIcon className="size-3" /> : 'in reply to '}</span>}
       <InlineChip kind="council" label={linked ? 'in reply to' : sender.short} muted={!!linked} replyIcon={compact && !!linked}>
         <div
           data-council-body
@@ -6032,11 +6033,11 @@ function CouncilReply({ turn, client, compact }: { turn: TranscriptTurn; client?
           <Button variant="plain" nativeClick
             type="button"
             title={sender.full}
-            className="ml-0.5 inline-flex min-w-0 items-center gap-1 font-semibold text-accent-ink hover:underline focus-visible:outline-accent"
+            className="ml-0.5 inline-flex min-w-0 items-center gap-1 font-semibold max-sm:max-w-[16ch] max-sm:font-normal max-sm:text-[0.95em] text-accent-ink hover:underline focus-visible:outline-accent"
             onClick={() => openSession(sid)}
           >
             <span className="truncate">{compact ? sender.full : sender.short}</span>
-            <ArrowOutIcon className="size-3" />
+            {!compact && <ArrowOutIcon className="size-3" />}
           </Button>
           {!compact && client && <CouncilStatus key={sid} client={client} sid={sid} />}
         </>
@@ -6159,6 +6160,9 @@ function UserMessageParts({
   // A composer marker such as `[IMAGE #1]` becomes the chip of the picture it names, in place.
   const marked = pictures.length ? markedPictures(parts, pictures) : null;
   const shown = marked?.parts ?? parts;
+  const catalog = useContext(SlashCatalog);
+  const first = shown[0];
+  const command = first?.type === 'text' ? leadingCommand(first.text, catalog) : undefined;
   const unclaimed = marked ? pictures.filter((picture) => !marked.claimed.has(picture)) : pictures;
   // Match the other authored image markers to the remaining stored pictures in order.
   const markers = unclaimed.length
@@ -6179,7 +6183,13 @@ function UserMessageParts({
     <div className="contents" onCopy={copyWithPastes}>
       {shown.map((part, index) =>
         part.type === 'text' ? (
-          hasInlineChip || !part.text ? (
+          index === 0 && command ? (
+            <span key={part.key}>
+              {part.text.slice(0, part.text.indexOf(command.name))}
+              <CommandChip command={command} />
+              {linkedText(part.text.trimStart().slice(command.name.length), openPath)}
+            </span>
+          ) : hasInlineChip || !part.text ? (
             <span key={part.key}>
               {index > 0 && shown[index - 1].type !== 'text' && /^[\p{L}\p{N}]/u.test(part.text) ? ' ' : null}
               {linkedText(part.text, openPath)}
@@ -6356,7 +6366,7 @@ function InlineChip({
           : "mx-0.5 inline-block whitespace-nowrap border border-field-edge bg-code px-1 align-baseline font-mono text-meta font-semibold leading-[12px] text-accent-ink transition-colors hover:border-accent-ink aria-expanded:border-accent-ink focus-visible:outline-2 focus-visible:outline-accent"}
       >
         {icon}
-        {replyIcon ? '↩' : label}
+        {replyIcon ? <ThinkingIcon className="size-3" /> : label}
       </Button>
       {hidden}
       <Popover open={at !== null} onOpenChange={(open) => !open && close()}>
