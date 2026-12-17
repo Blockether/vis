@@ -437,13 +437,15 @@ print(*result)
         self.assertIn("print(sorted(globals()))", prompts["core"])
         self.assertIn("`print(inspect.signature(helper))`", prompts["core"])
         self.assertIn('ctx["filesystem"]', prompts["core"])
-        self.assertIn("{{shell}}.get(id)", prompts["capabilities"])
         self.assertIn('Path("~/file").expanduser()', prompts["core"])
-        self.assertIn(
-            "{{shell}}.list(summary=True, status='running', limit=10, offset=0)",
-            prompts["capabilities"],
-        )
-        self.assertIn("await {{shell}}(", prompts["capabilities"])
+        for example in (
+            "`show`, `grep` and `edit` for files",
+            "await {{shell}}(",
+            "await r.wait()",
+            "{{shell}}.wait([a,b], timeout=30)",
+            "{{shell}}.list()",
+        ):
+            self.assertIn(example, prompts["capabilities"])
         self.assertIn("prefer", prompts["capabilities"].lower())
 
     def named_roots(self, names=("project", "library", "other")):
