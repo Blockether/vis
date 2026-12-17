@@ -10,19 +10,30 @@ use std::{
 #[derive(Debug, Default)]
 pub struct ManualClock {
     now: Cell<u64>,
-    epoch: u64,
+    wall: Cell<u64>,
     waiters: RefCell<Vec<(u64, Waker)>>,
 }
 
 impl ManualClock {
     pub fn new(epoch: u64) -> Self {
         Self {
-            epoch,
+            wall: Cell::new(epoch),
             ..Self::default()
         }
     }
 
     pub fn advance(&self, ms: u64) {
+        self.set_wall(self.wall.get().saturating_add(ms));
+        self.advance_monotonic(ms);
+    }
+
+    /// Jump wall time in either direction without changing deadlines.
+    pub fn set_wall(&self, ms: u64) {
+        self.wall.set(ms);
+    }
+
+    /// Wake due timers without moving wall time.
+    pub fn advance_monotonic(&self, ms: u64) {
         let now = self.now.get().saturating_add(ms);
         self.now.set(now);
         let pending = self.waiters.take();
@@ -38,7 +49,7 @@ impl ManualClock {
 
 impl Clock for ManualClock {
     fn wall_ms(&self) -> u64 {
-        self.epoch.saturating_add(self.now.get())
+        self.wall.get()
     }
     fn monotonic_ms(&self) -> u64 {
         self.now.get()
