@@ -12,6 +12,7 @@ import { clampWidth, useChosenWidth } from '../lib/chosen-width';
 import { LiveView, ToneMark, runSummary, runTone } from './LiveView';
 import type { GatewayClient } from '../lib/gateway';
 import type { LiveView as LiveViewModel } from '../lib/live-view';
+import { cn } from '../lib/utils';
 
 /**
  * The side panel width in CSS pixels, and the step of one arrow key. A new panel
@@ -178,8 +179,9 @@ function panelMaxWidth(rowWidth: number): number {
 
 /**
  * A panel beside the transcript. Drag its edge, or use the arrow keys on it, to resize it.
- * The panel stays in its row, so it never hides the transcript or the session list.
- * A row that became narrower shows a narrower panel, and keeps the chosen width.
+ * The panel stays in its row, so it never hides the session list.
+ * A row too narrow for the panel and the transcript lays the panel over the transcript,
+ * so the transcript keeps its width. The chosen width stays.
  */
 export function ResizablePanel({ children, panelKey }: { children: ReactNode; panelKey?: string }) {
   const box = useRef<HTMLDivElement>(null);
@@ -193,12 +195,17 @@ export function ResizablePanel({ children, panelKey }: { children: ReactNode; pa
     observer.observe(row);
     return () => observer.disconnect();
   }, []);
-  const bounds = { ...LIVE_PANEL_WIDTH, max: panelMaxWidth(rowWidth) };
+  const overlays = rowWidth > 0 && rowWidth < LIVE_PANEL_WIDTH.min + TRANSCRIPT_MIN_WIDTH;
+  const max = overlays ? Math.max(LIVE_PANEL_WIDTH.min, rowWidth) : panelMaxWidth(rowWidth);
+  const bounds = { ...LIVE_PANEL_WIDTH, max };
   const [chosen, choose] = useChosenWidth(panelKey ? `${WIDTH_KEY}:${panelKey}` : WIDTH_KEY, bounds);
   const [initial] = useState(() => initialPanelWidth(window.innerWidth));
-  const width = clampWidth(chosen ?? initial, bounds);
+  const width = Math.min(clampWidth(chosen ?? initial, bounds), overlays ? rowWidth : Infinity);
   return (
-    <div ref={box} className="relative flex h-full min-h-0 shrink-0 border-l border-edge-strong" style={{ width }}>
+    <div ref={box} style={{ width }} className={cn(
+      'flex h-full min-h-0 shrink-0 border-l border-edge-strong',
+      overlays ? 'absolute inset-y-0 right-0 z-30 bg-panel shadow-xl' : 'relative',
+    )}>
       <ResizeEdge label="Resize live views" side="start" bounds={bounds} width={width} onWidth={choose} />
       <div className="min-h-0 min-w-0 flex-1">{children}</div>
     </div>

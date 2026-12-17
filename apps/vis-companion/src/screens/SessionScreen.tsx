@@ -7000,7 +7000,7 @@ export function SessionScreen({
       <SessionAppsReadContext.Provider value={isAppsRead}>
       <AppRevealContext.Provider value={revealApp}>
       <SessionRootsContext.Provider value={sessionRoots}>
-        <div className="flex h-full min-h-0 w-full">
+        <div className="relative flex h-full min-h-0 w-full">
         <section
           // Every layer that belongs to THIS session — an opened run, the paste editor —
           // stands in here, so it covers the pane and never the desk beside it. The pane

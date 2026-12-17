@@ -128,6 +128,17 @@ describe('the side panel', () => {
     expect(edge.getAttribute('aria-valuenow')).toBe('440');
   });
 
+  // User report: in a narrow row the docked panel squeezed the chat to a sliver.
+  it('lies over the chat when the row has no room for both', () => {
+    const row = document.createElement('div');
+    Object.defineProperty(row, 'clientWidth', { value: 700 });
+    document.body.append(row);
+    const { getByRole } = render(<ResizablePanel>body</ResizablePanel>, { container: row });
+    const box = getByRole('separator').parentElement!;
+    expect(box).toHaveClass('absolute');
+    expect(parseInt(box.style.width, 10)).toBeLessThanOrEqual(700);
+  });
+
   // User report 2026-11-09: the review sidebar opened 384px wide, so the review
   // toolbar hid its menus; and the first width was stored, so no new default applied.
   it('opens at 42% of the window within 360 to 560 px, and keeps only a width that the person chose', () => {
