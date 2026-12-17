@@ -65,7 +65,11 @@ describe('Council reply', () => {
         </SessionEventsContext.Provider>,
       );
       expect(session).not.toHaveBeenCalled();
-      expect(screen.getByRole('button', { name: 'in reply to' })).toHaveTextContent('↩');
+      const reply = screen.getByRole('button', { name: 'in reply to' });
+      expect(reply.querySelector('svg')).not.toBeNull();
+      const sender = screen.getByRole('button', { name: 'Anti injection' });
+      expect(sender.querySelector('svg')).toBeNull();
+      expect(sender).toHaveClass('max-sm:max-w-[16ch]', 'max-sm:font-normal');
       const fork = screen.getByRole('button', { name: 'Fork from this turn' });
       expect(fork).toHaveTextContent(/^$/);
       expect(screen.getByRole('button', { name: 'Copy message' })).toHaveClass(
