@@ -176,7 +176,7 @@ export function cardsHTML(items, state) {
     .map((item) => {
       const name = extensionName(item);
       const separator = name.indexOf('/');
-      return `<article class="extension-card" data-name="${escapeHTML(name)}"><a class="card-main" href="${escapeHTML(extensionPath(item))}${filterURL(state).slice('/extensions/'.length)}"><div class="card-heading"><div class="extension-title"><h3>${escapeHTML(name.slice(separator + 1))}</h3>${officialBadgeHTML(item)}</div>${cardStats(item)}</div><p class="card-publisher">${escapeHTML(name.slice(0, separator))} · v${escapeHTML(item.version)}</p><p class="card-description">${escapeHTML(item.description)}</p></a>${tagsHTML(item)}<div class="card-meta">Updated ${dateLabel(item.updated_at)}</div></article>`;
+      return `<article class="extension-card" data-name="${escapeHTML(name)}"><a class="card-main" href="${escapeHTML(extensionPath(item))}${filterURL(state).slice('/extensions/'.length)}"><div class="extension-title"><h3>${escapeHTML(name.slice(separator + 1))}</h3>${officialBadgeHTML(item)}${tagsHTML(item)}</div><p class="card-publisher">${escapeHTML(name.slice(0, separator))} · v${escapeHTML(item.version)}</p><p class="card-description">${escapeHTML(item.description)}</p></a><div class="card-meta">${cardStats(item)}<span>Updated ${dateLabel(item.updated_at)}</span></div></article>`;
     })
     .join('');
 }

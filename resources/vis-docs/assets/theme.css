@@ -129,8 +129,9 @@ a:hover {
   text-decoration: none;
 }
 .top .theme-switch {
-  order: 3;
-  padding: 0.25rem;
+  order: 2;
+  padding: 0;
+  border: 0;
   background: transparent;
   color: var(--fg);
   font-size: 0.75rem;
@@ -140,18 +141,20 @@ a:hover {
 }
 @media (max-width: 380px) {
   .top .brand .logo { max-width: 17vw; object-fit: contain; }
-  .top:has(.theme-switch) { gap: 0.2rem; }
+  .top:has(.theme-switch):has(.center-link) { gap: 0.2rem; }
 }
 .top .cut {
   color: var(--primary);
 }
+.top .theme-switch,
 .top .center-link,
 .top .gh {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 1.75rem;
-  min-height: 1.75rem;
+  width: 2rem;
+  height: 2rem;
+  flex-shrink: 0;
   color: var(--fg-soft);
   text-decoration: none;
 }
@@ -159,14 +162,21 @@ a:hover {
   order: 1;
 }
 .top .gh {
-  order: 2;
+  order: 3;
+}
+.top .gh svg {
+  color: #262626;
+  background: var(--primary);
+  border-radius: 50%;
 }
 .top .center-link[aria-current] {
   color: var(--link);
   box-shadow: inset 0 -2px var(--primary);
 }
-.top .center-link:hover,
-.top .gh:hover {
+.top .gh:hover svg {
+  background: #ffce50;
+}
+.top .center-link:hover {
   color: var(--link-hover);
 }
 .top .center-link:focus-visible,
@@ -178,8 +188,11 @@ a:hover {
   flex: 1;
 }
 .top .center-link svg,
+.top .theme-switch svg,
 .top .gh svg {
   display: block;
+  width: 1.375rem;
+  height: 1.375rem;
 }
 .shell {
   max-width: var(--maxw);
@@ -976,6 +989,7 @@ button.primary:hover {
     min-height: 2.75rem;
   }
   .top .gh,
+  .top .theme-switch,
   .top .center-link,
   .search-open {
     min-width: 2.75rem;

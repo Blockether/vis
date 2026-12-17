@@ -47,8 +47,8 @@ test('cards and detail headings replace category and redundant source links with
   const card = JSDOM.fragment(cardsHTML([item], filters())).querySelector('.extension-card');
   expect(card.querySelector('.tag')).toBeNull();
   expect(card.querySelector('.repository-link')).toBeNull();
-  expect(card.querySelector('.card-main').nextElementSibling.className).toBe('extension-tags');
-  expect(card.querySelector('.extension-tags').nextElementSibling.className).toBe('card-meta');
+  expect(card.querySelector('.extension-title > .extension-tags')).not.toBeNull();
+  expect(card.querySelector('.card-main + .card-meta > .card-stats')).not.toBeNull();
   const detail = JSDOM.fragment(detailHTML(item));
   const heading = detail.querySelector('.detail-heading');
   expect(heading.querySelector('.tag')).toBeNull();
