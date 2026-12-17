@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import { FastIcon, ReasoningIcon, ThinkingIcon, VerbosityIcon } from './icons';
@@ -34,7 +34,8 @@ export type ComposerResponseControlsModel = {
   model: {
     value: string;
     title: string;
-    choose: () => void;
+    /** Open the picker on this button. */
+    choose: (anchor: HTMLElement | null) => void;
   };
   /** A cycle for the simplified modes, or a list of the exact levels of the model. */
   reasoning?: ChoiceControl | CycleControl;
@@ -162,9 +163,10 @@ export function ComposerResponseControls({
 }: {
   controls: ComposerResponseControlsModel;
 }) {
+  const modelButton = useRef<HTMLButtonElement>(null);
   // The C-x m keys run the same controls as the chips.
   useCommands({
-    'pick-model': controls.model.choose,
+    'pick-model': () => controls.model.choose(modelButton.current),
     'cycle-verbosity': controls.verbosity && !controls.verbosity.busy && controls.verbosity.cycle,
     'toggle-thinking-summary': controls.thinking && !controls.thinking.busy && controls.thinking.toggle,
     'cycle-codex-speed': controls.speed && !controls.speed.busy && controls.speed.cycle,
@@ -180,7 +182,8 @@ export function ComposerResponseControls({
         variant="meta-picker"
         size="sm"
         className="min-w-0 shrink"
-        onClick={controls.model.choose}
+        ref={modelButton}
+        onClick={(event) => controls.model.choose(event.currentTarget)}
         aria-label="Change provider and model"
         title={controls.model.title}
       >

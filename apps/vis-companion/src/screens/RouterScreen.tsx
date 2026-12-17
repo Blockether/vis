@@ -1,14 +1,19 @@
-import { useCallback, useEffect, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import type { GatewayClient } from '../lib/gateway';
 import type { ModelPref, RouterProvider } from '../lib/types';
 import { Alert } from '@/components/ui/alert';
 import { CloseButton } from '@/components/ui/button';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
+import { Popover, PopoverContent } from '@/components/ui/popover';
+import { ButtonBase } from '@/components/ui/button';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
 import { Item } from '@/components/ui/item';
 import { Text } from '@/components/ui/text';
-import { CheckIcon, SearchIcon } from '../components/icons';
+import { CheckIcon, FastIcon, SearchIcon, ThinkingIcon, VerbosityIcon } from '../components/icons';
+import type { ComposerResponseControlsModel } from '../components/ComposerResponseControls';
+import { ProviderMark } from '../components/ProviderMark';
+import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import {
   ProviderLimitMeters,
   ProviderSummary,
@@ -28,7 +33,7 @@ interface Props {
   /** Session whose model preference a pick writes. */
   sid?: string;
   onClose: () => void;
-  /** A pick, or null for Auto. */
+  /** The model the person picked. */
   onPicked?: (pref: ModelPref | null) => void;
   /**
    * Choose mode, for a models setting: a pick goes here instead of the session pin.
@@ -36,6 +41,39 @@ interface Props {
    */
   onChoose?: (pref: ModelPref) => Promise<boolean>;
   pin?: ModelPref | null;
+  /** The model button. With it the picker opens as a panel standing on that button. */
+  anchor?: HTMLElement | null;
+  /** The levels of the current model, shown beside the models. */
+  reasoning?: ReasoningLevels;
+  /** The other knobs of the next turn; each shows only when the model has it. */
+  controls?: Pick<ComposerResponseControlsModel, 'verbosity' | 'thinking' | 'speed'>;
+}
+
+export type ReasoningLevels = {
+  label: string;
+  value: string;
+  choices: readonly string[];
+  busy: boolean;
+  choose: (value: string) => void | Promise<void>;
+};
+
+/** Width of the anchored panel; the class in `AnchoredPicker` paints the same. */
+const ANCHORED_WIDTH = 680;
+
+/** The panel stands on its button, left edges aligned, and follows a resize. */
+function useAnchorPosition(anchor: HTMLElement | null | undefined): MenuPosition | null {
+  const [at, setAt] = useState<MenuPosition | null>(null);
+  useLayoutEffect(() => {
+    if (!anchor) return;
+    const place = () => {
+      const box = anchor.getBoundingClientRect();
+      setAt(menuPosition({ top: box.top, bottom: box.bottom, right: box.left + ANCHORED_WIDTH }, ANCHORED_WIDTH));
+    };
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [anchor]);
+  return at;
 }
 
 /**
@@ -74,6 +112,9 @@ export function ProviderRouterDialog({
   onPicked,
   onChoose,
   pin,
+  anchor,
+  reasoning,
+  controls,
 }: Props) {
   // The session's project decides the providers that only projects register (#410).
   const fleet = useProviderFleet(client, sid);
@@ -84,6 +125,7 @@ export function ProviderRouterDialog({
   const [expanded, setExpanded] = useState<string | null>(null);
   const [picking, setPicking] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const at = useAnchorPosition(anchor);
   // Reset hints are coarse: render once a minute.
   const now = useClock(true, 60_000);
 
@@ -149,19 +191,6 @@ export function ProviderRouterDialog({
     setPicking(null);
   }
 
-  async function pickAuto() {
-    if (!sid) return;
-    setPicking(AUTO);
-    try {
-      setPref(await client.clearSessionModel(sid));
-      onPicked?.(null);
-      onClose();
-    } catch (e) {
-      fleet.setErr((e as Error).message);
-    }
-    setPicking(null);
-  }
-
   const isPinned = (provider: RouterProvider, model: string, account?: string) =>
     pref?.provider === provider.id && pref?.model === model && (pref?.account ?? undefined) === account;
 
@@ -186,6 +215,169 @@ export function ProviderRouterDialog({
       event.preventDefault();
       void pick(matches[0].provider, matches[0].model);
     }
+  }
+
+  if (anchor) {
+    const shown = expanded ?? (rows.some((provider) => provider.id === pref?.provider) ? pref?.provider : rows[0]?.id);
+    const current = rows.find((provider) => provider.id === shown);
+    const detail = current && pickerDetail(current);
+    const railItem = (id: string, label: string, mark: ReactNode) => (
+      <ButtonBase
+        key={id}
+        type="button"
+        aria-label={label}
+        title={label}
+        aria-pressed={shown === id}
+        onClick={() => {
+          setQuery('');
+          setExpanded(id);
+        }}
+        className="app-focus-ring flex h-10 w-full shrink-0 items-center justify-center text-fg hover:bg-hover aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+      >
+        {mark}
+      </ButtonBase>
+    );
+    return (
+      <Popover open onOpenChange={(open) => !open && onClose()}>
+        <PopoverContent
+          size="menu"
+          label="Model"
+          at={at}
+          className="h-[min(26rem,70vh)] w-[min(42.5rem,calc(100vw-24px))] text-ui text-fg"
+        >
+          <div className="flex min-h-0 flex-1">
+            <nav aria-label="Providers" className="flex w-12 shrink-0 flex-col items-center overflow-y-auto border-r border-edge">
+              {rows.map((provider) => railItem(provider.id, provider.label, <ProviderMark provider={provider} className="size-5" />))}
+            </nav>
+
+            <div className="flex min-w-0 flex-1 flex-col">
+              <div className="flex h-12 shrink-0 items-center border-b border-edge px-2 [&>*]:flex-1">
+                <Input
+                  type="search"
+                  autoFocus
+                  enterKeyHint="go"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  icon={<SearchIcon className="size-4" />}
+                  aria-label="Search models"
+                  placeholder="Search models"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  onKeyDown={onSearchKey}
+                />
+              </div>
+              {err && <Alert variant="destructive" className="m-3">{err.text}</Alert>}
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+                {providers === null ? (
+                  <p className="px-4 py-3 text-muted">Loading models…</p>
+                ) : words.length > 0 ? (
+                  matches.length > 0 ? (
+                    <ul aria-label="Matching models">
+                      {matches.map(({ provider, model }) => (
+                        <li key={`${provider.id}:${model}`}>
+                          <PanelRow
+                            mark={<ProviderMark provider={provider} />}
+                            model={model}
+                            aside={provider.label}
+                            isActive={isPinned(provider, model)}
+                            isBusy={picking === rowKey(provider.id, model)}
+                            onPick={() => void pick(provider, model)}
+                          />
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="px-4 py-3 text-muted">No model matches “{query.trim()}”.</p>
+                  )
+                ) : current ? (
+                  <>
+                    {detail?.isAlarm && <p className="px-4 pt-2 pb-1 text-meta text-warn">{detail.text}</p>}
+                    <ul aria-label={`${current.label} models`}>
+                      {preferredModelFirst(current.models, current.default_model).flatMap((model) => [
+                        <li key={model}>
+                          <PanelRow
+                            model={model}
+                            isActive={isPinned(current, model)}
+                            isBusy={picking === rowKey(current.id, model)}
+                            onPick={() => void pick(current, model)}
+                          />
+                        </li>,
+                        ...(onChoose ? [] : pinnableAccounts(current)).map((account) => (
+                          <li key={`${model}@${account.account}`}>
+                            <PanelRow
+                              model={formatPin({ provider: current.id, label: account.label, model })}
+                              isActive={isPinned(current, model, account.account)}
+                              isBusy={picking === rowKey(current.id, model, account.account)}
+                              onPick={() => void pick(current, model, account.account)}
+                            />
+                          </li>
+                        )),
+                      ])}
+                    </ul>
+                    <ProviderLimitMeters provider={current} now={now} className="border-t border-edge px-4 py-3" />
+                  </>
+                ) : (
+                  <p className="px-4 py-3 text-muted">No signed-in providers.</p>
+                )}
+              </div>
+            </div>
+
+            {reasoning && reasoning.choices.length > 0 && (
+              <aside aria-label={reasoning.label} className="hidden w-48 shrink-0 flex-col border-l border-edge sm:flex">
+                <p className="flex h-12 shrink-0 items-center border-b border-edge px-4 text-meta text-muted">{reasoning.label}</p>
+                <ul className="min-h-0 flex-1 overflow-y-auto">
+                  {reasoning.choices.map((choice) => (
+                    <li key={choice}>
+                      <ButtonBase
+                        type="button"
+                        disabled={reasoning.busy}
+                        aria-pressed={choice === reasoning.value}
+                        onClick={() => void reasoning.choose(choice)}
+                        className="app-focus-ring flex min-h-9 w-full items-center px-4 text-left capitalize hover:bg-hover aria-pressed:bg-accent aria-pressed:text-accent-foreground disabled:opacity-60"
+                      >
+                        <span className="min-w-0 flex-1 truncate">{choice}</span>
+                      </ButtonBase>
+                    </li>
+                  ))}
+                </ul>
+              </aside>
+            )}
+          </div>
+          {controls && (controls.verbosity || controls.thinking || controls.speed) && (
+            <div className="flex h-10 shrink-0 items-stretch border-t border-edge">
+              {controls.speed && (
+                <FooterChip
+                  icon={<FastIcon className="size-3.5" />}
+                  label={controls.speed.label}
+                  value={controls.speed.value}
+                  busy={controls.speed.busy}
+                  onClick={() => void controls.speed?.cycle()}
+                />
+              )}
+              {controls.verbosity && (
+                <FooterChip
+                  icon={<VerbosityIcon className="size-3.5" />}
+                  label={controls.verbosity.label}
+                  value={controls.verbosity.value}
+                  busy={controls.verbosity.busy}
+                  onClick={() => void controls.verbosity?.cycle()}
+                />
+              )}
+              {controls.thinking && (
+                <FooterChip
+                  icon={<ThinkingIcon className="size-3.5" />}
+                  label="Thinking summary"
+                  value={controls.thinking.enabled ? 'summarized' : 'omitted'}
+                  busy={controls.thinking.busy}
+                  onClick={() => void controls.thinking?.toggle()}
+                />
+              )}
+            </div>
+          )}
+        </PopoverContent>
+      </Popover>
+    );
   }
 
   return (
@@ -269,15 +461,6 @@ export function ProviderRouterDialog({
           )
         ) : (
           <div className="divide-y divide-edge">
-            {sid && !onChoose && hasModels && (
-              <ModelRow
-                model="Auto"
-                aside="Router picks"
-                isActive={!pref}
-                isBusy={picking === AUTO}
-                onPick={() => void pickAuto()}
-              />
-            )}
             {rows.map((provider) => {
               const open = expanded === provider.id;
               const detail = pickerDetail(provider);
@@ -340,10 +523,64 @@ export function ProviderRouterDialog({
   );
 }
 
-const AUTO = 'auto';
-
 function rowKey(provider: string, model: string, account?: string): string {
   return account ? `${provider}:${model}@${account}` : `${provider}:${model}`;
+}
+
+/** One knob in the panel's foot: its label and value; a tap moves to the next value. */
+function FooterChip({ icon, label, value, busy, onClick }: {
+  icon: ReactNode;
+  label: string;
+  value: string;
+  busy: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <ButtonBase
+      type="button"
+      disabled={busy}
+      aria-busy={busy}
+      aria-label={`${label}: ${value}, tap for the next`}
+      title={`${label}: ${value}`}
+      onClick={onClick}
+      className="app-focus-ring flex items-center gap-2 border-r border-edge px-4 hover:bg-hover disabled:opacity-60"
+    >
+      {icon}
+      <span className="text-muted">{label}</span>
+      <span className="capitalize">{value}</span>
+    </ButtonBase>
+  );
+}
+
+/** One model row of the anchored panel: logo, name, provider or rank, and a tick. */
+function PanelRow({
+  mark,
+  model,
+  aside,
+  isActive,
+  isBusy,
+  onPick,
+}: {
+  mark?: ReactNode;
+  model: string;
+  aside?: string | null;
+  isActive: boolean;
+  isBusy: boolean;
+  onPick: () => void;
+}) {
+  return (
+    <ButtonBase
+      type="button"
+      disabled={isBusy}
+      aria-pressed={isActive}
+      onClick={onPick}
+      className="group app-focus-ring flex min-h-9 w-full items-center gap-3 px-4 text-left hover:bg-hover aria-pressed:bg-accent aria-pressed:text-accent-foreground disabled:opacity-60"
+    >
+      {mark}
+      <span className="min-w-0 flex-1 truncate" title={model}>{model}</span>
+      {aside && <span className="shrink-0 text-meta text-muted group-aria-pressed:text-current/70">{aside}</span>}
+    </ButtonBase>
+  );
 }
 
 /** One model to pick: its whole name, its rank or provider, and a tick when pinned. */

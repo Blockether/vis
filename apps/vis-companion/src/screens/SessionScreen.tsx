@@ -1335,6 +1335,7 @@ export function SessionScreen({
     client.cachedRouter(),
   );
   const [routerOpen, setRouterOpen] = useState(false);
+  const [routerAnchor, setRouterAnchor] = useState<HTMLElement | null>(null);
   const modelSelection = useRef<{ start: number; end: number } | null>(null);
   // A cached transcript is already the honest first frame. Reserve the veil for
   // a genuinely cold open while its first transcript page crosses the network.
@@ -5553,7 +5554,7 @@ export function SessionScreen({
     model: {
       value: modelLabel ?? 'model',
       title: modelLabel ?? 'Change provider and model',
-      choose: () => {
+      choose: (anchor) => {
         // iOS keeps a focused textarea's caret above the model sheet even though
         // the sheet covers the composer. Dismiss its keyboard before opening it.
         const editor = composerRef.current;
@@ -5561,6 +5562,7 @@ export function SessionScreen({
           ? { start: editor.selectionStart, end: editor.selectionEnd }
           : null;
         editor?.blur();
+        setRouterAnchor(anchor);
         setRouterOpen(true);
       },
     },
@@ -7064,6 +7066,15 @@ export function SessionScreen({
               }}
               pin={modelPref}
               onPicked={commitModelPref}
+              anchor={routerAnchor}
+              controls={responseControls}
+              reasoning={reasoningPick ? {
+                label: reasoningPick.setting.label,
+                value: reasoningLevel,
+                choices: reasoningPick.choices,
+                busy: reasoningBusy,
+                choose: (value: string) => chooseReasoning(reasoningPick.setting, value),
+              } : undefined}
             />
           )}
 
