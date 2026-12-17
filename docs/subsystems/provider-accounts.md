@@ -3,12 +3,12 @@
 Status: partly built. Built: the shared quota router (`f80ffbfcc`), rule 3 for sessions
 and subagents, account ids and order (step 1, `aa2acb874`) and per-account auth files,
 locks, leases, projects and the migration (step 2, `30fb2e6a6`). Step 3 in part: account
-order and per-account health in the router and driver. Not built: the account on the turn
-row, rule 4, one health map for projects, and the gateway handlers for the account paths.
-Step 4 so far: the contract (`fdd9cfc33`), the SDK routes (`83b004e24`), and the TUI and
-Companion screens: accounts per provider with status and limits, add with a label, sign in
-and out per account, pin text `provider@label/model`. Until the handlers land, a 501 shows
-"Accounts are not available yet on this gateway."
+order and per-account health in the router and driver. Step 4: the contract (`fdd9cfc33`),
+the SDK routes (`83b004e24`), the TUI and Companion screens (accounts per provider with
+status and limits, add with a label, sign in and out per account, pin text
+`provider@label/model`), the gateway handlers for the account paths (`eb6394806`) and the
+pinned account (store generation 45). Not built: the driver honouring a pinned account,
+the account on the turn row, rule 4 and one health map for projects.
 
 ## Goal
 
@@ -100,6 +100,12 @@ and account.
 - Built: choosing a model or Auto stamps `session_soul.llm_pref_at`. A turn sticks only to a
   route of a turn that started after that choice, so Auto starts at the top of
   `model_routing`.
+- Built (store generation 45): `session_soul.llm_pref_account` holds the pinned account,
+  NULL = the router picks. `PATCH /v1/sessions/:sid/model` and session create take
+  `account`; it needs `provider` and `model` (else 400) and must be listed in the
+  provider's fleet row (else 404 `unknown-account`). A fork keeps it; a subagent does not.
+  `model_pref.account` returns it. Clients turn `@label` into the id; the gateway takes
+  ids only. Not built: `turns.rs` and the driver do not read it yet.
 - Built: thread cursors (also on disk, `provider-threads/<session>@<account>`), Codex sockets
   and the OpenCode `x-opencode-session` header key on `session@account`.
 - Test (`driver/account_tests.rs`): `astra@A -> astra@B -> opus@A`, and a second turn that

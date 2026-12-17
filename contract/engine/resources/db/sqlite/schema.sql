@@ -146,7 +146,10 @@ CREATE TABLE session_soul (
   imported_from     TEXT CHECK (imported_from IS NULL OR json_valid(imported_from)),
   -- Epoch ms when the person last chose a model or Auto. A session keeps the route of
   -- its newest turn only when that turn started after this choice. NULL = never chose.
-  llm_pref_at       INTEGER
+  llm_pref_at       INTEGER,
+  -- The account of the pinned provider, a Vis account UUID. NULL = the router
+  -- picks the account.
+  llm_pref_account  TEXT
 );
 
 -- Managed delegation metadata. Context is a model-message snapshot, never runtime handles.

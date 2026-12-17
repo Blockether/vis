@@ -74,6 +74,7 @@ pub trait SessionStore {
         id: &str,
         provider: Option<&str>,
         model: Option<&str>,
+        account: Option<&str>,
     ) -> Result<()>;
     fn session_set_favorite(&self, id: &str, enabled: bool) -> Result<Option<i64>>;
     fn session_set_archived(&self, id: &str, enabled: bool) -> Result<Option<i64>>;

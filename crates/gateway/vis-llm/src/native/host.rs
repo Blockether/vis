@@ -117,7 +117,12 @@ pub trait HostHooks {
     fn configured_fleet(&self) -> ApiFuture<'_, Option<ProviderConfig>> {
         Box::pin(async { Ok(None) })
     }
-    fn session_pin(&self, _id: String, _pin: Option<ModelPin>) -> ApiFuture<'_, ()> {
+    fn session_pin(
+        &self,
+        _id: String,
+        _pin: Option<ModelPin>,
+        _account: Option<String>,
+    ) -> ApiFuture<'_, ()> {
         Box::pin(async {
             Err(ApiError::new(
                 503,

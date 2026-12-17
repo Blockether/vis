@@ -3,8 +3,11 @@ use std::{cell::RefCell, rc::Rc};
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request, Response,
     ports::Readiness,
-    services::{ApiFuture, ProviderOp, ProviderRoutes, Routing, Services},
-    store::{ModelPin, Session, SessionFacts, SettingOwner, Settings, Store, StoreFuture},
+    services::{ApiFuture, Probe, ProviderOp, ProviderRoutes, Routing, Services},
+    store::{
+        ModelPin, NewSession, Session, SessionCreation, SessionFacts, SettingOwner, Settings,
+        Store, StoreFuture,
+    },
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
 };
 use vis_testkit::assert_schema;
@@ -22,7 +25,7 @@ fn fixture() -> Value {
 #[derive(Default)]
 struct Host {
     calls: RefCell<Vec<(ProviderOp, Value)>>,
-    pin: RefCell<Option<ModelPin>>,
+    pin: RefCell<Option<Value>>,
     secret: RefCell<Option<String>>,
 }
 
@@ -63,8 +66,13 @@ impl ProviderRoutes for Host {
         })
     }
 
-    fn session_pin(&self, _: String, pin: Option<ModelPin>) -> ApiFuture<'_, ()> {
-        self.pin.replace(pin);
+    fn session_pin(
+        &self,
+        _: String,
+        pin: Option<ModelPin>,
+        account: Option<String>,
+    ) -> ApiFuture<'_, ()> {
+        self.pin.replace(pin.map(|pin| pin_value(&pin, account)));
         Box::pin(async { Ok(()) })
     }
     fn reveal_secret(&self, _: String) -> ApiFuture<'_, Option<String>> {
@@ -107,7 +115,7 @@ impl Store for Host {
                     imported_from: None,
                     provider: None,
                     project_name: None,
-                    model_pref: self.pin.borrow().as_ref().map(|pin| json!(pin)),
+                    model_pref: self.pin.borrow().clone(),
                     forked_from: None,
                 },
                 root: None,
@@ -120,11 +128,49 @@ impl Store for Host {
             }))
         })
     }
+
+    fn session_create(&self, _: NewSession) -> StoreFuture<'_, SessionCreation> {
+        Box::pin(async {
+            Ok(SessionCreation {
+                facts: self.session_get(SID.into()).await?.unwrap(),
+                is_new: true,
+            })
+        })
+    }
+
+    fn session_pin_model(
+        &self,
+        _: String,
+        pin: ModelPin,
+        account: Option<String>,
+    ) -> StoreFuture<'_, ()> {
+        self.pin.replace(Some(pin_value(&pin, account)));
+        Box::pin(async { Ok(()) })
+    }
+}
+
+fn pin_value(pin: &ModelPin, account: Option<String>) -> Value {
+    let mut value = json!(pin);
+    if let Some(account) = account {
+        value["account"] = json!(account);
+    }
+    value
 }
 
 impl Routing for Host {
+    fn snapshot(&self, _: Probe) -> ApiFuture<'_, Value> {
+        Box::pin(async { Ok(json!({"providers":[fixture()["row"]]})) })
+    }
     fn validate_pin(&self, pin: ModelPin) -> ApiFuture<'_, ModelPin> {
         Box::pin(async { Ok(pin) })
+    }
+    fn default_model(&self) -> ApiFuture<'_, ModelPin> {
+        Box::pin(async {
+            Ok(ModelPin {
+                provider: "openai-codex".into(),
+                model: "gpt-5".into(),
+            })
+        })
     }
 }
 
@@ -468,4 +514,61 @@ fn account_routes_name_the_account_and_refuse_unknown_ids() {
         assert_eq!(res.status, 400, "{label}");
     }
     assert_eq!(host.calls.borrow().len(), calls.len());
+}
+
+#[test]
+fn a_pin_names_an_account_of_its_provider() {
+    let (g, host) = gateway();
+    let path = format!("/v1/sessions/{SID}/model");
+    let pin = json!({"provider":"openai-codex","model":"gpt-5","account":ACCOUNT});
+    assert_eq!(
+        success(&g, request("PATCH", &path, pin.clone()), "session_model")["model"],
+        pin
+    );
+    assert_eq!(
+        success(
+            &g,
+            request(
+                "GET",
+                &format!("/v1/sessions/{SID}?include=model"),
+                Value::Null
+            ),
+            "session"
+        )["model_settings"]["model"],
+        pin
+    );
+    let other = "0f0e0d0c-0b0a-4908-8706-050403020100";
+    for (body, status) in [
+        (
+            json!({"provider":"openai-codex","model":"gpt-5","account":other}),
+            404,
+        ),
+        (
+            json!({"provider":"openrouter","model":"gpt-5","account":ACCOUNT}),
+            404,
+        ),
+        (
+            json!({"provider":"openai-codex","model":"gpt-5","account":"private"}),
+            404,
+        ),
+        (
+            json!({"provider":"openai-codex","model":"gpt-5","account":7}),
+            400,
+        ),
+        (json!({"model":"gpt-5","account":ACCOUNT}), 400),
+        (json!({"provider":"openai-codex","account":ACCOUNT}), 400),
+    ] {
+        let res = ready(g.handle(request("PATCH", &path, body.clone())));
+        assert_eq!(res.status, status, "{body}");
+        assert_eq!(host.pin.borrow().as_ref(), Some(&pin), "{body}");
+        let res = ready(g.handle(request("POST", "/v1/sessions", body.clone())));
+        assert_eq!(res.status, status, "create {body}");
+    }
+    let plain = json!({"provider":"openai-codex","model":"gpt-5"});
+    success(&g, request("PATCH", &path, plain.clone()), "session_model");
+    assert_eq!(host.pin.borrow().as_ref(), Some(&plain));
+    host.pin.replace(None);
+    let res = ready(g.handle(request("POST", "/v1/sessions", pin.clone())));
+    assert_eq!(res.status, 201, "{}", value(&res));
+    assert_eq!(host.pin.borrow().as_ref(), Some(&pin));
 }

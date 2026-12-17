@@ -809,7 +809,13 @@ pub trait ProviderRoutes {
         Box::pin(async { Ok(None) })
     }
 
-    fn session_pin(&self, _id: String, _pin: Option<ModelPin>) -> ApiFuture<'_, ()> {
+    /// Pin the session to `pin`, and to `account` of its provider when the person chose one.
+    fn session_pin(
+        &self,
+        _id: String,
+        _pin: Option<ModelPin>,
+        _account: Option<String>,
+    ) -> ApiFuture<'_, ()> {
         unavailable_provider_route()
     }
 

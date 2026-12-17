@@ -11,13 +11,15 @@ use std::time::Duration;
 
 use crate::schema::schema;
 use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
+/// Generation 45 adds the pinned account; 44 the time of the model choice and
+/// the account of each turn route.
 /// Generation 43 replaces fold snapshots with events.
 /// Generation 42 replaces turn snapshots with sparse facts.
 /// Generation 41 drops the routing lock table;
 /// generation 40 adds a key and an expiry to each sealed secret; generation 39
 /// drops the subagent model columns; generation 38 adds the sealed `secret`
 /// table; generation 37 lets sessions select a runtime by name.
-pub const GENERATION: i64 = 44;
+pub const GENERATION: i64 = 45;
 // The vendored `schema.sql` must be the generation that this store writes.
 const _: () = assert!(crate::sql::GENERATION == GENERATION);
 const WRITE_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -532,7 +534,7 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
         crate::sql::DISPLAY_REQUEST_FROM => {
             db.execute_batch(crate::sql::DISPLAY_REQUEST_UPGRADE)?
         }
-        32..=43 => (),
+        32..=44 => (),
         _ => return Err(SchemaError::mismatch(Some(stored))),
     }
     if stored < 43 {
@@ -896,10 +898,12 @@ fn write_turn_facts(db: &Connection, id: i64, value: &serde_json::Value) -> Resu
 }
 
 /// Generation 44: the time of the last model choice and the account of each turn route.
+/// Generation 45: the account of the pin.
 fn add_route_columns(db: &Connection) -> Result<()> {
     for (table, column) in [
         ("session_soul", "llm_pref_at INTEGER"),
         ("session_turn_state", "llm_root_account TEXT"),
+        ("session_soul", "llm_pref_account TEXT"),
     ] {
         let name = column.split_once(' ').map_or(column, |(name, _)| name);
         if !db.query_row(

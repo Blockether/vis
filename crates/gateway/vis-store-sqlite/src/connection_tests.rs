@@ -556,6 +556,58 @@ fn upgrades_generation_43_with_the_route_columns() {
 }
 
 #[test]
+fn upgrades_generation_44_with_the_pinned_account() {
+    let temp = Temp::new();
+    let mut store = SqliteStore::open(&temp.0).unwrap();
+    let sid = store
+        .session_create(&vis_store::NewSession {
+            root: "/work".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    store
+        .session_set_model_pref(&sid, Some("openai-codex"), Some("gpt-5"), None)
+        .unwrap();
+    store.close();
+    let conn = Connection::open(temp.0.join("store.db")).unwrap();
+    conn.execute_batch(
+        "ALTER TABLE session_soul DROP COLUMN llm_pref_account;
+         UPDATE vis_schema SET generation=44 WHERE id=1;",
+    )
+    .unwrap();
+    drop(conn);
+    let store = SqliteStore::open(&temp.0).unwrap();
+    let generation: i64 = store
+        .read(|db| {
+            Ok(
+                db.query_row("SELECT generation FROM vis_schema WHERE id=1", [], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .unwrap();
+    assert_eq!(generation, GENERATION);
+    let pref = store
+        .session_get(&sid)
+        .unwrap()
+        .unwrap()
+        .model_pref
+        .unwrap();
+    assert_eq!((pref.model.as_str(), pref.account), ("gpt-5", None));
+    let account = "9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
+    store
+        .session_set_model_pref(&sid, Some("openai-codex"), Some("gpt-5"), Some(account))
+        .unwrap();
+    let pref = store
+        .session_get(&sid)
+        .unwrap()
+        .unwrap()
+        .model_pref
+        .unwrap();
+    assert_eq!(pref.account.as_deref(), Some(account));
+}
+
+#[test]
 fn newest_row_lookups_keep_their_compiled_plan() {
     use rusqlite::StatementStatus;
 

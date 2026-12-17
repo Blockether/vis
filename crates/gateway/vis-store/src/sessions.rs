@@ -129,6 +129,9 @@ pub struct ForkedFrom {
 pub struct ModelPref {
     pub provider: Option<String>,
     pub model: String,
+    /// The pinned account of `provider`. None: the router picks the account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

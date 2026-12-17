@@ -286,7 +286,7 @@ fn context_revision_isolates_metadata_and_invalidates_unknown_writes() {
     assert_ne!(restored, moved);
     assert!(db.session_update_title(&b, Some("Edited")).unwrap());
     assert_ne!(revision(&b), restored);
-    db.session_set_model_pref(&b, Some("provider"), Some("model"))
+    db.session_set_model_pref(&b, Some("provider"), Some("model"), None)
         .unwrap();
     db.session_set_favorite(&b, true).unwrap();
     db.session_set_archived(&b, true).unwrap();
@@ -757,7 +757,7 @@ fn session_route_follows_the_last_model_choice_and_survives_a_fork() {
     ran(&first, "first");
     assert_eq!(db.session_route(&sid).unwrap(), route("first"));
     tick();
-    db.session_set_model_pref(&sid, None, None).unwrap();
+    db.session_set_model_pref(&sid, None, None, None).unwrap();
     assert_eq!(db.session_route(&sid).unwrap(), None);
     tick();
     let second = turn(&db, &sid, "two");
@@ -770,8 +770,27 @@ fn session_route_follows_the_last_model_choice_and_survives_a_fork() {
     };
     assert_eq!(db.session_route(&fork(&second)).unwrap(), route("second"));
     tick();
-    db.session_set_model_pref(&sid, Some("test"), Some("first"))
+    db.session_set_model_pref(&sid, Some("test"), Some("first"), None)
         .unwrap();
     assert_eq!(db.session_route(&sid).unwrap(), None);
     assert_eq!(db.session_route(&fork(&second)).unwrap(), None);
+    let account = "9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
+    let pinned = |id: &str| db.session_get(id).unwrap().unwrap().model_pref;
+    db.session_set_model_pref(&sid, Some("test"), Some("first"), Some(account))
+        .unwrap();
+    assert_eq!(
+        pinned(&sid),
+        Some(ModelPref {
+            provider: Some("test".into()),
+            model: "first".into(),
+            account: Some(account.into()),
+        })
+    );
+    assert_eq!(pinned(&fork(&second)), pinned(&sid));
+    db.session_set_model_pref(&sid, None, Some("first"), Some(account))
+        .unwrap();
+    assert_eq!(pinned(&sid).and_then(|pin| pin.account), None);
+    db.session_set_model_pref(&sid, Some("test"), None, Some(account))
+        .unwrap();
+    assert_eq!(pinned(&sid), None);
 }

@@ -328,8 +328,13 @@ impl HostHooks for Hooks {
         })
     }
 
-    fn session_pin(&self, id: String, pin: Option<ModelPin>) -> ApiFuture<'_, ()> {
-        Box::pin(async move { Ok(self.store.set_model_pin(id, pin).await?) })
+    fn session_pin(
+        &self,
+        id: String,
+        pin: Option<ModelPin>,
+        account: Option<String>,
+    ) -> ApiFuture<'_, ()> {
+        Box::pin(async move { Ok(self.store.set_model_pin(id, pin, account).await?) })
     }
 
     fn session_default(

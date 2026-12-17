@@ -22,9 +22,12 @@ fn map_goal(r: &Row<'_>) -> rusqlite::Result<Option<Value>> {
 fn model_pref(r: &Row<'_>) -> rusqlite::Result<Option<ModelPref>> {
     let model: Option<String> = r.get("llm_pref_model")?;
     let provider = r.get("llm_pref_provider")?;
-    Ok(model
-        .filter(|m| !m.is_empty())
-        .map(|model| ModelPref { provider, model }))
+    let account = r.get("llm_pref_account")?;
+    Ok(model.filter(|m| !m.is_empty()).map(|model| ModelPref {
+        provider,
+        model,
+        account,
+    }))
 }
 
 fn session_row(r: &Row<'_>) -> rusqlite::Result<Session> {
@@ -409,13 +412,15 @@ impl SessionStore for SqliteStore {
         id: &str,
         provider: Option<&str>,
         model: Option<&str>,
+        account: Option<&str>,
     ) -> vis_store::Result<()> {
         let model = model.map(str::trim).filter(|m| !m.is_empty());
         let provider = model.and(provider).map(str::trim).filter(|p| !p.is_empty());
+        let account = provider.and(account);
         self.write_session_metadata(id, |db| {
             db.execute(
-                "UPDATE session_soul SET llm_pref_provider=?2,llm_pref_model=?3,llm_pref_at=?4 WHERE id=?1",
-                params![id, provider, model, now_ms()],
+                "UPDATE session_soul SET llm_pref_provider=?2,llm_pref_model=?3,llm_pref_at=?4,llm_pref_account=?5 WHERE id=?1",
+                params![id, provider, model, now_ms(), account],
             )?;
             Ok(())
         })

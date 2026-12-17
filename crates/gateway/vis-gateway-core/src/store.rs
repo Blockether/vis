@@ -334,7 +334,7 @@ pub trait Store {
         turn_trace(id: String, turn: String, before: Option<usize>, revision: Option<String>) -> Value;
         session_fork(id: String, through: Option<String>) -> ForkOutcome;
         session_create(input: NewSession) -> SessionCreation;
-        session_pin_model(id: String, pin: ModelPin) -> ();
+        session_pin_model(id: String, pin: ModelPin, account: Option<String>) -> ();
         session_patch(id: String, patch: SessionPatch) -> Option<SessionFacts>;
         session_change_root(id: String, root: String) -> Option<SessionFacts>;
         session_delete(id: String) -> Vec<String>;

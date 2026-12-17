@@ -630,6 +630,11 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
             _ if raw_provider.is_null() && raw_model.is_null() => None,
             _ => return Err(create_error("provider and model must be given together")),
         };
+        let account = match &pin {
+            Some(pin) => super::models::pin_account(g, None, &pin.provider, &b["account"]).await?,
+            None if b["account"].is_null() => None,
+            None => return Err(create_error("account needs a provider and a model")),
+        };
         let key = b["idempotency_key"]
             .as_str()
             .filter(|s| (1..=200).contains(&s.encode_utf16().count()))
@@ -726,9 +731,13 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
         if let Some(pin) = pin {
             g.services()
                 .store
-                .session_pin_model(s.session.id.clone(), pin.clone())
+                .session_pin_model(s.session.id.clone(), pin.clone(), account.clone())
                 .await?;
-            s.session.model_pref = Some(json!(pin));
+            let mut pref = json!(pin);
+            if let Some(account) = account {
+                pref["account"] = json!(account);
+            }
+            s.session.model_pref = Some(pref);
         }
         let session = &s.session;
         let payload = if include.0.is_empty() {

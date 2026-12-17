@@ -31,6 +31,13 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
             }
             let provider = pin_text(&body["provider"])?;
             let model = pin_text(&body["model"])?;
+            let account = match (provider, model) {
+                (Some(provider), Some(_)) => {
+                    pin_account(g, Some(&found.session.id), provider, &body["account"]).await?
+                }
+                _ if body["account"].is_null() => None,
+                _ => return Err(invalid("account needs a provider and a model")),
+            };
             if let Some(provider) = provider {
                 g.services()
                     .routing
@@ -47,9 +54,16 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
                 provider: provider.unwrap_or_default().into(),
                 model: model.into(),
             });
-            host.session_pin(found.session.id.clone(), pin.clone())
+            host.session_pin(found.session.id.clone(), pin.clone(), account.clone())
                 .await?;
-            pin.map(|pin| json!({"provider": if pin.provider.is_empty() {None} else {Some(pin.provider)}, "model":pin.model})).unwrap_or_default()
+            pin.map(|pin| {
+                let mut value = json!({"provider": if pin.provider.is_empty() {None} else {Some(pin.provider)}, "model":pin.model});
+                if let Some(account) = account {
+                    value["account"] = json!(account);
+                }
+                value
+            })
+            .unwrap_or_default()
         };
         Ok(Response::json(
             200,
@@ -62,8 +76,8 @@ async fn preview_default(
     g: &Gateway,
     facts: &crate::store::SessionFacts,
 ) -> Result<Option<ModelPin>, ApiError> {
-    if let Some(routes) = crate::agents::session_routes(g, &facts.session.id).await? {
-        return Ok(routes.into_iter().next());
+    if let Some(sticky) = crate::agents::session_routes(g, &facts.session.id).await? {
+        return Ok(sticky.routes.into_iter().next());
     }
     let configured = g.services().providers.session_default(facts).await?;
     if let Some(next) = g.services().routing.preview_fallback(configured.as_ref())
@@ -128,6 +142,48 @@ pub(super) async fn model_snapshot(
     };
     fields.insert("model_settings".into(), model);
     Ok(())
+}
+
+/// The account of a pin: null, or the id of an account that the provider row lists.
+pub(super) async fn pin_account(
+    g: &Gateway,
+    session: Option<&str>,
+    provider: &str,
+    account: &Value,
+) -> Result<Option<String>, ApiError> {
+    if account.is_null() {
+        return Ok(None);
+    }
+    let account = account
+        .as_str()
+        .ok_or_else(|| invalid("account must be text"))?;
+    let router = &g.services().routing;
+    let fleet = match session {
+        Some(sid) => {
+            router
+                .snapshot_scoped(crate::services::Probe::None, sid)
+                .await?
+        }
+        None => router.snapshot(crate::services::Probe::None).await?,
+    };
+    let listed = fleet["providers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| row["id"] == provider)
+        .filter_map(|row| row["accounts"].as_array())
+        .flatten()
+        .any(|row| row["account"] == account);
+    if listed {
+        Ok(Some(account.to_owned()))
+    } else {
+        Err(ApiError::new(
+            404,
+            "unknown-account",
+            "The provider has no account with this id.",
+        )
+        .extra("provider_id", json!(provider)))
+    }
 }
 
 fn pin_text(value: &Value) -> Result<Option<&str>, ApiError> {
