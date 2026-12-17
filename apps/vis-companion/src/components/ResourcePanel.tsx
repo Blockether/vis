@@ -35,8 +35,9 @@ function cpu(value: number | null) {
 function MemoryBar({ snapshot }: { snapshot: ResourceSnapshot }) {
   const { gateway, other, processes, host_memory_bytes: host, host_used_bytes: used } = snapshot;
   const vis = total([gateway, other, ...processes], 'rss_bytes');
-  const rest = vis === null || used === null ? null : Math.max(0, used - vis);
-  const free = used === null || host === null ? null : Math.max(0, host - used);
+  // A gateway from before host_used_bytes omits the key, so test for undefined too.
+  const rest = vis === null || used == null ? null : Math.max(0, used - vis);
+  const free = used == null || host == null ? null : Math.max(0, host - used);
   const parts = [
     { name: 'Vis', color: 'bg-accent-ink', bytes: vis },
     { name: 'Other', color: 'bg-muted', bytes: rest },
@@ -125,35 +126,30 @@ function groupSessions(client: GatewayClient, rows: RunningProcess[], sort: Metr
   })).sort(compare);
 }
 
-type ResourceView = { snapshot: ResourceSnapshot; terminals: RunningProcess[]; onlyTerminals: boolean };
-
-function ResourceSummary({ snapshot, terminals, onlyTerminals, sessions }: ResourceView & { sessions: number }) {
-  const { gateway, other, processes, partial } = snapshot;
-  const rows = onlyTerminals ? terminals : processes;
+function ResourceSummary({ snapshot, sessions }: { snapshot: ResourceSnapshot; sessions: number }) {
+  const { gateway, other, processes: rows, partial } = snapshot;
   const unavailable = partial && !rows.length;
-  const usage = onlyTerminals ? rows : [gateway, other, ...rows];
+  const usage = [gateway, other, ...rows];
   return (
     <div className="space-y-2 border-b border-edge px-3 py-3">
-      {!onlyTerminals && <MemoryBar snapshot={snapshot} />}
+      <MemoryBar snapshot={snapshot} />
       {partial && <p role="status" className="text-warn">Partial reading. Some processes or metrics may be missing.</p>}
       <div className="flex justify-between text-muted">
         <span>{unavailable ? '—' : sessions} {sessions === 1 ? 'session' : 'sessions'}</span>
         <span>{unavailable ? '—' : rows.length} {rows.length === 1 ? 'process' : 'processes'}</span>
-        <span>CPU {cpu(onlyTerminals && unavailable ? null : total(usage, 'cpu_percent'))}</span>
+        <span>CPU {cpu(total(usage, 'cpu_percent'))}</span>
       </div>
     </div>
   );
 }
 
-function ProcessList({ client, ...view }: ResourceView & { client: GatewayClient }) {
-  const { snapshot, terminals, onlyTerminals } = view;
-  const { processes, partial } = snapshot;
-  const rows = onlyTerminals ? terminals : processes;
+function ProcessList({ client, snapshot }: { client: GatewayClient; snapshot: ResourceSnapshot }) {
+  const { processes: rows, partial } = snapshot;
   const [sort, setSort] = useState<Metric>('rss_bytes');
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const groups = groupSessions(client, rows, sort);
   return <>
-    <ResourceSummary {...view} sessions={groups.length} />
+    <ResourceSummary snapshot={snapshot} sessions={groups.length} />
     <div className={`${columns} min-h-7 border-b border-edge text-muted`}>
       <span className="text-left">Name</span>
       {(['cpu_percent', 'rss_bytes'] as const).map((key) => (
@@ -164,8 +160,8 @@ function ProcessList({ client, ...view }: ResourceView & { client: GatewayClient
       ))}
     </div>
     <div className="min-h-0 overflow-y-auto overscroll-contain py-1">
-      {!onlyTerminals && <div className="border-b border-edge"><VisGroup snapshot={snapshot} /></div>}
-      {!rows.length && !partial && <p className="px-3 py-4 text-muted">{onlyTerminals ? 'No running terminals.' : 'No running shells.'}</p>}
+      <div className="border-b border-edge"><VisGroup snapshot={snapshot} /></div>
+      {!rows.length && !partial && <p className="px-3 py-4 text-muted">No running shells.</p>}
       {groups.map(({ sid, title, children, cpu_percent, rss_bytes }) => (
         <div key={sid} className="border-t border-edge first:border-t-0">
           <ButtonBase type="button" aria-expanded={!closed.has(sid)} title={title ? `${title} · ${sid}` : sid}
@@ -237,7 +233,6 @@ function pollResources(
 
 export function ResourcePanel({ client }: { client: GatewayClient }) {
   const [open, setOpen] = useState(false);
-  const [terminals, setTerminals] = useState(false);
   const [snapshot, setSnapshot] = useState<ResourceSnapshot>();
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -251,7 +246,6 @@ export function ResourcePanel({ client }: { client: GatewayClient }) {
       setFailed(!result);
     });
   }, [client, open, refresh]);
-  const ptys = snapshot?.processes.filter((row) => row.is_tty) ?? [];
   return <>
     <ButtonBase type="button" aria-label="Resources" title="Resources" aria-haspopup="dialog" aria-expanded={open}
       className="app-focus-ring ml-auto flex h-full shrink-0 items-center px-2 hover:bg-hover aria-expanded:bg-hover"
@@ -261,18 +255,13 @@ export function ResourcePanel({ client }: { client: GatewayClient }) {
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverContent ref={panel} tabIndex={-1} onKeyDown={keyDown} label="Resources" size="browse"
         at={{ left: 0, bottom: 32 }} className="left-auto right-2 h-[min(40rem,70vh)] w-[min(26rem,calc(100vw-16px))] text-ui text-fg tabular-nums outline-none">
-        <div className="flex min-h-10 items-stretch gap-4 border-b border-edge px-3">
-          {['Resources', 'Terminals'].map((name, i) => (
-            <ButtonBase key={name} type="button" aria-pressed={terminals === (i === 1)} onClick={() => setTerminals(i === 1)}
-              className="app-focus-ring flex items-center gap-1 border-b border-transparent text-muted hover:text-fg aria-pressed:border-fg aria-pressed:text-fg">
-              <AppIcon name={i ? 'terminal' : 'activity'} className="size-3.5" />{name}{i === 1 && snapshot && !snapshot.partial && ` ${ptys.length}`}
-            </ButtonBase>
-          ))}
+        <div className="flex min-h-10 items-center gap-2 border-b border-edge px-3">
+          <span className="font-medium">Resources</span>
           <ButtonBase type="button" aria-label="Refresh resources" disabled={busy} onClick={() => setRefresh(refresh + 1)}
             className="app-focus-ring ml-auto px-1 text-muted hover:text-fg"><RefreshIcon isBusy={busy} className="size-3.5" /></ButtonBase>
         </div>
         {failed && <p role="alert" className="px-3 py-2 text-warn">{snapshot ? 'Refresh failed. Showing the last reading.' : 'Resources unavailable.'}</p>}
-        {snapshot ? <ProcessList client={client} snapshot={snapshot} terminals={ptys} onlyTerminals={terminals} /> : !failed && <p className="p-3 text-muted">Loading resources…</p>}
+        {snapshot ? <ProcessList client={client} snapshot={snapshot} /> : !failed && <p className="p-3 text-muted">Loading resources…</p>}
       </PopoverContent>
     </Popover>
   </>;

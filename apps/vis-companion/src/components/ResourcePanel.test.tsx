@@ -53,7 +53,7 @@ it('splits host memory into Vis, other programs and free, and expands Vis', asyn
   expect(panel.queryByText('Gateway')).toBeNull();
 });
 
-it('groups identical task IDs across sessions, totals usage and filters terminals locally', async () => {
+it('groups identical task IDs across sessions and totals usage', async () => {
   const read = setup();
   const panel = openPanel();
   const alpha = await panel.findByRole('button', { name: /alpha/ });
@@ -62,12 +62,8 @@ it('groups identical task IDs across sessions, totals usage and filters terminal
   fireEvent.click(alpha);
   expect(panel.queryByText('server')).toBeNull();
   fireEvent.click(alpha);
-  fireEvent.click(panel.getByRole('button', { name: /Terminals 1/ }));
-  expect(panel.queryByText('beta')).toBeNull();
-  expect(panel.queryByText('server')).toBeNull();
-  expect(panel.queryByRole('button', { name: /Vis/ })).toBeNull();
   expect(panel.getByText('repl')).toBeTruthy();
-  expect(panel.getByText('CPU <1%')).toBeTruthy();
+  expect(panel.queryByRole('button', { name: /Terminals/ })).toBeNull();
   expect(read).toHaveBeenCalledTimes(1);
   cleanup();
   expect(read.mock.calls[0][0].aborted).toBe(true);
@@ -91,7 +87,15 @@ it('does not present a timed out gateway as idle', async () => {
   const panel = openPanel();
   expect(await panel.findByRole('status')).toBeTruthy();
   expect(panel.queryByText(/0 sessions|0 processes|No running|0 MB|0%/)).toBeNull();
-  expect(panel.queryByRole('button', { name: 'Terminals 0' })).toBeNull();
+});
+
+it('shows a dash, never NaN, when the gateway omits used host memory', async () => {
+  const { host_used_bytes: _, ...old } = snapshot;
+  setup().mockResolvedValue(old as ResourceSnapshot);
+  const panel = openPanel();
+  expect(await panel.findByText('Vis 8 MB / 16 MB')).toBeTruthy();
+  expect(panel.getByText('Other —')).toBeTruthy();
+  expect(panel.queryByText(/NaN/)).toBeNull();
 });
 
 it('names the program a command runs and a session without a title', async () => {
