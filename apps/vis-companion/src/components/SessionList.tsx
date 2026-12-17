@@ -40,8 +40,7 @@ import {
 } from './icons';
 import { GatewayClient, GatewayError } from '../lib/gateway';
 import type { GatewayConn, Session, SessionGroup, SessionUsage } from '../lib/types';
-import { draftMessageHasUnsent, type DraftMessage } from '../lib/draft-messages';
-import type { PendingAttachment } from '../lib/attachments';
+import { draftMessageHasUnsent, draftTitle, type DraftMessage } from '../lib/draft-messages';
 import { unreadAfterVisit } from '../lib/unread';
 import { isFavorite } from '../lib/favorites';
 import { groupSwatch } from '../lib/group-colors';
@@ -433,7 +432,7 @@ export const SessionRow = memo(function SessionRow({
   const [renameBusy, setRenameBusy] = useState(false);
   const title =
     (renameBusy && renameDraft?.trim()) || session.title?.trim() ||
-    (hasUnsent || draft.sending ? firstLine(draft.text) || attachmentSummary(draft.attachments) : '') ||
+    (hasUnsent || draft.sending ? draftTitle(draft.text, draft.attachments) : '') ||
     'Untitled session';
   const live = sessionIsLive(session);
   // Opening a session marks its answers read on the gateway. Its list row and its
@@ -1322,20 +1321,4 @@ function rowAge(value?: string): string {
 function formatExact(value?: string): string {
   const millis = dateMillis(value);
   return millis ? new Date(millis).toLocaleString() : '';
-}
-
-// The first line of an unsent message, short enough to sit on one row. A dirty
-// session has no other name, and a wall of pasted text must not become one.
-export function firstLine(text: string): string {
-  const line = text.split('\n', 1)[0]?.trim() ?? '';
-  return line.length > 80 ? `${line.slice(0, 79)}\u2026` : line;
-}
-
-// An unsent message can be nothing but a picture. Then the attachment names the
-// row, because "Untitled session" says nothing about what is waiting in it.
-function attachmentSummary(attachments: PendingAttachment[]): string {
-  const first = attachments[0];
-  if (!first) return '';
-  const name = firstLine(first.filename) || first.media_type;
-  return attachments.length > 1 ? `${name} +${attachments.length - 1}` : name;
 }

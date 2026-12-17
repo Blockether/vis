@@ -71,6 +71,18 @@ const type = async (composer: HTMLTextAreaElement, text: string) => {
 // over every machine and every session, and re-rendered every project group, for
 // a screen the reader cannot see.
 describe('typing in the composer', () => {
+  it('names an untitled header from the first line as you type', async () => {
+    const { view, composer } = await openFirstSession();
+    const heading = screen.getByRole('heading', { name: 'Untitled' });
+    await type(composer, 'Hello');
+    expect(heading.textContent).toBe('Hello');
+    fireEvent.change(composer, { target: { value: 'New title\nMore' } });
+    expect(heading.textContent).toBe('New title');
+    fireEvent.change(composer, { target: { value: '' } });
+    expect(heading.textContent).toBe('Untitled');
+    view.unmount();
+  });
+
   // The iOS report includes fleet reads during typing. The first dirty character
   // and each persisted pause used to wake the hidden list despite paused polling.
   it('does not reload the hidden fleet when a draft first becomes dirty', async () => {

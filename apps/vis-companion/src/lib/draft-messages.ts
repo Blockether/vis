@@ -9,6 +9,7 @@ import { Preferences } from '@capacitor/preferences';
 import { bridged } from './bridge';
 import type { ComposerPaste } from './paste';
 import type { PendingAttachment } from './attachments';
+import type { GatewayAttachment } from './types';
 
 const DRAFT_MESSAGES_KEY = 'vis.draftMessages';
 /** The staged bytes, apart from the words that are rewritten on every pause. */
@@ -24,6 +25,22 @@ const MAX_PASTE_CHARS = 200_000;
  */
 const MAX_STORED_ATTACHMENT_CHARS = 4_000_000;
 const WRITE_DEBOUNCE_MS = 400;
+
+// The first line of an unsent message, short enough to sit on one row. A dirty
+// session has no other name, and a wall of pasted text must not become one.
+function firstLine(text: string): string {
+  const line = text.split('\n', 1)[0]?.trim() ?? '';
+  return line.length > 80 ? `${line.slice(0, 79)}\u2026` : line;
+}
+
+export function draftTitle(text: string, attachments: readonly GatewayAttachment[]): string {
+  const line = firstLine(text);
+  if (line) return line;
+  const first = attachments[0];
+  if (!first) return '';
+  const name = firstLine(first.filename) || first.media_type;
+  return attachments.length > 1 ? `${name} +${attachments.length - 1}` : name;
+}
 
 export interface DraftMessage {
   text: string;

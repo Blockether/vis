@@ -195,6 +195,7 @@ import {
 } from '../lib/paste';
 import {
   draftMessageKey,
+  draftTitle,
   flushDraftMessages,
   peekDraftMessage,
   readDraftMessage,
@@ -5576,7 +5577,10 @@ export function SessionScreen({
         }
       : undefined,
   };
-  const title = session?.title?.trim() || 'Chat';
+  const title = session?.title?.trim() ||
+    draftTitle(confirmedText(prompt), attachments) ||
+    (runningTurn && draftTitle(runningTurn.request, runningTurn.attachments ?? [])) ||
+    'Untitled';
   const runningTurnId = runningTurn?.id;
   // Which turns can be PAINTED at all, measured BEFORE the render window.
   //
@@ -6081,8 +6085,8 @@ export function SessionScreen({
     // is persisted: the live rail and the queue tray ship no attachment bytes.
     // Before the gateway names the turn, the rail's own copy draws the chips, so the
     // message does not show the bare marker first and wrap again when the id comes.
-    const cached = runningTurnAttachments ?? client.cachedSentAttachments(sid, runningTurn.id);
-    const liveAttachments = cached?.length ? cached : runningTurn.attachments ?? cached;
+    const cached = runningTurnAttachments?.length ? runningTurnAttachments : client.cachedSentAttachments(sid, runningTurn.id);
+    const liveAttachments = cached?.length ? cached : runningTurn.imagePreviews;
     // A restored turn lands still, like the transcript it joins. Only a turn that starts
     // while the reader watches enters with the live animation.
     const restored = runningTurn.createdAt !== undefined && runningTurn.createdAt < openedAt;
@@ -6156,12 +6160,13 @@ export function SessionScreen({
   ]);
   const settlingRow = useMemo(() => {
     if (!settlingShown || !settlingTurn?.id) return null;
-    const attachments =
+    const available =
       overlayRecordingMetadata(
         recordingRows(attachmentRows.get(settlingTurn.id), settlingTurn.attachments),
         recordingMetadata.get(settlingTurn.id),
       ) ??
       client.cachedSentAttachments(sid, settlingTurn.id);
+    const attachments = available?.length ? available : settlingTurn.imagePreviews;
     return (
       <article
         data-settling="true"

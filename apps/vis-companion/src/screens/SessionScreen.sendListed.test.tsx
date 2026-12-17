@@ -25,7 +25,7 @@ it('keeps a new session in the list overlay while its first message is sent', as
       : Promise.resolve(new Response('{}'))));
   const client = new GatewayClient({ url: BASE });
   renderSessionScreen({
-    session: sessionFixture({ id: 's1', status: 'idle', live: false, turn_count: 0 } as never),
+    session: sessionFixture({ id: 's1', title: '', status: 'idle', live: false, turn_count: 0 } as never),
     client: {
       submitTurn: client.submitTurn.bind(client),
     },
@@ -45,6 +45,7 @@ it('keeps a new session in the list overlay while its first message is sent', as
   // The composer is empty, but the gateway does not have the turn yet.
   await waitFor(() => expect((box as HTMLTextAreaElement).value).toBe(''));
   expect(dirtySessionIds(BASE)).toEqual(['s1']);
+  expect(screen.getByRole('heading', { name: 'first words' })).toBeTruthy();
 
   // Once the gateway answers, it lists the session on its own.
   await act(async () => answer(Response.json({ turn_id: 'gw-1', status: 'running' }, { status: 202 })));
