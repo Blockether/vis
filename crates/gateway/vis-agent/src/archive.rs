@@ -8,7 +8,6 @@ use std::{
     fs,
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::OnceLock,
 };
 
 const MAX_FILES: usize = 200_000;
@@ -18,45 +17,21 @@ fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
 }
 
-fn crc_step(c: u32) -> u32 {
-    if c & 1 == 1 {
-        0xEDB8_8320 ^ c.wrapping_shr(1)
-    } else {
-        c.wrapping_shr(1)
-    }
-}
-
-fn crc_table() -> &'static [u32; 256] {
-    static TABLE: OnceLock<[u32; 256]> = OnceLock::new();
-    TABLE.get_or_init(|| {
-        let mut table = [0u32; 256];
-        for (n, slot) in (0u32..).zip(table.iter_mut()) {
-            *slot = (0..8).fold(n, |c, _| crc_step(c));
-        }
-        table
-    })
-}
-
 /// CRC-32 as gzip and ZIP use it.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Crc(u32);
+#[derive(Clone, Debug)]
+pub(crate) struct Crc(crc32fast::Hasher);
 
 impl Crc {
     pub(crate) fn new() -> Self {
-        Self(0xFFFF_FFFF)
+        Self(crc32fast::Hasher::new())
     }
 
     pub(crate) fn update(&mut self, bytes: &[u8]) {
-        let table = crc_table();
-        for byte in bytes {
-            let [low, ..] = (self.0 ^ u32::from(*byte)).to_le_bytes();
-            self.0 =
-                table.get(usize::from(low)).copied().unwrap_or_default() ^ self.0.wrapping_shr(8);
-        }
+        self.0.update(bytes);
     }
 
-    pub(crate) fn value(self) -> u32 {
-        !self.0
+    pub(crate) fn value(&self) -> u32 {
+        self.0.clone().finalize()
     }
 }
 

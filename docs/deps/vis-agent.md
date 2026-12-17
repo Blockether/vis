@@ -6,6 +6,7 @@
 | `vis-guest` (`native`) | Runtime package manifests and platform targets | Shared with `vis-gateway-server` |
 | `vis-llm-providers`, `vis-llm` (`native`) | GitHub HTTPS with the gateway trust store and proxy | Shared with `vis-gateway-server` |
 | `miniz_oxide` | Inflate the gzip and ZIP release archives | Already linked |
+| `crc32fast` | Check gzip and ZIP CRC-32; fast in debug builds too | About 10 KB of tables, no new dependencies |
 | `ring` | Download SHA-256 and random staging names | Shared with `rustls` |
 | `semver` | Compare runtime update versions | Small parser, no dependencies |
 | `serde` | Decode runtime release manifests with exact keys | Already linked via the gateway |

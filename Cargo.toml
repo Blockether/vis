@@ -251,8 +251,8 @@ debug = "line-tables-only"
 [profile.dev.package.miniz_oxide]
 opt-level = 3
 
-[profile.dev.package.vis-agent]
-opt-level = 2
+[profile.dev.package.crc32fast]
+opt-level = 3
 
 # The terminal client is tuned for speed, not size.
 [profile.release.package.vis-tui]

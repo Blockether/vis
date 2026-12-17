@@ -100,7 +100,15 @@ pub(crate) fn checkout(ctx: &Ctx, url: &str, dir: &Path) -> io::Result<String> {
     Ok(commit)
 }
 
-fn cargo(ctx: &Ctx, dir: &Path, args: &[&str], what: &str) -> io::Result<()> {
+/// A dev build trades size for build time: no LTO, parallel codegen, incremental.
+/// Releases keep the size profile of `Cargo.toml`.
+const FAST_RELEASE: [(&str, &str); 3] = [
+    ("CARGO_PROFILE_RELEASE_LTO", "off"),
+    ("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "16"),
+    ("CARGO_PROFILE_RELEASE_INCREMENTAL", "true"),
+];
+
+fn cargo_command(dir: &Path, args: &[&str], jobs: Option<String>) -> Command {
     let mut command = Command::new("cargo");
     command
         .current_dir(dir)
@@ -108,10 +116,16 @@ fn cargo(ctx: &Ctx, dir: &Path, args: &[&str], what: &str) -> io::Result<()> {
         .arg("--release")
         .arg("--locked")
         .args(args);
-    if let Some(jobs) = ctx.env.text("VIS_BUILD_JOBS") {
+    if let Some(jobs) = jobs {
         command.arg("-j").arg(jobs);
     }
     command.env("CARGO_TARGET_DIR", dir.join("target"));
+    command.envs(FAST_RELEASE);
+    command
+}
+
+fn cargo(ctx: &Ctx, dir: &Path, args: &[&str], what: &str) -> io::Result<()> {
+    let mut command = cargo_command(dir, args, ctx.env.text("VIS_BUILD_JOBS"));
     run(ctx, &mut command, what)
 }
 
@@ -874,5 +888,17 @@ mod tui_tests {
         let root = tui_workspace(&dir);
         let _ = fs::remove_dir_all(&dir);
         assert_eq!((none, root), (None, Some(dir)));
+    }
+
+    #[test]
+    fn a_dev_build_skips_lto_and_builds_in_parallel() {
+        let command = cargo_command(Path::new("/src"), &["-p", "vis-tui"], None);
+        let envs: Vec<_> = command
+            .get_envs()
+            .filter_map(|(key, value)| Some((key.to_str()?, value?.to_str()?)))
+            .collect();
+        for pair in FAST_RELEASE {
+            assert!(envs.contains(&pair), "{pair:?} missing in {envs:?}");
+        }
     }
 }

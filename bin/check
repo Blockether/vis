@@ -195,8 +195,15 @@ if [ "$full" = 1 ]; then
         set -- --target "$host_target" "$@"
         gateway=${CARGO_TARGET_DIR:-target}/$host_target/release/vis
     fi
-    bin/build --release "$@"
-    echo "gateway size (bytes):"
+    if [ -n "${CI:-}" ]; then
+        bin/build --release "$@"
+        echo "gateway size (bytes):"
+    else
+        # Local runs check that the release builds. CI measures the shipped size.
+        CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+            CARGO_PROFILE_RELEASE_INCREMENTAL=true bin/build --release "$@"
+        echo "gateway size (bytes, no LTO; CI measures the release size):"
+    fi
     wc -c "$gateway"
 else
     skip release "bin/check --full"

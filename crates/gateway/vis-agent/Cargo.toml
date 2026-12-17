@@ -15,6 +15,7 @@ vis-gateway-server = { path = "../vis-gateway-server" }
 vis-guest = { path = "../vis-guest", features = ["native"] }
 vis-llm-providers = { path = "../vis-llm-providers" }
 vis-llm = { path = "../vis-llm", features = ["native"] }
+crc32fast = "=1.5.6"
 miniz_oxide = { version = "=0.8.9", default-features = false, features = ["with-alloc"] }
 ring = { version = "=0.17.14", default-features = false, features = ["alloc"] }
 semver = "=1.0.28"
