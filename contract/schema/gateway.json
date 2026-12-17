@@ -17083,6 +17083,10 @@
         "partial",
         "host_memory_bytes",
         "host_used_bytes",
+        "host_cpu_count",
+        "host_cpu_percent",
+        "host_swap_bytes",
+        "host_swap_used_bytes",
         "gateway",
         "other"
       ],
@@ -17150,6 +17154,36 @@
           ],
           "minimum": 0,
           "description": "Memory the whole system uses: what other programs and Vis hold together."
+        },
+        "host_cpu_count": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "description": "Logical CPUs. Process CPU percent counts 100 per busy CPU."
+        },
+        "host_cpu_percent": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "CPU percent of every process on the host, from the same sample as the rows."
+        },
+        "host_swap_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "host_swap_used_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
         },
         "gateway": {
           "type": "object",

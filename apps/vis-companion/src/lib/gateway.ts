@@ -1648,6 +1648,10 @@ export interface ResourceSnapshot {
   partial: boolean;
   host_memory_bytes: number | null;
   host_used_bytes: number | null;
+  host_cpu_count: number | null;
+  host_cpu_percent: number | null;
+  host_swap_bytes: number | null;
+  host_swap_used_bytes: number | null;
   gateway: ResourceUsage & { pid: number | null };
   other: ResourceUsage;
 }

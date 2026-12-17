@@ -8,6 +8,7 @@ const mb = 1024 ** 2;
 const row = { id: 't1', session_id: 'beta', label: 'build', pid: 10, is_tty: false, cpu_percent: 5, rss_bytes: mb };
 const snapshot: ResourceSnapshot = {
   host_memory_bytes: 16 * mb, host_used_bytes: 12 * mb, partial: false,
+  host_cpu_count: 4, host_cpu_percent: 50, host_swap_bytes: 8 * mb, host_swap_used_bytes: 2 * mb,
   gateway: { pid: 1, cpu_percent: 2, rss_bytes: 4 * mb },
   other: { cpu_percent: 1, rss_bytes: mb },
   processes: [
@@ -78,18 +79,36 @@ it('marks incomplete results without treating missing metrics as zero', async ()
   const panel = openPanel();
   expect(await panel.findByText(/Partial/)).toBeTruthy();
   expect(panel.getByText('CPU —')).toBeTruthy();
-  expect(panel.getByText('Gateway —')).toBeTruthy();
-  expect(panel.getByText('Other —')).toBeTruthy();
+  // Memory and CPU legends both lack a gateway total.
+  expect(panel.getAllByText('Gateway —')).toHaveLength(2);
+  expect(panel.getAllByText('Other —')).toHaveLength(2);
   expect(panel.getByText('Free —')).toBeTruthy();
 });
 
 it('does not present a timed out gateway as idle', async () => {
   const unknown = { cpu_percent: null, rss_bytes: null };
   setup().mockResolvedValue({ partial: true, processes: [], gateway: { ...unknown, pid: null },
-    other: unknown, host_memory_bytes: null, host_used_bytes: null });
+    other: unknown, host_memory_bytes: null, host_used_bytes: null,
+    host_cpu_count: null, host_cpu_percent: null, host_swap_bytes: null, host_swap_used_bytes: null });
   const panel = openPanel();
   expect(await panel.findByRole('status')).toBeTruthy();
   expect(panel.queryByText(/0 sessions|0 processes|No running|0 MB|0%/)).toBeNull();
+});
+
+it('shows CPU as a share of all cores and swap use', async () => {
+  setup();
+  const panel = openPanel();
+  // Rows add up to 10% of one core; 10 / 4 cores = 2.5%. The host uses 50 / 4 = 12.5%.
+  expect(await panel.findByText('Gateway 3% · Other 10% / 4 cores')).toBeTruthy();
+  expect(panel.getByText('Idle 88%')).toBeTruthy();
+  expect(panel.getByText('2 MB / 8 MB')).toBeTruthy();
+  expect(panel.getByText('Used 2 MB')).toBeTruthy();
+});
+
+it('says swap is off when the host has none', async () => {
+  setup().mockResolvedValue({ ...snapshot, host_swap_bytes: 0, host_swap_used_bytes: 0 });
+  const panel = openPanel();
+  expect(await panel.findByText('Off')).toBeTruthy();
 });
 
 it('shows a dash, never NaN, when the gateway omits used host memory', async () => {

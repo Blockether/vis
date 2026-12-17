@@ -10,6 +10,10 @@ pub(crate) struct ResourceTable {
     pub other: Option<Usage>,
     pub host_memory_bytes: Option<u64>,
     pub host_used_bytes: Option<u64>,
+    pub host_cpu_count: Option<u64>,
+    pub host_cpu_percent: Option<f64>,
+    pub host_swap_bytes: Option<u64>,
+    pub host_swap_used_bytes: Option<u64>,
     pub partial: bool,
 }
 

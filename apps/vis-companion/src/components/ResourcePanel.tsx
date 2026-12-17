@@ -31,38 +31,75 @@ function cpu(value: number | null) {
   return value > 0 && value < 1 ? '<1%' : `${Math.round(value)}%`;
 }
 
-// Gateway holds its own process, its workers and every session's processes. Other is the rest of the system.
-function MemoryBar({ snapshot }: { snapshot: ResourceSnapshot }) {
-  const { gateway, other, processes, host_memory_bytes: host, host_used_bytes: used } = snapshot;
-  const own = total([gateway, other, ...processes], 'rss_bytes');
-  // A gateway from before host_used_bytes omits the key, so test for undefined too.
-  const rest = own === null || used == null ? null : Math.max(0, used - own);
-  const free = used == null || host == null ? null : Math.max(0, host - used);
-  const parts = [
-    { name: 'Gateway', color: 'bg-accent-ink', bytes: own },
-    { name: 'Other', color: 'bg-muted', bytes: rest },
-    { name: 'Free', color: 'bg-edge', bytes: free },
-  ];
-  return <>
-    <div className="flex justify-between gap-2 font-medium">
-      <span>Memory</span>
-      <span>Gateway {memory(own)}{rest !== null && ` · Other ${memory(rest)}`} / {memory(host)}</span>
-    </div>
-    {host !== null && host > 0 && own !== null && (
+type Part = { name: string; color: string; value: number | null };
+
+// One meter against host capacity. A missing value shows a dash, never NaN.
+function Meter({ label, summary, capacity, parts, show }: {
+  label: string; summary: string; capacity: number | null; parts: Part[]; show: (value: number | null) => string;
+}) {
+  const drawn = parts.slice(0, -1);
+  return <div className="space-y-1.5">
+    <div className="flex justify-between gap-2 font-medium"><span>{label}</span><span>{summary}</span></div>
+    {capacity != null && capacity > 0 && drawn.some((part) => part.value != null) && (
       <div aria-hidden className="flex h-1.5 overflow-hidden rounded-full bg-edge">
-        {parts.slice(0, 2).map(({ name, color, bytes }) => (
-          <span key={name} className={color} style={{ width: `${100 * (bytes ?? 0) / host}%` }} />
+        {drawn.map(({ name, color, value }) => (
+          <span key={name} className={color} style={{ width: `${Math.min(100, 100 * (value ?? 0) / capacity)}%` }} />
         ))}
       </div>
     )}
     <div className="flex flex-wrap justify-between gap-1 text-meta text-muted">
-      {parts.map(({ name, color, bytes }) => (
+      {parts.map(({ name, color, value }) => (
         <span key={name} className="flex items-center gap-1">
           <span aria-hidden className={`size-1.5 rounded-full ${color}`} />
-          {name} {memory(bytes)}
+          {name} {show(value)}
         </span>
       ))}
     </div>
+  </div>;
+}
+
+const rest = (all: number | null | undefined, own: number | null) =>
+  all == null || own === null ? null : Math.max(0, all - own);
+const left = (capacity: number | null | undefined, used: number | null | undefined) =>
+  capacity == null || used == null ? null : Math.max(0, capacity - used);
+
+// Gateway holds its own process, its workers and every session's processes. Other is the rest of the system.
+// Older gateways omit the host_* keys, so every check accepts undefined too.
+function HostMeters({ snapshot }: { snapshot: ResourceSnapshot }) {
+  const { gateway, other, processes, host_memory_bytes: host, host_used_bytes: used } = snapshot;
+  const all = [gateway, other, ...processes];
+  const ownMem = total(all, 'rss_bytes');
+  const otherMem = rest(used, ownMem);
+  // Process CPU counts 100% per busy core; show the share of all cores.
+  const cores = snapshot.host_cpu_count;
+  const share = (value: number | null | undefined) => (value == null || !cores ? null : value / cores);
+  const ownCpu = share(total(all, 'cpu_percent'));
+  const hostCpu = share(snapshot.host_cpu_percent);
+  const otherCpu = rest(hostCpu, ownCpu);
+  const swap = snapshot.host_swap_bytes;
+  const swapUsed = snapshot.host_swap_used_bytes;
+  return <>
+    <Meter label="Memory" capacity={host} show={memory}
+      summary={`Gateway ${memory(ownMem)}${otherMem !== null ? ` · Other ${memory(otherMem)}` : ''} / ${memory(host)}`}
+      parts={[
+        { name: 'Gateway', color: 'bg-accent-ink', value: ownMem },
+        { name: 'Other', color: 'bg-muted', value: otherMem },
+        { name: 'Free', color: 'bg-edge', value: left(host, used) },
+      ]} />
+    <Meter label="CPU" capacity={cores ? 100 : null} show={cpu}
+      summary={`Gateway ${cpu(ownCpu)}${otherCpu !== null ? ` · Other ${cpu(otherCpu)}` : ''}${cores ? ` / ${cores} cores` : ''}`}
+      parts={[
+        { name: 'Gateway', color: 'bg-accent-ink', value: ownCpu },
+        { name: 'Other', color: 'bg-muted', value: otherCpu },
+        { name: 'Idle', color: 'bg-edge', value: left(100, hostCpu) },
+      ]} />
+    {swap === 0 ? <div className="flex justify-between font-medium"><span>Swap</span><span className="text-muted">Off</span></div>
+      : <Meter label="Swap" capacity={swap ?? null} show={memory}
+        summary={`${memory(swapUsed ?? null)} / ${memory(swap ?? null)}`}
+        parts={[
+          { name: 'Used', color: 'bg-muted', value: swapUsed ?? null },
+          { name: 'Free', color: 'bg-edge', value: left(swap, swapUsed) },
+        ]} />}
   </>;
 }
 
@@ -129,7 +166,7 @@ function ProcessList({ client, snapshot }: { client: GatewayClient; snapshot: Re
   const all = [gateway, other, ...rows];
   return <>
     <div className="space-y-2 border-b border-edge px-3 py-3">
-      <MemoryBar snapshot={snapshot} />
+      <HostMeters snapshot={snapshot} />
       {partial && <p role="status" className="text-warn">Partial reading. Some processes or metrics may be missing.</p>}
     </div>
     <div className={`${columns} min-h-7 border-b border-edge text-muted`}>

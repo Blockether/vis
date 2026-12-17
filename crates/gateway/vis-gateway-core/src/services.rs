@@ -582,7 +582,7 @@ impl ResourceReport {
 
     pub fn unavailable() -> Self {
         Self::new(
-            &json!({"partial":true,"processes":[],"host_memory_bytes":null,"host_used_bytes":null,
+            &json!({"partial":true,"processes":[],"host_memory_bytes":null,"host_used_bytes":null,"host_cpu_count":null,"host_cpu_percent":null,"host_swap_bytes":null,"host_swap_used_bytes":null,
             "gateway":{"pid":null,"cpu_percent":null,"rss_bytes":null},
             "other":{"cpu_percent":null,"rss_bytes":null}}),
         )

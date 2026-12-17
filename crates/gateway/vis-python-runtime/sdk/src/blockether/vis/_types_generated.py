@@ -3961,6 +3961,10 @@ class RunningProcesses(TypedDict):
     partial: bool
     host_memory_bytes: int | None
     host_used_bytes: int | None
+    host_cpu_count: int | None
+    host_cpu_percent: float | None
+    host_swap_bytes: int | None
+    host_swap_used_bytes: int | None
     gateway: RunningProcessesGateway
     other: RunningProcessesOther
 

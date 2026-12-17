@@ -16,6 +16,7 @@ fn partitions_nested_roots_and_excludes_sampler_and_unrelated_processes() {
     assert_eq!(result.other.unwrap().rss_bytes, 8192);
     assert_eq!(result.roots[&20].cpu_ms, 48_000);
     assert_eq!(result.roots[&30].cpu_percent, 3.0);
+    assert_eq!(result.host_cpu_percent, Some(127.0));
 }
 
 #[test]
@@ -57,6 +58,8 @@ fn live_host() {
     assert!(result.host_memory_bytes.unwrap() > 0);
     assert!(result.host_used_bytes.unwrap() > 0);
     assert!(result.host_used_bytes <= result.host_memory_bytes);
+    assert!(result.host_cpu_count.unwrap() > 0);
+    assert!(result.host_swap_used_bytes <= result.host_swap_bytes);
     assert!(result.gateway.unwrap().rss_bytes > 0);
 }
 
@@ -74,6 +77,15 @@ fn linux_memory_in_kib_never_wraps() {
     ] {
         assert_eq!(mem_total(input), None);
     }
+}
+
+#[test]
+fn linux_swap_is_total_and_total_minus_free() {
+    let info = "SwapTotal: 1024 kB\nSwapFree: 256 kB";
+    assert_eq!(swap(info), Some((1024 * 1024, 768 * 1024)));
+    assert_eq!(swap("SwapTotal: 0 kB\nSwapFree: 0 kB"), Some((0, 0)));
+    assert_eq!(swap("SwapTotal: 1 kB\nSwapFree: 2 kB"), None);
+    assert_eq!(swap("SwapTotal: 1 kB"), None);
 }
 
 #[test]

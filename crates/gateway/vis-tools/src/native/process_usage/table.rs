@@ -24,6 +24,13 @@ pub(crate) fn resource_table(roots: &[u32]) -> ResourceTable {
     result.host_used_bytes =
         host_used().filter(|used| result.host_memory_bytes.is_some_and(|total| *used <= total));
     result.partial |= result.host_memory_bytes.is_none() || result.host_used_bytes.is_none();
+    result.host_cpu_count = std::thread::available_parallelism()
+        .ok()
+        .and_then(|cores| u64::try_from(cores.get()).ok());
+    if let Some((total, used)) = host_swap().filter(|(total, used)| used <= total) {
+        result.host_swap_bytes = Some(total);
+        result.host_swap_used_bytes = Some(used);
+    }
     result
 }
 
@@ -34,6 +41,7 @@ fn partition(rows: &str, roots: &[u32], gateway: u32, ps: u32) -> ResourceTable 
     let mut seen = HashSet::new();
     let mut children = HashMap::<u32, Vec<(u32, Usage)>>::new();
     let mut result = ResourceTable::default();
+    let mut host_cpu = 0.0;
     // Cut each incoming edge at a root. Each subtree now has exactly one owner.
     for line in rows.lines() {
         let Some((pid, parent, usage)) = parse(line) else {
@@ -47,6 +55,7 @@ fn partition(rows: &str, roots: &[u32], gateway: u32, ps: u32) -> ResourceTable 
             result.partial = true;
             continue;
         }
+        host_cpu += usage.cpu_percent;
         if pid == gateway {
             result.gateway = Some(usage);
             result.other = Some(Usage::default());
@@ -57,6 +66,8 @@ fn partition(rows: &str, roots: &[u32], gateway: u32, ps: u32) -> ResourceTable 
         }
     }
     result.partial |= result.gateway.is_none() || result.roots.len() != roots.len();
+    // The same ps table, so the system total and every row add up.
+    result.host_cpu_percent = Some((host_cpu * 10.0_f64).round() / 10.0);
     let mut stack = Vec::new();
     for (pid, total) in result
         .roots
@@ -138,17 +149,18 @@ fn read_output(child: &mut std::process::Child, deadline: Instant) -> Option<Str
 }
 
 #[cfg(target_os = "macos")]
+unsafe extern "C" {
+    fn sysctlbyname(
+        name: *const std::ffi::c_char,
+        old: *mut std::ffi::c_void,
+        len: *mut usize,
+        new: *mut std::ffi::c_void,
+        new_len: usize,
+    ) -> std::ffi::c_int;
+}
+
+#[cfg(target_os = "macos")]
 fn sysctl_u64(name: &std::ffi::CStr) -> Option<u64> {
-    use std::ffi::{c_char, c_int, c_void};
-    unsafe extern "C" {
-        fn sysctlbyname(
-            name: *const c_char,
-            old: *mut c_void,
-            len: *mut usize,
-            new: *mut c_void,
-            new_len: usize,
-        ) -> c_int;
-    }
     let mut bytes = 0u64;
     let mut len = size_of::<u64>();
     // SAFETY: the kernel writes at most `len` bytes into a live u64 buffer.
@@ -219,6 +231,50 @@ fn host_used() -> Option<u64> {
     let app = u64::from(stats.internal.saturating_sub(stats.purgeable));
     let pages = app + u64::from(stats.wire) + u64::from(stats.compressor);
     pages.checked_mul(page)
+}
+
+/// Swap size and use in bytes, from the kernel's `xsw_usage`.
+#[cfg(target_os = "macos")]
+fn host_swap() -> Option<(u64, u64)> {
+    #[repr(C)]
+    #[derive(Default)]
+    struct SwapUsage {
+        total: u64,
+        avail: u64,
+        used: u64,
+        pagesize: u32,
+        encrypted: u32,
+    }
+    let mut usage = SwapUsage::default();
+    let mut len = size_of::<SwapUsage>();
+    // SAFETY: vm.swapusage writes one xsw_usage, at most `len` bytes, into a live buffer.
+    let status = unsafe {
+        sysctlbyname(
+            c"vm.swapusage".as_ptr(),
+            std::ptr::from_mut(&mut usage).cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    (status == 0 && len >= 3 * size_of::<u64>()).then_some((usage.total, usage.used))
+}
+
+#[cfg(target_os = "linux")]
+fn host_swap() -> Option<(u64, u64)> {
+    let info = std::fs::read_to_string("/proc/meminfo").ok()?;
+    swap(&info)
+}
+
+#[cfg(any(target_os = "linux", all(test, unix)))]
+fn swap(info: &str) -> Option<(u64, u64)> {
+    let total = meminfo_bytes(info, "SwapTotal")?;
+    Some((total, total.checked_sub(meminfo_bytes(info, "SwapFree")?)?))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn host_swap() -> Option<(u64, u64)> {
+    None
 }
 
 #[cfg(target_os = "linux")]
