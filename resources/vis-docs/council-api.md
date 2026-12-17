@@ -142,6 +142,25 @@ are left to watch. A Task handle for the stopped child reports a cancelled state
 | `Council.deny` | Refuse more iterations. |
 | `Council.grant` | Grant file access. |
 
+## HTTP routes
+
+`:sid` is the session that reads, publishes or leads. Send the gateway token, as for every route.
+
+| Route | Body or query | Result |
+|---|---|---|
+| `GET /v1/sessions/:sid/council` | `group_id` | `default_group_id`, and `activation_id` of the running turn or null. |
+| `GET /v1/sessions/:sid/council/members` | `group_id` | Active sessions: `session_id`, `title`, `state`. |
+| `GET /v1/sessions/:sid/council/threads` | `after`, `limit`, `group_id` | Thread roots without content. |
+| `GET /v1/sessions/:sid/council/entries` | `after`, `limit`, `thread_id`, `group_id` | A page of entries. `after` is the last entry ID. `limit` is 1 to 50. |
+| `GET /v1/sessions/:sid/council/entries/:entry-id` | `group_id` | One entry with its replies. |
+| `POST /v1/sessions/:sid/council/entries` | `content`, `activation_id`, `title`, `thread_id`, `reply_to`, `ping`, `reply_required`, `idempotency_key`, `files`, `group_id` | Publishes as `:sid`. `activation_id` must be the running turn of `:sid`, else `409 inactive-session`. |
+| `POST /v1/sessions/:sid/council/wake` | `content`, `title`, `thread_id`, `idempotency_key`, `group_id` | Pings `:sid` itself. Works after its turn ends. |
+| `POST /v1/sessions/:sid/council/changed` | `after` | A `CouncilWatch` task for requests from children of `:sid`. |
+
+The gateway admits one person. Every client with the gateway token may act as any session,
+as it may already start turns in it. An entry sent over HTTP has `source: "sdk"`. Only blocks that
+run in a session publish with `source: "host"` and a checked `source_ref`. Recipients see the source.
+
 ## Handle errors
 
 `errors.GatewayError` gives HTTP `status` and error `code`.
