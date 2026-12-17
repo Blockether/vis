@@ -35,5 +35,9 @@ fn main() {
     }
     if let Some(commit) = git(&["rev-parse", "--verify", "HEAD"]) {
         println!("cargo:rustc-env=VIS_BUILD_ID={commit}");
+    } else {
+        // Without git this run watches no git file, so Cargo would keep the build
+        // unstamped for good. A path that never exists reruns it on every build.
+        println!("cargo:rerun-if-changed=.vis-build-id-needs-git");
     }
 }
