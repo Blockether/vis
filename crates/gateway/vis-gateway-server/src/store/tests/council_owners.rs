@@ -111,7 +111,7 @@ async fn a_path_ping_reaches_the_sessions_that_changed_the_path() {
     );
     let mut ids = Vec::new();
     for number in 0..3 {
-        let body = json!({"title":format!("Lead {number}"),"root":root,"channel":"tui","runtime_id":"python"});
+        let body = json!({"title":format!("Lead {number}"),"root":root,"channel":"tui","runtime_id":"guest"});
         let session = call(&g, "POST", "/v1/sessions", body, 201, None).await;
         let id = session["id"].as_str().unwrap().to_owned();
         host.0.borrow_mut().push(Member {
