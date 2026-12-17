@@ -1,3 +1,6 @@
+#[path = "delegation/histories.rs"]
+mod histories;
+
 use serde_json::Value;
 use vis_crypto::{
     Algorithm, IdentityId, Material, SecretSeed,
