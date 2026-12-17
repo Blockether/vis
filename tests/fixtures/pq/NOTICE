@@ -7,8 +7,8 @@ On 2026-12-17 Vis selected 12 individual cases, grouped them by algorithm,
 mode and tgId/tcId, and added SHA-256 digests of the source prompt.json and
 expectedResults.json files. Test values are unchanged. Only the pure external
 ML-DSA interface is covered for signatures. Case 5/87 is implicit rejection.
-To compare with the original files (unmodified bytes), run:
-python3 tests/test_pq_vectors.py --source /path/to/ACVP-Server/gen-val/json-files
+To compare with the original files (unmodified bytes), run
+tests/test_pq_vectors.py with --source /path/to/ACVP-Server/gen-val/json-files
 
 NIST non-SRD notice (https://www.nist.gov/open/license):
 

@@ -2920,9 +2920,15 @@ class ProviderAuthVariant1(TypedDict):
 
 
 class ProviderAuthVariant2(TypedDict):
-    """The status of a sign-in step, with the poll message and the sign-in lines."""
+    """The status of a sign-in step, with the poll message and the sign-in lines.
+    `confirm-account` means the sign-in has only a workspace or organization id, and
+    another account already has it: `account` and `label` name that account. The
+    person answers with `confirm` on `auth/complete`; nothing is saved before.
+    """
 
     status: str
+    account: NotRequired[str]
+    label: NotRequired[str]
     message: NotRequired[str | None]
     instructions: NotRequired[list[str] | None]
 

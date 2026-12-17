@@ -118,7 +118,7 @@ async fn ping_all_reaches_top_level_sessions_and_the_own_team() {
     let g = gateway(&store, &host);
     let mut leaders = Vec::new();
     for number in 0..2 {
-        let session = call(&g,"POST","/v1/sessions",json!({"title":format!("Lead {number}"),"root":home.0,"channel":"tui","runtime_id":"python"}),201,None).await;
+        let session = call(&g,"POST","/v1/sessions",json!({"title":format!("Lead {number}"),"root":home.0,"channel":"tui","runtime_id":"guest"}),201,None).await;
         let id = session["id"].as_str().unwrap().to_string();
         join(&host, &id);
         leaders.push(id);
