@@ -449,6 +449,7 @@
     "tests/sdk_smoke.py": 2,
     "tools/testenv/cold_session.py": 4,
     "tools/testenv/model_packs.py": 1,
-    "tools/testenv/test_cold_session.py": 6
+    "tools/testenv/test_cold_session.py": 6,
+    "tools/testenv/test_runtime_mcp.py": 4
   }
 }

@@ -43,3 +43,21 @@ The core runtime and its SDK live in `crates/gateway/vis-python-runtime`.
    Check gateway latency separately with `tools/testenv/cold_session.py`.
 4. Exercise forced worker restarts in Chromium, Firefox and WebKit. Restore
    only acknowledged blocks. On Windows, stress thread creation during GC.
+5. Run `tools/testenv/test_runtime_mcp.py` with the staged runtime store
+   and jail resources. It starts the gateway and a stdio MCP server per engine.
+   Verify the tool result, not just the process output.
+
+## Display and import regressions
+
+- A mapping subclass could expose masked fields in logs. Display must respect
+  inherited `__repr__`; JSON must encode the data, including nulls, not the
+  display text. A masked representation does not redact the data itself.
+- Copying a record as a dictionary treated field names as pairs. Check both
+  two-character keys and nested JSON round trips.
+- Debug strings used `str` and skipped user formatters. Session output missed
+  direct stdout writes and built-in print calls. Cover these through MCP.
+- Annotation parsing lost signed literals and accepted keywords and leading
+  zeroes. This parser targets annotations, not arbitrary source files.
+- Imports could return a stale module, skip children in `__all__`, or lose
+  decorator metadata. Module listing must not run lazy imports. Test package
+  dependencies and read-only resources on disk; archives are not covered.
