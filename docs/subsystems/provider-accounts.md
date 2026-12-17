@@ -155,7 +155,9 @@ Migration, once at update, safe to run twice:
 
 Each step holds the old file's lock, writes the new file, reads it back, then deletes the old
 one. A token refresh during migration waits for the lock, so no refresh is lost. API keys move
-with their files; they are not only in config.
+with their files; they are not only in config. When both files exist, the one written last
+wins, so a token that an older Vis rotated is kept. A file that fails stays for the next start
+and does not stop the others. The jail and snapshot redaction treat `auth/` as credentials.
 
 ## SDK
 

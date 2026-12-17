@@ -77,6 +77,7 @@ async fn migration_keeps_a_newer_account_file() {
     fs::create_dir_all(new.parent().unwrap()).unwrap();
     fs::write(&new, br#"{"api_key":"new"}"#).unwrap();
     fs::write(home.join("openrouter-auth.json"), br#"{"api_key":"old"}"#).unwrap();
+    set_age(&home.join("openrouter-auth.json"), 60);
     migrate_auth(home, None).await.unwrap();
     assert_eq!(fs::read(&new).unwrap(), br#"{"api_key":"new"}"#);
     assert!(!home.join("openrouter-auth.json").exists());
@@ -208,4 +209,197 @@ async fn a_codex_workspace_id_never_merges_two_accounts() {
         .await
         .unwrap();
     assert_eq!(second, OTHER);
+}
+
+fn set_age(path: &Path, seconds_ago: u64) {
+    let when = std::time::SystemTime::now() - std::time::Duration::from_secs(seconds_ago);
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+}
+
+#[tokio::test]
+async fn migration_moves_every_row_of_the_table() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let files: &[(&str, &[u8])] = &[
+        ("openai-codex-auth.json", br#"{"access_token":"codex"}"#),
+        ("anthropic-auth.json", br#"{"access_token":"claude"}"#),
+        ("antigravity-auth.json", br#"{"access_token":"ag"}"#),
+        ("github-copilot-auth.json", br#"{"oauth_token":"gh"}"#),
+        (
+            "zai-auth.json",
+            br#"{"pass":{"api_key":"p"},"coding":{"api_key":"c"}}"#,
+        ),
+        (
+            "alibaba-auth.json",
+            br#"{"coding":{"api_key":"ac"},"token":{"api_key":"at"}}"#,
+        ),
+        ("openrouter-auth.json", br#"{"api_key":"or"}"#),
+        ("opencode-auth.json", br#"{"api_key":"oc"}"#),
+        ("alibaba-cloud-intl-auth.json", br#"{"console":"keep"}"#),
+    ];
+    for (name, bytes) in files {
+        fs::write(home.join(name), bytes).unwrap();
+    }
+    assert_eq!(migrate_auth(home, None).await.unwrap(), 8);
+    let expect: &[(&str, &[u8])] = &[
+        ("openai-codex", files[0].1),
+        ("anthropic-coding-plan", files[1].1),
+        ("antigravity", files[2].1),
+        ("github-copilot", files[3].1),
+        ("openrouter", files[6].1),
+        ("opencode-go", files[7].1),
+    ];
+    for (kind, bytes) in expect {
+        let new = accounts::file(home, kind, &legacy_id(kind));
+        assert_eq!(&fs::read(&new).unwrap()[..], *bytes, "{kind}");
+        assert_eq!(mode(&new), 0o600, "{kind}");
+        assert_eq!(mode(new.parent().unwrap()), 0o700, "{kind}");
+    }
+    for (kind, key) in [
+        ("zai", "p"),
+        ("zai-coding-plan", "c"),
+        ("alibaba-coding-plan", "ac"),
+        ("alibaba-token-plan", "at"),
+    ] {
+        let new = accounts::file(home, kind, &legacy_id(kind));
+        let v: Value = serde_json::from_slice(&fs::read(&new).unwrap()).unwrap();
+        assert_eq!(v["api_key"], key, "{kind}");
+        assert_eq!(mode(&new), 0o600, "{kind}");
+    }
+    for (name, _) in &files[..8] {
+        assert!(!home.join(name).exists(), "{name}");
+    }
+    // The Alibaba console sign-in stays, and no secret goes to state.yml.
+    assert_eq!(
+        fs::read(home.join("alibaba-cloud-intl-auth.json")).unwrap(),
+        files[8].1
+    );
+    assert!(!home.join("state.yml").exists());
+}
+
+#[tokio::test]
+async fn an_enterprise_copilot_file_moves_to_its_realm() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let old = copilot_legacy_file(Some("ghe.example.com"));
+    fs::write(home.join(&old), br#"{"oauth_token":"ent"}"#).unwrap();
+    fs::write(
+        home.join("github-copilot-auth.json"),
+        br#"{"oauth_token":"pub"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        migrate_auth(home, Some("GHE.example.com")).await.unwrap(),
+        1
+    );
+    let dir = auth_dir(home, "github-copilot", Some("ghe.example.com"));
+    assert_ne!(dir, accounts::dir(home, "github-copilot"));
+    let new = dir.join(format!("{}.json", legacy_id("github-copilot")));
+    assert_eq!(fs::read(&new).unwrap(), br#"{"oauth_token":"ent"}"#);
+    // The public sign-in is not moved into the enterprise realm.
+    assert!(home.join("github-copilot-auth.json").exists());
+}
+
+#[tokio::test]
+async fn migration_waits_for_the_old_lock_and_for_a_refresh() {
+    for held_new in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let old = home.join("openai-codex-auth.json");
+        fs::write(&old, br#"{"access_token":"before"}"#).unwrap();
+        let new = accounts::file(home, "openai-codex", &legacy_id("openai-codex"));
+        let held = lock(lock_path(if held_new { &new } else { &old }))
+            .await
+            .unwrap();
+        let writer = async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            // A refresh under the held lock writes a newer token.
+            if !held_new {
+                fs::write(&old, br#"{"access_token":"refreshed"}"#).unwrap();
+            }
+            assert!(!new.exists() || held_new, "migration did not wait");
+            drop(held);
+        };
+        let (moved, ()) = tokio::join!(migrate_auth(home, None), writer);
+        moved.unwrap();
+        if !held_new {
+            assert_eq!(fs::read(&new).unwrap(), br#"{"access_token":"refreshed"}"#);
+        }
+        assert!(!old.exists());
+    }
+}
+
+#[tokio::test]
+async fn a_crash_after_the_write_loses_nothing_on_the_next_start() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let book = br#"{"pass":{"api_key":"p"},"coding":{"api_key":"c"}}"#;
+    fs::write(home.join("zai-auth.json"), book).unwrap();
+    // The first run wrote one half of the split, then stopped.
+    let pass = accounts::file(home, "zai", &legacy_id("zai"));
+    write_at(&pass, br#"{"api_key":"p"}"#).unwrap();
+    set_age(&pass, 0);
+    set_age(&home.join("zai-auth.json"), 60);
+    assert_eq!(migrate_auth(home, None).await.unwrap(), 1);
+    let coding = accounts::file(home, "zai-coding-plan", &legacy_id("zai-coding-plan"));
+    let v: Value = serde_json::from_slice(&fs::read(&coding).unwrap()).unwrap();
+    assert_eq!(v["api_key"], "c");
+    assert_eq!(fs::read(&pass).unwrap(), br#"{"api_key":"p"}"#);
+    assert!(!home.join("zai-auth.json").exists());
+}
+
+#[tokio::test]
+async fn an_old_file_refreshed_after_the_move_wins() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let new = accounts::file(home, "openai-codex", &legacy_id("openai-codex"));
+    write_at(&new, br#"{"refresh_token":"spent"}"#).unwrap();
+    set_age(&new, 3600);
+    // An older Vis on the same home rotated the refresh token afterwards.
+    let old = home.join("openai-codex-auth.json");
+    fs::write(&old, br#"{"refresh_token":"rotated"}"#).unwrap();
+    migrate_auth(home, None).await.unwrap();
+    assert_eq!(fs::read(&new).unwrap(), br#"{"refresh_token":"rotated"}"#);
+    assert_eq!(mode(&new), 0o600);
+    assert!(!old.exists());
+}
+
+#[tokio::test]
+async fn a_broken_old_file_does_not_stop_the_others() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    fs::write(home.join("zai-auth.json"), b"{not json").unwrap();
+    fs::write(home.join("openrouter-auth.json"), br#"{"api_key":"or"}"#).unwrap();
+    assert!(migrate_auth(home, None).await.is_err());
+    let new = accounts::file(home, "openrouter", &legacy_id("openrouter"));
+    assert_eq!(fs::read(&new).unwrap(), br#"{"api_key":"or"}"#);
+    // The broken file stays for the next start.
+    assert!(home.join("zai-auth.json").exists());
+}
+
+#[tokio::test]
+async fn an_anthropic_organization_id_never_merges_two_accounts() {
+    let home = tempfile::tempdir().unwrap();
+    let creds = credentials(home.path());
+    let token = OAuthToken {
+        access_token: "a".into(),
+        refresh_token: "r".into(),
+        expires_at_ms: i64::MAX / 2,
+        account: Some("organization".into()),
+    };
+    creds
+        .save_oauth(OAuth::Anthropic, None, &token)
+        .await
+        .unwrap();
+    let second = creds
+        .save_oauth(OAuth::Anthropic, Some(OTHER), &token)
+        .await
+        .unwrap();
+    assert_eq!(second, OTHER);
+    assert_eq!(creds.accounts("anthropic-coding-plan").len(), 2);
 }

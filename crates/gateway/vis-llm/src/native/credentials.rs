@@ -433,42 +433,65 @@ fn legacy_files(copilot_file: String) -> Vec<(String, Vec<Target>)> {
 ///
 /// Each step holds the old file's lock, writes the new file, reads it back,
 /// then deletes the old one. A refresh by another process waits for the lock.
-/// A new file that exists already wins. Returns how many old files moved.
+/// When both exist, the one written last wins. A file that fails stays for the
+/// next start and does not stop the others. Returns how many old files moved.
 pub async fn migrate_auth(home: &Path, copilot_domain: Option<&str>) -> Result<usize> {
     let domain = copilot_domain.map(|d| d.trim().to_ascii_lowercase());
     let mut moved = 0;
+    let mut failed = None;
     for (file, targets) in legacy_files(copilot_legacy_file(domain.as_deref())) {
-        let old = home.join(&file);
-        let _old = lock(lock_path(&old)).await?;
-        let Some(bytes) = read(&old).map_err(unavailable)? else {
-            continue;
-        };
-        for (kind, plan) in targets {
-            let new = auth_dir(home, kind, domain.as_deref())
-                .join(format!("{}.json", accounts::legacy_id(kind)));
-            let _new = lock(lock_path(&new)).await?;
-            if new.is_file() {
-                continue;
-            }
-            let part = match plan {
-                None => bytes.clone(),
-                Some(plan) => {
-                    let value: Value = serde_json::from_slice(&bytes).map_err(unavailable)?;
-                    match value.get(plan).filter(|v| v.is_object()) {
-                        Some(slice) => serde_json::to_vec_pretty(slice).map_err(unavailable)?,
-                        None => continue,
-                    }
-                }
-            };
-            write_at(&new, &part).map_err(unavailable)?;
-            if read(&new).map_err(unavailable)?.as_deref() != Some(&part[..]) {
-                return Err(CredentialError::Unavailable);
+        match migrate_file(home, &file, targets, domain.as_deref()).await {
+            Ok(true) => moved += 1,
+            Ok(false) => {}
+            Err(e) => {
+                failed.get_or_insert(e);
             }
         }
-        remove(&old).map_err(unavailable)?;
-        moved += 1;
     }
-    Ok(moved)
+    failed.map_or(Ok(moved), Err)
+}
+
+/// Whether `a` was written after `b`.
+fn written_after(a: &Path, b: &Path) -> bool {
+    let time = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).ok();
+    matches!((time(a), time(b)), (Some(a), Some(b)) if a > b)
+}
+
+/// Move one old file. Returns whether it existed and moved.
+async fn migrate_file(
+    home: &Path,
+    file: &str,
+    targets: Vec<Target>,
+    domain: Option<&str>,
+) -> Result<bool> {
+    let old = home.join(file);
+    let _old = lock(lock_path(&old)).await?;
+    let Some(bytes) = read(&old).map_err(unavailable)? else {
+        return Ok(false);
+    };
+    for (kind, plan) in targets {
+        let new = auth_dir(home, kind, domain).join(format!("{}.json", accounts::legacy_id(kind)));
+        let _new = lock(lock_path(&new)).await?;
+        if new.is_file() && !written_after(&old, &new) {
+            continue;
+        }
+        let part = match plan {
+            None => bytes.clone(),
+            Some(plan) => {
+                let value: Value = serde_json::from_slice(&bytes).map_err(unavailable)?;
+                match value.get(plan).filter(|v| v.is_object()) {
+                    Some(slice) => serde_json::to_vec_pretty(slice).map_err(unavailable)?,
+                    None => continue,
+                }
+            }
+        };
+        write_at(&new, &part).map_err(unavailable)?;
+        if read(&new).map_err(unavailable)?.as_deref() != Some(&part[..]) {
+            return Err(CredentialError::Unavailable);
+        }
+    }
+    remove(&old).map_err(unavailable)?;
+    Ok(true)
 }
 
 impl NativeCredentials {
