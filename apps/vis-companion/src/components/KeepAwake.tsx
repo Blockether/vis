@@ -77,34 +77,34 @@ export function KeepAwake({ client }: { client: GatewayClient }) {
   return <>
     <ButtonBase type="button" aria-label={label} aria-haspopup="dialog" aria-expanded={open}
       title={`${label}: ${state}. The screen can still turn off.`}
-      className={`app-focus-ring flex h-full shrink-0 items-center justify-center w-5 hover:bg-hover aria-expanded:bg-transparent ${
+      className={`app-focus-ring flex h-full shrink-0 items-center justify-center px-2 hover:bg-hover aria-expanded:bg-hover ${
         status === 'active' ? 'text-accent-ink' : status === 'unavailable' ? 'text-warn' : 'text-muted'}`}
       onClick={() => { setError(''); setMode(undefined); setOpen(true); }}>
       <KeepAwakeIcon />
     </ButtonBase>
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverContent ref={panel} tabIndex={-1} onKeyDown={keyDown} label={label} size="menu"
-        at={{ left: 0, bottom: 34 }} className="left-auto right-[7px] w-[min(16rem,calc(100vw-16px))] [font-family:system-ui,sans-serif] text-fg blockether-light:bg-[white] blockether-light:text-[black] outline-none">
-        <div className="flex min-h-9 shrink-0 items-center justify-between gap-1 border-b border-current/10 px-4 text-ui text-current/60">
-          <span className="font-semibold">{label}</span>
+        at={{ left: 0, bottom: 32 }} className="left-auto right-2 w-[min(20rem,calc(100vw-16px))] text-ui text-fg outline-none">
+        <div className="flex min-h-10 shrink-0 items-center justify-between gap-2 border-b border-edge px-3 text-muted">
+          <span className="font-medium text-fg">{label}</span>
           <span role="status">{selected ? `${selected} · ${state}` : null}</span>
         </div>
-        <div className="overflow-y-auto p-1.5">
-          {!selected && <p role="status" className="px-2.5 py-2 text-body text-muted">{error || 'Loading…'}</p>}
+        <div className="overflow-y-auto py-1">
+          {!selected && <p role="status" className="px-3 py-2 text-muted">{error || 'Loading…'}</p>}
           {selected && choices.map(([id, name, hint]) => (
             <ButtonBase key={id} type="button" aria-label={`${name} ${hint}`} aria-pressed={mode === id} disabled={saving}
-              className="app-focus-ring flex w-full items-center px-1 py-1 text-left hover:bg-current/4 aria-pressed:bg-current/7"
+              className="app-focus-ring flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-hover aria-pressed:bg-hover"
               onClick={() => void choose(id)}>
-              <span className="flex w-7 shrink-0 justify-center" aria-hidden="true">
-                {mode === id && <span className="size-[7px] bg-current" />}
+              <span className="flex w-3 shrink-0 justify-center" aria-hidden="true">
+                {mode === id && <span className="size-1.5 rounded-full bg-fg" />}
               </span>
               <span className="flex flex-col">
-                <span className="text-title">{name}</span>
-                <span className={`text-ui text-current/60 ${id === 'on' ? 'max-w-[10rem]' : ''}`}>{hint}</span>
+                <span className="font-medium">{name}</span>
+                <span className="text-meta text-muted">{hint}</span>
               </span>
             </ButtonBase>
           ))}
-          {selected && error && <p role="alert" className="px-3 py-1 text-ui text-err">{error}</p>}
+          {selected && error && <p role="alert" className="px-3 py-1 text-err">{error}</p>}
         </div>
       </PopoverContent>
     </Popover>
