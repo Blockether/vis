@@ -67,7 +67,7 @@ def recipe(monkeypatch):
                 return module.watch_builds(
                     builds if builds is not None else [module.Build("staging", "42")],
                     read,
-                    **({"timeout_s": 2.0, "poll_s": 0.001} | options),
+                    **({"timeout": 2.0, "interval": 0.001} | options),
                 )
         finally:
             assert all(not thread.is_alive() for thread in threads)
@@ -207,7 +207,7 @@ def test_overall_timeout_signals_inflight_readers_and_keeps_unknown_state(recipe
         assert stop.wait(1)
         return "running"
 
-    result = recipe.run(read, timeout_s=0.05)
+    result = recipe.run(read, timeout=0.05)
     assert result["outcome"] == "timeout"
     assert result["view"]["reason"] == "timeout"
     assert result["observations"][0]["state"] == "unobserved"
@@ -262,9 +262,9 @@ def test_invalid_selection_is_refused_before_opening_or_polling(recipe, case):
         "blank": [recipe.module.Build("", "42")],
     }.get(case, [build])
     options = {
-        "nan": {"timeout_s": float("nan")},
-        "zero": {"timeout_s": 0},
-        "negative_poll": {"poll_s": -1},
+        "nan": {"timeout": float("nan")},
+        "zero": {"timeout": 0},
+        "negative_poll": {"interval": -1},
     }.get(case, {})
     with pytest.raises(ValueError):
         recipe.run(

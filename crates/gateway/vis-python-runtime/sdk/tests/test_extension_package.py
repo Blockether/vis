@@ -1796,7 +1796,7 @@ def test_failed_sync_row_names_the_cause_and_its_time(
     )[0]
     assert row["status"] == "failed" and cause in row["error"]
     assert "/private/proxy" not in row["error"]
-    assert set(row["timing"]) == {"ms", "lock_wait_ms", "catalog_ms"}
+    assert set(row["timing"]) == {"total_ms", "lock_wait_ms", "catalog_ms"}
 
 
 def test_sync_row_timing_stays_out_of_the_saved_record(releases):
@@ -1805,7 +1805,7 @@ def test_sync_row_timing_stays_out_of_the_saved_record(releases):
         "vis-greeter": {"source": REPOSITORY, "subdirectory": "plugins/greeting"}
     }
     installed = package.sync(configured, target, trust=True)[0]
-    assert {"ms", "lock_wait_ms", "git_ms"} <= set(installed["timing"])
+    assert {"total_ms", "lock_wait_ms", "git_ms"} <= set(installed["timing"])
     saved = package.json.loads((target / ".sync.json").read_text(encoding="utf-8"))
     assert "timing" not in saved["vis-greeter"]["result"]
     assert package.sync(configured, target, trust=True)[0]["status"] == "cached"

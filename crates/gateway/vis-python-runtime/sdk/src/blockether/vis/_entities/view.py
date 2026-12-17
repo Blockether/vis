@@ -390,6 +390,7 @@ def _shortcut_payload(shortcuts: object) -> object:
 
 def _open_options(args: dict[str, Any]) -> None:
     options = args["options"]
+    ui._seconds_options(options)
     if "shortcuts" in options:
         options["shortcuts"] = _shortcut_payload(options["shortcuts"])
     if options.get("state") is None:

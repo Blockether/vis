@@ -58,7 +58,7 @@ def test_a_send_logs_a_node_fault_and_opens_the_rest(capsys):
     with bind(
         Binding(HostBackend(_outside.host), "host", owner="test", session_id="test")
     ):
-        with vis.View.open("Deploy", *nodes, flush_ms=0) as view:
+        with vis.View.open("Deploy", *nodes, flush=0) as view:
             shown = view.state()["nodes"]
     assert shown[0]["text"] == "waiting"
     assert (shown[1]["id"], shown[1]["type"], shown[1]["tone"]) == (
@@ -89,7 +89,7 @@ def test_a_send_inside_vis_needs_no_jsonschema(monkeypatch):
 
     with Engine() as backend, backend.bind(session_id="test"):
         assert (
-            vis.View.open("Deploy", vis.ui.status("now", "waiting"), flush_ms=0).id
+            vis.View.open("Deploy", vis.ui.status("now", "waiting"), flush=0).id
             == "v1"
         )
     assert sent == ["View.open"]
@@ -105,7 +105,7 @@ def test_a_send_raises_for_a_fault_of_the_whole_view():
 
 def test_the_recorder_refuses_a_patch_that_breaks_a_node():
     with vis.testing.LocalBackend() as backend, backend.bind(session_id="test"):
-        with vis.View.open("Doc", vis.ui.heading("h", "Title"), flush_ms=0) as view:
+        with vis.View.open("Doc", vis.ui.heading("h", "Title"), flush=0) as view:
             recorder = backend.live_view(view.id)
             with pytest.raises(
                 RuntimeError,

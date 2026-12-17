@@ -27,7 +27,7 @@ def sdk_activity(phase, **_):
 def sdk_flow(mode):
     "Run a deterministic tool, live View, form and state update."
     activity.publish(activity.ActivityPresentation("SDK flow", "Awaiting answer", (activity.ActivityProgress("Waiting"),)))
-    with View.open("SDK flow", ui.status("now", "Waiting", tone="running"), flush_ms=0) as view:
+    with View.open("SDK flow", ui.status("now", "Waiting", tone="running"), flush=0) as view:
         answer = hitl.ask("SDK " + mode, ui.plaintext("name", label="Name", is_required=True), timeout=60)
         if not answer:
             return {"reason": answer.reason}

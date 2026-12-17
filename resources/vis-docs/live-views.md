@@ -126,20 +126,20 @@ class Build:
     build_id: str
 
 
-def watch_builds(builds, read_once, *, timeout_s=600.0, poll_s=5.0):
+def watch_builds(builds, read_once, *, timeout=600.0, interval=5.0):
     """Observe a fixed set; return after all locally owned readers have stopped."""
     builds = tuple(builds)
     if not builds or len(set(builds)) != len(builds):
         raise ValueError("Choose a nonempty set of distinct environment/build pairs")
     if any(not b.environment.strip() or not b.build_id.strip() for b in builds):
         raise ValueError("Environment and build ID must be explicit")
-    if any(not math.isfinite(n) or n <= 0 for n in (timeout_s, poll_s)):
+    if any(not math.isfinite(n) or n <= 0 for n in (timeout, interval)):
         raise ValueError("Timeout and poll interval must be finite and positive")
     last = [{**asdict(b), "state": "unobserved", "read_error": None} for b in builds]
     due = [0.0] * len(builds)
     pending = {}
     stop = Event()
-    deadline = time.monotonic() + timeout_s
+    deadline = time.monotonic() + timeout
     outcome = "completed"
     with View.open(
         "Watch builds",
@@ -169,7 +169,7 @@ def watch_builds(builds, read_once, *, timeout_s=600.0, poll_s=5.0):
                     except Exception as error:
                         # A read error is not a failed CI build or a successful read.
                         last[i]["read_error"] = type(error).__name__
-                    due[i] = time.monotonic() + poll_s
+                    due[i] = time.monotonic() + interval
                     row = last[i]
                     view["builds"].upsert(str(i), [row["environment"], row["build_id"],
                                                   row["read_error"] or row["state"]])
@@ -233,9 +233,9 @@ from monitor import Build, watch_builds
 from my_ci import read_build  # your bounded, read-only adapter described above
 
 
-def watch(builds: list[Build], timeout_s: float = 600.0) -> dict:
+def watch(builds: list[Build], timeout: float = 600.0) -> dict:
     """Watch these exact builds together. Stop watching never cancels remote jobs."""
-    return watch_builds(builds, read_build, timeout_s=timeout_s)
+    return watch_builds(builds, read_build, timeout=timeout)
 
 
 def present(*, phase, args, kwargs, result, error):
@@ -710,7 +710,7 @@ over 64 KiB, and a `$state` path that the declared state does not have. Declare 
 | Await `view.changed()` with `aio.View`, or call `concurrent.futures.wait([watch], timeout=seconds)` in sync code | A synchronous timeout does not cancel the handle. Wait again on the same handle. |
 | `watch.cancel()` and `watch.result()` | Cancel a handle you no longer need. The view stays open. `watch.result()` does not wait, so read it after the watch completes. |
 | `with view.batch(): ...` | Sends multiple node changes as one patch. |
-| `View.open(..., flush_ms=…)` | Vis sends the first update at once and batches later updates within `flush_ms`. The default is 100 ms. A read or `view.close(...)` flushes pending updates. |
+| `View.open(..., flush=…)` | Vis sends the first update at once and batches later updates within `flush` seconds. The default is 0.1. A read or `view.close(...)` flushes pending updates. |
 
 Waiting publishes no update or activity. Poll external services on their own interval.
 The CI example keeps its five-second deadline even if a view event comes first.

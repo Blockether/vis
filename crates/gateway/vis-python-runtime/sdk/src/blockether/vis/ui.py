@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from os import PathLike
@@ -1333,6 +1334,23 @@ def _input_types() -> set[str]:
     return _contracts.input_types()
 
 
+def _seconds_options(options: dict[str, Any]) -> None:
+    """Turn `flush` and `timeout` in seconds into the `*_ms` keys of the wire."""
+    for name in ("flush", "timeout"):
+        if f"{name}_ms" in options:
+            raise TypeError(f"use {name}=<seconds>, not {name}_ms")
+        seconds = options.pop(name, None)
+        if seconds is None:
+            continue
+        if (
+            type(seconds) not in (int, float)
+            or not math.isfinite(seconds)
+            or seconds < 0
+        ):
+            raise ValueError(f"{name} must be a finite nonnegative number of seconds")
+        options[f"{name}_ms"] = math.ceil(seconds * 1000)
+
+
 class ViewOptions(TypedDict, total=False):
     """The options of `View.open`."""
 
@@ -1340,9 +1358,9 @@ class ViewOptions(TypedDict, total=False):
     source: str | None
     session_id: str | None
     channel_ids: Sequence[str] | None
-    flush_ms: int | None
+    flush: float | None
     shortcuts: Sequence[Mapping[str, object]] | None
-    timeout_ms: int | None
+    timeout: float | None
     settings_name: str | None
     surfaces: Mapping[str, str | bool] | None
     icon: str | None

@@ -309,18 +309,6 @@ class RouteDispatch:
 
             body = validate("gateway", "web_brand", to_wire(body))
         if op_id.startswith("notify."):
-            from blockether.vis._contracts import definition
-
-            duration = args.get("duration_ms")
-            if duration is not None:
-                rule = definition("gateway", "notification_payload")["properties"][
-                    "duration_ms"
-                ]
-                low, high = rule["minimum"], rule["maximum"]
-                if type(duration) is not int or not low <= duration <= high:
-                    raise ValueError(
-                        f"duration_ms must be an integer from {low} to {high}"
-                    )
             if args.get("scope") == "session" and binding.session_id is None:
                 raise ValueError(
                     'scope="session" needs a session; use scope="global" outside a session'

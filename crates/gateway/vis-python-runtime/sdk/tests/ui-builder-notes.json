@@ -1,5 +1,5 @@
 {
-  "vis.ui.app": "Pass this declaration to `View.open`. Give `shortcuts` as a list of `vis.ui.app.shortcut(...)` values. For `surfaces`, one example is `{\"inline\": False, \"session\": \"chat\"}`. For a global app, use `scope=\"global\"`. An SDK program opens it with `View.attach(...)`. An extension opens it with `vis.GlobalApp.open`. Set `is_persistent=False` to let it end at a gateway restart.",
+  "vis.ui.app": "Pass this declaration to `View.open`. Give `shortcuts` as a list of `vis.ui.app.shortcut(...)` values. For `surfaces`, one example is `{\"inline\": False, \"session\": \"chat\"}`. For a global app, use `scope=\"global\"`. An SDK program opens it with `View.attach(...)`. An extension opens it with `vis.GlobalApp.open`. Set `is_persistent=False` to let it end at a gateway restart. `flush` is how many seconds updates batch; the default is 0.1.",
   "vis.ui.badge": "For each badge, give a dict such as `{'id': 'beta', 'label': 'Beta'}`.",
   "vis.ui.button": "Read `clicks` in `view.state()`. Use `reveals=\"key\"` to show another app. Set `is_local=True` to run `on` in the client without sending an event.",
   "vis.ui.canvas.edge": "Use `is_active=True` to animate the arrow.",

@@ -712,7 +712,7 @@ def test_a_live_view_with_a_validator_has_no_questions_without_a_surface(
     port = vis.ui.plaintext(
         "port", validate=lambda value: None if value.isdigit() else "must be digits"
     )
-    with View.open("Ports", [port, vis.ui.status("now", "Ready")], flush_ms=0) as view:
+    with View.open("Ports", [port, vis.ui.status("now", "Ready")], flush=0) as view:
         if read == "events":
             assert view.events() == []
         else:
@@ -1029,7 +1029,7 @@ def test_a_burst_of_pushes_crosses_the_boundary_once_per_window(
         return serve(envelope_json, *args)
 
     monkeypatch.setattr(host_binding, "live", counted)
-    view = View.open("Scan", [vis.ui.output("tail")], flush_ms=60_000)
+    view = View.open("Scan", [vis.ui.output("tail")], flush=60)
     view.write("starting")
     # Leading edge: the first sign of life does not wait for a window.
     assert crossed == ["open", "patch"]
@@ -1062,7 +1062,7 @@ def test_an_explicit_batch_crosses_as_one_complete_patch(monkeypatch, host_bindi
             vis.ui.status("run", "Job A"),
             vis.ui.steps("steps", steps=[{"id": "a", "label": "Old"}]),
         ],
-        flush_ms=60_000,
+        flush=60,
     )
 
     with view.batch():
@@ -1100,7 +1100,7 @@ def test_the_first_op_crosses_on_a_freshly_booted_machine(monkeypatch, host_bind
         return serve(envelope_json, *args)
 
     monkeypatch.setattr(host_binding, "live", counted)
-    view = View.open("Scan", [vis.ui.output("tail")], flush_ms=60_000)
+    view = View.open("Scan", [vis.ui.output("tail")], flush=60)
     view.write("starting")
 
     assert crossed == ["open", "patch"]

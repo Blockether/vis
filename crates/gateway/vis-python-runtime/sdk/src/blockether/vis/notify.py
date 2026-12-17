@@ -2,17 +2,39 @@
 
 from __future__ import annotations
 
+import math
+from typing import Any
+
 from blockether.vis._ops import operation
 
 __all__ = ["info", "success", "warn", "error"]
 
 
-@operation("notify.info")
+def _duration(args: dict[str, Any]) -> None:
+    """Turn `duration` in seconds into the `duration_ms` that the gateway takes."""
+    seconds = args.pop("duration", None)
+    args["duration_ms"] = None
+    if seconds is None:
+        return
+    from blockether.vis._contracts import definition
+
+    rule = definition("gateway", "notification_payload")["properties"]["duration_ms"]
+    low, high = rule["minimum"] / 1000, rule["maximum"] / 1000
+    if (
+        type(seconds) not in (int, float)
+        or not math.isfinite(seconds)
+        or not low <= seconds <= high
+    ):
+        raise ValueError(f"duration must be seconds from {low:g} to {high:g}")
+    args["duration_ms"] = math.ceil(seconds * 1000)
+
+
+@operation("notify.info", validate=_duration)
 def info(
     text: object,
     *,
     title: str | None = None,
-    duration_ms: int | None = None,
+    duration: float | None = None,
     notice_id: str | None = None,
     scope: str | None = None,
 ) -> None:
@@ -20,12 +42,12 @@ def info(
     ...
 
 
-@operation("notify.success")
+@operation("notify.success", validate=_duration)
 def success(
     text: object,
     *,
     title: str | None = None,
-    duration_ms: int | None = None,
+    duration: float | None = None,
     notice_id: str | None = None,
     scope: str | None = None,
 ) -> None:
@@ -33,12 +55,12 @@ def success(
     ...
 
 
-@operation("notify.warn")
+@operation("notify.warn", validate=_duration)
 def warn(
     text: object,
     *,
     title: str | None = None,
-    duration_ms: int | None = None,
+    duration: float | None = None,
     notice_id: str | None = None,
     scope: str | None = None,
 ) -> None:
@@ -46,12 +68,12 @@ def warn(
     ...
 
 
-@operation("notify.error")
+@operation("notify.error", validate=_duration)
 def error(
     text: object,
     *,
     title: str | None = None,
-    duration_ms: int | None = None,
+    duration: float | None = None,
     notice_id: str | None = None,
     scope: str | None = None,
 ) -> None:

@@ -2272,7 +2272,7 @@ def sync(
     def timed(result: _SyncRow, started: float) -> _SyncRow:
         """Add to a row where its package spent time. The saved record does not keep it."""
         result["timing"] = {
-            "ms": round((time.monotonic() - started) * 1000),
+            "total_ms": round((time.monotonic() - started) * 1000),
             "lock_wait_ms": lock_wait_ms,
             **steps,
         }

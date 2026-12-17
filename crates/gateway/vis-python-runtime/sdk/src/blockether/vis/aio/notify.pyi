@@ -5,7 +5,7 @@ async def info(
     text: object,
     *,
     title: str | None = ...,
-    duration_ms: int | None = ...,
+    duration: float | None = ...,
     notice_id: str | None = ...,
     scope: str | None = ...,
 ) -> None: ...
@@ -13,7 +13,7 @@ async def success(
     text: object,
     *,
     title: str | None = ...,
-    duration_ms: int | None = ...,
+    duration: float | None = ...,
     notice_id: str | None = ...,
     scope: str | None = ...,
 ) -> None: ...
@@ -21,7 +21,7 @@ async def warn(
     text: object,
     *,
     title: str | None = ...,
-    duration_ms: int | None = ...,
+    duration: float | None = ...,
     notice_id: str | None = ...,
     scope: str | None = ...,
 ) -> None: ...
@@ -29,7 +29,7 @@ async def error(
     text: object,
     *,
     title: str | None = ...,
-    duration_ms: int | None = ...,
+    duration: float | None = ...,
     notice_id: str | None = ...,
     scope: str | None = ...,
 ) -> None: ...

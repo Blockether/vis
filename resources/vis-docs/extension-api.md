@@ -378,7 +378,7 @@ The gateway keeps JSON by owner across restarts. Extensions and scripts have sep
 ## Logging and notifications
 
 Vis installs a worker handler for `logging.getLogger(__name__)`. `notify.info`, `notify.success`,
-`notify.warn`, and `notify.error` take `text` and optional `title`, `duration_ms`, `notice_id`, and `scope`.
+`notify.warn`, and `notify.error` take `text` and optional `title`, `duration` in seconds, `notice_id`, and `scope`.
 Reuse `notice_id` to replace a message. Use `scope="global"` for all open sessions.
 
 ## Asking the human and showing live work

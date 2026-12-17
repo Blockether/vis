@@ -184,7 +184,7 @@ def test_changed_waits_without_cancelling_and_keeps_the_first_transition(live_ho
         assert await asyncio.wait_for(watch, timeout=1) == "changed"
         assert await view.changed() == "closed"
 
-    with vis.View.open("Idle", *[vis.ui.status("now", "Ready")], flush_ms=0) as view:
+    with vis.View.open("Idle", *[vis.ui.status("now", "Ready")], flush=0) as view:
         asyncio.run(exercise(view))
 
 
@@ -203,7 +203,7 @@ def test_cancelling_unsubscribes_and_does_not_close(live_host):
 
 
 def test_unread_patch_is_not_hidden_by_an_owner_patch(live_host):
-    with vis.View.open("Changes", *[vis.ui.status("now", "Ready")], flush_ms=0) as view:
+    with vis.View.open("Changes", *[vis.ui.status("now", "Ready")], flush=0) as view:
         recorder = live_host.live_view(view.id)
         view["now"].set(text="Running")
         watch = view.changed()
@@ -264,7 +264,7 @@ def test_sdk_cancel_does_not_wait_for_unwatch(monkeypatch, live_host):
 
 def test_closed_watch_updates_interrupted_before_the_next_read(live_host):
     with vis.View.open(
-        "Wait", *[vis.ui.status("now", "Ready")], flush_ms=60_000
+        "Wait", *[vis.ui.status("now", "Ready")], flush=60
     ) as view:
         recorder = live_host.live_view(view.id)
         assert view.is_interrupted is False

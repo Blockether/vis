@@ -2962,7 +2962,7 @@
         "params": [
           "text",
           "title",
-          "duration_ms",
+          "duration",
           "notice_id",
           "scope"
         ],
@@ -2980,6 +2980,11 @@
           "level",
           "session"
         ],
+        "derived": {
+          "duration_ms": [
+            "duration"
+          ]
+        },
         "defaults": {
           "level": "error"
         },
@@ -2992,7 +2997,7 @@
         "params": [
           "text",
           "title",
-          "duration_ms",
+          "duration",
           "notice_id",
           "scope"
         ],
@@ -3010,6 +3015,11 @@
           "level",
           "session"
         ],
+        "derived": {
+          "duration_ms": [
+            "duration"
+          ]
+        },
         "defaults": {
           "level": "info"
         },
@@ -3022,7 +3032,7 @@
         "params": [
           "text",
           "title",
-          "duration_ms",
+          "duration",
           "notice_id",
           "scope"
         ],
@@ -3040,6 +3050,11 @@
           "level",
           "session"
         ],
+        "derived": {
+          "duration_ms": [
+            "duration"
+          ]
+        },
         "defaults": {
           "level": "success"
         },
@@ -3052,7 +3067,7 @@
         "params": [
           "text",
           "title",
-          "duration_ms",
+          "duration",
           "notice_id",
           "scope"
         ],
@@ -3070,6 +3085,11 @@
           "level",
           "session"
         ],
+        "derived": {
+          "duration_ms": [
+            "duration"
+          ]
+        },
         "defaults": {
           "level": "warn"
         },

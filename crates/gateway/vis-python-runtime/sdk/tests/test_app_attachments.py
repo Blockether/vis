@@ -431,7 +431,7 @@ def test_diff_and_thread_node_handles_drive_their_app(host):
             "Review",
             ui.diff("change", PATCH),
             ui.thread("general"),
-            flush_ms=0,
+            flush=0,
         )
     )
     app["change"].set(PATCH, new_revision="def5678")
@@ -465,7 +465,7 @@ def test_a_failed_callback_logs_an_error_and_goes_on(caplog):
 
     with testing.LocalBackend() as backend, backend.bind(session_id="session"):
         app = View.attach(
-            ui.app("Board", ui.button("go", "Go"), flush_ms=60_000), on_event=callback
+            ui.app("Board", ui.button("go", "Go"), flush=60), on_event=callback
         )
         app.log("ready").flush()
         recorder = backend.live_view(app.id)

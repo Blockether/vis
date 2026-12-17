@@ -32,6 +32,7 @@ def _ui_app(
     scope: str | None = None,
     is_persistent: bool | None = None,
     state: Mapping[str, JSONInput] | None = None,
+    flush: float | None = None,
     **options: JSONValue,
 ) -> dict[str, Any]:
     """Build a declaration for a live app that stays in the session.
@@ -62,9 +63,12 @@ def _ui_app(
     False, "session": "chat"}`. For a global app, use `scope="global"`. An SDK
     program opens it with `View.attach(...)`. An extension opens it with
     `vis.GlobalApp.open`. Set `is_persistent=False` to let it end at a gateway
-    restart.
+    restart. `flush` is how many seconds updates batch; the default is 0.1.
     """
     request: dict[str, Any] = {str(k): v for k, v in options.items()}
+    if flush is not None:
+        request["flush"] = flush
+    _vis.ui._seconds_options(request)
     request.update(
         {"placement": "attachment", "title": str(title), "nodes": list(nodes)}
     )

@@ -306,7 +306,7 @@ def test_view_registers_another_watch_while_the_poller_waits(monkeypatch):
 
 def test_view_drops_refused_patch_and_does_not_send_it_again(monkeypatch):
     with testing.LocalBackend() as backend, backend.bind(session_id="one"):
-        with View.open("Jobs", ui.status("state", "Waiting"), flush_ms=0) as view:
+        with View.open("Jobs", ui.status("state", "Waiting"), flush=0) as view:
             recorder = backend.live_view(view.id)
             send = recorder.live
             patches = []
