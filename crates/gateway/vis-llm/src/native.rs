@@ -10,6 +10,7 @@ use vis_llm_providers::ports::{
 };
 use wire::Body;
 
+pub mod accounts;
 mod calibration;
 mod client;
 mod credentials;

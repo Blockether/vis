@@ -118,6 +118,7 @@ impl Script {
         options.retry.delays_ms = vec![10];
         native_providers(
             ProviderConfig {
+                accounts: Default::default(),
                 providers,
                 tags,
                 suppressed: PRESETS.iter().map(|p| p.id.into()).collect(),
@@ -282,6 +283,7 @@ async fn anthropic_thread_miss_replays_full_history_after_a_tool() {
     let root = script.base.strip_suffix("/v1").unwrap();
     let hub = native_providers(
         ProviderConfig {
+            accounts: Default::default(),
             providers: vec![ConfiguredProvider {
                 id: "anthropic".into(),
                 base_url: Some(format!("{root}/threads/v1")),
@@ -371,6 +373,7 @@ async fn restores_the_thread_suffix_in_a_new_native_host() {
     let hub = || {
         native_providers(
             ProviderConfig {
+                accounts: Default::default(),
                 providers: vec![ConfiguredProvider {
                     id: "anthropic".into(),
                     base_url: Some(format!("{root}/thread-restart/v1")),
@@ -561,6 +564,7 @@ async fn rejected_refresh_emits_recorded_iteration_error() {
     let model = "claude-sonnet-5-5";
     let hub = native_providers_with_http(
         ProviderConfig {
+            accounts: Default::default(),
             providers: vec![ConfiguredProvider {
                 id: id.into(),
                 models: vec![ConfiguredModel {

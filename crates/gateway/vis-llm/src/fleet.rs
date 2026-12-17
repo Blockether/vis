@@ -97,6 +97,20 @@ impl CredentialError {
         "Your sign-in has expired or was revoked. Select Connect to sign in again.";
 }
 
+/// One sign-in of a provider kind. The first account of a kind is the primary.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Account {
+    /// Vis account UUID. It never changes.
+    pub id: String,
+    /// Provider kind, as in settings: `openai-codex`.
+    pub provider: String,
+    /// Name the person gave the account.
+    pub label: String,
+    /// Account id that the provider reports. Display and duplicate checks only.
+    pub provider_account: Option<String>,
+    pub is_primary: bool,
+}
+
 pub trait Credentials {
     /// A rejected lease is given only for a forced refresh. Do not refresh it
     /// twice if another caller already replaced it.
@@ -105,6 +119,22 @@ pub trait Credentials {
         id: &'a str,
         rejected: Option<&'a str>,
     ) -> LocalFuture<'a, Result<Resolved, CredentialError>>;
+
+    /// The accounts of `provider`, primary first. Empty means one primary
+    /// account that has no id, as for project or test credentials.
+    fn accounts(&self, _provider: &str) -> Vec<Account> {
+        Vec::new()
+    }
+
+    /// Credentials of one account of `provider`; `None` is the primary.
+    fn resolve_account<'a>(
+        &'a self,
+        provider: &'a str,
+        _account: Option<&'a str>,
+        rejected: Option<&'a str>,
+    ) -> LocalFuture<'a, Result<Resolved, CredentialError>> {
+        self.resolve(provider, rejected)
+    }
 }
 
 impl Definition {

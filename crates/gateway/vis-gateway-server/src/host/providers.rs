@@ -11,6 +11,7 @@ use vis_gateway_core::{
     services::{ApiFuture, Configuration, Routing},
     store::{ModelPin, SessionFacts},
 };
+use vis_llm::native::accounts::{self, AccountEntry, AccountOrder};
 use vis_llm::native::{
     ConfigChange, ConfiguredModel, ConfiguredProvider, HostHooks, NativeOptions, NativeProviders,
     OAuthClient, ProviderConfig, native_providers_with_http,
@@ -283,6 +284,7 @@ impl Hooks {
                 fallback_model: file.fallback_model,
             },
             suppressed,
+            accounts: account_order(&config.global_raw()),
         })
     }
 
@@ -414,7 +416,37 @@ fn config_error(err: ConfigError) -> ApiError {
     }
 }
 
+const ACCOUNTS: &str = "provider_accounts";
+
+/// `provider_accounts` from `state.yml`. Rows without a UUID or label are skipped.
+fn account_order(raw: &Value) -> AccountOrder {
+    raw.get(ACCOUNTS)
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .map(|(provider, rows)| {
+            let rows = rows
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|row| {
+                    Some(AccountEntry {
+                        account: row["account"].as_str()?.trim().to_owned(),
+                        label: row["label"].as_str()?.trim().to_owned(),
+                    })
+                })
+                .filter(|row| accounts::valid_id(&row.account) && !row.label.is_empty())
+                .collect();
+            (provider.clone(), rows)
+        })
+        .collect()
+}
+
 fn update(state: &mut Value, raw: &Value, change: ConfigChange) {
+    if let ConfigChange::Accounts(provider, rows) = change {
+        set_accounts(state, &provider, &rows);
+        return;
+    }
     // Adding or removing changes the machine store, not lower-priority YAML.
     let membership = matches!(change, ConfigChange::Add(_) | ConfigChange::Remove(_));
     let mut providers = (if membership { &*state } else { raw })["providers"]
@@ -465,6 +497,7 @@ fn update(state: &mut Value, raw: &Value, change: ConfigChange) {
             };
             set_provider(&mut providers, &id, field, value);
         } // The tags returned above.
+        ConfigChange::Accounts(..) => {}
     }
     if membership && providers.is_empty() {
         if let Some(fields) = state.as_object_mut() {
@@ -477,6 +510,29 @@ fn update(state: &mut Value, raw: &Value, change: ConfigChange) {
         && (!removed.is_empty() || raw.get(REMOVED).is_some())
     {
         state[REMOVED] = json!(removed);
+    }
+}
+
+fn set_accounts(state: &mut Value, provider: &str, rows: &[AccountEntry]) {
+    if !state[ACCOUNTS].is_object() {
+        state[ACCOUNTS] = json!({});
+    }
+    let Some(all) = state[ACCOUNTS].as_object_mut() else {
+        return;
+    };
+    if rows.is_empty() {
+        all.remove(provider);
+    } else {
+        let rows: Vec<Value> = rows
+            .iter()
+            .map(|row| json!({"account": row.account, "label": row.label}))
+            .collect();
+        all.insert(provider.into(), json!(rows));
+    }
+    if all.is_empty()
+        && let Some(fields) = state.as_object_mut()
+    {
+        fields.remove(ACCOUNTS);
     }
 }
 
@@ -637,6 +693,45 @@ mod tests {
             }),
         );
         assert_eq!(state[REMOVED], json!([]));
+    }
+
+    #[test]
+    fn account_rows_round_trip_through_state_and_keep_providers() {
+        let a = "aaaaaaaa-0000-4000-8000-000000000000";
+        let b = "bbbbbbbb-0000-4000-8000-000000000000";
+        let global = json!({"providers":[{"id":"openai","api_key":"${OPENAI_API_KEY}"}]});
+        let mut state = json!({"agent_name":"Test"});
+        let rows = vec![
+            AccountEntry {
+                account: b.into(),
+                label: "work".into(),
+            },
+            AccountEntry {
+                account: a.into(),
+                label: "private".into(),
+            },
+        ];
+        update(
+            &mut state,
+            &global,
+            ConfigChange::Accounts("openai-codex".into(), rows.clone()),
+        );
+        assert_eq!(
+            state,
+            json!({"agent_name":"Test","provider_accounts":{"openai-codex":[
+                {"account":b,"label":"work"},{"account":a,"label":"private"}]}})
+        );
+        assert_eq!(account_order(&state)["openai-codex"], rows);
+        let mut bad = state.clone();
+        bad[ACCOUNTS]["zai"] = json!([{"account":"../x","label":"a"},{"account":a,"label":" "}]);
+        assert!(account_order(&bad)["zai"].is_empty());
+        let raw = state.clone();
+        update(
+            &mut state,
+            &raw,
+            ConfigChange::Accounts("openai-codex".into(), Vec::new()),
+        );
+        assert_eq!(state, json!({"agent_name":"Test"}));
     }
 
     #[test]

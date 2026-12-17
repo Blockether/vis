@@ -1,3 +1,4 @@
+use crate::native::accounts::{self, Account};
 use crate::native::host::{
     ConfiguredProvider, CopilotKeychain, NativeTime, OAuthClient, ProviderConfig, configured,
 };
@@ -792,6 +793,44 @@ impl NativeCredentials {
     }
 }
 impl NativeCredentials {
+    /// The accounts of `provider`, primary first.
+    pub(crate) fn ordered_accounts(&self, provider: &str) -> Vec<Account> {
+        let rows = self
+            .config
+            .borrow()
+            .accounts
+            .get(provider)
+            .cloned()
+            .unwrap_or_default();
+        accounts::ordered(provider, &rows, &accounts::saved(&self.home, provider))
+    }
+    /// The account UUID that `account` names; `None` names the primary.
+    pub(crate) fn account_id(&self, provider: &str, account: Option<&str>) -> Result<String> {
+        let accounts = self.ordered_accounts(provider);
+        match account {
+            None => accounts.into_iter().next().map(|a| a.id),
+            Some(id) => accounts.into_iter().find(|a| a.id == id).map(|a| a.id),
+        }
+        .ok_or(CredentialError::Missing)
+    }
+    /// Credentials of one account of `provider`; `None` is the primary.
+    pub(crate) async fn resolve_account_of(
+        &self,
+        provider: &str,
+        account: Option<&str>,
+        rejected: Option<&str>,
+    ) -> Result<Resolved> {
+        let id = self.account_id(provider, account)?;
+        if self
+            .ordered_accounts(provider)
+            .first()
+            .is_some_and(|a| a.id == id)
+        {
+            return self.resolve_entry(provider, rejected).await;
+        }
+        // Fallback accounts get their own files in step 2.
+        Err(CredentialError::Missing)
+    }
     /// The key in the auth file of `id`, if the provider keeps one there.
     fn saved_key(&self, id: &str) -> Result<Option<String>> {
         let Some(book) = auth::key_book(id) else {
@@ -807,6 +846,17 @@ impl Credentials for NativeCredentials {
         rejected: Option<&'a str>,
     ) -> LocalFuture<'a, Result<Resolved>> {
         Box::pin(self.resolve_entry(id, rejected))
+    }
+    fn accounts(&self, provider: &str) -> Vec<Account> {
+        self.ordered_accounts(provider)
+    }
+    fn resolve_account<'a>(
+        &'a self,
+        provider: &'a str,
+        account: Option<&'a str>,
+        rejected: Option<&'a str>,
+    ) -> LocalFuture<'a, Result<Resolved>> {
+        Box::pin(self.resolve_account_of(provider, account, rejected))
     }
 }
 

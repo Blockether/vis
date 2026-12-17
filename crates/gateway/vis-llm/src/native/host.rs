@@ -26,6 +26,8 @@ pub struct ProviderConfig {
     pub providers: Vec<ConfiguredProvider>,
     pub tags: TagsOwned,
     pub suppressed: Vec<String>,
+    /// `provider_accounts` from `state.yml`: account order and labels.
+    pub accounts: crate::native::accounts::AccountOrder,
 }
 
 #[derive(Clone, Default)]
@@ -80,6 +82,8 @@ pub enum ConfigChange {
     /// One more secret of a provider entry, such as an Alibaba AccessKey half.
     Secret(String, &'static str, Option<String>),
     Reasoning(String, String, Option<String>),
+    /// The account rows of one provider kind, in order. Empty removes them.
+    Accounts(String, Vec<crate::native::accounts::AccountEntry>),
 }
 impl std::fmt::Debug for ConfigChange {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
