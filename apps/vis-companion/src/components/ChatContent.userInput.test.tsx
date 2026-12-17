@@ -17,6 +17,13 @@ it('renders a leading command beside a paste without changing the text', () => {
   expect(container.querySelector('[data-command]')).toBeNull();
 });
 
+it('shows files inline beside a command and a folded paste', () => {
+  const { container } = render(<UserMessage>{'/goal check [Attached File: src/main.ts] and [Attached File: docs/my file.md]\n````vis-paste\n[Pasted #2: 1 line, 4B]\ntest\n````\n now'}</UserMessage>);
+  expect(container.querySelector('[data-command]')).not.toBeNull();
+  expect(Array.from(container.querySelectorAll('[data-file-reference]'), node => node.textContent)).toEqual(['main.ts', 'my file.md']);
+  expect(container.querySelector('[data-paste]')).not.toBeNull();
+});
+
 // A queued message the human sent with `→` (PLAN-queue-send-now, Task 4) lands at the
 // start of a step. The trace paints it like a `You` request under a `Queued` header (#330),
 // the step it reached, on both the live bubble and the replayed transcript.

@@ -117,6 +117,7 @@ export function promptLabel(request: string | undefined, attachments = 0): strin
     .map((part) =>
       part.type === 'text'
         ? part.text.split(IMAGE_TOKEN).join(' ')
+        : part.type === 'file' ? part.path
         : part.type === 'paste'
           ? part.content.length > SHORT_PASTE_MAX
             ? part.summary

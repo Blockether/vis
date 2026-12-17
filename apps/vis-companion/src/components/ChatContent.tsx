@@ -105,6 +105,7 @@ import { defaultUrlTransform } from 'react-markdown';
 import { markdownRenderer } from '../lib/markdown-render';
 import remarkBreaks from 'remark-breaks';
 import { councilMarkdown } from '../lib/council-markdown';
+import { FileReferenceChip } from './FileReferenceChip';
 import { CommandChip, leadingCommand, SlashCatalog } from './CommandChip';
 import { copyWithPastes, parseUserMessage, pasteChipLabel, type UserMessagePart } from '../lib/paste';
 import { useMediaMatch } from '../lib/fit-rows';
@@ -6212,6 +6213,8 @@ function UserMessageParts({
           ) : (
             <UserRequestText key={part.key} text={part.text} openPath={openPath} />
           )
+        ) : part.type === 'file' ? (
+          <FileReferenceChip key={part.key} token={part.text} path={part.path} />
         ) : part.type === 'image' ? (
           <StoredImageChip
             key={part.key}

@@ -101,6 +101,19 @@ describe('file references in submitted requests', () => {
     );
   });
 
+  it('keeps multiple picks inline and sends no extra instructions', async () => {
+    const { composer, submitTurn } = setup(['src/main.ts']);
+    for (const prefix of ['', '[Attached File: src/main.ts] and ']) {
+      const value = `${prefix}@ma`;
+      fireEvent.input(composer, { target: { value, selectionStart: value.length, selectionEnd: value.length } });
+      fireEvent.click(await screen.findByRole('option'));
+      await waitFor(() => expect(composer.value).toBe(`${prefix}[Attached File: src/main.ts] `));
+    }
+    expect(composer.querySelectorAll('[data-file-reference]')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(submitTurn.mock.calls[0]?.[1].trim()).toBe('[Attached File: src/main.ts] and [Attached File: src/main.ts]');
+  });
+
   it.each([
     ['README.md', 'click'],
     ['message', 'click'],
@@ -122,11 +135,14 @@ describe('file references in submitted requests', () => {
     if (method === 'click') fireEvent.click(option);
     else fireEvent.keyDown(composer, { key: method });
 
-    const reference = `[Attached File: ${path}]\nThe user attached this file. Read it (via the file tools) before answering.\n`;
+    const reference = `[Attached File: ${path}]`;
     const expected = before + reference + after;
     await waitFor(() => expect(composer.value).toBe(expected));
     await waitFor(() => expect(composer.selectionStart).toBe(before.length + reference.length));
     expect(composer.selectionEnd).toBe(composer.selectionStart);
+    const chip = composer.querySelector('[data-file-reference]');
+    expect(chip?.textContent).toBe(path.split('/').at(-1));
+    expect(chip).toHaveAttribute('title', path);
     expect(submitTurn).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }));

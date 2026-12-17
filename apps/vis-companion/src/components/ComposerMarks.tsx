@@ -1,14 +1,15 @@
+import { FileReferenceChip } from './FileReferenceChip';
 import { Button } from './ui/button';
 import { keepKeyboard } from '../lib/keyboard';
 import { CloseIcon, ImageIcon, PasteIcon } from './icons';
 
-/** One composer marker that stands for staged content: a picture or a long paste. */
+/** One composer marker that stands for staged content: a file, picture or long paste. */
 export type ComposerMark = {
   /** The exact text of the marker in the composer, e.g. `[IMAGE #1]`. */
   token: string;
   /** The name the chip's buttons use, e.g. `photo.png` or `pasted block 1`. */
   name: string;
-} & ({ kind: 'image'; id: string; src: string } | { kind: 'paste'; id: number });
+} & ({ kind: 'file' } | { kind: 'image'; id: string; src: string } | { kind: 'paste'; id: number });
 
 /** What the chips do with the content they stand for. */
 export type ComposerMarkCommands = {
@@ -29,6 +30,7 @@ export function MarkChip({
   commands: ComposerMarkCommands;
   onView: () => void;
 }) {
+  if (mark.kind === 'file') return <FileReferenceChip token={mark.token} path={mark.name} editing />;
   const Icon = mark.kind === 'image' ? ImageIcon : PasteIcon;
   const label = mark.kind === 'image' ? mark.token.slice(1, -1).replace(/^IMAGE/, 'Image') : `Pasted #${mark.id}`;
   return (

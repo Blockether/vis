@@ -188,6 +188,7 @@ import {
   collapsePastePlaceholders,
   createComposerPaste,
   expandPastePlaceholders,
+  fileReferences,
   insertPasteReference,
   shouldCollapsePaste,
   type ComposerPaste,
@@ -918,7 +919,7 @@ function applyFileMention(
   if (!mention) return { text, caret };
   const before = text.slice(0, mention.at);
   const after = text.slice(caret);
-  const token = `[Attached File: ${path}]\nThe user attached this file. Read it (via the file tools) before answering.\n`;
+  const token = `[Attached File: ${path}]${/^\s/.test(after) ? '' : ' '}`;
   return { text: before + token + after, caret: before.length + token.length };
 }
 
@@ -5484,7 +5485,7 @@ export function SessionScreen({
     setFileDismissed(true);
     requestAnimationFrame(() => {
       const element = composerRef.current;
-      if (!element) return;
+      if (element?.value !== spliced.text) return;
       element.setSelectionRange(spliced.caret, spliced.caret);
       setCaret(spliced.caret);
     });
@@ -5496,6 +5497,7 @@ export function SessionScreen({
   const isChip = (attachment: PendingAttachment) =>
     Boolean(attachment.reference && promptImages.has(attachment.reference) && attachment.media_type.startsWith('image/'));
   const composerMarks: ComposerMark[] = [
+    ...Array.from(fileReferences(prompt), ({ token, path }): ComposerMark => ({ kind: 'file', token, name: path })),
     ...attachments.filter(isChip).map((attachment): ComposerMark => ({
       kind: 'image',
       id: attachment.id,

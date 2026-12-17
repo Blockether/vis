@@ -11,6 +11,7 @@ export interface ComposerPaste {
 
 export type UserMessagePart =
   | { type: 'text'; text: string; key: string }
+  | { type: 'file'; text: string; path: string; key: string }
   | { type: 'paste'; summary: string; content: string; key: string }
   | { type: 'image'; summary: string; key: string };
 
@@ -93,6 +94,12 @@ export function hasPasteFence(text: string): boolean {
   return text.includes('````vis-paste\n');
 }
 
+export function* fileReferences(text: string) {
+  for (const match of text.matchAll(/\[Attached File: ([^\r\n\]]+)\]/g)) {
+    yield { token: match[0], path: match[1], at: match.index };
+  }
+}
+
 export function parseUserMessage(text: string): UserMessagePart[] {
   const parts: UserMessagePart[] = [];
   let offset = 0;
@@ -124,7 +131,19 @@ export function parseUserMessage(text: string): UserMessagePart[] {
   if (offset < text.length)
     parts.push({ type: 'text', text: text.slice(offset), key: `text-${index}` });
   const flat = parts.length ? parts : [{ type: 'text', text, key: 'text-0' } as UserMessagePart];
-  return flat.flatMap((part) => (part.type === 'text' ? splitImagePaths(part) : [part]));
+  return flat.flatMap((part): UserMessagePart[] => {
+    if (part.type !== 'text') return [part];
+    const files: UserMessagePart[] = [];
+    let from = 0;
+    for (const { token, path, at } of fileReferences(part.text)) {
+      if (at > from) files.push(...splitImagePaths({ ...part, text: part.text.slice(from, at), key: `${part.key}-${from}` }));
+      files.push({ type: 'file', path, text: token, key: `${part.key}-file-${at}` });
+      from = at + token.length;
+    }
+    if (!from) return splitImagePaths(part);
+    if (from < part.text.length) files.push(...splitImagePaths({ ...part, text: part.text.slice(from) }));
+    return files;
+  });
 }
 
 // Collapse every bare image path inside ONE text part into its own chip part,
@@ -167,7 +186,7 @@ export function copyWithPastes(event: ClipboardEvent<HTMLElement>): void {
   const range = selection.getRangeAt(0);
   // Selecting the whole bubble starts the range on the bubble, around the parts.
   if (!(root.parentElement ?? root).contains(range.commonAncestorContainer)) return;
-  const pastes = Array.from(root.querySelectorAll('[data-paste]'));
+  const pastes = Array.from(root.querySelectorAll('[data-paste], [data-file-reference]'));
   if (!pastes.some((paste) => range.intersectsNode(paste))) return;
   let text = '';
   let hasRow = false;
@@ -192,6 +211,7 @@ function selectedText(node: Node, range: Range): string {
     return text.slice(start, node === range.endContainer ? range.endOffset : text.length);
   }
   if (!(node instanceof Element)) return '';
+  if (node.hasAttribute('data-file-reference')) return node.getAttribute('data-file-reference') ?? '';
   // A paste chip, or any part of its label, stands for the whole paste.
   if (node.hasAttribute('data-paste')) return node.querySelector('code')?.textContent ?? '';
   return Array.from(node.childNodes, (child) => selectedText(child, range)).join('');
