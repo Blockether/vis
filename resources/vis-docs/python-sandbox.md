@@ -140,6 +140,14 @@ The Task and its live views can keep running.
 On macOS and Linux, `bash` waits up to 10 seconds and returns a shell task.
 On Windows use `powershell` and `powershell.wait`. A running task has `returncode=None`.
 Set `wait=0` to return at once or `wait=None` to wait without a time limit.
+
+On macOS and Linux with the jail off, `await bash("./server", detach=True)`
+starts a process that can outlive Vis. It returns `None` after Bash starts,
+not when the server is ready. Vis keeps no task, logs or controls for it.
+The launch call stays in the session history. Standard streams go to `/dev/null`.
+Redirect output yourself if needed and arrange how to stop the server.
+Do not pass `wait`, `timeout`, `stdin`, `stdin_open` or `tty` with `detach=True`.
+
 **Send now** ends the wait, not the command. This also applies to `sh.wait()` and
 `bash.wait()` in either mode. If tasks are pending, leave the block to read the
 message. Wait on the same tasks later.

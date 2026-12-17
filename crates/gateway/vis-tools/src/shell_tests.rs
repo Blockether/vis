@@ -36,6 +36,10 @@ struct Fake<'a> {
     request: RefCell<Option<ShellRequest>>,
 }
 impl Processes for Fake<'_> {
+    fn detach(&self, _: &Caller, r: &ShellRequest) -> Result<(), Error> {
+        self.request.replace(Some(r.clone()));
+        Ok(())
+    }
     fn start(&self, _: &Caller, r: &ShellRequest) -> Result<Started, Error> {
         self.timeout_ms.set(r.timeout_ms);
         self.request.replace(Some(r.clone()));
@@ -816,6 +820,36 @@ fn shell_list_filters_before_paging_without_consuming_exits() {
         answered(&mut tools, &owner, "list", json!({"status":"finished"})),
         json!(["t1", "t2"])
     );
+}
+
+#[test]
+fn detach_never_registers_a_task() {
+    use super::tests::TestFile;
+    let owner = caller("owner");
+    let clock = Time(Cell::new(0));
+    let processes = rig(&clock, vec![]);
+    let file = TestFile(RefCell::new(Vec::new()), None);
+    let ids = Ids::default();
+    let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
+    let mut launch = |options| {
+        tools.call(
+            &owner,
+            "session.shell",
+            args(json!([]), json!({"options":options})),
+        )
+    };
+    for key in ["timeout", "id", "stdin", "is_tty", "is_stdin_open", "wait"] {
+        assert!(matches!(
+            launch(json!({"command":"run","detach":true, (key):1})),
+            Some(HostResult::Error { .. })
+        ));
+    }
+    assert!(processes.request.borrow().is_none());
+    assert!(
+        matches!(launch(json!({"command":"run","detach":true})), Some(HostResult::Value { value }) if value == json!({"detached":true}))
+    );
+    assert_eq!(processes.request.borrow().as_ref().unwrap().command, "run");
+    assert_eq!(answered(&mut tools, &owner, "list", json!({})), json!([]));
 }
 
 #[test]
