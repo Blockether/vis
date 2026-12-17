@@ -66,11 +66,14 @@ export function BackgroundTasks(props: BackgroundProps & { children: (panel: Rea
   }, [enabled, subscriptions, sid]);
   const snapshot = useCallback(() => enabled ? subscriptions.tasks(sid) : undefined, [enabled, subscriptions, sid]);
   const all = useSyncExternalStore(subscribe, snapshot);
+  const [internalSid, setInternalSid] = useState<string>();
+  const showInternal = internalSid === sid;
   const { tasks, agents, next } = useMemo(() => {
     const tasks: BackgroundTask[] = [];
     const agents: BackgroundTask[] = [];
     let next = Infinity;
     for (const task of all ?? []) {
+      if (!showInternal && task.origin?.extension) continue;
       if (task.kind === 'subagent') {
         if (task.state === 'running') agents.push(task);
       } else if (task.detached) {
@@ -82,7 +85,7 @@ export function BackgroundTasks(props: BackgroundProps & { children: (panel: Rea
       }
     }
     return { tasks, agents, next };
-  }, [all, now]);
+  }, [all, now, showInternal]);
   useEffect(() => {
     if (!Number.isFinite(next)) return;
     const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, next - Date.now()));
@@ -95,6 +98,12 @@ export function BackgroundTasks(props: BackgroundProps & { children: (panel: Rea
   if (holding !== keepRows) setHolding(keepRows);
   const visible = enabled && (tasks.length > 0 || keepRows);
   useCommands({
+    'toggle-internal-tasks': enabled && (showInternal || !!all?.some((task) => task.origin?.extension)) && (() => {
+      setInternalSid(showInternal ? undefined : sid);
+      setNow(Date.now());
+      setDetail(null);
+      setHolding(false);
+    }),
     [TOGGLE]: visible && (open ? onClose : onOpen),
     [STOP_ALL]: visible && (tasks.length > 0 || (open && agents.length > 0)) && (() => {
       setDetail('confirm');
@@ -103,7 +112,7 @@ export function BackgroundTasks(props: BackgroundProps & { children: (panel: Rea
   });
 
   return props.children(visible ? (
-    <ProcessPanel {...props} tasks={tasks} agents={agents} now={now} detail={detail} setDetail={setDetail} />
+    <ProcessPanel key={String(showInternal)} {...props} tasks={tasks} agents={agents} now={now} detail={detail} setDetail={setDetail} />
   ) : null);
 }
 

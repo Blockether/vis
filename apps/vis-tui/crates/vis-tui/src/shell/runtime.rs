@@ -81,6 +81,7 @@ pub struct Runtime {
     pub clocks: Vec<TeamClock>,
     team_leader: Option<model::LeaderTurn>,
     pub background: Background,
+    pub(super) internal_tasks_sid: Option<String>,
     pub(super) background_prefix: Option<Option<crate::composer::keymap::Group>>,
     pub(super) task_log: Option<(crate::network::TaskLog, Option<std::time::Instant>)>,
     pub background_geometry: Option<agent_team::background::Geometry>,
@@ -324,7 +325,9 @@ impl Runtime {
             } else {
                 Background::from_wire(
                     &session.id,
-                    session.tasks.shown(now),
+                    session
+                        .tasks
+                        .shown(now, self.internal_tasks_sid.as_ref() == Some(&session.id)),
                     session
                         .tasks
                         .rows
@@ -1304,6 +1307,12 @@ impl Runtime {
                 };
                 None
             }
+            "toggle-internal-tasks" => {
+                if let Some(sid) = sid {
+                    self.toggle_internal_tasks(sid);
+                }
+                None
+            }
             "background-tasks" | "background-stop-all" => {
                 return self.open_background(verb == "background-stop-all");
             }
@@ -1681,7 +1690,8 @@ mod tests {
             "agents": [{"session_id":"child", "team_id":"turn", "status":"running"}],
             "tasks": [
                 {"id":"t1", "session_id":"parent", "state":"running", "kind":"shell", "detached":true},
-                {"id":"t2", "session_id":"parent", "state":"running", "kind":"shell", "started_at":900}
+                {"id":"t2", "session_id":"parent", "state":"running", "kind":"shell", "started_at":900},
+                {"id":"t3", "session_id":"parent", "state":"running", "kind":"shell", "detached":true, "origin":{"extension":"vis-lang-rust"}}
             ]
         });
         app.reduce(Message::Gateway {
@@ -1703,6 +1713,9 @@ mod tests {
         runtime.sync(&app, 1000);
         assert_eq!(runtime.team.docks["parent"].mode, dock::Mode::Folded);
         assert_eq!(runtime.background.stop_scope(), "Stop 1 task?");
+        runtime.toggle_internal_tasks("parent");
+        runtime.sync(&app, 1000);
+        assert_eq!(runtime.background.rows.len(), 2);
         let chords = runtime.chords();
         let dock = runtime
             .team_input("parent", Some("turn"), &chords, 1000)

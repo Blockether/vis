@@ -1075,6 +1075,16 @@ fn a_resume_applies_missed_rows_once_then_uses_the_snapshot_head() {
 }
 
 #[test]
+fn extension_shells_stay_available_but_out_of_background_tasks() {
+    let mut tasks = TaskState::default();
+    let shell = json!({"id":"a","session_id":"s","kind":"shell","state":"running","started_at":1,"origin":{"extension":"vis-lang-rust"}});
+    tasks.ready("s", &json!({"tasks":[shell],"tasks_seq":1}), false);
+    assert_eq!(tasks.rows.len(), 1);
+    assert_eq!(tasks.shown(4000, false).count(), 0);
+    assert_eq!(tasks.shown(4000, true).count(), 1);
+}
+
+#[test]
 fn running_tasks_stage_during_rewind_and_decline_a_legacy_snapshot() {
     let mut tasks = TaskState::default();
     let a = json!({"id":"a","session_id":"s","state":"running","detached":true});
@@ -1084,8 +1094,8 @@ fn running_tasks_stage_during_rewind_and_decline_a_legacy_snapshot() {
     tasks.apply("s", 3, false, b.clone());
     tasks.ready("s", &json!({"tasks":[],"tasks_seq":2}), false);
     assert_eq!(tasks.rows, [b]);
-    assert_eq!(tasks.shown(3005).count(), 0);
-    assert_eq!(tasks.shown(3006).count(), 1);
+    assert_eq!(tasks.shown(3005, false).count(), 0);
+    assert_eq!(tasks.shown(3006, false).count(), 1);
     tasks.ready("s", &json!({"tasks":[],"tasks_seq":2}), false);
     assert_eq!(tasks.rows.len(), 1);
 }

@@ -160,6 +160,11 @@
             "null"
           ]
         },
+        "extension": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The extension that owns this internal shell. Hidden from background tasks by default."
+        },
         "block": {
           "type": "string"
         }

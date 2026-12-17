@@ -180,6 +180,7 @@ mod native {
     pub(crate) struct Shells(RefCell<BTreeMap<Key, Rc<Entry>>>);
 
     struct Entry {
+        extension: Option<String>,
         actor: ShellActor,
         root: PathBuf,
         authority: Arc<LivePolicy>,
@@ -192,8 +193,19 @@ mod native {
             now.saturating_duration_since(self.used.get()) >= ttl
         }
 
+        fn mark_origin(&self, task: &mut Value) {
+            if let Some(name) = &self.extension {
+                task["origin"]["extension"] = json!(name);
+            }
+        }
+
         async fn work(&self, call: WorkCall) -> Result<Value, ApiError> {
-            let answer = self.actor.work(call).await;
+            let mut answer = self.actor.work(call).await;
+            if let Ok(value) = &mut answer
+                && let Some(task) = value.get_mut("task")
+            {
+                self.mark_origin(task);
+            }
             if !matches!(&answer, Err(error) if error.status == 404) {
                 self.used.set(Instant::now());
             }
@@ -336,6 +348,9 @@ mod native {
                         if let Some(rows) =
                             entry.actor.work(WorkCall::Tasks).await?["tasks"].as_array_mut()
                         {
+                            for task in &mut *rows {
+                                entry.mark_origin(task);
+                            }
                             tasks.append(rows);
                         }
                     }
@@ -471,7 +486,14 @@ mod native {
         };
         let declared = read_write.clone();
         read_write.extend(worker_scratch.iter().cloned());
-        let entry = open(host, gateway, key, session, Some((read, read_write))).await?;
+        let entry = open(
+            host,
+            gateway,
+            key,
+            session,
+            Some((caller.name, read, read_write)),
+        )
+        .await?;
         let roots: Vec<PathBuf> = std::iter::once(entry.scratch.clone())
             .chain(worker_scratch)
             .chain(declared)
@@ -487,7 +509,7 @@ mod native {
         gateway: &Gateway,
         key: Key,
         session: String,
-        extra: Option<(Vec<PathBuf>, Vec<PathBuf>)>,
+        extra: Option<(String, Vec<PathBuf>, Vec<PathBuf>)>,
     ) -> Result<Rc<Entry>, ApiError> {
         let confinement = || denied("This session requires a confined Shell process.");
         let mut grant = files::grant(
@@ -507,13 +529,16 @@ mod native {
             .store
             .session_get(session.clone())
             .await?;
-        let source: Source = match extra {
-            Some((read, read_write)) => Arc::new(Granted {
-                inner: grant.live,
-                read,
-                read_write,
-            }),
-            None => grant.live,
+        let (extension, source): (Option<String>, Source) = match extra {
+            Some((name, read, read_write)) => (
+                Some(name),
+                Arc::new(Granted {
+                    inner: grant.live,
+                    read,
+                    read_write,
+                }),
+            ),
+            None => (None, grant.live),
         };
         if !current
             .and_then(|facts| facts.root)
@@ -600,6 +625,7 @@ mod native {
             )
             .map_err(|_| unavailable())?;
             let entry = Rc::new(Entry {
+                extension,
                 actor,
                 root: root_dir,
                 authority,
@@ -665,6 +691,7 @@ mod native {
         assert_eq!(live["status"], "running");
         let key = ("extension:tools".into(), "session".into());
         let entry = Rc::new(Entry {
+            extension: Some("tools".into()),
             actor,
             root: root.clone(),
             scratch: root.clone(),
@@ -673,8 +700,21 @@ mod native {
         });
         let shells = Shells::default();
         shells.0.borrow_mut().insert(key.clone(), entry.clone());
+        let list = shells.work("session", WorkCall::Tasks).await.unwrap();
+        assert_eq!(list["tasks"][0]["origin"]["extension"], "tools");
+        let task = shells
+            .work(
+                "session",
+                WorkCall::Task {
+                    id: list["tasks"][0]["id"].as_str().unwrap().into(),
+                    include_record: false,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(task["task"]["origin"], list["tasks"][0]["origin"]);
         let ttl = Duration::from_millis(IDLE_MS.unsigned_abs());
-        let future = now.checked_add(ttl).unwrap();
+        let future = entry.used.get().checked_add(ttl).unwrap();
         shells.sweep_idle(future, ttl).await;
         assert!(shells.0.borrow().contains_key(&key));
         drop(entry);

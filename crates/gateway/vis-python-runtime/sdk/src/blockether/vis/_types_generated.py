@@ -3520,6 +3520,7 @@ TaskState: TypeAlias = Literal["running", "done", "failed", "cancelled"]
 class TaskOrigin(TypedDict):
     turn: NotRequired[int | None]
     iteration: NotRequired[int | None]
+    extension: NotRequired[str]
     block: NotRequired[str]
 
 

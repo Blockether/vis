@@ -185,6 +185,11 @@ impl Runtime {
         self.team_effects(effects)
     }
 
+    pub(super) fn toggle_internal_tasks(&mut self, sid: &str) {
+        self.internal_tasks_sid =
+            (self.internal_tasks_sid.as_deref() != Some(sid)).then(|| sid.to_owned());
+    }
+
     pub fn open_background(&mut self, confirm: bool) -> Input {
         self.background_prefix = None;
         if self.team.popover.open && !confirm {
@@ -232,6 +237,11 @@ impl Runtime {
                         && let Action::Verb(verb) = &binding.action
                     {
                         if verb == "background-tasks" {
+                            return Some(self.open_background(false));
+                        }
+                        if verb == "toggle-internal-tasks" {
+                            let sid = self.background.sid.clone();
+                            self.toggle_internal_tasks(&sid);
                             return Some(self.open_background(false));
                         }
                         if verb == "background-stop-all" {

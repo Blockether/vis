@@ -68,6 +68,16 @@ async function mount(tasks: readonly BackgroundTask[], options: {
   return { cancelTask, onOpenView, push, registry };
 }
 
+it('hides an extension shell even after the settle delay', async () => {
+  await mount([{ ...row('t1', 'cargo', { kind: 'shell', started_at: 1 }), origin: { extension: 'vis-lang-rust' } }]);
+  expect(screen.queryByRole('button', { name: 'Tasks' })).toBeNull();
+  chord('i');
+  openPanel();
+  expect(panel()).toHaveTextContent('cargo');
+  chord('i');
+  expect(screen.queryByRole('button', { name: 'Tasks' })).toBeNull();
+});
+
 it('streams only the selected process and ignores late output after switching', async () => {
   let finish!: (lines: string[]) => void;
   const taskLog = vi.fn(async (_sid: string, id: string) => id === 't1'
@@ -211,6 +221,9 @@ it('keeps ended rows in place and retains the selected Task across arrivals and 
   expect(cancelTask).not.toHaveBeenCalled();
   expect(onOpenView).not.toHaveBeenCalled();
   expect(panel()).toHaveTextContent('This task keeps no output.');
+  push({ type: 'task.started', seq: 3, task: row('t4', 'Internal', {
+    kind: 'shell', detached: true, origin: { extension: 'vis-lang-rust' },
+  }) });
   chord('s');
   expect(within(panel()).getByRole('alert')).toHaveTextContent('Stop 2 tasks?');
   await act(async () => key('Enter'));

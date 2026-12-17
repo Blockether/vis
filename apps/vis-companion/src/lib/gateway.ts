@@ -1632,6 +1632,7 @@ export function sessionTeamFromWire(raw: unknown): SessionTeam | null {
 }
 
 export interface BackgroundTask {
+  origin?: { turn?: number | null; iteration?: number | null; block?: string; extension?: string };
   id: string;
   session_id: string;
   name: string;
@@ -1648,17 +1649,19 @@ export interface BackgroundTask {
 
 export function taskFromWire(raw: unknown): BackgroundTask | null {
   if (typeof raw !== 'object' || raw === null) return null;
-  const { id, session_id, name, kind, state, cancel_reason, view_ids, started_at, label, detached } = raw as Record<string, unknown>;
+  const { id, session_id, name, kind, state, cancel_reason, view_ids, started_at, label, detached, origin } = raw as Record<string, unknown>;
   if (typeof id !== 'string' || !id || typeof session_id !== 'string' || !session_id || typeof name !== 'string'
     || typeof kind !== 'string' || !taskSchema.$defs.kind.enum.includes(kind)
     || typeof state !== 'string' || !taskSchema.$defs.state.enum.includes(state)
     || (cancel_reason !== undefined && (typeof cancel_reason !== 'string' || !taskSchema.properties.cancel_reason.enum.includes(cancel_reason)))
     || !Array.isArray(view_ids) || !view_ids.every((id): id is string => typeof id === 'string')) return null;
+  const extension = origin && typeof origin === 'object' && 'extension' in origin ? origin.extension : undefined;
   const maxLabel = taskSchema.properties.label.maxLength;
   return {
     id, session_id, name, kind, state, cancel_reason, view_ids,
     ...(typeof started_at === 'number' && Number.isInteger(started_at) ? { started_at } : {}),
     ...(typeof label === 'string' && label && Array.from(label).length <= maxLabel ? { label } : {}),
+    ...(typeof extension === 'string' && extension ? { origin: { extension } } : {}),
     ...(typeof detached === 'boolean' ? { detached } : {}),
   };
 }

@@ -106,6 +106,14 @@ impl Runtime {
                 .live
                 .get(&session.id)
                 .is_some_and(|l| l.panes.iter().any(|p| p.placement() == "panel")),
+            "has-internal-tasks" => {
+                self.internal_tasks_sid.as_ref() == Some(&session.id)
+                    || session
+                        .tasks
+                        .rows
+                        .iter()
+                        .any(|row| row["origin"]["extension"].is_string())
+            }
             "has-background" => !self.background.rows.is_empty() || self.background.agent_count > 0,
             "has-images" => images(),
             "image-viewer" => {

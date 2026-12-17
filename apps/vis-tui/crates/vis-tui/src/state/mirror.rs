@@ -146,9 +146,10 @@ impl TaskState {
         }
     }
 
-    pub fn shown(&self, now_ms: u64) -> impl Iterator<Item = &Value> {
+    pub fn shown(&self, now_ms: u64, show_internal: bool) -> impl Iterator<Item = &Value> {
         self.rows.iter().filter(move |r| {
             r["kind"] != "subagent"
+                && (show_internal || !r["origin"]["extension"].is_string())
                 && (r["detached"] == true
                     || r["started_at"]
                         .as_u64()

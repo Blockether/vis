@@ -325,6 +325,14 @@
           "x-vis-show-when": "has-background"
         },
         {
+          "const": "toggle-internal-tasks",
+          "title": "internal tasks",
+          "description": "Show or hide extension processes in background tasks",
+          "x-vis-key": "i",
+          "x-vis-group": "view",
+          "x-vis-show-when": "has-internal-tasks"
+        },
+        {
           "const": "background-stop-all",
           "title": "stop all",
           "description": "Stop all background work and the subagents of this session",
@@ -466,6 +474,10 @@
         {
           "const": "child-session",
           "description": "The session is a subagent session."
+        },
+        {
+          "const": "has-internal-tasks",
+          "description": "The session has extension processes or the internal task filter is on."
         },
         {
           "const": "has-background",
