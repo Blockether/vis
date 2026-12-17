@@ -112,7 +112,8 @@ export function UsageBar({ client, sessionId, onManage }: {
             {failed.map((provider) => (
               <p key={provider.id} className="px-4 py-2 text-warn">{provider.label}: usage unavailable</p>
             ))}
-            {err ? <p role="alert" className="px-4 py-3 text-err">{err.text}</p> : !rows.length ? (
+            {err && <p role="alert" className="px-4 py-3 text-err">{err.text}</p>}
+            {!rows.length && !err ? (
               <p className="px-4 py-3 text-muted">{providers ? 'No usage limits reported.' : 'Loading usage…'}</p>
             ) : rows.map(({ provider, lowest, stale }) => {
               const reset = lowest?.row.window?.resets_at_ms;

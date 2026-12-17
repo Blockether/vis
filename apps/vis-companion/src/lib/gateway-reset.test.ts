@@ -112,6 +112,8 @@ it('scopes live limits updates to the gateway and detaches subscribers', async (
     await client.providerLimits('openai-codex');
     expect(receive).toHaveBeenCalledWith('openai-codex', report);
     expect(other).not.toHaveBeenCalled();
+    await client.providerLimits('alibaba-token-plan', undefined, 'another-session');
+    expect(receive).toHaveBeenCalledTimes(1);
     stop();
     await client.providerLimits('openai-codex');
     expect(receive).toHaveBeenCalledTimes(1);

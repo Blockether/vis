@@ -4163,21 +4163,22 @@ export class GatewayClient {
     );
     const limits = response.report ?? {};
     this.mergeCachedProvider(providerId, { limits }, contextSessionId);
-    for (const receive of providerLimitsListeners.get(this.base) ?? []) receive(providerId, limits);
+    for (const receive of providerLimitsListeners.get(routerKey(this.base, contextSessionId)) ?? []) receive(providerId, limits);
     return limits;
   }
 
   /** Share live quota reads with mounted provider views on this gateway. */
-  onProviderLimits(receive: (providerId: string, limits: ProviderLimits) => void): () => void {
-    let listeners = providerLimitsListeners.get(this.base);
+  onProviderLimits(receive: (providerId: string, limits: ProviderLimits) => void, contextSessionId?: string): () => void {
+    const key = routerKey(this.base, contextSessionId);
+    let listeners = providerLimitsListeners.get(key);
     if (!listeners) {
       listeners = new Set();
-      providerLimitsListeners.set(this.base, listeners);
+      providerLimitsListeners.set(key, listeners);
     }
     listeners.add(receive);
     return () => {
       listeners.delete(receive);
-      if (!listeners.size) providerLimitsListeners.delete(this.base);
+      if (!listeners.size) providerLimitsListeners.delete(key);
     };
   }
 

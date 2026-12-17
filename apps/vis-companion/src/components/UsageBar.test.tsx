@@ -94,6 +94,18 @@ it('shows one compact row per provider with the reset for the lowest limit', asy
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
+it('keeps the previous percentage when the router fails', async () => {
+  vi.useFakeTimers();
+  const { router } = setup();
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  router.mockRejectedValueOnce(new Error('Offline'));
+  await act(async () => vi.advanceTimersByTimeAsync(180_000));
+  expect(screen.getByText('40%')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Usage' }));
+  expect(screen.getByText('Offline')).toBeTruthy();
+  expect(screen.getAllByText('40%')).toHaveLength(2);
+});
+
 it('refreshes in session context and keeps account management available without limits', async () => {
   vi.useFakeTimers();
   const { router, manage } = setup();

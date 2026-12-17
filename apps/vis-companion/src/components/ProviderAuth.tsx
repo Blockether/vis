@@ -369,6 +369,25 @@ export interface ProviderAuth extends ProviderFleet {
   setThinking: (provider: RouterProvider, setting: ThinkingSetting, value: string | null) => Promise<void>;
 }
 
+// A gateway restart can lose the last complete report while this view stays open.
+function keepQuota(previous: RouterProvider | undefined, row: RouterProvider): RouterProvider {
+  if (!previous || !['alibaba-token-plan', 'alibaba-coding-plan'].includes(row.id) ||
+      previous.base_url !== row.base_url || previous.status?.console !== row.status?.console ||
+      row.status?.is_authenticated === false) return row;
+  const old = previous.limits;
+  const next = row.limits;
+  if (!old?.dynamic?.limits?.length || !next || !['ok', 'error'].includes(next.status ?? '')) return row;
+  if (next.fetched_at_ms && old.fetched_at_ms && next.fetched_at_ms < old.fetched_at_ms) {
+    return { ...row, limits: old };
+  }
+  if (next.status === 'ok' && old.dynamic.limits.every(prior => next.dynamic?.limits?.some(
+    item => item.id === prior.id && (!prior.window?.resets_at_ms || item.window?.resets_at_ms),
+  ))) return row;
+  return { ...row, limits: { ...old, dynamic: {
+    ...old.dynamic, note: 'Showing the last known usage; the refresh failed or was incomplete.',
+  } } };
+}
+
 /**
  * The gateway's provider fleet, READ-only: every provider with its live auth
  * verdict, models, and quota report, plus the banners and the reload that keep
@@ -402,23 +421,31 @@ export function useProviderFleet(
     [],
   );
 
+  const generation = useRef(0);
+  useEffect(() => {
+    setProviders(client.cachedRouter(contextSessionId));
+    setErr(null);
+    return () => { generation.current++; };
+  }, [client, contextSessionId, setErr]);
+  const publish = useCallback((rows: RouterProvider[]) => {
+    setProviders(previous => rows.map(row => keepQuota(previous?.find(p => p.id === row.id), row)));
+    setErr(null);
+  }, [setErr]);
   const reload = useCallback(
     async (signal?: AbortSignal, opts?: { force?: boolean; live?: boolean }) => {
+      const request = ++generation.current;
       const options = contextSessionId ? { ...opts, contextSessionId } : opts;
       try {
         const rows = await client.router(signal, options);
-        if (signal) {
-          if (signal.aborted) return;
-        }
-        setProviders(rows);
-        setErr(null);
+        if (signal?.aborted || request !== generation.current) return;
+        publish(rows);
       } catch (e) {
-        if (signal?.aborted) return;
+        if (signal?.aborted || request !== generation.current) return;
         setErr((e as Error).message);
-        setProviders([]);
+        setProviders(previous => previous ?? []);
       }
     },
-    [client, contextSessionId, setErr, setProviders],
+    [client, contextSessionId, setErr, publish],
   );
 
   const refresh = useCallback(async () => {
@@ -450,6 +477,8 @@ export function useProviderFleet(
                 },
               };
             }
+            const updated = keepQuota(row, { ...row, limits });
+            if (updated.limits !== limits) return updated;
             if (limits.status === 'ok') {
               return {
                 ...row,
@@ -463,11 +492,11 @@ export function useProviderFleet(
                 },
               };
             }
-            return { ...row, limits };
+            return updated;
           }) ?? rows,
         );
-      }),
-    [client],
+      }, contextSessionId),
+    [client, contextSessionId],
   );
 
   useEffect(() => {
@@ -487,10 +516,10 @@ export function useProviderFleet(
           void reload();
           return;
         }
-        setProviders(rows);
-        setErr(null);
+        generation.current++;
+        publish(rows);
       }),
-    [client, contextSessionId, reload, setErr],
+    [client, contextSessionId, reload, publish],
   );
 
   return {
