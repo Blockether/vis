@@ -117,7 +117,7 @@ test('the same accessible badge appears on cards, detail pages and verified prev
     const badge = fragment.querySelector('.official-badge');
     expect(badge.textContent).toBe('Official');
     expect(badge.title).toBe('Published and maintained by the Vis team');
-    expect(badge.querySelector('svg').getAttribute('aria-hidden')).toBe('true');
+    expect(badge.children).toHaveLength(0);
   }
   expect(
     JSDOM.fragment(detailHTML(official)).querySelector('.security-note').textContent,
@@ -138,12 +138,10 @@ test('cards show the repository name and badge, then owner and version, then sta
   expect(card.querySelector('.card-top, .version')).toBeNull();
   const stars = card.querySelector('.card-meta > .card-stars');
   expect(stars.textContent).toBe('1.2K stars');
-  expect(stars.querySelector('svg').getAttribute('aria-hidden')).toBe('true');
-  expect(stars.querySelector('.sr-only').textContent).toBe(' stars');
+  expect(card.querySelector('svg, img, .sr-only')).toBeNull();
   const downloads = stars.nextElementSibling;
   expect(downloads.className).toBe('card-downloads');
   expect(downloads.textContent).toBe('56.8K downloads');
-  expect(downloads.querySelector('svg').getAttribute('aria-hidden')).toBe('true');
   expect(downloads.nextElementSibling.textContent).toMatch(/^Updated /);
   const missing = JSDOM.fragment(cardsHTML([{ ...official, downloads: undefined }], filters()));
   expect(missing.querySelector('.card-downloads').textContent).toBe('0 downloads');

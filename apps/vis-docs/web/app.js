@@ -16,6 +16,7 @@ export { installCommand } from './render.js';
 import { catalogMetadata, extensionPath } from './discovery.js';
 import { mountCommunity } from './community.js';
 import { loadTurnstile } from './turnstile.js';
+import { mountTheme } from '../../../resources/vis-docs/assets/theme.js';
 import { mountSelects } from '../../../resources/vis-docs/assets/select.js';
 /** README code only: the install command carries its own tokens. Prism loads before this module. */
 const highlight = (node) => window.Prism?.highlightAllUnder(node);
@@ -28,6 +29,7 @@ export function mount(container, request = fetch, initial) {
   const $ = (selector) => container.querySelector(selector);
   if (!$('#catalog-page'))
     container.innerHTML = shellHTML(initial || { search: window.location.search });
+  mountTheme(container);
   const dropdowns = mountSelects(container);
   let state = filters(window.location.search),
     items = initial?.items || [],

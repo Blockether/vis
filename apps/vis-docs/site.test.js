@@ -11,6 +11,27 @@ import { manualRedirects } from './manual-redirects.mjs';
 import { installerPath } from '../vis-companion/scripts/version.mjs';
 
 const htmlFiles = readdirSync('dist').filter((file) => file.endsWith('.html'));
+test('Getting Started links to real steps and keeps advanced guides reachable', () => {
+  const home = new JSDOM(readFileSync('dist/index.html', 'utf8'));
+  const start = new JSDOM(readFileSync('dist/quickstart.html', 'utf8'));
+  try {
+    const nav = home.window.document.querySelector('.nav');
+    expect([...nav.querySelectorAll(':scope > a')].map((a) => a.textContent)).toEqual([
+      'Overview', 'Installation', 'First session', 'Connect Companion', 'Extensions', 'Extension Center',
+    ]);
+    for (const step of nav.querySelectorAll('[data-step]')) {
+      const [page, id] = step.getAttribute('href').split('#');
+      expect(page).toBe('quickstart.html');
+      expect(start.window.document.getElementById(id)?.tagName).toBe('H2');
+    }
+    expect(nav.querySelector('.more-guides').open).toBe(false);
+    expect(nav.querySelector('.more-guides a[href="python-sdk.html"]')).not.toBeNull();
+  } finally {
+    home.window.close();
+    start.window.close();
+  }
+});
+
 const stage = '../../target/docs-runtime-packages';
 const runtimePages = readdirSync(stage).flatMap((dir) => {
   const manifest = JSON.parse(readFileSync(`${stage}/${dir}/vis-runtime.json`, 'utf8'));

@@ -145,11 +145,11 @@ export function catalogFiltersHTML(items, state) {
     'data-catalog-filter="official"',
   );
   const tags = [...new Set(items.flatMap(extensionTags))].sort((a, b) => a.localeCompare(b));
-  return `<nav class="nav" aria-label="Extensions"><div class="nav-sec">Extensions</div>${all}${official}</nav>${tags.length ? `<nav class="nav" aria-label="Extension tags"><div class="nav-sec">Tags</div>${tags.map((tag) => filterLink(tag, count({ tag }), { tag: state.tag === tag ? '' : tag }, state.tag === tag, `data-catalog-filter="tag" data-tag="${escapeHTML(tag)}"`)).join('')}</nav>` : ''}`;
+  return `<nav class="nav" aria-label="Extensions"><div class="nav-sec">Extensions</div>${all}${official}</nav>${tags.length ? `<nav class="nav" aria-label="Extension tags"><details class="nav-grp" open><summary class="nav-sec">Tags</summary>${tags.map((tag) => filterLink(tag, count({ tag }), { tag: state.tag === tag ? '' : tag }, state.tag === tag, `data-catalog-filter="tag" data-tag="${escapeHTML(tag)}"`)).join('')}</details></nav>` : ''}`;
 }
 function officialBadgeHTML(item) {
   return isOfficialExtension(item)
-    ? '<span class="official-badge" title="Published and maintained by the Vis team"><svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="currentColor"/><path d="m7.5 12.5 3 3 6-6.5" fill="none" stroke="#fff" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/></svg>Official</span>'
+    ? '<span class="official-badge" title="Published and maintained by the Vis team">Official</span>'
     : '';
 }
 function tagsHTML(item) {
@@ -158,10 +158,6 @@ function tagsHTML(item) {
     ? `<ul class="extension-tags" aria-label="Tags">${tags.map((tag) => `<li class="extension-tag">${escapeHTML(tag)}</li>`).join('')}</ul>`
     : '';
 }
-const starIcon =
-  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.9.9-4.25 4.1 1 5.8L12 16.9l-5.25 2.7 1-5.8L3.5 9.7l5.9-.9z"/></svg>';
-const downloadIcon =
-  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14"/></svg>';
 const compactNumber = new Intl.NumberFormat('en', {
   notation: 'compact',
   maximumFractionDigits: 1,
@@ -174,7 +170,7 @@ export function cardsHTML(items, state) {
     .map((item) => {
       const name = extensionName(item);
       const separator = name.indexOf('/');
-      return `<article class="extension-card" data-name="${escapeHTML(name)}"><a class="card-main" href="${escapeHTML(extensionPath(item))}${filterURL(state).slice('/extensions/'.length)}"><div class="extension-title"><h3>${escapeHTML(name.slice(separator + 1))}</h3>${officialBadgeHTML(item)}</div><p class="card-publisher">${escapeHTML(name.slice(0, separator))} · v${escapeHTML(item.version)}</p><p class="card-description">${escapeHTML(item.description)}</p></a>${tagsHTML(item)}<div class="card-meta"><span class="card-stars">${starIcon}${escapeHTML(compactNumber.format(item.stars))}<span class="sr-only"> stars</span></span><span class="card-downloads">${downloadIcon}${escapeHTML(compactNumber.format(item.downloads ?? 0))}<span class="sr-only"> downloads</span></span><span>Updated ${dateLabel(item.updated_at)}</span></div></article>`;
+      return `<article class="extension-card" data-name="${escapeHTML(name)}"><a class="card-main" href="${escapeHTML(extensionPath(item))}${filterURL(state).slice('/extensions/'.length)}"><div class="extension-title"><h3>${escapeHTML(name.slice(separator + 1))}</h3>${officialBadgeHTML(item)}</div><p class="card-publisher">${escapeHTML(name.slice(0, separator))} · v${escapeHTML(item.version)}</p><p class="card-description">${escapeHTML(item.description)}</p></a>${tagsHTML(item)}<div class="card-meta"><span class="card-stars">${escapeHTML(compactNumber.format(item.stars))} star${item.stars === 1 ? '' : 's'}</span><span class="card-downloads">${escapeHTML(compactNumber.format(item.downloads ?? 0))} download${item.downloads === 1 ? '' : 's'}</span><span>Updated ${dateLabel(item.updated_at)}</span></div></article>`;
     })
     .join('');
 }
@@ -269,5 +265,5 @@ export function renderPage(data) {
     /[<>&\u2028\u2029]/g,
     (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'),
   );
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="color-scheme" content="light">${catalogMetadata(data)}<link rel="preload" href="/assets/fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/assets/theme.css"><link rel="stylesheet" href="/assets/catalog.css"></head><body><div id="app">${shellHTML(data)}</div><script id="catalog-data" type="application/json">${initial}</script><script src="/assets/prism.min.js" defer></script><script type="module" src="/assets/app.js"></script></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="color-scheme" content="light dark">${catalogMetadata(data)}<link rel="preload" href="/assets/fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/assets/theme.css"><link rel="stylesheet" href="/assets/catalog.css"></head><body><div id="app">${shellHTML(data)}</div><script id="catalog-data" type="application/json">${initial}</script><script src="/assets/prism.min.js" defer></script><script type="module" src="/assets/app.js"></script></body></html>`;
 }

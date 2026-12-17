@@ -14,18 +14,24 @@
           "title": "Quickstart"
         },
         {
-          "blurb": "Why Vis exists: tools that replace reminders, Python that connects the steps, Activities that show the work, and one gateway for every device.",
-          "page": "rationale",
-          "title": "Rationale"
+          "blurb": "Install an extension for one project or for all your projects, reload edits, or package the extension to share it.",
+          "page": "extension-packages",
+          "title": "Installing and sharing extensions",
+          "label": "Extensions"
         }
       ],
-      "section": "Get started"
+      "section": "Getting Started"
     },
     {
       "groups": [
         {
           "group": "Use Vis",
           "pages": [
+            {
+              "blurb": "Why Vis exists: tools that replace reminders, Python that connects the steps, Activities that show the work, and one gateway for every device.",
+              "page": "rationale",
+              "title": "Rationale"
+            },
             {
               "blurb": "Send a follow-up or cancel a task while Vis works, and find, fork, organize, or export saved sessions.",
               "page": "sessions",
@@ -115,11 +121,6 @@
               "blurb": "Give Vis reusable instructions for reviews, releases, and other tasks, with scripts and templates.",
               "page": "skills",
               "title": "Skills"
-            },
-            {
-              "blurb": "Install an extension for one project or for all your projects, reload edits, or package the extension to share it.",
-              "page": "extension-packages",
-              "title": "Installing and sharing extensions"
             },
             {
               "blurb": "Give the web app your own name, logo, header links, and theme, on a gateway or in your own build.",
@@ -303,10 +304,15 @@
   ],
   "site": {
     "extension-center": {
-      "section": "Guides",
+      "section": "Getting Started",
       "title": "Extension Center"
     },
     "repo": "https://github.com/Blockether/vis",
-    "title": "Vis"
+    "title": "Vis",
+    "quickstart-links": {
+      "install": "Installation",
+      "first-session": "First session",
+      "connect-an-app": "Connect Companion"
+    }
   }
 }

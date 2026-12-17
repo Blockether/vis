@@ -1,6 +1,47 @@
 /* Both docs modes load the bundled highlighter before this script. */
 Prism.highlightAll();
 
+const steps = [...document.querySelectorAll('.nav [data-step]')];
+if (steps.length && steps[0].pathname === location.pathname) {
+  function markStep() {
+    const heading = document.getElementById(location.hash.slice(1));
+    const current = steps.findLast((step) => {
+      const section = document.getElementById(step.hash.slice(1));
+      return section === heading ||
+        (heading && (section.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING));
+    });
+    for (const step of steps) step.classList.toggle('active', step === (current || steps[0]));
+  }
+  markStep();
+  window.addEventListener('hashchange', markStep);
+}
+for (const step of steps) {
+  step.addEventListener('click', () => {
+    document.getElementById('navtoggle').checked = false;
+  });
+}
+
+for (const code of document.querySelectorAll('.content pre > code')) {
+  const pre = code.parentElement;
+  const block = document.createElement('div');
+  block.className = 'code-example';
+  const copy = document.createElement('button');
+  copy.type = 'button';
+  copy.textContent = 'Copy';
+  copy.setAttribute('aria-live', 'polite');
+  copy.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(code.textContent);
+      copy.textContent = 'Copied';
+    } catch {
+      copy.textContent = 'Copy failed';
+    }
+  };
+  copy.onblur = copy.onpointerleave = () => { copy.textContent = 'Copy'; };
+  pre.replaceWith(block);
+  block.append(pre, copy);
+}
+
 /* Scrolling and full-size image links still work without JavaScript. */
 for (const gallery of document.querySelectorAll('[data-screenshot-gallery]')) {
   const track = gallery.querySelector('.screenshot-gallery__track');

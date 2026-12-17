@@ -315,7 +315,18 @@ test('extension detail spacing overrides prose margins without changing README t
   expect($('.detail-heading .tag')).toBeNull();
   expect($('#source-link').href).toBe(item.source_url);
 });
-test('the Tags heading keeps the section gap below the Extensions filters', () => {
+test('theme changes keep the logo and saved palette in sync', () => {
+  const storage = { getItem: vi.fn(), setItem: vi.fn() };
+  vi.stubGlobal('localStorage', storage);
+  setup();
+  const button = $('.theme-switch');
+  for (const [mode, media] of [['Light', 'not all'], ['Dark', 'all'], ['System', '(prefers-color-scheme: dark)']]) {
+    button.click();
+    expect(storage.setItem).toHaveBeenLastCalledWith('vis-docs-theme', mode);
+    expect($('.brand source').media).toBe(media);
+  }
+});
+test('Tags collapse independently below the Extensions filters', () => {
   document.body.innerHTML = shellHTML({ items: fixtures });
   const style = document.createElement('style');
   style.textContent =
@@ -327,6 +338,11 @@ test('the Tags heading keeps the section gap below the Extensions filters', () =
   expect([...headings].map((node) => node.textContent)).toEqual(['Extensions', 'Tags']);
   expect(window.getComputedStyle(headings[0]).marginTop).toBe('0px');
   expect(window.getComputedStyle(headings[1]).marginTop).toBe('1.6rem');
+  const tags = $('#catalog-filters [data-tag]').closest('details.nav-grp');
+  expect(tags.open).toBe(true);
+  headings[1].click();
+  expect(tags.open).toBe(false);
+  expect($('#catalog-filters [data-catalog-filter=official]').closest('details')).toBeNull();
 });
 test('detail page has GitHub source, a pinned subdirectory command and working back navigation', async () => {
   setup();

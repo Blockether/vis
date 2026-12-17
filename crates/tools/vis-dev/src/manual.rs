@@ -797,6 +797,7 @@ fn nav_html(site: &Site, active: &str, mode: Mode) -> String {
         }
     }
     let mut out = String::from("<nav class=\"nav\">");
+    let mut more = false;
     for section in sections {
         let pages: Vec<&Page> = site
             .pages
@@ -805,6 +806,23 @@ fn nav_html(site: &Site, active: &str, mode: Mode) -> String {
             .collect();
         if pages.is_empty() {
             continue;
+        }
+        if !more && !pages.iter().any(|page| page.intro) && site.pages.iter().any(|page| page.intro)
+        {
+            more = true;
+            let open = if site
+                .pages
+                .iter()
+                .any(|page| !page.intro && page.slug == active)
+            {
+                " open"
+            } else {
+                ""
+            };
+            let _ = write!(
+                out,
+                "<details class=\"more-guides\"{open}><summary>More guides</summary>"
+            );
         }
         if let Some(section) = section {
             let _ = write!(out, "<div class=\"nav-sec\">{}</div>", esc(section));
@@ -833,6 +851,22 @@ fn nav_html(site: &Site, active: &str, mode: Mode) -> String {
                 );
             }
             for page in run {
+                if page.slug == "quickstart"
+                    && let Some(links) = site.info.get("quickstart-links")
+                {
+                    for heading in &page.toc {
+                        if let Some(label) = string(links, &heading.id) {
+                            let _ = write!(
+                                out,
+                                "<a data-step href=\"{}#{}\">{}</a>",
+                                mode.href(&page.slug),
+                                heading.id,
+                                esc(&label)
+                            );
+                        }
+                    }
+                    continue;
+                }
                 let class = if page.slug == active {
                     " class=\"active\""
                 } else {
@@ -857,6 +891,9 @@ fn nav_html(site: &Site, active: &str, mode: Mode) -> String {
         {
             let _ = write!(out, "<a href=\"/extensions/\">{}</a>", esc(title));
         }
+    }
+    if more {
+        out.push_str("</details>");
     }
     out.push_str("</nav>");
     out
