@@ -51,7 +51,10 @@ describe('Council reply', () => {
     expect(preview).toHaveTextContent('T3');
     expect(preview).toHaveTextContent('Kept.');
     expect(screen.getByRole('dialog')).not.toHaveTextContent('Open Anti injection');
-    fireEvent.click(screen.getByRole('button', { name: 'Anti injection' }));
+    const sender = screen.getByRole('button', { name: 'Anti injection' });
+    expect(sender.querySelector('svg')).toBeNull();
+    expect(sender).toHaveClass('italic');
+    fireEvent.click(sender);
     expect(open).toHaveBeenCalledWith('anti');
   });
 
@@ -74,7 +77,7 @@ describe('Council reply', () => {
       expect(reply.querySelector('svg')).toHaveClass('lucide-reply');
       const sender = screen.getByRole('button', { name: 'Anti injection' });
       expect(sender.querySelector('svg')).toBeNull();
-      expect(sender).toHaveClass('max-sm:max-w-[16ch]', 'max-sm:font-normal');
+      expect(sender).toHaveClass('max-sm:max-w-[16ch]', 'font-normal');
       const fork = screen.getByRole('button', { name: 'Fork from this turn' });
       expect(fork).toHaveTextContent(/^$/);
       expect(screen.getByRole('button', { name: 'Copy message' })).toHaveClass(

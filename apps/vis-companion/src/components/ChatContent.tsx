@@ -6074,11 +6074,10 @@ function CouncilReply({ turn, client, compact }: { turn: TranscriptTurn; client?
           <Button variant="plain" nativeClick
             type="button"
             title={sender.full}
-            className="ml-0.5 inline-flex min-w-0 items-center gap-1 font-semibold max-sm:max-w-[16ch] max-sm:font-normal max-sm:text-[0.95em] text-accent-ink hover:underline focus-visible:outline-accent"
+            className="ml-0.5 inline-flex min-w-0 items-center font-normal italic max-sm:max-w-[16ch] max-sm:text-[0.95em] text-accent-ink hover:underline focus-visible:outline-accent"
             onClick={() => openSession(sid)}
           >
             <span className="truncate">{compact ? sender.full : sender.short}</span>
-            {!compact && <ArrowOutIcon className="size-3" />}
           </Button>
           {!compact && client && <CouncilStatus key={sid} client={client} sid={sid} />}
         </>
