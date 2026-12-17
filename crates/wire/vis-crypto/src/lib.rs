@@ -4,6 +4,7 @@
 
 mod canonical;
 pub use canonical::canonicalize;
+pub mod delegation;
 pub mod genesis;
 pub mod jws;
 

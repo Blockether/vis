@@ -1,0 +1,184 @@
+//! One signed grant at the genesis key epoch. The caller pins the parties and
+//! exact terms independently. A checked link is not an authorization decision:
+//! trust the root, check the full chain and refresh revocation before use.
+use crate::genesis::{Genesis, Kind};
+use crate::jws::{Context, Invalid, Purpose, SigningPair};
+use base64ct::{Base64UrlUnpadded as Url, Encoding};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+
+/// One exact resource/action pair. No wildcard or prefix matching.
+#[derive(Clone, Copy, Debug)]
+pub struct Right<'a> {
+    pub resource: [u8; 32],
+    pub action: &'a str,
+    pub delegable: bool,
+}
+
+impl Right<'_> {
+    fn key(&self) -> (&[u8; 32], &str) {
+        (&self.resource, self.action)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Grant<'a> {
+    pub issuer: &'a Genesis,
+    pub subject: &'a Genesis,
+    pub audience: &'a Genesis,
+    /// A fresh value per issuance, retained for retries.
+    pub nonce: [u8; 32],
+    pub issued_at: u64,
+    pub expires_at: u64,
+    /// Remaining hops, not counting this grant.
+    pub depth: u8,
+    /// Sorted by raw resource bytes then ASCII action, without duplicates.
+    pub rights: &'a [Right<'a>],
+}
+
+/// Signature-checked terms and digest of the canonical body, not the JWS.
+#[derive(Debug)]
+pub struct Checked<'a> {
+    grant: Grant<'a>,
+    id: [u8; 32],
+}
+
+impl Checked<'_> {
+    pub fn id(&self) -> &[u8; 32] {
+        &self.id
+    }
+}
+
+// Keep fields in canonical order. Strings are restricted to ASCII tokens.
+#[derive(Serialize)]
+struct Body<'a> {
+    audience: String,
+    depth: u8,
+    expires_at: u64,
+    issued_at: u64,
+    issuer: String,
+    nonce: String,
+    parent: Option<String>,
+    rights: Vec<Entry<'a>>,
+    subject: String,
+}
+
+#[derive(Serialize)]
+struct Entry<'a> {
+    action: &'a str,
+    delegable: bool,
+    resource: String,
+}
+
+impl<'a> Grant<'a> {
+    fn context(&self) -> Context {
+        Context {
+            signer: self.issuer.id(),
+            epoch: 0,
+            purpose: Purpose::Delegation,
+        }
+    }
+
+    fn validate(&self, now: u64) -> Result<(), Invalid> {
+        if self.audience.kind() != Kind::Gateway
+            || self.issuer.id() == self.subject.id()
+            || self.issued_at > now
+            || now >= self.expires_at
+            || self.expires_at > 9_007_199_254_740_991
+            || !(1..=128).contains(&self.rights.len())
+            || (self.depth > 0) != self.rights.iter().any(|r| r.delegable)
+        {
+            return Err(Invalid);
+        }
+        let mut previous = None;
+        for right in self.rights {
+            if !(1..=64).contains(&right.action.len())
+                || !right.action.bytes().all(|b| {
+                    b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.' | b'_')
+                })
+                || previous.is_some_and(|key| key >= right.key())
+            {
+                return Err(Invalid);
+            }
+            previous = Some(right.key());
+        }
+        Ok(())
+    }
+
+    fn narrows(&self, parent: &Grant<'_>) -> bool {
+        self.issuer.id() == parent.subject.id()
+            && self.audience.id() == parent.audience.id()
+            && self.depth < parent.depth
+            && self.issued_at >= parent.issued_at
+            && self.expires_at <= parent.expires_at
+            && self.rights.iter().all(|right| {
+                parent
+                    .rights
+                    .iter()
+                    .any(|p| p.delegable && p.key() == right.key())
+            })
+    }
+
+    fn document(&self, now: u64, parent: Option<&Checked<'_>>) -> Result<Vec<u8>, Invalid> {
+        self.validate(now)?;
+        if parent.is_some_and(|p| !self.narrows(&p.grant)) {
+            return Err(Invalid);
+        }
+        let encode = |party: &Genesis| Url::encode_string(party.id().as_bytes());
+        let rights = self
+            .rights
+            .iter()
+            .map(|r| Entry {
+                action: r.action,
+                delegable: r.delegable,
+                resource: Url::encode_string(&r.resource),
+            })
+            .collect();
+        serde_json::to_vec(&Body {
+            audience: encode(self.audience),
+            depth: self.depth,
+            expires_at: self.expires_at,
+            issued_at: self.issued_at,
+            issuer: encode(self.issuer),
+            nonce: Url::encode_string(&self.nonce),
+            parent: parent.map(|p| Url::encode_string(p.id())),
+            rights,
+            subject: encode(self.subject),
+        })
+        .map_err(|_| Invalid)
+    }
+
+    /// None denotes a root claim, never a grant of root trust.
+    pub fn issue(
+        &self,
+        keys: &SigningPair,
+        now: u64,
+        parent: Option<&Checked<'_>>,
+    ) -> Result<Vec<u8>, Invalid> {
+        let document = self.document(now, parent)?;
+        let wire = keys.sign(self.context(), &document)?;
+        self.issuer
+            .identity()
+            .verify(self.context(), &document, &wire)?;
+        Ok(wire)
+    }
+
+    /// Verify both signatures against the expected terms and parent, not relay claims.
+    pub fn verify(
+        &self,
+        wire: &[u8],
+        now: u64,
+        parent: Option<&Checked<'_>>,
+    ) -> Result<Checked<'a>, Invalid> {
+        let document = self.document(now, parent)?;
+        self.issuer
+            .identity()
+            .verify(self.context(), &document, wire)?;
+        let id = Sha256::new()
+            .chain_update(b"vis:grant\0")
+            .chain_update(document)
+            .finalize()
+            .into();
+        Ok(Checked { grant: *self, id })
+    }
+}
