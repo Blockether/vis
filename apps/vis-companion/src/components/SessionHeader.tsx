@@ -19,6 +19,7 @@ import {
   CopyIcon,
   DotsIcon,
   DownloadIcon,
+  GoalIcon,
   LivePanelIcon,
   LogIcon,
   SearchIcon,
@@ -35,7 +36,7 @@ const GOAL_STATUS = Object.fromEntries(GOAL_STATUSES.map(({ status, title }) => 
 
 
 /** Active wall time includes tools; inactive goals keep their persisted duration. */
-function GoalTime({ goal }: { goal: SessionGoal }) {
+function GoalMark({ goal }: { goal: SessionGoal }) {
   const now = useClock(goal.status === 'active');
   const elapsed =
     goal.time_used_ms + (goal.status === 'active' ? Math.max(0, now - goal.updated_at) : 0);
@@ -43,7 +44,12 @@ function GoalTime({ goal }: { goal: SessionGoal }) {
   const hours = Math.floor(seconds / 3_600);
   const minutes = Math.floor(seconds / 60) % 60;
   const duration = `${hours ? `${hours}h ` : ''}${hours || minutes ? `${minutes}m ` : ''}${seconds % 60}s`;
-  return duration;
+  const label = `Goal: ${GOAL_STATUS[goal.status]} - ${duration}`;
+  return (
+    <sup role="img" title={label} aria-label={label} className="relative -top-1.5 ml-[3px] shrink-0">
+      <GoalIcon className={`size-2 ${goal.status === 'active' ? 'text-ok' : 'text-warn'}`} />
+    </sup>
+  );
 }
 
 /**
@@ -240,7 +246,7 @@ export function SessionHeader({
       <div
         className={`flex min-w-0 flex-1 flex-col justify-center ${backToParent && !navigation ? '' : 'pl-1 mouse:pl-4'} pr-1 mouse:pr-4 py-1 mouse:py-0`}
       >
-        <h1 className="truncate text-title font-semibold text-white mouse:text-body">
+        <h1 className="flex items-center text-title font-semibold text-white mouse:text-body">
           {/* A subagent session names its path from the leader instead of its title, and the
               path opens the parent session. */}
           {path && openParent ? (
@@ -258,23 +264,14 @@ export function SessionHeader({
               <PathStep step={path.self} />
             </Button>
           ) : (
-            model.title
+            <span className="truncate">{model.title}</span>
           )}
+          {goal && <GoalMark key={goal.id} goal={goal} />}
         </h1>
-        {(!model.connected || goal) && (
+        {!model.connected && (
           <div className="flex min-w-0 items-center gap-1.5 font-mono text-ui text-dialog-hint mouse:text-meta">
-            {!model.connected && (
-              <>
-                <span className="size-1.5 shrink-0 animate-pulse bg-turn-edge motion-reduce:animate-none" />
-                <span className="shrink-0">Reconnecting</span>
-                {goal && <span aria-hidden="true">|</span>}
-              </>
-            )}
-            {goal && (
-              <span className="min-w-0 truncate">
-                Goal: {GOAL_STATUS[goal.status]} - <GoalTime key={goal.id} goal={goal} />
-              </span>
-            )}
+            <span className="size-1.5 shrink-0 animate-pulse bg-turn-edge motion-reduce:animate-none" />
+            <span className="shrink-0">Reconnecting</span>
           </div>
         )}
       </div>

@@ -136,6 +136,7 @@ import {
   SquareSplitHorizontal,
   Star,
   SwatchBook,
+  Target,
   Trash2,
   TriangleAlert,
   Undo2,
@@ -238,6 +239,10 @@ export function ClearIcon({ className }: { className?: string }) {
  */
 export function SearchIcon({ className }: { className?: string }) {
   return <Mark icon={Search} className={className} />;
+}
+
+export function GoalIcon({ className }: { className?: string }) {
+  return <Mark icon={Target} className={className} />;
 }
 
 /** Prompts that run on a schedule or a webhook. */

@@ -151,11 +151,11 @@ describe('SessionHeader', () => {
       window.removeEventListener('keydown', below);
     }
   });
-  it('shows only status and time as text that opens nothing, without the objective', () => {
+  it('marks the title with a non-interactive goal icon instead of a status line', () => {
     const { rerender } = render(
       <SessionHeader model={model} commands={{ back: vi.fn(), toggleArtifacts: vi.fn() }} />,
     );
-    expect(screen.queryByText(/^Goal:/)).not.toBeInTheDocument();
+    expect(screen.queryByTitle(/^Goal:/)).not.toBeInTheDocument();
     const goal = {
       ...STORY_GOAL,
       objective: 'Verify a very long objective '.repeat(50),
@@ -167,8 +167,9 @@ describe('SessionHeader', () => {
         commands={{ back: vi.fn(), toggleArtifacts: vi.fn() }}
       />,
     );
-    const goalText = screen.getByText(/^Goal: Blocked/);
-    expect(goalText).toHaveTextContent(/^Goal: Blocked - 32s$/);
+    const goalText = within(screen.getByRole('heading')).getByRole('img', { name: /^Goal: Blocked/ });
+    expect(screen.queryByText(/^Goal:/)).toBeNull();
+    expect(goalText).toHaveAttribute('title', 'Goal: Blocked - 32s');
     expect(goalText.closest('button')).toBeNull();
     fireEvent.click(goalText);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -182,7 +183,7 @@ describe('SessionHeader', () => {
           commands={{ back: vi.fn(), toggleArtifacts: vi.fn() }}
         />,
       );
-      expect(screen.queryByText(/^Goal:/)).not.toBeInTheDocument();
+      expect(screen.queryByTitle(/^Goal:/)).not.toBeInTheDocument();
       unmount();
     }
   });
@@ -196,10 +197,10 @@ describe('SessionHeader', () => {
           commands={{ back: vi.fn(), toggleArtifacts: vi.fn() }}
         />,
       );
-      const goalText = () => screen.getByText(/^Goal:/);
-      expect(goalText()).toHaveTextContent('Goal: Active - 1h 2m 5s');
+      const goalText = () => screen.getByTitle(/^Goal:/).title;
+      expect(goalText()).toMatch('Goal: Active - 1h 2m 5s');
       act(() => vi.advanceTimersByTime(2_000));
-      expect(goalText()).toHaveTextContent('Goal: Active - 1h 2m 7s');
+      expect(goalText()).toMatch('Goal: Active - 1h 2m 7s');
       for (const status of [
         'paused',
         'blocked',
@@ -213,7 +214,7 @@ describe('SessionHeader', () => {
           />,
         );
         act(() => vi.advanceTimersByTime(5_000));
-        expect(goalText()).toHaveTextContent(/ - 1h 2m 7s$/);
+        expect(goalText()).toMatch(/ - 1h 2m 7s$/);
       }
       rerender(
         <SessionHeader
@@ -225,7 +226,7 @@ describe('SessionHeader', () => {
         />,
       );
       act(() => vi.advanceTimersByTime(1_000));
-      expect(goalText()).toHaveTextContent('Goal: Active - 1h 2m 8s');
+      expect(goalText()).toMatch('Goal: Active - 1h 2m 8s');
       rerender(
         <SessionHeader
           model={{
@@ -240,7 +241,7 @@ describe('SessionHeader', () => {
           commands={{ back: vi.fn(), toggleArtifacts: vi.fn() }}
         />,
       );
-      expect(goalText()).toHaveTextContent('Goal: Active - 0s');
+      expect(goalText()).toMatch('Goal: Active - 0s');
       unmount();
       expect(vi.getTimerCount()).toBe(0);
     } finally {
