@@ -137,7 +137,8 @@ impl extensions::Host for NativeExtensions {
     fn reload(&self, target: extensions::ReloadTarget) -> ApiFuture<'_, extensions::Reload> {
         match target {
             extensions::ReloadTarget::Session(sid) => Box::pin(self.runtime.reload_session(sid)),
-            extensions::ReloadTarget::Catalog(root) => self.runtime.reload_extensions(root),
+            extensions::ReloadTarget::Catalog(root) => self.runtime.reload_extensions(root, true),
+            extensions::ReloadTarget::Startup => self.runtime.reload_extensions(None, false),
         }
     }
 

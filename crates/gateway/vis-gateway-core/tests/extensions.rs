@@ -101,6 +101,7 @@ impl Host for Extensions {
                     report.loaded = 1;
                 }
                 ReloadTarget::Catalog(root) => assert!(root.is_none()),
+                ReloadTarget::Startup => {}
             }
             Ok(report)
         })

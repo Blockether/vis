@@ -674,4 +674,51 @@ mod tests {
             [None, Some(Path::new("/p2")), Some(Path::new("/p3"))]
         );
     }
+
+    #[tokio::test]
+    async fn startup_catalog_load_keeps_the_scope_a_turn_holds() {
+        let home = std::env::temp_dir().join(NativeRandom.uuid().unwrap());
+        fs::create_dir_all(&home).unwrap();
+        let (store, opened, worker) = NativeStore::start(":memory:".into(), home.clone()).unwrap();
+        opened.await.unwrap().unwrap();
+        let host = Installed {
+            store: store.clone(),
+            home: home.clone(),
+            configuration: Default::default(),
+            packages: Vec::new(),
+            _runtime_store: None,
+            resources: None,
+            resources_error: None,
+            active_prompts: Default::default(),
+            setting_catalogs: Default::default(),
+            shell_states: Default::default(),
+            skill_gates: Default::default(),
+            prompt_cache: Default::default(),
+            prompt_counter: Default::default(),
+            shells: Default::default(),
+            shell_context: Default::default(),
+            resource_cache: Default::default(),
+            gateway: RefCell::default(),
+            provider_scopes: Default::default(),
+            automation_runtimes: Default::default(),
+            extension_reload: Default::default(),
+            extension_scopes: Default::default(),
+            retained: Default::default(),
+        };
+        let held = row("turn", None, Instant::now());
+        let catalog = held.catalog.clone();
+        host.extension_scopes.rows.borrow_mut().push(held);
+        // The startup load ran while resumed turns held their scopes and stopped their hooks.
+        host.reload_extensions(None, false).await.unwrap();
+        assert!(Rc::ptr_eq(
+            &host.extension_scopes.rows.borrow()[0].catalog,
+            &catalog
+        ));
+        host.reload_extensions(None, true).await.unwrap();
+        assert!(host.extension_scopes.rows.borrow().is_empty());
+        drop(host);
+        drop(store);
+        worker.join().unwrap();
+        let _ = fs::remove_dir_all(home);
+    }
 }

@@ -216,9 +216,12 @@ impl Installed {
         super::extensions::release_worker_views(id);
     }
 
+    /// Load the extension catalog and sync automations. `revoke` first drops the
+    /// scopes, workers and views of `root_dir`; a turn that holds one loses its hooks.
     pub(super) fn reload_extensions<'a>(
         &'a self,
         root_dir: Option<String>,
+        revoke: bool,
     ) -> vis_gateway_core::services::ApiFuture<'a, vis_gateway_core::extensions::Reload> {
         Box::pin(async move {
             use super::extensions::directories;
@@ -243,15 +246,17 @@ impl Installed {
             .runtime()
             .map_err(|_| config_error())?;
             let root = root_dir.map(PathBuf::from);
-            self.retained.clear();
-            self.provider_scopes.invalidate(root.as_deref());
-            super::extensions::clear_loose_discovery();
-            let canonical = root.as_deref().and_then(|path| canonicalize(path).ok());
-            super::extensions::reload_worker_views(canonical.as_deref().or(root.as_deref()));
-            self.extension_scopes.reload(root.as_deref()).await;
-            let gateway = self.gateway.borrow().upgrade();
-            if let Some(gw) = &gateway {
-                gw.views().retire_extension_views(gw, None).await;
+            if revoke {
+                self.retained.clear();
+                self.provider_scopes.invalidate(root.as_deref());
+                super::extensions::clear_loose_discovery();
+                let canonical = root.as_deref().and_then(|path| canonicalize(path).ok());
+                super::extensions::reload_worker_views(canonical.as_deref().or(root.as_deref()));
+                self.extension_scopes.reload(root.as_deref()).await;
+                let gateway = self.gateway.borrow().upgrade();
+                if let Some(gw) = &gateway {
+                    gw.views().retire_extension_views(gw, None).await;
+                }
             }
             let (home, user) = host_roots(&self.home).map_err(|_| failed())?;
             let mut report = vis_gateway_core::extensions::Reload::default();

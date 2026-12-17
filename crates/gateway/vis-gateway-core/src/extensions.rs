@@ -11,6 +11,8 @@ pub mod packages;
 pub enum ReloadTarget {
     Session(String),
     Catalog(Option<String>),
+    /// Learn the global catalog at start. Revoke nothing: resumed turns already hold scopes.
+    Startup,
 }
 
 /// A session reload belongs only to that session's event stream.
@@ -27,7 +29,7 @@ pub async fn reload(
     })?;
     let sid = match &target {
         ReloadTarget::Session(sid) => Some(sid.clone()),
-        ReloadTarget::Catalog(_) => None,
+        ReloadTarget::Catalog(_) | ReloadTarget::Startup => None,
     };
     let report = g.services().extensions.reload(target).await?;
     g.services()

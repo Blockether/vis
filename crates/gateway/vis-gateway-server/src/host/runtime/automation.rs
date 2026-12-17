@@ -17,7 +17,8 @@ impl AutomationRunner for Installed {
         Box::pin(async move {
             if !self.automation_runtimes.borrow().contains_key(&owner.root) {
                 let root = (!owner.root.is_empty()).then(|| owner.root.clone());
-                let _ = self.reload_extensions(root).await;
+                // Only learn the catalog: sessions in this root may be mid-turn.
+                let _ = self.reload_extensions(root, false).await;
             }
             Ok(self
                 .automation_runtimes
