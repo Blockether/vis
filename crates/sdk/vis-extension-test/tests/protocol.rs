@@ -70,7 +70,11 @@ async fn services(cx: &CallContext, _: Empty) -> Result<()> {
     assert!(!format!("{text:?}").contains(text.expose_secret()));
     assert!(cx.secret_forget(handle).await?);
     let subscription = cx.bus_subscribe("example.*", Some(Scope::Session)).await?;
-    assert!(cx.bus_poll(&subscription, 50).await?.is_none());
+    assert!(
+        cx.bus_poll(&subscription, Duration::from_millis(50))
+            .await?
+            .is_none()
+    );
     assert!(cx.bus_close(subscription).await?);
     let attachment = cx
         .attach(

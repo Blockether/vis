@@ -151,12 +151,17 @@ impl CallContext {
             .await
     }
 
-    pub async fn input_poll(&self, input: &Input, wait_ms: u16) -> Result<Option<FormAnswer>> {
+    /// Wait up to `timeout` for the answer. The wire carries at most 65.535 seconds.
+    pub async fn input_poll(
+        &self,
+        input: &Input,
+        timeout: std::time::Duration,
+    ) -> Result<Option<FormAnswer>> {
         self.host_call(
             "input-cancel",
             InputRequest::Poll {
                 id: &input.id,
-                wait_ms,
+                wait_ms: u16::try_from(timeout.as_millis()).unwrap_or(u16::MAX),
             },
         )
         .await

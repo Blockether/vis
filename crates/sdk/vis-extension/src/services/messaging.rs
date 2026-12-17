@@ -146,17 +146,18 @@ impl CallContext {
             .await
     }
 
+    /// Wait up to `timeout` for a signal. The wire carries at most 65.535 seconds.
     pub async fn bus_poll(
         &self,
         subscription: &Subscription,
-        wait_ms: u16,
+        timeout: std::time::Duration,
     ) -> Result<Option<Signal>> {
         let reply: Polled = self
             .host_call(
                 "bus-subscribe",
                 Subscribe::Poll {
                     id: &subscription.id,
-                    wait_ms,
+                    wait_ms: u16::try_from(timeout.as_millis()).unwrap_or(u16::MAX),
                 },
             )
             .await?;
