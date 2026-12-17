@@ -98,6 +98,8 @@ import { HumanInputPrompt } from '../components/HumanInputPrompt';
 import { TranscriptOutline } from '../components/TranscriptOutline';
 import { PasteEditor } from '../components/PasteEditor';
 import { NativeRecorder } from '../components/NativeRecorder';
+import { JustifiedProse } from '../components/JustifiedProse';
+import { PROSE } from '../components/ui/text';
 import { ComposerEditor, type ComposerEditorElement } from '../components/ComposerEditor';
 import { type ComposerMark, type ComposerMarkCommands } from '../components/ComposerMarks';
 import { BackgroundTasks } from '../components/BackgroundTasks';
@@ -7307,14 +7309,16 @@ export function SessionScreen({
                 {showPrediction && (
                   <ButtonBase
                     type="button"
-                    className="app-focus-ring flex w-full items-center gap-2 border-b border-edge px-2.5 py-2 text-left text-muted hover:bg-hover mouse:py-1.5"
+                    className="app-focus-ring flex w-full items-center gap-2 border-b border-edge py-2 pr-5 pl-2.5 text-left text-muted hover:bg-hover mouse:py-1.5"
                     aria-label={`Suggestion: ${prediction}`}
                     title={prediction}
                     onClick={acceptPrediction}
                   >
                     <span className="min-w-0 flex-1 border-l-[3px] border-accent pl-2">
                       <span className="block text-chip font-semibold text-accent-ink">Suggestion</span>
-                      <span className="line-clamp-2 break-words text-ui italic leading-4 text-fg mouse:line-clamp-1">{prediction}</span>
+                      <JustifiedProse as="span" className={`${PROSE} line-clamp-2 break-words text-ui italic leading-4 text-fg mouse:line-clamp-1`}>
+                        {prediction}
+                      </JustifiedProse>
                     </span>
                     <kbd aria-hidden="true" className="hidden border border-edge px-1 text-chip mouse:inline">Tab</kbd>
                   </ButtonBase>

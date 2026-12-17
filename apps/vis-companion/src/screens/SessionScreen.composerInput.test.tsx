@@ -40,7 +40,8 @@ describe('native composer input', () => {
     expect(hint.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByText('Suggestion').parentElement).toHaveClass('border-accent');
     expect(hint.querySelector('svg')).toBeNull();
-    expect(screen.getByText(suggestion)).toHaveClass('italic', 'line-clamp-2', 'mouse:line-clamp-1');
+    expect(hint).toHaveClass('pr-5');
+    expect(screen.getByText(suggestion)).toHaveClass('text-justify', 'italic', 'line-clamp-2', 'mouse:line-clamp-1');
     expect(screen.getByText('Tab')).toHaveClass('hidden', 'mouse:inline');
     expect(composer.value).toBe('');
     if (method === 'Tab') fireEvent.keyDown(composer, { key: 'Tab' });
