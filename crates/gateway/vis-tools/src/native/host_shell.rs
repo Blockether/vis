@@ -39,7 +39,7 @@ impl HostShell {
             self.environment.as_ref(),
             caller,
             Path::new(&cwd.path),
-            &request.env,
+            request,
             self.scope.scratch.as_deref(),
         )?;
         Ok((cwd.path, env))
@@ -404,6 +404,7 @@ mod tests {
                 id: String::new(),
                 command: "for i in {1..100}; do if test -f go; then echo output; echo done > result; exit; fi; sleep .05; done".into(),
                 cwd: PathGrant { path: root.to_string_lossy().into_owned(), display: String::new() },
+                environment: crate::ShellEnvironment::Inherit,
                 env: Map::new(), jail_requests: Map::new(), tty: false, stdin: None, stdin_open: false,
                 args: Vec::new(), timeout_ms: None, timeout_secs: None,
             };
@@ -449,6 +450,7 @@ mod tests {
                 path: root_dir.to_string_lossy().into_owned(),
                 display: String::new(),
             },
+            environment: crate::ShellEnvironment::Inherit,
             env: Map::new(),
             jail_requests: Map::new(),
             tty: false,
@@ -458,6 +460,16 @@ mod tests {
             timeout_ms: None,
             timeout_secs: None,
         };
+        let mut clean = ShellRequest {
+            mode: crate::ShellMode::Program,
+            environment: crate::ShellEnvironment::Replace,
+            ..request("env")
+        };
+        assert_eq!(run(&shell, &caller, &clean, &log), "");
+        clean.env.insert("ONLY".into(), "a b".into());
+        assert_eq!(run(&shell, &caller, &clean, &log), "ONLY=a b\n");
+        clean.env.insert("LD_PRELOAD".into(), "blocked".into());
+        assert!(shell.prepare(&caller, &clean).is_err());
         let terminal = ShellRequest {
             tty: true,
             ..request("[ -t 0 ] && [ -t 1 ] && [ -t 2 ] && stty size")
@@ -525,6 +537,7 @@ mod tests {
                 path: cwd.to_string_lossy().into_owned(),
                 display: String::new(),
             },
+            environment: crate::ShellEnvironment::Inherit,
             env: Map::new(),
             jail_requests: Map::new(),
             tty: false,
@@ -610,6 +623,7 @@ mod tests {
                     path: root_dir.to_string_lossy().into_owned(),
                     display: String::new(),
                 },
+                environment: crate::ShellEnvironment::Inherit,
                 env: Map::new(),
                 jail_requests: Map::new(),
                 tty: false,

@@ -54,6 +54,7 @@ const PLATFORM: (&str, &str) = (
 #[derive(Default)]
 pub(super) struct LaunchPolicy {
     pub confined: bool,
+    pub explicit_env: bool,
     pub profile: Option<CString>,
     pub prefix: Vec<std::ffi::OsString>,
     pub proxy_port: u16,
@@ -181,7 +182,7 @@ impl Jail {
                 .chain(command.get_args())
                 .map(|v| v.as_bytes()),
         )?;
-        let env = child_env(command);
+        let env = child_env(command, policy.explicit_env);
         let env = blob(env.iter().map(Vec::as_slice))?;
         let mut result = [-1; 4];
         let mut error = [0u8; 4096];
@@ -352,7 +353,7 @@ fn abi_len(bytes: &[u8]) -> io::Result<c_int> {
     c_int::try_from(bytes.len()).map_err(|_| invalid("Jail argument list is too long"))
 }
 
-fn child_env(command: &Command) -> Vec<Vec<u8>> {
+fn child_env(command: &Command, explicit_env: bool) -> Vec<Vec<u8>> {
     // Command only exposes explicit assignments. Do not copy ambient values.
     let mut env = Vec::new();
     let mut assigned = HashSet::new();
@@ -361,10 +362,15 @@ fn child_env(command: &Command) -> Vec<Vec<u8>> {
         if blocked_env(key) {
             continue;
         }
-        assigned.insert(key.to_ascii_uppercase());
+        if !explicit_env {
+            assigned.insert(key.to_ascii_uppercase());
+        }
         if let Some(value) = value {
             env.push([key, b"=", value.as_bytes()].concat());
         }
+    }
+    if explicit_env {
+        return env;
     }
     for (key, value) in [
         ("npm_config_yes", "false"),
@@ -438,7 +444,19 @@ mod tests {
             .env_remove("GH_PROMPT_DISABLED")
             .env("NODE_OPTIONS", "explicit")
             .env("VIS_TEST_ENV", "explicit");
-        let env = child_env(&command);
+        assert_eq!(
+            child_env(&command, true)
+                .into_iter()
+                .collect::<HashSet<_>>(),
+            [
+                b"PIP_no_input=custom".to_vec(),
+                b"NODE_OPTIONS=explicit".to_vec(),
+                b"VIS_TEST_ENV=explicit".to_vec()
+            ]
+            .into_iter()
+            .collect()
+        );
+        let env = child_env(&command, false);
         assert_eq!(
             env.into_iter().collect::<HashSet<_>>(),
             [

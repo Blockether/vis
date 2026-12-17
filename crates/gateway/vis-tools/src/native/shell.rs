@@ -115,13 +115,17 @@ pub(crate) fn resolve(
     port: &dyn Environment,
     caller: &Caller,
     cwd: &Path,
-    delta: &Map<String, Value>,
+    request: &crate::ShellRequest,
     scratch: Option<&Path>,
 ) -> Result<BTreeMap<String, String>, Error> {
-    let mut env = port.base(caller, cwd)?;
+    let mut env = if request.environment == crate::ShellEnvironment::Inherit {
+        port.base(caller, cwd)?
+    } else {
+        BTreeMap::new()
+    };
     let refuse = |key: &str, reason: &str| Error::tool(format!("env {key}: {reason}"));
     let mut checked = Vec::new();
-    for (name, value) in delta {
+    for (name, value) in &request.env {
         let key = name.trim();
         let mut bytes = key.bytes();
         if !bytes
@@ -168,6 +172,9 @@ pub(crate) fn resolve(
         } else {
             env.remove(key);
         }
+    }
+    if request.environment == crate::ShellEnvironment::Replace {
+        return Ok(env);
     }
     for (key, value) in [
         ("TERM", "xterm-256color"),

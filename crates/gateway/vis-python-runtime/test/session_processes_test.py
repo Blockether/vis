@@ -1,4 +1,4 @@
-"""Subprocess environments sent to the additive shell API."""
+"""Subprocess communication and environments sent to the shell API."""
 
 import asyncio
 import base64
@@ -139,17 +139,21 @@ class ProcessCommunicationTest(unittest.TestCase):
 
 @patch.object(os, "environ", {"KEEP": "one", "CHANGE": "two"})
 class ProcessEnvironmentTest(unittest.TestCase):
-    def test_inheritance_and_overrides(self):
-        self.assertNotIn("env", options(None))
-        self.assertNotIn("env", options(os.environ.copy()))
-        env = {b"KEEP": b"one", "CHANGE": "three", "ADD": ""}
-        self.assertEqual(options(env)["env"], {"CHANGE": "three", "ADD": ""})
+    def test_inheritance_by_default(self):
+        self.assertEqual(options(None), {"argv": ["prog"]})
 
-    def test_replacement_is_refused_before_launch(self):
-        with patch.object(processes, "_call", side_effect=AssertionError("launched")):
-            for env in ({}, {"KEEP": "one"}, {"ADD": "three"}):
-                with self.subTest(env=env), self.assertRaisesRegex(ValueError, "os.environ"):
-                    processes.ShellPopen(["prog"], env=env)
+    def test_explicit_environment_replaces_inherited_variables(self):
+        for env in ({}, {"KEEP": "one"}, os.environ.copy(), {"ADD": "three"}):
+            with self.subTest(env=env):
+                self.assertEqual(
+                    options(env), {"argv": ["prog"], "inherit_env": False, "env": env}
+                )
+
+    def test_bytes_and_empty_values(self):
+        env = {b"KEEP": b"one", "CHANGE": "three", "ADD": ""}
+        self.assertEqual(
+            options(env)["env"], {"KEEP": "one", "CHANGE": "three", "ADD": ""}
+        )
 
     def test_shell_disabled_takes_priority(self):
         with patch.object(processes, "_call", None), self.assertRaisesRegex(RuntimeError, "shell commands are off"):

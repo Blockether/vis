@@ -1329,7 +1329,7 @@ impl crate::native::Launcher for JailedShell {
             self.environment.as_ref(),
             caller,
             Path::new(&cwd.path),
-            &request.env,
+            request,
             self.scope.scratch.as_deref(),
         )?;
         let program_files = std::env::var("ProgramFiles").ok();
@@ -1347,10 +1347,14 @@ impl crate::native::Launcher for JailedShell {
             .current_dir(plain(Path::new(&cwd.path)))
             .env_clear()
             .envs(env);
+        // The cwd is already plain. Only inherited environments get host account names.
+        if request.environment == crate::ShellEnvironment::Inherit {
+            command = plain_command(&command);
+        }
         let spawn = || -> io::Result<Spawned> {
             let mut jail =
                 open(&self.resources, &profile.read_write, &profile.read_only)?.seal()?;
-            let mut process = jail.spawn(&plain_command(&command), stdio(request.tty))?;
+            let mut process = jail.spawn(&command, stdio(request.tty))?;
             let input = process.stdin.take();
             let input = if request.tty || request.stdin_open || request.stdin.is_some() {
                 input.map(|stream| Box::new(stream) as Box<dyn Write + Send>)
@@ -1594,6 +1598,7 @@ mod tests {
                 path: root.to_string_lossy().into_owned(),
                 display: String::new(),
             },
+            environment: crate::ShellEnvironment::Inherit,
             env: serde_json::Map::new(),
             jail_requests: serde_json::Map::new(),
             tty: false,

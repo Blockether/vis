@@ -118,6 +118,7 @@ impl crate::native::Launcher for JailedShell {
                 self.egress.clone(),
             )
             .ok_or_else(|| Error::tool("The bash jail is not enabled."))?;
+        profile.explicit_env = request.environment == crate::ShellEnvironment::Replace;
         profile.landlock_shell = request.door == ShellDoor::Sandbox;
         for (kind, paths) in &request.jail_requests {
             if request.door != ShellDoor::JailedExtension {
@@ -157,7 +158,7 @@ impl crate::native::Launcher for JailedShell {
             self.environment.as_ref(),
             caller,
             Path::new(&cwd.path),
-            &request.env,
+            request,
             self.scope.scratch.as_deref(),
         )?;
         let command = shell::command(request, Path::new(&cwd.path), env)?;

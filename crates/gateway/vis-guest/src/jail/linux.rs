@@ -52,6 +52,7 @@ pub(super) fn compile(
 ) -> io::Result<LaunchPolicy> {
     let mut launch = LaunchPolicy {
         confined: true,
+        explicit_env: profile.explicit_env,
         ..LaunchPolicy::default()
     };
     let args = &mut launch.prefix;
@@ -185,7 +186,9 @@ pub(super) fn compile(
         bind(args, "--ro-bind-try", &bus, &bus);
         let mut address = OsString::from("unix:path=");
         address.push(bus);
-        command.env("DBUS_SESSION_BUS_ADDRESS", address);
+        if !profile.explicit_env {
+            command.env("DBUS_SESSION_BUS_ADDRESS", address);
+        }
     }
     launch.proxy_port = match profile.egress {
         Egress::Proxy { port, .. } if port > 0 => port,

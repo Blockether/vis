@@ -81,18 +81,11 @@ def _options(args, cwd, env, stdin, shell):
     if cwd is not None:
         options["cwd"] = os.fsdecode(os.fspath(cwd))
     if env is not None:
-        # Shell tasks inherit the gateway environment and can only apply overrides.
         requested = {os.fsdecode(k): os.fsdecode(v) for k, v in env.items()}
         if os.name == "nt":
             requested = {k.upper(): v for k, v in requested.items()}
-        if not requested or any(k not in requested for k in os.environ):
-            raise ValueError(
-                "Vis subprocesses cannot remove inherited variables. "
-                "Use env=None or start with os.environ.copy() and set overrides."
-            )
-        changed = {k: v for k, v in requested.items() if os.environ.get(k) != v}
-        if changed:
-            options["env"] = changed
+        options["inherit_env"] = False
+        options["env"] = requested
     if stdin == subprocess.PIPE:
         options["is_stdin_open"] = True
     elif hasattr(stdin, "read"):
@@ -258,6 +251,24 @@ class _Output(io.RawIOBase):
         return count
 
 
+def _launch_defaults(*, pass_fds=(), start_new_session=False, restore_signals=True,
+                     creationflags=0, startupinfo=None, group=None, extra_groups=None,
+                     user=None, umask=-1, pipesize=-1, process_group=None):
+    if (pass_fds or start_new_session or not restore_signals or creationflags
+            or startupinfo is not None or group is not None or extra_groups is not None
+            or user is not None or umask != -1 or pipesize != -1
+            or process_group not in (None, -1)):
+        raise ValueError("Unsupported subprocess launch options")
+
+
+def _signal_task(process, sig):
+    if sig == 0:
+        return
+    if sig not in (9, 15):
+        raise ValueError("Vis shell tasks support only termination signals")
+    process.kill()
+
+
 class ShellPopen:
     """A subprocess.Popen that runs the command as a Vis shell task."""
 
@@ -279,7 +290,9 @@ class ShellPopen:
         text=None,
         encoding=None,
         errors=None,
+        **launch,
     ):
+        _launch_defaults(**launch)
         if _call is None:
             raise RuntimeError(OFF)
         if executable is not None or preexec_fn is not None or not close_fds or rest:
@@ -425,8 +438,8 @@ class ShellPopen:
             for stream in (self.stdout, self.stderr)
         )
 
-    def send_signal(self, _signal):
-        self.kill()
+    def send_signal(self, sig):
+        _signal_task(self, sig)
 
     def kill(self):
         """Stop the shell task, also while the eval is being interrupted."""
@@ -574,13 +587,14 @@ class _AsyncProcess:
 
     terminate = kill
 
-    def send_signal(self, _signal):
-        self.kill()
+    def send_signal(self, sig):
+        _signal_task(self, sig)
 
 
 async def _create_async(
-    args, stdin, stdout, stderr, limit, *, shell, cwd=None, env=None
+    args, stdin, stdout, stderr, limit, *, shell, cwd=None, env=None, **launch
 ):
+    _launch_defaults(**launch)
     if _call_async is None:
         raise RuntimeError(OFF)
     if limit <= 0:

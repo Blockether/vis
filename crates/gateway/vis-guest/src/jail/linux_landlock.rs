@@ -42,11 +42,12 @@ pub(in crate::jail) fn compile(
     if let Some(rule) = profile.deny_exec.first() {
         return Err(refuse_rule("deny_exec", rule));
     }
-    if command.get_envs().all(|(name, _)| name != "TMPDIR") {
+    if !profile.explicit_env && command.get_envs().all(|(name, _)| name != "TMPDIR") {
         command.env("TMPDIR", temp);
     }
     Ok(LaunchPolicy {
         confined: true,
+        explicit_env: profile.explicit_env,
         profile: Some(encode(mode, grants)?),
         ..LaunchPolicy::default()
     })

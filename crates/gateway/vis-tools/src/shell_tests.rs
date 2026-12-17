@@ -395,6 +395,8 @@ fn bash_takes_stdin_bytes_a_terminal_flag_and_words() {
     for bad in [
         json!({"stdin": {"base64": "%%"}}),
         json!({"stdin": 3}),
+        json!({"inherit_env": "no"}),
+        json!({"inherit_env": null}),
         json!({"is_tty": "yes"}),
         json!({"is_stdin_open": "yes"}),
         json!({"args": ["ok", 1]}),
@@ -412,6 +414,7 @@ fn bash_takes_stdin_bytes_a_terminal_flag_and_words() {
     let request = process.request.borrow().clone().unwrap();
     assert_eq!(request.stdin.as_deref(), Some(&b"\0\xff\n"[..]));
     assert_eq!(request.args, ["a b", "$x"]);
+    assert!(request.environment == crate::ShellEnvironment::Inherit);
     assert!(!request.tty);
     let sent = tools.call(&owner, "send", args(json!([started]), json!({"text": "y"})));
     assert!(format!("{sent:?}").contains("stdin is closed"));
@@ -421,10 +424,12 @@ fn bash_takes_stdin_bytes_a_terminal_flag_and_words() {
         &owner,
         "bash",
         json!(["read x"]),
-        json!({"stdin": "x\n", "is_tty": true}),
+        json!({"stdin": "x\n", "is_tty": true, "inherit_env": false, "env": {"FOO": "bar"}}),
     );
     let request = process.request.borrow().clone().unwrap();
     assert_eq!(request.stdin.as_deref(), Some(&b"x\n"[..]));
+    assert!(request.environment == crate::ShellEnvironment::Replace);
+    assert_eq!(request.env["FOO"], "bar");
     assert!(request.tty && request.args.is_empty());
 }
 
@@ -912,9 +917,12 @@ fn detach_never_registers_a_task() {
     }
     assert!(processes.request.borrow().is_none());
     assert!(
-        matches!(launch(json!({"command":"run","detach":true})), Some(HostResult::Value { value }) if value == json!({"detached":true}))
+        matches!(launch(json!({"command":"run","detach":true,"inherit_env":true})), Some(HostResult::Value { value }) if value == json!({"detached":true}))
     );
-    assert_eq!(processes.request.borrow().as_ref().unwrap().command, "run");
+    let request = processes.request.borrow();
+    let request = request.as_ref().unwrap();
+    assert_eq!(request.command, "run");
+    assert!(request.environment == crate::ShellEnvironment::Inherit);
     assert_eq!(answered(&mut tools, &owner, "list", json!({})), json!([]));
 }
 

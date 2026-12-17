@@ -219,6 +219,7 @@ fn start(
     #[cfg(target_os = "macos")]
     let launch = LaunchPolicy {
         confined: true,
+        explicit_env: profile.explicit_env,
         profile: Some(seatbelt::compile(profile, &owner, home, temp).map_err(stage("compile profile"))?),
         ..LaunchPolicy::default()
     };

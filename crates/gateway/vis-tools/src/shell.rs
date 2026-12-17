@@ -22,6 +22,12 @@ pub enum ShellMode {
     Program,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ShellEnvironment {
+    Inherit,
+    Replace,
+}
+
 #[derive(Clone, Debug)]
 pub struct ShellRequest {
     /// A callback door granted by policy, not a value from the argument map.
@@ -30,6 +36,7 @@ pub struct ShellRequest {
     pub command: String,
     pub mode: ShellMode,
     pub cwd: PathGrant,
+    pub environment: ShellEnvironment,
     pub env: Map<String, Value>,
     pub jail_requests: Map<String, Value>,
     /// Run the command on a real terminal (a PTY or ConPTY, 40 rows by 120 columns).
@@ -562,12 +569,22 @@ fn launch(
             Some(Value::Bool(true)) => true,
             _ => return Err(Error::tool("detach must be a boolean.")),
         };
+    let inherit_env = match opts.remove("inherit_env") {
+        None => true,
+        Some(_) if opts.contains_key("op") => {
+            return Err(Error::tool("inherit_env only applies at launch."));
+        }
+        Some(Value::Bool(value)) => value,
+        Some(_) => return Err(Error::tool("bash: inherit_env must be a boolean.")),
+    };
     if detach
         && opts
             .keys()
             .any(|key| !matches!(key.as_str(), "command" | "cwd" | "args" | "env"))
     {
-        return Err(Error::tool("detach takes only command, cwd, args and env."));
+        return Err(Error::tool(
+            "detach takes only command, cwd, args, env and inherit_env.",
+        ));
     }
     let mode = command_mode(session, &mut opts)?;
     let attach = opts.get("op");
@@ -751,6 +768,11 @@ fn launch(
                 jail_requests,
                 command: command.into(),
                 cwd: grant,
+                environment: if inherit_env {
+                    ShellEnvironment::Inherit
+                } else {
+                    ShellEnvironment::Replace
+                },
                 env: opts
                     .get("env")
                     .and_then(Value::as_object)

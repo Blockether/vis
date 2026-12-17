@@ -65,6 +65,16 @@ class RuntimeMCPTest(unittest.TestCase):
                 "stderr=subprocess.STDOUT, timeout=5) == payload)",
                 "True",
             ))
+            cases.append((
+                "print(subprocess.check_output(['/usr/bin/env'], env={}, timeout=5) == b'')",
+                "True",
+            ))
+            cases.append((
+                "p = subprocess.Popen(['/bin/cat'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, "
+                "pass_fds=(), start_new_session=False, restore_signals=True)\n"
+                "p.send_signal(0)\nprint(p.communicate(b'alive', timeout=5)[0])",
+                "b'alive'",
+            ))
             for i, (code, expected) in enumerate(cases, 3):
                 with self.subTest(block=i):
                     result = send("tools/call", {"name": tool["name"], "arguments": {"code": code}}, i)
