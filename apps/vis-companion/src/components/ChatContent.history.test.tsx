@@ -109,6 +109,23 @@ describe('a windowed turn trace', () => {
     expect(fetchTrace).toHaveBeenCalledOnce();
   });
 
+  // User report: on return to a session, the newest turn painted from its eighth-last
+  // step and the steps above landed while the reader scrolled up to them.
+  it('reads earlier steps two screens before the reader reaches them', () => {
+    const margins: (string | undefined)[] = [];
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(_notify: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        margins.push(options?.rootMargin);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+      takeRecords() { return []; }
+    });
+    render(<AssistantMessage turn={turn} client={traceClient(vi.fn())} sid="s1" />);
+    expect(margins).toContain('200% 0px 0px 0px');
+  });
+
   it('can open an earlier trace without an intersection observer', async () => {
     vi.stubGlobal('IntersectionObserver', undefined);
     const turnTrace = vi.fn().mockResolvedValue([earliest, newest]);

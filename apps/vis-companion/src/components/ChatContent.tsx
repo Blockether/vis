@@ -5394,6 +5394,9 @@ type TurnTraceProps = Omit<ComponentProps<typeof IterationTrace>, 'iterations'> 
 };
 
 const NO_ITERATIONS: TranscriptIteration[] = [];
+// Read a turn's earlier steps while its mark is still two screens above the view,
+// so the last two screens are whole before the reader scrolls to them.
+const EARLIER_STEPS_REACH = '200% 0px 0px 0px';
 
 function TurnTrace(props: TurnTraceProps) {
   // A turn whose whole trace is here has no earlier steps to read: it skips the window's
@@ -5458,7 +5461,7 @@ function WindowedTurnTrace({ turn, searching, ...props }: TurnTraceProps) {
       (entries) => {
         if (watching && entries.some((entry) => entry.isIntersecting)) void reach.current();
       },
-      { root: scrollerOf(mark) },
+      { root: scrollerOf(mark), rootMargin: EARLIER_STEPS_REACH },
     );
     observer.observe(mark);
     return () => {
