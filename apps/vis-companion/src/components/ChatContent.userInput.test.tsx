@@ -8,11 +8,18 @@ import type { TranscriptIteration } from '../lib/types';
 
 it('renders a leading command beside a paste without changing the text', () => {
   const { container, rerender } = render(<UserMessage>{'/goal check \n````vis-paste\n[Pasted #2: 1 line, 4B]\ntest\n````\n now'}</UserMessage>);
-  expect(container.querySelector('[data-command]')?.textContent).toBe('/goal');
+  expect(container.querySelector('[data-command]')?.textContent).toBe('GOAL');
   expect(container.querySelector('[data-command] svg')).toHaveClass('size-[9px]');
   expect(container.querySelector('[data-paste] button')?.textContent).toContain('Pasted #2');
   rerender(<UserMessage>/goal check this</UserMessage>);
-  expect(container.querySelector('[data-search-text]')?.textContent).toBe('/goal check this');
+  const message = container.querySelector('[data-search-text]')!;
+  expect(message.textContent).toBe('GOAL check this');
+  const selection = window.getSelection()!;
+  selection.selectAllChildren(message);
+  const setData = vi.fn();
+  fireEvent.copy(message.querySelector('[data-command]')!, { clipboardData: { setData } });
+  selection.removeAllRanges();
+  expect(setData).toHaveBeenCalledWith('text/plain', '/goal check this');
   expect(container.querySelector('[data-command]')).not.toBeNull();
   rerender(<UserMessage>/goal/path and /goal</UserMessage>);
   expect(container.querySelector('[data-command]')).toBeNull();

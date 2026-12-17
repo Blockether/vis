@@ -177,7 +177,7 @@ const ROW_TAGS = new Set(['P', 'DIV']);
 /**
  * Copy a selection inside the parts of one user message with each closed paste written
  * out whole: the clipboard gets the pasted text, never its `[Pasted #N]` summary. A
- * selection that leaves the message bubble or touches no paste keeps the native copy.
+ * selection that leaves the message bubble or touches no chip keeps the native copy.
  */
 export function copyWithPastes(event: ClipboardEvent<HTMLElement>): void {
   const root = event.currentTarget;
@@ -186,8 +186,8 @@ export function copyWithPastes(event: ClipboardEvent<HTMLElement>): void {
   const range = selection.getRangeAt(0);
   // Selecting the whole bubble starts the range on the bubble, around the parts.
   if (!(root.parentElement ?? root).contains(range.commonAncestorContainer)) return;
-  const pastes = Array.from(root.querySelectorAll('[data-paste], [data-file-reference]'));
-  if (!pastes.some((paste) => range.intersectsNode(paste))) return;
+  const chips = Array.from(root.querySelectorAll('[data-paste], [data-file-reference], [data-command]'));
+  if (!chips.some((paste) => range.intersectsNode(paste))) return;
   let text = '';
   let hasRow = false;
   let afterBlock = false;
@@ -211,6 +211,7 @@ function selectedText(node: Node, range: Range): string {
     return text.slice(start, node === range.endContainer ? range.endOffset : text.length);
   }
   if (!(node instanceof Element)) return '';
+  if (node.hasAttribute('data-command')) return node.getAttribute('data-command') ?? '';
   if (node.hasAttribute('data-file-reference')) return node.getAttribute('data-file-reference') ?? '';
   // A paste chip, or any part of its label, stands for the whole paste.
   if (node.hasAttribute('data-paste')) return node.querySelector('code')?.textContent ?? '';

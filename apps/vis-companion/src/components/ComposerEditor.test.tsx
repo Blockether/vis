@@ -50,6 +50,7 @@ describe('ComposerEditor', () => {
   it('keeps command text on copy and unfolds it on Backspace', () => {
     const { editor } = mount('/goal do /goal');
     expect(editor.querySelectorAll('[data-command]')).toHaveLength(1);
+    expect(editor.querySelector('[data-command]')?.textContent).toBe('GOAL');
     editor.focus();
     editor.setSelectionRange(0, 5);
     const setData = vi.fn();
