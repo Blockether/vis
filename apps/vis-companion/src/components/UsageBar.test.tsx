@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { GatewayClient } from '../lib/gateway';
 import type { RouterProvider } from '../lib/types';
@@ -60,15 +60,16 @@ it('controls sleep from the footer and distinguishes mode from the system hold',
   const { status, save } = setup();
   const coffee = await screen.findByRole('button', { name: 'Keep computer awake' });
   fireEvent.click(coffee);
-  expect(await screen.findByText('Off · Inactive')).toBeTruthy();
-  expect(screen.getByRole('button', { name: /Off Allow normal system sleep behavior/, pressed: true })).toBeTruthy();
+  expect(await screen.findByRole('button', { name: /Off Allow normal system sleep behavior/, pressed: true })).toBeTruthy();
+  expect(coffee.title).toContain('Inactive');
   fireEvent.click(screen.getByText('Agent'));
   expect(save).toHaveBeenCalledWith('keep_awake', 'value', 'agent');
-  expect(await screen.findByText('Agent · Inactive')).toBeTruthy();
+  expect(await screen.findByRole('button', { name: /Agent Stay awake/, pressed: true })).toBeTruthy();
   fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
   status.mockResolvedValue({ keep_awake: 'active' });
   fireEvent.click(coffee);
-  expect(await screen.findByText('Agent · Active')).toBeTruthy();
+  await waitFor(() => expect(coffee.title).toContain('Active.'));
+  expect(await screen.findByRole('button', { name: /Agent Stay awake/, pressed: true })).toBeTruthy();
 });
 
 it('shows one compact row per provider with the reset for the lowest limit', async () => {

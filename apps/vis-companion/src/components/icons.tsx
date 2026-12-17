@@ -204,7 +204,7 @@ function Mark({
 export const MARK_NUDGE = 'translate-y-[2px]';
 
 export function KeepAwakeIcon() {
-  return <Mark icon={Coffee} className="size-3" />;
+  return <Mark icon={Coffee} className="size-4" />;
 }
 
 export function FolderIcon({ open }: { open: boolean }) {

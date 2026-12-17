@@ -87,21 +87,15 @@ export function KeepAwake({ client }: { client: GatewayClient }) {
         at={{ left: 0, bottom: 32 }} className="left-auto right-2 w-[min(20rem,calc(100vw-16px))] text-ui text-fg outline-none">
         <div className="flex min-h-10 shrink-0 items-center justify-between gap-2 border-b border-edge px-3 text-muted">
           <span className="font-medium text-fg">{label}</span>
-          <span role="status">{selected ? `${selected} · ${state}` : null}</span>
         </div>
         <div className="overflow-y-auto">
           {!selected && <p role="status" className="px-3 py-2 text-muted">{error || 'Loading…'}</p>}
           {selected && choices.map(([id, name, hint]) => (
             <ButtonBase key={id} type="button" aria-label={`${name} ${hint}`} aria-pressed={mode === id} disabled={saving}
-              className="app-focus-ring flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-hover aria-pressed:bg-hover"
+              className="group app-focus-ring flex w-full flex-col px-3 py-1.5 text-left hover:bg-hover aria-pressed:bg-accent aria-pressed:text-accent-foreground"
               onClick={() => void choose(id)}>
-              <span className="flex w-3 shrink-0 justify-center" aria-hidden="true">
-                {mode === id && <span className="size-1.5 rounded-full bg-current" />}
-              </span>
-              <span className="flex flex-col">
                 <span className="font-medium">{name}</span>
-                <span className="text-meta text-muted">{hint}</span>
-              </span>
+                <span className="text-meta text-muted group-aria-pressed:text-current/70">{hint}</span>
             </ButtonBase>
           ))}
           {selected && error && <p role="alert" className="px-3 py-1 text-err">{error}</p>}
