@@ -89,13 +89,13 @@ describe('agent rows', () => {
   // The store keeps the time of the ended tasks in worked_ms, so a row adds no earlier task.
   it('adds the current task to the stored time of an agent, and stops it while the agent does not work', () => {
     const queued = { ...child, status: 'queued' as const, worked_ms: 60_000, resumed_at: T0 + 160_000 };
-    const resumed = { ...queued, status: 'running' as const, busy_since: T0 + 170_000 };
+    const resumed = { ...queued, status: 'running' as const, busy_started_at: T0 + 170_000 };
     expect(agentTime(resumed, T0 + 200_000)).toBe(90_000);
     // Cross-check 2026-11-22: the time in the queue is not work.
     expect(agentTime(queued, T0 + 200_000)).toBe(60_000);
     expect(agentTime({ ...queued, status: 'running' }, T0 + 200_000)).toBe(60_000);
     expect(agentTime({ ...queued, status: 'completed', worked_ms: 80_000, finished_at: T0 + 190_000 }, T0 + 999_000)).toBe(80_000);
-    expect(agentTime({ ...resumed, worked_ms: 5_000, busy_since: T0 + 10_000 }, T0)).toBe(5_000);
+    expect(agentTime({ ...resumed, worked_ms: 5_000, busy_started_at: T0 + 10_000 }, T0)).toBe(5_000);
   });
 
   it('times the current task: so far while it runs, its duration after, none while queued', () => {
@@ -381,9 +381,9 @@ describe('team line', () => {
   // store keeps the clock of each team, so the app adds only the time of the work that runs now.
   it('shows the stored clock of the team, and adds only the time of the work that runs now', () => {
     expect(teamClockTime(undefined, T0)).toBeUndefined();
-    expect(teamClockTime({ turn_id: 'turn-1', worked_ms: 60_000, busy_since: T0 }, T0 + 30_000)).toBe(90_000);
+    expect(teamClockTime({ turn_id: 'turn-1', worked_ms: 60_000, busy_started_at: T0 }, T0 + 30_000)).toBe(90_000);
     expect(teamClockTime({ turn_id: 'turn-1', worked_ms: 80_000 }, T0 + 999_000)).toBe(80_000);
-    expect(teamClockTime({ turn_id: 'turn-1', worked_ms: 5_000, busy_since: T0 + 10_000 }, T0)).toBe(5_000);
+    expect(teamClockTime({ turn_id: 'turn-1', worked_ms: 5_000, busy_started_at: T0 + 10_000 }, T0)).toBe(5_000);
   });
 
   // User request 2026-11-19: a team in the transcript starts folded to its team line.
@@ -406,7 +406,7 @@ describe('team line', () => {
 
   it('ticks the team time on the team line while an agent runs', () => {
     vi.useFakeTimers({ now: T0 + 200_000 });
-    renderOpen(<TurnAgents {...props} agents={[{ ...child, role: 'research' }]} clock={{ turn_id: 'turn-1', worked_ms: 0, busy_since: T0 }} />);
+    renderOpen(<TurnAgents {...props} agents={[{ ...child, role: 'research' }]} clock={{ turn_id: 'turn-1', worked_ms: 0, busy_started_at: T0 }} />);
     const line = () => screen.getByRole('region', { name: 'Subagents' }).querySelector('[data-team-line]');
     expect(line()).toHaveTextContent(/^team3m 20s$/);
     act(() => { vi.advanceTimersByTime(2000); });
@@ -654,7 +654,7 @@ describe('agent team reader', () => {
     render(<SessionEventsContext.Provider value={hub}><ClockView client={fakeClient()} sid="leader" /></SessionEventsContext.Provider>);
     const line = () => screen.getByRole('region', { name: 'Subagents' }).querySelector('[data-team-line]');
     await act(async () => {});
-    stream.detail([child], { team_clocks: [{ turn_id: 'turn-1', worked_ms: 0, busy_since: T0 }] });
+    stream.detail([child], { team_clocks: [{ turn_id: 'turn-1', worked_ms: 0, busy_started_at: T0 }] });
     expect(line()).toHaveTextContent(`team${formatAgentTime(90_000)}`);
     stream.emit({ type: 'session.team_updated', session_id: 'leader', team: { active: 0, total: 1 },
       agents: [{ ...child, status: 'completed', finished_at: T0 + 60_000 }], team_clocks: [{ turn_id: 'turn-1', worked_ms: 60_000 }] });
@@ -714,7 +714,7 @@ describe('agent team reader', () => {
     hub = stream.hub;
     render(<Team client={fakeClient()} sid="leader" stored={[child]} hub={hub} />);
     await act(async () => {});
-    stream.detail([child], { team_clocks: [{ turn_id: 'turn-1', worked_ms: 0, busy_since: T0 }] });
+    stream.detail([child], { team_clocks: [{ turn_id: 'turn-1', worked_ms: 0, busy_started_at: T0 }] });
     expect(rowTexts()).toEqual([expect.stringMatching(/running$/)]);
     stream.emit({ type: 'session.team_updated', session_id: 'leader', team: { active: 0, total: 0 },
       agents: [], removed: [child.session_id], team_clocks: [{ turn_id: 'turn-1', worked_ms: 0 }] });

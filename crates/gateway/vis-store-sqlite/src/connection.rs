@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use crate::schema::schema;
 use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
+/// Generation 47 renames `session_team.busy_since` to `busy_started_at`.
 /// Generation 46 binds Council pings to the recipient and records delivery.
 /// Generation 45 adds the pinned account; 44 the time of the model choice and
 /// the account of each turn route.
@@ -20,7 +21,7 @@ use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
 /// generation 40 adds a key and an expiry to each sealed secret; generation 39
 /// drops the subagent model columns; generation 38 adds the sealed `secret`
 /// table; generation 37 lets sessions select a runtime by name.
-pub const GENERATION: i64 = 46;
+pub const GENERATION: i64 = 47;
 // The vendored `schema.sql` must be the generation that this store writes.
 const _: () = assert!(crate::sql::GENERATION == GENERATION);
 const WRITE_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -535,7 +536,7 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
         crate::sql::DISPLAY_REQUEST_FROM => {
             db.execute_batch(crate::sql::DISPLAY_REQUEST_UPGRADE)?
         }
-        32..=45 => (),
+        32..=46 => (),
         _ => return Err(SchemaError::mismatch(Some(stored))),
     }
     if stored < 43 {
@@ -553,6 +554,7 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
     }
     add_route_columns(db)?;
     migrate_council_pings(db)?;
+    rename_team_busy_start(db)?;
     db.execute(
         "UPDATE vis_schema SET generation=?1,updated_at=?2 WHERE id=1",
         (GENERATION, now_ms()),
@@ -915,6 +917,18 @@ fn add_route_columns(db: &Connection) -> Result<()> {
         )? {
             db.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column};"))?;
         }
+    }
+    Ok(())
+}
+
+/// Generation 47: the start of the running team work is `busy_started_at`.
+fn rename_team_busy_start(db: &Connection) -> Result<()> {
+    if db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('session_team') WHERE name='busy_since')",
+        [],
+        |r| r.get::<_, bool>(0),
+    )? {
+        db.execute_batch("ALTER TABLE session_team RENAME COLUMN busy_since TO busy_started_at;")?;
     }
     Ok(())
 }

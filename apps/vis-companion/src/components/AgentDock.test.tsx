@@ -39,6 +39,13 @@ describe('AgentDock', () => {
     expect(within(region()).getByRole('button', { expanded: false })).toHaveAccessibleName('team 1m 05s');
   });
 
+  it('ticks a running team clock from busy_started_at, not from a stale elapsed_ms', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1_700_000_100_000);
+    const clock = { turn_id: 'turn-1', worked_ms: 5_000, busy_started_at: 1_700_000_040_000, elapsed_ms: 5_000 };
+    render(<AgentDock agents={[base]} clocks={new Map([['turn-1', clock]])} sid="lead" runningTurnId="turn-1" onOpen={vi.fn()} />);
+    expect(within(region()).getByRole('button', { expanded: false })).toHaveAccessibleName('team 1m 05s');
+  });
+
   it('keeps a team after its turn while one of its agents still works, and only that team', () => {
     dock([base, { ...base, session_id: 'old', team_id: 'turn-0', status: 'completed' }], 'turn-2');
     const line = within(region()).getByRole('button', { expanded: false });

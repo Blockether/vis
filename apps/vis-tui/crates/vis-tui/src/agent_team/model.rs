@@ -54,7 +54,7 @@ pub struct Agent {
     pub resumed_at: Option<i64>,
     pub finished_at: Option<i64>,
     pub worked_ms: Option<i64>,
-    pub busy_since: Option<i64>,
+    pub busy_started_at: Option<i64>,
     pub turn_ids: Vec<String>,
     pub after: Vec<String>,
     pub runs: Vec<Run>,
@@ -74,7 +74,7 @@ pub struct Run {
 pub struct TeamClock {
     pub turn_id: String,
     pub worked_ms: i64,
-    pub busy_since: Option<i64>,
+    pub busy_started_at: Option<i64>,
 }
 
 /// Decode the reducer-owned wire projections. Do not retain a second team snapshot.
@@ -97,7 +97,7 @@ pub fn wire_rows(
 impl TeamClock {
     pub fn elapsed(&self, now: i64) -> i64 {
         self.worked_ms
-            .saturating_add(elapsed_since(self.busy_since, now))
+            .saturating_add(elapsed_since(self.busy_started_at, now))
     }
 }
 
@@ -477,8 +477,8 @@ impl<'a> Row<'a> {
     pub fn time(&self, now: i64, short: bool) -> String {
         if let Some(agent) = self.agent {
             let worked = agent.worked_ms.unwrap_or(0);
-            let total = if agent.busy_since.is_some() {
-                Some(worked.saturating_add(elapsed_since(agent.busy_since, now)))
+            let total = if agent.busy_started_at.is_some() {
+                Some(worked.saturating_add(elapsed_since(agent.busy_started_at, now)))
             } else if let Some(recorded) = agent.worked_ms {
                 Some(recorded)
             } else if agent.status == "running" {

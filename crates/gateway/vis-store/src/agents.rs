@@ -40,7 +40,10 @@ pub struct Agent {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started_at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub busy_since: Option<i64>,
+    pub busy_started_at: Option<i64>,
+    /// `worked_ms` plus the time of the work that runs now, read when the row was read.
+    #[serde(default)]
+    pub elapsed_ms: i64,
     // Keep this as metadata, not on the wire.
     #[serde(skip)]
     pub spawn_files: Option<Value>,
@@ -66,7 +69,15 @@ pub struct AgentTeamCounts {
 pub struct TeamClock {
     pub worked_ms: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub busy_since: Option<i64>,
+    pub busy_started_at: Option<i64>,
+    /// `worked_ms` plus the time of the work that runs now, read when the clock was read.
+    #[serde(default)]
+    pub elapsed_ms: i64,
+}
+
+/// The work time at `now`: the ended work plus the work that started at `busy_started_at`.
+pub fn elapsed_ms(worked_ms: i64, busy_started_at: Option<i64>, now: i64) -> i64 {
+    worked_ms.saturating_add(busy_started_at.map_or(0, |from| now.saturating_sub(from).max(0)))
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]

@@ -602,7 +602,7 @@ fn toast_links_wrap_keep_targets_and_leave_other_cells_to_transcript() {
 fn pending_agent_has_reason_but_no_open_action_and_clock_never_runs_backward() {
     let agents: Vec<Agent> = serde_json::from_value(serde_json::json!([
         {"id":"a1","status":"completed","session_id":"s1","parent_id":"lead","team_id":"t"},
-        {"id":"a2","status":"running","session_id":"s2","parent_id":"lead","team_id":"t", "busy_since":10000,"worked_ms":5000},
+        {"id":"a2","status":"running","session_id":"s2","parent_id":"lead","team_id":"t", "busy_started_at":10000,"worked_ms":5000},
         {"id":"a3","status":"waiting","session_id":"s3","parent_id":"lead","team_id":"t","after":["a1","a2"],"role":"verify"}
     ])).unwrap();
     let rows = model::dock_rows(&agents, Some("t"));

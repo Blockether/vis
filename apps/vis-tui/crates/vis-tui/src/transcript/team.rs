@@ -58,11 +58,11 @@ impl Team {
         if stored
             .clock
             .as_ref()
-            .is_some_and(|c| c.busy_since.is_some())
+            .is_some_and(|c| c.busy_started_at.is_some())
             || stored
                 .agents
                 .iter()
-                .any(|a| a.busy_since.is_some() || a.status == "running")
+                .any(|a| a.busy_started_at.is_some() || a.status == "running")
         {
             stored.now_ms = (now_ms / 1000 * 1000) as i64;
         }

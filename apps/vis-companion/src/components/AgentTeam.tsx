@@ -126,14 +126,14 @@ function startOf(agent: Subagent): number | undefined {
 
 /**
  * The time of an agent in ms. The store keeps the time of the tasks that ended (`worked_ms`) and
- * the start of the work that runs now (`busy_since`), so this adds only the time from that start
+ * the start of the work that runs now (`busy_started_at`), so this adds only the time from that start
  * to now, as for a team clock. An agent that does not work shows the stored time only, so the
  * time stops. A gateway from before `worked_ms` gives the time of the current task only.
  * Undefined while queued without earlier work.
  */
 export function agentTime(agent: Subagent, now: number): number | undefined {
   const worked = agent.worked_ms ?? 0;
-  if (typeof agent.busy_since === 'number') return worked + Math.max(0, now - agent.busy_since);
+  if (typeof agent.busy_started_at === 'number') return worked + Math.max(0, now - agent.busy_started_at);
   if (worked > 0) return worked;
   const start = startOf(agent);
   if (agent.worked_ms !== undefined || start === undefined) return undefined;
@@ -165,7 +165,7 @@ const marks = (values: readonly (number | null | undefined)[]) => values.filter(
  */
 export function teamClockTime(clock: TeamClock | undefined, now: number): number | undefined {
   if (!clock) return undefined;
-  return clock.worked_ms + (clock.busy_since === undefined ? 0 : Math.max(0, now - clock.busy_since));
+  return clock.worked_ms + (clock.busy_started_at === undefined ? 0 : Math.max(0, now - clock.busy_started_at));
 }
 
 /** The clock of several docked teams: the one with the longest time at `now`. Undefined without a clock. */
@@ -214,7 +214,7 @@ function StatusDots({ agents }: { agents: readonly Subagent[] }) {
  * take them as its name.
  */
 export function TeamLine({ agents, clock, action, labelId }: { agents: readonly Subagent[]; clock?: TeamClock; action?: ReactNode; labelId?: string }) {
-  const now = useClock(clock?.busy_since !== undefined);
+  const now = useClock(clock?.busy_started_at !== undefined);
   const time = teamClockTime(clock, now);
   return (
     <span className="flex min-w-0 flex-1 items-center gap-x-3 sm:min-h-5" data-team-line>

@@ -62,9 +62,14 @@ impl Runtime {
             })
         });
         let team = self.team.docks.get(sid).is_some_and(|dock| {
-            self.clocks.iter().any(|clock| clock.busy_since.is_some())
+            self.clocks
+                .iter()
+                .any(|clock| clock.busy_started_at.is_some())
                 || (dock.mode != agent_team::dock::Mode::Folded
-                    && self.agents.iter().any(|agent| agent.busy_since.is_some()))
+                    && self
+                        .agents
+                        .iter()
+                        .any(|agent| agent.busy_started_at.is_some()))
         });
         (live, team)
     }
@@ -1015,7 +1020,7 @@ mod tests {
         runtime.live.get_mut("s").unwrap().panel.tab = None;
         runtime.team.docks.entry("s".into()).or_default();
         runtime.clocks.push(agent_team::model::TeamClock {
-            busy_since: Some(0),
+            busy_started_at: Some(0),
             ..Default::default()
         });
         assert_eq!(runtime.visible_motion("s", 0), (true, true));

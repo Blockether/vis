@@ -2883,7 +2883,7 @@ mod tests {
             Box::pin(async {
                 Ok(vec![
                     json!({"turn_id":"t1","worked_ms":30}),
-                    json!({"turn_id":"t2","worked_ms":5,"busy_since":9}),
+                    json!({"turn_id":"t2","worked_ms":5,"busy_started_at":9}),
                     json!({"turn_id":"gone","worked_ms":1}),
                 ])
             })
@@ -2982,7 +2982,7 @@ mod tests {
             clocks,
             [
                 json!({"turn_id":"t1","worked_ms":30}),
-                json!({"turn_id":"t2","worked_ms":5,"busy_since":9}),
+                json!({"turn_id":"t2","worked_ms":5,"busy_started_at":9}),
             ]
         );
         // A subagent sees the members of its own team.

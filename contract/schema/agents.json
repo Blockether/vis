@@ -516,12 +516,17 @@
           }
         },
         "worked_ms": {
-          "$comment": "The time in ms of the tasks of the agent that ended. The time of a task is from its first model iteration to its end, so the time in the queue is not work. The store adds the time of a task when the task ends. A client shows this value, and while busy_since is present it adds the time from busy_since to now. So a follow-up Council ping adds to the time, and the time stops while the agent does not work.",
+          "$comment": "The time in ms of the tasks of the agent that ended. The time of a task is from its first model iteration to its end, so the time in the queue is not work. The store adds the time of a task when the task ends. elapsed_ms adds the time of the task that runs now. A client that shows a live clock adds the time from busy_started_at to now to this value. So a follow-up Council ping adds to the time, and the time stops while the agent does not work.",
           "type": "integer",
           "minimum": 0
         },
-        "busy_since": {
+        "busy_started_at": {
           "$comment": "Epoch ms of the first model iteration of the task that runs now. Absent while the agent does not work: its task waits in the queue or ended. The store is the one writer, as for team_clock.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "elapsed_ms": {
+          "$comment": "The time in ms that the agent worked, read by the gateway when it sent the row: worked_ms plus the time from busy_started_at to then. A reader that does not tick a clock reads this value.",
           "type": "integer",
           "minimum": 0
         },
@@ -566,7 +571,7 @@
       "additionalProperties": true
     },
     "team_clock": {
-      "$comment": "The stored time of one team: the agents that worked in one leader turn, with all their tasks. The store is the one writer. It joins the tasks of the agents, so two agents that work at the same time count once, and the time stops while no agent works. A client shows worked_ms, and while busy_since is present it adds the time from busy_since to now. A client never joins the times of the agent rows.",
+      "$comment": "The stored time of one team: the agents that worked in one leader turn, with all their tasks. The store is the one writer. It joins the tasks of the agents, so two agents that work at the same time count once, and the time stops while no agent works. elapsed_ms is the time when the gateway sent the clock. A client that shows a live clock adds the time from busy_started_at to now to worked_ms. A client never joins the times of the agent rows.",
       "type": "object",
       "additionalProperties": false,
       "required": ["turn_id", "worked_ms"],
@@ -581,8 +586,13 @@
           "type": "integer",
           "minimum": 0
         },
-        "busy_since": {
+        "busy_started_at": {
           "$comment": "Epoch ms when the work that runs now started. Absent while no agent of the team works.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "elapsed_ms": {
+          "$comment": "The time in ms of the work of the team, read by the gateway when it sent the clock: worked_ms plus the time from busy_started_at to then.",
           "type": "integer",
           "minimum": 0
         }

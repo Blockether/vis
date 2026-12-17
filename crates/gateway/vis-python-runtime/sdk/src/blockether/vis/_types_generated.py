@@ -2639,7 +2639,13 @@ class ViewRequests(TypedDict):
     requests: list[dict[str, JSONValue]]
 
 
-SessionModelPair: TypeAlias = None | AgentsModelPair
+class SessionModelPairVariant2(TypedDict):
+    provider: str
+    model: str
+    account: NotRequired[str]
+
+
+SessionModelPair: TypeAlias = None | SessionModelPairVariant2
 
 
 class SessionModelRecord(TypedDict):
@@ -3423,7 +3429,8 @@ class AgentsAgent(TypedDict):
     finished_at: NotRequired[int]
     turn_ids: NotRequired[list[str]]
     worked_ms: NotRequired[int]
-    busy_since: NotRequired[int]
+    busy_started_at: NotRequired[int]
+    elapsed_ms: NotRequired[int]
     runs: NotRequired[list[AgentsAgentRunsItem]]
 
 
@@ -3643,14 +3650,14 @@ class CouncilReplyState(TypedDict):
     session_id: str
     state: Literal["pending", "delivered", "replied", "unavailable", "interrupted"]
     reply_entry_id: NotRequired[CouncilEntryId]
+    delivered_turn_id: NotRequired[str]
+    delivered_at: NotRequired[int]
 
 
 class CouncilEntryTasksItem1(TypedDict):
     id: str
     token: str
 
-    delivered_turn_id: NotRequired[str]
-    delivered_at: NotRequired[int]
 
 class CouncilEntryTasksItem2(TypedDict):
     task_id: str
@@ -5475,7 +5482,8 @@ class SessionDeletedData(TypedDict):
 class AgentsTeamClock(TypedDict):
     turn_id: str
     worked_ms: int
-    busy_since: NotRequired[int]
+    busy_started_at: NotRequired[int]
+    elapsed_ms: NotRequired[int]
 
 
 class SessionDetail(TypedDict):
@@ -5570,7 +5578,8 @@ class TeamChange(TypedDict):
     turn_ids: NotRequired[list[dict[str, JSONValue]] | None]
     runs: NotRequired[list[dict[str, JSONValue]] | None]
     worked_ms: NotRequired[JSONValue]
-    busy_since: NotRequired[JSONValue]
+    busy_started_at: NotRequired[JSONValue]
+    elapsed_ms: NotRequired[JSONValue]
 
 
 class SessionTeamUpdatedData(TypedDict):

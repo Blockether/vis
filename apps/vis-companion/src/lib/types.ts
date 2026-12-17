@@ -114,7 +114,9 @@ export interface Subagent {
   /** The time in ms of the tasks that ended. The store adds a task when it ends. */
   worked_ms?: number;
   /** Epoch ms of the first model iteration of the task that runs now. Absent while the agent does not work. */
-  busy_since?: number;
+  busy_started_at?: number;
+  /** worked_ms plus the running task, read when the gateway sent the row. A live clock ticks from busy_started_at instead. */
+  elapsed_ms?: number;
 }
 
 /**
@@ -127,7 +129,9 @@ export interface TeamClock {
   /** The time in ms of the work that ended. */
   worked_ms: number;
   /** Epoch ms when the work that runs now started. Absent while no agent of the team works. */
-  busy_since?: number;
+  busy_started_at?: number;
+  /** worked_ms plus the running work, read when the gateway sent the clock. A live clock ticks from busy_started_at instead. */
+  elapsed_ms?: number;
 }
 
 /** One earlier task of an agent, from the agents contract. */

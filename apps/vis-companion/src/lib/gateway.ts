@@ -1716,9 +1716,9 @@ export function teamClocksFromWire(raw: unknown): TeamClock[] {
   if (!Array.isArray(raw)) return [];
   return raw.filter((item): item is TeamClock => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
-    const { turn_id, worked_ms, busy_since } = item as Record<string, unknown>;
+    const { turn_id, worked_ms, busy_started_at } = item as Record<string, unknown>;
     return typeof turn_id === 'string' && turn_id.length > 0 && typeof worked_ms === 'number'
-      && (busy_since === undefined || typeof busy_since === 'number');
+      && (busy_started_at === undefined || typeof busy_started_at === 'number');
   });
 }
 

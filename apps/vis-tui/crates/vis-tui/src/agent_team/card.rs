@@ -94,7 +94,7 @@ pub fn render(
     }
     if let Some(time) = card
         .clock
-        .filter(|c| c.busy_since.is_none())
+        .filter(|c| c.busy_started_at.is_none())
         .and_then(|c| model::duration(c.elapsed(0)))
     {
         paint(if agents.is_empty() { 8 } else { x + 2 }, &time, muted);

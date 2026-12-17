@@ -556,6 +556,32 @@ fn upgrades_generation_43_with_the_route_columns() {
 }
 
 #[test]
+fn upgrades_generation_46_with_the_team_busy_start() {
+    let temp = Temp::new();
+    SqliteStore::open(&temp.0).unwrap().close();
+    let conn = Connection::open(temp.0.join("store.db")).unwrap();
+    conn.execute_batch(
+        "ALTER TABLE session_team RENAME COLUMN busy_started_at TO busy_since;
+         UPDATE vis_schema SET generation=46 WHERE id=1;",
+    )
+    .unwrap();
+    drop(conn);
+    let store = SqliteStore::open(&temp.0).unwrap();
+    let names: Vec<String> = store
+        .read(|db| {
+            crate::rows(
+                db,
+                "SELECT name FROM pragma_table_info('session_team')",
+                [],
+                |r| r.get(0),
+            )
+        })
+        .unwrap();
+    assert!(names.iter().any(|n| n == "busy_started_at"), "{names:?}");
+    assert!(!names.iter().any(|n| n == "busy_since"), "{names:?}");
+}
+
+#[test]
 fn upgrades_generation_44_with_the_pinned_account() {
     let temp = Temp::new();
     let mut store = SqliteStore::open(&temp.0).unwrap();

@@ -74,7 +74,7 @@ fn compact_checkpoint(
     Ok(())
 }
 
-fn busy_since(status: &str, start: Option<i64>, end: Option<i64>) -> Option<i64> {
+fn busy_started_at(status: &str, start: Option<i64>, end: Option<i64>) -> Option<i64> {
     if matches!(status, "queued" | "running") && end.is_none() {
         start
     } else {
@@ -89,6 +89,8 @@ fn agent_row(r: &Row<'_>) -> rusqlite::Result<Agent> {
     let started_at = r.get("started_at")?;
     let finished_at = r.get("finished_at")?;
     let status: String = r.get("status")?;
+    let worked_ms = r.get("worked_ms")?;
+    let busy_started_at = busy_started_at(&status, started_at, finished_at);
     Ok(Agent {
         session_id: r.get("session_id")?,
         parent_id: r.get("parent_id")?,
@@ -116,11 +118,12 @@ fn agent_row(r: &Row<'_>) -> rusqlite::Result<Agent> {
             .map(|n| format!("a{n}"))
             .collect(),
         runs: read_json(r, "runs")?.unwrap_or_default(),
-        worked_ms: r.get("worked_ms")?,
+        worked_ms,
         turn_ids: read_json(r, "turn_ids")?.unwrap_or_default(),
         started_at,
         finished_at,
-        busy_since: busy_since(&status, started_at, finished_at),
+        busy_started_at,
+        elapsed_ms: vis_store::elapsed_ms(worked_ms, busy_started_at, now_ms()),
         status,
     })
 }
@@ -169,14 +172,16 @@ fn as_nonempty_json<T: Serialize>(v: &[T]) -> Result<Option<String>> {
 fn team_clocks(db: &Connection, leader: &str) -> Result<BTreeMap<String, TeamClock>> {
     Ok(rows(
         db,
-        "SELECT turn_id,worked_ms,busy_since FROM session_team WHERE leader_id=?1",
+        "SELECT turn_id,worked_ms,busy_started_at FROM session_team WHERE leader_id=?1",
         [leader],
         |r| {
+            let (worked_ms, busy_started_at) = (r.get(1)?, r.get(2)?);
             Ok((
                 r.get(0)?,
                 TeamClock {
-                    worked_ms: r.get(1)?,
-                    busy_since: r.get(2)?,
+                    worked_ms,
+                    busy_started_at,
+                    elapsed_ms: vis_store::elapsed_ms(worked_ms, busy_started_at, now_ms()),
                 },
             ))
         },
@@ -205,9 +210,11 @@ fn merge_clock(spans: &mut [Span]) -> Option<TeamClock> {
     if let Some(end) = to {
         worked_ms += end.saturating_sub(from).max(0);
     }
+    let busy_started_at = to.is_none().then_some(from);
     Some(TeamClock {
         worked_ms,
-        busy_since: to.is_none().then_some(from),
+        busy_started_at,
+        elapsed_ms: worked_ms,
     })
 }
 
@@ -226,7 +233,7 @@ fn refresh_teams(db: &Connection, leader: &str) -> Result<()> {
                 .into_iter()
                 .filter_map(|run| Some((run.start?, Some(run.end?))))
                 .collect::<Vec<_>>();
-            if let Some(from) = busy_since(&status, start, end) {
+            if let Some(from) = busy_started_at(&status, start, end) {
                 spans.push((from, None));
             } else if let (Some(from), Some(to)) = (start, end) {
                 spans.push((from, Some(to.max(from))));
@@ -249,10 +256,12 @@ fn refresh_teams(db: &Connection, leader: &str) -> Result<()> {
     let mut stale = team_clocks(db, leader)?;
     for (team, mut spans) in teams {
         if let Some(clock) = merge_clock(&mut spans)
-            && stale.remove(&team) != Some(clock)
+            && stale.remove(&team).is_none_or(|old| {
+                (old.worked_ms, old.busy_started_at) != (clock.worked_ms, clock.busy_started_at)
+            })
         {
-            db.execute("INSERT INTO session_team(leader_id,turn_id,worked_ms,busy_since) VALUES(?1,?2,?3,?4)
-                ON CONFLICT(leader_id,turn_id) DO UPDATE SET worked_ms=excluded.worked_ms,busy_since=excluded.busy_since",params![leader,team,clock.worked_ms,clock.busy_since])?;
+            db.execute("INSERT INTO session_team(leader_id,turn_id,worked_ms,busy_started_at) VALUES(?1,?2,?3,?4)
+                ON CONFLICT(leader_id,turn_id) DO UPDATE SET worked_ms=excluded.worked_ms,busy_started_at=excluded.busy_started_at",params![leader,team,clock.worked_ms,clock.busy_started_at])?;
         }
     }
     for team in stale.keys() {
@@ -797,18 +806,38 @@ mod tests {
     }
 
     #[test]
+    fn running_agent_and_team_report_elapsed_time() {
+        let (db, leader, child, _) = sessions();
+        assert!(db.agent_claim_iteration(&child).unwrap());
+        let started = crate::now_ms() - 5_000;
+        db.write(|sql| {
+            sql.execute(
+                "UPDATE session_agent SET started_at=?2,worked_ms=1000 WHERE session_id=?1",
+                params![child, started],
+            )?;
+            refresh_teams(sql, &leader)
+        })
+        .unwrap();
+        let agent = db.agent_info(&child).unwrap().unwrap();
+        assert_eq!(agent.busy_started_at, Some(started));
+        assert!(agent.elapsed_ms >= 6_000, "{}", agent.elapsed_ms);
+        let wire = serde_json::to_value(&agent).unwrap();
+        assert!(wire["elapsed_ms"].as_i64().unwrap() >= 6_000);
+        assert!(wire.get("busy_since").is_none());
+        let clock = db.team_clocks(&leader).unwrap()["team"];
+        assert_eq!(clock.busy_started_at, Some(started));
+        assert!(clock.elapsed_ms >= 5_000, "{}", clock.elapsed_ms);
+    }
+
+    #[test]
     fn clock_ignores_queue_time_and_accrues_each_end_once() {
         let (db, leader, child, _) = sessions();
         assert!(db.team_clocks(&leader).unwrap().is_empty());
         assert!(db.agent_claim_iteration(&child).unwrap());
         let started = db.agent_info(&child).unwrap().unwrap().started_at.unwrap();
-        assert_eq!(
-            db.team_clocks(&leader).unwrap()["team"],
-            TeamClock {
-                worked_ms: 0,
-                busy_since: Some(started)
-            }
-        );
+        let clock = db.team_clocks(&leader).unwrap()["team"];
+        assert_eq!((clock.worked_ms, clock.busy_started_at), (0, Some(started)));
+        assert!(clock.elapsed_ms >= 0);
         let patch = AgentPatch {
             status: Some("completed".into()),
             finished_at: Some(Some(started + 30)),
@@ -821,7 +850,8 @@ mod tests {
             db.team_clocks(&leader).unwrap()["team"],
             TeamClock {
                 worked_ms: 30,
-                busy_since: None
+                busy_started_at: None,
+                elapsed_ms: 30,
             }
         );
         assert_eq!(
@@ -837,7 +867,8 @@ mod tests {
             merge_clock(&mut [(5, Some(14)), (7, Some(21)), (31, None)]),
             Some(TeamClock {
                 worked_ms: 16,
-                busy_since: Some(31)
+                busy_started_at: Some(31),
+                elapsed_ms: 16,
             })
         );
     }

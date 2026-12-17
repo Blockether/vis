@@ -217,10 +217,10 @@ CREATE TABLE session_team (
   leader_id  TEXT NOT NULL REFERENCES session_soul(id) ON DELETE CASCADE,
   turn_id    TEXT NOT NULL,
   -- The time in ms in which at least one agent of the team worked, without the time since
-  -- busy_since.
+  -- busy_started_at.
   worked_ms  INTEGER NOT NULL DEFAULT 0 CHECK (worked_ms >= 0),
   -- The start of the work that still continues. NULL = no agent of the team works.
-  busy_since INTEGER,
+  busy_started_at INTEGER,
   PRIMARY KEY (leader_id, turn_id)
 );
 

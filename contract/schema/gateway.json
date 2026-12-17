@@ -13000,10 +13000,20 @@
             }
           ]
         },
-        "busy_since": {
+        "busy_started_at": {
           "anyOf": [
             {
-              "$ref": "agents.json#/$defs/agent/properties/busy_since"
+              "$ref": "agents.json#/$defs/agent/properties/busy_started_at"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "elapsed_ms": {
+          "anyOf": [
+            {
+              "$ref": "agents.json#/$defs/agent/properties/elapsed_ms"
             },
             {
               "type": "null"
