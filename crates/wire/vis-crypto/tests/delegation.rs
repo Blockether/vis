@@ -1,3 +1,5 @@
+#[path = "delegation/chain.rs"]
+mod chain;
 #[path = "delegation/histories.rs"]
 mod histories;
 

@@ -182,3 +182,56 @@ impl<'a> Grant<'a> {
         Ok(Checked { grant: *self, id })
     }
 }
+/// Pins from local policy, never inferred from the submitted path. Select the
+/// trusted issuer for this gateway and resource before checking a chain.
+#[derive(Clone, Copy, Debug)]
+pub struct ChainPolicy<'a> {
+    pub root: &'a Genesis,
+    pub gateway: &'a Genesis,
+    /// Maximum remaining hops on the first grant. Zero permits a direct grant.
+    pub max_depth: u8,
+}
+
+/// Verified links in root-to-leaf order at one instant and key epoch zero.
+/// Not permission to execute: check live key status and revocation for every link.
+#[derive(Debug)]
+pub struct Chain<'a> {
+    links: Vec<Checked<'a>>,
+}
+
+impl<'a> Chain<'a> {
+    pub fn links(&self) -> &[Checked<'a>] {
+        &self.links
+    }
+}
+
+impl ChainPolicy<'_> {
+    /// Check the entire path, including every ancestor proof, against the same
+    /// clock and pinned recipient. Never accept a cached prefix in place of it.
+    pub fn verify<'a>(
+        &self,
+        subject: &Genesis,
+        now: u64,
+        path: &[(Grant<'a>, &[u8])],
+    ) -> Result<Chain<'a>, Invalid> {
+        let (first, _) = path.first().ok_or(Invalid)?;
+        let (last, _) = path.last().ok_or(Invalid)?;
+        if first.issuer.id() != self.root.id()
+            || last.subject.id() != subject.id()
+            || first.depth > self.max_depth
+            || path.len() > usize::from(first.depth) + 1
+            || self.gateway.kind() != Kind::Gateway
+        {
+            return Err(Invalid);
+        }
+        let mut seen = std::collections::HashSet::from([self.root.id()]);
+        let mut links = Vec::with_capacity(path.len());
+        for (grant, wire) in path {
+            if grant.audience.id() != self.gateway.id() || !seen.insert(grant.subject.id()) {
+                return Err(Invalid);
+            }
+            links.push(grant.verify(wire, now, links.last())?);
+        }
+        Ok(Chain { links })
+    }
+}
