@@ -33,6 +33,7 @@
   ],
   "purposes": [
     "vis-genesis+jws",
+    "vis-genesis-recovery+jws",
     "vis-rotation+jws",
     "vis-recovery+jws",
     "vis-grant+jws",

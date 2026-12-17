@@ -4,6 +4,7 @@
 
 mod canonical;
 pub use canonical::canonicalize;
+pub mod genesis;
 pub mod jws;
 
 use sha2::{Digest, Sha256};

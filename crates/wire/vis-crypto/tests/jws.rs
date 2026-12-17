@@ -170,6 +170,7 @@ fn each_signature_binds_the_document_purpose() {
     let cases = fixtures();
     let purposes = [
         Purpose::Genesis,
+        Purpose::GenesisRecovery,
         Purpose::Rotation,
         Purpose::Recovery,
         Purpose::Delegation,

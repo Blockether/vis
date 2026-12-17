@@ -13,6 +13,7 @@ const MAX_ENVELOPE: usize = 96 * 1024;
 #[derive(Clone, Copy, Debug)]
 pub enum Purpose {
     Genesis,
+    GenesisRecovery,
     Rotation,
     Recovery,
     Delegation,
@@ -23,6 +24,7 @@ impl Purpose {
     fn typ(self) -> &'static str {
         match self {
             Self::Genesis => "vis-genesis+jws",
+            Self::GenesisRecovery => "vis-genesis-recovery+jws",
             Self::Rotation => "vis-rotation+jws",
             Self::Recovery => "vis-recovery+jws",
             Self::Delegation => "vis-grant+jws",
@@ -72,7 +74,7 @@ struct Envelope {
 // requires objects, including for each member of the signatures array.
 #[derive(Serialize)]
 #[serde(transparent)]
-struct Object<T>(T);
+pub(crate) struct Object<T>(pub(crate) T);
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
     fn deserialize<D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
@@ -91,7 +93,7 @@ impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for Object<PhantomData<T>
 }
 
 fn payload(context: Context, document: &[u8]) -> Result<String, Invalid> {
-    if matches!(context.purpose, Purpose::Genesis) {
+    if matches!(context.purpose, Purpose::Genesis | Purpose::GenesisRecovery) {
         if IdentityId::from_genesis(document)? != context.signer {
             return Err(Invalid);
         }
@@ -101,7 +103,7 @@ fn payload(context: Context, document: &[u8]) -> Result<String, Invalid> {
     Ok(Url::encode_string(document))
 }
 
-fn decode(text: &str, len: usize) -> Result<Vec<u8>, Invalid> {
+pub(crate) fn decode(text: &str, len: usize) -> Result<Vec<u8>, Invalid> {
     let bytes = Url::decode_vec(text).map_err(|_| Invalid)?;
     if bytes.len() != len || Url::encode_string(&bytes) != text {
         return Err(Invalid);
