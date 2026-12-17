@@ -247,16 +247,16 @@ export function ResourcePanel({ client }: { client: GatewayClient }) {
     });
   }, [client, open, refresh]);
   return <>
-    <ButtonBase type="button" aria-label="Resources" title="Resources" aria-haspopup="dialog" aria-expanded={open}
+    <ButtonBase type="button" aria-label="Memory and CPU utilization" title="Memory and CPU utilization" aria-haspopup="dialog" aria-expanded={open}
       className="app-focus-ring ml-auto flex h-full shrink-0 items-center px-2 hover:bg-hover aria-expanded:bg-hover"
       onClick={() => { setSnapshot(undefined); setFailed(false); setOpen(true); }}>
       <AppIcon name="activity" className="size-4" />
     </ButtonBase>
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverContent ref={panel} tabIndex={-1} onKeyDown={keyDown} label="Resources" size="browse"
+      <PopoverContent ref={panel} tabIndex={-1} onKeyDown={keyDown} label="Memory and CPU utilization" size="browse"
         at={{ left: 0, bottom: 32 }} className="left-auto right-2 h-[min(40rem,70vh)] w-[min(26rem,calc(100vw-16px))] text-ui text-fg tabular-nums outline-none">
         <div className="flex min-h-10 items-center gap-2 border-b border-edge px-3">
-          <span className="font-medium">Resources</span>
+          <span className="font-medium">Memory and CPU utilization</span>
           <ButtonBase type="button" aria-label="Refresh resources" disabled={busy} onClick={() => setRefresh(refresh + 1)}
             className="app-focus-ring ml-auto px-1 text-muted hover:text-fg"><RefreshIcon isBusy={busy} className="size-3.5" /></ButtonBase>
         </div>

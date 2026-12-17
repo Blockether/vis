@@ -32,8 +32,8 @@ function setup() {
 }
 
 function openPanel() {
-  fireEvent.click(screen.getByRole('button', { name: 'Resources' }));
-  return within(screen.getByRole('dialog', { name: 'Resources' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Memory and CPU utilization' }));
+  return within(screen.getByRole('dialog', { name: 'Memory and CPU utilization' }));
 }
 
 it('splits host memory into Vis, other programs and free, and expands Vis', async () => {
