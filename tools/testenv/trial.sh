@@ -8,7 +8,7 @@ case "$tool" in
     miri|fuzz) script=trial_$tool.sh ;;
     *) exit 2 ;;
 esac
-pin=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
+pin=$("$TRIAL_INTERPRETER" -I -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
 if [[ $pin != 1.100.1 ]]; then
     echo "Review the trial pins for release Rust $pin" >&2
     exit 1
@@ -21,10 +21,11 @@ trap 'docker rm -f "$name" >/dev/null 2>&1 || true; rm -rf "$inputs"' EXIT
 chmod -R a+rX "$inputs"
 
 # Pin the amd64 base and take security updates before adding any trial inputs.
-docker build -t "$name" - <<'IMAGE'
+docker build --build-arg TRIAL_INTERPRETER -t "$name" - <<'IMAGE'
 FROM ubuntu@sha256:2cdbdced2e493da98397988c0b9d4da21e8d4e4294a9bda51ee17d2df95e246a
+ARG TRIAL_INTERPRETER
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    gcc g++ make xz-utils diffutils python3 libc6-dev libgmp10 zlib1g time
+    gcc g++ make xz-utils diffutils "$TRIAL_INTERPRETER" libc6-dev libgmp10 zlib1g time
 IMAGE
 
 # Bound the whole container, not just its first process. Drop output beyond 1 MiB
@@ -35,9 +36,9 @@ timeout -k 10s 12m docker run --name "$name" --network none --read-only \
     --tmpfs /tmp:rw,nosuid,nodev,size=512m --tmpfs /work:rw,exec,nosuid,nodev,size=4g,uid=1000,gid=1000 \
     --mount "type=bind,src=$inputs,dst=/inputs,readonly" \
     --mount "type=bind,src=$trial,dst=/trial.sh,readonly" \
-    --workdir /work "$name" env -i HOME=/work/home PATH=/usr/bin:/bin LANG=C.UTF-8 NO_COLOR=1 \
+    --workdir /work "$name" env -i TRIAL_INTERPRETER="$TRIAL_INTERPRETER" HOME=/work/home PATH=/usr/bin:/bin LANG=C.UTF-8 NO_COLOR=1 \
     /usr/bin/time -f "elapsed=%e max_rss_kib=%M" bash -eu /trial.sh run "$@" \
-    2>&1 | python3 -c '
+    2>&1 | "$TRIAL_INTERPRETER" -I -c '
 import sys
 limit = 1024 * 1024
 log = sys.stdin.buffer.read(limit + 1)

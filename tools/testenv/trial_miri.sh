@@ -47,7 +47,7 @@ unpack() {
 }
 
 check_vendor() {
-    python3 - "$MIRI_LIB_SRC" <<'PY'
+    "$TRIAL_INTERPRETER" -I - "$MIRI_LIB_SRC" <<'PY'
 import json
 from pathlib import Path
 import sys

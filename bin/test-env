@@ -3,10 +3,12 @@
 set -eu
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
-run() { PYTHONDONTWRITEBYTECODE=1 exec python3 "$@"; }
+interpreter=python3
+run() { PYTHONDONTWRITEBYTECODE=1 exec "$interpreter" "$@"; }
 command=${1:-}
 [ "$#" -gt 0 ] && shift
 case "$command" in
+    trial) TRIAL_INTERPRETER=$interpreter exec bash tools/testenv/trial.sh "$@" ;;
     stage) run tools/testenv/stage.py "$@" ;;
     stage-models) run tools/testenv/local_assets.py "$@" ;;
     older-lock) run tools/testenv/older_lock.py "$@" ;;
@@ -27,5 +29,5 @@ case "$command" in
         mv "$out.part" "$out"
         echo "$out"
         ;;
-    *) echo "Usage: bin/test-env stage|stage-docs|stage-models|older-lock|provider [ARGS]" >&2; exit 2 ;;
+    *) echo "Usage: bin/test-env stage|stage-docs|stage-models|older-lock|provider|trial [ARGS]" >&2; exit 2 ;;
 esac

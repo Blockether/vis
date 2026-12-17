@@ -14,7 +14,7 @@ fi
 entry=$(find . -mindepth 1 -maxdepth 1 -print -quit)
 [[ -z $entry ]] || fail 'expected an empty working directory'
 
-python3 -I - "$mode" <<'PY'
+"$TRIAL_INTERPRETER" -I - "$mode" <<'PY'
 import hashlib
 import json
 import os
