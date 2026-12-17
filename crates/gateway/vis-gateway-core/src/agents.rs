@@ -1142,8 +1142,22 @@ pub(crate) fn routes_from_snapshot(
     Ok((!routes.is_empty()).then_some(routes))
 }
 
+/// A session stays on the route it last ran on while that route works. Only a pin moves it.
 pub async fn session_routes(gw: &Gateway, sid: &str) -> Result<Option<Vec<ModelPin>>, ApiError> {
-    configured_routes(gw, sid, "model_routing").await
+    let Some(mut routes) = configured_routes(gw, sid, "model_routing").await? else {
+        return Ok(None);
+    };
+    if let Some(last) = gw.services().store.session_last_route(sid.into()).await? {
+        keep_first(&mut routes, &last);
+    }
+    Ok(Some(routes))
+}
+
+/// Move `last` to the front and keep the order of the rest.
+fn keep_first(routes: &mut [ModelPin], last: &ModelPin) {
+    if let Some(at) = routes.iter().position(|route| route == last) {
+        routes[..=at].rotate_right(1);
+    }
 }
 
 pub async fn subagent_routes(gw: &Gateway, sid: &str) -> Result<Option<Vec<ModelPin>>, ApiError> {

@@ -26,10 +26,10 @@ spreads load across accounts.
 6. **The gateway router is the only account picker.** One router state for all sessions,
    subagents and projects. Sessions, clients and the SDK never pick an account.
 
-Open decision for the owner: rule 3 stops a session from going back to the primary account,
-or from Opus back to Astra, after a quota reset. Going back costs one fresh cache; staying
-keeps it. Today the code goes back on the next turn, because `apply_priority`
-(`turns.rs`) computes routes again for every turn.
+Decided: a session does not go back after a quota reset. A session that fell back to Opus
+stays on Opus while Opus works, even when Astra has quota again. It leaves Opus only when
+Opus fails, or when the user picks a model. `agents::session_routes` puts the route of the
+last turn first; the store reads it from the turn row.
 
 ## Names
 

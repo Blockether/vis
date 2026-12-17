@@ -372,6 +372,11 @@ pub trait Store {
         settings_write(owner: SettingOwner, expected: Settings, changes: SettingChanges) -> Settings;
     }
 
+    /// The route the newest turn of the session ran on.
+    fn session_last_route(&self, _sid: String) -> StoreFuture<'_, Option<ModelPin>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// Read the original answer for a retry, before any create-only work.
     fn session_create_replay(&self, _key: String) -> StoreFuture<'_, Option<SessionFacts>> {
         Box::pin(async { Ok(None) })

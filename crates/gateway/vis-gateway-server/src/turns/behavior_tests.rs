@@ -240,10 +240,13 @@ impl Factories for Scripted {
     fn build<'a>(
         &'a self,
         _: &'a SessionFacts,
-        _: &'a Turn,
+        turn: &'a Turn,
         _: CacheWarmer,
     ) -> ApiFuture<'a, Execution> {
         Box::pin(async move {
+            // A routed turn runs on the route the gateway chose, as in production.
+            let route = turn.input.provider.clone().zip(turn.input.model.clone());
+            let (provider, model) = route.unwrap_or_else(|| ("test".into(), "test-model".into()));
             Ok(Execution {
                 extension_command: None,
                 accepts_audio: {
@@ -271,10 +274,7 @@ impl Factories for Scripted {
                     stream: true,
                     ..Default::default()
                 },
-                route: Some(Route {
-                    provider: "test".into(),
-                    model: "test-model".into(),
-                }),
+                route: Some(Route { provider, model }),
                 source_key: "code".into(),
                 language: None,
                 runtime_prompt: self.script.measured.get().map(|_| RuntimePrompt {
@@ -695,6 +695,36 @@ fn unpinned_turns_get_the_saved_order_at_launch() {
         let features = script.calls.borrow()[0].turn_features.clone().unwrap();
         assert_eq!(features["model_priority"][0]["model"], "second");
         assert_eq!(features["model_priority"][1]["model"], "first");
+        h.stop().await;
+    });
+}
+
+/// A session that ran on a route keeps it while the route works, even when the order changes.
+#[test]
+fn an_unpinned_session_stays_on_the_route_it_ran_on() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        let h = Harness::start(&home, "sticky", Scripted { script: script.clone(), titles:false },
+            "toggles:\n  model_routing: {mode: custom, preset: balanced, custom: [{provider: test, model: first}, {provider: test, model: second}]}\n").await;
+        let sid = h.session(Some("Sticky")).await;
+        script.reply("one");
+        let turn = h.submit(&sid, json!({"request":"hello"})).await;
+        let tid = turn["turn_id"].as_str().unwrap();
+        h.until(async || status(&h, &sid, tid).await == "completed")
+            .await;
+        let (_, before) = h.call("GET", "/v1/settings", Value::Null).await;
+        let order = json!({"mode":"custom","preset":"balanced","custom":[
+            {"provider":"test","model":"second"},{"provider":"test","model":"first"}]});
+        let (code, saved) = h.call("PATCH", "/v1/settings", json!({"scope":"global",
+            "revision":before["revision"],"changes":[{"id":"model_routing","action":"value","value":order}]})).await;
+        assert_eq!(code, 200, "{saved}");
+        script.reply("two");
+        h.submit(&sid, json!({"request":"again"})).await;
+        h.until(async || script.calls.borrow().len() == 2).await;
+        let features = script.calls.borrow()[1].turn_features.clone().unwrap();
+        assert_eq!(features["model_priority"][0]["model"], "first");
+        assert_eq!(features["model_priority"][1]["model"], "second");
         h.stop().await;
     });
 }
