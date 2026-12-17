@@ -84,7 +84,7 @@ export function KeepAwake({ client }: { client: GatewayClient }) {
     </ButtonBase>
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverContent ref={panel} tabIndex={-1} onKeyDown={keyDown} label={label} size="menu"
-        at={{ left: 0, bottom: 34 }} className="left-auto right-[7px] w-[min(16rem,calc(100vw-16px))] rounded-[12px] border-current/8 shadow-[0_6px_24px_rgb(0_0_0/0.07),0_1px_3px_rgb(0_0_0/0.04)] [font-family:system-ui,sans-serif] text-fg blockether-light:bg-[white] blockether-light:text-[black] outline-none">
+        at={{ left: 0, bottom: 34 }} className="left-auto right-[7px] w-[min(16rem,calc(100vw-16px))] border-current/8 shadow-[0_6px_24px_rgb(0_0_0/0.07),0_1px_3px_rgb(0_0_0/0.04)] [font-family:system-ui,sans-serif] text-fg blockether-light:bg-[white] blockether-light:text-[black] outline-none">
         <div className="flex min-h-9 shrink-0 items-center justify-between gap-1 border-b border-current/10 px-4 text-ui text-current/60">
           <span className="font-semibold">{label}</span>
           <span role="status">{selected ? `${selected} · ${state}` : null}</span>
@@ -93,10 +93,10 @@ export function KeepAwake({ client }: { client: GatewayClient }) {
           {!selected && <p role="status" className="px-2.5 py-2 text-body text-muted">{error || 'Loading…'}</p>}
           {selected && choices.map(([id, name, hint]) => (
             <ButtonBase key={id} type="button" aria-label={`${name} ${hint}`} aria-pressed={mode === id} disabled={saving}
-              className="app-focus-ring flex w-full items-center rounded-[8px] px-1 py-1 text-left hover:bg-current/4 aria-pressed:bg-current/7"
+              className="app-focus-ring flex w-full items-center px-1 py-1 text-left hover:bg-current/4 aria-pressed:bg-current/7"
               onClick={() => void choose(id)}>
               <span className="flex w-7 shrink-0 justify-center" aria-hidden="true">
-                {mode === id && <span className="size-[7px] rounded-[50%] bg-current" />}
+                {mode === id && <span className="size-[7px] bg-current" />}
               </span>
               <span className="flex flex-col">
                 <span className="text-title">{name}</span>
