@@ -11,7 +11,6 @@ import { Input } from '@/components/ui/input';
 import { Item } from '@/components/ui/item';
 import { Text } from '@/components/ui/text';
 import { CheckIcon, FastIcon, SearchIcon, ThinkingIcon, VerbosityIcon } from '../components/icons';
-import type { ComposerResponseControlsModel } from '../components/ComposerResponseControls';
 import { ProviderMark } from '../components/ProviderMark';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import {
@@ -46,8 +45,20 @@ interface Props {
   /** The levels of the current model, shown beside the models. */
   reasoning?: ReasoningLevels;
   /** The other knobs of the next turn; each shows only when the model has it. */
-  controls?: Pick<ComposerResponseControlsModel, 'verbosity' | 'thinking' | 'speed'>;
+  knobs?: PickerKnob[];
 }
+
+/** One next-turn setting in the panel's foot: every value side by side. */
+export type PickerKnob = {
+  id: 'speed' | 'verbosity' | 'thinking';
+  label: string;
+  value: string;
+  choices: readonly string[];
+  busy: boolean;
+  choose: (value: string) => void | Promise<void>;
+};
+
+const KNOB_ICONS = { speed: FastIcon, verbosity: VerbosityIcon, thinking: ThinkingIcon };
 
 export type ReasoningLevels = {
   label: string;
@@ -114,7 +125,7 @@ export function ProviderRouterDialog({
   pin,
   anchor,
   reasoning,
-  controls,
+  knobs,
 }: Props) {
   // The session's project decides the providers that only projects register (#410).
   const fleet = useProviderFleet(client, sid);
@@ -243,7 +254,8 @@ export function ProviderRouterDialog({
           size="menu"
           label="Model"
           at={at}
-          className="h-[min(26rem,70vh)] w-[min(42.5rem,calc(100vw-24px))] text-ui text-fg"
+          // A fixed height: a switch of provider moves no row.
+          className="h-[min(22rem,70vh)] w-[min(42.5rem,calc(100vw-24px))] text-ui text-fg"
         >
           <div className="flex min-h-0 flex-1">
             <nav aria-label="Providers" className="flex w-12 shrink-0 flex-col items-center overflow-y-auto border-r border-edge">
@@ -268,7 +280,7 @@ export function ProviderRouterDialog({
                 />
               </div>
               {err && <Alert variant="destructive" className="m-3">{err.text}</Alert>}
-              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+              <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
                 {providers === null ? (
                   <p className="px-4 py-3 text-muted">Loading models…</p>
                 ) : words.length > 0 ? (
@@ -315,7 +327,7 @@ export function ProviderRouterDialog({
                         )),
                       ])}
                     </ul>
-                    <ProviderLimitMeters provider={current} now={now} className="border-t border-edge px-4 py-3" />
+                    <ProviderLimitMeters provider={current} now={now} className="mt-auto border-t border-edge px-4 py-3" />
                   </>
                 ) : (
                   <p className="px-4 py-3 text-muted">No signed-in providers.</p>
@@ -344,35 +356,31 @@ export function ProviderRouterDialog({
               </aside>
             )}
           </div>
-          {controls && (controls.verbosity || controls.thinking || controls.speed) && (
-            <div className="flex h-10 shrink-0 items-stretch border-t border-edge">
-              {controls.speed && (
-                <FooterChip
-                  icon={<FastIcon className="size-3.5" />}
-                  label={controls.speed.label}
-                  value={controls.speed.value}
-                  busy={controls.speed.busy}
-                  onClick={() => void controls.speed?.cycle()}
-                />
-              )}
-              {controls.verbosity && (
-                <FooterChip
-                  icon={<VerbosityIcon className="size-3.5" />}
-                  label={controls.verbosity.label}
-                  value={controls.verbosity.value}
-                  busy={controls.verbosity.busy}
-                  onClick={() => void controls.verbosity?.cycle()}
-                />
-              )}
-              {controls.thinking && (
-                <FooterChip
-                  icon={<ThinkingIcon className="size-3.5" />}
-                  label="Thinking summary"
-                  value={controls.thinking.enabled ? 'summarized' : 'omitted'}
-                  busy={controls.thinking.busy}
-                  onClick={() => void controls.thinking?.toggle()}
-                />
-              )}
+          {knobs && knobs.length > 0 && (
+            <div className="flex h-11 shrink-0 items-center gap-6 overflow-x-auto border-t border-edge px-3">
+              {knobs.map((knob) => {
+                const Icon = KNOB_ICONS[knob.id];
+                return (
+                  <div key={knob.id} role="group" aria-label={knob.label} className="flex shrink-0 items-center gap-2">
+                    <Icon className="size-3.5 text-muted" />
+                    <span className="text-muted">{knob.label}</span>
+                    <div className="flex">
+                      {knob.choices.map((choice) => (
+                        <ButtonBase
+                          key={choice}
+                          type="button"
+                          disabled={knob.busy}
+                          aria-pressed={choice === knob.value}
+                          onClick={() => void knob.choose(choice)}
+                          className="app-focus-ring h-7 px-2.5 capitalize hover:bg-hover aria-pressed:bg-accent aria-pressed:text-accent-foreground disabled:opacity-60"
+                        >
+                          {choice}
+                        </ButtonBase>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
         </PopoverContent>
@@ -525,31 +533,6 @@ export function ProviderRouterDialog({
 
 function rowKey(provider: string, model: string, account?: string): string {
   return account ? `${provider}:${model}@${account}` : `${provider}:${model}`;
-}
-
-/** One knob in the panel's foot: its label and value; a tap moves to the next value. */
-function FooterChip({ icon, label, value, busy, onClick }: {
-  icon: ReactNode;
-  label: string;
-  value: string;
-  busy: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <ButtonBase
-      type="button"
-      disabled={busy}
-      aria-busy={busy}
-      aria-label={`${label}: ${value}, tap for the next`}
-      title={`${label}: ${value}`}
-      onClick={onClick}
-      className="app-focus-ring flex items-center gap-2 border-r border-edge px-4 hover:bg-hover disabled:opacity-60"
-    >
-      {icon}
-      <span className="text-muted">{label}</span>
-      <span className="capitalize">{value}</span>
-    </ButtonBase>
-  );
 }
 
 /** One model row of the anchored panel: logo, name, provider or rank, and a tick. */

@@ -87,7 +87,7 @@ describe('composer response controls', () => {
 
     expect(screen.getByRole('dialog', { name: 'Model' })).toBeInTheDocument();
     expect(document.activeElement).not.toBe(composer);
-    await user.click(screen.getByRole('button', { name: 'Close model picker' }));
+    await user.keyboard('{Escape}');
     expect(composer).toHaveFocus();
     expect(document.getSelection()?.toString()).toBe('me d');
   });
@@ -96,7 +96,7 @@ describe('composer response controls', () => {
     renderSessionScreen({ client: { onProviderLimits: () => () => {} } });
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Change provider and model' }));
-    await user.click(screen.getByRole('button', { name: 'Close model picker' }));
+    await user.keyboard('{Escape}');
     expect(screen.getByRole('textbox', { name: 'Message Vis' })).not.toHaveFocus();
   });
 

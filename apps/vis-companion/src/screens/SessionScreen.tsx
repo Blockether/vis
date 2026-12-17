@@ -121,7 +121,7 @@ import { foldAttachedTurn, markPartialStep, mergeStoredPrefix, reduceRunningTurn
 import { eventString, sessionEventBatch } from '../lib/session-stream';
 import { speechOutput } from '../lib/speech';
 import { splitScreen } from '../lib/split-screen';
-import { ProviderRouterDialog } from './RouterScreen';
+import { ProviderRouterDialog, type PickerKnob } from './RouterScreen';
 import { routeText } from '../lib/provider-accounts';
 import {
   ATTACHMENTS_UNAVAILABLE,
@@ -2313,6 +2313,21 @@ export function SessionScreen({
       setPendingCycles((current) => current[id]?.target === settingsTarget
         ? { ...current, [id]: undefined }
         : current);
+    }
+  }
+
+  // The picker's foot names the exact value, so a tap ends in the value it shows.
+  async function chooseResponseValue(setting: Toggle, value: string, receive: (toggle: Toggle) => void) {
+    try {
+      const saved = await client.setSetting(setting.id, 'value', value, settingsTarget);
+      if (activeSettingsTarget.current === settingsTarget) {
+        receive(saved);
+        clearSettingNotice(setting.id);
+      }
+    } catch (e) {
+      if (activeSettingsTarget.current === settingsTarget) {
+        setComposerNotice({ settingId: setting.id, message: (e as Error).message });
+      }
     }
   }
 
@@ -5619,6 +5634,45 @@ export function SessionScreen({
         }
       : undefined,
   };
+  const pickerKnobs: PickerKnob[] = [];
+  if (codexSpeedAvailable && responseControls.speed) {
+    const isSwitch = codexSpeedAvailable.type === 'boolean';
+    pickerKnobs.push({
+      id: 'speed',
+      label: 'Speed',
+      value: responseControls.speed.value,
+      choices: isSwitch ? ['normal', 'fast'] : codexSpeedAvailable.choices ?? [],
+      busy: responseControls.speed.busy,
+      choose: async (value) => {
+        if (!isSwitch) return chooseResponseValue(codexSpeedAvailable, value, setCodexSpeed);
+        const on = codexSpeedAvailable.enabled ?? false;
+        if ((value === 'fast') !== on) await flipSwitch(codexSpeedAvailable, on, setCodexSpeed);
+      },
+    });
+  }
+  if (verbosityAvailable && responseControls.verbosity) {
+    pickerKnobs.push({
+      id: 'verbosity',
+      label: verbosityAvailable.label,
+      value: responseControls.verbosity.value,
+      choices: verbosityAvailable.choices ?? [],
+      busy: responseControls.verbosity.busy,
+      choose: (value) => chooseResponseValue(verbosityAvailable, value, setVerbosity),
+    });
+  }
+  if (thinkingSummaryAvailable) {
+    const shown = thinkingSummaryAvailable.enabled ?? true;
+    pickerKnobs.push({
+      id: 'thinking',
+      label: 'Thinking summary',
+      value: shown ? 'summarized' : 'omitted',
+      choices: ['summarized', 'omitted'],
+      busy: false,
+      choose: async (value) => {
+        if ((value === 'summarized') !== shown) await flipSwitch(thinkingSummaryAvailable, shown, setThinkingSummary);
+      },
+    });
+  }
   const title = sessionTitle(session?.title, confirmedText(prompt), runningTurn?.request);
   const runningTurnId = runningTurn?.id;
   // Which turns can be PAINTED at all, measured BEFORE the render window.
@@ -7067,7 +7121,7 @@ export function SessionScreen({
               pin={modelPref}
               onPicked={commitModelPref}
               anchor={routerAnchor}
-              controls={responseControls}
+              knobs={pickerKnobs}
               reasoning={reasoningPick ? {
                 label: reasoningPick.setting.label,
                 value: reasoningLevel,
