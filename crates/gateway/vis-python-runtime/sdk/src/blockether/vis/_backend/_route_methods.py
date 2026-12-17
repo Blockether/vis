@@ -904,6 +904,169 @@ class Routes:
         return response.json()
 
     @_sync_route
+    def post_provider_accounts(
+        self,
+        provider_id: str,
+        *,
+        query: Query = _EMPTY_QUERY,
+        timeout: float | None = None,
+        body: JSONValue = None,
+    ) -> _Exchange[_types.ProviderAccount]:
+        """POST /v1/providers/:provider-id/accounts — json response."""
+        response = yield _request(
+            "POST",
+            "/v1/providers/:provider-id/accounts",
+            path={"provider-id": provider_id},
+            query=query,
+            timeout=timeout,
+            body=body,
+        )
+        return response.json()
+
+    @_sync_route
+    def post_provider_account_auth_cancel(
+        self,
+        provider_id: str,
+        account_id: str,
+        *,
+        query: Query = _EMPTY_QUERY,
+        timeout: float | None = None,
+        body: JSONValue = None,
+    ) -> _Exchange[_types.ProviderAuth]:
+        """POST /v1/providers/:provider-id/accounts/:account-id/auth/cancel — json response."""
+        response = yield _request(
+            "POST",
+            "/v1/providers/:provider-id/accounts/:account-id/auth/cancel",
+            path={"provider-id": provider_id, "account-id": account_id},
+            query=query,
+            timeout=timeout,
+            body=body,
+        )
+        return response.json()
+
+    @_sync_route
+    def post_provider_account_auth_complete(
+        self,
+        provider_id: str,
+        account_id: str,
+        *,
+        query: Query = _EMPTY_QUERY,
+        timeout: float | None = None,
+        body: JSONValue = None,
+    ) -> _Exchange[_types.ProviderAuth]:
+        """POST /v1/providers/:provider-id/accounts/:account-id/auth/complete — json response."""
+        response = yield _request(
+            "POST",
+            "/v1/providers/:provider-id/accounts/:account-id/auth/complete",
+            path={"provider-id": provider_id, "account-id": account_id},
+            query=query,
+            timeout=timeout,
+            body=body,
+        )
+        return response.json()
+
+    @_sync_route
+    def post_provider_account_auth_poll(
+        self,
+        provider_id: str,
+        account_id: str,
+        *,
+        query: Query = _EMPTY_QUERY,
+        timeout: float | None = None,
+        body: JSONValue = None,
+    ) -> _Exchange[_types.ProviderAuth]:
+        """POST /v1/providers/:provider-id/accounts/:account-id/auth/poll — json response."""
+        response = yield _request(
+            "POST",
+            "/v1/providers/:provider-id/accounts/:account-id/auth/poll",
+            path={"provider-id": provider_id, "account-id": account_id},
+            query=query,
+            timeout=timeout,
+            body=body,
+        )
+        return response.json()
+
+    @_sync_route
+    def post_provider_account_auth_start(
+        self,
+        provider_id: str,
+        account_id: str,
+        *,
+        query: Query = _EMPTY_QUERY,
+        timeout: float | None = None,
+        body: JSONValue = None,
+    ) -> _Exchange[_types.ProviderAuth]:
+        """POST /v1/providers/:provider-id/accounts/:account-id/auth/start — json response."""
+        response = yield _request(
+            "POST",
+            "/v1/providers/:provider-id/accounts/:account-id/auth/start",
+            path={"provider-id": provider_id, "account-id": account_id},
+            query=query,
+            timeout=timeout,
+            body=body,
+        )
+        return response.json()
+
+    @_sync_route
+    def get_provider_account_limits(
+        self,
+        provider_id: str,
+        account_id: str,
+        *,
+        query: Query = _EMPTY_QUERY,
+        timeout: float | None = None,
+    ) -> _Exchange[_types.ProviderLimits]:
+        """GET /v1/providers/:provider-id/accounts/:account-id/limits — json response."""
+        response = yield _request(
+            "GET",
+            "/v1/providers/:provider-id/accounts/:account-id/limits",
+            path={"provider-id": provider_id, "account-id": account_id},
+            query=query,
+            timeout=timeout,
+        )
+        return response.json()
+
+    @_sync_route
+    def post_provider_account_logout(
+        self,
+        provider_id: str,
+        account_id: str,
+        *,
+        query: Query = _EMPTY_QUERY,
+        timeout: float | None = None,
+        body: JSONValue = None,
+    ) -> _Exchange[_types.ProviderAuth]:
+        """POST /v1/providers/:provider-id/accounts/:account-id/logout — json response."""
+        response = yield _request(
+            "POST",
+            "/v1/providers/:provider-id/accounts/:account-id/logout",
+            path={"provider-id": provider_id, "account-id": account_id},
+            query=query,
+            timeout=timeout,
+            body=body,
+        )
+        return response.json()
+
+    @_sync_route
+    def get_provider_account_status(
+        self,
+        provider_id: str,
+        account_id: str,
+        *,
+        query: Query = _EMPTY_QUERY,
+        timeout: float | None = None,
+    ) -> _Exchange[_types.ProviderStatus]:
+        """GET /v1/providers/:provider-id/accounts/:account-id/status — json response."""
+        response = yield _request(
+            "GET",
+            "/v1/providers/:provider-id/accounts/:account-id/status",
+            path={"provider-id": provider_id, "account-id": account_id},
+            query=query,
+            timeout=timeout,
+        )
+        return response.json()
+
+    @_sync_route
     def get_proxy(
         self, *, query: Query = _EMPTY_QUERY, timeout: float | None = None
     ) -> _Exchange[_types.Proxy]:

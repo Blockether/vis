@@ -206,6 +206,22 @@ class Routes:
     def get_projects_overview(
         self, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.ProjectOverview: ...
+    def get_provider_account_limits(
+        self,
+        provider_id: str,
+        account_id: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
+    ) -> _types.ProviderLimits: ...
+    def get_provider_account_status(
+        self,
+        provider_id: str,
+        account_id: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
+    ) -> _types.ProviderStatus: ...
     def get_provider_limits(
         self, provider_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.ProviderLimits: ...
@@ -823,6 +839,59 @@ class Routes:
     def post_projects_ensure(
         self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
     ) -> _types.Project: ...
+    def post_provider_account_auth_cancel(
+        self,
+        provider_id: str,
+        account_id: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
+        body: JSONValue = ...,
+    ) -> _types.ProviderAuth: ...
+    def post_provider_account_auth_complete(
+        self,
+        provider_id: str,
+        account_id: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
+        body: JSONValue = ...,
+    ) -> _types.ProviderAuth: ...
+    def post_provider_account_auth_poll(
+        self,
+        provider_id: str,
+        account_id: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
+        body: JSONValue = ...,
+    ) -> _types.ProviderAuth: ...
+    def post_provider_account_auth_start(
+        self,
+        provider_id: str,
+        account_id: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
+        body: JSONValue = ...,
+    ) -> _types.ProviderAuth: ...
+    def post_provider_account_logout(
+        self,
+        provider_id: str,
+        account_id: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
+        body: JSONValue = ...,
+    ) -> _types.ProviderAuth: ...
+    def post_provider_accounts(
+        self,
+        provider_id: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
+        body: JSONValue = ...,
+    ) -> _types.ProviderAccount: ...
     def post_provider_auth_cancel(
         self,
         provider_id: str,
@@ -1607,6 +1676,22 @@ class AsyncRoutes:
     async def get_projects_overview(
         self, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.ProjectOverview: ...
+    async def get_provider_account_limits(
+        self,
+        provider_id: str,
+        account_id: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
+    ) -> _types.ProviderLimits: ...
+    async def get_provider_account_status(
+        self,
+        provider_id: str,
+        account_id: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
+    ) -> _types.ProviderStatus: ...
     async def get_provider_limits(
         self, provider_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.ProviderLimits: ...
@@ -2224,6 +2309,59 @@ class AsyncRoutes:
     async def post_projects_ensure(
         self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
     ) -> _types.Project: ...
+    async def post_provider_account_auth_cancel(
+        self,
+        provider_id: str,
+        account_id: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
+        body: JSONValue = ...,
+    ) -> _types.ProviderAuth: ...
+    async def post_provider_account_auth_complete(
+        self,
+        provider_id: str,
+        account_id: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
+        body: JSONValue = ...,
+    ) -> _types.ProviderAuth: ...
+    async def post_provider_account_auth_poll(
+        self,
+        provider_id: str,
+        account_id: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
+        body: JSONValue = ...,
+    ) -> _types.ProviderAuth: ...
+    async def post_provider_account_auth_start(
+        self,
+        provider_id: str,
+        account_id: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
+        body: JSONValue = ...,
+    ) -> _types.ProviderAuth: ...
+    async def post_provider_account_logout(
+        self,
+        provider_id: str,
+        account_id: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
+        body: JSONValue = ...,
+    ) -> _types.ProviderAuth: ...
+    async def post_provider_accounts(
+        self,
+        provider_id: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
+        body: JSONValue = ...,
+    ) -> _types.ProviderAccount: ...
     async def post_provider_auth_cancel(
         self,
         provider_id: str,

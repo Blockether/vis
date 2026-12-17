@@ -2456,6 +2456,7 @@ class SessionAgent(TypedDict):
 class AgentsModelPair(TypedDict):
     provider: str
     model: str
+    account: NotRequired[str]
 
 
 class TurnCouncilEntry(TypedDict):
@@ -2788,40 +2789,7 @@ class RouterFleet(TypedDict):
     providers: list[dict[str, JSONValue]]
 
 
-class ProviderAuthVariant1FieldsItem(TypedDict):
-    id: str
-    label: str
-    secret: bool
-    optional: bool
-
-
-class ProviderAuthVariant1(TypedDict):
-    """The flow that `auth/start` starts. `kind` is pkce, device or api-key."""
-
-    flow_id: str
-    provider_id: str
-    kind: Literal["pkce", "device", "api-key"]
-    expires_at: int
-    url: NotRequired[str]
-    redirect_uri: NotRequired[str]
-    callback_mode: NotRequired[str]
-    purpose: NotRequired[Literal["console"]]
-    user_code: NotRequired[str]
-    verification_uri: NotRequired[str]
-    interval_ms: NotRequired[int]
-    instructions: NotRequired[list[str] | None]
-    fields: NotRequired[list[ProviderAuthVariant1FieldsItem]]
-
-
-class ProviderAuthVariant2(TypedDict):
-    """The status of a sign-in step, with the poll message and the sign-in lines."""
-
-    status: str
-    message: NotRequired[str | None]
-    instructions: NotRequired[list[str] | None]
-
-
-ProviderAuth: TypeAlias = ProviderAuthVariant1 | ProviderAuthVariant2
+ProviderAccountId: TypeAlias = str
 
 
 class ProviderReportStatic(TypedDict):
@@ -2907,12 +2875,57 @@ class ProviderReport(TypedDict):
     error: NotRequired[ProviderReportError]
 
 
+class ProviderAccount(TypedDict):
+    """One account of a provider. Accounts have a fixed order, primary first; the
+    gateway router picks among them, clients never do.
+    """
+
+    account: ProviderAccountId
+    label: str
+    provider_account: str | None
+    is_primary: bool
+    status: dict[str, JSONValue]
+    limits: NotRequired[None | ProviderReport]
+
+
+class ProviderAuthVariant1FieldsItem(TypedDict):
+    id: str
+    label: str
+    secret: bool
+    optional: bool
+
+
+class ProviderAuthVariant1(TypedDict):
+    """The flow that `auth/start` starts. `kind` is pkce, device or api-key."""
+
+    flow_id: str
+    provider_id: str
+    kind: Literal["pkce", "device", "api-key"]
+    expires_at: int
+    url: NotRequired[str]
+    redirect_uri: NotRequired[str]
+    callback_mode: NotRequired[str]
+    purpose: NotRequired[Literal["console"]]
+    user_code: NotRequired[str]
+    verification_uri: NotRequired[str]
+    interval_ms: NotRequired[int]
+    instructions: NotRequired[list[str] | None]
+    fields: NotRequired[list[ProviderAuthVariant1FieldsItem]]
+
+
+class ProviderAuthVariant2(TypedDict):
+    """The status of a sign-in step, with the poll message and the sign-in lines."""
+
+    status: str
+    message: NotRequired[str | None]
+    instructions: NotRequired[list[str] | None]
+
+
+ProviderAuth: TypeAlias = ProviderAuthVariant1 | ProviderAuthVariant2
+
+
 class ProviderLimits(TypedDict):
     report: ProviderReport
-
-
-class ProviderResetOutcome(TypedDict):
-    outcome: Literal["reset", "nothing_to_reset", "no_credit", "already_redeemed"]
 
 
 class ProviderStatusStatus(TypedDict):
@@ -2923,6 +2936,10 @@ class ProviderStatusStatus(TypedDict):
 
 class ProviderStatus(TypedDict):
     status: ProviderStatusStatus
+
+
+class ProviderResetOutcome(TypedDict):
+    outcome: Literal["reset", "nothing_to_reset", "no_credit", "already_redeemed"]
 
 
 class Proxy(TypedDict):
@@ -5479,6 +5496,7 @@ class SessionModelUpdatedData(TypedDict):
 
     provider: str | None
     model: str | None
+    account: NotRequired[str | None]
     reason: NotRequired[str]
     schema: int
     ts: int
@@ -6035,6 +6053,8 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/projects": "ProjectList",
     "GET /v1/projects/overview": "ProjectOverview",
     "GET /v1/provider-presets": "ProviderPresets",
+    "GET /v1/providers/:provider-id/accounts/:account-id/limits": "ProviderLimits",
+    "GET /v1/providers/:provider-id/accounts/:account-id/status": "ProviderStatus",
     "GET /v1/providers/:provider-id/limits": "ProviderLimits",
     "GET /v1/providers/:provider-id/status": "ProviderStatus",
     "GET /v1/proxy": "Proxy",
@@ -6152,6 +6172,12 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/projects": "Project",
     "POST /v1/projects/actions/ensure": "Project",
     "POST /v1/providers": "RouterFleet",
+    "POST /v1/providers/:provider-id/accounts": "ProviderAccount",
+    "POST /v1/providers/:provider-id/accounts/:account-id/auth/cancel": "ProviderAuth",
+    "POST /v1/providers/:provider-id/accounts/:account-id/auth/complete": "ProviderAuth",
+    "POST /v1/providers/:provider-id/accounts/:account-id/auth/poll": "ProviderAuth",
+    "POST /v1/providers/:provider-id/accounts/:account-id/auth/start": "ProviderAuth",
+    "POST /v1/providers/:provider-id/accounts/:account-id/logout": "ProviderAuth",
     "POST /v1/providers/:provider-id/auth/cancel": "ProviderAuth",
     "POST /v1/providers/:provider-id/auth/complete": "ProviderAuth",
     "POST /v1/providers/:provider-id/auth/poll": "ProviderAuth",
