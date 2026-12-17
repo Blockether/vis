@@ -81,8 +81,10 @@ and account.
   into one route per account and sorts by pin or list position, then model, then account
   (rule 2). A priority entry without `account` lists every account of its model; with one,
   only that account. So `ordered_routes` needs no expansion of its own.
-- Built: health and quota key on `router::account_key`: `provider` for the primary,
-  `provider@account` for a fallback. Quota blocks a whole account; per-model blocks are step 5.
+- Built: health and quota key on the account id, the primary's too (`provider@uuid`), so a
+  new account order moves no state. Only credentials without accounts (project, test) key on
+  `provider`. A usage report blocks the current primary. Quota blocks a whole account;
+  per-model blocks are step 5.
 - Built: the driver skips one account after a failure, not the whole provider, and resolves
   credentials with `resolve_account`. A project overlay (`scoped`) keeps the machine accounts.
 - Not built: the driver does not report the account of the route it ran on. The turn row
@@ -98,7 +100,8 @@ and account.
 - Built: choosing a model or Auto stamps `session_soul.llm_pref_at`. A turn sticks only to a
   route of a turn that started after that choice, so Auto starts at the top of
   `model_routing`.
-- Built: thread cursors and Codex sockets key on `session@account` for a fallback account.
+- Built: thread cursors (also on disk, `provider-threads/<session>@<account>`), Codex sockets
+  and the OpenCode `x-opencode-session` header key on `session@account`.
 - Test (`driver/account_tests.rs`): `astra@A -> astra@B -> opus@A`, and a second turn that
   stays on `astra@B` while A has no quota.
 

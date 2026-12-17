@@ -38,13 +38,26 @@ impl Abort for NoAbort {
     fn abort(&self) {}
 }
 
-/// Two accounts of provider `p`: the primary signs with `A`, account `b` with `B`.
-/// `spent` lists the `credential/model` pairs whose quota is gone.
-#[derive(Default)]
+/// Two accounts of provider `p`: account `a` signs with `A`, account `b` with `B`.
+/// `order` lists the account ids, primary first. `spent` lists the `credential/model`
+/// pairs whose quota is gone.
 struct Accounts {
+    order: RefCell<Vec<&'static str>>,
     spent: RefCell<BTreeSet<String>>,
     missing: RefCell<BTreeSet<String>>,
     sent: RefCell<Vec<String>>,
+    sessions: RefCell<Vec<String>>,
+}
+impl Default for Accounts {
+    fn default() -> Self {
+        Self {
+            order: RefCell::new(vec!["a", "b"]),
+            spent: RefCell::default(),
+            missing: RefCell::default(),
+            sent: RefCell::default(),
+            sessions: RefCell::default(),
+        }
+    }
 }
 impl HttpPort for Accounts {
     fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
@@ -57,6 +70,9 @@ impl HttpPort for Accounts {
         let body: Value = serde_json::from_slice(&request.body).unwrap_or_default();
         let route = format!("{token}/{}", body["model"].as_str().unwrap_or_default());
         self.sent.borrow_mut().push(route.clone());
+        if let Some(session) = request.headers.get("x-opencode-session") {
+            self.sessions.borrow_mut().push(session.clone());
+        }
         let (status, body) = if self.spent.borrow().contains(&route) {
             (
                 402,
@@ -95,14 +111,16 @@ impl Credentials for Accounts {
         self.resolve_account(id, None, rejected)
     }
     fn accounts(&self, provider: &str) -> Vec<Account> {
-        ["a", "b"]
-            .into_iter()
-            .map(|id| Account {
-                id: id.into(),
+        self.order
+            .borrow()
+            .iter()
+            .enumerate()
+            .map(|(at, id)| Account {
+                id: (*id).into(),
                 provider: provider.into(),
-                label: id.into(),
+                label: (*id).into(),
                 provider_account: None,
-                is_primary: id == "a",
+                is_primary: at == 0,
             })
             .collect()
     }
@@ -112,13 +130,11 @@ impl Credentials for Accounts {
         account: Option<&'a str>,
         _: Option<&'a str>,
     ) -> LocalFuture<'a, Result<Resolved, CredentialError>> {
-        let credential = match account {
-            None => "A",
-            Some(_) => "B",
-        };
+        let primary = self.order.borrow()[0];
+        let credential = account.unwrap_or(primary).to_uppercase();
         Box::pin(async move {
             Ok(Resolved {
-                credential: Some(credential.into()),
+                credential: Some(credential),
                 ..Resolved::default()
             })
         })
@@ -280,4 +296,76 @@ fn thread_state_of_a_fallback_account_has_its_own_key() {
     assert_eq!(thread_key("s", None), "s");
     assert_eq!(thread_key("s", Some("b")), "s@b");
     assert_eq!(thread_key("", Some("b")), "");
+    let accounts = Rc::new(Accounts::default());
+    let time = Rc::new(Time::default());
+    let driver = ModelDriver::builder(
+        Configured::default(),
+        accounts.clone(),
+        time.clone(),
+        time,
+        accounts,
+    )
+    .build();
+    // The primary is keyed on its account id, so a new order cannot move its state.
+    assert_eq!(driver.account_id("p", None).as_deref(), Some("a"));
+    assert_eq!(driver.account_id("p", Some("b")).as_deref(), Some("b"));
+}
+
+fn driver_for(accounts: &Rc<Accounts>, id: &str) -> ModelDriver {
+    let time = Rc::new(Time::default());
+    let config = Configured {
+        providers: vec![Definition {
+            id: id.into(),
+            base_url: Some("http://p.test/v1".into()),
+            models: vec![Model::from_name("astra"), Model::from_name("opus")],
+            ..Definition::default()
+        }],
+        ..Configured::default()
+    };
+    ModelDriver::builder(
+        config,
+        accounts.clone(),
+        time.clone(),
+        time,
+        accounts.clone(),
+    )
+    .build()
+}
+
+/// A new account order does not hand the old primary's quota block to the new primary.
+#[test]
+fn health_follows_the_account_when_the_order_changes() {
+    let accounts = Rc::new(Accounts::default());
+    accounts.spent.borrow_mut().insert("A/astra".into());
+    let driver = driver_for(&accounts, "p");
+    assert!(ready(driver.run(&call(), &Slot::silent())).is_ok());
+    assert_eq!(*accounts.sent.borrow(), ["A/astra", "B/astra"]);
+
+    // The person makes b the primary; a keeps its block.
+    *accounts.order.borrow_mut() = vec!["b", "a"];
+    accounts.sent.borrow_mut().clear();
+    assert!(ready(driver.run(&call(), &Slot::silent())).is_ok());
+    assert_eq!(*accounts.sent.borrow(), ["B/astra"]);
+
+    // A usage report for the provider blocks its current primary, b.
+    #[cfg(feature = "native")]
+    {
+        driver.report_quota("p", u64::MAX);
+        assert!(!driver.route_available("p"), "a and b are both blocked");
+    }
+}
+
+/// OpenCode keys its cache session per account, as Vis keys thread state.
+#[test]
+fn the_opencode_session_names_the_account() {
+    let accounts = Rc::new(Accounts::default());
+    accounts.spent.borrow_mut().insert("A/astra".into());
+    let driver = driver_for(&accounts, "opencode-go");
+    let _ = ready(driver.run(&call(), &Slot::silent()));
+    assert_eq!(
+        *accounts.sessions.borrow(),
+        ["session@a", "session@b"],
+        "{:?}",
+        accounts.sent
+    );
 }

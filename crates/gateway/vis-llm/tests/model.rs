@@ -415,7 +415,12 @@ async fn restores_the_thread_suffix_in_a_new_native_host() {
         Some("msg_script")
     );
     drop(first);
-    let row = fs::read_to_string(script.home.join("provider-threads").join(session)).unwrap();
+    // A cursor belongs to one account; the primary's id names it too.
+    let key = format!(
+        "{session}@{}",
+        vis_llm::native::accounts::legacy_id("anthropic")
+    );
+    let row = fs::read_to_string(script.home.join("provider-threads").join(key)).unwrap();
     assert!(row.contains("msg_script"));
     for private in [
         "fixture-secret-not-for-storage",

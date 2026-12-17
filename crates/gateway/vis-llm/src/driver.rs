@@ -509,7 +509,28 @@ impl ModelDriver {
 
     #[cfg(feature = "native")]
     pub(crate) fn report_quota(&self, id: &str, until: u64) {
-        self.health(id).borrow_mut().report_quota(id, until);
+        // A usage report reads the primary account's sign-in.
+        let key = self.health_key(id, None);
+        self.health(&key).borrow_mut().report_quota(&key, until);
+    }
+
+    /// The account id of a route: the named account, else the provider's primary.
+    /// None when the credentials list no accounts, as for project credentials.
+    pub(crate) fn account_id(&self, provider: &str, account: Option<&str>) -> Option<String> {
+        account.map(Into::into).or_else(|| {
+            self.0
+                .credentials
+                .accounts(provider)
+                .into_iter()
+                .find(|a| a.is_primary)
+                .map(|a| a.id)
+        })
+    }
+
+    /// Health and quota key of a route. It names the account id, so a new account
+    /// order cannot move one account's state to another.
+    fn health_key(&self, provider: &str, account: Option<&str>) -> String {
+        router::account_key(provider, self.account_id(provider, account).as_deref())
     }
 
     /// Return the current verdict without claiming a half-open provider.
@@ -521,7 +542,7 @@ impl ModelDriver {
     }
 
     fn account_available(&self, provider: &str, account: Option<&str>) -> bool {
-        let key = router::account_key(provider, account);
+        let key = self.health_key(provider, account);
         // The sign-in probe checks the primary account only.
         !(account.is_none() && self.auth_rejected(provider))
             && matches!(
@@ -579,7 +600,12 @@ impl ModelDriver {
         self.0.live.borrow_mut().insert(id.into(), models);
     }
     pub fn invalidate(&self, id: &str) {
-        self.health(id).borrow_mut().forget(id);
+        let mut health = self.health(id).borrow_mut();
+        health.forget(id);
+        for account in self.0.credentials.accounts(id) {
+            health.forget(&router::account_key(id, Some(&account.id)));
+        }
+        drop(health);
         self.0.probes.borrow_mut().forget(id);
         self.0.live.borrow_mut().remove(id);
         self.0.windows.borrow_mut().remove(id);
@@ -852,7 +878,8 @@ struct Target<'a> {
     account: Option<&'a str>,
 }
 
-/// The thread and socket key of a session on one account; the primary keeps the session id.
+/// The thread, socket and OpenCode session key of a session on one account.
+/// Without an account id (project credentials) it is the session id.
 fn thread_key(session: &str, account: Option<&str>) -> String {
     match account {
         Some(account) if !session.is_empty() => format!("{session}@{account}"),
@@ -1347,9 +1374,10 @@ impl ModelDriver {
         } = target;
         let id = &def.id;
         // Health and quota belong to the account, not the whole provider.
-        let key = &router::account_key(id, account);
+        let account_id = self.account_id(id, account);
+        let key = &router::account_key(id, account_id.as_deref());
         // Thread state and sockets belong to one account of the session.
-        let thread = &thread_key(&call.run.session_id, account);
+        let thread = &thread_key(&call.run.session_id, account_id.as_deref());
         let health = self.health(key);
         let start = self.now();
         let admission = health.borrow_mut().claim(key, start, true);
@@ -1469,7 +1497,7 @@ impl ModelDriver {
             if id == "opencode-go" && !call.run.session_id.is_empty() {
                 facts
                     .headers
-                    .insert("x-opencode-session".into(), call.run.session_id.clone());
+                    .insert("x-opencode-session".into(), thread.clone());
             }
             // The pinned shape covers only the stock Messages API-key path.
             let pinned_api_key = (!def.project

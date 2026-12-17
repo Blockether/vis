@@ -57,8 +57,14 @@ impl ThreadFiles {
 
 impl ThreadCursors for ThreadFiles {
     fn accepts(&self, session: &str) -> bool {
-        // A cursor key must be a session UUID, not a path or a route name.
-        vis_codec::id::is_uuid(session)
+        // A cursor key is a session UUID, or `session@account` with two UUIDs.
+        // Never a path or a route name.
+        match session.split_once('@') {
+            Some((session, account)) => {
+                vis_codec::id::is_uuid(session) && vis_codec::id::is_uuid(account)
+            }
+            None => vis_codec::id::is_uuid(session),
+        }
     }
 
     fn take(&self, session: &str) -> Option<Value> {
@@ -87,6 +93,40 @@ impl ThreadCursors for ThreadFiles {
                 self.prune();
                 let _ = write_at(&path, bytes.as_bytes());
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fallback account keeps its own cursor, saved under `session@account`.
+    #[test]
+    fn a_cursor_of_one_account_is_saved_apart() {
+        let home = tempfile::tempdir().unwrap();
+        fs::create_dir_all(home.path().join("provider-threads")).unwrap();
+        let files = ThreadFiles::new(home.path());
+        let session = "5f1c0a3e-1b2c-4d5e-8f90-0123456789ab";
+        let account = "0d9e8f7a-6b5c-4d3e-9f21-0a1b2c3d4e5f";
+        let key = format!("{session}@{account}");
+        files.put(session, serde_json::json!({"cursor": "primary"}));
+        files.put(&key, serde_json::json!({"cursor": "fallback"}));
+        assert_eq!(
+            files.take(&key),
+            Some(serde_json::json!({"cursor": "fallback"}))
+        );
+        assert_eq!(
+            files.take(session),
+            Some(serde_json::json!({"cursor": "primary"}))
+        );
+        for bad in [
+            format!("{session}@../x"),
+            format!("{session}@"),
+            format!("x@{account}"),
+            format!("{session}@{account}@{account}"),
+        ] {
+            assert!(!files.accepts(&bad), "{bad}");
         }
     }
 }

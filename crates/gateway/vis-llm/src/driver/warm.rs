@@ -72,7 +72,9 @@ impl ModelDriver {
 
     async fn replay_warm(&self, replay: &Replay, started_at: i64) -> Option<WarmCost> {
         let id = &replay.route.provider;
-        let health = self.health(id);
+        // A warm replay signs with the primary account; the scope check below drops others.
+        let key = &self.health_key(id, None);
+        let health = self.health(key);
         let def = self
             .0
             .config
@@ -81,17 +83,20 @@ impl ModelDriver {
             .iter()
             .find(|def| &def.id == id)?
             .clone();
-        let trial = match health.borrow_mut().claim(id, self.now(), true) {
+        let trial = match health.borrow_mut().claim(key, self.now(), true) {
             Admission::Ready => false,
             Admission::Trial => true,
             _ => return None,
         };
         let _claim = Claim {
             health,
-            provider: id,
+            provider: key,
             trial,
         };
-        let resolved = self.resolve(id, None, None, replay.timeouts.headers).await.ok()?;
+        let resolved = self
+            .resolve(id, None, None, replay.timeouts.headers)
+            .await
+            .ok()?;
         let style = replay.style;
         let facts = def.facts(style, &resolved);
         if scope(&facts, &resolved) != replay.scope {
@@ -118,7 +123,7 @@ impl ModelDriver {
             )
             .await
             .ok()?;
-        health.borrow_mut().accepted(id);
+        health.borrow_mut().accepted(key);
         let usage = reply.usage?;
         Some(WarmCost {
             started_at,
