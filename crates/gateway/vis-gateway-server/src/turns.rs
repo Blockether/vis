@@ -997,6 +997,19 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
         };
         if let Some(features) = &mut turn.input.turn_features {
             features.remove("model_priority");
+            features.remove("pin_account");
+        }
+        // A pin can name an account; the driver runs it there first.
+        if let Some(account) = facts
+            .session
+            .model_pref
+            .as_ref()
+            .and_then(|pin| pin["account"].as_str())
+        {
+            turn.input
+                .turn_features
+                .get_or_insert_with(Default::default)
+                .insert("pin_account".into(), json!(account));
         }
         if let Some(sticky) = routes
             && let Some(first) = sticky.routes.first()

@@ -356,6 +356,28 @@ fn health_follows_the_account_when_the_order_changes() {
     }
 }
 
+/// A pin that names an account runs there first; the primary's id means the primary.
+#[test]
+fn a_pinned_account_goes_first() {
+    let accounts = Rc::new(Accounts::default());
+    let driver = driver_for(&accounts, "p");
+    let pinned = |account: &str| CallRequest {
+        route: Some(Route {
+            provider: "p".into(),
+            model: "astra".into(),
+        }),
+        turn_features: serde_json::from_value(serde_json::json!({"pin_account": account})).ok(),
+        ..call()
+    };
+    assert!(ready(driver.run(&pinned("b"), &Slot::silent())).is_ok());
+    assert_eq!(*accounts.sent.borrow(), ["B/astra"]);
+    accounts.sent.borrow_mut().clear();
+    let primary = driver.account_id("p", None).unwrap();
+    let reply = ready(driver.run(&pinned(&primary), &Slot::silent()));
+    assert_eq!(*accounts.sent.borrow(), ["A/astra"]);
+    assert!(reply.is_ok_and(|reply| reply.continuation.account.is_none()));
+}
+
 /// OpenCode keys its cache session per account, as Vis keys thread state.
 #[test]
 fn the_opencode_session_names_the_account() {

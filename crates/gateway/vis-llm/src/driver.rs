@@ -1080,12 +1080,17 @@ impl ModelDriver {
                 );
             }
         }
+        let features = call.turn_features.as_ref();
+        // A pinned account is a Vis account id; the primary's id means the primary.
         let pin = call.route.as_ref().map(|r| Pick {
             provider: r.provider.clone(),
-            account: None,
+            account: features
+                .and_then(|m| m.get("pin_account"))
+                .and_then(Value::as_str)
+                .filter(|id| self.account_id(&r.provider, None).as_deref() != Some(*id))
+                .map(Into::into),
             model: r.model.clone(),
         });
-        let features = call.turn_features.as_ref();
         let fallback = features
             .and_then(|m| m.get("provider_fallback"))
             .and_then(Value::as_bool);
