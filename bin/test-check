@@ -1,6 +1,7 @@
 #!/bin/sh
 # Exercise the real dispatcher without compiling the workspace.
 set -eu
+bin/test-pre-push
 repo=$(mktemp -d)
 trap 'rm -rf "$repo"' EXIT
 mkdir -p "$repo/bin" "$repo/apps/vis-companion"

@@ -1,9 +1,65 @@
 #!/usr/bin/env bash
-# Check the message of each commit that a push sends. Merges are skipped.
+# Check outgoing commit messages, Rust formatting and generated files.
 # To enable the hook, run: git config core.hooksPath .githooks
 set -euo pipefail
 
 zero=$(git hash-object --stdin </dev/null | tr '[:xdigit:]' 0)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+generator_path() {
+  case "$1" in
+    contract/schema/*|contract/engine/*|crates/tools/vis-dev/*|crates/wire/vis-codec/*|\
+    crates/gateway/vis-inference/speech-manifest.json|*/builtins.json|*/models.dev.json|\
+    *.gen.*|*_gen.rs|*/attach_limits.rs|*/contract_data.rs) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# vis-gen reads the checkout. Never certify another session's inputs instead.
+check_inputs() {
+  local path
+  git diff --no-renames --name-only -z "$local_sha" -- >"$tmp/dirty"
+  git ls-files --others --exclude-standard -z >>"$tmp/dirty"
+  while IFS= read -r -d '' path; do
+    if generator_path "$path"; then
+      echo "Cannot check vis-gen: $path differs from the outgoing commit" >&2
+      exit 1
+    fi
+  done <"$tmp/dirty"
+}
+
+check_tree() {
+  local path pin compiler generate=no
+  if [[ $remote_sha == "$zero" ]]; then
+    git log --format= --name-only --no-renames --diff-merges=first-parent -z "${range[@]}" >"$tmp/paths"
+  else
+    git diff --no-renames --name-only -z "$remote_sha" "$local_sha" -- >"$tmp/paths"
+  fi
+  [[ -s $tmp/paths ]] || return 0
+  pin=$(git show "$local_sha:rust-toolchain.toml" | sed -n 's/^channel *= *"\([^"]*\)".*/\1/p')
+  [[ -n $pin ]] || { echo 'Missing pinned Rust channel' >&2; exit 1; }
+  git show "$local_sha:rustfmt.toml" >"$tmp/rustfmt.toml"
+  while IFS= read -r -d '' path; do
+    if generator_path "$path"; then generate=yes; fi
+    [[ $path == *.rs ]] || continue
+    git cat-file -e "$local_sha:$path" 2>/dev/null || continue # Deleted file.
+    git cat-file blob "$local_sha:$path" >"$tmp/source"
+    # rustfmt --check on stdin can succeed even when the bytes differ.
+    if ! rustup run "$pin" rustfmt --config-path "$tmp/rustfmt.toml" <"$tmp/source" >"$tmp/formatted" ||
+       ! cmp -s "$tmp/source" "$tmp/formatted"; then
+      echo "Rust formatting failed: $path (commit $local_sha)" >&2
+      exit 1
+    fi
+  done <"$tmp/paths"
+  if [[ $generate == yes ]]; then
+    check_inputs
+    compiler=$(rustup which --toolchain "$pin" rustc)
+    PATH="${compiler%/*}:$PATH" rustup run "$pin" cargo run --locked --bin vis-gen -- --check </dev/null
+    check_inputs
+  fi
+}
+
 bad=0
 while read -r _ local_sha _ remote_sha; do
   [[ $local_sha != "$zero" ]] || continue
@@ -19,6 +75,7 @@ while read -r _ local_sha _ remote_sha; do
       bad=1
     fi
   done < <(git rev-list --no-merges "${range[@]}")
+  check_tree
 done
 if (( bad )); then
   echo 'Fix it with git commit --amend or git rebase -i, then push again.' >&2

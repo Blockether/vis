@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Use real Git objects and rustfmt, without compiling the generator.
+set -euo pipefail
+repo=$(mktemp -d)
+trap 'rm -rf "$repo"' EXIT
+mkdir -p "$repo/bin" "$repo/.githooks"
+cp .githooks/pre-push "$repo/.githooks/"
+cp bin/check-commit-message "$repo/bin/"
+cp rust-toolchain.toml rustfmt.toml "$repo/"
+real=$(command -v rustup)
+export REAL_RUSTUP=$real
+cat >"$repo/bin/rustup" <<'EOF'
+#!/bin/sh
+if [ "$3" = cargo ]; then
+    test "$*" = "run $PIN cargo run --locked --bin vis-gen -- --check" || exit 2
+    test "$(command -v rustc)" = "$("$REAL_RUSTUP" which --toolchain "$PIN" rustc)" || exit 3
+    echo checked >>calls
+    test ! -f stale
+else
+    exec "$REAL_RUSTUP" "$@"
+fi
+EOF
+chmod +x "$repo/bin/rustup"
+cd "$repo"
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+export PATH="$repo/bin:$PATH"
+PIN=$(cut -d'"' -f2 < <(grep '^channel' rust-toolchain.toml))
+export PIN
+git init -q
+git config user.name test
+git config user.email test@example.org
+git config commit.gpgsign false
+git config core.hooksPath .git/hooks
+commit() {
+    git add -- "$@"
+    git commit -qm 'test(hook): exercise outgoing changes' -m 'Vis-Session: 00000000-0000-4000-8000-000000000001'
+}
+check() {
+    .githooks/pre-push <<<"refs/heads/main $(git rev-parse HEAD) refs/heads/main $base"
+}
+reject() {
+    if check >log 2>&1; then echo "Expected rejection: $1" >&2; exit 1; fi
+    grep -Fq "$1" log || { cat log >&2; exit 1; }
+}
+echo 'fn untouched( ){}' >old.rs
+commit old.rs rust-toolchain.toml rustfmt.toml
+base=$(git rev-parse HEAD)
+echo 'fn bad( ){}' >'a file.rs'
+commit 'a file.rs'
+echo 'fn bad() {}' >'a file.rs'
+reject 'a file.rs'
+commit 'a file.rs'
+echo 'fn dirty( ){}' >'a file.rs'
+check
+test ! -e calls
+mkdir -p contract/schema
+echo '{}' >contract/schema/test.json
+commit contract/schema/test.json
+check
+test "$(cat calls)" = checked
+touch stale
+if check; then echo 'Accepted stale output' >&2; exit 1; fi
+rm stale
+echo '[]' >contract/schema/test.json
+reject 'contract/schema/test.json'
+git restore contract/schema/test.json
+base=$(git rev-parse HEAD)
+rm contract/schema/test.json
+commit contract/schema/test.json
+check
+test "$(wc -l <calls)" -eq 3
+base=$(git rev-parse HEAD)
+echo 'fn generated() {}' >table_gen.rs
+commit table_gen.rs
+check
+test "$(wc -l <calls)" -eq 4
