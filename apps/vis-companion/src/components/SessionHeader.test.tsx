@@ -19,12 +19,9 @@ describe('SessionHeader', () => {
     expect(screen.getByRole('heading').parentElement).toHaveClass('py-1', 'mouse:py-0');
   });
 
-  // Regression, user report (paraphrased): the "| git main" after "Connected" made no
-  // sense in the Companion. The line keeps only the connection.
-  it('shows the connection without the branch', () => {
-    const commands = { back: vi.fn(), toggleArtifacts: vi.fn() };
-    render(<SessionHeader model={model} commands={commands} />);
-    expect(screen.getByText('Connected').parentElement?.textContent).toBe('Connected');
+  it('shows only the title when connected without a goal', () => {
+    render(<SessionHeader model={model} commands={{ back: vi.fn(), toggleArtifacts: vi.fn() }} />);
+    expect(screen.getByRole('heading', { name: model.title }).nextElementSibling).toBeNull();
   });
 
   // Regression, user report (paraphrased): the trailing mark's dots ran across instead

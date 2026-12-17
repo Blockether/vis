@@ -1326,13 +1326,13 @@ it('shows reconnecting until the replacement snapshot applies', async () => {
   await tick();
   act(() => t.stream.emit(attached('s1', { seq: 10, turn: turnSnapshot('a', 10) })));
   await tick();
-  expect(screen.queryByText('Connected')).toBeInTheDocument();
+  expect(screen.queryByText('Reconnecting')).not.toBeInTheDocument();
   hub!.refreshSession('s1');
   await tick(5000);
   expect(screen.queryByText('Reconnecting')).toBeInTheDocument();
   act(() => t.stream.emit(attached('s1', { attach_id: 2, seq: 11 })));
   await tick();
-  expect(screen.queryByText('Connected')).toBeInTheDocument();
+  expect(screen.queryByText('Reconnecting')).not.toBeInTheDocument();
 });
 
 

@@ -33,6 +33,6 @@ describe('a session screen opened by a switch', () => {
       ...Array.from(record.removedNodes, (node) => node.textContent ?? ''),
     ]);
     expect(replaced.join('\n')).not.toContain('Reconnecting');
-    expect(screen.getByText('Connected')).toBeInTheDocument();
+    expect(screen.queryByText('Reconnecting')).not.toBeInTheDocument();
   });
 });

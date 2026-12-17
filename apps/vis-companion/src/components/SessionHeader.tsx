@@ -239,10 +239,8 @@ export function SessionHeader({
       <SwipeTitle
         swipeKey={model.swipeKey}
         menuOpen={menu !== null || commands.find?.isOpen === true}
-        className={`min-w-0 flex-1 self-center ${backToParent ? '' : 'pl-4'} pr-4 py-1 mouse:py-0`}
+        className={`flex min-w-0 flex-1 flex-col justify-center ${backToParent ? '' : 'pl-4'} pr-4 py-1 mouse:py-0`}
       >
-        {/* The title is the sentence the screen is about. It stays one step above
-            the connection line by size and weight — all in the app's one mono face. */}
         <h1 className="truncate text-title font-semibold text-white mouse:text-body">
           {/* A subagent session names its path from the leader instead of its title, and the
               path opens the parent session. */}
@@ -264,24 +262,22 @@ export function SessionHeader({
             model.title
           )}
         </h1>
-        <div className="flex min-w-0 items-center gap-1.5 font-mono text-ui text-dialog-hint mouse:text-meta">
-          <span
-            className={`size-1.5 shrink-0 ${
-              model.connected ? 'bg-ok' : 'animate-pulse bg-turn-edge motion-reduce:animate-none'
-            }`}
-          />
-          <span className="shrink-0">{model.connected ? 'Connected' : 'Reconnecting'}</span>
-          {goal && (
-            <>
-              <span aria-hidden="true" className="shrink-0">
-                |
-              </span>
+        {(!model.connected || goal) && (
+          <div className="flex min-w-0 items-center gap-1.5 font-mono text-ui text-dialog-hint mouse:text-meta">
+            {!model.connected && (
+              <>
+                <span className="size-1.5 shrink-0 animate-pulse bg-turn-edge motion-reduce:animate-none" />
+                <span className="shrink-0">Reconnecting</span>
+                {goal && <span aria-hidden="true">|</span>}
+              </>
+            )}
+            {goal && (
               <span className="min-w-0 truncate">
                 Goal: {GOAL_STATUS[goal.status]} - <GoalTime key={goal.id} goal={goal} />
               </span>
-            </>
-          )}
-        </div>
+            )}
+          </div>
+        )}
       </SwipeTitle>
       <div className="flex min-w-0 shrink items-center gap-2 self-center pl-1 pr-[max(1rem,env(safe-area-inset-right))]">
         {commands.find && (
