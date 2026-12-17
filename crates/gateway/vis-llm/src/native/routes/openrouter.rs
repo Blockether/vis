@@ -395,6 +395,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn background_and_client_share_quota_and_recovery() {
+        use vis_gateway_core::services::Routing;
+        let home = tempfile::tempdir().unwrap();
+        let used = |n: u32| json!({"data":{"limit":10,"usage":n}});
+        let script = Script::new([("key", 200, used(10)), ("key", 200, used(1))]);
+        let (driver, routes) = crate::native::host::native_routes(
+            config(),
+            NativeOptions::new(home.path().into()),
+            script.clone(),
+        );
+        let read = routes.provider(
+            ProviderOp::Limits,
+            Some("openrouter".into()),
+            None,
+            Value::Null,
+        );
+        let ((), report) = tokio::join!(routes.refresh_limits(), read);
+        assert_eq!(report.unwrap()["report"]["status"], "ok");
+        assert!(!driver.route_available("openrouter"));
+        assert!(!routes.route_available("openrouter"));
+        routes
+            .reports
+            .borrow_mut()
+            .get_mut("openrouter")
+            .unwrap()
+            .expires_at_ms = 0;
+        routes.refresh_limits().await;
+        assert!(driver.route_available("openrouter"));
+        assert!(script.0.borrow().is_empty());
+    }
+
+    #[tokio::test]
     async fn a_flush_during_a_usage_check_drops_its_answer() {
         let home = tempfile::tempdir().unwrap();
         let used = |n: u32| json!({"data":{"limit":10,"usage":n}});

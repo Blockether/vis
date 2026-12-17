@@ -248,6 +248,8 @@ struct ProviderHealth {
     opened_until: Option<u64>,
     trial: bool,
     limited_until: u64,
+    quota_until: u64,
+    report_until: u64,
     forced_refreshes: VecDeque<u64>,
     refreshed_at: Option<u64>,
     auth_until: u64,
@@ -360,6 +362,8 @@ impl Health {
             .opened_until
             .unwrap_or_default()
             .max(p.limited_until)
+            .max(p.quota_until)
+            .max(p.report_until)
             .max(if enforce_auth { p.auth_until } else { 0 });
         if limit > now {
             return Admission::WaitUntil(limit);
@@ -413,6 +417,21 @@ impl Health {
         let p = self.entry(provider);
         p.limited_until = p.limited_until.max(now.saturating_add(delay));
         p.trial = false;
+    }
+
+    /// A concurrent success or an older usage report cannot lift a direct refusal.
+    pub fn quota_exhausted(&mut self, provider: &str, until: u64) {
+        let p = self.entry(provider);
+        p.quota_until = p.quota_until.max(until);
+        p.trial = false;
+    }
+
+    pub fn report_quota(&mut self, provider: &str, until: u64) {
+        self.entry(provider).report_until = until;
+    }
+
+    pub fn forget(&mut self, provider: &str) {
+        self.providers.remove(provider);
     }
 
     pub fn accepted(&mut self, provider: &str) {

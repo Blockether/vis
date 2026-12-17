@@ -301,6 +301,22 @@ impl Routes {
             .is_some_and(|current| Rc::ptr_eq(current, &flight))
         {
             fetches.remove(&def.id);
+            if entry.report["status"] == "ok" {
+                let now = self.time.monotonic_ms();
+                let wall = self.time.wall_ms();
+                let until = entry.report["dynamic"]["limits"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|row| row["presentation"]["is_exhausted"] == true)
+                    .map(|row| match row["window"]["resets_at_ms"].as_i64() {
+                        Some(reset) => now.saturating_add(reset.saturating_sub(wall).max(0) as u64),
+                        None => entry.expires_at_ms.max(now.saturating_add(60_000)),
+                    })
+                    .max()
+                    .unwrap_or_default();
+                self.driver.report_quota(&def.id, until);
+            }
             self.reports
                 .borrow_mut()
                 .insert(def.id.clone(), entry.clone());
@@ -413,6 +429,7 @@ impl Routes {
     /// Forget a provider's usage report and any fetch still in flight for it.
     fn forget_usage(&self, id: &str) {
         self.console.borrow_mut().remove(id);
+        self.driver.report_quota(id, 0);
         self.reports.borrow_mut().remove(id);
         self.fetches.borrow_mut().remove(id);
     }
@@ -442,16 +459,7 @@ impl Routes {
                 }));
             }
         }
-        // Poll each row so a slow provider does not hold up the other rows.
-        std::future::poll_fn(|cx| {
-            work.retain_mut(|future| std::future::Future::poll(future.as_mut(), cx).is_pending());
-            if work.is_empty() {
-                std::task::Poll::Ready(())
-            } else {
-                std::task::Poll::Pending
-            }
-        })
-        .await;
+        poll_rows(work).await;
         let mut fleet = self.driver.fleet();
         for row in &project {
             if let Some(base) = fleet.iter_mut().find(|p| p.id == row.provider.id) {
@@ -750,7 +758,32 @@ impl ProviderRoutes for Routes {
         self.hooks.forget_secret(handle)
     }
 }
+async fn poll_rows<F: std::future::Future>(mut work: Vec<std::pin::Pin<Box<F>>>) {
+    // Poll each row so a slow provider does not hold up the other rows.
+    std::future::poll_fn(|cx| {
+        work.retain_mut(|future| std::future::Future::poll(future.as_mut(), cx).is_pending());
+        if work.is_empty() {
+            std::task::Poll::Ready(())
+        } else {
+            std::task::Poll::Pending
+        }
+    })
+    .await;
+}
+
 impl Routing for Routes {
+    fn refresh_limits(&self) -> vis_gateway_core::ports::LocalBoxFuture<'_, ()> {
+        Box::pin(async move {
+            let defs = self.definitions();
+            let work: Vec<_> = defs
+                .iter()
+                .filter(|def| preset(&def.id).is_some())
+                .map(|def| Box::pin(self.usage(def, limits::FLEET_LIMITS_BUDGET_MS)))
+                .collect();
+            poll_rows(work).await;
+        })
+    }
+
     fn route_available(&self, provider: &str) -> bool {
         self.driver.route_available(provider)
     }

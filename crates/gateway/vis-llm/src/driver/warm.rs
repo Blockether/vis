@@ -72,6 +72,7 @@ impl ModelDriver {
 
     async fn replay_warm(&self, replay: &Replay, started_at: i64) -> Option<WarmCost> {
         let id = &replay.route.provider;
+        let health = self.health(id);
         let def = self
             .0
             .config
@@ -80,13 +81,13 @@ impl ModelDriver {
             .iter()
             .find(|def| &def.id == id)?
             .clone();
-        let trial = match self.0.health.borrow_mut().claim(id, self.now(), true) {
+        let trial = match health.borrow_mut().claim(id, self.now(), true) {
             Admission::Ready => false,
             Admission::Trial => true,
             _ => return None,
         };
         let _claim = Claim {
-            health: &self.0.health,
+            health,
             provider: id,
             trial,
         };
@@ -117,7 +118,7 @@ impl ModelDriver {
             )
             .await
             .ok()?;
-        self.0.health.borrow_mut().accepted(id);
+        health.borrow_mut().accepted(id);
         let usage = reply.usage?;
         Some(WarmCost {
             started_at,

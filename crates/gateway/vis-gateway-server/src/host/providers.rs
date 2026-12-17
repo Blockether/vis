@@ -109,7 +109,22 @@ pub(super) async fn start(
     }
     options.hooks = hooks;
     options.observer = Rc::new(Journal(events));
-    Ok(native_providers_with_http(providers, options, http))
+    let providers = native_providers_with_http(providers, options, http);
+    if !owned_stdio {
+        let routing = Rc::downgrade(&providers.routing);
+        crate::server::spawn_local(Box::pin(async move {
+            let mut ticks = tokio::time::interval(std::time::Duration::from_secs(30));
+            ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                ticks.tick().await;
+                let Some(router) = routing.upgrade() else {
+                    break;
+                };
+                router.refresh_limits().await;
+            }
+        }));
+    }
+    Ok(providers)
 }
 
 // An owned engine can use an anonymous loopback provider from its working directory.

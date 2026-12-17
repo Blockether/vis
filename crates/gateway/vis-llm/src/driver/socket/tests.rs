@@ -693,6 +693,62 @@ fn vision_target_or_disabled_descriptions_use_the_normal_image_route() {
 mod preflight;
 
 #[test]
+fn quota_blocks_the_provider_across_turns_until_reset() {
+    let ok = || {
+        (200, Headers::from([("content-type".into(), "application/json".into())]), br#"{"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}"#.to_vec())
+    };
+    let transport = Rc::new(ScriptedHttp {
+        replies: RefCell::new(VecDeque::from([
+            (
+                429,
+                Headers::new(),
+                br#"{"error":{"type":"usage_limit_reached","resets_in_seconds":120}}"#.to_vec(),
+            ),
+            ok(),
+            ok(),
+            ok(),
+        ])),
+        ..ScriptedHttp::default()
+    });
+    let define = |id: &str, model: &str| Definition {
+        id: id.into(),
+        base_url: Some(format!("http://{id}")),
+        style: Some(ApiStyle::Chat),
+        models: vec![Model::from_name(model)],
+        ..Definition::default()
+    };
+    let config = Configured {
+        providers: vec![define("p1", "m1"), define("p2", "m2")],
+        ..Configured::default()
+    };
+    let time = Rc::new(Time::default());
+    let driver = ModelDriver::builder(
+        config,
+        transport.clone(),
+        time.clone(),
+        time.clone(),
+        Rc::new(Mock::default()),
+    )
+    .build();
+    let turn = || {
+        scripted_reply(&driver, call(vec![text_message(Role::User, "hi")]))
+            .route
+            .unwrap()
+            .model
+    };
+    assert_eq!(turn(), "m2");
+    time.0.set(119_999);
+    assert!(!driver.route_available("p1"));
+    let scoped = |id| driver.scoped(vec![define(id, "custom")], Rc::new(Mock::default()));
+    assert!(!scoped("project").route_available("p1"));
+    assert!(scoped("p1").route_available("p1"));
+    assert_eq!(turn(), "m2");
+    time.0.set(120_000);
+    assert_eq!(turn(), "m1");
+    assert_eq!(transport.calls.borrow().len(), 4);
+}
+
+#[test]
 fn fallback_trace_matches_the_recorded_routing() {
     let rows: Vec<Value> = serde_json::from_str(include_str!(
         "../../../../../../tests/providers/routing.json"

@@ -111,7 +111,6 @@ pub struct Team {
     sequence: Cell<i64>,
     requests: RefCell<BTreeMap<String, OpenRequest>>,
     watches: RefCell<BTreeMap<(String, String), Watch>>,
-    cooled: RefCell<BTreeMap<String, u64>>,
     stopping: RefCell<BTreeSet<String>>,
     advancing: RefCell<BTreeMap<String, bool>>,
     attempts: RefCell<BTreeMap<String, Attempt>>,
@@ -1056,14 +1055,6 @@ async fn agent_view(gw: &Gateway, row: &Value) -> Result<Value, ApiError> {
     Ok(Value::Object(out))
 }
 
-fn is_cooled(gw: &Gateway, provider: &str) -> bool {
-    gw.team()
-        .cooled
-        .borrow()
-        .get(provider)
-        .is_some_and(|until| *until > gw.ports().clock.wall_ms())
-}
-
 fn priority_list(setting: &Value) -> &Value {
     static PRESETS: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
         serde_json::from_str(include_str!(
@@ -1106,12 +1097,7 @@ fn ordered_routes(
         {
             continue;
         }
-        let exhausted = row["limits"]["dynamic"]["limits"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|limit| limit["presentation"]["is_exhausted"] == true);
-        if !exhausted && ready(&pair.provider) {
+        if ready(&pair.provider) {
             live.push(pair.clone());
         }
         listed.push(pair);
@@ -1144,7 +1130,7 @@ pub(crate) fn routes_from_snapshot(
     snapshot: &Value,
 ) -> Result<Option<Vec<ModelPin>>, ApiError> {
     let routes = ordered_routes(setting, snapshot, |id| {
-        !is_cooled(gw, id) && gw.services().routing.route_available(id)
+        gw.services().routing.route_available(id)
     });
     if routes.is_empty() && setting["mode"] == "custom" {
         return Err(ApiError::new(
@@ -1732,22 +1718,6 @@ pub async fn finish(
     let Some(row) = store.agent_patch(sid.into(), change).await? else {
         return Ok(());
     };
-    if row["status"] == "failed" {
-        let after = row["resumed_turns"]
-            .as_i64()
-            .unwrap_or_default()
-            .max(row["inherited_turns"].as_i64().unwrap_or_default());
-        let content = store.agent_answer(sid.into(), after).await?;
-        let error = turn_failure(&row, content.as_ref(), None);
-        if error["code"] == "rate_limited"
-            && let Some(provider) = str_field(&error, "provider")
-        {
-            let now = gw.ports().clock.wall_ms();
-            let mut cooled = gw.team().cooled.borrow_mut();
-            cooled.retain(|_, until| *until > now);
-            cooled.insert(provider.into(), now.saturating_add(60_000));
-        }
-    }
     settle_attempts(gw, &row).await?;
     changed_row(gw, &row).await?;
     advance_waiting(gw, needed(&row, "leader_id")?).await
@@ -2648,7 +2618,7 @@ mod tests {
         let custom = json!({"mode":"custom","preset":"balanced","custom":[
             {"provider":"other","model":"missing"}, {"provider":"other","model":"local"},
             {"provider":"openai-codex","model":"gpt-6-luna"}]});
-        let routes = ordered_routes(&custom, &fleet, |_| true);
+        let routes = ordered_routes(&custom, &fleet, |id| id != "other");
         assert_eq!(routes.len(), 1);
         assert_eq!(routes[0].model, "gpt-6-luna");
         assert_eq!(ordered_routes(&custom, &fleet, |_| false)[0].model, "local");

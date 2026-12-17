@@ -281,7 +281,8 @@ impl core::fmt::Debug for ModelDriver {
 struct Driver {
     config: RefCell<Configured>,
     live: RefCell<BTreeMap<String, Vec<Model>>>,
-    health: RefCell<Health>,
+    health: Rc<RefCell<Health>>,
+    project_health: Option<(BTreeSet<String>, RefCell<Health>)>,
     probes: RefCell<ProbeCache>,
     windows: RefCell<BTreeMap<String, BTreeMap<&'static str, RateWindow>>>,
     descriptions: Rc<vision::Descriptions>,
@@ -368,7 +369,7 @@ impl ModelDriverBuilder {
     }
 
     pub fn with_retry_policy(mut self, policy: RetryPolicy) -> Self {
-        self.0.health = RefCell::new(Health::new(policy.breaker));
+        self.0.health = Rc::new(RefCell::new(Health::new(policy.breaker)));
         self.0.retry = policy;
         self
     }
@@ -421,7 +422,8 @@ impl ModelDriver {
         ModelDriverBuilder(Driver {
             config: config.without_duplicate_ids().into(),
             live: RefCell::default(),
-            health: RefCell::default(),
+            health: Rc::default(),
+            project_health: None,
             probes: RefCell::default(),
             windows: RefCell::default(),
             catalog: Catalog::default(),
@@ -453,7 +455,7 @@ impl ModelDriver {
         config.providers.retain(|def| !ids.contains(&def.id));
         config.providers.extend(definitions);
         let credentials = Rc::new(ScopedCredentials {
-            ids,
+            ids: ids.clone(),
             project,
             machine: self.0.credentials.clone(),
         });
@@ -473,6 +475,8 @@ impl ModelDriver {
         if let Some(store) = self.0.threads.borrow().store() {
             driver = driver.with_thread_cursors(store);
         }
+        driver.0.health = self.0.health.clone();
+        driver.0.project_health = Some((ids, RefCell::new(Health::new(self.0.retry.breaker))));
         driver.0.descriptions = self.0.descriptions.clone();
         driver.0.spend = self.0.spend.clone();
         driver.0.calibration = self.0.calibration.clone();
@@ -485,6 +489,15 @@ impl ModelDriver {
     pub fn configure(&self, config: Configured) {
         self.0.config.replace(config.without_duplicate_ids());
     }
+    fn health(&self, provider: &str) -> &RefCell<Health> {
+        if let Some((ids, health)) = &self.0.project_health
+            && ids.contains(provider)
+        {
+            return health;
+        }
+        &self.0.health
+    }
+
     fn auth_rejected(&self, provider: &str) -> bool {
         self.0
             .probes
@@ -493,11 +506,18 @@ impl ModelDriver {
             .is_some_and(|status| status["auth_state"] == "rejected")
     }
 
+    #[cfg(feature = "native")]
+    pub(crate) fn report_quota(&self, id: &str, until: u64) {
+        self.health(id).borrow_mut().report_quota(id, until);
+    }
+
     /// Return the current verdict without claiming a half-open provider.
     pub fn route_available(&self, provider: &str) -> bool {
         !self.auth_rejected(provider)
             && matches!(
-                self.0.health.borrow().admission(provider, self.now(), true),
+                self.health(provider)
+                    .borrow()
+                    .admission(provider, self.now(), true),
                 Admission::Ready | Admission::Trial
             )
     }
@@ -536,6 +556,7 @@ impl ModelDriver {
         self.0.live.borrow_mut().insert(id.into(), models);
     }
     pub fn invalidate(&self, id: &str) {
+        self.health(id).borrow_mut().forget(id);
         self.0.probes.borrow_mut().forget(id);
         self.0.live.borrow_mut().remove(id);
         self.0.windows.borrow_mut().remove(id);
@@ -1244,8 +1265,9 @@ impl ModelDriver {
         admitted: impl FnOnce(),
     ) -> Result<FinalResponse, Failed> {
         let id = &def.id;
+        let health = self.health(id);
         let start = self.now();
-        let admission = self.0.health.borrow_mut().claim(id, start, true);
+        let admission = health.borrow_mut().claim(id, start, true);
         let trial = match admission {
             Admission::Ready => false,
             Admission::Trial => true,
@@ -1255,7 +1277,7 @@ impl ModelDriver {
             {
                 self.notice(call, id, id, &self.cooling(), 0, time.saturating_sub(start));
                 self.0.timer.sleep_ms(time.saturating_sub(start)).await;
-                match self.0.health.borrow_mut().claim(id, self.now(), true) {
+                match health.borrow_mut().claim(id, self.now(), true) {
                     Admission::Ready => false,
                     Admission::Trial => true,
                     _ => return Err(self.cooling()),
@@ -1264,7 +1286,7 @@ impl ModelDriver {
             _ => return Err(self.cooling()),
         };
         let _claim = Claim {
-            health: &self.0.health,
+            health,
             provider: id,
             trial,
         };
@@ -1444,7 +1466,7 @@ impl ModelDriver {
                         .borrow_mut()
                         .record(prediction, input);
                     reply.continuation.exact_input_count = exact_count;
-                    self.0.health.borrow_mut().accepted(id);
+                    health.borrow_mut().accepted(id);
                     if can_replay {
                         self.plan_warm(
                             slot.warm_generation,
@@ -1486,7 +1508,7 @@ impl ModelDriver {
             }
             if category == Category::Auth && !failed.failure.reached_output {
                 let delay = [0, 2400, 3600, 4800].get(auth_retries).copied();
-                if auth_retries == 0 && self.0.health.borrow_mut().grant_forced_refresh(id, now) {
+                if auth_retries == 0 && health.borrow_mut().grant_forced_refresh(id, now) {
                     let previous = resolved.credential.as_deref();
                     if previous.is_some()
                         && let Ok(next) = self.resolve(id, previous, timeouts.headers).await
@@ -1497,14 +1519,14 @@ impl ModelDriver {
                         facts = facts_for(style, &resolved);
                         request.cache_account.clone_from(&resolved.account);
                         needs_preflight = true;
-                        self.0.health.borrow_mut().refreshed(id, now);
+                        health.borrow_mut().refreshed(id, now);
                     } else {
-                        self.0.health.borrow_mut().auth_failure(id, now);
+                        health.borrow_mut().auth_failure(id, now);
                         return Err(failed);
                     }
                 }
                 if let Some(delay) = delay
-                    && self.0.health.borrow().propagation(id, now)
+                    && health.borrow().propagation(id, now)
                 {
                     auth_retries += 1;
                     self.notice(call, id, id, &failed, auth_retries, delay);
@@ -1513,12 +1535,22 @@ impl ModelDriver {
                     }
                     continue;
                 }
-                self.0.health.borrow_mut().auth_failure(id, now);
+                health.borrow_mut().auth_failure(id, now);
                 return Err(failed);
+            }
+            if category == Category::QuotaExhausted {
+                let delay = failed
+                    .class
+                    .retry_after_ms
+                    .filter(|ms| *ms > 0)
+                    .unwrap_or(60_000);
+                health
+                    .borrow_mut()
+                    .quota_exhausted(id, now.saturating_add(delay));
             }
             let rate_limit = category == Category::RateLimited;
             if rate_limit {
-                self.0.health.borrow_mut().rate_limited(
+                health.borrow_mut().rate_limited(
                     id,
                     now,
                     failed.class.retry_after_ms.unwrap_or(1000),
@@ -1527,8 +1559,7 @@ impl ModelDriver {
             // Only the last failure of this route counts toward the circuit.
             let counts = rate_limit || self.0.retry.transient(&failed.class);
             let give_up = |failed: Failed| {
-                self.0
-                    .health
+                health
                     .borrow_mut()
                     .routed_failure_if(counts, id, now, rate_limit);
                 Err(failed)

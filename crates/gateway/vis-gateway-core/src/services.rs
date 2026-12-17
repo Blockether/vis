@@ -22,6 +22,11 @@ pub enum Probe {
 
 /// The router owns the model catalog and makes no live call for `Probe::None`.
 pub trait Routing {
+    /// Refresh shared quota state without probing model catalogs.
+    fn refresh_limits(&self) -> LocalBoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+
     fn snapshot(&self, _probe: Probe) -> ApiFuture<'_, Value> {
         Box::pin(async { Ok(json!({"providers": []})) })
     }
