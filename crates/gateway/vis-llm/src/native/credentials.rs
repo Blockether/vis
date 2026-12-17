@@ -375,13 +375,16 @@ fn auth_dir(home: &Path, provider: &str, copilot_domain: Option<&str>) -> PathBu
 /// The Alibaba plans that read their quota through an Alibaba Cloud console sign-in.
 pub(crate) const CONSOLE_PLANS: [&str; 2] = ["alibaba-coding-plan", "alibaba-token-plan"];
 
-/// The console sign-in of one account of an Alibaba plan on one console site.
-pub(crate) fn console_file(home: &Path, plan: &str, site: Site, account: &str) -> PathBuf {
-    let site = if site.international { "intl" } else { "cn" };
-    accounts::dir(home, plan)
-        .join("console")
-        .join(site)
-        .join(format!("{account}.json"))
+/// The name of a console site in auth file paths.
+fn site_name(site: Site) -> &'static str {
+    if site.international { "intl" } else { "cn" }
+}
+
+/// The Alibaba Cloud sign-in to one console site: `auth/alibaba-cloud/<intl|cn>.json`.
+/// Both plans share it: a refresh turns its refresh token, so a copy per plan
+/// would sign the other plan out.
+pub(crate) fn console_file(home: &Path, site: Site) -> PathBuf {
+    accounts::dir(home, "alibaba-cloud").join(format!("{}.json", site_name(site)))
 }
 
 /// The provider kind that an OAuth adapter signs in to.
@@ -470,22 +473,25 @@ pub async fn migrate_auth(home: &Path, copilot_domain: Option<&str>) -> Result<u
                 (file, targets)
             })
             .collect();
-    // The console sign-in of a site goes to the primary account of each plan.
+    // The console sign-in of a site goes to one file that both plans share.
+    // Copies per plan (`auth/<plan>/console/<site>/<uuid>.json`) join it too.
     for international in [true, false] {
         let site = Site {
             region: "",
             international,
         };
-        let targets = CONSOLE_PLANS
-            .into_iter()
-            .map(|plan| {
-                (
-                    console_file(home, plan, site, &accounts::legacy_id(plan)),
-                    None,
-                )
-            })
-            .collect();
-        table.push((oauth::file(site).to_owned(), targets));
+        let target = || vec![(console_file(home, site), None)];
+        table.push((oauth::file(site).to_owned(), target()));
+        for plan in CONSOLE_PLANS {
+            let dir = Path::new("auth")
+                .join(plan)
+                .join("console")
+                .join(site_name(site));
+            for id in accounts::saved_in(&home.join(&dir)) {
+                let copy = dir.join(format!("{id}.json"));
+                table.push((copy.to_string_lossy().into_owned(), target()));
+            }
+        }
     }
     for (file, targets) in table {
         match migrate_file(home, &file, targets).await {
@@ -531,6 +537,16 @@ async fn migrate_file(home: &Path, file: &str, targets: Vec<Move<'_>>) -> Result
         if read(&new).map_err(unavailable)?.as_deref() != Some(&part[..]) {
             return Err(CredentialError::Unavailable);
         }
+        // The new file keeps the old one's time, so when several old files
+        // move to one file, the one written last wins whatever the order.
+        let written = fs::metadata(&old)
+            .and_then(|m| m.modified())
+            .map_err(unavailable)?;
+        fs::File::options()
+            .write(true)
+            .open(&new)
+            .and_then(|f| f.set_modified(written))
+            .map_err(unavailable)?;
     }
     remove(&old).map_err(unavailable)?;
     Ok(true)
@@ -954,26 +970,17 @@ impl NativeCredentials {
             security_token: None,
         })
     }
-    /// Where the primary account of `plan` keeps its sign-in to the console `site`.
-    fn console_path(&self, plan: &str, site: Site) -> Result<PathBuf> {
-        let account = self.account_id(plan, None)?;
-        Ok(console_file(&self.home, plan, site, &account))
-    }
-    /// The Alibaba Cloud sign-in of the primary account of `plan`, when one is saved.
-    pub(crate) fn console_session(&self, plan: &str, site: Site) -> Option<Session> {
-        read(&self.console_path(plan, site).ok()?)
+    /// The Alibaba Cloud sign-in to the console `site`, when one is saved.
+    /// The primary accounts of both plans read it.
+    pub(crate) fn console_session(&self, site: Site) -> Option<Session> {
+        read(&console_file(&self.home, site))
             .ok()
             .flatten()
             .and_then(|bytes| Session::from_file(&bytes))
     }
-    /// Save or remove the Alibaba Cloud sign-in of the primary account of `plan`.
-    pub(crate) async fn save_console(
-        &self,
-        plan: &str,
-        site: Site,
-        session: Option<&Session>,
-    ) -> Result<()> {
-        let path = self.console_path(plan, site)?;
+    /// Save or remove the Alibaba Cloud sign-in to the console `site`.
+    pub(crate) async fn save_console(&self, site: Site, session: Option<&Session>) -> Result<()> {
+        let path = console_file(&self.home, site);
         let _lock = lock(lock_path(&path)).await?;
         session
             .map_or_else(

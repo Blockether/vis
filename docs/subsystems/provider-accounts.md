@@ -17,7 +17,8 @@ on the pin, mark the pinned one and offer Auto. Their status bar and session hea
 Alibaba console sign-ins moved to `auth/`. Rule 6 for projects: one health map per project. Step 5: per-model
 blocks, one trial request after a reset, and stale usage rows ignored. The gateway asks
 before it saves a sign-in whose workspace id another account has (`confirm-account`), and the
-TUI and Companion put that question to the person.
+TUI and Companion put that question to the person, after PKCE and device-code sign-ins
+(tests in `vis-llm/tests/oauth.rs`). Both Alibaba plans share one console sign-in per site.
 
 ## Goal
 
@@ -178,9 +179,11 @@ rows, the legacy id is the primary and unlisted files follow, sorted. Settings k
 commands and the environment belong to the primary only. An enterprise Copilot realm keeps
 its files in `auth/github-copilot/<realm tag>/`, one level deeper. Only `antigravity` (email)
 and `github-copilot` (token hash) count as per-person ids; Anthropic's id can be an
-organization, so it never merges. The Alibaba console sign-in belongs to the primary account
-of a plan: `auth/<plan>/console/<intl|cn>/<uuid>.json`. The key file of that account cannot
-hold it, since a key change rewrites that file. Each plan now signs in to the console alone.
+organization, so it never merges. The Alibaba Cloud console sign-in is one file per site,
+`auth/alibaba-cloud/<intl|cn>.json`, with one lock. The primary accounts of both plans read
+it. A refresh turns its refresh token, so a copy per plan would sign the other plan out; a
+sign-in or sign-out on one plan acts on both. A key file cannot hold it, since a key change
+rewrites that file.
 
 Migration, once at update, safe to run twice:
 
@@ -193,11 +196,13 @@ Migration, once at update, safe to run twice:
 | `github-copilot-auth-<realm tag>.json` | `auth/github-copilot/<realm tag>/<uuid>.json` |
 | `zai-auth.json` | split: `auth/zai/<uuid>.json`, `auth/zai-coding-plan/<uuid>.json` |
 | `alibaba-auth.json` | split: `auth/alibaba-coding-plan/...`, `auth/alibaba-token-plan/...` |
-| `alibaba-cloud-<intl\|cn>-auth.json` | copied to both plans: `auth/<plan>/console/<site>/<uuid>.json` |
+| `alibaba-cloud-<intl\|cn>-auth.json` | `auth/alibaba-cloud/<intl\|cn>.json`, one file for both plans |
+| `auth/<plan>/console/<intl\|cn>/<uuid>.json` (copies per plan) | `auth/alibaba-cloud/<intl\|cn>.json`; the newest wins |
 | `openrouter-auth.json`, `opencode-auth.json` | `auth/openrouter/...`, `auth/opencode-go/...` |
 
 Each step holds the old file's lock, writes the new file, reads it back, then deletes the old
-one. A token refresh during migration waits for the lock, so no refresh is lost. API keys move
+one. The new file keeps the old file's time, so when several old files move to one file, the
+one written last wins in any order. A token refresh during migration waits for the lock, so no refresh is lost. API keys move
 with their files; they are not only in config. When both files exist, the one written last
 wins, so a token that an older Vis rotated is kept. A file that fails stays for the next start
 and does not stop the others. The jail and snapshot redaction treat `auth/` as credentials.

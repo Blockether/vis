@@ -1022,10 +1022,9 @@ fn alibaba_hub<H: vis_llm_providers::ports::HttpPort + 'static>(
     )
 }
 
-/// The international console sign-in file of the primary account of `plan`.
-fn console_intl(home: &std::path::Path, plan: &str) -> std::path::PathBuf {
-    let accounts = vis_llm::native::accounts::file(home, plan, &vis_llm::native::accounts::legacy_id(plan));
-    let path = accounts.parent().unwrap().join("console/intl").join(accounts.file_name().unwrap());
+/// The international console sign-in file, shared by both Alibaba plans.
+fn console_intl(home: &std::path::Path) -> std::path::PathBuf {
+    let path = vis_llm::native::accounts::dir(home, "alibaba-cloud").join("intl.json");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     path
 }
@@ -1099,7 +1098,7 @@ async fn alibaba_cloud_sign_in_reads_the_plan_quota_without_an_access_key() {
     )
     .await
     .unwrap();
-    assert!(console_intl(home.path(), id).exists());
+    assert!(console_intl(home.path()).exists());
     let status = call(ProviderOp::Status, Value::Null).await.unwrap();
     assert_eq!(status["status"]["console"], "linked");
 
@@ -1138,7 +1137,7 @@ async fn alibaba_cloud_sign_in_reads_the_plan_quota_without_an_access_key() {
         .await
         .unwrap();
     assert_eq!(out["status"], "logged-out");
-    assert!(!console_intl(home.path(), id).exists());
+    assert!(!console_intl(home.path()).exists());
     let revoke = http.seen.borrow().iter().any(|r| {
         r.url.ends_with("/v1/revoke") && String::from_utf8_lossy(&r.body).contains("token=rt-1")
     });
@@ -1158,7 +1157,7 @@ async fn a_revoked_alibaba_cloud_sign_in_asks_to_connect_again() {
         }
     }));
     let home = tempfile::tempdir().unwrap();
-    let file = console_intl(home.path(), "alibaba-token-plan");
+    let file = console_intl(home.path());
     // An access token that ended long ago: the read must refresh it first.
     fs::write(
         &file,
@@ -1187,6 +1186,93 @@ async fn a_revoked_alibaba_cloud_sign_in_asks_to_connect_again() {
             .iter()
             .any(|r| r.url.ends_with("/v1/exchange"))
     );
+}
+
+/// Both Alibaba plans, alone in a fleet, over the fake HTTP port `http`.
+fn alibaba_plans_hub<H: vis_llm_providers::ports::HttpPort + 'static>(
+    home: &std::path::Path,
+    http: Rc<H>,
+) -> vis_llm::native::NativeProviders {
+    let plans = ["alibaba-coding-plan", "alibaba-token-plan"];
+    vis_llm::native::native_providers_with_http(
+        ProviderConfig {
+            providers: plans
+                .iter()
+                .map(|id| ConfiguredProvider {
+                    id: (*id).into(),
+                    ..ConfiguredProvider::default()
+                })
+                .collect(),
+            suppressed: PRESETS
+                .iter()
+                .filter(|p| !plans.contains(&p.id))
+                .map(|p| p.id.into())
+                .collect(),
+            ..ProviderConfig::default()
+        },
+        NativeOptions::new(home.to_owned()),
+        http,
+    )
+}
+
+#[tokio::test]
+async fn a_console_refresh_on_one_plan_keeps_the_other_plan_signed_in() {
+    let fixture = alibaba_fixture();
+    let mut rotated = fixture["oauth"]["tokens"][0]["reply"].clone();
+    rotated["access_token"] = json!("at-2");
+    rotated["refresh_token"] = json!("rt-2");
+    let refused = fixture["oauth"]["tokens"][3]["reply"].clone();
+    let mut sts = fixture["oauth"]["exchanges"][0]["reply"].clone();
+    sts["Expiration"] = json!("2099-01-01T00:00:00Z");
+    let usage = fixture["usage"][0]["reply"].clone();
+    // The refresh token turns once: after the first refresh only rt-2 works.
+    let live = Rc::new(std::cell::RefCell::new("rt-1".to_owned()));
+    let http = Rc::new(fake::Http::new(move |request| {
+        let url = request.url.as_str();
+        let body = String::from_utf8_lossy(&request.body).into_owned();
+        if url.ends_with("/v1/token") {
+            let token = live.borrow().clone();
+            if body.contains(&format!("refresh_token={token}")) {
+                *live.borrow_mut() = "rt-2".into();
+                (200, rotated.clone())
+            } else {
+                (400, refused.clone())
+            }
+        } else if url.ends_with("/v1/exchange") {
+            (200, sts.clone())
+        } else if url.contains("/generateAccessToken") {
+            (200, json!({"cliAccessToken":"opaque-token"}))
+        } else if url.contains("/cli/api.json") {
+            (200, usage.clone())
+        } else {
+            (404, json!({}))
+        }
+    }));
+    let home = tempfile::tempdir().unwrap();
+    // One sign-in from before accounts, with an access token that ended long ago.
+    fs::write(
+        home.path().join("alibaba-cloud-intl-auth.json"),
+        json!({"access_token":"at-old","refresh_token":"rt-1","expires_at_ms":1}).to_string(),
+    )
+    .unwrap();
+    vis_llm::native::migrate_auth(home.path(), None)
+        .await
+        .unwrap();
+    let hub = alibaba_plans_hub(home.path(), http.clone());
+    for id in ["alibaba-coding-plan", "alibaba-token-plan"] {
+        let limits = hub
+            .routes
+            .provider(ProviderOp::Limits, Some(id.into()), None, Value::Null)
+            .await
+            .unwrap();
+        assert_eq!(limits["report"]["status"], "ok", "{id}: {limits}");
+        let status = hub
+            .routes
+            .provider(ProviderOp::Status, Some(id.into()), None, Value::Null)
+            .await
+            .unwrap();
+        assert_eq!(status["status"]["console"], "linked", "{id}");
+    }
 }
 
 #[tokio::test]

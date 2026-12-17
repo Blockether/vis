@@ -274,14 +274,12 @@ async fn migration_moves_every_row_of_the_table() {
     for (name, _) in files {
         assert!(!home.join(name).exists(), "{name}");
     }
-    // The Alibaba console sign-in moves to each plan, and no secret goes to state.yml.
+    // The Alibaba console sign-in moves to one file per site, and no secret goes to state.yml.
     let site =
         vis_llm_providers::alibaba_console::site("https://dashscope-intl.aliyuncs.com").unwrap();
-    for plan in CONSOLE_PLANS {
-        let new = console_file(home, plan, site, &legacy_id(plan));
-        assert_eq!(fs::read(&new).unwrap(), files[8].1, "{plan}");
-        assert_eq!(mode(&new), 0o600, "{plan}");
-    }
+    let new = console_file(home, site);
+    assert_eq!(fs::read(&new).unwrap(), files[8].1);
+    assert_eq!(mode(&new), 0o600);
     assert!(!home.join("state.yml").exists());
 }
 
@@ -454,7 +452,7 @@ async fn a_fallback_key_is_saved_and_cleared_in_its_own_file() {
 }
 
 #[tokio::test]
-async fn console_sign_ins_move_to_each_plan_of_their_site() {
+async fn console_sign_ins_move_to_one_file_per_site() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
     let intl = br#"{"access_token":"ia","refresh_token":"ir","expires_at_ms":1}"#;
@@ -463,30 +461,22 @@ async fn console_sign_ins_move_to_each_plan_of_their_site() {
     fs::write(home.join("alibaba-cloud-cn-auth.json"), cn).unwrap();
     assert_eq!(migrate_auth(home, None).await.unwrap(), 2);
     let creds = credentials(home);
-    for plan in ["alibaba-coding-plan", "alibaba-token-plan"] {
-        for (url, bytes, refresh) in [
-            ("https://dashscope-intl.aliyuncs.com", &intl[..], "ir"),
-            ("https://dashscope.aliyuncs.com", &cn[..], "cr"),
-        ] {
-            let site = vis_llm_providers::alibaba_console::site(url).unwrap();
-            let new = console_file(home, plan, site, &legacy_id(plan));
-            assert_eq!(fs::read(&new).unwrap(), bytes, "{plan} {url}");
-            assert_eq!(mode(&new), 0o600);
-            let session = creds.console_session(plan, site).unwrap();
-            assert_eq!(session.refresh_token, refresh);
-        }
+    for (url, bytes, refresh) in [
+        ("https://dashscope-intl.aliyuncs.com", &intl[..], "ir"),
+        ("https://dashscope.aliyuncs.com", &cn[..], "cr"),
+    ] {
+        let site = vis_llm_providers::alibaba_console::site(url).unwrap();
+        let new = console_file(home, site);
+        assert_eq!(fs::read(&new).unwrap(), bytes, "{url}");
+        assert_eq!(mode(&new), 0o600);
+        assert_eq!(creds.console_session(site).unwrap().refresh_token, refresh);
     }
     assert!(!home.join("alibaba-cloud-intl-auth.json").exists());
     assert!(!home.join("alibaba-cloud-cn-auth.json").exists());
     // Safe twice, and an old file that an older Vis wrote later wins.
     assert_eq!(migrate_auth(home, None).await.unwrap(), 0);
     let site = vis_llm_providers::alibaba_console::site("https://dashscope.aliyuncs.com").unwrap();
-    let new = console_file(
-        home,
-        "alibaba-token-plan",
-        site,
-        &legacy_id("alibaba-token-plan"),
-    );
+    let new = console_file(home, site);
     set_age(&new, 3600);
     let rotated = br#"{"access_token":"ca","refresh_token":"rotated","expires_at_ms":1}"#;
     fs::write(home.join("alibaba-cloud-cn-auth.json"), rotated).unwrap();
@@ -495,33 +485,71 @@ async fn console_sign_ins_move_to_each_plan_of_their_site() {
 }
 
 #[tokio::test]
-async fn a_console_sign_in_saves_per_plan_and_signs_out_alone() {
+async fn console_copies_per_plan_join_one_file_and_the_newest_wins() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let site =
+        vis_llm_providers::alibaba_console::site("https://dashscope-intl.aliyuncs.com").unwrap();
+    let copy = |plan: &str| {
+        let dir = accounts::dir(home, plan).join("console/intl");
+        fs::create_dir_all(&dir).unwrap();
+        dir.join(format!("{}.json", legacy_id(plan)))
+    };
+    let old = br#"{"access_token":"a1","refresh_token":"r1","expires_at_ms":1}"#;
+    let new = br#"{"access_token":"a2","refresh_token":"r2","expires_at_ms":1}"#;
+    // The token plan refreshed last: its copy holds the live refresh token.
+    fs::write(copy("alibaba-coding-plan"), old).unwrap();
+    set_age(&copy("alibaba-coding-plan"), 3600);
+    fs::write(copy("alibaba-token-plan"), new).unwrap();
+    // A broken copy stays for the next start and does not stop the others.
+    let broken =
+        accounts::dir(home, "alibaba-coding-plan").join(format!("console/cn/{OTHER}.json"));
+    fs::create_dir_all(broken.parent().unwrap()).unwrap();
+    fs::write(&broken, old).unwrap();
+    let chmod = |path: &Path, mode: u32| {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    chmod(&broken, 0o000);
+    fs::write(home.join("openai-codex-auth.json"), b"{}").unwrap();
+    migrate_auth(home, None).await.unwrap_err();
+    let file = console_file(home, site);
+    assert_eq!(fs::read(&file).unwrap(), new);
+    assert_eq!(mode(&file), 0o600);
+    assert!(!copy("alibaba-coding-plan").exists());
+    assert!(!copy("alibaba-token-plan").exists());
+    assert!(accounts::file(home, "openai-codex", &legacy_id("openai-codex")).is_file());
+    assert!(broken.exists());
+    // The next start moves it; then the migration is safe twice.
+    chmod(&broken, 0o600);
+    assert_eq!(migrate_auth(home, None).await.unwrap(), 1);
+    assert!(!broken.exists());
+    let cn = vis_llm_providers::alibaba_console::site("https://dashscope.aliyuncs.com").unwrap();
+    assert_eq!(fs::read(console_file(home, cn)).unwrap(), old);
+    assert_eq!(migrate_auth(home, None).await.unwrap(), 0);
+    assert_eq!(fs::read(&file).unwrap(), new);
+}
+
+#[tokio::test]
+async fn both_plans_share_one_console_sign_in_per_site() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
     let creds = credentials(home);
-    let site =
+    let intl =
         vis_llm_providers::alibaba_console::site("https://dashscope-intl.aliyuncs.com").unwrap();
+    let cn = vis_llm_providers::alibaba_console::site("https://dashscope.aliyuncs.com").unwrap();
     let session = vis_llm_providers::alibaba_console::oauth::Session {
         access_token: "a".into(),
         refresh_token: "r".into(),
         expires_at_ms: 1,
     };
-    creds
-        .save_console("alibaba-coding-plan", site, Some(&session))
-        .await
-        .unwrap();
-    let file = console_file(
-        home,
-        "alibaba-coding-plan",
-        site,
-        &legacy_id("alibaba-coding-plan"),
-    );
+    creds.save_console(intl, Some(&session)).await.unwrap();
+    let file = console_file(home, intl);
+    assert_eq!(file, home.join("auth/alibaba-cloud/intl.json"));
     assert_eq!(mode(&file), 0o600);
-    assert!(creds.console_session("alibaba-token-plan", site).is_none());
-    creds
-        .save_console("alibaba-coding-plan", site, None)
-        .await
-        .unwrap();
-    assert!(creds.console_session("alibaba-coding-plan", site).is_none());
+    assert_eq!(creds.console_session(intl).unwrap().refresh_token, "r");
+    assert!(creds.console_session(cn).is_none());
+    creds.save_console(intl, None).await.unwrap();
+    assert!(creds.console_session(intl).is_none());
     assert!(!file.exists());
 }

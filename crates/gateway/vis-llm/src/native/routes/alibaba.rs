@@ -47,7 +47,7 @@ impl Routes {
             return None;
         }
         let site = console_site(def, preset_url)?;
-        if self.credentials.console_session(&def.id, site).is_some() {
+        if self.credentials.console_session(site).is_some() {
             return Some((site, Access::SignIn));
         }
         self.credentials
@@ -178,12 +178,12 @@ impl Routes {
         let report = |answer| limits::console_report(id, answer, wall);
         let mut session = self
             .credentials
-            .console_session(id, site)
+            .console_session(site)
             .ok_or_else(|| report(Answer::Unlinked))?;
         for attempt in 0..2 {
             if attempt > 0 || session.is_stale(wall) {
                 session = self
-                    .refresh_console(id, site, &session, wall, timeout)
+                    .refresh_console(site, &session, wall, timeout)
                     .await
                     .map_err(report)?;
             }
@@ -204,11 +204,10 @@ impl Routes {
         Err(report(Answer::Unlinked))
     }
 
-    /// Refresh the sign-in of `id` on `site` and save it. A refused refresh token
-    /// ends the sign-in.
+    /// Refresh the sign-in on `site` and save it. A refused refresh token ends
+    /// the sign-in for both plans.
     async fn refresh_console(
         &self,
-        id: &str,
         site: Site,
         session: &Session,
         wall: i64,
@@ -222,25 +221,28 @@ impl Routes {
         match oauth::parse_session(code, &body, Some(&session.refresh_token), wall) {
             Grant::Session(fresh) => {
                 self.credentials
-                    .save_console(id, site, Some(&fresh))
+                    .save_console(site, Some(&fresh))
                     .await
                     .map_err(|_| Answer::Failed(500, None))?;
                 Ok(fresh)
             }
             Grant::Rejected => {
                 // Best effort: the sign-in is gone either way.
-                let _ = self.credentials.save_console(id, site, None).await;
-                self.forget_console(id);
+                let _ = self.credentials.save_console(site, None).await;
+                self.forget_console();
                 Err(Answer::Unlinked)
             }
             Grant::Failed(status) => Err(Answer::Failed(status, None)),
         }
     }
 
-    /// Drop the cached key, status and quota of `id`, after a sign-in or sign-out.
-    pub(super) fn forget_console(&self, id: &str) {
-        self.sts.borrow_mut().remove(id);
-        self.flush(id);
+    /// Drop the cached keys, status and quota of both plans, after a sign-in or
+    /// sign-out. They share one Alibaba Cloud sign-in.
+    pub(super) fn forget_console(&self) {
+        for id in PROVIDERS {
+            self.sts.borrow_mut().remove(id);
+            self.flush(id);
+        }
     }
 
     /// Add the console sign-in state to the status of an Alibaba plan:
@@ -250,7 +252,7 @@ impl Routes {
         if let Some(site) = console_site(def, preset.base_url)
             && let Some(map) = status.as_object_mut()
         {
-            let linked = self.credentials.console_session(&def.id, site).is_some();
+            let linked = self.credentials.console_session(site).is_some();
             map.insert(
                 "console".into(),
                 json!(if linked { "linked" } else { "available" }),
