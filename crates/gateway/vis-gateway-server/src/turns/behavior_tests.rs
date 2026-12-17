@@ -1,4 +1,5 @@
 //! HTTP tests of the native turn owner with a scripted model.
+mod accounts;
 mod compaction;
 
 use super::*;
@@ -16,7 +17,7 @@ use vis_engine::{
 use vis_gateway_core::{
     Body, Config, Ports, Request,
     ports::{Direction, Inference, Readiness, SpeechBatch, SpeechCatalog},
-    services::{Routing, Services},
+    services::{ProviderRoutes, Routing, Services},
     store::ModelPin,
     testing::{CountedIds, InlineSpawner},
 };
@@ -367,6 +368,33 @@ pub(super) struct Harness {
 impl Harness {
     /// A gateway on the SQLite file `db` in `home`, with the merged config `config`.
     pub(super) async fn start(home: &Home, db: &str, factories: Scripted, config: &str) -> Self {
+        let inference = factories.script.inference.clone();
+        Self::boot(home, db, Rc::new(factories), inference, config, |_| {
+            (Rc::new(TestRouting), Services::default().providers)
+        })
+        .await
+    }
+
+    /// A gateway whose turns run on `factories`, with the router and provider routes
+    /// that `host` makes from the store.
+    pub(super) async fn start_with(
+        home: &Home,
+        db: &str,
+        factories: impl Factories + 'static,
+        config: &str,
+        host: impl FnOnce(Rc<NativeStore>) -> (Rc<dyn Routing>, Rc<dyn ProviderRoutes>),
+    ) -> Self {
+        Self::boot(home, db, Rc::new(factories), None, config, host).await
+    }
+
+    async fn boot(
+        home: &Home,
+        db: &str,
+        factories: Rc<dyn Factories>,
+        inference: Option<Rc<dyn Inference>>,
+        config: &str,
+        host: impl FnOnce(Rc<NativeStore>) -> (Rc<dyn Routing>, Rc<dyn ProviderRoutes>),
+    ) -> Self {
         let (store, opened, worker) = NativeStore::start(
             home.0.join(db).to_string_lossy().into_owned(),
             home.0.clone(),
@@ -383,13 +411,9 @@ impl Harness {
             store.clone(),
             clock.clone(),
         ));
-        let inference = factories.script.inference.clone();
-        let turns = NativeTurns::with_factories(
-            store.clone(),
-            events.clone(),
-            clock.clone(),
-            Rc::new(factories),
-        );
+        let turns =
+            NativeTurns::with_factories(store.clone(), events.clone(), clock.clone(), factories);
+        let (routing, providers) = host(store.clone());
         let files = vis_config::MemoryConfigFiles::default();
         files
             .values
@@ -412,7 +436,8 @@ impl Harness {
                 store: store.clone(),
                 events,
                 turns: Rc::new(turns.clone()),
-                routing: Rc::new(TestRouting),
+                routing,
+                providers,
                 inference,
                 ..Default::default()
             },

@@ -1081,12 +1081,34 @@ impl ModelDriver {
             }
         }
         let features = call.turn_features.as_ref();
-        // A pinned account is a Vis account id; the primary's id means the primary.
+        // A managed turn names its routes in priority order; only those run.
+        let models: Vec<_> = features
+            .and_then(|m| m.get("model_priority"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|v| {
+                Some(Pick {
+                    provider: v.get("provider")?.as_str()?.into(),
+                    account: v.get("account").and_then(Value::as_str).map(Into::into),
+                    model: v.get("model")?.as_str()?.into(),
+                })
+            })
+            .collect();
+        // The route runs on the pinned account, else on the account that the first
+        // priority entry names for it: the account the session stays on (rule 3).
+        // An account is a Vis account id; the primary's id means the primary.
         let pin = call.route.as_ref().map(|r| Pick {
             provider: r.provider.clone(),
             account: features
                 .and_then(|m| m.get("pin_account"))
                 .and_then(Value::as_str)
+                .or_else(|| {
+                    models
+                        .first()
+                        .filter(|m| m.provider == r.provider && m.model == r.model)
+                        .and_then(|m| m.account.as_deref())
+                })
                 .filter(|id| self.account_id(&r.provider, None).as_deref() != Some(*id))
                 .map(Into::into),
             model: r.model.clone(),
@@ -1102,20 +1124,6 @@ impl ModelDriver {
             .filter_map(Value::as_str)
             .collect();
         let excluded_models = self.media_exclusions(call, &config, &fleet);
-        // A managed turn names its routes in priority order; only those run.
-        let models: Vec<_> = features
-            .and_then(|m| m.get("model_priority"))
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|v| {
-                Some(Pick {
-                    provider: v.get("provider")?.as_str()?.into(),
-                    account: v.get("account").and_then(Value::as_str).map(Into::into),
-                    model: v.get("model")?.as_str()?.into(),
-                })
-            })
-            .collect();
         let projected = self
             .describe_images(call, &config, &fleet, pin.as_ref(), &models)
             .await;

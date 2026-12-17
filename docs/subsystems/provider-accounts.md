@@ -8,7 +8,9 @@ the SDK routes (`83b004e24`), the TUI and Companion screens (accounts per provid
 status and limits, add with a label, sign in and out per account, pin text
 `provider@label/model`), the gateway handlers for the account paths (`eb6394806`) and the
 pinned account (store generation 45), the account on the turn row and stickiness to it,
-rule 4 and the driver honouring a pinned account. Not built: one health map for projects.
+rule 4 and the driver honouring a pinned account. A gateway test over HTTP covers rules 2,
+3 and 5 with two accounts. Not built: one health map for projects; asking the person about a
+duplicate workspace sign-in.
 
 ## Goal
 
@@ -87,8 +89,9 @@ and account.
   per-model blocks are step 5.
 - Built: the driver skips one account after a failure, not the whole provider, and resolves
   credentials with `resolve_account`. A project overlay (`scoped`) keeps the machine accounts.
-- Not built: the driver does not report the account of the route it ran on. The turn row
-  needs it from `canonical::Route` or the iteration row (a new column).
+- Built: the reply names the account it ran on (`ContinuationFacts.account`). A routed turn
+  runs first on the account that the first `model_priority` entry names, unless a pin names
+  one. So a session stays on a fallback account after the primary resets (rule 3).
 - Built: spawn takes the plain `subagent_models` order, not the leader's last route. A child
   that the person pinned (`llm_pref_at` set) runs on its pin; a spawn's own model is no pin.
 - Built without `account`: the route of the newest turn goes first while `ordered_routes`
@@ -114,6 +117,9 @@ and account.
   and the OpenCode `x-opencode-session` header key on `session@account`.
 - Test (`driver/account_tests.rs`): `astra@A -> astra@B -> opus@A`, and a second turn that
   stays on `astra@B` while A has no quota.
+- Test (`turns/behavior_tests/accounts.rs`, over HTTP with the real driver): add and sign in
+  account B, A refuses with quota, the same model runs on B, later turns stay on B also after
+  A resets, a pin on A runs on A, and Auto goes back to the top of the order.
 
 ## Account identity
 
@@ -128,8 +134,8 @@ Vis gives each account a UUID at sign-in, plus a label. The provider id is not t
 | API key providers | none | — |
 
 Duplicate check: sign-in to an account with the same per-person id updates that entry. A
-workspace or organization id never merges two entries; Vis asks the person instead. Without a
-per-person id, Vis never merges.
+workspace or organization id never merges two entries; Vis should ask the person instead (not
+built: it keeps both entries). Without a per-person id, Vis never merges.
 
 ## Files
 
@@ -151,9 +157,10 @@ UUID is derived from the kind (`accounts::legacy_id`), so a repeated migration w
 file. Order and labels: `provider_accounts.<kind>: [{account, label}]` in `state.yml`; without
 rows, the legacy id is the primary and unlisted files follow, sorted. Settings keys, key
 commands and the environment belong to the primary only. An enterprise Copilot realm keeps
-its files in `auth/github-copilot/<realm tag>/`. Only `antigravity` (email) and
-`github-copilot` (token hash) count as per-person ids; Anthropic's id can be an organization,
-so it never merges. Not moved yet: the Alibaba console sign-ins (`alibaba-cloud-*-auth.json`).
+its files in `auth/github-copilot/<realm tag>/`, one level deeper. Only `antigravity` (email)
+and `github-copilot` (token hash) count as per-person ids; Anthropic's id can be an
+organization, so it never merges. Not moved yet: the Alibaba console sign-ins
+(`alibaba-cloud-intl-auth.json`, `alibaba-cloud-cn-auth.json`) keep their old files.
 
 Migration, once at update, safe to run twice:
 
@@ -162,10 +169,11 @@ Migration, once at update, safe to run twice:
 | `openai-codex-auth.json` | `auth/openai-codex/<uuid>.json` |
 | `anthropic-auth.json` | `auth/anthropic-coding-plan/<uuid>.json` |
 | `antigravity-auth.json` | `auth/antigravity/<uuid>.json` |
-| `github-copilot-auth-<tag>.json` | `auth/github-copilot/<uuid>.json` |
+| `github-copilot-auth.json` | `auth/github-copilot/<uuid>.json` |
+| `github-copilot-auth-<realm tag>.json` | `auth/github-copilot/<realm tag>/<uuid>.json` |
 | `zai-auth.json` | split: `auth/zai/<uuid>.json`, `auth/zai-coding-plan/<uuid>.json` |
-| `alibaba-auth.json` | split by plan |
-| `alibaba-cloud-intl-auth.json` | `auth/<alibaba plan>/<uuid>.json` (console sign-in) |
+| `alibaba-auth.json` | split: `auth/alibaba-coding-plan/...`, `auth/alibaba-token-plan/...` |
+| `alibaba-cloud-*-auth.json` | not moved yet (console sign-in) |
 | `openrouter-auth.json`, `opencode-auth.json` | `auth/openrouter/...`, `auth/opencode-go/...` |
 
 Each step holds the old file's lock, writes the new file, reads it back, then deletes the old
