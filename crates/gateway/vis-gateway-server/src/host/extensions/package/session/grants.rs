@@ -176,6 +176,17 @@ pub(super) fn host_roots(
     Ok((read, read_write))
 }
 
+fn add_root(policy: &mut Policy, resolved: std::path::PathBuf, read_only: bool) {
+    let roots = if read_only {
+        &mut policy.read_only
+    } else {
+        &mut policy.read_write
+    };
+    if !roots.contains(&resolved) {
+        roots.push(resolved);
+    }
+}
+
 /// Resolve the grant rows of a jail. `state` is the package state directory of
 /// a host program; a worker has none and cannot use `${state}`.
 pub(super) fn policy(
@@ -194,14 +205,7 @@ pub(super) fn policy(
         if let Some(tail) = state_tail(requested) {
             let state = state.ok_or_else(|| bad("Only a host program grant can name ${state}."))?;
             let resolved = state_dir(state, tail)?;
-            let roots = if row["mode"] == "read" {
-                &mut policy.read_only
-            } else {
-                &mut policy.read_write
-            };
-            if !roots.contains(&resolved) {
-                roots.push(resolved);
-            }
+            add_root(&mut policy, resolved, row["mode"] == "read");
             continue;
         }
         let workspace_grant = root_tail(requested).is_some();
@@ -243,14 +247,7 @@ pub(super) fn policy(
                 "A filesystem grant cannot cover the root, the user home or gateway state.",
             ));
         }
-        let roots = if row["mode"] == "read" {
-            &mut policy.read_only
-        } else {
-            &mut policy.read_write
-        };
-        if !roots.contains(&resolved) {
-            roots.push(resolved);
-        }
+        add_root(&mut policy, resolved, row["mode"] == "read");
     }
     Ok(policy)
 }

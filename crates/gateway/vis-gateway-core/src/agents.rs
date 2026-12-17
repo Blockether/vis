@@ -1155,8 +1155,10 @@ pub async fn session_routes(gw: &Gateway, sid: &str) -> Result<Option<Vec<ModelP
 
 /// Move `last` to the front and keep the order of the rest.
 fn keep_first(routes: &mut [ModelPin], last: &ModelPin) {
-    if let Some(at) = routes.iter().position(|route| route == last) {
-        routes[..=at].rotate_right(1);
+    if let Some(at) = routes.iter().position(|route| route == last)
+        && let Some(prefix) = routes.get_mut(..=at)
+    {
+        prefix.rotate_right(1);
     }
 }
 
