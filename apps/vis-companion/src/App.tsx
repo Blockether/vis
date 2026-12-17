@@ -92,7 +92,7 @@ import { CommandSurface } from './components/CommandSurface';
 import { CommandProvider, CommandRegistry, CommandScope, useCommands, type CommandHandlers } from './lib/commands';
 import { SessionActive } from './lib/session-active';
 import { UsageBar } from './components/UsageBar';
-import { AppIcon, KeyArrowIcon, SearchIcon, SettingsIcon } from './components/icons';
+import { AppIcon, KeyArrowIcon, SearchIcon, SettingsIcon, SidebarIcon } from './components/icons';
 import { GlobalApps } from './components/GlobalApps';
 import { LiveVoiceDock } from './components/LiveVoiceDock';
 import { isLiveVoiceActive, isLiveVoiceOf, useLiveVoice } from './lib/live-voice-owner';
@@ -113,8 +113,7 @@ import {
 import { requestMcpAppOpen } from './lib/mcp-app';
 import { parseTalkLink, talkConnection, type TalkLink } from './lib/talk';
 import { reclaimViewportForExternalNavigation, useVisualViewportShell } from './lib/viewport';
-import { watchBackGesture } from './lib/back-gesture';
-import { dismissTopLayer, isLayerUp, useEdgeBack } from './lib/edge-back';
+import { dismissTopLayer } from './lib/edge-back';
 import { App as CapacitorApp } from '@capacitor/app';
 import {
   acquirePushToken,
@@ -247,8 +246,7 @@ const PHONE_LIST_CLASS = 'isolate h-full';
  *
  * Under a session the list does not change at all: it keeps its place and its
  * drawing, and the transcript's opaque pane lies over the shell's whole frame above
- * it. Leaving takes the pane away and uncovers the list as it was, and the edge
- * swipe drags the pane off exactly this. Moving the list out from under the pane
+ * it. Leaving uncovers the list as it was. Moving the list out from under the pane
  * instead made Chromium rebuild every row's compositor layers on the way back, and
  * hiding it any other way costs a pass over every row in WebKit, each way:
  * `content-visibility` drops and rebuilds its rendering, and the inherited
@@ -260,14 +258,6 @@ const PHONE_LIST_CLASS = 'isolate h-full';
  */
 const PARKED_LIST_CLASS =
   'absolute inset-0 -z-10 [content-visibility:hidden] not-supports-[content-visibility:hidden]:invisible';
-
-/** The phone page that a back stroke drags: the open session, or the list under it. A desk has none. */
-function edgePage(screen: ShellScreen, isDesk: boolean): 'pane' | 'under' | null {
-  if (isDesk) return null;
-  if (screen === 'session') return 'pane';
-  if (screen === 'sessions') return 'under';
-  return null;
-}
 
 interface SessionListState {
   screen: ShellScreen;
@@ -287,14 +277,6 @@ function sessionListBox({ screen, isVisible, canSplit, isSplit }: SessionListSta
   if (canSplit) return { className: sidebarRailClass(false) };
   return { className: screen === 'session' ? PHONE_LIST_CLASS : PARKED_LIST_CLASS };
 }
-/**
- * THE PHONE'S PANE IS A LAYER BEFORE A FINGER COMES DOWN. The edge swipe gives the
- * pane a `z-index` when a touch starts in the edge strip. That made the pane a
- * stacking context in the middle of the touch, and WebKit then dropped the scroll
- * that the same finger had started: a transcript scrolled from the edge moved a few
- * pixels and stopped. `isolate` makes the pane that context from the start, and it
- * changes no paint order: the pane's own overlays go through the overlay layer.
- */
 const PHONE_PANE_CLASS = 'isolate absolute inset-0 bg-ink';
 const DESK_PANE_CLASS = 'h-full min-h-0 min-w-0 flex-1 bg-ink';
 
@@ -303,8 +285,7 @@ const MemoSessionsScreen = memo(SessionsScreen);
 /**
  * THE LIST'S OWN UPDATE WAITS FOR THE FRAME THAT SHOWS IT. Leaving a session flips
  * `isVisible` and `openSession`, and the list re-renders every row on them. In the
- * task that uncovers the list, that pass held back its first frame, and in the one
- * that starts an edge swipe, the pane under the finger. The rows on screen are
+ * task that uncovers the list, that pass held back its first frame. The rows on screen are
  * already right, so both props follow as a background render that yields to input,
  * and every other render of the shell skips the list while its props stand still.
  */
@@ -321,11 +302,10 @@ const paneKey = (conn: GatewayConn, sid: string) => `${conn.url}:${sid}`;
 const ignoreBack = () => {};
 
 interface SessionPaneProps {
-  paneRef: (element: HTMLElement | null) => void;
   className: string;
   /** Closing now uncovers the phone's list: hold the pane for that list's first frame. */
   isHeld: boolean;
-  /** The pane stands under the open one: it is seen during the back swipe and takes nothing. */
+  /** The pane stands under the open one: it keeps its state but takes no input. */
   isBackground?: boolean;
   /** The open session's screen; nothing once no session is open. */
   children: ReactNode;
@@ -336,12 +316,12 @@ interface SessionPaneProps {
  * tears down thousands of nodes with their effects and subscriptions, and in the
  * task that uncovered the list that work held back the list's first frame. So on a
  * phone, leaving for the list keeps the pane one painted frame longer: moved off to
- * the right, where the edge swipe leaves it, hidden from screen readers, and showing
+ * the right, hidden from screen readers, and showing
  * the element it last rendered, so nothing in it renders again. The frame after the
  * list is on screen takes it down. Anything else that closes the pane closes it at
  * once.
  */
-function SessionPane({ paneRef, className, isHeld, isBackground = false, children }: SessionPaneProps) {
+function SessionPane({ className, isHeld, isBackground = false, children }: SessionPaneProps) {
   // The screen it last showed, kept the way React keeps a previous prop: the render
   // that closes the pane is the one that still needs it.
   const [held, setHeld] = useState<ReactNode>(null);
@@ -363,7 +343,6 @@ function SessionPane({ paneRef, className, isHeld, isBackground = false, childre
   if (!shown) return null;
   return (
     <div
-      ref={paneRef}
       className={isClosing ? `${className} translate-x-full` : className}
       aria-hidden={isClosing || isBackground || undefined}
       inert={isBackground || undefined}
@@ -593,9 +572,9 @@ export function App({ launch = null }: AppProps = {}) {
   // them back, so they are persisted underneath the navigation, not in front of
   // it.
   const activateSession = useCallback(
-    (conn: GatewayConn, sid: string, fresh = false, talk?: string, from?: string, council = false) => {
+    (conn: GatewayConn, sid: string, fresh = false, talk?: string, from?: string) => {
       setActive(conn);
-      setOpenTarget((current) => nextOpenTarget(current, { conn, sid, fresh, talk, from, council }));
+      setOpenTarget((current) => nextOpenTarget(current, { conn, sid, fresh, talk, from }));
       void rememberOpenSession(conn.url, sid).catch(() => undefined);
     },
     [],
@@ -603,14 +582,14 @@ export function App({ launch = null }: AppProps = {}) {
 
   // Session switches replace the browser URL. Keep a separate cursor so browser
   // Back still leaves the transcript, and never store credentials in the trail.
-  type Visit = Pick<GatewayConn, 'url' | 'id'> & { sid: string; from?: string; council?: boolean };
+  type Visit = Pick<GatewayConn, 'url' | 'id'> & { sid: string; from?: string };
   const [trail, setTrail] = useState<{ visits: Visit[]; index: number }>({ visits: [], index: -1 });
   const openGatewaySession = useCallback((...args: Parameters<typeof activateSession>) => {
-    const [{ url, id }, sid, , , from, council] = args;
+    const [{ url, id }, sid, , , from] = args;
     setTrail((previous) => {
       const current = previous.visits[previous.index];
       if (current?.url === url && current.sid === sid && (!id || !current.id || current.id === id)) return previous;
-      const visits = previous.visits.slice(0, previous.index + 1).concat({ url, id, sid, from, council }).slice(-100);
+      const visits = previous.visits.slice(0, previous.index + 1).concat({ url, id, sid, from }).slice(-100);
       return { visits, index: visits.length - 1 };
     });
     activateSession(...args);
@@ -628,7 +607,7 @@ export function App({ launch = null }: AppProps = {}) {
         url: conn.url,
         open: () => {
           setTrail((current) => ({ ...current, index: i }));
-          activateSession(conn, visit.sid, false, undefined, visit.from, visit.council);
+          activateSession(conn, visit.sid, false, undefined, visit.from);
         },
       };
     }
@@ -854,17 +833,12 @@ export function App({ launch = null }: AppProps = {}) {
     setOpenTarget(null);
   }, []);
 
-  // A SUBAGENT SESSION GOES BACK TO THE SESSION THAT STARTED IT, as its header chevron
-  // does: the edge stroke and the phone's back too. The open session says who its parent
-  // is, because only its snapshot knows. Without a parent, back leaves to the list.
+  // System Back opens the parent reported by the session, or the list.
   const [parents, setParents] = useState<Readonly<Record<string, string | null>>>({});
   const reportParent = useCallback((sid: string, parentId: string | null) => {
     setParents((known) => (known[sid] === parentId ? known : { ...known, [sid]: parentId }));
   }, []);
-  // THE SESSION PANES ARE A STACK ON A PHONE: the parent of a subagent session stands under
-  // it, so the back swipe uncovers the parent as it was left, and the step back mounts
-  // nothing. Each pane keeps its key, so a screen that moves between the two places keeps
-  // its state. `fresh` belongs to the visit: a screen keeps it when it moves.
+  // Keep the parent mounted on phones so returning preserves its scroll position.
   const openKey = openTarget ? paneKey(openTarget.conn, openTarget.sid) : null;
   const [freshKeys, setFreshKeys] = useState<ReadonlySet<string>>(() => new Set());
   if (openTarget?.fresh && openKey && !freshKeys.has(openKey)) setFreshKeys(new Set(freshKeys).add(openKey));
@@ -875,9 +849,8 @@ export function App({ launch = null }: AppProps = {}) {
   const parentSid = openTarget
     ? openTarget.sid in parents ? parents[openTarget.sid] : (openTarget.from ?? null)
     : null;
-  const [backSid, setBackSid] = useState<string | null>(null);
   function goBack() {
-    if (openTarget && backSid) returnToSession(openTarget.conn, backSid);
+    if (openTarget && parentSid) returnToSession(openTarget.conn, parentSid);
     else leaveSession();
   }
 
@@ -1467,34 +1440,6 @@ export function App({ launch = null }: AppProps = {}) {
     tab,
   });
 
-
-  // THE WAY BACK IS ALSO A STROKE. On a phone the transcript IS the screen, so a
-  // finger drawn in from its leading edge takes the same step the header's arrow
-  // takes and Android's back gesture takes: out of the session, back to the list.
-  // On a desk the list is already standing beside the transcript, so there is
-  // nowhere to come back to and the gesture stands down. Where the system owns
-  // that edge itself — Android's own back gesture — the web view is sent a
-  // cancel rather than a lift, and a stroke taken away was never released here.
-  //
-  // The stroke DRAGS the transcript off the glass, so whatever it uncovers has to
-  // be standing there already: while one is in flight the list and the app bar it
-  // comes back to are put on the shell, behind the pane that is still covering
-  // them, and the gesture slides the two past each other the way iOS does.
-  //
-  // THE ARROW, THE PHONE'S BACK AND THE WAY IN SLIDE TOO. A session that opens from
-  // the list comes in over it, and each way back that no finger draws carries the
-  // transcript off the same way (`edgeBack.leave`). Only the phone's two pages slide:
-  // a session that opens from a cold start or from Machines has no list to slide over.
-  const edgeBack = useEdgeBack(!isDesk && openTarget ? goBack : null, {
-    page: edgePage(shellView, isDesk),
-    holds: openTarget?.sid ?? null,
-  });
-  // Keep the revealed pane and the back action on the same destination, even if
-  // the snapshot names a parent while the finger is down.
-  if (!edgeBack.isBacking && backSid !== parentSid) setBackSid(parentSid);
-  const isParentStroke = !!backSid && (!edgeBack.isSwiping || edgeBack.isBacking);
-  const isListStroke = edgeBack.isSwiping && !isParentStroke;
-
   useEffect(() => {
     backRef.current = () => {
       // WHAT STANDS ON TOP GOES FIRST. An opened run, a document, the artifact sheet,
@@ -1507,8 +1452,7 @@ export function App({ launch = null }: AppProps = {}) {
         return;
       }
       if (openTarget) {
-        if (isDesk) goBack();
-        else edgeBack.leave();
+        goBack();
         return;
       }
       if (tab !== 'sessions' && conns.length > 0 && active) {
@@ -1522,17 +1466,6 @@ export function App({ launch = null }: AppProps = {}) {
       }
     };
   });
-  // THE PHONE'S OWN BACK GESTURE DRAGS THE TRANSCRIPT. Android reads that stroke itself
-  // and reports each step of it. Back takes down what stands on top first, so a stroke
-  // that begins under a layer or under Settings drags nothing.
-  const dragRef = useRef<(step: number | null) => void>(() => {});
-  useEffect(() => {
-    dragRef.current = (step) => {
-      if (step !== null && (isLayerUp() || settingsDestination)) return;
-      edgeBack.drag(step);
-    };
-  });
-  useEffect(() => watchBackGesture((step) => dragRef.current(step)), []);
 
   const machineActions = useMemo(() => (
     <SessionActions onSearch={openSearch} onAppSettings={openSettings} />
@@ -1550,7 +1483,7 @@ export function App({ launch = null }: AppProps = {}) {
   // Changing tabs should change visibility, never the list's component identity: its cached
   // rows, scope, scroll position, and expanded projects are already the user's frame.
   const sessionsMounted = routeApplied && conns.length > 0 && !!active;
-  const sessionsVisible = isSplit || isListStroke ||
+  const sessionsVisible = isSplit ||
     (!openTarget && shellView === 'sessions' && (!isDesk || isSidebarShown));
   // Voice that runs in a session that is not on screen keeps a way back and a way out.
   const voiceConn = voice && conns.find((conn) => normalizeBase(conn.url) === voice.base);
@@ -1561,7 +1494,13 @@ export function App({ launch = null }: AppProps = {}) {
   const isScreenUp = shellView === 'session' && !!openTarget && !!client && !!subscriptions;
   const navigation = (
     <div className={`flex shrink-0 items-center mouse:gap-2 ${canSplit ? 'pl-2.5' : ''}`}>
-      {canSplit && <SidebarToggle className="mouse:w-7" open={isSidebarShown} onOpenChange={toggleSidebar} />}
+      {canSplit ? (
+        <SidebarToggle className="mouse:w-7" open={isSidebarShown} onOpenChange={toggleSidebar} />
+      ) : (
+        <Button size="icon" variant="ghost" aria-label="Back to sessions" onClick={leaveSession}>
+          <SidebarIcon className="size-4" aria-hidden />
+        </Button>
+      )}
       <Button size="icon" variant="ghost" aria-label="Previous session" title="Previous session"
         className="disabled:[&_svg]:opacity-40" disabled={!isScreenUp || !previousSession} onClick={previousSession?.open}>
         <KeyArrowIcon direction="left" className="size-4" />
@@ -1572,7 +1511,7 @@ export function App({ launch = null }: AppProps = {}) {
       </Button>
     </div>
   );
-  const underSid = !canSplit && isScreenUp && backSid !== openTarget?.sid ? backSid : null;
+  const underSid = !canSplit && isScreenUp && parentSid !== openTarget?.sid ? parentSid : null;
   const panes: { key: string; target: typeof openTarget; isTop: boolean }[] = [];
   if (underSid && openTarget)
     panes.push({ key: paneKey(openTarget.conn, underSid), target: { conn: openTarget.conn, sid: underSid }, isTop: false });
@@ -1599,7 +1538,7 @@ export function App({ launch = null }: AppProps = {}) {
         />
         <CommandSurface />
         <Shell>
-          {(isChromeVisible || isListStroke) && (
+          {isChromeVisible && (
             <Header
               // There is nothing to search until a session list stands behind the dialog.
               onSearch={sessionsMounted ? openSearch : null}
@@ -1614,7 +1553,7 @@ export function App({ launch = null }: AppProps = {}) {
           )}
 
           <main
-            className={`h-full min-h-0 min-w-0 w-full flex-1 overflow-x-hidden overscroll-contain ${canSplit ? 'flex' : ''} ${shellView === 'session' && !edgeBack.isSwiping ? 'overflow-hidden' : 'overflow-y-auto'}`}
+            className={`h-full min-h-0 min-w-0 w-full flex-1 overflow-x-hidden overscroll-contain ${canSplit ? 'flex' : ''} ${shellView === 'session' ? 'overflow-hidden' : 'overflow-y-auto'}`}
           >
             {/* THE DESK'S SIDEBAR. On a phone the list is a screen the transcript replaces;
                 on a desk it has one fixed width of 26rem, so the list
@@ -1622,8 +1561,7 @@ export function App({ launch = null }: AppProps = {}) {
                 width — its scroll, scope and folds are the reader's frame either way. */}
             {sessionsMounted && (
               <div
-                ref={underSid ? undefined : edgeBack.under}
-                className={isParentStroke && !canSplit ? `${listBox.className} invisible` : listBox.className}
+                className={listBox.className}
                 aria-hidden={!sessionsVisible || undefined}
               >
                 <SessionsList
@@ -1677,7 +1615,6 @@ export function App({ launch = null }: AppProps = {}) {
             {panes.map((entry) => (
               <SessionPane
                 key={entry.key}
-                paneRef={entry.isTop ? edgeBack.pane : edgeBack.under}
                 className={canSplit ? DESK_PANE_CLASS : PHONE_PANE_CLASS}
                 isHeld={entry.isTop && !canSplit && shellView === 'sessions'}
                 isBackground={!entry.isTop}
@@ -1694,20 +1631,12 @@ export function App({ launch = null }: AppProps = {}) {
                           searchTarget={entry.isTop && searchLanding?.pane === entry.key ? searchLanding.hit : undefined}
                           fresh={freshKeys.has(entry.key)}
                           talk={entry.isTop ? entry.target.talk : undefined}
-                          onBack={entry.isTop ? (isDesk ? leaveSession : edgeBack.leave) : ignoreBack}
+                          onBack={entry.isTop ? leaveSession : ignoreBack}
                           onOpenSession={(sid, fresh) =>
                             void openGatewaySession(entry.target!.conn, sid, fresh, undefined, entry.target!.sid)
                           }
-                          onOpenCouncil={(sid) =>
-                            void openGatewaySession(entry.target!.conn, sid, false, undefined, entry.target!.sid, true)
-                          }
                           onParent={reportParent}
                           onOpenParent={(sid) => returnToSession(entry.target!.conn, sid)}
-                          onReturn={
-                            entry.isTop && entry.target?.returnTo
-                              ? () => returnToSession(entry.target!.conn, entry.target!.returnTo!)
-                              : undefined
-                          }
                           onManageProviders={openProviderSettings}
                         />
                       </SessionEventsContext.Provider>

@@ -3,7 +3,6 @@ import { GOAL_STATUSES } from '../lib/gateway-vocabulary.generated';
 import type { SessionGoal } from '../lib/types';
 import { PathStep, type AgentPath } from './AgentCrumb';
 import { menuPosition, type AnchorBox, type MenuPosition } from '../lib/anchored-menu';
-import { useDeskRail } from '../lib/fit-rows';
 import { useClock } from '../lib/clock';
 import { appStateWord, canOpenApp } from '../lib/app-view';
 import { isIosNativeApp } from '../lib/host';
@@ -14,7 +13,6 @@ import {
   AlertIcon,
   AppIcon,
   CheckIcon,
-  ChevronIcon,
   ClipIcon,
   CopyIcon,
   DotsIcon,
@@ -26,11 +24,9 @@ import {
   SettingsIcon,
 } from './icons';
 import { Button } from '@/components/ui/button';
-import { BAND_EDGE_CLASS } from '@/components/ui/classes';
 
-// Hover on the chevron or path underlines the parent path.
 const PARENT_PATH_CLASS =
-  'block max-w-full truncate rounded-none text-left group-has-[[data-parent-link]:hover]/parent:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent';
+  'block max-w-full truncate rounded-none text-left hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent';
 
 const GOAL_STATUS = Object.fromEntries(GOAL_STATUSES.map(({ status, title }) => [status, title]));
 
@@ -52,46 +48,6 @@ function GoalMark({ goal }: { goal: SessionGoal }) {
   );
 }
 
-/**
- * THE WAY BACK, and there is only one of it.
- *
- * On a phone a session stands ON its list, so it leaves by the leading half of its own
- * title band: the band's edge column carrying one chevron. A subagent session goes back to
- * its parent instead, by `ParentMark`, the same on a phone and a desk.
- */
-function BackButton({ label, onClick }: { label: string; onClick: () => void }) {
-  return (
-    <Button variant="plain" nativeClick className={BAND_EDGE_CLASS} type="button" aria-label={label} onClick={onClick}>
-      <ChevronIcon back className="size-4" aria-hidden />
-    </Button>
-  );
-}
-
-/**
- * The way to the parent of a subagent session: one large chevron beside both lines of the title.
- * The path in the title is the same control for keys and screen readers, so this mark is for the
- * pointer only. The mark and the path are one link to the eye: a hover on either one underlines
- * the path. Its right padding is the gap to the title, so a thumb gets the gap too.
- */
-function ParentMark({ onClick }: { onClick: () => void }) {
-  return (
-    <Button
-      variant="plain"
-      nativeClick
-      // The parent chevron includes the gap beside the title in its hit area.
-      className="flex shrink-0 items-center self-stretch pl-[calc(0.75rem+env(safe-area-inset-left))] pr-2 text-white"
-      type="button"
-      tabIndex={-1}
-      aria-hidden
-      title="Open the parent session"
-      data-parent-link
-      onClick={onClick}
-    >
-      <ChevronIcon back className="size-6" />
-    </Button>
-  );
-}
-
 export const PANE_BAR =
   'flex shrink-0 items-stretch border-b border-field-edge bg-panel-2 box-content pt-[env(safe-area-inset-top)]';
 
@@ -110,7 +66,6 @@ export type SessionHeaderModel = Readonly<{
 }>;
 
 export type SessionHeaderCommands = Readonly<{
-  back: () => void;
   toggleArtifacts: () => void;
   find?: { open: () => void; isOpen: boolean };
   /** Show the export formats under `anchor`. Absent for a session without turns. */
@@ -120,8 +75,6 @@ export type SessionHeaderCommands = Readonly<{
   settings?: () => void;
   /** Open the session that started this subagent session. */
   openParent?: (sid: string) => void;
-  /** Back to the session that opened this one. A subagent goes to its parent instead. */
-  returnTo?: () => void;
 }>;
 
 /**
@@ -168,7 +121,6 @@ export function SessionHeader({
     asked?: number;
   };
 }) {
-  const isDesk = useDeskRail();
   /** Where the session's own menu hangs, and `null` while it is closed. */
   const [menu, setMenu] = useState<MenuPosition | null>(null);
   const kebab = useRef<HTMLButtonElement>(null);
@@ -231,21 +183,16 @@ export function SessionHeader({
   const goal = model.goal?.status === 'cleared' || model.goal?.status === 'complete' ? null : model.goal;
   const path = model.agentPath;
   const openParent = commands.openParent;
-  const backToParent = path && openParent ? () => openParent(path.parentId) : commands.returnTo;
   return (
     /* On iPhone the entire session row sits below the island, with the header
        background extending behind it. iPad has no island; browsers keep their
        visible status-bar inset. */
     <header
       data-session-header
-      className={`group/parent z-10 min-h-11 gap-0 mouse:min-h-9 ${sessionBarClass()}`}
+      className={`z-10 min-h-11 gap-0 mouse:min-h-9 ${sessionBarClass()}`}
     >
-      {!isDesk && !backToParent && <BackButton label="Back to sessions" onClick={commands.back} />}
-      {!isDesk && backToParent && <ParentMark onClick={backToParent} />}
       {navigation}
-      <div
-        className={`flex min-w-0 flex-1 flex-col justify-center ${!isDesk && backToParent && !navigation ? '' : 'pl-1 mouse:pl-4'} pr-1 mouse:pr-4 py-1 mouse:py-0`}
-      >
+      <div className="flex min-w-0 flex-1 flex-col justify-center px-1 mouse:px-4 py-1 mouse:py-0">
         <h1 className="flex items-center text-title font-semibold text-white mouse:text-body">
           {/* A subagent session names its path from the leader instead of its title, and the
               path opens the parent session. */}
@@ -257,7 +204,7 @@ export function SessionHeader({
               type="button"
               title="Open the parent session"
               data-parent-link
-              onClick={backToParent}
+              onClick={() => openParent(path.parentId)}
             >
               <PathStep step={path.parent} />
               {' → '}

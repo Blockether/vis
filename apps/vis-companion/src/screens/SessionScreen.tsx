@@ -1158,10 +1158,8 @@ export function SessionScreen({
   onBack,
   navigation,
   onOpenSession,
-  onOpenCouncil,
   onParent,
   onOpenParent,
-  onReturn,
   onManageProviders,
   fresh = false,
   talk,
@@ -1176,12 +1174,8 @@ export function SessionScreen({
   onBack: () => void;
   navigation?: ReactNode;
   onOpenSession: (sid: string, fresh?: boolean) => void;
-  /** Opens the sender of a Council message; that session leads back here. Defaults to onOpenSession. */
-  onOpenCouncil?: (sid: string) => void;
   /** Says the parent of this session, or null: the shell's way back from a subagent session goes there. */
   onParent?: (sid: string, parentId: string | null) => void;
-  /** Back to the session whose Council reply opened this one; absent otherwise. */
-  onReturn?: () => void;
   onOpenParent?: (sid: string) => void;
   /** Open this gateway's settings, where provider accounts and OAuth live; an id focuses one provider. */
   onManageProviders?: (providerId?: string) => void;
@@ -6916,9 +6910,7 @@ export function SessionScreen({
   }, [isActive, loading, searchTarget]);
   const headerCommands: SessionHeaderCommands = {
     find,
-    back: onBack,
     openParent: onOpenParent ?? onOpenSession,
-    returnTo: onReturn,
     exportSession: canExport ? askExport : undefined,
     onMenuOpen: () => { refreshSlashCommands(); void refreshAppLaunchers(); },
     promptAudit: devGateway ? () => setPromptAuditSid(sid) : undefined,
@@ -7718,7 +7710,7 @@ export function SessionScreen({
   return (
     <ActivityHistoryContext.Provider value={activityHistorySource}>
       <OpenPathContext.Provider value={openPath}>
-        <OpenSessionContext.Provider value={onOpenCouncil ?? onOpenSession}>
+        <OpenSessionContext.Provider value={onOpenSession}>
         <ArtifactLinkContext.Provider value={artifactLinks}>
           <ProviderSettingsContext.Provider value={onManageProviders}>
             <ReviewPathContext value={reviewAvailable ? openReviewPath : null}>

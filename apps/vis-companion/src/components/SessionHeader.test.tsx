@@ -14,13 +14,13 @@ const model = {
 
 describe('SessionHeader', () => {
   it('keeps the title compact above a composer-strength divider on touch and mouse', () => {
-    render(<SessionHeader model={model} commands={{ back: vi.fn(), toggleArtifacts: vi.fn() }} />);
+    render(<SessionHeader model={model} commands={{ toggleArtifacts: vi.fn() }} />);
     expect(screen.getByRole('banner')).toHaveClass('box-content', 'min-h-11', 'mouse:min-h-9', 'border-b', 'border-field-edge');
     expect(screen.getByRole('heading').parentElement).toHaveClass('py-1', 'mouse:py-0');
   });
 
   it('shows only the title when connected without a goal', () => {
-    render(<SessionHeader model={model} commands={{ back: vi.fn(), toggleArtifacts: vi.fn() }} />);
+    render(<SessionHeader model={model} commands={{ toggleArtifacts: vi.fn() }} />);
     expect(screen.getByRole('heading', { name: model.title }).nextElementSibling).toBeNull();
   });
 
@@ -36,7 +36,7 @@ describe('SessionHeader', () => {
     render(
       <SessionHeader
         model={{ ...model, artifacts: { count: 3, isOpen: true } }}
-        commands={{ back: vi.fn(), toggleArtifacts: vi.fn() }}
+        commands={{ toggleArtifacts: vi.fn() }}
       />,
     );
     fireEvent.click(screen.getByRole('button', { name: /^Session actions/ }));
@@ -71,7 +71,7 @@ describe('SessionHeader', () => {
     render(
       <SessionHeader
         model={{ ...model, artifacts: { count: 0, isOpen: false } }}
-        commands={{ back: vi.fn(), toggleArtifacts: vi.fn(), exportSession }}
+        commands={{ toggleArtifacts: vi.fn(), exportSession }}
       />,
     );
     const kebab = screen.getByRole('button', { name: 'Session actions' });
@@ -89,7 +89,7 @@ describe('SessionHeader', () => {
     const header = (isOpen: boolean) => (
       <SessionHeader
         model={model}
-        commands={{ back: vi.fn(), toggleArtifacts: vi.fn() }}
+        commands={{ toggleArtifacts: vi.fn() }}
         panel={{ onToggle: toggle, isOpen }}
       />
     );
@@ -108,7 +108,7 @@ describe('SessionHeader', () => {
     render(
       <SessionHeader
         model={{ ...model, artifacts: { count: 0, isOpen: false } }}
-        commands={{ back: vi.fn(), toggleArtifacts: vi.fn() }}
+        commands={{ toggleArtifacts: vi.fn() }}
         apps={{
           items: [
             { id: 'review', title: 'Review' },
@@ -139,7 +139,7 @@ describe('SessionHeader', () => {
     window.addEventListener('keydown', below);
     try {
       render(
-        <SessionHeader model={model} commands={{ back: vi.fn(), toggleArtifacts: vi.fn() }} />,
+        <SessionHeader model={model} commands={{ toggleArtifacts: vi.fn() }} />,
       );
       fireEvent.click(screen.getByRole('button', { name: /^Session actions/ }));
       expect(screen.getByRole('dialog', { name: 'Session actions' })).toBeInTheDocument();
@@ -153,7 +153,7 @@ describe('SessionHeader', () => {
   });
   it('marks the title with a non-interactive goal icon instead of a status line', () => {
     const { rerender } = render(
-      <SessionHeader model={model} commands={{ back: vi.fn(), toggleArtifacts: vi.fn() }} />,
+      <SessionHeader model={model} commands={{ toggleArtifacts: vi.fn() }} />,
     );
     expect(screen.queryByTitle(/^Goal:/)).not.toBeInTheDocument();
     const goal = {
@@ -164,7 +164,7 @@ describe('SessionHeader', () => {
     rerender(
       <SessionHeader
         model={{ ...model, goal }}
-        commands={{ back: vi.fn(), toggleArtifacts: vi.fn() }}
+        commands={{ toggleArtifacts: vi.fn() }}
       />,
     );
     const goalText = within(screen.getByRole('heading')).getByRole('img', { name: /^Goal: Blocked/ });
@@ -180,7 +180,7 @@ describe('SessionHeader', () => {
       const { unmount } = render(
         <SessionHeader
           model={{ ...model, goal: { ...STORY_GOAL, status } }}
-          commands={{ back: vi.fn(), toggleArtifacts: vi.fn() }}
+          commands={{ toggleArtifacts: vi.fn() }}
         />,
       );
       expect(screen.queryByTitle(/^Goal:/)).not.toBeInTheDocument();
@@ -194,7 +194,7 @@ describe('SessionHeader', () => {
       const { rerender, unmount } = render(
         <SessionHeader
           model={{ ...model, goal: STORY_GOAL }}
-          commands={{ back: vi.fn(), toggleArtifacts: vi.fn() }}
+          commands={{ toggleArtifacts: vi.fn() }}
         />,
       );
       const goalText = () => screen.getByTitle(/^Goal:/).title;
@@ -210,7 +210,7 @@ describe('SessionHeader', () => {
         rerender(
           <SessionHeader
             model={{ ...model, goal: { ...STORY_GOAL, status, time_used_ms: 3_727_000 } }}
-            commands={{ back: vi.fn(), toggleArtifacts: vi.fn() }}
+            commands={{ toggleArtifacts: vi.fn() }}
           />,
         );
         act(() => vi.advanceTimersByTime(5_000));
@@ -222,7 +222,7 @@ describe('SessionHeader', () => {
             ...model,
             goal: { ...STORY_GOAL, time_used_ms: 3_727_000, updated_at: Date.now() },
           }}
-          commands={{ back: vi.fn(), toggleArtifacts: vi.fn() }}
+          commands={{ toggleArtifacts: vi.fn() }}
         />,
       );
       act(() => vi.advanceTimersByTime(1_000));
@@ -238,7 +238,7 @@ describe('SessionHeader', () => {
               updated_at: Date.now() + 1_000,
             },
           }}
-          commands={{ back: vi.fn(), toggleArtifacts: vi.fn() }}
+          commands={{ toggleArtifacts: vi.fn() }}
         />,
       );
       expect(goalText()).toMatch('Goal: Active - 0s');

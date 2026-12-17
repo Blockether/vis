@@ -114,10 +114,7 @@ describe('a subagent session', () => {
     expect(screen.queryByRole('button', { name: /^(Send|Queue) message$/ })).toBeNull();
   });
 
-  // User request: the back chevron of a subagent session leads to its parent, one mark beside
-  // both header lines, not a second chevron next to the way back to the list. The mark is the
-  // pointer twin of the path, so the test taps it as a thumb does.
-  it('goes back to its parent from the phone back chevron', async () => {
+  it('opens the parent from the title without a separate chevron', async () => {
     const opened: string[] = [];
     renderSessionScreen({
       session: sessionFixture({ title: 'Fix the parser', agent: { role: 'subagent', parent_id: 'lead', leader_id: 'lead' } }),
@@ -125,9 +122,8 @@ describe('a subagent session', () => {
       onOpenSession: (sid) => void opened.push(sid),
     });
     await screen.findByRole('heading', { name: 'leader → Fix the parser' });
-    const marks = document.querySelectorAll('header > button[data-parent-link]');
-    expect(marks).toHaveLength(1);
-    fireEvent.click(marks[0]);
+    expect(document.querySelector('header > button[data-parent-link]')).toBeNull();
+    fireEvent.click(screen.getByTitle('Open the parent session'));
     expect(opened).toEqual(['lead']);
     expect(screen.queryByRole('button', { name: 'Back to sessions' })).toBeNull();
   });

@@ -97,19 +97,11 @@ describe('the transcript a cold start may reopen', () => {
 
 const conn = { url: 'https://gw.example' } as GatewayConn;
 
-// User decision 2026-12-12: only a Council reply leaves a way back in the header.
 describe('nextOpenTarget', () => {
-  it('leads back only from a Council reply', () => {
-    const council = nextOpenTarget({ conn, sid: 'here' }, { conn, sid: 'there', from: 'here', council: true });
-    expect(council.returnTo).toBe('here');
+  it('keeps the opener through the hash echo and drops it on the way back', () => {
     const child = nextOpenTarget({ conn, sid: 'here' }, { conn, sid: 'there', from: 'here' });
     expect(child.from).toBe('here');
-    expect(child.returnTo).toBeUndefined();
-  });
-
-  it('keeps the way back through the hash echo and drops it on the way back', () => {
-    const council = nextOpenTarget({ conn, sid: 'here' }, { conn, sid: 'there', from: 'here', council: true });
-    expect(nextOpenTarget(council, { conn, sid: 'there' }).returnTo).toBe('here');
-    expect(nextOpenTarget(council, { conn, sid: 'here' }).returnTo).toBeUndefined();
+    expect(nextOpenTarget(child, { conn, sid: 'there' }).from).toBe('here');
+    expect(nextOpenTarget(child, { conn, sid: 'here' }).from).toBeUndefined();
   });
 });

@@ -207,7 +207,7 @@ describe("the phone's back button", () => {
     await screen.findAllByTitle('Open the parent session');
     expect(leaderPane.isConnected).toBe(true);
     expect(leaderPane.hasAttribute('inert')).toBe(true);
-    act(() => native.back?.());
+    fireEvent.click(screen.getByRole('button', { name: 'Previous session' }));
     await waitFor(() => expect(window.location.hash).toMatch(/^#\/s\/lead/));
     expect(screen.getByRole('button', { name: 'Previous session' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Next session' }));
