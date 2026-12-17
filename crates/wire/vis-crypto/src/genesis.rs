@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields)]
 struct Body {
     identity: Object<Keys>,
+    kind: String,
     recovery: Object<Keys>,
 }
 
@@ -66,11 +67,32 @@ fn check(identity: &PublicPair, recovery: &PublicPair) -> Result<(), Invalid> {
     Ok(())
 }
 
+/// A signed principal kind is not a resource role or an access grant.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Kind {
+    Human,
+    Gateway,
+    Device,
+    Client,
+}
+
+impl Kind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Human => "human",
+            Self::Gateway => "gateway",
+            Self::Device => "device",
+            Self::Client => "client",
+        }
+    }
+}
+
 /// Construct the immutable body before either party signs it.
-pub fn body(identity: &PublicPair, recovery: &PublicPair) -> Result<Vec<u8>, Invalid> {
+pub fn body(kind: Kind, identity: &PublicPair, recovery: &PublicPair) -> Result<Vec<u8>, Invalid> {
     check(identity, recovery)?;
     serde_json::to_vec(&Body {
         identity: Keys::encode(identity),
+        kind: kind.label().to_owned(),
         recovery: Keys::encode(recovery),
     })
     .map_err(|_| Invalid)
@@ -80,13 +102,15 @@ pub fn body(identity: &PublicPair, recovery: &PublicPair) -> Result<Vec<u8>, Inv
 #[derive(Debug)]
 pub struct Genesis {
     id: IdentityId,
+    kind: Kind,
     identity: PublicPair,
     recovery: PublicPair,
 }
 
 impl Genesis {
-    /// The caller must pin the expected ID independently of the received proofs.
+    /// Pin the expected ID and kind independently of the received proofs.
     pub fn verify(
+        kind: Kind,
         expected: IdentityId,
         document: &[u8],
         identity_proof: &[u8],
@@ -97,6 +121,9 @@ impl Genesis {
             return Err(Invalid);
         }
         let Object(body): Object<Body> = serde_json::from_slice(document).map_err(|_| Invalid)?;
+        if body.kind != kind.label() {
+            return Err(Invalid);
+        }
         let identity = body.identity.0.import()?;
         let recovery = body.recovery.0.import()?;
         check(&identity, &recovery)?;
@@ -116,8 +143,24 @@ impl Genesis {
         }
         Ok(Self {
             id,
+            kind,
             identity,
             recovery,
+        })
+    }
+
+    pub fn kind(&self) -> Kind {
+        self.kind
+    }
+
+    /// Scope an opaque local ID. This neither opens a session nor grants access.
+    pub fn session<'a>(&self, local: &'a str) -> Result<HostedSession<'a>, Invalid> {
+        if self.kind != Kind::Gateway || local.is_empty() {
+            return Err(Invalid);
+        }
+        Ok(HostedSession {
+            host: self.id,
+            local,
         })
     }
 
@@ -129,5 +172,21 @@ impl Genesis {
     }
     pub fn recovery(&self) -> &PublicPair {
         &self.recovery
+    }
+}
+
+/// Session identity includes the host, not its mutable endpoint.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct HostedSession<'a> {
+    host: IdentityId,
+    local: &'a str,
+}
+
+impl<'a> HostedSession<'a> {
+    pub fn local_id(&self, gateway: &Genesis) -> Result<&'a str, Invalid> {
+        if gateway.kind != Kind::Gateway || self.host != gateway.id {
+            return Err(Invalid);
+        }
+        Ok(self.local)
     }
 }
