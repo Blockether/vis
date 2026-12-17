@@ -5,6 +5,7 @@ import base64
 import io
 import os
 import math
+import re
 import session_display
 import subprocess
 import sys
@@ -928,6 +929,24 @@ class Waited(tuple):
     __str__ = __repr__
 
 
+FILE_HINT = (
+    "Hint: use show(path, start, end), grep(pattern) and edit(path, old, new) "
+    "for files, not cat, sed or rg in the shell."
+)
+_FILE_COMMAND = re.compile(r"^\s*(?:cat|rg|sed\s+(?:-\w*\s+)*-\w*[ni])\b")
+
+
+def file_hint(command):
+    """Return FILE_HINT when a shell command reads or edits files with cat, sed or rg."""
+    if not isinstance(command, str):
+        return None
+    for part in re.split(r"&&|\|\||;|\n", command):
+        # Only the first command of a pipeline touches files; later ones filter output.
+        if _FILE_COMMAND.match(part.split("|", 1)[0]):
+            return FILE_HINT
+    return None
+
+
 class Shell:
     async def __call__(
         self,
@@ -976,6 +995,9 @@ class Shell:
         if stdin_open:
             options["is_stdin_open"] = True
         started = await _host_async(SHELL, options=options)
+        hint = file_hint(command)
+        if hint:
+            print(hint)
         if detach:
             return None
         job = ShellTask(_ShellTask(started, None, None))

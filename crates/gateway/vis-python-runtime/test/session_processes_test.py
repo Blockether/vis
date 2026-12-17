@@ -425,3 +425,39 @@ class PosixRefusesWindowsOptionsTest(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, "Unsupported subprocess launch options"),
             ):
                 processes.ShellPopen(["prog"], **kwargs)
+
+
+class FileHintTest(unittest.TestCase):
+    def test_file_commands_get_the_hint(self):
+        for command in (
+            "cat src/lib.rs",
+            "sed -n '1,80p' src/lib.rs",
+            "sed -i 's/a/b/' src/lib.rs",
+            "sed -E -i 's/a/b/' src/lib.rs",
+            "cd ~/vis && rg -n 'fn main' crates",
+            "git status; cat <<'EOF' > notes.md",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(processes.file_hint(command), processes.FILE_HINT)
+
+    def test_git_cargo_and_filters_get_no_hint(self):
+        for command in (
+            "git fetch -q && git status --short",
+            "cargo test -p vis-engine",
+            "git log --oneline | rg fix",
+            "sed 's/a/b/'",
+            "git grep -n cat",
+            "concatenate",
+            None,
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(processes.file_hint(command))
+
+    def test_shell_prints_the_hint_once(self):
+        started = {"id": "p1", "snapshot": {"status": "finished", "exit": 0}}
+        with (
+            patch.object(processes, "_host_async", new_callable=AsyncMock, return_value=started),
+            patch("builtins.print") as printed,
+        ):
+            asyncio.run(processes.Shell()("cat a.txt", wait=0))
+        printed.assert_called_once_with(processes.FILE_HINT)
