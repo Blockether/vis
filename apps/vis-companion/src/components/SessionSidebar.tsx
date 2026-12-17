@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { EDGE_EASING, EDGE_PARALLAX, EDGE_SETTLE_MS } from '../lib/edge-back';
 import type { GatewayClient } from '../lib/gateway';
 import { cn } from '../lib/utils';
 import { SidebarTabIcon } from './icons';
@@ -9,6 +10,7 @@ import { BandActionsContext } from './ui/band-slot';
 import { Tabs } from './ui/tabs';
 
 type Props = {
+  under?: RefObject<HTMLElement | null>;
   client: Pick<GatewayClient, 'suggestFiles'>;
   sid: string;
   selected: string;
@@ -21,7 +23,21 @@ type Props = {
   live: ReactNode;
 };
 
-export function SessionSidebar({ client, sid, selected, onSelect, onOpen, onClose, files, review, processes, live }: Props) {
+export function SessionSidebar({ under, client, sid, selected, onSelect, onOpen, onClose, files, review, processes, live }: Props) {
+  const pane = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const timing = { duration: EDGE_SETTLE_MS, easing: EDGE_EASING };
+    const slide = pane.current?.animate?.([{ transform: 'translateX(100%)' }, { transform: 'none' }], timing);
+    // Only the phone covers the transcript. A docked panel leaves it in place.
+    const retreat = under?.current?.animate?.([
+      { transform: 'none' }, { transform: `translateX(-${EDGE_PARALLAX * 100}%)` },
+    ], timing);
+    return () => {
+      slide?.cancel();
+      retreat?.cancel();
+    };
+  }, [under]);
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
   const choices = [{ id: 'files', label: 'Files', icon: <SidebarTabIcon tab="files" /> }];
   if (review) choices.push({ id: 'review', label: 'Review', icon: <SidebarTabIcon tab="review" /> });
@@ -29,7 +45,10 @@ export function SessionSidebar({ client, sid, selected, onSelect, onOpen, onClos
   if (live) choices.push({ id: 'live', label: 'Live', icon: <SidebarTabIcon tab="live" /> });
   const active = choices.some((item) => item.id === selected) ? selected : 'files';
   return (
-    <aside aria-label="Session sidebar" className="relative flex h-full min-h-0 min-w-0 flex-col bg-panel text-fg">
+    <aside ref={pane} aria-label="Session sidebar" className={cn(
+      'flex h-full min-h-0 min-w-0 flex-col bg-panel text-fg',
+      under ? 'absolute inset-0 z-30' : 'relative',
+    )}>
       <Tabs label="Session sidebar" choices={choices} selected={active} onSelect={onSelect}
         className="flex min-h-0 flex-1 flex-col space-y-0"
         bar={{ className: cn(sessionBarClass(), 'min-h-8'), tabClassName: 'px-2.25 gap-1 leading-3.5', actions: (

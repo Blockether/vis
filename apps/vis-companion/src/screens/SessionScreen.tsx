@@ -6898,7 +6898,7 @@ export function SessionScreen({
   }, [onParent, sid, parentId, isLoaded]);
 
   const rightPanel = (processes: ReactNode) => (
-    <SessionSidebar client={client} sid={sid} selected={selectedTab} processes={processes}
+    <SessionSidebar under={docksPanel ? undefined : surfaceRef} client={client} sid={sid} selected={selectedTab} processes={processes}
       onSelect={(id) => { setSideTab(id); setPanelChoice(true); }} onClose={() => setPanelChoice(false)}
       onOpen={openPath}
       files={openFiles.length > 0 && docksPanel ? (
@@ -7614,9 +7614,9 @@ export function SessionScreen({
                 target?.focus({ preventScroll: true });
               }
             }}>
-            {(processes) => isPanelOpen && (docksPanel ? <ResizablePanel panelKey={panelKey}>{rightPanel(processes)}</ResizablePanel> : (
-              <div className="absolute inset-0 z-30 flex flex-col bg-panel">{rightPanel(processes)}</div>
-            ))}
+            {(processes) => isPanelOpen && (docksPanel ? (
+              <ResizablePanel panelKey={panelKey}>{rightPanel(processes)}</ResizablePanel>
+            ) : rightPanel(processes))}
           </BackgroundTasks>
         </div>
       </SessionRootsContext.Provider>

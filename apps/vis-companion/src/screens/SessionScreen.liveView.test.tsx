@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { EDGE_EASING, EDGE_PARALLAX, EDGE_SETTLE_MS } from '../lib/edge-back';
 import { attached } from '../lib/attach-test-fixture';
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -108,6 +109,26 @@ const review = {
 };
 
 const sessionReview = async () => ({ revision: 'r', files: [], checkpoints: [] });
+
+it('slides the phone sidebar over the transcript like a chat opening over the list', async () => {
+  renderSessionScreen({
+    session: sessionFixture({ id: 'sidebar-slide' }),
+    client: { sessionReview, suggestFiles: async () => [] },
+    subscriptions: { subscribeConnection: connected },
+  });
+  const toggle = await screen.findByRole('button', { name: 'Right sidebar' });
+  const original = HTMLElement.prototype.animate;
+  const animate = vi.fn(() => ({ cancel: vi.fn() } as unknown as Animation));
+  HTMLElement.prototype.animate = animate;
+  try {
+    fireEvent.click(toggle);
+    const timing = { duration: EDGE_SETTLE_MS, easing: EDGE_EASING };
+    expect(animate).toHaveBeenCalledWith([{ transform: 'translateX(100%)' }, { transform: 'none' }], timing);
+    expect(animate).toHaveBeenCalledWith([{ transform: 'none' }, { transform: `translateX(-${EDGE_PARALLAX * 100}%)` }], timing);
+  } finally {
+    HTMLElement.prototype.animate = original;
+  }
+});
 
 it('keeps the phone sidebar open after the click that follows a tap', async () => {
   renderSessionScreen({
