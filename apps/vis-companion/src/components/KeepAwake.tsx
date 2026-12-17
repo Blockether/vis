@@ -77,8 +77,7 @@ export function KeepAwake({ client }: { client: GatewayClient }) {
   return <>
     <ButtonBase type="button" aria-label={label} aria-haspopup="dialog" aria-expanded={open}
       title={`${label}: ${state}. The screen can still turn off.`}
-      className={`app-focus-ring flex h-full shrink-0 items-center justify-center px-2 hover:bg-hover aria-expanded:bg-hover ${
-        status === 'active' ? 'text-accent-ink' : status === 'unavailable' ? 'text-warn' : 'text-muted'}`}
+      className="app-focus-ring flex h-full shrink-0 items-center justify-center px-2 hover:bg-hover aria-expanded:bg-hover"
       onClick={() => { setError(''); setMode(undefined); setOpen(true); }}>
       <KeepAwakeIcon />
     </ButtonBase>
