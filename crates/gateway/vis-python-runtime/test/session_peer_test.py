@@ -837,6 +837,43 @@ sys.addaudithook(deny_socket)
             self.assertIn(reason, message)
             self.assertNotIn("private", message)
 
+    def test_calls_past_the_pending_limit_wait_for_a_free_slot(self):
+        host = self.host()
+        self.evaluate(host, 3, "print(await gather(*[demo.say(i) for i in range(20)]))")
+        first = [host.read() for _ in range(16)]
+        self.assertEqual([c["args"]["value"] for c in first], list(range(16)))
+        for call in first:
+            host.send({"id": call["id"], "value": call["args"]["value"]})
+        for _ in range(4):
+            call = host.read()
+            self.assertEqual(call.get("op"), "invoke", call)
+            host.send({"id": call["id"], "value": call["args"]["value"]})
+        term, output = self.terminal(host, 3)
+        self.assertEqual(term["status"], "ok", term)
+        self.assertEqual(output, f"{list(range(20))}\n")
+
+    def test_an_interrupt_drops_calls_that_wait_for_a_slot(self):
+        host = self.host()
+        self.evaluate(host, 3, "await gather(*[demo.say(i) for i in range(20)])")
+        first = [host.read() for _ in range(16)]
+        host.send({"id": 4, "op": "interrupt", "eval": 3, "reason": "user"})
+        frames = []
+        while len([f for f in frames if f.get("op") == "invoke_cancel"]) < 16:
+            frame = host.read()
+            frames.append(frame)
+            if frame.get("op") == "invoke_cancel":
+                host.send({"id": frame["id"], "value": "accepted"})
+                host.send(
+                    {"id": frame["call"], "error": {"code": "cancelled", "message": "x"}}
+                )
+        self.assertFalse([f for f in frames if f.get("op") == "invoke"], frames)
+        self.assertEqual(
+            {f["call"] for f in frames if f.get("op") == "invoke_cancel"},
+            {c["id"] for c in first},
+        )
+        term, _ = self.terminal(host, 3)
+        self.assertEqual(term["status"], "interrupted", term)
+
     def test_large_tool_arguments_and_result_share_the_pipe(self):
         host = self.host()
         self.evaluate(host, 3, "print(len(await demo.say('x' * 70000)))")

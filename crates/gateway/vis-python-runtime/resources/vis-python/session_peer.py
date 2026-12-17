@@ -585,6 +585,8 @@ class Active:
         self.output = evaluation.Output(ident, wire.limits, wire.send)
         self.task = None
         self.calls = {}
+        # Calls past the pending limit wait here for a free slot.
+        self.waiting = deque()
         self.requests = {}
         self.invokes = 0
         self.interrupted = False
@@ -639,10 +641,7 @@ class Peer:
             raise Fault("state", "There is no active eval for this call.")
         if revision != self.revision:
             raise Fault("revision", "This binding is stale; use the current binding.")
-        if (
-            len(active.calls) >= limits["pending_invokes"]
-            or active.invokes >= limits["invokes_per_eval"]
-        ):
+        if active.invokes >= limits["invokes_per_eval"]:
             raise Fault("limit", "Too many invokes in this eval.")
         try:
             raw = invoke_args(args, limits)
@@ -651,6 +650,20 @@ class Peer:
                 "invalid-args", f"{tool.removeprefix('session.')}: {error}."
             ) from error
         call = Call(active.loop, tool)
+        active.invokes += 1
+        if len(active.calls) >= limits["pending_invokes"]:
+            active.waiting.append((call, revision, raw))
+            call.result.add_done_callback(
+                lambda future: (
+                    self.drop_waiting(active, call) if future.cancelled() else None
+                )
+            )
+        else:
+            self.send_call(active, call, revision, raw)
+        return call.result
+
+    def send_call(self, active, call, revision, raw):
+        limits, tool = self.wire.limits, call.tool
         if len(raw) > BULK_BYTES or len(raw) + 512 > limits["frame_bytes"]:
             seal = {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
             ident = self.request(
@@ -660,14 +673,35 @@ class Peer:
             ident = self.request(
                 "invoke", call, revision=revision, tool=tool, args_json=raw
             )
-        active.invokes += 1
         active.calls[ident] = call
         call.result.add_done_callback(
             lambda future: (
                 self.cancel_call(active, ident, call) if future.cancelled() else None
             )
         )
-        return call.result
+
+    def drop_waiting(self, active, call):
+        """Forget a cancelled call that was never sent."""
+        for item in active.waiting:
+            if item[0] is call:
+                active.waiting.remove(item)
+                call.finished = True
+                call.settle()
+                return
+
+    def send_waiting(self, active):
+        """Send queued calls while the pending lane has room."""
+        while (
+            active.waiting
+            and not active.closing
+            and len(active.calls) < self.wire.limits["pending_invokes"]
+        ):
+            call, revision, raw = active.waiting.popleft()
+            if call.result.done():
+                call.finished = True
+                call.settle()
+            else:
+                self.send_call(active, call, revision, raw)
 
     def call_sync(self, tool, args, interruptible=True):
         """Call a bound tool from synchronous guest code and wait for its answer.
@@ -717,6 +751,7 @@ class Peer:
         else:
             require(len(encode(frame[key])) <= self.wire.limits[limit])
         del active.calls[frame["id"]]
+        self.send_waiting(active)
         if not call.result.done():
             if "error" in frame:
                 error = frame["error"]
@@ -781,11 +816,16 @@ class Peer:
 
     async def cleanup(self, active):
         active.closing = True
-        if len(asyncio.all_tasks()) > 1 or active.calls:
+        if len(asyncio.all_tasks()) > 1 or active.calls or active.waiting:
             if not active.interrupted:
                 active.output.write(
                     "stderr", "[vis] Unfinished eval work was cancelled.\n"
                 )
+        while active.waiting:
+            call = active.waiting.popleft()[0]
+            call.result.cancel()
+            call.finished = True
+            call.settle()
         for ident, call in tuple(active.calls.items()):
             call.result.cancel()
             self.cancel_call(active, ident, call)
