@@ -598,16 +598,16 @@ async fn wait_tasks(
         .map(|handle| handles.resolve(handle))
         .collect::<Vec<_>>();
     let mut ids = Vec::with_capacity(rows.len());
-    for (index, row) in rows.iter().enumerate() {
+    for (index, (row, handle)) in rows.iter().zip(owned).enumerate() {
         match row.as_ref().and_then(|row| row.get("id").and_then(task)) {
             Some(id) => ids.push(id),
-            None => return Err(lost_handle(request.gw, sid, &owned[index], index).await),
+            None => return Err(lost_handle(request.gw, sid, handle, index).await),
         }
     }
     let request = &request;
     let ids = &ids;
     let wait = |pick: Vec<usize>| async move {
-        let ids: Vec<&str> = pick.iter().map(|i| ids[*i]).collect();
+        let ids: Vec<&str> = pick.iter().filter_map(|i| ids.get(*i).copied()).collect();
         crate::turns::task_wait::wait(
             request.gw,
             sid,
@@ -635,27 +635,40 @@ where
 {
     let mut outcomes: Vec<Option<Value>> = vec![None; count];
     loop {
-        let pending: Vec<usize> = (0..count).filter(|i| outcomes[*i].is_none()).collect();
+        let pending: Vec<usize> = (0..count)
+            .filter(|i| outcomes.get(*i).is_some_and(Option::is_none))
+            .collect();
         if pending.is_empty() {
             break;
         }
         let reply = wait(pending.clone()).await?;
-        let done = reply["done"].as_array().cloned().unwrap_or_default();
-        let ended = reply["outcomes"].as_array().cloned().unwrap_or_default();
+        let list = |key: &str| {
+            reply
+                .get(key)
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        };
+        let (done, ended) = (list("done"), list("outcomes"));
         let mut asking = false;
         for (at, outcome) in done.iter().zip(ended) {
-            let Some(index) = at.as_u64().and_then(|at| pending.get(at as usize)) else {
+            let slot = at
+                .as_u64()
+                .and_then(|at| usize::try_from(at).ok())
+                .and_then(|at| pending.get(at))
+                .and_then(|index| outcomes.get_mut(*index));
+            let Some(slot) = slot else {
                 return Err(failed());
             };
-            asking |= outcome["state"] == "detached";
-            outcomes[*index] = Some(outcome);
+            asking |= outcome.get("state").and_then(Value::as_str) == Some("detached");
+            *slot = Some(outcome);
         }
         if done.is_empty() || asking {
             break;
         }
     }
     let (done, pending): (Vec<usize>, Vec<usize>) =
-        (0..count).partition(|i| outcomes[*i].is_some());
+        (0..count).partition(|i| outcomes.get(*i).is_some_and(Option::is_some));
     Ok(
         json!({"done": done, "pending": pending, "outcomes": outcomes.into_iter().flatten().collect::<Vec<_>>()}),
     )
@@ -675,10 +688,8 @@ async fn task_operation(
     require_shape("task_operation_request", &body)?;
     let handle = body.get("handle").ok_or_else(invalid)?;
     let Some(saved) = handles.resolve(handle) else {
-        return Err(match ended_turn(request.gw, sid, handle).await {
-            Some(turn) => task_ended_with(&turn),
-            None => task_not_found(),
-        });
+        let turn = ended_turn(request.gw, sid, handle).await;
+        return Err(turn.map_or_else(task_not_found, |turn| task_ended_with(&turn)));
     };
     let id = saved.get("id").and_then(task).ok_or_else(task_not_found)?;
     let gw = request.gw;
@@ -701,10 +712,9 @@ async fn ended_turn(gw: &Gateway, sid: &str, handle: &Value) -> Option<String> {
 }
 
 async fn lost_handle(gw: &Gateway, sid: &str, handle: &Value, index: usize) -> ApiError {
-    match ended_turn(gw, sid, handle).await {
-        Some(turn) => task_ended_with(&turn),
-        None => task_not_owned(index),
-    }
+    ended_turn(gw, sid, handle)
+        .await
+        .map_or_else(|| task_not_owned(index), |turn| task_ended_with(&turn))
 }
 
 fn task_ended_with(turn: &str) -> ApiError {

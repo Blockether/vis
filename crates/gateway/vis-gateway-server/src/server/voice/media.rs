@@ -114,6 +114,11 @@ impl Input {
     }
 }
 
+/// A string field of a wire event; missing or not a string is empty.
+fn str_field<'a>(value: &'a Value, key: &str) -> &'a str {
+    value.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
 struct Media {
     lease: Rc<Lease>,
     gateway: Rc<Gateway>,
@@ -324,12 +329,7 @@ impl Media {
             match event {
                 Event::Start => self.open_utterance(events).await?,
                 Event::Frame(pcm) => self.feed(pcm)?,
-                Event::End => {
-                    if let Some((id, _)) = self.input.current {
-                        self.record.cut_end(id);
-                    }
-                    self.input.end()?
-                }
+                Event::End => self.end_cut()?,
             }
         }
         Ok(())
@@ -566,7 +566,7 @@ impl Media {
             Some("bad_source")
         } else if task.sources.contains(source) {
             Some("duplicate_source")
-        } else if !output::speech_text(text) {
+        } else if !speech_text(text) {
             Some("not_speakable_text")
         } else if task.sources.len() >= 256 {
             Some("output_overflow")
@@ -598,13 +598,21 @@ impl Media {
         events.push(wire);
         self.publish(
             Kind::VoiceSpeech,
-            json!({"id": fields["segment_id"],
-            "epoch": fields["output_epoch"], "turn_id": turn, "source": source,
+            json!({"id": fields.get("segment_id"),
+            "epoch": fields.get("output_epoch"), "turn_id": turn, "source": source,
             "generated": 0, "sent": 0, "played": 0, "finished": false}),
         )
         .await;
         self.state("output", "committed");
         Ok(())
+    }
+
+    /// Closes the open cut, if any, and records where it ended.
+    fn end_cut(&mut self) -> Result<()> {
+        if let Some((id, _)) = self.input.current {
+            self.record.cut_end(id);
+        }
+        self.input.end()
     }
 
     async fn output_overflow(&mut self, events: &mut Events) {
@@ -617,14 +625,13 @@ impl Media {
     }
 
     async fn turn_event(&mut self, event: Value, events: &mut Events) -> Result<()> {
-        let kind = event["type"].as_str().unwrap_or_default();
-        let turn = event["turn_id"].as_str().unwrap_or_default();
+        let kind = str_field(&event, "type");
+        let turn = str_field(&event, "turn_id");
         let owned = self.turns.contains_key(turn);
         match kind {
             "session.deleted" => self.lease.close("session_deleted"),
             "view.close" => {
-                self.views
-                    .remove(event["view_id"].as_str().unwrap_or_default());
+                self.views.remove(str_field(&event, "view_id"));
             }
             "view.open" if owned && event["kind"] == "input" => {
                 if self.views.len() >= 32 {
@@ -633,10 +640,8 @@ impl Media {
                         "Use the conversation to answer pending requests.",
                     ));
                 }
-                self.views.insert(
-                    event["view_id"].as_str().unwrap_or_default().into(),
-                    turn.into(),
-                );
+                self.views
+                    .insert(str_field(&event, "view_id").into(), turn.into());
             }
             "turn.input" => {
                 if !task_steered(&mut self.turns, turn, &event) {
@@ -647,7 +652,7 @@ impl Media {
                 self.record.speech(
                     turn,
                     kind,
-                    event["text"].as_str().unwrap_or_default(),
+                    str_field(&event, "text"),
                     Some("turn_not_owned"),
                 );
                 return Ok(());
@@ -666,9 +671,9 @@ impl Media {
             "speech.committed" => {
                 self.speak(
                     turn,
-                    event["text"].as_str().unwrap_or_default(),
-                    event["source"].as_str().unwrap_or_default(),
-                    event["iteration"].as_u64(),
+                    str_field(&event, "text"),
+                    str_field(&event, "source"),
+                    event.get("iteration").and_then(Value::as_u64),
                     events,
                 )
                 .await?;
@@ -689,7 +694,12 @@ impl Media {
                 let mut conversation = false;
                 let mut silent = false;
                 let mut unavailable = false;
-                for block in event["content"].as_array().into_iter().flatten() {
+                for block in event
+                    .get("content")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
                     match block["type"].as_str() {
                         Some("conversation") => {
                             conversation = true;

@@ -334,7 +334,7 @@ pub(super) async fn pick(
         let snapshot = match staged(source, session_root.as_deref()) {
             Ok(snapshot) => snapshot,
             Err(error) => {
-                failed.push(LoadFailure::new(None, Some(key.file.clone()), &error));
+                failed.push(LoadFailure::new(None, Some(key.file), &error));
                 continue;
             }
         };
@@ -369,7 +369,7 @@ pub(super) async fn pick(
             let value = match read {
                 Ok(value) => value,
                 Err(error) => {
-                    failed.push(LoadFailure::new(None, Some(key.file.clone()), &error));
+                    failed.push(LoadFailure::new(None, Some(key.file), &error));
                     continue;
                 }
             };
@@ -394,7 +394,7 @@ pub(super) async fn pick(
         let Some(name) = snapshot.declaration["name"].as_str() else {
             failed.push(LoadFailure::new(
                 None,
-                Some(key.file.clone()),
+                Some(key.file),
                 &"The extension declaration has no name.",
             ));
             continue;

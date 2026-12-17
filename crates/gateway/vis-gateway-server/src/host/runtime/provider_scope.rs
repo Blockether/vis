@@ -100,14 +100,9 @@ impl AuthFlight {
             let mut output = output.lock().unwrap_or_else(PoisonError::into_inner);
             if !line.is_empty() && line.len() <= 2048 && output.lines.len() < 16 {
                 output.lines.push(line.into());
-                output.printers.retain(|printer| {
-                    if let Some(printer) = printer.upgrade() {
-                        printer(line);
-                        true
-                    } else {
-                        false
-                    }
-                });
+                output
+                    .printers
+                    .retain(|printer| printer.upgrade().map(|printer| printer(line)).is_some());
             }
         })
     }

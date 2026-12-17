@@ -98,7 +98,10 @@ pub(in crate::host) fn run_automation<'a>(
         watch(&scope);
         // A reload during the start did not see this worker. Read the approval again.
         find().await.ok_or_else(missing)?;
-        let reply = scope.workers[0]
+        let reply = scope
+            .workers
+            .first()
+            .ok_or_else(missing)?
             .peer
             .timed_call(
                 Call {

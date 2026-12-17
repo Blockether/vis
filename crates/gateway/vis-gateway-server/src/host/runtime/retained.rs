@@ -132,7 +132,7 @@ impl Cache {
 
 impl Lease {
     /// True when the session closed or moved after this checkout.
-    pub fn released(&self) -> bool {
+    pub(crate) fn released(&self) -> bool {
         self.released.get()
     }
 
@@ -280,7 +280,7 @@ impl Worker {
         peer.peer.configure(data).await
     }
 
-    pub fn retire(self) -> Option<Entry> {
+    pub(crate) fn retire(self) -> Option<Entry> {
         self.continuity.as_ref()?;
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         if let Some(peer) = &self.peer {

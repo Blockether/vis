@@ -51,18 +51,22 @@ pub(super) fn replay(
     store.call(move |w| w.db.council_replay(&session, &key)?.map(wire).transpose())
 }
 
+/// The source fields a publication's metadata names.
+fn source_input(meta: &Value) -> db::CouncilSourceInput {
+    let text = |key: &str| meta.get(key).and_then(Value::as_str).map(str::to_owned);
+    db::CouncilSourceInput {
+        scope: meta.get("scope").cloned(),
+        operation_id: text("operation_id"),
+        tool_call_id: text("tool_call_id"),
+        session_turn_soul_id: text("session_turn_soul_id"),
+    }
+}
+
 pub(super) fn insert(store: &NativeStore, entry: Publication) -> StoreFuture<'_, Replay> {
     store.call(move |w| {
         let meta = entry.source_ref.unwrap_or_default();
-        let source = w.db.council_source(
-            &entry.author_session_id,
-            &db::CouncilSourceInput {
-                scope: meta.get("scope").cloned(),
-                operation_id: meta["operation_id"].as_str().map(str::to_owned),
-                tool_call_id: meta["tool_call_id"].as_str().map(str::to_owned),
-                session_turn_soul_id: meta["session_turn_soul_id"].as_str().map(str::to_owned),
-            },
-        )?;
+        let source =
+            w.db.council_source(&entry.author_session_id, &source_input(&meta))?;
         let mut source_ref = json!({"session_id":source.session_id,"scope":source.scope});
         for (key, value) in [
             ("session_state_id", source.session_state_id),
@@ -88,7 +92,7 @@ pub(super) fn insert(store: &NativeStore, entry: Publication) -> StoreFuture<'_,
             reply_to: entry.reply_to,
             title: entry.title,
             content: entry.content,
-            created_at: entry.created_at.min(i64::MAX as u64) as i64,
+            created_at: i64::try_from(entry.created_at).unwrap_or(i64::MAX),
             idempotency_key: entry.idempotency_key,
             fingerprint: entry.fingerprint,
         };
@@ -98,10 +102,10 @@ pub(super) fn insert(store: &NativeStore, entry: Publication) -> StoreFuture<'_,
         if record.inserted
             && value.source == "host"
             && let Some(source) = &record.entry.source_ref
-            && source["operation_id"].is_string()
+            && source.get("operation_id").is_some_and(Value::is_string)
             && let (Some(state), Some(iteration)) = (
-                source["session_turn_state_id"].as_str(),
-                source["scope"]["iter"].as_u64(),
+                source.get("session_turn_state_id").and_then(Value::as_str),
+                source.pointer("/scope/iter").and_then(Value::as_u64),
             )
         {
             w.council_publications

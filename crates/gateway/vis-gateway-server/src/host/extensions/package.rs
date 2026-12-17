@@ -1092,20 +1092,25 @@ impl CopyBudget {
 }
 
 fn artifact_limit(global: &Value) -> io::Result<(usize, u64)> {
-    let limits = &global["extension_artifact_limits"];
+    let limits = global
+        .get("extension_artifact_limits")
+        .unwrap_or(&Value::Null);
     if !(limits.is_null() || limits.is_object()) {
         return Err(bad("Set global extension artifact limits in a map."));
     }
-    let value = |key: &str, max: u64| match limits.get(key) {
-        None => Ok(max),
-        Some(value) => value
-            .as_u64()
-            .filter(|n| *n <= max)
-            .ok_or_else(|| bad("Set a valid global extension artifact limit.")),
+    let value = |key: &str, max: u64| {
+        limits.get(key).map_or(Ok(max), |value| {
+            value
+                .as_u64()
+                .filter(|n| *n <= max)
+                .ok_or_else(|| bad("Set a valid global extension artifact limit."))
+        })
     };
     let (entries, bytes) = approval::ARTIFACT_LIMIT;
+    let max_entries = value("max_entries", u64::try_from(entries).unwrap_or(u64::MAX))?;
     Ok((
-        value("max_entries", entries as u64)? as usize,
+        // At most `entries`, so it fits.
+        usize::try_from(max_entries).unwrap_or(entries),
         value("max_bytes", bytes)?,
     ))
 }

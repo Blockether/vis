@@ -304,14 +304,19 @@ impl Shells {
             ("command", json!(command)),
             ("is_jailed", json!(true)),
             ("id", opts[id].clone()),
-            ("stdin", opts["stdin"].clone()),
-            ("is_tty", opts["is_tty"].clone()),
-            ("is_stdin_open", opts["is_stdin_open"].clone()),
+            ("stdin", opts.get("stdin").cloned().unwrap_or_default()),
+            ("is_tty", opts.get("is_tty").cloned().unwrap_or_default()),
+            (
+                "is_stdin_open",
+                opts.get("is_stdin_open").cloned().unwrap_or_default(),
+            ),
             (
                 "timeout",
-                opts["timeout_ms"]
-                    .as_u64()
-                    .map_or(Value::Null, |ms| json!(ms as f64 / 1000.0)),
+                opts.get("timeout_ms")
+                    .and_then(Value::as_u64)
+                    .map_or(Value::Null, |ms| {
+                        json!(std::time::Duration::from_millis(ms).as_secs_f64())
+                    }),
             ),
         ] {
             if !value.is_null() {

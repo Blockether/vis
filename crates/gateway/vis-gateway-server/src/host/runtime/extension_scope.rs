@@ -294,6 +294,15 @@ fn expire(
     }
 }
 
+/// The names of the reviewed rows that are packages, not loose files.
+fn approved_names(rows: &[(Value, bool)]) -> BTreeSet<String> {
+    rows.iter()
+        .filter(|(_, loose)| !loose)
+        .filter_map(|(row, _)| row.get("name").and_then(Value::as_str))
+        .map(str::to_owned)
+        .collect()
+}
+
 impl Installed {
     pub(super) fn schedule_scope_reaper(self: &Rc<Self>) {
         let limit = |name, default| {
@@ -301,32 +310,53 @@ impl Installed {
                 .ok()
                 .and_then(|value| value.trim().parse::<i64>().ok())
                 .unwrap_or(default)
-                .max(0) as u64
+                .try_into()
+                .unwrap_or(0_u64)
         };
         // The session sandbox has its own `VIS_ENV_*` limits in `retained`.
         let ttl = Duration::from_millis(limit("VIS_EXTENSION_IDLE_TTL_MS", 180_000));
-        let max = limit("VIS_EXTENSION_CACHE_MAX", 8) as usize;
+        let max = usize::try_from(limit("VIS_EXTENSION_CACHE_MAX", 8)).unwrap_or(usize::MAX);
         let period = Duration::from_millis(limit("VIS_EXTENSION_REAPER_INTERVAL_MS", 15_000));
         if period.is_zero() || (ttl.is_zero() && max == 0) {
             return;
         }
         let weak = Rc::downgrade(self);
         crate::server::spawn_local(Box::pin(async move {
-            loop {
-                tokio::time::sleep(period).await;
-                let Some(host) = weak.upgrade() else {
-                    break;
-                };
-                let gateway = host.gateway.borrow().upgrade();
-                let Some(gw) = gateway else {
-                    break;
-                };
-                if host.extension_scopes.reap(&gw, ttl, max) {
-                    host.provider_scopes.reap();
-                    gw.views().retire_extension_views(&gw, None).await;
-                }
-            }
+            while Self::reap_after(&weak, period, ttl, max).await {}
         }));
+    }
+
+    /// Waits `period`, then makes one reaper pass. False once the host or its gateway is gone.
+    async fn reap_after(weak: &Weak<Self>, period: Duration, ttl: Duration, max: usize) -> bool {
+        tokio::time::sleep(period).await;
+        let Some(host) = weak.upgrade() else {
+            return false;
+        };
+        let gateway = host.gateway.borrow().upgrade();
+        let Some(gw) = gateway else {
+            return false;
+        };
+        if host.extension_scopes.reap(&gw, ttl, max) {
+            host.provider_scopes.reap();
+            gw.views().retire_extension_views(&gw, None).await;
+        }
+        true
+    }
+
+    /// The names of the package's rows that the files approve now. None when they cannot be read.
+    async fn approved_now(
+        &self,
+        package: Option<&Arc<Package>>,
+        root: Option<PathBuf>,
+        sources: ConfigSources,
+    ) -> BTreeSet<String> {
+        let Some((package, resources)) = package.zip(self.resources.as_deref()) else {
+            return BTreeSet::new();
+        };
+        Workers::reviewed(self.home.clone(), root, resources, sources, package.clone())
+            .await
+            .map(|(rows, _)| approved_names(&rows))
+            .unwrap_or_default()
     }
 
     /// Running work can finish on its old code after a reload, but not without an
@@ -340,21 +370,7 @@ impl Installed {
         };
         for (key, workers) in held {
             let package = self.packages.iter().find(|row| row.root() == key.runtime);
-            let mut approved = BTreeSet::new();
-            if let Some((package, resources)) = package.zip(self.resources.as_deref()) {
-                let read = Workers::reviewed(
-                    self.home.clone(),
-                    key.root,
-                    resources,
-                    key.sources,
-                    package.clone(),
-                );
-                if let Ok((rows, _)) = read.await {
-                    let packages = rows.iter().filter(|(_, loose)| !loose);
-                    let names = packages.filter_map(|(row, _)| row["name"].as_str());
-                    approved.extend(names.map(str::to_owned));
-                }
-            }
+            let approved = self.approved_now(package, key.root, key.sources).await;
             if let Some(workers) = workers.upgrade() {
                 workers.stop_unapproved(&approved);
             }
@@ -547,31 +563,41 @@ impl Installed {
                 global: !project,
                 project,
             };
-            let mut catalog = BTreeMap::new();
-            let mut complete = !self.packages.is_empty();
-            for package in &self.packages {
-                let read = Workers::reviewed(
-                    self.home.clone(),
-                    owner.map(Path::to_owned),
-                    resources,
-                    realm,
-                    package.clone(),
-                );
-                let Ok((rows, whole)) = read.await else {
-                    complete = false;
-                    continue;
-                };
-                complete &= whole;
-                for (row, _) in rows {
-                    if let Some(name) = row["name"].as_str() {
-                        let runtime = package.descriptor().id.clone();
-                        catalog.insert(name.to_owned(), (runtime, row));
-                    }
-                }
-            }
+            let (catalog, complete) = self.scope_catalog(owner, resources, realm).await;
             self.sync_automations(owner, catalog, complete).await?;
         }
         Ok(())
+    }
+
+    /// The reviewed rows of every package in one scope, by name, and whether all were read whole.
+    async fn scope_catalog(
+        &self,
+        owner: Option<&Path>,
+        resources: &Path,
+        realm: ConfigSources,
+    ) -> (BTreeMap<String, (String, Value)>, bool) {
+        let mut catalog = BTreeMap::new();
+        let mut complete = !self.packages.is_empty();
+        for package in &self.packages {
+            let read = Workers::reviewed(
+                self.home.clone(),
+                owner.map(Path::to_owned),
+                resources,
+                realm,
+                package.clone(),
+            );
+            let Ok((rows, whole)) = read.await else {
+                complete = false;
+                continue;
+            };
+            complete &= whole;
+            let runtime = &package.descriptor().id;
+            catalog.extend(rows.into_iter().filter_map(|(row, _)| {
+                let name = row.get("name")?.as_str()?.to_owned();
+                Some((name, (runtime.clone(), row)))
+            }));
+        }
+        (catalog, complete)
     }
 
     pub(crate) async fn release_extension_session(&self, sid: &str) {

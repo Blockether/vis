@@ -40,12 +40,7 @@ fn children(path: &Path, keep: impl Fn(&Path) -> bool) -> BTreeSet<PathBuf> {
 /// its hooks must not disappear in silence.
 fn readable(path: &Path) -> io::Result<()> {
     match fs::read_dir(path) {
-        Err(error)
-            if !matches!(
-                error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-            ) =>
-        {
+        Err(error) if !matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
             Err(io::Error::other(format!(
                 "Cannot read the extension directory {}: {error}",
                 path.display()

@@ -390,10 +390,10 @@ impl Server<'_> {
                 {"uri":COUNCIL,"name":"Council pings","description":"Council entries that ping this session since the last read. Answer with council.publish(reply_to=entry_id) in the tool.","mimeType":"application/json"}]})),
             "resources/templates/list" => Ok(json!({"resourceTemplates":[]})),
             method @ ("resources/read" | "resources/subscribe" | "resources/unsubscribe") => {
-                match [CHANGES, COUNCIL].into_iter().find(|uri| at(params,"uri") == *uri) {
-                    Some(uri) => self.resource(uri, method).map_err(|e|(-32603,e.to_string())),
-                    None => Err((-32002,"Unknown resource".into())),
-                }
+                [CHANGES, COUNCIL].into_iter().find(|uri| at(params,"uri") == *uri).map_or_else(
+                    || Err((-32002,"Unknown resource".into())),
+                    |uri| self.resource(uri, method).map_err(|e|(-32603,e.to_string())),
+                )
             }
             "tools/list" => self
                 .tool()

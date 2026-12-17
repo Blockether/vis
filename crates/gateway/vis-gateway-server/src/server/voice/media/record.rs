@@ -11,7 +11,7 @@ use std::{
     fs::{self, File},
     io::{self, BufWriter, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const KEEP: usize = 20;
@@ -34,16 +34,18 @@ impl Wav {
     }
 
     fn header(&mut self) -> io::Result<()> {
-        let data = u32::try_from(self.samples * 2).unwrap_or(u32::MAX - 36);
+        let data = u32::try_from(self.samples.saturating_mul(2))
+            .unwrap_or(u32::MAX)
+            .min(u32::MAX - 36);
         let f = &mut self.file;
         f.write_all(b"RIFF")?;
-        f.write_all(&(36 + data).to_le_bytes())?;
+        f.write_all(&data.saturating_add(36).to_le_bytes())?;
         f.write_all(b"WAVEfmt ")?;
         f.write_all(&16u32.to_le_bytes())?;
         f.write_all(&1u16.to_le_bytes())?;
         f.write_all(&1u16.to_le_bytes())?;
         f.write_all(&self.rate.to_le_bytes())?;
-        f.write_all(&(self.rate * 2).to_le_bytes())?;
+        f.write_all(&self.rate.saturating_mul(2).to_le_bytes())?;
         f.write_all(&2u16.to_le_bytes())?;
         f.write_all(&16u16.to_le_bytes())?;
         f.write_all(b"data")?;
@@ -54,12 +56,14 @@ impl Wav {
         for sample in pcm {
             self.file.write_all(&sample.to_le_bytes())?;
         }
-        self.samples += pcm.len() as u64;
+        self.samples = self
+            .samples
+            .saturating_add(u64::try_from(pcm.len()).unwrap_or(u64::MAX));
         Ok(())
     }
 
     fn seconds(&self) -> f64 {
-        self.samples as f64 / f64::from(self.rate.max(1))
+        float(self.samples) / f64::from(self.rate.max(1))
     }
 
     fn close(mut self) -> io::Result<()> {
@@ -107,6 +111,38 @@ fn ms(from: Instant, to: Instant) -> u64 {
     u64::try_from(to.saturating_duration_since(from).as_millis()).unwrap_or(u64::MAX)
 }
 
+/// A count as a float; counts past `u32::MAX` (over a day of audio samples) saturate.
+fn float(count: impl TryInto<u32>) -> f64 {
+    count.try_into().map_or(f64::from(u32::MAX), f64::from)
+}
+
+/// Sets the real-time factor, processing time over audio time, when there is audio.
+fn set_rtf(metric: &mut Value, elapsed_ms: u64, seconds: f64) {
+    if seconds > 0.0 {
+        let elapsed = Duration::from_millis(elapsed_ms).as_secs_f64();
+        set(metric, "rtf", json!(elapsed / seconds));
+    }
+}
+
+/// Sets `key` on a JSON object; other values stay as they are.
+fn set(fields: &mut Value, key: &str, value: Value) {
+    if let Some(map) = fields.as_object_mut() {
+        map.insert(key.to_owned(), value);
+    }
+}
+
+/// The `(output_epoch, segment_id)` key of a TTS segment event.
+fn segment_key(fields: &Value) -> (u32, u32) {
+    let id = |key: &str| {
+        fields
+            .get(key)
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or_default()
+    };
+    (id("output_epoch"), id("segment_id"))
+}
+
 fn wall_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -132,9 +168,11 @@ fn prune(root: &Path, keep: usize) {
     dirs.sort();
     let excess = dirs.len().saturating_sub(keep);
     for (_, dir) in dirs.into_iter().take(excess) {
-        let _ = fs::remove_dir_all(&dir);
+        // Pruning is best effort: a directory that stays is pruned on the next open.
+        fs::remove_dir_all(&dir).ok();
         if let Some(parent) = dir.parent() {
-            let _ = fs::remove_dir(parent);
+            // Fails while the session still has other voice directories; that is fine.
+            fs::remove_dir(parent).ok();
         }
     }
 }
@@ -162,8 +200,11 @@ impl Record {
             return Self(None);
         };
         let rate = |engine: &str| {
-            capabilities["engines"][engine]["sample_rate"]
-                .as_u64()
+            capabilities
+                .get("engines")
+                .and_then(|engines| engines.get(engine))
+                .and_then(|engine| engine.get("sample_rate"))
+                .and_then(Value::as_u64)
                 .and_then(|r| u32::try_from(r).ok())
                 .filter(|r| *r > 0)
                 .unwrap_or(24_000)
@@ -211,8 +252,8 @@ impl Record {
             if !fields.is_object() {
                 fields = json!({"value": fields});
             }
-            fields["event"] = json!(kind);
-            fields["t_ms"] = json!(ms(inner.start, Instant::now()));
+            set(&mut fields, "event", json!(kind));
+            set(&mut fields, "t_ms", json!(ms(inner.start, Instant::now())));
             serde_json::to_writer(&mut inner.events, &fields)?;
             inner.events.write_all(b"\n")?;
             inner.events.flush()
@@ -272,9 +313,9 @@ impl Record {
             if let Some(cut) = inner.cuts.get_mut(&id) {
                 let now = Instant::now();
                 cut.ended = Some(now);
-                fields["audio_s"] = json!(cut.wav.seconds());
-                fields["open_ms"] = json!(ms(cut.opened, now));
-                fields["input_sample"] = json!(inner.input.samples);
+                set(&mut fields, "audio_s", json!(cut.wav.seconds()));
+                set(&mut fields, "open_ms", json!(ms(cut.opened, now)));
+                set(&mut fields, "input_sample", json!(inner.input.samples));
             }
             Ok(())
         });
@@ -304,16 +345,19 @@ impl Record {
         self.with(|inner| {
             if let Some(cut) = inner.cuts.remove(&id) {
                 let now = Instant::now();
-                metric["audio_s"] = json!(cut.wav.seconds());
-                metric["input_sample"] = json!(cut.input_sample);
-                metric["first_partial_ms"] = json!(cut.first_partial.map(|t| ms(cut.opened, t)));
-                // Time the user waits after they stop speaking.
-                metric["end_to_final_ms"] = json!(cut.ended.map(|t| ms(t, now)));
-                metric["open_to_final_ms"] = json!(ms(cut.opened, now));
                 let seconds = cut.wav.seconds();
-                if seconds > 0.0 {
-                    metric["rtf"] = json!(ms(cut.opened, now) as f64 / 1000.0 / seconds);
-                }
+                set(&mut metric, "audio_s", json!(seconds));
+                set(&mut metric, "input_sample", json!(cut.input_sample));
+                let first_partial = cut.first_partial.map(|t| ms(cut.opened, t));
+                set(&mut metric, "first_partial_ms", json!(first_partial));
+                // Time the user waits after they stop speaking.
+                set(
+                    &mut metric,
+                    "end_to_final_ms",
+                    json!(cut.ended.map(|t| ms(t, now))),
+                );
+                set(&mut metric, "open_to_final_ms", json!(ms(cut.opened, now)));
+                set_rtf(&mut metric, ms(cut.opened, now), seconds);
                 cut.wav.close()?;
             }
             inner.asr.push(metric.clone());
@@ -327,7 +371,8 @@ impl Record {
         if let Some(reason) = skipped
             && let Some(inner) = self.0.as_mut()
         {
-            *inner.skipped.entry(reason.to_owned()).or_default() += 1;
+            let count = inner.skipped.entry(reason.to_owned()).or_default();
+            *count = count.saturating_add(1);
         }
         self.event(
             "tts.request",
@@ -336,10 +381,7 @@ impl Record {
     }
 
     pub(super) fn segment_committed(&mut self, fields: &Value, text: &str) {
-        let key = (
-            fields["output_epoch"].as_u64().unwrap_or_default() as u32,
-            fields["segment_id"].as_u64().unwrap_or_default() as u32,
-        );
+        let key = segment_key(fields);
         self.with(|inner| {
             let path = inner.dir.join(format!("output-{}-{}.wav", key.0, key.1));
             let wav = Wav::create(&path, inner.tts_rate)?;
@@ -379,23 +421,18 @@ impl Record {
     }
 
     pub(super) fn segment_finished(&mut self, event: &Value, receipt: Option<&Value>) {
-        let key = (
-            event["output_epoch"].as_u64().unwrap_or_default() as u32,
-            event["segment_id"].as_u64().unwrap_or_default() as u32,
-        );
+        let key = segment_key(event);
         let mut metric = json!({"output_epoch": key.0, "segment_id": key.1, "receipt": receipt});
         self.with(|inner| {
             if let Some(segment) = inner.segments.remove(&key) {
                 let now = Instant::now();
                 let seconds = segment.wav.seconds();
-                metric["text"] = json!(segment.text);
-                metric["audio_s"] = json!(seconds);
-                metric["first_audio_ms"] =
-                    json!(segment.first_pcm.map(|t| ms(segment.committed, t)));
-                metric["synth_ms"] = json!(ms(segment.committed, now));
-                if seconds > 0.0 {
-                    metric["rtf"] = json!(ms(segment.committed, now) as f64 / 1000.0 / seconds);
-                }
+                set(&mut metric, "text", json!(segment.text));
+                set(&mut metric, "audio_s", json!(seconds));
+                let first_audio = segment.first_pcm.map(|t| ms(segment.committed, t));
+                set(&mut metric, "first_audio_ms", json!(first_audio));
+                set(&mut metric, "synth_ms", json!(ms(segment.committed, now)));
+                set_rtf(&mut metric, ms(segment.committed, now), seconds);
                 segment.wav.close()?;
             }
             inner.tts.push(metric.clone());
@@ -416,15 +453,24 @@ impl Record {
             .keys()
             .map(|(e, s)| format!("{e}-{s}"))
             .collect();
-        for (_, cut) in std::mem::take(&mut inner.cuts) {
-            let _ = cut.wav.close();
-        }
-        for (_, segment) in std::mem::take(&mut inner.segments) {
-            let _ = segment.wav.close();
+        // Closing is best effort: the summary below still lists these as unfinished.
+        let wavs = std::mem::take(&mut inner.cuts)
+            .into_values()
+            .map(|cut| cut.wav)
+            .chain(
+                std::mem::take(&mut inner.segments)
+                    .into_values()
+                    .map(|segment| segment.wav),
+            );
+        for wav in wavs {
+            wav.close().ok();
         }
         let average = |rows: &[Value], key: &str| {
-            let values: Vec<f64> = rows.iter().filter_map(|r| r[key].as_f64()).collect();
-            (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len() as f64)
+            let values: Vec<f64> = rows
+                .iter()
+                .filter_map(|r| r.get(key).and_then(Value::as_f64))
+                .collect();
+            (!values.is_empty()).then(|| values.iter().sum::<f64>() / float(values.len()))
         };
         let summary = json!({
             "reason": reason,
@@ -439,10 +485,11 @@ impl Record {
                 "avg_first_audio_ms": average(&inner.tts, "first_audio_ms"),
                 "avg_rtf": average(&inner.tts, "rtf"), "rows": inner.tts},
         });
-        let _ = inner.input.close();
-        let _ = inner.events.flush();
+        // Recording never stops the call, so the last writes are best effort too.
+        inner.input.close().ok();
+        inner.events.flush().ok();
         if let Ok(text) = serde_json::to_vec_pretty(&summary) {
-            let _ = fs::write(inner.dir.join("summary.json"), text);
+            fs::write(inner.dir.join("summary.json"), text).ok();
         }
     }
 }

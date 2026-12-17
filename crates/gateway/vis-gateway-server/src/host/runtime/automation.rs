@@ -62,10 +62,14 @@ impl Installed {
         let known = runtimes.entry(root).or_default();
         known.retain(|(extension, _), _| !complete && !catalog.contains_key(extension));
         for (name, (runtime, extension)) in catalog {
-            for row in extension["automations"].as_array().into_iter().flatten() {
-                if let Some(key) = row["key"].as_str() {
-                    known.insert((name.clone(), key.to_owned()), runtime.clone());
-                }
+            let keys = extension
+                .get("automations")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|row| row.get("key").and_then(Value::as_str));
+            for key in keys {
+                known.insert((name.clone(), key.to_owned()), runtime.clone());
             }
         }
         Ok(())
