@@ -29,6 +29,31 @@ class ReleaseTest(unittest.TestCase):
         cache.start()
         self.addCleanup(cache.stop)
 
+    def test_workspace_sdk_is_identical_in_both_engines_on_cache_hits(self):
+        prepare = RELEASE["prepare_runtime"]
+        g = prepare.__globals__
+        source, = RELEASE["workspace_runtimes"]()
+        expected = self.work / "reference"
+        runpy.run_path(str(source / "scripts/stage-session-data.py"))["stage_extension"](expected)
+
+        def build(stage, *_):
+            (stage / "portable").mkdir(parents=True)
+            command = ["engine", "--sdk", "${runtime_dir}/portable/sdk"]
+            descriptor = {"id": "example", "version": "1", "commands": {"extension": command}}
+            (stage / "vis-runtime.json").write_text(json.dumps(descriptor))
+
+        with patch.dict(g, {"build_runtime": build}):
+            for i in range(2):
+                work = self.work.resolve() / str(i)
+                work.mkdir()
+                package, _, _ = prepare(work, "repository", "revision", "linux-x64")
+                actual = package / "portable"
+                manifest = (expected / "sdk-files.txt").read_bytes()
+                self.assertEqual((actual / "sdk-files.txt").read_bytes(), manifest)
+                for name in manifest.decode().splitlines():
+                    self.assertEqual((actual / name).read_bytes(), (expected / name).read_bytes(), name)
+                self.assertFalse((actual / "blockether").exists())
+
     def test_session_home_probes_bundled_and_system_packages_separately(self):
         pins = []
         for name, descriptor in [("bundled", {}), ("system", {"interpreter": {"token": "py"}})]:

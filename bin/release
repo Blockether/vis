@@ -9,6 +9,7 @@ import json
 import os
 import platform
 import re
+import runpy
 import shutil
 import stat
 import subprocess as sp
@@ -403,6 +404,23 @@ def runtime_cache(url, revision, target):
 
 
 def prepare_runtime(work, url, revision, target):
+    package, runtime, version = cached_runtime(work, url, revision, target)
+    descriptor = json.loads((package / "vis-runtime.json").read_bytes())
+    command = descriptor.get("commands", {}).get("extension", [])
+    if command[-2:] == ["--sdk", "${runtime_dir}/portable/sdk"]:
+        # Overlay the current SDK after cache lookup. Even a warm external package
+        # must use the same sources and contract as the workspace interpreter.
+        portable = package / "portable"
+        if not portable.is_dir() or (portable / "blockether").exists() or (portable / "sdk").exists():
+            raise ValueError("The portable package must leave the SDK to the workspace.")
+        providers = [source / "scripts/stage-session-data.py" for source in workspace_runtimes()]
+        provider, = (path for path in providers if path.is_file())
+        runpy.run_path(str(provider))["stage_sdk"](portable)
+        return validate_runtime(package)
+    return package, runtime, version
+
+
+def cached_runtime(work, url, revision, target):
     stage = work / "package"
     if stage.exists() or stage.is_symlink():
         raise FileExistsError(stage)

@@ -312,6 +312,8 @@ jobs:
             VIS_HOME="$home" cargo test --locked -j2 -p vis-gateway-server --lib "$1" -- --ignored --test-threads=1
           }
           VIS_TEST_SESSION_PACKAGE="$VIS_TEST_PRIMARY_PACKAGE" gateway_test staged_upgrade_keeps_previous_release
+          VIS_TEST_SESSION_PACKAGE="$VIS_TEST_PRIMARY_PACKAGE" gateway_test staged_sdk_greeter_in_jail
+          gateway_test staged_sdk_greeter_in_jail
           gateway_test staged_fallback_is_saved_only_for_new_extension_free_sessions
           gateway_test real_session_peer_parks_interrupts_and_round_trips_state
           gateway_test real_session_context_replaces_roots_and_grants_together

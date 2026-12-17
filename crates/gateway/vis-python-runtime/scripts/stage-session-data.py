@@ -27,6 +27,10 @@ def stage_extension(target):
     for name in ("tls_policy.py", "vis_bytecode.py", "vis_pipes.py"):
         copy(ROOT / "resources/vis-python" / name, target / "vis-python" / name)
 
+    stage_sdk(target)
+
+
+def stage_sdk(target):
     sdk = ROOT / "sdk/src/blockether/vis"
     files = {
         Path("sdk/blockether/vis") / source.relative_to(sdk): source

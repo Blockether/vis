@@ -19,7 +19,9 @@ absent. Pass `extensions: []` to skip discovery. To disable fallback on a machin
 set `runtime_settings.<system package ID>.fallback` to `false` in `config.yml`.
 
 The portable package is experimental. Use trusted blocks only. On Unix, extensions
-can declare the portable runtime explicitly for flat tools without dependencies.
+can opt into the portable runtime. Both Unix workers get the same SDK source and
+contract data. The portable engine can use local pure-language modules, not
+native dependencies. A shared SDK does not guarantee every host capability.
 Windows packages provide sessions only. Both engines can exchange supported data,
 `math` and `json` imports, and simple arithmetic helpers declared in separate blocks.
 A worker with live guest threads is retired. Keep the launcher jail enabled.
@@ -27,3 +29,16 @@ A worker with live guest threads is retired. Keep the launcher jail enabled.
 For exact IDs, build steps, limits and the compatibility checklist, see
 `examples/vis/requirements.md` in the portable runtime repository at the pinned commit.
 The core runtime and its SDK live in `crates/gateway/vis-python-runtime`.
+
+## Validation plan
+
+1. Run `bin/test-release` with a cold and warm cache. Verify the SDK files and
+   schemas match in both packages. Reject a second SDK in the portable worker.
+2. Run `staged_sdk_greeter_in_jail` for each installed package. The same source
+   must return the same fields. Check fallback and checkpoint restore separately.
+3. Compare 1, 2 and 4 MiB collection thresholds on the same ARM64 Linux host.
+   Run `bench/compare.py` in the core runtime twice in reverse order. Record
+   startup, p50, p95, p99 and the process high-water mark over 25,000 blocks.
+   Check gateway latency separately with `tools/testenv/cold_session.py`.
+4. Exercise forced worker restarts in Chromium, Firefox and WebKit. Restore
+   only acknowledged blocks. On Windows, stress thread creation during GC.

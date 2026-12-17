@@ -355,6 +355,7 @@
     "crates/gateway/vis-gateway-server/src/host/extensions/loose_review.rs": 5,
     "crates/gateway/vis-gateway-server/src/host/extensions/loose_review/cli.rs": 2,
     "crates/gateway/vis-gateway-server/src/host/extensions/loose_review/tests.rs": 4,
+    "crates/gateway/vis-gateway-server/src/host/extensions/package/sdk_greeter.rs": 6,
     "crates/gateway/vis-gateway-server/src/host/extensions/package/session/loose.rs": 6,
     "crates/gateway/vis-gateway-server/src/host/extensions/package/session/services/host_exec/tests.rs": 2,
     "crates/gateway/vis-gateway-server/src/host/runtime.rs": 5,
@@ -446,6 +447,8 @@
     "tests/providers/chat-tool.sse": 1,
     "tests/sdk/extension-services.json": 4,
     "tests/sdk_smoke.py": 2,
-    "tools/testenv/model_packs.py": 1
+    "tools/testenv/cold_session.py": 4,
+    "tools/testenv/model_packs.py": 1,
+    "tools/testenv/test_cold_session.py": 6
   }
 }
